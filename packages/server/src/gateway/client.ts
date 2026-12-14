@@ -1,5 +1,5 @@
 import type { GatewayServer } from "@lasso/protocol"
-import { TransientAuthError, type Credentials } from "./credentials.ts"
+import { RetryError, type Credentials } from "./credentials.ts"
 import { NeedsAuth } from "./registry.ts"
 import {
   boundedBody,
@@ -67,6 +67,7 @@ async function* events(res: Response, limit: number) {
 
 export class Client {
   private session: Promise<Session> | undefined
+  private calls = new Map<Promise<Session>, number>()
   private lifetime = new AbortController()
   constructor(
     private server: GatewayServer,
@@ -93,11 +94,15 @@ export class Client {
       .catch(() => {})
   }
   rediscover() {
-    void this.session?.then(
+    const previous = this.session
+    this.session = undefined
+    if (previous && !this.calls.has(previous)) this.retire(previous)
+  }
+  private retire(previous: Promise<Session>) {
+    void previous.then(
       (s) => this.release(s),
       () => {},
     )
-    this.session = undefined
   }
   private async post(body: Fields, session: Session, signal: AbortSignal, extra?: Headers) {
     const method = String(body.method)
@@ -127,6 +132,7 @@ export class Client {
     if (res.status === 401 && token && this.server.auth === "oauth") {
       await res.body?.cancel()
       const retry = await send(token)
+      if (retry.res.status === 401) this.credentials.reject(this.server, this.user, retry.token)
       res = retry.res
       secrets = retry.secrets
     }
@@ -138,6 +144,10 @@ export class Client {
     if (res.status === 404 && session.id) {
       await res.body?.cancel()
       throw new SessionLost()
+    }
+    if (!res.ok && (res.status === 429 || res.headers.has("retry-after"))) {
+      await res.body?.cancel()
+      throw new RetryError(res.headers.get("retry-after"))
     }
     if (!res.ok) {
       const error = object(await new Response(boundedBody(res)).json().catch(() => null)).error
@@ -213,7 +223,7 @@ export class Client {
       session.info = { ...info, serverInfo: object(info._meta)[prefix + "serverInfo"] ?? identity }
       return session
     } catch (e) {
-      if (e instanceof NeedsAuth || e instanceof TransientAuthError || signal.aborted) throw e
+      if (e instanceof NeedsAuth || e instanceof RetryError || signal.aborted) throw e
     }
     session.version = ""
     try {
@@ -257,13 +267,23 @@ export class Client {
     progress?: Progress,
     limit = maxResponseBytes,
   ) {
-    const connecting = this.connect(signal)
-    try {
-      return await this.rpc(method, params, await connecting, signal, extra, progress, limit)
-    } catch (e) {
-      if (!(e instanceof SessionLost || (e instanceof RpcError && e.code === -32022))) throw e
-      if (this.session === connecting) this.rediscover()
-      return this.rpc(method, params, await this.connect(signal), signal, extra, progress, limit)
+    for (let attempt = 0; ; attempt++) {
+      const connecting = this.connect(signal)
+      this.calls.set(connecting, (this.calls.get(connecting) ?? 0) + 1)
+      try {
+        return await this.rpc(method, params, await connecting, signal, extra, progress, limit)
+      } catch (e) {
+        if (attempt || !(e instanceof SessionLost || (e instanceof RpcError && e.code === -32022)))
+          throw e
+        if (this.session === connecting) this.rediscover()
+      } finally {
+        const left = this.calls.get(connecting)! - 1
+        if (left) this.calls.set(connecting, left)
+        else {
+          this.calls.delete(connecting)
+          if (this.session !== connecting) this.retire(connecting)
+        }
+      }
     }
   }
 }

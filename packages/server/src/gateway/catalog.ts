@@ -2,7 +2,12 @@ import { Skills } from "./skills.ts"
 import type { Database } from "bun:sqlite"
 import type { GatewayAccess, GatewayServer, GatewayView } from "@lasso/protocol"
 import { Client } from "./client.ts"
-import { Credentials } from "./credentials.ts"
+import {
+  Credentials,
+  RetryError,
+  SecretResolutionError,
+  TransientAuthError,
+} from "./credentials.ts"
 import { type Fields, type Progress, object, RpcError, toolHeaders } from "./protocol.ts"
 import { type Caller, type GatewayOptions, owner, keyOf, NeedsAuth, Registry } from "./registry.ts"
 
@@ -25,6 +30,7 @@ interface Entry {
   data?: Catalog
   error?: unknown
   lastSync: number | null
+  failures: number
   expires: number
   pending: Promise<Catalog> | undefined
 }
@@ -135,10 +141,14 @@ export class Gateway {
       this.schedule()
     }, 50).unref()
   }
-  private async warm(id: string) {
+  private now() {
+    return this.options.now?.() ?? Date.now()
+  }
+  async warm(id: string) {
     const server = this.registry.get(id)
     if (
       !server.enabled ||
+      this.cache.get(keyOf(server, owner.user))?.error instanceof NeedsAuth ||
       (server.auth !== "none" && !this.registry.flags(server, owner.user).secretSet)
     )
       return
@@ -147,7 +157,7 @@ export class Gateway {
   start() {
     const tick = () => {
       for (const s of this.registry.all())
-        if (s.enabled && (this.cache.get(keyOf(s, owner.user))?.expires ?? 0) <= Date.now())
+        if (s.enabled && (this.cache.get(keyOf(s, owner.user))?.expires ?? 0) <= this.now())
           this.enqueue(s.id)
       void this.skills.list().catch(() => {})
     }
@@ -168,9 +178,9 @@ export class Gateway {
     if (!entry) {
       const client = new Client(s, user, this.credentials, () => {
         const e = this.cache.get(key)
-        if (e) e.expires = 0
+        if (e?.client === client && !e.error) e.expires = 0
       })
-      entry = { client, expires: 0, lastSync: null, pending: undefined }
+      entry = { client, failures: 0, expires: 0, lastSync: null, pending: undefined }
       this.cache.set(key, entry)
     }
     return entry
@@ -204,7 +214,9 @@ export class Gateway {
             : "syncing"
     const message =
       status === "error"
-        ? "Upstream unavailable"
+        ? e?.error instanceof TransientAuthError
+          ? `${e.error instanceof SecretResolutionError ? "Secret unavailable" : "Sign-in server unavailable"}, retrying at ${new Date(e.expires).toISOString()}`
+          : "Upstream unavailable"
         : status === "needs_auth"
           ? "Credentials required"
           : status
@@ -222,15 +234,19 @@ export class Gateway {
     if (!s.enabled) throw new Error()
     const e = this.entry(s, user)
     if (!force && !wait && e.data) {
-      if (Date.now() >= e.expires && !e.pending) this.enqueue(s.id)
+      if (this.now() >= e.expires && !e.pending) this.enqueue(s.id)
       return e.data
     }
     if (e.pending) return e.pending
-    if (!force && Date.now() < e.expires) {
+    if (!force && this.now() < e.expires) {
       if (e.data) return e.data
       throw e.error
     }
-    if (force) e.client.rediscover()
+    if (force) {
+      e.failures = 0
+      this.credentials.forgetRefs(s.id)
+      e.client.rediscover()
+    }
     const signal = AbortSignal.timeout(this.options.syncMs ?? 20000)
     const timeout = new Promise<never>((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error()), { once: true }),
@@ -239,7 +255,8 @@ export class Gateway {
       .then((data) => {
         e.data = data
         delete e.error
-        e.lastSync = Date.now()
+        e.failures = 0
+        e.lastSync = this.now()
         e.expires = e.lastSync + (this.options.ttlMs ?? 60000)
         return data
       })
@@ -255,7 +272,13 @@ export class Gateway {
   private failed(e: Entry, error: unknown) {
     if (error instanceof NeedsAuth) delete e.data
     e.error = error
-    e.expires = Date.now() + 5000
+    const now = this.now()
+    const base = Math.min(600000, 5000 * 2 ** Math.min(e.failures++, 7))
+    const delay = Math.min(600000, Math.round(base * (0.9 + 0.2 * Math.random())))
+    e.expires =
+      error instanceof NeedsAuth
+        ? Infinity
+        : Math.max(now + delay, error instanceof RetryError ? error.retryAt(now) : 0)
   }
   async refresh(s: GatewayServer, user: string) {
     await this.catalog(s, user, true).catch(() => undefined)
@@ -331,6 +354,11 @@ export class Gateway {
     const s = this.registry.get(id)
     if (!s.enabled) throw new RpcError(-32602, "Unknown server or tool")
     const e = this.entry(s, caller.user)
+    if (
+      (e.error instanceof NeedsAuth || e.error instanceof TransientAuthError) &&
+      this.now() < e.expires
+    )
+      throw e.error
     let extra: Headers | undefined
     if (typeof tool === "string") {
       const data = e.data ?? (await this.catalog(s, caller.user))
@@ -345,6 +373,12 @@ export class Gateway {
     const signals = [AbortSignal.timeout(120000)]
     if (signal) signals.push(signal)
     if (caller.signal) signals.push(caller.signal)
-    return e.client.call(method, params, AbortSignal.any(signals), extra, progress, limit)
+    try {
+      return await e.client.call(method, params, AbortSignal.any(signals), extra, progress, limit)
+    } catch (error) {
+      if (error instanceof TransientAuthError || (error instanceof NeedsAuth && s.auth !== "none"))
+        this.failed(e, error)
+      throw error
+    }
   }
 }

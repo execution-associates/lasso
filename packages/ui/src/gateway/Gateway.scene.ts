@@ -287,6 +287,34 @@ describe("Settings › MCP gateway", () => {
       s.expect(Locator.text("mail · No metadata")).toExist()
     }),
   )
+  it.effect("shows reachability in Grants and bot Connections", () =>
+    Effect.gen(function* () {
+      for (const bot of [null, "demo"]) {
+        const s = yield* HtmlScene.make(GrantEditor, {
+          bot,
+          principals: [{ id: "bot:demo", label: "Demo" }],
+        })
+        s.resolve(
+          LoadAccess,
+          G.Loaded({
+            access: {
+              ...access,
+              effective: {
+                "bot:demo": {
+                  ...custom,
+                  private: false,
+                  privateReasons: ["people", "channel:whatsapp", "webhook"],
+                },
+              },
+            },
+          }),
+        )
+        s.expect(
+          Locator.text("has other people (invited people, whatsapp channel, job webhook)"),
+        ).toExist()
+      }
+    }),
+  )
   it.effect("switches defaults and confirms clearing a private bot’s custom grants", () =>
     Effect.gen(function* () {
       const id = "bot:demo"

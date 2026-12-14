@@ -63,7 +63,19 @@ async function registrationRefusal(response: Response) {
     "registration_refused",
   )
 }
-export class TransientAuthError extends Error {}
+export class RetryError extends Error {
+  constructor(readonly retryAfter: string | null = null) {
+    super()
+  }
+  retryAt(now: number) {
+    const value = this.retryAfter?.trim()
+    if (!value) return 0
+    const time = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value)
+    return Number.isFinite(time) && time <= 8.64e15 ? time : 0
+  }
+}
+export class TransientAuthError extends RetryError {}
+export class SecretResolutionError extends TransientAuthError {}
 export class Credentials {
   private problems = new Map<string, string>()
   problem(s: GatewayServer, user: string) {
@@ -78,7 +90,9 @@ export class Credentials {
     const key = id + ":" + value,
       cached = this.refs.get(key)
     if (cached && cached.until > Date.now()) return cached.promise
-    const promise = resolveRef(value)
+    const promise = (this.registry.options.resolve ?? resolveRef)(value).catch(() => {
+      throw new SecretResolutionError()
+    })
     this.refs.set(key, { until: Date.now() + 30000, promise })
     void promise.catch(() => {
       if (this.refs.get(key)?.promise === promise) this.refs.delete(key)
@@ -377,6 +391,7 @@ export class Credentials {
     if (running) return running
     const signal = this.generation(key)
     const refresh = async () => {
+      let retryAfter: string | null = null
       try {
         const refreshToken = data.tokens.refresh_token
         if (!refreshToken) throw new NeedsAuth()
@@ -386,7 +401,8 @@ export class Credentials {
           refreshToken,
           fetchFn: async (url, init) => {
             const response = await this.fetchFn(url, init)
-            if (response.status >= 500) {
+            retryAfter = response.headers.get("retry-after")
+            if (response.status >= 500 || response.status === 429) {
               await response.body?.cancel()
               throw new TransientAuthError()
             }
@@ -407,7 +423,7 @@ export class Credentials {
             error instanceof UnauthorizedClientError
           )
         )
-          throw new TransientAuthError("OAuth refresh temporarily unavailable")
+          throw new TransientAuthError(retryAfter)
         if (
           !signal.aborted &&
           (error instanceof InvalidClientError || error instanceof UnauthorizedClientError)
@@ -424,6 +440,13 @@ export class Credentials {
     } finally {
       if (this.refreshing.get(key) === promise) this.refreshing.delete(key)
     }
+  }
+  reject(s: GatewayServer, user: string, token: string | null) {
+    const key = keyOf(s, user)
+    const raw = readSecret(this.registry.db, key)
+    // Never invalidate a newer credential after a late response.
+    if (raw && `Bearer ${(JSON.parse(raw) as Stored).tokens.access_token}` === token)
+      writeSecret(this.registry.db, key, "")
   }
   async headers(s: GatewayServer, user: string, rejected?: string) {
     this.registry.upstream(s.url)

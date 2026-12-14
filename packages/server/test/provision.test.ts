@@ -223,7 +223,11 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const there = { ...localFolder(folder), machine: "box" }
   const spec = bot(folder, { machine: "box" })
-  const gateway = new Gateway(openStore(":memory:"), { origins: () => [], stateDir: folder })
+  const gateway = new Gateway(openStore(":memory:"), {
+    privateReasons: () => [],
+    origins: () => [],
+    stateDir: folder,
+  })
   const { registry } = gateway
   const s = services()
   const tools = settings("unused", s, "http://127.0.0.1:8397").tools!
@@ -275,14 +279,24 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
   })
 })
 
-test("explicit connect repairs invalid MCP files and owns the fallback tools slot", async () => {
+test("explicit connect backs up invalid MCP files and refuses occupied tools slots", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-repair-"))
   const here = localFolder(folder)
-  for (const text of ["{", '{"mcpServers":null}', '{"mcpServers":42}', '{"mcpServers":[]}']) {
+  await here.write(".mcp.json.bak", "existing")
+  for (const text of [
+    '{"mcpServers":{"keep":{},}}',
+    "{",
+    '{"mcpServers":null}',
+    '{"mcpServers":42}',
+    '{"mcpServers":[]}',
+  ]) {
     await here.write(".mcp.json", text)
     await writeBotBrowsers(here, [{ id: "test", url: "http://127.0.0.1:1234" }], null)
     expect(await here.read(".mcp.json")).toBe(text)
-    await connectBot(bot(folder), settings("relay", services()), here)
+    const { backup } = await connectBot(bot(folder), settings("relay", services()), here)
+    expect(await here.read(backup!)).toBe(text)
+    expect((await stat(join(folder, backup!))).mode & 0o777).toBe(0o600)
+    expect(await here.read(".mcp.json.bak")).toBe("existing")
     expect(JSON.parse((await here.read(".mcp.json"))!).mcpServers.lasso.url).toEndWith("/bot-mcp")
   }
   await here.write(
@@ -291,11 +305,23 @@ test("explicit connect repairs invalid MCP files and owns the fallback tools slo
       mcpServers: { lasso: { command: "mine" }, "lasso-tools": { command: "other" } },
     }),
   )
-  await connectBot(bot(folder), settings("relay", services()), here)
-  expect(JSON.parse((await here.read(".mcp.json"))!).mcpServers).toMatchObject({
-    lasso: { command: "mine" },
-    "lasso-tools": { url: "http://127.0.0.1:8390/bot-mcp" },
-  })
+  const before = await here.read(".mcp.json")
+  await expect(connectBot(bot(folder), settings("relay", services()), here)).rejects.toThrow(
+    "Both lasso and lasso-tools",
+  )
+  expect(await here.read(".mcp.json")).toBe(before)
+  await here.write(
+    ".mcp.json",
+    JSON.stringify({
+      mcpServers: {
+        lasso: { command: "mine" },
+        "lasso-tools": { url: "https://external.example/bot-mcp" },
+      },
+    }),
+  )
+  await expect(connectBot(bot(folder), settings("relay", services()), here)).rejects.toThrow(
+    "Both lasso and lasso-tools",
+  )
 })
 
 test("default private bot starts write stable enabled entries once and refresh every gateway URL on port changes", async () => {
@@ -309,7 +335,11 @@ test("default private bot starts write stable enabled entries once and refresh e
       await local.write(...args)
     },
   }
-  const gateway = new Gateway(openStore(":memory:"), { origins: () => [], stateDir: folder })
+  const gateway = new Gateway(openStore(":memory:"), {
+    privateReasons: () => [],
+    origins: () => [],
+    stateDir: folder,
+  })
   for (let i = 37; i >= 0; i--) {
     const id = `remote${i}`
     gateway.registry.save(

@@ -1,3 +1,4 @@
+import { gatewayContext } from "./gateway/http.ts"
 // Lasso's tools for a bot: the MCP server a bot's session reaches at
 // `/bot-mcp`, on this machine's listeners and the bots listener (which a bot
 // on another machine reaches through its ssh forward). A bot proves itself
@@ -362,5 +363,7 @@ export async function serveBotTools(
       headers: { "www-authenticate": "Bearer" },
     })
   }
-  return serveMcp(request, toolsFor(bot))
+  return gatewayContext.run({ user: "local-owner", principal: `bot:${bot}` }, () =>
+    serveMcp(request, toolsFor(bot)),
+  )
 }

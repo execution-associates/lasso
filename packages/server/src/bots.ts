@@ -12,6 +12,12 @@ import { InvalidMcpFile } from "./provision.ts"
 import { tapEnvNames } from "./tap-client.ts"
 
 export const botLabel = "lasso.bot"
+const launchChannels = "lasso.channels"
+export function extraChannels(spec: BotSpec) {
+  return spec.args.some((arg) =>
+    /^--(?:channels|dangerously-load-development-channels)(?:=|$)/.test(arg),
+  )
+}
 
 export class BotError extends Error {
   constructor(
@@ -246,6 +252,20 @@ export class Bots {
   /** A bot's settings. */
   spec(name: string): BotSpec {
     return specOf(this.row(name))
+  }
+
+  /** Saved settings can change before a running bot reloads its channels. */
+  runningChannels(name: string) {
+    const current = this.core.fleet()
+    if (!current.connected) throw new BotError("Cannot verify running channels", 503)
+    return current.terminals
+      .filter((t) => t.live && t.labels[botLabel] === name)
+      .map((t) => {
+        const info = JSON.parse(t.labels[launchChannels] ?? "null")
+        if (!Array.isArray(info?.channels) || typeof info.extra !== "boolean")
+          throw new BotError("Unknown launch channels", 503)
+        return info as { channels: string[]; extra: boolean }
+      })
   }
 
   /** A bot's environment, or a refusal saying why lasso does not keep it. */
@@ -498,7 +518,15 @@ export class Bots {
       ],
       cwd: row.folder,
       // Its own folder, which lasso vouches for: lasso answers the trust dialog there.
-      labels: { "lasso.kind": "bot", [botLabel]: row.name, [trustedLabel]: row.folder },
+      labels: {
+        "lasso.kind": "bot",
+        [botLabel]: row.name,
+        [trustedLabel]: row.folder,
+        [launchChannels]: JSON.stringify({
+          channels: channelsOf(spec),
+          extra: extraChannels(spec),
+        }),
+      },
     }
     if (machine) params.on = machine
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))

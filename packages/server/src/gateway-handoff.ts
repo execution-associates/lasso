@@ -10,7 +10,28 @@ export interface Selection {
   readonly gatewaySkills?: readonly string[] | undefined
 }
 
-export function selection(gateway: Gateway, args: Selection) {
+export interface GrantSelection {
+  servers: readonly { id: string; tools: GatewayGrant["tools"]; createdAt?: number }[]
+  skills: readonly string[]
+}
+
+export function snapshot(gateway: Gateway, address: string): GrantSelection | undefined {
+  const principal = `agent:${address}`
+  if (gateway.registry.policy(principal).mode !== "custom") return undefined
+  const grants = gateway.registry.grants().filter((g) => g.principal === principal)
+  return {
+    servers: grants
+      .filter((g) => g.kind === "server")
+      .map((g) => ({
+        id: g.target,
+        tools: g.tools,
+        createdAt: gateway.registry.get(g.target).createdAt,
+      })),
+    skills: grants.filter((g) => g.kind === "skill").map((g) => g.target),
+  }
+}
+
+export function selection(gateway: Gateway, args: Selection): GrantSelection {
   const servers = [...new Set(args.gatewayServers)]
   const skills = [...new Set(args.gatewaySkills)]
   if (!servers.length && !skills.length)
@@ -19,7 +40,16 @@ export function selection(gateway: Gateway, args: Selection) {
   const available = new Set(gateway.skills.granted(undefined).map((s) => s.name))
   for (const name of skills)
     if (!available.has(name)) throw new ActionError(`Unknown or unavailable gateway skill ${name}`)
-  return { servers, skills }
+  return { servers: servers.map((id) => ({ id, tools: null })), skills }
+}
+
+// A deleted server's id can be used again while this agent is archived.
+function selectedServers(gateway: Gateway, selected: GrantSelection) {
+  const available = new Map(gateway.registry.all().map((s) => [s.id, s]))
+  return selected.servers.filter((grant) => {
+    const server = available.get(grant.id)
+    return server && (grant.createdAt === undefined || grant.createdAt === server.createdAt)
+  })
 }
 
 export function handoff(
@@ -28,13 +58,16 @@ export function handoff(
   selected?: ReturnType<typeof selection>,
 ) {
   if (selected) {
-    const servers = selected.servers.filter((id) => gateway.registry.get(id).enabled).toSorted()
-    return { servers, hasSkills: selected.skills.length > 0, all: false }
+    const servers = selectedServers(gateway, selected)
+      .filter((s) => gateway.registry.get(s.id).enabled)
+      .map((s) => s.id)
+      .toSorted()
+    return { servers, hasSkills: gateway.skills.ready && selected.skills.length > 0, all: false }
   }
   const access = gateway.effective(principal)
   // A temporarily unavailable skill can come back during a session.
   let hasSkills = access.skills.length > 0
-  if (!hasSkills && !access.all) {
+  if (gateway.skills.ready && !hasSkills && !access.all) {
     const allowed = gateway.registry.permissions({ ...owner, principal }, "skill")
     hasSkills = gateway.registry.grants().some((g) => g.kind === "skill" && allowed(g.target))
   }
@@ -70,28 +103,19 @@ export function forgetGrants(gateway: Gateway, address: string) {
 export function bindGrants(
   gateway: Gateway,
   address: string,
-  previous?: string | null,
   selected?: ReturnType<typeof selection>,
 ) {
-  if (previous === address) return
   const registry = gateway.registry
   const principal = `agent:${address}`
   registry.db.transaction(() => {
     // A new terminal can reuse an old address before the next fleet update.
     forgetGrants(gateway, address)
-    if (previous) {
-      if (registry.policy(`agent:${previous}`).mode === "custom")
-        registry.setPrincipal(principal, "custom")
-      for (const grant of registry.grants()) {
-        if (grant.principal !== `agent:${previous}`) continue
-        registry.set({ ...grant, principal })
-      }
-      forgetGrants(gateway, previous)
-    } else if (selected) {
-      const grant = (kind: GatewayGrant["kind"], target: string) =>
-        registry.set({ principal, kind, target, tools: null })
-      for (const id of selected.servers) grant("server", id)
-      for (const name of selected.skills) grant("skill", name)
+    if (selected) {
+      registry.setPrincipal(principal, "custom")
+      for (const { id, tools } of selectedServers(gateway, selected))
+        registry.set({ principal, kind: "server", target: id, tools })
+      for (const target of selected.skills)
+        registry.set({ principal, kind: "skill", target, tools: null })
     }
   })()
 }

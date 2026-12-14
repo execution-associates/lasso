@@ -73,9 +73,13 @@ export function gatewayEntry(file: McpFile, name: string) {
 
 export class InvalidMcpFile extends ActionError {}
 
-export async function readMcpFile(folder: BotFolder, repair = false): Promise<McpFile> {
+export async function readMcpFile(
+  folder: BotFolder,
+  repair?: (text: string) => Promise<void>,
+): Promise<McpFile> {
   const text = await folder.read(".mcp.json")
   if (text === undefined) return {}
+  let repaired: McpFile = {}
   try {
     const value: McpFile = JSON.parse(text)
     if (typeof value === "object" && value !== null && !Array.isArray(value)) {
@@ -86,10 +90,13 @@ export async function readMcpFile(folder: BotFolder, repair = false): Promise<Mc
           !Array.isArray(value.mcpServers))
       )
         return value
-      if (repair) return { ...value, mcpServers: {} }
+      repaired = { ...value, mcpServers: {} }
     }
   } catch {}
-  if (repair) return {}
+  if (repair) {
+    await repair(text)
+    return repaired
+  }
   throw new InvalidMcpFile(
     "The bot's .mcp.json and its mcpServers must be JSON objects. Fix the file by hand first.",
     409,
@@ -114,14 +121,24 @@ const formerTokenVar = "PARLEY_BOT_TOKEN"
 export const toolsPath = "/bot-mcp"
 
 /** Whether an entry of a bot's `.mcp.json` is lasso's tools, which lasso wrote. */
-export const isToolsEntry = (entry: Record<string, unknown> | undefined): boolean =>
-  typeof entry?.url === "string" && URL.parse(entry.url, "http://x")?.pathname === toolsPath
+export const isToolsEntry = (entry: Record<string, unknown> | undefined): boolean => {
+  const url = typeof entry?.url === "string" ? URL.parse(entry.url) : null
+  const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
+  return (
+    entry?.type === "http" &&
+    url?.hostname === "127.0.0.1" &&
+    url.pathname === toolsPath &&
+    typeof auth === "string" &&
+    auth.startsWith("Bearer lbt_")
+  )
+}
 
 /** The entry's name: `lasso`, unless the bot has a `lasso` of its own. */
 export const toolsServerName = (servers: Record<string, Record<string, unknown>>): string =>
   servers.lasso === undefined || isToolsEntry(servers.lasso) ? "lasso" : "lasso-tools"
 
 export interface Connected {
+  readonly backup?: string
   readonly chat: boolean
   readonly tools: boolean
 }
@@ -138,10 +155,22 @@ export async function connectBot(
   folder: BotFolder,
   gateway?: Gateway,
 ): Promise<Connected> {
-  const file = await readMcpFile(folder, true)
+  let backup: string | undefined
+  const file = await readMcpFile(folder, async (text) => {
+    backup = `.mcp.json.bak.${Date.now()}.${crypto.randomUUID()}`
+    await folder.write(backup, text, 0o600)
+  })
   const servers = { ...file.mcpServers }
   const remote = bot.machine !== null
 
+  const slot = toolsServerName(servers)
+  if (
+    settings.tools &&
+    Object.hasOwn(servers, slot) &&
+    !isToolsEntry(servers[slot]) &&
+    !gatewayEntry(file, slot)
+  )
+    throw new ProvisionError("Both lasso and lasso-tools are in use")
   if (settings.chat) {
     const chat = settings.chat
     const url = remote ? chat.remoteUrl : chat.url
@@ -201,7 +230,11 @@ export async function connectBot(
     )
   }
   await writeMcpFile(folder, { ...file, mcpServers: servers })
-  return { chat: servers[chatServer] !== undefined, tools: tools !== undefined }
+  return {
+    ...(backup ? { backup } : {}),
+    chat: servers[chatServer] !== undefined,
+    tools: tools !== undefined,
+  }
 }
 
 function writeTools(

@@ -290,6 +290,22 @@ export class Skills {
     }
     return { roots, rows, until: Date.now() + 30000 }
   }
+  get ready() {
+    return this.cache !== undefined
+  }
+  async warm(timeoutMs = 3000) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.list().catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   async list(force = false): Promise<GatewaySkills> {
     if (!force && this.cache && this.cache.until > Date.now())
       return { roots: this.cache.roots, skills: this.cache.rows.map((r) => r.view) }

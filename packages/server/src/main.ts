@@ -57,6 +57,7 @@ import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
 import { serveClientMetadata } from "./gateway/metadata.ts"
 import { Gateway } from "./gateway/catalog.ts"
+import { privateReasons } from "./gateway/privacy.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
@@ -707,10 +708,7 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
 const gateway = new Gateway(store, {
-  hasOtherPeople: (name) => {
-    const admins = new Set(frontDoor.admins().map((email) => email.toLowerCase()))
-    return frontDoor.people(name).some(({ email }) => !admins.has(email.toLowerCase()))
-  },
+  privateReasons: (name) => privateReasons(name, bots, frontDoor, chat),
   origins: () => {
     const hostname = publicHostname(process.env)
     const extra = process.env.LASSO_LISTEN_BOTS
@@ -732,7 +730,7 @@ const gateway = new Gateway(store, {
     ]
   },
 })
-await gateway.skills.list()
+await gateway.skills.warm()
 gateway.start()
 const deps: ApiDeps = {
   // The initial snapshot can reconcile omp files using the bound listener port.

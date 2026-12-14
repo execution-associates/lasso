@@ -22,6 +22,8 @@ import {
   chatTools,
   serveAction,
 } from "../src/actions.ts"
+import { Access } from "../src/cloudflare.ts"
+import { privateReasons } from "../src/gateway/privacy.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
@@ -1646,7 +1648,11 @@ async function grantedWorld(extra: Partial<ApiDeps> = {}) {
     join(skill, "SKILL.md"),
     "---\nname: summarize\ndescription: Summarize this.\n---\nSummarize.",
   )
-  const gateway = new Gateway(openStore(":memory:"), { origins: () => [], stateDir: root })
+  const gateway = new Gateway(openStore(":memory:"), {
+    privateReasons: () => [],
+    origins: () => [],
+    stateDir: root,
+  })
   await gateway.skills.list()
   const { registry } = gateway
   for (const id of ["docs", "notion", "off"])
@@ -1958,9 +1964,9 @@ test("connected fleet refresh drops orphan grants and empty custom modes while p
   refresh({ ...deps.fleet(), connected: false })
   expect(registry.custom()).toHaveLength(4)
   refresh(deps.fleet())
-  expect(registry.custom()).toEqual(["agent:t1", "agent:t3"])
-  expect(registry.grants().some((g) => g.principal === "agent:t2")).toBe(false)
-  terminals.shift()
+  expect(registry.custom()).toEqual(["agent:t1", "agent:t2", "agent:t3"])
+  expect(registry.grants().some((g) => g.principal === "agent:t2")).toBe(true)
+  terminals.splice(0, 2)
   lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
   expect(registry.custom()).toEqual(["agent:t3"])
 })
@@ -2044,4 +2050,161 @@ test("a failed omp launch leaves no pending project entries", async () => {
   })
   expect((await tool("create_agent", { cwd, harness: "omp" })).error).toBe(true)
   expect(existsSync(join(cwd, ".omp/.mcp.json"))).toBe(false)
+})
+
+test("gateway privacy checks Access, chat grants, every launch channel and both job hook routes on demand", async () => {
+  const { deps, registry, root, cwd, terminals } = await grantedWorld()
+  const chat = new Chat({ db: deps.store, dataDir: root, runnerTickMs: 0 })
+  chats.push(chat)
+  const name = "jess",
+    principal = `bot:${name}`
+  const access = new Access(
+    deps.store,
+    { envAdmins: ["admin@example.org"], hostname: "", token: undefined, account: undefined },
+    () => [name],
+  )
+  deps.store.run("INSERT INTO bot_people VALUES('jess','ADMIN@example.org','0')")
+  const policy = () => registry.policy(principal)
+  delete registry.options.privateReasons
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+  registry.options.privateReasons = (bot) => privateReasons(bot, deps.bots, access, chat)
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+  const spec = deps.bots.save({ name, folder: cwd, channel: "lasso-chat" })
+  chat.inbox(name)
+  expect(policy()).toMatchObject({ all: true, privateReasons: [] })
+  deps.store.run("INSERT OR REPLACE INTO kv VALUES('access_admins','{')")
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+  deps.store.run("DELETE FROM kv WHERE key='access_admins'")
+  deps.store.run("INSERT INTO bot_people VALUES('jess','other@example.org','1')")
+  deps.bots.save({ ...spec, channel: "whatsapp", channels: ["lasso-chat", "custom"] })
+  deps.store
+    .query(
+      `INSERT INTO chat_jobs (id,bot_id,name,message,cron,time_zone,created_by,created_at,updated_at,webhook_key_hash) SELECT 'id',id,'demo','message','* * * * *','UTC','owner','','','hash' FROM chat_bots WHERE name=?`,
+    )
+    .run(name)
+  expect(policy()).toMatchObject({
+    all: false,
+    privateReasons: ["people", "channel:whatsapp", "channel:custom", "webhook"],
+  })
+  deps.store.run("DELETE FROM bot_people WHERE email='other@example.org'")
+  deps.bots.save(spec)
+  deps.store.run("UPDATE chat_jobs SET legacy_hook='jess/demo'")
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["webhook"] })
+  deps.store.run("UPDATE chat_jobs SET webhook_key_hash=NULL")
+  expect(policy()).toMatchObject({ all: true })
+  deps.bots.save({ ...spec, args: ["--channels", "plugin:demo"] })
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["launch_channels"] })
+  deps.bots.save(spec)
+  terminals.push(
+    terminal("t42", {
+      labels: {
+        "lasso.bot": name,
+        "lasso.channels": JSON.stringify({ channels: ["telegram"], extra: false }),
+      },
+    }),
+  )
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["channel:telegram"] })
+  terminals.pop()
+  chat.store.grant(chat.store.addPerson("Guest").id, name, false)
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["people"] })
+  deps.store.run("ALTER TABLE chat_jobs RENAME TO unreadable_jobs")
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+})
+
+test("/bot-mcp creates restricted agents even with zero grants, private bots use agent defaults", async () => {
+  const { deps, actions, registry, config, cwd } = await grantedWorld()
+  const tokens = new BotToolTokens(deps.store)
+  const token = tokens.keep("jess")
+  const launch = async () => {
+    const response = await serveBotTools(
+      new Request("http://127.0.0.1:8397/bot-mcp", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "create_agent", arguments: { cwd } },
+        }),
+      }),
+      tokens,
+      () => true,
+      (name) => botTools(actions, name),
+    )
+    expect((await response.json()).result.isError).not.toBe(true)
+    return deps.gateway!.access("agent:t9")
+  }
+  registry.options.privateReasons = () => ["people"]
+  expect(await launch()).toMatchObject({ mode: "custom", servers: [], skills: [] })
+  registry.set({ principal: "bot:jess", kind: "server", target: "notion", tools: ["read"] })
+  registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
+  expect(await launch()).toMatchObject({
+    mode: "custom",
+    servers: [{ id: "notion", tools: ["read"] }],
+    skills: ["summarize"],
+  })
+  expect(config()).toEqual({ notion: agentEntry("s/notion"), skills: agentEntry("skills") })
+  registry.options.privateReasons = () => []
+  expect(await launch()).toMatchObject({ mode: "default", servers: [{ id: "docs", tools: null }] })
+})
+
+test("custom access survives early fleet flush, finished resume and archive address reuse", async () => {
+  let flush!: (f: Fleet) => void
+  const addresses = ["t7", "t8", "t8", "t9"]
+  const { deps, terminals, tool, registry, cwd } = await grantedWorld({
+    watchFleet: (fn) => {
+      flush = fn
+    },
+    runProgram: async () => ({ address: addresses.shift()! }),
+  })
+  const create = () =>
+    gatewayContext.run({ user: "local-owner" }, () =>
+      tool("create_agent", { cwd, gatewayServers: ["notion"] }),
+    )
+  expect((await create()).error).toBe(false)
+  flush(deps.fleet())
+  terminals.push(terminal("t7", { live: false, cwd }))
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t7").servers).toEqual([{ id: "notion", tools: null }])
+  expect((await tool("resume_agent", { agent: "t7" })).error).toBe(false)
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t8").servers).toEqual([{ id: "notion", tools: null }])
+  registry.set({ principal: "agent:t8", kind: "server", target: "notion", tools: ["read"] })
+  terminals.push(terminal("t8", { cwd }))
+  flush(deps.fleet())
+  const parked = (await tool("archive_agent", { agent: "t8" })).json().parked
+  terminals.pop()
+  expect((await tool("create_agent", { cwd })).error).toBe(false)
+  terminals.push(terminal("t8", { cwd, createdMs: parked.parkedMs + 1 }))
+  deps.parked.taken(terminals)
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t8").mode).toBe("default")
+  expect((await tool("resume_archived", { id: String(parked.id) })).error).toBe(false)
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t9")).toMatchObject({
+    mode: "custom",
+    servers: [{ id: "notion", tools: ["read"] }],
+  })
+})
+
+test("a failed removal keeps the finished terminal restricted and an archive never grants a replacement server", async () => {
+  const { tool, registry, deps, cwd, terminals } = await grantedWorld({
+    call: async (method) => {
+      throw new Error(method)
+    },
+  })
+  registry.set({ principal: "agent:t7", kind: "server", target: "docs", tools: ["read"] })
+  terminals.push(terminal("t7", { cwd, live: false }))
+  expect((await tool("resume_agent", { agent: "t7" })).error).toBe(false)
+  expect(deps.gateway!.access("agent:t7").mode).toBe("custom")
+  expect(deps.gateway!.access("agent:t9").servers).toEqual([{ id: "docs", tools: ["read"] }])
+  const w = await grantedWorld()
+  w.registry.set({ principal: "agent:t1", kind: "server", target: "docs", tools: null })
+  const archived = (await w.tool("archive_agent", { agent: "t1" })).json().parked
+  const server = w.registry.get("docs")
+  w.registry.remove("docs")
+  await Bun.sleep(2)
+  w.registry.save({ ...server, url: "https://replacement.example/mcp" }, "local-owner")
+  expect((await w.tool("resume_archived", { id: String(archived.id) })).error).toBe(false)
+  expect(w.deps.gateway!.access("agent:t9")).toMatchObject({ mode: "custom", servers: [] })
 })

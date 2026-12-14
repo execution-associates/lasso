@@ -17,6 +17,10 @@ export const output = {
 export const uri = "file:///docs/a%20b?rev=5#start"
 export function upstream() {
   const state = {
+    requests: 0,
+    keepRejecting: false,
+    retryAfter: "",
+    waitForCall: undefined as Promise<void> | undefined,
     calls: 0,
     deletes: 0,
     pongs: 0,
@@ -122,10 +126,11 @@ export function upstream() {
         if (body.get("grant_type") === "refresh_token") {
           state.refreshes++
           await Bun.sleep(25)
-          if (state.transient) return bad(503)
+          if (state.transient)
+            return new Response(null, { status: 503, headers: { "retry-after": state.retryAfter } })
           if (state.fail || body.get("refresh_token") !== "private-refresh")
             return Response.json({ error: "invalid_grant" }, { status: 400 })
-          state.reject = false
+          state.reject = state.keepRejecting
         } else if (
           body.get("code") !== "good" ||
           createHash("sha256")
@@ -145,6 +150,7 @@ export function upstream() {
           req.signal.addEventListener("abort", () => resolve(bad())),
         )
       if (path === "/down") return bad(500)
+      state.requests++
       state.auth = req.headers.get("authorization") ?? ""
       if (
         path === "/oauth" &&
@@ -230,6 +236,7 @@ export function upstream() {
           )
         case "tools/call":
           state.calls++
+          await state.waitForCall
           if (state.blockCall)
             return new Promise<Response>((resolve) =>
               req.signal.addEventListener("abort", () => {

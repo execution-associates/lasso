@@ -12,12 +12,14 @@ import { ActionError } from "../actions.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 
 export interface GatewayOptions {
-  hasOtherPeople?: (name: string) => boolean
+  privateReasons?: (name: string) => string[]
   stateDir?: string
   origins: () => string[]
   redirect?: () => string
   allowLocalHttp?: boolean
   codeTimeoutMs?: number
+  now?: () => number
+  resolve?: (ref: string) => Promise<string>
   syncMs?: number
   ttlMs?: number
 }
@@ -299,10 +301,17 @@ export class Registry {
     const mode: GatewayPrincipal["mode"] = custom ? "custom" : "default"
     const settings = this.settings()
     if (principal.startsWith("bot:")) {
-      const isPrivate = !this.options.hasOtherPeople?.(principal.slice(4))
+      let privateReasons: string[]
+      try {
+        privateReasons = this.options.privateReasons?.(principal.slice(4)) ?? ["unknown"]
+      } catch {
+        privateReasons = ["unknown"]
+      }
+      const isPrivate = privateReasons.length === 0
       return {
         mode,
         private: isPrivate,
+        privateReasons,
         all: !custom && isPrivate && settings.privateBotsDefault === "all",
         source: principal,
       }

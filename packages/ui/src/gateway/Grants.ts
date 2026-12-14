@@ -25,6 +25,17 @@ import {
 } from "./client.ts"
 
 export const Principals = S.Array(S.Struct({ id: S.String, label: S.String }))
+function privacy(a: GatewayAccess) {
+  if (a.private) return "private"
+  const reasons = a.privateReasons?.map((reason) => {
+    if (reason === "people") return "invited people"
+    if (reason === "webhook") return "job webhook"
+    if (reason === "launch_channels") return "extra launch channels"
+    if (reason.startsWith("channel:")) return `${reason.slice(8)} channel`
+    return "could not verify access"
+  })
+  return reasons?.length ? `has other people (${reasons.join(", ")})` : "has other people"
+}
 const DefaultKey = S.Literals(["agentsDefault", "privateBotsDefault"])
 const DefaultChange = { key: DefaultKey, value: GatewaySettings.fields.agentsDefault }
 const Access = S.Struct({
@@ -339,11 +350,7 @@ export const GrantEditor = Html.component({
           "aria-label",
           id === "agents"
             ? label
-            : [
-                label,
-                a?.private === undefined ? "" : a.private ? "private" : "has other people",
-                summary(id),
-              ]
+            : [label, a?.private === undefined ? "" : privacy(a), summary(id)]
                 .filter(Boolean)
                 .join(", "),
         )
@@ -355,7 +362,7 @@ export const GrantEditor = Html.component({
           a?.private !== undefined &&
             h.span
               .class("rounded-chip border border-line px-1 text-12 text-muted")
-              .children(a.private ? "private" : "has other people"),
+              .children(privacy(a)),
           id !== "agents" && h.span.class("ml-auto text-12 text-muted").children(summary(id)),
         )
     }
@@ -375,7 +382,10 @@ export const GrantEditor = Html.component({
               .children(
                 toggle("agentsDefault", "Agents get every server, tool and skill"),
                 toggle("privateBotsDefault", "Bots that only talk to you get everything"),
-                Empty(h, "Bots other people can talk to only get what you grant them."),
+                Empty(
+                  h,
+                  "Bots other people can reach — invited people, outside channels or webhooks — only get what you grant them.",
+                ),
               )
           : Empty(h, "Gateway defaults are not available yet."),
         h.div.class("border-t border-line pt-2").children(
@@ -402,6 +412,11 @@ export const GrantEditor = Html.component({
         .ref(selectedAccess)
         .class("flex min-w-0 flex-col gap-2 border-t border-line pt-3 text-13 wrap-anywhere")
         .children(
+          h.props.bot &&
+            current.private !== undefined &&
+            h.span
+              .class("self-start rounded-chip border border-line px-1 text-12 text-muted")
+              .children(privacy(current)),
           !h.props.bot &&
             h.h3
               .class("font-medium text-strong")

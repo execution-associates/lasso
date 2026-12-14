@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { gateAccess, Health } from "../src/healthz.ts"
 import { checkClientMetadata } from "../src/gateway/metadata.ts"
 import { boundedBody } from "../src/gateway/protocol.ts"
+import { handoff } from "../src/gateway-handoff.ts"
 import { sandbox } from "../src/gateway/codemode.ts"
 import { afterEach, expect, test } from "bun:test"
 import type { GatewayInput } from "@lasso/protocol"
@@ -33,7 +34,7 @@ function world(codeTimeoutMs = 60000) {
   })
   const gateway = new Gateway(db, {
     allowLocalHttp: true,
-    hasOtherPeople: () => true,
+    privateReasons: () => ["people"],
     origins: () => [local, "https://self.example"],
     syncMs: 500,
     codeTimeoutMs,
@@ -921,19 +922,25 @@ async function until(predicate: () => boolean) {
 test("defaults track bot people, persisted empty overrides, reset and agents grants", async () => {
   const { registry, gateway, save, db } = world()
   let shared = false
-  registry.options.hasOtherPeople = (name) => name === "j" && shared
+  registry.options.privateReasons = (name) => (name === "j" && shared ? ["people"] : [])
   const root = temporary()
   skill(root, "demo")
   await gateway.skills.setRoots([root])
   save("modern")
   save("disabled", { enabled: false })
   const all = { all: true, servers: [{ id: "modern", tools: null }], skills: ["demo"] }
-  expect(gateway.access(bot.principal)).toEqual({ ...all, mode: "default", private: true })
+  expect(gateway.access(bot.principal)).toEqual({
+    ...all,
+    mode: "default",
+    private: true,
+    privateReasons: [],
+  })
   expect(gateway.effective(agent.principal)).toEqual(all)
   shared = true
   expect(gateway.access(bot.principal)).toEqual({
     mode: "default",
     private: false,
+    privateReasons: ["people"],
     all: false,
     servers: [],
     skills: [],
@@ -1288,3 +1295,114 @@ test("CIMD is public only at its exact GET/HEAD path and takes priority over reg
   ).toBe("manual")
   expect(fake.state.dcr).toBe(0)
 })
+
+test("oversized code mode definitions omit their schema and leave neighboring search results usable", async () => {
+  const base = { name: "a", server: "a", originalName: "a", description: "demo", inputSchema: {} }
+  const answer = await sandbox('return codemode.search("demo").tools', [
+    { ...base, inputSchema: { large: "x".repeat(1024 * 1024) } },
+    { ...base, name: "b" },
+  ])
+  expect(answer).toMatchObject({
+    status: "completed",
+    result: [{ name: "a", schemaOmitted: true }, { name: "b" }],
+    logs: [expect.stringContaining("schema omitted")],
+  })
+})
+
+test("a stalled initial skill scan doesn't block startup and provisioning reads an empty snapshot", async () => {
+  const { gateway } = world()
+  const list = gateway.skills.list.bind(gateway.skills)
+  const gate = Promise.withResolvers<void>()
+  gateway.skills.list = async () => {
+    await gate.promise
+    return list()
+  }
+  await gateway.skills.warm(5)
+  expect(gateway.effective("agents").skills).toEqual([])
+  gateway.registry.set({ principal: "agent:t1", kind: "skill", target: "sample", tools: null })
+  expect(handoff(gateway, "agent:t1").hasSkills).toBe(false)
+  gate.resolve()
+  const root = temporary()
+  skill(root, "sample")
+  await gateway.skills.setRoots([root])
+  expect(gateway.effective("agents").skills).toEqual(["sample"])
+  expect(handoff(gateway, "agent:t1").hasSkills).toBe(true)
+})
+
+test("forced discovery drains active calls before deleting the old session", async () => {
+  const { gateway, save, fake } = world()
+  const server = save("ok")
+  await gateway.catalog(server, owner.user)
+  const gate = Promise.withResolvers<void>()
+  fake.state.waitForCall = gate.promise
+  const pending = gateway.callTool(owner, "ok", tool.name, {})
+  await until(() => fake.state.calls === 1)
+  expect((await gateway.refresh(server, owner.user)).status).toBe("connected")
+  expect(fake.state.sessions).toBe(2)
+  expect(fake.state.deletes).toBe(0)
+  gate.resolve()
+  expect(await pending).toEqual(output)
+  await until(() => fake.state.deletes === 1)
+})
+
+for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-failure"] as const)
+  test(`two hours of background sync: ${scenario}`, async () => {
+    const { gateway, registry, save, fake } = world()
+    let now = Date.now(),
+      reads = 0
+    registry.options.now = () => now
+    registry.options.resolve = async () => {
+      reads++
+      if (scenario === "op-failure" && reads > 1) throw new Error("unavailable")
+      return scenario === "revoked-key" ? "bad" : "private-typed"
+    }
+    const oauth = scenario.startsWith("oauth")
+    const s = oauth
+      ? save("oauth", { auth: "oauth" })
+      : save("bearer", { auth: "bearer", bearer: "op://demo/item/key" })
+    if (oauth) {
+      const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+        .searchParams
+      fake.state.challenge = query.get("code_challenge")!
+      expect(
+        await gateway.credentials.callback(
+          new URLSearchParams({ state: query.get("state")!, code: "good" }),
+        ),
+      ).toBe(true)
+      fake.state.reject = true
+      fake.state.keepRejecting = scenario === "oauth-rejected"
+      fake.state.transient = scenario === "oauth-temporary"
+      fake.state.retryAfter = "180"
+    }
+    if (scenario === "op-failure") expect((await gateway.refresh(s, owner.user)).toolCount).toBe(2)
+    const before = fake.state.requests
+    const first = await gateway.refresh(s, owner.user)
+    const tick = async () => {
+      now += 10000
+      await gateway.warm(s.id).catch(() => {})
+    }
+    for (let i = 0; i < 17; i++) await tick()
+    if (scenario === "oauth-temporary") {
+      expect(first.message).toContain("Sign-in server unavailable, retrying at")
+      expect(fake.state.refreshes).toBe(1)
+      fake.state.retryAfter = ""
+    }
+    for (let i = 17; i < 720; i++) await tick()
+    if (scenario === "oauth-rejected" || scenario === "revoked-key") {
+      expect(first.status).toBe("needs_auth")
+      expect(fake.state.requests - before).toBe(oauth ? 2 : 1)
+      expect(fake.state.refreshes).toBe(oauth ? 1 : 0)
+      expect(reads).toBe(oauth ? 0 : 1)
+      if (oauth) expect(first.secretSet).toBe(false)
+    } else {
+      expect(first.status).toBe("error")
+      const attempts = oauth ? fake.state.refreshes : reads
+      expect(attempts).toBeGreaterThan(10)
+      expect(attempts).toBeLessThan(25)
+      expect(fake.state.requests - before).toBe(oauth ? attempts : 0)
+      if (!oauth) expect(gateway.view(s, owner.user).toolCount).toBe(2)
+      fake.state.transient = false
+      registry.options.resolve = async () => "private-typed"
+      expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
+    }
+  })

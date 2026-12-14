@@ -308,16 +308,29 @@ in `gateway_grants` and individual overrides in `gateway_custom`. Both
 `agentsDefault` and `privateBotsDefault` accept `all` (the default) or `custom`.
 In default mode, `all` gives an agent or private bot every enabled server,
 every tool and every local skill. With `custom`, agents inherit the grants
-of `agents` and private bots get nothing. A bot whose `bot_people` list
-includes anyone outside the Access admins gets no blanket access. Lasso
-checks that list and the admins on each request.
+of `agents` and private bots get nothing.
+
+`gateway/privacy.ts` checks reachability on each request. A bot gets no
+blanket access if `bot_people` includes a non-admin, `chat_grants` includes
+anyone besides the chat administrator, or `channel` or `channels` names
+anything besides `lasso-chat`. Extra channel flags in the launch arguments
+also count. The check includes the `lasso.channels` launch label of every
+live session so a change in settings takes effect safely across restarts.
+If lasso cannot verify the live channels, the bot gets only explicit grants.
+A non-null `chat_jobs.webhook_key_hash` counts even on a paused
+schedule. Both `/hooks/jobs/` and `/hooks/bots/` use that hash. The per-bot
+Access policy uses the invited people and admins. The lasso chat relay
+carries the inbox and jobs for its own bot. Unknown bots and unreadable or
+missing policy sources get no blanket access.
 
 Setting or removing any grant for `agent:<address>` or `bot:<name>` switches
 that principal to custom mode. Only its own grants apply, even if none remain.
 Use `set_gateway_principal` with `mode: "custom"` to start empty or
 `mode: "default"` to delete all its grants and resume inheritance.
 `get_gateway_access` returns `{mode, all, servers: [{id, tools}], skills}`
-with a `private` boolean for bots. `Gateway.effective(principal)` provides
+with `private` and `privateReasons` for bots. The reasons array is empty for
+private bots. It can contain `people`, `channel:<name>`, `launch_channels`,
+`webhook` or `unknown`. `Gateway.effective(principal)` provides
 `{all, servers, skills}` to provisioning.
 
 A `skill` grant names a local skill and
@@ -342,16 +355,22 @@ An ungranted or disabled server's individual endpoint returns 404.
 with `server/discover` for discovery. Legacy connections use `initialize`,
 `notifications/initialized`, negotiated version and session headers, and
 one reconnect on session loss or version error. Any failed discovery probe
-except an authentication failure falls back to legacy initialization.
-Lasso answers legacy pings and sends DELETE when discarding a session.
+except authentication failures, HTTP 429 and errors with `Retry-After` falls
+back to legacy initialization.
+Lasso answers legacy pings. Forced discovery opens a new session and waits
+for calls on the previous session to finish before sending DELETE.
 
 `catalog.ts` warms enabled servers at startup and after edits with up to
 four staggered background jobs. It re-lists expired catalogs after 60 seconds
 or inline list-change notifications, keeping the current session and serving
 cached results during refresh. A sync has 20 seconds. Aggregate lists wait
-up to 500 ms for unsynced servers. A failed sync retries after five seconds
-and retains good data on transient errors. Manual refresh repeats discovery.
-Calls have a 120-second timeout and their failures leave catalog state intact.
+up to 500 ms for unsynced servers. Transient failures keep the cached catalog.
+Each server backs off exponentially with jitter from about five seconds to
+ten minutes, respecting longer `Retry-After` delays. The status message gives
+the retry time for sign-in and secret lookup errors. Success, configuration
+or credential changes and manual refresh reset the delay. Manual refresh
+repeats discovery. Background sync skips `needs_auth` until an edit, sign-in
+or manual refresh. Calls have a 120-second timeout.
 A disconnected client or unambiguous `notifications/cancelled` aborts the
 matching upstream call. JSON responses and SSE streams have a 32 MiB limit.
 Legacy JSON-RPC errors use HTTP 200 and preserve upstream codes and safe
@@ -403,7 +422,8 @@ to `http://127.0.0.1:<LASSO_PORT>`. A pending state is valid once for five
 minutes in this process. Refreshes run once per credential on use within
 30 seconds of expiry or after a 401. Network and server failures
 preserve the tokens for retry. Missing refresh tokens, `invalid_grant`,
-`invalid_client` and `unauthorized_client` require reconnecting.
+`invalid_client`, `unauthorized_client` and a 401 after refreshing a rejected
+access token require reconnecting.
 
 ### Agent Skills
 
@@ -412,6 +432,8 @@ The default is `<stateDir>/gateway-skills`, created on demand. `skills.ts` scans
 immediate subdirectories asynchronously for `SKILL.md`. It refreshes the
 snapshot after 30 seconds, reuses directory entries and file digests when
 metadata is unchanged, and invalidates the snapshot on root changes.
+Startup waits at most three seconds for the first scan. Provisioning can
+run with an empty skill list while the scan completes.
 The first valid skill with a given name wins. Invalid metadata, symlinks,
 special files, shadowed names and size limits appear in `problem`. Each skill
 can contain up to 512 files and 16 MiB. Valid skills that exceed Claude Code's
@@ -451,7 +473,9 @@ Prompts, resources and skills stay available. The tools are
 Search with `return codemode.search("calendar")` for up to 50 ranked matches
 and `total` and `truncated`. `codemode.tools()` lists granted definitions. Above 100 tools
 it returns names, servers and up to 100 characters of the first description
-line. Search returns full definitions.
+line. Search returns full definitions. A definition too large for a 1 MiB
+message gets a shortened description, `schemaOmitted: true` and a log warning.
+If its name alone is too large the worker skips it.
 `codemode.describe(name)` renders a TypeScript signature. Each name combines
 server id and tool name with `_`, maps punctuation to `_`, and prefixes a
 leading digit with `_`. Collisions get numbered suffixes and a log message.
@@ -539,8 +563,10 @@ enter the harness. Starts and resumes use the current listener address.
   removing a server drops its managed entry at the next connect or start.
   Invalid JSON or a malformed `mcpServers` leaves the file intact at start.
   Strict bots launch with an empty config. The listing reports a `problem`.
-  Explicit `connect_bot` repairs an invalid file and writes the tools entry at
-  `lasso` or, if occupied, `lasso-tools`.
+  Explicit `connect_bot` saves an invalid file as a unique 0600
+  `.mcp.json.bak.<timestamp>.<uuid>` before replacing it and reports the
+  path in `connected.backup`. It refuses to replace user entries when both `lasso`
+  and `lasso-tools` are occupied.
 - Local Claude Code agents get `--mcp-config` with the private browser file
   on create and resume, including resumes from Done. This leaves Claude's
   own configuration enabled. Setting `browser: null` skips browsers only.
@@ -565,11 +591,19 @@ does not rewrite a running agent's file or reload its session.
 An administrator can pass `gatewayServers: ["notion"]` and
 `gatewaySkills: ["summarize"]` to `create_agent`. The supplied selection
 replaces the defaults for both kinds. Omit both to inherit the defaults.
-Lasso records individual grants once herdr-core returns an address. Resuming
-transfers grants and mode to the new terminal. Archiving keeps them, and
-`delete_agent`, `forget_archived` and `delete_bot` clear the principal.
-On startup and each connected fleet update, lasso clears custom agent access
-for addresses outside the live and parked sets and releases stale omp entries.
+Through `/bot-mcp`, a non-private bot's `create_agent` takes a custom copy of
+its effective servers, tool allowlists and skills at launch, even when empty.
+Private bots create agents with the usual agent defaults. This restriction
+controls what lasso hands the bot and its agent. It provides no sandbox or
+isolation from files, local listeners or other tools the process can reach.
+
+Lasso records grants when herdr-core returns an address. Fleet reconciliation
+keeps them until the terminal appears and while its record exists, including
+a finished terminal available to `resume_agent`. Only live terminals keep omp
+project entries. `parked.gateway` records the custom selection or JSON `null`
+for inherited defaults under the archive id, independent of address reuse.
+Resuming restores that selection to the new terminal. Deleting an agent, bot
+or archive clears its own saved access.
 
 ## Working on it
 

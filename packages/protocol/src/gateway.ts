@@ -70,6 +70,7 @@ export type GatewayPrincipal = typeof GatewayPrincipal.Type
 export const GatewayAccess = S.Struct({
   mode: GatewayPrincipal.fields.mode,
   private: S.optionalKey(S.Boolean),
+  privateReasons: S.optionalKey(S.Array(S.String)),
   all: S.Boolean,
   servers: S.Array(S.Struct({ id: S.String, tools: GatewayGrant.fields.tools })),
   skills: S.Array(S.String),

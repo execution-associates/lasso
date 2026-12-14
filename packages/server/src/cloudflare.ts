@@ -138,21 +138,27 @@ export class Access {
       .run(key, value)
   }
 
-  private added(): Array<string> {
+  private added(strict = false): Array<string> {
     try {
       const parsed: unknown = JSON.parse(this.kv("access_admins") ?? "[]")
+      if (strict && (!Array.isArray(parsed) || parsed.some((one) => typeof one !== "string")))
+        throw new Error("Invalid admin list")
       return Array.isArray(parsed)
         ? parsed.filter((one): one is string => typeof one === "string")
         : []
-    } catch {
+    } catch (error) {
+      if (strict) throw error
       return []
     }
   }
 
   /** Everyone who reaches everything: the environment's admins, then those added. */
-  admins(): ReadonlyArray<string> {
+  admins(strict = false): ReadonlyArray<string> {
     return [
-      ...new Set([...this.settings.envAdmins.map((one) => one.toLowerCase()), ...this.added()]),
+      ...new Set([
+        ...this.settings.envAdmins.map((one) => one.toLowerCase()),
+        ...this.added(strict),
+      ]),
     ]
   }
 

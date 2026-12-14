@@ -105,6 +105,7 @@ export async function sandbox(
   if (running >= 4) return { status: "error", error: "busy", logs: [] }
   const controller = new AbortController(),
     byName = new Map(tools.map((t) => [t.name, t]))
+  const warnings: string[] = []
   let logs: string[] = [],
     count = 0,
     worker: Worker | undefined,
@@ -128,7 +129,8 @@ export async function sandbox(
       thread.addEventListener("message", ({ data }: MessageEvent<FromWorker>) => {
         try {
           if (controller.signal.aborted) return
-          if (data.type === "done") return resolve(data.result)
+          if (data.type === "done")
+            return resolve({ ...data.result, logs: [...warnings, ...data.result.logs] })
           logs = data.logs
           for (const { id, name, args } of data.calls) {
             const tool = byName.get(name)
@@ -165,8 +167,19 @@ export async function sandbox(
       let batch: string[] = [],
         size = 2
       for (const tool of tools) {
-        const json = bounded(JSON.stringify(call ? { name: tool.name } : tool)),
-          bytes = Buffer.byteLength(json) + 1
+        let json = JSON.stringify(call ? { name: tool.name } : tool)
+        if (Buffer.byteLength(json) + 3 > limit) {
+          if (warnings.length < 10)
+            warnings.push(`Oversized tool ${tool.name.slice(0, 150)}: schema omitted`)
+          json = JSON.stringify({
+            ...tool,
+            description: tool.description.slice(0, 200),
+            inputSchema: {},
+            schemaOmitted: true,
+          })
+          if (Buffer.byteLength(json) + 3 > limit) continue
+        }
+        const bytes = Buffer.byteLength(json) + 1
         if (size + bytes > limit) {
           thread.postMessage(bounded(`[${batch.join(",")}]`), [])
           batch = []

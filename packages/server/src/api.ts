@@ -92,6 +92,7 @@ import type { AgentAsks } from "./agent-asks.ts"
 
 import {
   bindGrants,
+  snapshot,
   entries,
   forgetGrants,
   handoff,
@@ -101,7 +102,7 @@ import {
 import { OmpProjects } from "./omp-mcp.ts"
 import { stateDir } from "./store.ts"
 import { Gateway } from "./gateway/catalog.ts"
-import { admin } from "./gateway/http.ts"
+import { admin, gatewayContext } from "./gateway/http.ts"
 import { gatewayActions, botTarget, managed } from "./gateway/actions.ts"
 export interface ApiDeps {
   readonly gateway?: Gateway
@@ -488,17 +489,26 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const agentBase = () =>
     deps.browsers?.localBase() ?? lassoUrlFor(null).LASSO_URL ?? "http://127.0.0.1:8290"
   const projects = new OmpProjects(deps.store, agentBase, deps.ompHome)
-  // A resume takes the parked record before terminal.run and may put it back.
-  const resuming = new Set<string>()
+  const capture = (address: string) => JSON.stringify(snapshot(gateway, address) ?? null)
+  deps.parked.captureGateway(capture)
+  // A returned address can precede the fleet event. Keep its restriction until
+  // the terminal has actually appeared in a connected snapshot.
+  const awaitingFleet = new Map<string, number>()
+  const bind = (address: string, selected?: ReturnType<typeof selection>) => {
+    bindGrants(gateway, address, selected)
+    if (selected && !fleet().terminals.some((t) => t.address === address))
+      awaitingFleet.set(address, Date.now())
+  }
   deps.watchFleet?.((current) => {
     if (!current.connected) return
-    const live = new Set(current.terminals.filter((t) => t.live).map((t) => t.address))
-    projects.reconcile(live)
+    const present = new Set(current.terminals.map((t) => t.address))
+    for (const address of present) awaitingFleet.delete(address)
+    projects.reconcile(new Set(current.terminals.filter((t) => t.live).map((t) => t.address)))
     const missing = gateway.registry
       .custom()
       .filter((p) => p.startsWith("agent:"))
       .map((p) => p.slice(6))
-      .filter((address) => !live.has(address) && !resuming.has(address))
+      .filter((address) => !present.has(address) && !awaitingFleet.has(address))
     if (!missing.length) return
     const parked = new Set(deps.parked.list().map((p) => p.address))
     for (const address of missing) if (!parked.has(address)) forgetGrants(gateway, address)
@@ -781,7 +791,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     // Its channel is now lasso's own.
     const spec = bots.spec(name)
     const saved = bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
-    return { bot: saved, connected: { chat: connected.chat, tools: connected.tools } }
+    return { bot: saved, connected }
   }
 
   const botFields = {
@@ -1225,6 +1235,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (machine !== null || sdk)
             throw new ActionError("Gateway grants require a local Claude Code or omp agent")
           selected = selection(gateway, args)
+        } else {
+          const principal = gatewayContext.getStore()?.principal
+          if (principal?.startsWith("bot:")) {
+            const access = gateway.access(principal)
+            if (!access.private) selected = access
+          }
         }
         const handed = handAgent(machine, asked, harness, undefined, selected)
         const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
@@ -1358,7 +1374,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...(Object.keys(env).length > 0 ? { env } : {}),
           })
           const address = ran.address ?? null
-          if (address) bindGrants(gateway, address, undefined, selected)
+          if (address) bind(address, selected)
           // Named from its prompt in the background; the start never waits.
           const titling = args.autoTitle ?? naming.settings().agents
           if (address && title === "" && prompt !== "" && titling) {
@@ -2038,7 +2054,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const session = await deps.terminals.transcripts
           .session(found.address)
           .catch(() => undefined)
-        const parked = deps.parked.park(found, session)
+        const parked = deps.parked.park(found, session, capture(found.address))
         if (!parked) throw new ActionError("only an agent lasso started can be archived")
         try {
           await call("terminal.kill", { terminal: found.address })
@@ -2067,6 +2083,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (found.labels["lasso.kind"] !== "agent" || !found.cwd) {
           throw new ActionError("only an agent lasso started can be resumed")
         }
+        const selected = snapshot(gateway, found.address)
         // Its own session when lasso can still find it; else the folder's latest.
         const session = await Promise.resolve()
           .then(() => deps.terminals.transcripts.session(found.address))
@@ -2104,6 +2121,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels["lasso.browser"],
           labels["lasso.harness"],
           found.address,
+          selected,
         )
         Object.assign(env, handed.env)
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
@@ -2144,10 +2162,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(machine === null ? {} : { on: machine }),
           ...(Object.keys(env).length > 0 ? { env } : {}),
         })
-        if (ran.address) bindGrants(gateway, ran.address, found.address)
-        if (ran.address !== found.address) projects.release(found.address)
-        // Only its record goes: the worktree is the new terminal's folder.
-        await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
+        if (!ran.address) throw new ActionError("No terminal address returned")
+        if (ran.address !== found.address) {
+          bind(ran.address, selected)
+          projects.release(found.address)
+          // If removal fails, the finished terminal is still resumable.
+          await call("terminal.rm", { terminal: found.address }).then(
+            () => {
+              if (!awaitingFleet.has(found.address)) forgetGrants(gateway, found.address)
+            },
+            () => undefined,
+          )
+        }
         return { address: ran.address ?? null }
       },
     }),
@@ -2168,8 +2194,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ id, message }) => {
         const taken = deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
-        if (taken.parked.address) resuming.add(taken.parked.address)
         try {
+          const selected =
+            taken.row.gateway === null
+              ? taken.parked.address
+                ? snapshot(gateway, taken.parked.address)
+                : { servers: [], skills: [] }
+              : (JSON.parse(taken.row.gateway) as ReturnType<typeof selection> | null)
           const labels = resumedLabels(
             taken.params.labels as Record<string, string>,
             taken.parked.parkedMs,
@@ -2179,7 +2210,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             machine,
             labels["lasso.browser"],
             labels["lasso.harness"],
-            taken.parked.address,
+            undefined,
+            selected ?? undefined,
           )
           if (labels["lasso.harness"] === "omp") {
             taken.params.argv = ompArgv({
@@ -2204,25 +2236,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (handed.fallback)
             taken.params.env = { ...(taken.params.env as Record<string, string>), ...handed.env }
           const ran = await handed.run({ ...taken.params, labels })
-          if (taken.parked.address) resuming.delete(taken.parked.address)
           // A resume with no conversation to continue exits at once. The agent
           // must not vanish with it: if its terminal is gone within a few
           // seconds, it goes back on the parked list.
-          if (ran.address) {
-            const address = ran.address
-            bindGrants(gateway, address, taken.parked.address)
-            resuming.add(address)
-            setTimeout(() => {
-              resuming.delete(address)
-              if (!fleet().terminals.some((one) => one.address === address && one.live)) {
-                if (taken.parked.address) bindGrants(gateway, taken.parked.address, address)
-                deps.parked.restore(taken.row)
-              }
-            }, 8000)
-          }
-          return { address: ran.address ?? null }
+          if (!ran.address) throw new ActionError("No terminal address returned")
+          const address = ran.address
+          bind(address, selected ?? undefined)
+          setTimeout(() => {
+            if (!fleet().terminals.some((one) => one.address === address && one.live)) {
+              deps.parked.restore(taken.row)
+            }
+          }, 8000)
+          return { address }
         } catch (error) {
-          if (taken.parked.address) resuming.delete(taken.parked.address)
           deps.parked.restore(taken.row)
           throw error
         }
@@ -2288,7 +2314,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: ({ id }) => {
         const parked = deps.parked.list().find((one) => one.id === Number(id))
         if (!deps.parked.forget(Number(id))) throw new ActionError("not found", 404)
-        if (parked?.address) forgetGrants(gateway, parked.address)
+        if (
+          parked?.address &&
+          !terminal(parked.address) &&
+          (awaitingFleet.get(parked.address) ?? 0) <= parked.parkedMs
+        ) {
+          awaitingFleet.delete(parked.address)
+          forgetGrants(gateway, parked.address)
+        }
         return { ok: true }
       },
     }),
