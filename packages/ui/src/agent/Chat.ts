@@ -1603,6 +1603,7 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
     model.sdkLive[terminal.address]?.meta,
     terminal.labels,
     model.sdkLive[terminal.address]?.efforts,
+    model.world.providers,
   )
   const used = settings.used
   const percent = used === undefined ? 0 : Math.min(100, Math.round((used / settings.window) * 100))

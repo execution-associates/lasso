@@ -186,17 +186,7 @@ export function saveProviders(db: Database, input: unknown): Array<Provider> {
   return providers
 }
 
-/** `<provider>/<model>`: the provider's name, then the id as the provider knows it. */
-export function findModel(
-  providers: ReadonlyArray<Provider>,
-  id: string,
-): { provider: Provider; model: ProviderModel } | undefined {
-  const slash = id.indexOf("/")
-  if (slash <= 0) return undefined
-  const provider = providers.find((one) => one.name === id.slice(0, slash))
-  const model = provider?.models.find((one) => one.id === id.slice(slash + 1))
-  return provider && model ? { provider, model } : undefined
-}
+export { findModel } from "@lasso/protocol"
 
 export const keyLifeMs = 10 * 60_000
 const keys = new Map<string, { ref: string; value: string; readMs: number }>()

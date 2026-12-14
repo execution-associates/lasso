@@ -349,12 +349,16 @@ export function parseCodexModels(raw: unknown): Array<CodexModel> {
     const slug = str(one.slug)
     if (!/^[A-Za-z0-9._-]{1,120}$/.test(slug) || one.visibility === "hide") continue
     const messages = isObject(one.model_messages) ? one.model_messages : {}
-    const window = typeof one.context_window === "number" ? one.context_window : undefined
+    // Codex CLI's default can be smaller than the window its backend accepts.
+    const window = [one.max_context_window, one.context_window].find(
+      (value): value is number =>
+        typeof value === "number" && Number.isSafeInteger(value) && value > 0,
+    )
     const levels = efforts(one.supported_reasoning_levels)
     out.push({
       model: {
         id: slug,
-        ...(window && window > 0 ? { contextWindow: Math.floor(window) } : {}),
+        ...(window ? { contextWindow: window } : {}),
         reasoning: true,
         ...(levels ? { reasoningEfforts: levels } : {}),
       },
