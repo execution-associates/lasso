@@ -28,6 +28,7 @@ import { epoch, thread } from "../domain/chat.fixtures.ts"
 import { AppMessage } from "../messages.ts"
 import { nowRoute } from "../routes.ts"
 import { PaintChrome } from "../shell/chrome.ts"
+import { pageMotion } from "../shell/navigation.ts"
 
 const now = epoch + 3600_000
 const stub: Bot = {
@@ -67,6 +68,7 @@ const scene = () =>
     s.resolve(LoadThreads, AppMessage.LoadedThreads({ threads }))
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    s.expectMount(pageMotion(nowRoute))
     return s
   })
 

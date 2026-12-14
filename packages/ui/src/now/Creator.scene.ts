@@ -55,7 +55,7 @@ const props = {
 const defaults = {
   kind: "git" as const,
   project: "/w/lasso",
-  machine: "laptop",
+  machine: "devbox",
   // A profile a stored default once held: the dialog ignores it and opens on None.
   profile: "cyber",
   projects: {
@@ -186,6 +186,56 @@ describe("separate creation forms", () => {
 })
 
 describe("the new-agent dialog", () => {
+  it.effect("a remote Git launch needs an explicit choice to use the existing checkout", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, machine: "laptop" } }),
+        ),
+      )
+      const create = HtmlLocator.role("button", { name: "Create agent" })
+      s.expect(create).toBeDisabled()
+      s.expect(Locator.text("Worktrees are local only")).toExist()
+      s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
+        AttachPicker({ machine: "laptop" }),
+      )
+      settled(s.click(HtmlLocator.role("switch", { name: /new worktree/ })))
+      s.expect(create).toBeDisabled(false)
+      s.expect(HtmlLocator.role("switch", { name: "Archive when finished" })).toBeAbsent()
+    }),
+  )
+
+  it.effect("an offline default needs an explicit override, which closing does not save", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Creator, {
+        ...props,
+        machines: props.machines.map((one) => ({ ...one, ready: one.name !== "laptop" })),
+      })
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, machine: "laptop" } }),
+        ),
+      )
+      const machine = HtmlLocator.role("combobox", { name: "Machine" })
+      const create = HtmlLocator.role("button", { name: "Create agent" })
+      s.expect(machine).toBeAbsent()
+      s.expect(Locator.text("laptop is unavailable")).toExist()
+      s.expect(create).toBeDisabled()
+      s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
+        AttachPicker({ machine: "laptop" }),
+      )
+      settled(s.change(machine, "devbox"))
+      s.expectMount(AttachPicker({ machine: "" }))
+      s.expect(create).toBeDisabled(false)
+      s.expect(HtmlLocator.role("switch", { name: "Archive when finished" })).toExist()
+      s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
+      s.emitted(CreatorEvents.Closed())
+    }),
+  )
+
   it.effect(
     "a base behind its upstream holds Create until it is updated with it or kept as it is",
     () =>
@@ -210,7 +260,7 @@ describe("the new-agent dialog", () => {
             branch: "you/say-hi-0001",
             base: "",
             worktree: true,
-            machine: "laptop",
+            machine: "devbox",
             profile: "",
             command: "",
             prefix: "you",
@@ -254,7 +304,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          machine: "laptop",
+          machine: "devbox",
           profile: "",
           command: "",
           prefix: "you",
@@ -293,7 +343,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-bye-0002",
           base: "origin/main",
           worktree: true,
-          machine: "laptop",
+          machine: "devbox",
           profile: "",
           command: "",
           prefix: "you",
@@ -350,7 +400,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          machine: "laptop",
+          machine: "devbox",
           profile: "",
           command: "",
           prefix: "you",
@@ -400,7 +450,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          machine: "laptop",
+          machine: "devbox",
           profile: "",
           command: "",
           prefix: "you",
@@ -485,7 +535,7 @@ describe("the new-agent dialog", () => {
           branch: "you/fix-login-0001",
           base: "origin/main",
           worktree: true,
-          machine: "laptop",
+          machine: "devbox",
           profile: "",
           command: "",
           prefix: "you",
@@ -528,7 +578,7 @@ describe("the new-agent dialog", () => {
       s.childEmit(PickerField, "repository", PickerEvents.Chose({ value: "/w/api" }))
       settled(s)
       s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
-        AttachPicker({ machine: "laptop" }),
+        AttachPicker({ machine: "" }),
       )
       s.expect(field("Branch prefix")).toHaveValue("api")
       settled(s.childEmit(PickerField, "base", PickerEvents.Chose({ value: "origin/release-2" })))
@@ -544,7 +594,7 @@ describe("the new-agent dialog", () => {
           branch: "api/fix-login-0001",
           base: "origin/release-2",
           worktree: true,
-          machine: "laptop",
+          machine: "devbox",
           profile: "",
           command: "",
           prefix: "api",
@@ -579,7 +629,7 @@ describe("the new-agent dialog", () => {
           ),
         )
         s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
-          AttachPicker({ machine: "laptop" }),
+          AttachPicker({ machine: "" }),
         )
         s.expect(field("Extra CLI args")).toHaveValue("--verbose")
         s.click(HtmlLocator.role("switch", { name: "Start in plan mode" }))
@@ -599,7 +649,7 @@ describe("the new-agent dialog", () => {
             branch: "you/look-0001",
             base: "origin/main",
             worktree: true,
-            machine: "laptop",
+            machine: "devbox",
             profile: "",
             command: "",
             prefix: "you",
@@ -631,7 +681,7 @@ describe("the new-agent dialog", () => {
       s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toExist()
       s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
-        AttachPicker({ machine: "laptop" }),
+        AttachPicker({ machine: "" }),
       )
       s.expect(HtmlLocator.role("option", { name: "None" })).toExist()
       s.expect(Locator.text("Runs on your Claude Code subscription.")).toExist()
@@ -723,7 +773,7 @@ describe("a refused Create", () => {
       )
       s.childEmit(ModelPicker, "claude", ModelPickerEvents.Chose({ value: "sonnet" }))
       s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
-        AttachPicker({ machine: "laptop" }),
+        AttachPicker({ machine: "" }),
       )
       s.type(field("Extra CLI args"), "--verbose")
       s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })

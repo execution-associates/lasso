@@ -464,11 +464,11 @@ test("the appearance is kept for every browser, and checked", async () => {
     prefs: { mine: { texture: "grain", backdrop: "none", dim: 0.2 } },
   }
   // A theme of the person's own goes to its file; the read serves it from there.
-  const themes = [{ ...exampleTheme, id: "mine", name: "Mine" }]
+  const themes = [{ ...exampleTheme, id: "mine", name: "Mine", texture: "off" }]
   expect((await w.http("PUT", "appearance", { appearance, themes })).status).toBe(200)
   const read = (await w.http("GET", "appearance")).json
   expect(read.appearance).toEqual(appearance)
-  // The example's grain is off, not lasso's default, so the file keeps it.
+  // The file keeps an explicit opt-out of the default grain.
   expect(read.themes).toEqual([{ ...themes[0], file: "mine.json" }])
   expect(
     (await w.http("PUT", "appearance", { appearance: { ...appearance, mode: "loud" }, themes }))

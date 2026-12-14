@@ -1,6 +1,6 @@
 import { GroupName, Kicker } from "../ui/Kicker.ts"
 import type { View } from "@effect/ui"
-import { Icon } from "../icons.ts"
+import { Icon, type IconName } from "../icons.ts"
 import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
 import {
@@ -1073,22 +1073,23 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     (bot) => botState(model.world, bot) === "needs-you",
   ).length
   const agentsNeed = ownAgents(model.world).filter((t) => attention(t) === "needs-you").length
-  const tab = (to: string, label: string, on: boolean, count: number) =>
+  const tab = (to: string, label: string, icon: IconName, on: boolean, count: number) =>
     h.a
       .class(
-        "tabbar-tab flex min-h-touch-2 min-w-0 flex-1 items-center justify-center gap-2 px-2 text-13 font-medium no-underline",
-        on ? "tabbar-tab-on rounded-t-control bg-here text-strong" : "text-muted hover:text-strong",
+        "tabbar-tab flex min-h-touch-2 min-w-0 flex-col items-center justify-center text-11 font-medium no-underline",
+        on ? "tabbar-tab-on text-strong" : "text-muted hover:text-strong",
       )
       .attr("href", to)
       .attr("aria-current", on ? "page" : undefined)
+      .attr("aria-label", count > 0 ? `${label}, ${count} need you` : label)
       .children(
-        h.span.class("tabbar-label truncate-1").children(label),
-        count > 0
-          ? Badge(h, String(count), "accent", "tabbar-count").attr(
-              "aria-label",
-              `${count} need you`,
-            )
-          : false,
+        h.span
+          .class("tabbar-icon relative")
+          .children(
+            Icon(h, icon),
+            count > 0 && Badge(h, count > 99 ? "99+" : String(count), "accent", "tabbar-count"),
+          ),
+        h.span.class("tabbar-label max-w-full truncate-1").children(label),
       )
   return h.nav
     .class("tabbar hidden flex-none items-stretch border-t border-faint bg-plate-deep max-md:flex")
@@ -1097,15 +1098,26 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
       paddingInline: "calc(env(safe-area-inset-bottom) * 0.5)",
     })
     .children(
-      tab(href(nowRoute), "Now", place.kind === "now", needs),
-      tab(href(botsRoute), "Bots", place.kind === "bots" || place.kind === "bot", botsNeed),
-      tab(
-        href(agentsRoute),
-        "Agents",
-        place.kind === "agents" || place.kind === "agent",
-        agentsNeed,
-      ),
-      tab(href(settingsRoute()), "Settings", place.kind === "settings", 0),
+      h.div
+        .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-cols-4")
+        .children(
+          tab(href(nowRoute), "Now", "now", place.kind === "now", needs),
+          tab(
+            href(botsRoute),
+            "Bots",
+            "bots",
+            place.kind === "bots" || place.kind === "bot",
+            botsNeed,
+          ),
+          tab(
+            href(agentsRoute),
+            "Agents",
+            "terminal",
+            place.kind === "agents" || place.kind === "agent" || place.kind === "parked",
+            agentsNeed,
+          ),
+          tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
+        ),
       // Search, as ⌘K: an icon, narrower than the tabs.
       h.button
         .class(

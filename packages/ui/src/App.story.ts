@@ -1717,7 +1717,6 @@ describe("the app", () => {
         {
           change: {
             kind: "git",
-            machine: null,
             profile: null,
             harness: "claude",
             extraArgs: null,
@@ -1787,12 +1786,7 @@ describe("the app", () => {
         assert.isNull(s.model.awaiting)
         assert.strictEqual(s.model.notice?.text, "Started htop")
         assert.strictEqual(s.model.notice?.open, "t4")
-        assert.deepInclude(
-          s.pending.find((one) => one.command.name === SaveAgentDefaults.name)?.command
-            .args as object,
-          { change: { machine: null } },
-        )
-        s.resolve(SaveAgentDefaults, Component.noop)
+        assert.isFalse(s.pending.some((one) => one.command.name === SaveAgentDefaults.name))
         s.send(AppMessage.ClosedCreator())
         s.send(AppMessage.OpenedCreator({ kind: "last", path: "" }))
         assert.strictEqual(s.model.creator.kind, "git")
@@ -1963,6 +1957,21 @@ describe("the app", () => {
       })
       send(AppMessage.ResetText({ part: "terminal" }))
       assert.deepStrictEqual(s.model.appearance.text, { chat: { size: 16 } })
+    }),
+  )
+
+  it.effect("switching texture off while the first image renders discards the late result", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = s.model.appearance.dark
+      s.send(AppMessage.PickedTexture({ id, texture: "full" })).keepPending(RenderTexture)
+      const draw = s.pending.find((one) => one.command.name === RenderTexture.name)
+      assert.ok(draw)
+      const { key } = draw.command.args as { key: string }
+      s.send(AppMessage.PickedTexture({ id, texture: "off" }))
+      s.resolve(RenderTexture, AppMessage.TexturesDrawn({ key, glow: "", grain: "" }))
+      assert.strictEqual(s.model.fx.key, "")
+      assert.isFalse(s.pending.some((one) => one.command.name === RenderTexture.name))
     }),
   )
 

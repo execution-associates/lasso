@@ -73,7 +73,7 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
         onEmit,
       })
     case "agents":
-      return AgentsSection(h, { props: { providers: world.providers }, onEmit })
+      return AgentsSection(h, { props: { core: world.core, machines: world.machines }, onEmit })
     case "machines":
       return MachinesSection(h, { props: { core: world.core, runs: runsByMachine(model) }, onEmit })
     case "gateway":

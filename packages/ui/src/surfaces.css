@@ -1,0 +1,301 @@
+/* A grazing light along raised edges. Keep highlights on the surfaces, never
+   over the text, and leave the theme in charge of corners and elevation. */
+.app {
+  --settle: cubic-bezier(0.18, 0.84, 0.24, 1);
+  --glint: rgb(255 255 255 / 10%);
+  --shade: color-mix(in srgb, var(--fx-ink) 22%, transparent);
+  --bevel: inset 0 1px var(--glint), inset 0 -1px var(--shade);
+  --satin: linear-gradient(165deg, var(--glint), transparent 42%);
+  --surface-grain: none;
+  --selection: color-mix(in srgb, var(--peach) 14%, var(--fill));
+}
+
+.app[data-scheme="light"] {
+  --glint: rgb(255 255 255 / 32%);
+  --shade: color-mix(in srgb, var(--fx-ink) 14%, transparent);
+}
+
+/* A single image behind a pair of long lists can compete with the answers.
+   Diffuse the wallpaper inside each card, leaving the gutters sharp. */
+.app[data-glass][data-backdrop="whole"] .cards-slide > .card {
+  backdrop-filter: blur(14px) saturate(1.15);
+}
+
+.app[data-fx] {
+  --surface-grain: var(--fx-grain);
+}
+
+.app :is(.card, [data-panel], .list-section) {
+  background-image: var(--surface-grain), var(--satin);
+  box-shadow: var(--bevel), var(--lift, 0 0 transparent);
+}
+
+.app .card-focused {
+  background-image:
+    var(--surface-grain), radial-gradient(ellipse at 0 0, var(--peach-tint), transparent 65%),
+    var(--satin);
+}
+
+.app .compose-box {
+  background-image: var(--satin);
+  box-shadow: var(--bevel);
+}
+
+.field:focus-visible {
+  box-shadow: 0 0 0 3px var(--peach-tint);
+}
+
+@media (width < 860px) {
+  .palette-item .palette-meta {
+    max-width: 25vw;
+  }
+}
+
+.app .compose-box:focus-within {
+  border-color: var(--peach);
+  box-shadow: 0 0 0 3px var(--peach-tint);
+}
+
+.control-raised {
+  background-image: linear-gradient(var(--fill), transparent);
+  box-shadow: inset 0 1px var(--fill);
+}
+
+.control-primary {
+  box-shadow:
+    var(--bevel),
+    0 2px 4px -1px var(--shade);
+}
+
+.seg-on,
+.pane-tab-on,
+.pane-switch-on,
+.rail .row-link[aria-current="page"],
+.tabbar-tabs::before {
+  background-color: var(--selection);
+  background-image: var(--satin);
+  box-shadow:
+    inset 0 0 0 1px var(--peach-tint),
+    var(--bevel);
+}
+
+:is(.seg-item, .tabbar-tab, .row-link):focus-visible {
+  outline-offset: -2px;
+}
+
+/* Four equal tracks. Search has its own target outside the moving selection.
+   The inset follows the same safe area as the links, including in standalone. */
+.tabbar-tabs::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto calc(env(safe-area-inset-bottom) * 0.4) 0;
+  width: 25%;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+  border-radius: calc(var(--r-surface, 0px) + 4px);
+  pointer-events: none;
+}
+
+.tabbar-tabs:has(:nth-child(2).tabbar-tab-on)::before {
+  transform: translateX(100%);
+}
+.tabbar-tabs:has(:nth-child(3).tabbar-tab-on)::before {
+  transform: translateX(200%);
+}
+.tabbar-tabs:has(:nth-child(4).tabbar-tab-on)::before {
+  transform: translateX(300%);
+}
+
+.tabbar-icon .glyph,
+.tabbar-search .glyph {
+  width: 20px;
+  height: 20px;
+}
+
+.tabbar-tab-on .glyph {
+  color: var(--peach);
+  stroke-width: 2.4;
+}
+
+.tabbar-count {
+  position: absolute;
+  top: -5px;
+  left: 75%;
+  min-width: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--ink-deep);
+}
+
+:is(.control, .seg-item, .tabbar-tab, .tabbar-search, .row-link) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(.control-raised, .row-link, .seg-item, .tabbar-search):not(:disabled):active {
+  background-color: var(--here);
+}
+
+/* Effect UI commits the new layout once. The browser moves the snapshots,
+   so xterm fits the final width without reflowing at every intermediate size. */
+@media (width >= 860px) and (prefers-reduced-motion: no-preference) {
+  .app > :is(.rail, .rail-strip) {
+    view-transition-name: sidebar;
+  }
+  .app > .main {
+    view-transition-name: workspace;
+  }
+  .rail-toggle {
+    view-transition-name: sidebar-toggle;
+  }
+  ::view-transition-group(*) {
+    animation-duration: 260ms;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  ::view-transition-image-pair(sidebar),
+  ::view-transition-image-pair(workspace) {
+    overflow: clip;
+  }
+  ::view-transition-old(sidebar),
+  ::view-transition-new(sidebar),
+  ::view-transition-old(workspace),
+  ::view-transition-new(workspace) {
+    height: 100%;
+    object-fit: none;
+    object-position: left top;
+  }
+  /* Let the labels clear before the icon strip comes into focus. */
+  ::view-transition-old(sidebar) {
+    animation: rail-out 100ms ease-out both;
+  }
+  ::view-transition-new(sidebar) {
+    animation: rail-in 180ms 55ms ease-out both;
+  }
+  @keyframes rail-out {
+    to {
+      opacity: 0;
+      translate: -6px 0;
+    }
+  }
+  @keyframes rail-in {
+    from {
+      opacity: 0;
+      translate: -6px 0;
+    }
+  }
+  /* Pin the wallpaper and slide the wider workspace behind the moving edge.
+     Keep the two text layouts from blending together. */
+  ::view-transition-old(root),
+  :root:active-view-transition-type(rail-close)::view-transition-old(workspace),
+  :root:active-view-transition-type(rail-open)::view-transition-new(workspace) {
+    display: none;
+  }
+  ::view-transition-new(root),
+  :root:active-view-transition-type(rail-close)::view-transition-new(workspace),
+  :root:active-view-transition-type(rail-open)::view-transition-old(workspace) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+}
+
+/* Keep the header and launch actions in reach when Advanced exceeds the sheet. */
+.creator-body > * {
+  flex-shrink: 0;
+}
+
+.creator-disclosure {
+  padding-inline: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.rail-settings, .tabbar-tab) .glyph-gear {
+    transition: rotate 280ms var(--settle);
+  }
+  :is(.rail-settings, .tabbar-tab)[aria-current="page"] .glyph-gear {
+    rotate: 60deg;
+  }
+  .creator-advanced {
+    transition:
+      opacity 160ms ease-out,
+      translate 180ms var(--settle);
+    @starting-style {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+
+  .tabbar-tabs::before {
+    transition: transform 260ms var(--settle);
+  }
+
+  :is(
+    .control,
+    .seg-item,
+    .pane-tab,
+    .pane-switch-item,
+    .settings-tab,
+    .row-link,
+    .tabbar-tab,
+    .tabbar-icon,
+    .field,
+    .compose-box,
+    .card
+  ) {
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      color 120ms ease-out,
+      box-shadow 160ms ease-out,
+      scale 180ms var(--settle);
+  }
+
+  .control:not(:disabled):active,
+  .tabbar-tab:active .tabbar-icon {
+    scale: 0.96;
+    transition-duration: 60ms;
+  }
+
+  /* The kit keeps portals mounted until their popup settles, including on
+     interrupted closes. Don't animate the positioner or disturb its anchor. */
+  :is(.modal-popup, .modal-backdrop, .menu, .picker-popup, .tip-popup) {
+    transition:
+      opacity 140ms ease-out,
+      transform 200ms var(--settle);
+  }
+
+  :is(.menu, .picker-popup, .tip-popup) {
+    transform-origin: var(--transform-origin, center top);
+  }
+
+  :is(.modal-popup, .modal-backdrop, .menu, .picker-popup, .tip-popup):is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+    opacity: 0;
+  }
+
+  :is(.modal-popup, .menu, .picker-popup, .tip-popup):is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+    transform: scale(0.975);
+  }
+
+  :is(.modal-popup, .modal-backdrop, .menu, .picker-popup, .tip-popup)[data-ending-style] {
+    transition-duration: 100ms;
+    transition-timing-function: ease-in;
+  }
+
+  @media (width < 860px) {
+    .modal-viewport[data-place="sheet"]
+      .modal-popup:is([data-starting-style], [data-ending-style]) {
+      transform: translateY(32px);
+    }
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .app[data-glass][data-backdrop="whole"] .cards-slide > .card {
+    background: var(--ink-deep);
+    backdrop-filter: none;
+  }
+}

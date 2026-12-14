@@ -304,7 +304,7 @@ export const exampleTheme: ThemeFile = {
     focusRing: 2,
     density: "regular",
   },
-  texture: "off",
+  texture: "subtle",
 }
 
 /**
@@ -502,7 +502,6 @@ export const ocaiTheme: ThemeFile = {
     density: "regular",
   },
   wallpapersFrom: "ocai",
-  texture: "off",
 }
 
 /** Lasso's two built-in themes as files, by id. */

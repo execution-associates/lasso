@@ -1,6 +1,6 @@
 import { UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Provider } from "@lasso/protocol"
+import { Machine } from "@lasso/protocol"
 import { Schema } from "effect"
 import { PanelStack } from "../ui/Panel.ts"
 import { SettingsPart, SettingsSectionEvents } from "./events.ts"
@@ -21,7 +21,7 @@ const M = AgentsSectionMessage
  */
 export const AgentsSection = Html.component({
   name: "AgentsSection",
-  props: Schema.Struct({ providers: Schema.Array(Provider) }),
+  props: Schema.Struct({ core: Schema.String, machines: Schema.Array(Machine) }),
   model: Schema.Struct({}),
   message: AgentsSectionMessage,
   events: SettingsSectionEvents,
@@ -35,14 +35,14 @@ export const AgentsSection = Html.component({
   view: (h) =>
     PanelStack(
       h,
-      RepoRootsPanel(h, {
-        props: {},
+      NewAgentViewPanel(h, {
+        props: h.props,
         onEmit: {
           Noticed: ({ text }) => M.Noticed({ text }),
           Changed: ({ what }) => M.Changed({ what }),
         },
       }),
-      NewAgentViewPanel(h, {
+      RepoRootsPanel(h, {
         props: {},
         onEmit: {
           Noticed: ({ text }) => M.Noticed({ text }),
