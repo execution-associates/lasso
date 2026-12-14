@@ -58,6 +58,8 @@ function world(
     judge?: string
     /** The session's open asks, as lasso lists them. */
     open?: unknown[]
+    /** The asks the band lists (`/mine/open`); a test empties it as the person answers. */
+    band?: unknown[]
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
     /** The draft bridge's lasso: the requests it answers in turn, and the box. */
@@ -174,6 +176,7 @@ function world(
       return answer({})
     }
     if (path === "/api/agent-asks/mine?state=open") return answer({ asks: o.open ?? [] })
+    if (path === "/api/agent-asks/mine/open") return answer({ asks: o.band ?? [] })
     if (path === "/api/agent-asks/mine" && method === "POST") {
       return answer({ ask_id: `aask_h${++filed}`, state: "open", wait_command: "w" }, 201)
     }
@@ -321,6 +324,26 @@ describe("finding lasso", () => {
       traits: [],
     })
     expect(composed.sections.map((one: any) => one.id)).toEqual(["intro", "lasso:asks"])
+  })
+
+  test("an ask the band shows is listed again as a turn starts and at each step: one answered in chat leaves it", async ($, on) => {
+    const o = {
+      band: [{ id: "ask_1", question: "Send it?", options: [], allow_other: true }] as unknown[],
+    }
+    const w = world(on, o)
+    const looks = () => w.sent.filter((one) => one.url.endsWith("/api/agent-asks/mine/open")).length
+    await start($)
+    await settle()
+    expect(looks()).toBe(1)
+    // The person answers in chat, and that message starts the bot's turn.
+    o.band = []
+    await nextTurn($)
+    await settle()
+    expect(looks()).toBe(2)
+    // Nothing is shown now, so a later turn asks lasso nothing.
+    await nextTurn($)
+    await settle()
+    expect(looks()).toBe(2)
   })
 
   test("LASSO_URL is the lasso that started the session: no probe", async ($, on) => {

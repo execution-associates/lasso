@@ -419,9 +419,18 @@ async function onDenied($: EngineInterface, e: any, next: any) {
   return result
 }
 
-/** A bot's asks are settled in chat, which types nothing here: each turn's end looks again. */
+/**
+ * Looks again while an ask is shown. A bot's asks are settled in chat, which
+ * types nothing here, and the answer is what starts its next turn: the turn's
+ * start, each of its steps and its end look, so the band never offers an ask
+ * the person has answered for as long as the turn runs.
+ */
+async function followAsks($: EngineInterface): Promise<void> {
+  if (local && shownAsks.length > 0) await reloadAsks($)
+}
+
 async function onTurnComplete($: EngineInterface, e: any, next: any) {
-  if (local && shownAsks.length > 0) void reloadAsks($)
+  void followAsks($)
   if (e.agentId === undefined) void tellTurn($, true)
   return next(e)
 }
@@ -749,6 +758,7 @@ async function refreshWorkers($: EngineInterface, dial = false) {
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   // A dialog a hook mirrored is behind this session now.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
+  if (e.agentId === undefined) void followAsks($)
   if (e.agentId === undefined) void tellTurn($, false)
   if (e.agentId === undefined) {
     turns += 1
@@ -763,6 +773,7 @@ async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerato
   // The model's next step: a permission prompt before it was answered in the terminal.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   if (e.agentId === undefined) void takeQueued($)
+  if (e.agentId === undefined) void followAsks($)
   return yield* next(e)
 }
 
