@@ -9,10 +9,12 @@ Run this from inside a lasso agent whose checkout's branch holds a finished feat
 
 **Merging into main publishes it.** A `post-commit`/`post-merge` hook on the host may push `main` to origin the moment it moves. Everything is therefore verified on the feature branch with main already merged into it, where a break costs nothing.
 
+An explicit request to wrap authorizes the full release of this feature, including merge, push, tag, deploy, mod publication and closing this agent. Do not ask for confirmation again. Ask only when a decision only the user can make blocks safe completion, such as a conflict where either resolution would discard someone’s work.
+
 ## 0. Preconditions and the lock
 
 1. `feature=$(git branch --show-current)`. Stop if it is `main` or empty.
-2. Commit uncommitted changes that belong to the feature. Ask about anything unrelated.
+2. Commit only changes that belong to the feature. Leave unrelated work intact and out of the release.
 3. `MAIN=$(git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch refs\/heads\/main$/{print w}')`. Stop if it is empty.
 4. One wrap at a time. The lock is a directory every checkout sees:
 
@@ -38,7 +40,7 @@ The session that wrote the change is the worst one to judge it, so a reviewer th
 
 - **Docs, copy, release notes, comments only:** no review; go on to verify.
 - **Ordinary changes:** one fresh-context review. Run the `code-review` skill at `medium` on the branch, or start a subagent that gets only the diff and this repo's CLAUDE.md, never this conversation's reasoning. Fix what it confirms, commit, and note what you dismissed and why.
-- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, `lasso.db` migrations, `deploy.sh` or `install.sh`. Review at `high`, fix, then ask the person (`ask_user`) with the findings before step 4. Do not merge until they answer.
+- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, `lasso.db` migrations, `deploy.sh` or `install.sh`. Review at `high`, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
 
 ## 3. Verify
 
