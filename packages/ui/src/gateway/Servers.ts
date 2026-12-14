@@ -288,6 +288,8 @@ const RefreshAll = Command.make(
 )
 const needsSignIn = (s: GatewayView) => s.enabled && s.auth === "oauth" && s.status === "needs_auth"
 const statusLabel = (s: GatewayView["status"]) => (s === "needs_auth" ? "needs sign-in" : s)
+/** A row's name for a screen reader: what is shown, its state, and what a press does. */
+const opens = (s: GatewayView) => `${s.name}, ${statusLabel(s.status)}: details for ${s.id}`
 const authShort = { oauth: "OAuth", bearer: "Bearer", headers: "Headers", none: "None" } as const
 const markOf: Record<GatewayView["status"], MarkKind> = {
   connected: "connected",
@@ -519,8 +521,17 @@ export const Servers = Html.component({
       { title: "Disabled", scope: "Disabled", of: (s: GatewayView) => s.status === "disabled" },
     ] as const
     const query = m.query.trim().toLowerCase()
+    // A scope emptied by a sign-in or an Enable loses its control, so it reads as All.
+    const scope =
+      m.scope === "Needs attention"
+        ? servers.some(attention)
+          ? m.scope
+          : "All"
+        : m.scope === "Disabled" && !count("disabled")
+          ? "All"
+          : m.scope
     const shown = groups
-      .filter((g) => m.scope === "All" || m.scope === g.scope)
+      .filter((g) => scope === "All" || scope === g.scope)
       .map((g) => ({
         title: g.title,
         servers: servers.filter(
@@ -576,7 +587,7 @@ export const Servers = Html.component({
                   "gw-open truncate-1 text-left text-13 font-medium text-strong cursor-pointer",
                 )
                 .attr("type", "button")
-                .attr("aria-label", `Details for ${id}`)
+                .attr("aria-label", opens(server))
                 .on("click", M.Toggled({ id }))
                 .children(server.name),
               m.busy === id && Spinner(h),
@@ -598,7 +609,9 @@ export const Servers = Html.component({
                 (server.status !== "connected" && statusLabel(server.status)),
             ),
           note(server) &&
-            h.p.class("col-span-full pb-2 text-12 wrap-anywhere text-bad").children(note(server)),
+            h.p
+              .class("gw-end col-span-full pb-2 text-12 wrap-anywhere text-bad")
+              .children(note(server)),
         )
     }
     const sideRow = (server: GatewayView) =>
@@ -610,7 +623,7 @@ export const Servers = Html.component({
           )
           .attr("type", "button")
           .attr("aria-current", server.id === m.selected ? "true" : undefined)
-          .attr("aria-label", `Details for ${server.id}`)
+          .attr("aria-label", opens(server))
           .on("click", M.Toggled({ id: server.id }))
           .children(
             Mark(h, markOf[server.status], false),
@@ -754,13 +767,13 @@ export const Servers = Html.component({
               .attr("aria-label", "Find a server")
               .value(m.query)
               .on("input", ({ value }) => M.Filtered({ query: value })),
-            scopes.some(([scope, n]) => scope !== "All" && n > 0) &&
+            scopes.some(([label, n]) => label !== "All" && n > 0) &&
               Segmented(h, {
                 label: "Show",
-                items: scopes.map(([scope, n]) => ({
-                  label: scope,
-                  on: m.scope === scope,
-                  message: M.PickedScope({ scope }),
+                items: scopes.map(([label, n]) => ({
+                  label,
+                  on: scope === label,
+                  message: M.PickedScope({ scope: label }),
                   count: n,
                 })),
               }),
