@@ -18,6 +18,7 @@ import { join } from "node:path"
 import { type DialogQuestion, mainTurnEnded } from "@lasso/protocol"
 import {
   importedAsks,
+  ompBlobPath,
   ompImportScript,
   ompSessionId,
   ompSessionPath,
@@ -199,6 +200,9 @@ export const largeReadScript = [
   '[ "$(z "$1")" = "$s" ] || e=2',
   'printf "\\n%s %s %s %s\\n" "$n" "$s" "$e" "$f"',
 ].join("; ")
+
+/** The largest omp blob read: what machine.exec's 8 MB of output holds. */
+const blobMax = 8_388_000
 
 export class Transcripts {
   private readonly sessions = new Map<string, { at: number; session: Session | undefined }>()
@@ -717,7 +721,28 @@ export class Transcripts {
     } catch {
       return undefined
     }
-    return imageOf(session.kind === "omp" ? ompToClaude(value) : [value], Number(match[3]))
+    const found = imageOf(session.kind === "omp" ? ompToClaude(value) : [value], Number(match[3]))
+    if (!found || session.kind !== "omp") return found
+    // omp keeps an image's bytes beside its sessions and names them in the record.
+    const blob = ompBlobPath(session.path, found.data)
+    return blob ? this.blob(session, blob, found.mediaType) : found
+  }
+
+  /** One of omp's blobs as base64, or undefined when it is missing or past machine.exec's 8 MB of output. */
+  private async blob(
+    session: Pick<Session, "machine">,
+    path: string,
+    mediaType: string,
+  ): Promise<{ mediaType: string; data: string } | undefined> {
+    const ran = await this.call<{ code: number | null; stdout: string }>("machine.exec", {
+      argv: ["head", "-c", String(blobMax + 1), "--", path],
+      timeout: 30,
+      ...(session.machine === null ? {} : { on: session.machine }),
+    })
+    // machine.exec hands its output over as base64: the blob's own.
+    if (ran.code !== 0 || ran.stdout === "" || (ran.stdout.length / 4) * 3 > blobMax)
+      return undefined
+    return { mediaType, data: ran.stdout }
   }
 
   /**

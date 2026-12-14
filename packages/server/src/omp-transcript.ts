@@ -149,6 +149,17 @@ const taskJobs = (details: Json) => {
   return ids.flatMap((id) => (typeof id === "string" ? [{ id, text: "", status: state }] : []))
 }
 
+/**
+ * Where omp keeps the bytes a record names `blob:sha256:<hash>`: in `blobs`
+ * beside the `sessions` folder its transcript is in. Undefined for anything
+ * else, such as base64 the record carries itself.
+ */
+export function ompBlobPath(session: string, data: string): string | undefined {
+  const hash = /^blob:sha256:([0-9a-f]{64})$/.exec(data)?.[1]
+  const at = session.lastIndexOf("/sessions/")
+  return hash && at >= 0 ? `${session.slice(0, at)}/blobs/${hash}` : undefined
+}
+
 const unfinished: Record<string, true> = {
   pending: true,
   queued: true,
