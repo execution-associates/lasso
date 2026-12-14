@@ -6,12 +6,11 @@
 // back, and Claude Code says so in a dialog that holds the first checked
 // action until someone presses Enter, which from lasso's phone UI nobody can.
 //
-// Until Claude Code's own built-in check ends (2027-02-16), such a session
-// keeps auto mode and is told not to ask the server: the built-in check runs
-// on the session's own model through the gateway, with no dialog. From then
-// on auto mode would ask before, or refuse, every checked action (refuse for
-// subagents), so the session starts in accept edits mode instead, whose
-// prompts are ordinary permission dialogs that lasso answers.
+// Such a session starts in bypass permissions mode, as lasso's bots do, so
+// no check runs and nothing holds it. Claude Code ends its built-in check
+// for gateway sessions on 2027-02-16 anyway, after which auto mode would ask
+// before, or refuse, every checked action. A dialog that still opens (the
+// person switching to auto mode) takes Enter or Esc from its card.
 //
 // A model on an Anthropic-format provider is passed through untouched,
 // header, field and results, so its session is left as it is.
@@ -19,9 +18,6 @@ import type { Database } from "bun:sqlite"
 import type { Provider } from "@lasso/protocol"
 import { codexName } from "./llm/codex.ts"
 import { listProviders } from "./llm/providers.ts"
-
-/** When Claude Code stops running its built-in auto mode check for gateway sessions. */
-export const builtInCheckEndsMs = Date.UTC(2027, 1, 16)
 
 /**
  * Whether a gateway model is answered by a provider that does not speak
@@ -36,27 +32,23 @@ export function translatedModel(providers: ReadonlyArray<Provider>, id: string):
 }
 
 export interface GatewayMode {
-  readonly env: Readonly<Record<string, string>>
   /** Flags for `claude`, before any `--resume`. */
   readonly args: ReadonlyArray<string>
 }
 
-const none: GatewayMode = { env: {}, args: [] }
+const none: GatewayMode = { args: [] }
 
 /**
  * What a session on lasso's gateway starts with so no auto mode dialog holds
  * it: nothing for a pass-through model, nor where the launch already picks a
- * permission mode (plan mode).
+ * permission mode (plan mode, which may exit into bypass).
  */
 export function gatewayMode(options: {
   readonly translated: boolean
-  readonly nowMs: number
   readonly modeChosen: boolean
 }): GatewayMode {
-  if (!options.translated) return none
-  if (options.nowMs < builtInCheckEndsMs)
-    return { env: { CLAUDE_CODE_AUTO_MODE_SERVER: "0" }, args: [] }
-  return options.modeChosen ? none : { env: {}, args: ["--permission-mode", "acceptEdits"] }
+  if (!options.translated || options.modeChosen) return none
+  return { args: ["--permission-mode", "bypassPermissions"] }
 }
 
 /** The mode for a session whose environment is `env`: on the gateway at `gatewayUrl`, or not. */
@@ -64,13 +56,12 @@ export function gatewayModeFor(
   db: Database,
   env: Readonly<Record<string, string>>,
   gatewayUrl: string | undefined,
-  options: { readonly nowMs?: number; readonly modeChosen?: boolean } = {},
+  options: { readonly modeChosen?: boolean } = {},
 ): GatewayMode {
   const model = env.ANTHROPIC_MODEL
   if (gatewayUrl === undefined || env.ANTHROPIC_BASE_URL !== gatewayUrl || !model) return none
   return gatewayMode({
     translated: translatedModel(listProviders(db), model),
-    nowMs: options.nowMs ?? Date.now(),
     modeChosen: options.modeChosen ?? false,
   })
 }

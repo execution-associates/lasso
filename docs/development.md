@@ -174,10 +174,8 @@ a door on lasso's server so its token never reaches a browser.
     An Anthropic-format provider gets auto mode's server-side check as Claude
     Code sends it (`anthropic-beta`, `safeguards`) and returns
     `safeguard_results` untouched. A translated model cannot carry that
-    check, so `gateway-mode.ts` starts its sessions with
-    `CLAUDE_CODE_AUTO_MODE_SERVER=0` until Claude Code's built-in check ends
-    on 2027-02-16, and in accept edits mode from then on: no auto mode
-    notice holds them. Any dialog lasso cannot read takes Enter or Esc from
+    check, so `gateway-mode.ts` starts its sessions in bypass permissions
+    mode: no auto mode notice holds them. Any dialog lasso cannot read takes Enter or Esc from
     its card (`press_dialog_key`).
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent

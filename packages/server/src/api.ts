@@ -125,8 +125,6 @@ export interface ApiDeps {
   readonly browsers?: BrowserDeps
   /** Lasso's model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
-  /** The clock gateway sessions read their permission mode by (gateway-mode.ts); tests set it. */
-  readonly now?: () => number
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
@@ -1113,10 +1111,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
           const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
-            nowMs: (deps.now ?? Date.now)(),
             modeChosen: args.planMode === true,
           })
-          Object.assign(env, mode.env)
           claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
         }
         if (!omp && !sdk) await tapInto(machine, env, labels)
@@ -1997,11 +1993,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...handed.claude,
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
-            nowMs: (deps.now ?? Date.now)(),
-          })
-          Object.assign(env, mode.env)
-          argv = withGatewayArgs(claude, mode)
+          argv = withGatewayArgs(claude, gatewayModeFor(deps.store, env, deps.gatewayUrl))
         }
         const ran = await deps.runProgram({
           argv,
@@ -2056,10 +2048,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
           if (labels["lasso.harness"] !== "omp" && taken.params.env) {
             const env = taken.params.env as Record<string, string>
-            const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
-              nowMs: (deps.now ?? Date.now)(),
-            })
-            Object.assign(env, mode.env)
+            const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl)
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
           const ran = await deps.runProgram({ ...taken.params, labels })

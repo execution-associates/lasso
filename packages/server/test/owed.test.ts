@@ -396,7 +396,8 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   })
   expect(started).toMatchObject({ status: 200, json: { address: "t9" } })
   expect(w.runs[0]).toMatchObject({
-    argv: ["claude"],
+    // A profile on lasso's gateway, with a model it translates (gateway-mode.ts).
+    argv: ["claude", "--permission-mode", "bypassPermissions"],
     cwd: "/p/lasso",
     labels: {
       "lasso.kind": "agent",
