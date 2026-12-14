@@ -192,6 +192,45 @@ test("a page keeps each image as a ref, and the ref hands its bytes back alone, 
   expect((await serve("s-1:2:0", null)).status).toBe(404)
 })
 
+test("an omp image kept as a blob is read from the blobs beside its sessions", async () => {
+  const path = "/home/u/.omp/agent/sessions/-w/2026-12-12T19-21-01-365Z_01a2.jsonl"
+  const hash = "9".repeat(64)
+  const block = (data: string) => ({ type: "image", data, mimeType: "image/png" })
+  const prompt = (...content: Array<unknown>) => ({
+    type: "message",
+    message: { role: "user", content },
+  })
+  const files = new Map([
+    [
+      path,
+      log(
+        prompt({ type: "text", text: "same row" }, block(`blob:sha256:${hash}`)),
+        prompt(block(png.toString("base64"))),
+        prompt(block(`blob:sha256:${"0".repeat(64)}`)),
+      ),
+    ],
+  ])
+  const { call } = core(files)
+  const read: Array<unknown> = []
+  const t = new Transcripts(async <T>(method: string, params: Record<string, unknown>) => {
+    if (method !== "machine.exec") return call<T>(method, params)
+    read.push(params.argv)
+    const found = (params.argv as Array<string>).at(-1) === `/home/u/.omp/agent/blobs/${hash}`
+    return { code: found ? 0 : 1, stdout: found ? png.toString("base64") : "" } as T
+  }, home)
+  const session = { id: "2026-12-12T19-21-01-365Z_01a2", path, machine: null, kind: "omp" as const }
+  const serve = (ref: string) =>
+    serveTranscriptImage(new URL(`http://x/i?ref=${session.id}:${ref}`), async () => session, t)
+  const ok = await serve("1:0")
+  expect(ok.status).toBe(200)
+  expect(Buffer.from(await ok.arrayBuffer()).equals(png)).toBe(true)
+  // Bytes the record carries itself are served as before, without a read.
+  expect((await serve("2:0")).status).toBe(200)
+  expect(read.length).toBe(1)
+  // A blob that is gone is no image.
+  expect((await serve("3:0")).status).toBe(404)
+})
+
 test("a background agent's bookkeeping cannot bury the main turn's end or its next start", async () => {
   const session = { id: "s", path: "/t.jsonl", machine: null }
   const files = new Map<string, string>()
