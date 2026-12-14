@@ -58,6 +58,8 @@ function world(
     judge?: string
     /** The session's open asks, as lasso lists them. */
     open?: unknown[]
+    /** The asks the band lists (`/mine/open`); a test empties it as the person answers. */
+    band?: unknown[]
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
     /** The draft bridge's lasso: the requests it answers in turn, and the box. */
@@ -174,6 +176,7 @@ function world(
       return answer({})
     }
     if (path === "/api/agent-asks/mine?state=open") return answer({ asks: o.open ?? [] })
+    if (path === "/api/agent-asks/mine/open") return answer({ asks: o.band ?? [] })
     if (path === "/api/agent-asks/mine" && method === "POST") {
       return answer({ ask_id: `aask_h${++filed}`, state: "open", wait_command: "w" }, 201)
     }
@@ -321,6 +324,48 @@ describe("finding lasso", () => {
       traits: [],
     })
     expect(composed.sections.map((one: any) => one.id)).toEqual(["intro", "lasso:asks"])
+  })
+
+  test("an ask the band shows is listed again as a turn starts and at each main step: one answered in chat leaves it", async ($, on) => {
+    const o = {
+      band: [{ id: "ask_1", question: "Send it?", options: [], allow_other: true }] as unknown[],
+    }
+    const w = world(on, o)
+    on("turn.step", async function* (_$: any, e: any) {
+      yield* []
+      return { turnId: e.turnId, index: e.index, answer: "", toolUses: [] }
+    })
+    const step = async (agentId?: string) => {
+      const stream = $.turn.step({
+        turnId: "t2",
+        index: 1,
+        model: "opus",
+        ...(agentId ? { agentId } : {}),
+      })
+      for await (const _ of stream) {
+        // The response's chunks.
+      }
+      await settle()
+    }
+    const looks = () => w.sent.filter((one) => one.url.endsWith("/api/agent-asks/mine/open")).length
+    await start($)
+    await settle()
+    expect(looks()).toBe(1)
+    await nextTurn($)
+    await settle()
+    expect(looks()).toBe(2)
+    // A subagent's step leaves the band to the main conversation.
+    await step("sub1")
+    expect(looks()).toBe(2)
+    // The person answers in chat while the turn runs: the next step sees it.
+    o.band = []
+    await step()
+    expect(looks()).toBe(3)
+    // Nothing is shown now, so later steps and turns ask lasso nothing.
+    await step()
+    await nextTurn($)
+    await settle()
+    expect(looks()).toBe(3)
   })
 
   test("LASSO_URL is the lasso that started the session: no probe", async ($, on) => {

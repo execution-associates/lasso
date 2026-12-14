@@ -249,19 +249,31 @@ let asksShown = false
 /** The name the band asks this plugin's row by (`e.plugin`), once it has drawn one. */
 let bandPlugin: string | null = null
 
-/** Lists this session's open asks again and redraws the pane. */
-async function reloadAsks($: EngineInterface): Promise<void> {
+/** The newest listing asked for: an older one that answers late is dropped. */
+let asksLook = 0
+/** Whether a turn's own look (followAsks) is still out: the next waits for it. */
+let following = false
+
+/**
+ * Lists this session's open asks again and redraws the pane. A quiet look (a
+ * turn's own, followAsks) only takes a list lasso gave: what went wrong with
+ * it is not shown, and an error already shown stays.
+ */
+async function reloadAsks($: EngineInterface, quiet = false): Promise<void> {
+  const look = ++asksLook
   try {
     const r = await askCall($, "GET", "/api/agent-asks/mine/open")
+    if (look !== asksLook) return
     if (r.status === 200) {
       shownAsks = paneAsks(r.json?.asks)
-      asksError = ""
-    } else {
+      if (!quiet) asksError = ""
+    } else if (!quiet) {
       asksError =
         r.status === 404 ? "This lasso is older than /asks: update lasso to use it." : refusal(r)
     }
   } catch (err) {
-    asksError = `lasso did not answer: ${message(err)}`
+    if (look !== asksLook) return
+    if (!quiet) asksError = `lasso did not answer: ${message(err)}`
   }
   $.ui.invalidate("ui.render")
 }
@@ -419,7 +431,23 @@ async function onDenied($: EngineInterface, e: any, next: any) {
   return result
 }
 
-/** A bot's asks are settled in chat, which types nothing here: each turn's end looks again. */
+/**
+ * Looks again while an ask is shown. A bot's asks are settled in chat, which
+ * types nothing here, and the answer is what starts its next turn: the turn's
+ * start and each of its steps look, quietly and one at a time, so the band
+ * does not offer an ask the person has answered for as long as the turn runs.
+ */
+async function followAsks($: EngineInterface): Promise<void> {
+  if (!local || shownAsks.length === 0 || following) return
+  following = true
+  try {
+    await reloadAsks($, true)
+  } finally {
+    following = false
+  }
+}
+
+/** A turn's end looks too, and says what went wrong. */
 async function onTurnComplete($: EngineInterface, e: any, next: any) {
   if (local && shownAsks.length > 0) void reloadAsks($)
   if (e.agentId === undefined) void tellTurn($, true)
@@ -749,6 +777,7 @@ async function refreshWorkers($: EngineInterface, dial = false) {
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   // A dialog a hook mirrored is behind this session now.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
+  if (e.agentId === undefined) void followAsks($)
   if (e.agentId === undefined) void tellTurn($, false)
   if (e.agentId === undefined) {
     turns += 1
@@ -763,6 +792,7 @@ async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerato
   // The model's next step: a permission prompt before it was answered in the terminal.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   if (e.agentId === undefined) void takeQueued($)
+  if (e.agentId === undefined) void followAsks($)
   return yield* next(e)
 }
 
