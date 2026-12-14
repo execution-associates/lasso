@@ -23,6 +23,7 @@ import {
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
+import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
 import { agentEntry, findAgent, machineArg, machineOfAddress, plainScreen } from "./agents-find.ts"
 import { replyFooter, type ReplyInbox } from "./replies.ts"
 import {
@@ -1261,6 +1262,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...themed,
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        if (!omp && !sdk) {
+          // No auto mode dialog may hold a session on a model the gateway translates.
+          const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+            modeChosen: args.planMode === true,
+          })
+          claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
+        }
         if (!omp && !sdk) await tapInto(machine, env, labels)
         // Show the launch settings until the session reports its own selection.
         if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
@@ -2152,7 +2160,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...handed.claude,
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          argv = claude
+          argv = withGatewayArgs(claude, gatewayModeFor(deps.store, env, deps.gatewayUrl))
         }
         const ran = await handed.run({
           argv,
@@ -2235,6 +2243,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
           if (handed.fallback)
             taken.params.env = { ...(taken.params.env as Record<string, string>), ...handed.env }
+          if (labels["lasso.harness"] !== "omp" && taken.params.env) {
+            const env = taken.params.env as Record<string, string>
+            const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl)
+            taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
+          }
           const ran = await handed.run({ ...taken.params, labels })
           // A resume with no conversation to continue exits at once. The agent
           // must not vanish with it: if its terminal is gone within a few

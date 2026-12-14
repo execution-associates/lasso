@@ -21,6 +21,7 @@ import {
   LoadThreads,
   LoadUsage,
   LoadMeeting,
+  PressDialogKey,
   RenderTexture,
 } from "../commands.ts"
 import { blocked } from "../domain/fleet.fixtures.ts"
@@ -81,6 +82,32 @@ const scene = (asks = examples, route = nowRoute) =>
   })
 
 describe("the Inbox", () => {
+  it.effect("presses Enter on a dialog lasso cannot read, such as auto mode's notice", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([])
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: {
+            core: "devbox",
+            connected: true,
+            terminals: [
+              {
+                ...blocked("t1", 0),
+                status: { state: "blocked", kind: null, msg: "dialog open" },
+              },
+            ],
+          },
+        }),
+      )
+      s.expectMount(NowCarousel({ index: 0 }))
+      s.expect(Locator.text("A dialog is open in the agent’s terminal.")).toExist()
+      s.expect(button(/Allow once|Deny/)).toBeAbsent()
+      s.click(button(/Enter/))
+      s.resolve(PressDialogKey, Component.noop)
+    }),
+  )
+
   it.effect("does not offer permission keys for an unmirrored omp dialog", () =>
     Effect.gen(function* () {
       const s = yield* scene([])
@@ -97,6 +124,7 @@ describe("the Inbox", () => {
       s.expectMount(NowCarousel({ index: 0 }))
       s.expect(Locator.text("Answer in the agent’s terminal.")).toExist()
       s.expect(button(/Allow once|Deny/)).toBeAbsent()
+      s.expect(button(/Enter|Esc/)).toBeAbsent()
     }),
   )
 

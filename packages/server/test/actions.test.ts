@@ -493,7 +493,14 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
     env: Record<string, string>
     labels: Record<string, string>
   }
-  expect(first.argv).toEqual(["claude", "--model", "refuseless/glm-5", "go"])
+  expect(first.argv).toEqual([
+    "claude",
+    "--permission-mode",
+    "bypassPermissions",
+    "--model",
+    "refuseless/glm-5",
+    "go",
+  ])
   expect(first.env).toMatchObject({
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
     ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
@@ -585,7 +592,14 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
     env: Record<string, string>
     labels: Record<string, string>
   }
-  expect(resumed.argv).toEqual(["claude", "--model", "refuseless/glm-5", "--continue"])
+  expect(resumed.argv).toEqual([
+    "claude",
+    "--permission-mode",
+    "bypassPermissions",
+    "--model",
+    "refuseless/glm-5",
+    "--continue",
+  ])
   expect(resumed.env).toMatchObject({
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
     ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
@@ -599,12 +613,69 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
     false,
   )
   const archived = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
-  expect(archived.argv).toEqual(["claude", "--resume", "abc", "again"])
+  expect(archived.argv).toEqual([
+    "claude",
+    "--permission-mode",
+    "bypassPermissions",
+    "--resume",
+    "abc",
+    "again",
+  ])
   expect(archived.env).toMatchObject({
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
     ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
     ANTHROPIC_MODEL: "refuseless/glm-5",
   })
+})
+
+test("a gateway session on a translated model starts in bypass permissions mode", async () => {
+  const { tool, runs, terminals, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+  saveProviders(deps.store, [
+    {
+      name: "refuseless",
+      baseUrl: "http://127.0.0.1:9",
+      api: "openai-chat",
+      key: "env:REFUSELESS_KEY",
+      models: [{ id: "glm-5" }],
+    },
+    {
+      name: "relay",
+      baseUrl: "http://127.0.0.1:10",
+      api: "anthropic",
+      key: "env:RELAY_KEY",
+      models: [{ id: "claude-sonnet-5" }],
+    },
+  ])
+  const launch = { project: "lasso", prompt: "go", checkout: "none" }
+  type Run = { argv: Array<string>; labels: Record<string, string> }
+  const bypass = ["--permission-mode", "bypassPermissions"]
+  await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
+  const made = runs.at(-1) as Run
+  expect(made.argv).toEqual(["claude", ...bypass, "--model", "refuseless/glm-5", "go"])
+  // Plan mode keeps its own mode, which may exit into bypass.
+  await tool("create_agent", { ...launch, model: "refuseless/glm-5", planMode: true })
+  const planned = runs.at(-1) as Run
+  expect(planned.argv.filter((one) => one === "--permission-mode")).toHaveLength(1)
+  expect(planned.argv).toContain("plan")
+  // A model passed through to an Anthropic-format provider carries auto mode's check itself.
+  await tool("create_agent", { ...launch, model: "relay/claude-sonnet-5" })
+  expect((runs.at(-1) as Run).argv).toEqual(["claude", "--model", "relay/claude-sonnet-5", "go"])
+  // A resume, and an archived resume, start in it again.
+  const ended = terminal("t6", { live: false, labels: made.labels })
+  terminals.push(ended)
+  expect((await tool("resume_agent", { agent: "t6" })).error).toBeFalsy()
+  expect((runs.at(-1) as Run).argv).toEqual([
+    "claude",
+    ...bypass,
+    "--model",
+    "refuseless/glm-5",
+    "--continue",
+  ])
+  const parked = deps.parked.park(ended, { id: "abc", path: "/tmp/abc.jsonl", machine: null })!
+  expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
+    false,
+  )
+  expect((runs.at(-1) as Run).argv).toEqual(["claude", ...bypass, "--resume", "abc", "again"])
 })
 
 test("a Codex model picked from the pool runs on lasso's gateway too", async () => {
@@ -637,7 +708,14 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
     })
     expect(made.error).toBeFalsy()
     expect(runs[0]).toMatchObject({
-      argv: ["claude", "--model", "codex/gpt-6.3-astra", "go"],
+      argv: [
+        "claude",
+        "--permission-mode",
+        "bypassPermissions",
+        "--model",
+        "codex/gpt-6.3-astra",
+        "go",
+      ],
       env: {
         ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
         ANTHROPIC_MODEL: "codex/gpt-6.3-astra",

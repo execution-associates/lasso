@@ -532,6 +532,34 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       },
     }),
     action({
+      name: "press_dialog_key",
+      description:
+        "Press Enter (continue, confirm) or Esc (cancel) on the dialog an agent is blocked on, only while it is still blocked with that status message (expect: its status message, as list_agents shows it). For a dialog lasso has no answer of its own for, such as a notice that holds the session until Enter; a permission or a question has its own tools.",
+      method: "POST",
+      path: "dialog-key",
+      input: S.Struct({
+        agent: S.String,
+        key: S.Literals(["enter", "esc"]),
+        expect: S.String,
+      }),
+      aliases: { terminal: "agent" },
+      run: async ({ agent, key, expect }) => {
+        const found = find(agent)
+        const status = found?.status
+        // A permission or a question goes through its own tools, which show what it asks.
+        if (
+          !found?.live ||
+          status?.state !== "blocked" ||
+          status.kind != null ||
+          (status.msg ?? "") !== expect
+        ) {
+          throw new ActionError("that dialog is no longer on screen", 409)
+        }
+        await call("terminal.keys", { terminal: found.address, keys: [key] })
+        return { ok: true }
+      },
+    }),
+    action({
       name: "answer_question",
       description:
         "Answer the question an agent is blocked on, only while it is still on screen (expect: its status message): by an option's number (choice, 1-9), or in the person's own words (text), typed into the dialog's last option. For a dialog of several questions, use answer_questions.",

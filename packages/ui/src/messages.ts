@@ -238,6 +238,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SentQuestionText: { id: Schema.String },
   AllowedPermission: { id: Schema.String },
   DeniedPermission: { id: Schema.String },
+  PressedDialogKey: { id: Schema.String, key: Schema.Literals(["enter", "esc"]) },
   TrustedFolder: { id: Schema.String },
   DeclinedTrust: { id: Schema.String },
   /** An answer the server refused: the card comes back. */
