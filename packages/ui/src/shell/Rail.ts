@@ -563,8 +563,7 @@ const BotRow = (
       return Row(h, {
         key: `thread:${thread.id}`,
         href: href(threadRoute(bot.name, thread.id)),
-        // Under the bot's name, past its picture (16px and the 8px gap).
-        title: h.span.class("block truncate-1 pl-6").children(title),
+        title: h.span.class("block truncate-1").children(title),
         titleText: title,
         titleTone: asks || threadHere ? "strong" : "muted",
         mono: false,
@@ -577,6 +576,7 @@ const BotRow = (
         actions: [More(h, title, threadTarget)],
         gutter: true,
         child: true,
+        deep: true,
         here: threadHere,
         inset,
         hook: cx("row-child row-thread", threadHere && "row-here", asks && "row-asks"),

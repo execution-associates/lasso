@@ -540,7 +540,8 @@ export const AskCard = (
         CardActions(
           h,
           ...(terminalOnly ? [] : ask.options).map((option, index) => {
-            const key = keys(index)
+            // Inline in a Chat the card never takes keys, so it holds no room for them.
+            const key = minimizable ? undefined : keys(index)
             const link = optionLink(option)
             return Chip(h, {
               label: option.label,
