@@ -91,6 +91,15 @@ function world(extra: Partial<ApiDeps> = {}) {
     fleet,
     call: async <T>(method: string, params: Record<string, unknown>) => {
       calls.push(`${method} ${JSON.stringify(params)}`)
+      if (method === "terminal.get") {
+        const one = terminals.find((t) => t.address === params.terminal)
+        if (!one) throw Object.assign(new Error("missing"), { kind: "not_found" })
+        return {
+          ...one,
+          state: one.live ? "live" : "finished",
+          foreground: { name: one.program },
+        } as T
+      }
       // Another machine's programs, run here: what herdr-core does there.
       if (method === "machine.exec") {
         const child = Bun.spawn(params.argv as Array<string>, {
@@ -166,6 +175,106 @@ function world(extra: Partial<ApiDeps> = {}) {
 }
 
 // ---- parity -------------------------------------------------------------------
+
+test("MCP starts, lists, reads, drives and closes a shell by address", async () => {
+  const { tool, terminals, calls, runs } = world()
+  const { address } = (await tool("start_terminal", { parent: "t1", cwd: "/work" })).json()
+  expect(runs[0]).toMatchObject({ parent: "t1", cwd: "/work", rm: true })
+  terminals.push(
+    terminal(address, { program: "bash", labels: runs[0]!.labels as Record<string, string> }),
+  )
+  expect((await tool("list_terminals", { parent: "t1" })).json()).toMatchObject([
+    { address, kind: "terminal", cols: 80, rows: 24 },
+  ])
+  expect((await tool("read_terminal", { address })).json().text).toBe("screen")
+  await tool("send_terminal", { address, text: "pwd" })
+  await tool("send_terminal_keys", { address, keys: ["up", "enter", "ctrl+c"] })
+  expect((await tool("close_terminal", { address })).json().ok).toBe(true)
+  expect(calls).toEqual([
+    'terminal.read {"terminal":"t9","lines":0}',
+    'terminal.send {"terminal":"t9","text":"pwd"}',
+    'terminal.get {"terminal":"t9"}',
+    'terminal.keys {"terminal":"t9","keys":["up","enter","ctrl+c"]}',
+    'terminal.get {"terminal":"t9"}',
+    'terminal.kill {"terminal":"t9"}',
+    'terminal.rm {"terminal":"t9"}',
+  ])
+})
+
+test("remote pane reads preserve layout and report incomplete history", async () => {
+  const text = "  top\n\n\n────\n  bottom  "
+  const address = "mini/t1"
+  const { tool, terminals } = world({
+    call: async <T>(method: string, params: Record<string, unknown>) => {
+      expect(method).toBe("terminal.read")
+      expect(params).toEqual({ terminal: address, lines: 400 })
+      return { text, complete: false, how: "screen", why: "working" } as T
+    },
+  })
+  terminals.push(terminal(address))
+  expect(
+    (await tool("list_terminals", { machine: "mini" })).json().map((t: Terminal) => t.address),
+  ).toEqual([address])
+  expect((await tool("read_terminal", { address, lines: 400 })).json()).toMatchObject({
+    address,
+    text,
+    complete: false,
+    how: "screen",
+    why: "working",
+  })
+})
+
+test("MCP rejects invalid pane input, stale targets, blocked dialogs and closing agents", async () => {
+  const { tool, terminals, calls } = world()
+  terminals.push(
+    terminal("t2", { live: false }),
+    terminal("t3", { status: { state: "blocked", kind: "permission", msg: "allow?" } }),
+  )
+  for (const address of ["t2", "t3", "missing"]) {
+    expect((await tool("send_terminal_keys", { address, keys: ["enter"] })).error).toBe(true)
+  }
+  expect((await tool("send_terminal_keys", { address: "t1", keys: [] })).error).toBe(true)
+  expect((await tool("read_terminal", { address: "t1", lines: 401 })).error).toBe(true)
+  expect((await tool("close_terminal", { address: "t1" })).error).toBe(true)
+  expect(calls.every((call) => call.startsWith("terminal.get "))).toBe(true)
+})
+
+test("terminal actions tolerate a pending fleet event and reject an agent taking over a shell", async () => {
+  const address = "t9"
+  let program = "bash"
+  const { tool } = world({
+    call: async <T>(method: string) => {
+      if (method === "terminal.get")
+        return {
+          address,
+          labels: { "lasso.kind": "terminal" },
+          state: "live",
+          foreground: { name: program },
+        } as T
+      if (method === "terminal.read") return { text: "ready" } as T
+      return {} as T
+    },
+  })
+  expect((await tool("read_terminal", { address })).json().text).toBe("ready")
+  expect((await tool("send_terminal", { address, text: "pwd" })).json().ok).toBe(true)
+  expect((await tool("send_terminal_keys", { address, keys: ["up"] })).json().ok).toBe(true)
+  program = "claude"
+  expect((await tool("send_terminal_keys", { address, keys: ["enter"] })).error).toBe(true)
+  expect((await tool("close_terminal", { address })).error).toBe(true)
+})
+
+test("disconnected lists and failed removal of a finished shell report errors", async () => {
+  const { tool } = world({
+    fleet: () => ({ connected: false, core: "test", terminals: [terminal("t1")] }),
+    call: async <T>(method: string) => {
+      if (method === "terminal.get")
+        return { address: "t1", state: "finished", labels: { "lasso.kind": "terminal" } } as T
+      throw new Error("removal failed")
+    },
+  })
+  expect((await tool("list_terminals")).error).toBe(true)
+  expect((await tool("close_terminal", { address: "t1" })).text).toContain("removal failed")
+})
 
 test("every action is a tool, and every name is one tool", () => {
   const { actions, tools } = world()
