@@ -57,7 +57,6 @@ import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
 import { serveClientMetadata } from "./gateway/metadata.ts"
 import { Gateway } from "./gateway/catalog.ts"
-import { privateReasons } from "./gateway/privacy.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { Commands } from "./commands.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
@@ -742,7 +741,6 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
 const gateway = new Gateway(store, {
-  privateReasons: (name) => privateReasons(name, bots, frontDoor, chat),
   origins: () => {
     const hostname = publicHostname(process.env)
     const extra = process.env.LASSO_LISTEN_BOTS

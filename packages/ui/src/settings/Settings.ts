@@ -80,13 +80,12 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       return GatewaySection(h, {
         props: {
           principals: [
-            { id: "agents", label: "All agents (default)" },
-            ...world.bots.map((b) => ({ id: `bot:${b.name}`, label: `Bot · ${b.name}` })),
+            ...world.bots.map((b) => ({ id: `bot:${b.name}`, label: b.name })),
             ...ownAgents(world)
               .filter((t) => !isTerminal(t))
               .map((t) => ({
                 id: `agent:${t.address}`,
-                label: `Agent · ${t.name ?? t.title} (${t.address})`,
+                label: `${t.name ?? t.title} (${t.address})`,
               })),
           ],
         },

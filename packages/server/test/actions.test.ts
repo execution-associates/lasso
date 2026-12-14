@@ -22,8 +22,6 @@ import {
   chatTools,
   serveAction,
 } from "../src/actions.ts"
-import { Access } from "../src/cloudflare.ts"
-import { privateReasons } from "../src/gateway/privacy.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
@@ -1842,7 +1840,6 @@ async function grantedWorld(extra: Partial<ApiDeps> = {}) {
     "---\nname: summarize\ndescription: Summarize this.\n---\nSummarize.",
   )
   const gateway = new Gateway(openStore(":memory:"), {
-    privateReasons: () => [],
     origins: () => [],
     stateDir: root,
   })
@@ -2131,7 +2128,7 @@ test("bot listings report invalid files, inherited entries and running defaults,
   expect(await rows()).toMatchObject(
     ["docs", "notion", "skills"].map((name) => ({ name, needsRestart: false })),
   )
-  registry.settings({ privateBotsDefault: "custom" })
+  registry.settings({ botsDefault: "custom" })
   expect(await rows()).toMatchObject(
     ["docs", "notion", "skills"].map((name) => ({ name, granted: false, needsRestart: true })),
   )
@@ -2245,66 +2242,7 @@ test("a failed omp launch leaves no pending project entries", async () => {
   expect(existsSync(join(cwd, ".omp/.mcp.json"))).toBe(false)
 })
 
-test("gateway privacy checks Access, chat grants, every launch channel and both job hook routes on demand", async () => {
-  const { deps, registry, root, cwd, terminals } = await grantedWorld()
-  const chat = new Chat({ db: deps.store, dataDir: root, runnerTickMs: 0 })
-  chats.push(chat)
-  const name = "jess",
-    principal = `bot:${name}`
-  const access = new Access(
-    deps.store,
-    { envAdmins: ["admin@example.org"], hostname: "", token: undefined, account: undefined },
-    () => [name],
-  )
-  deps.store.run("INSERT INTO bot_people VALUES('jess','ADMIN@example.org','0')")
-  const policy = () => registry.policy(principal)
-  delete registry.options.privateReasons
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
-  registry.options.privateReasons = (bot) => privateReasons(bot, deps.bots, access, chat)
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
-  const spec = deps.bots.save({ name, folder: cwd, channel: "lasso-chat" })
-  chat.inbox(name)
-  expect(policy()).toMatchObject({ all: true, privateReasons: [] })
-  deps.store.run("INSERT OR REPLACE INTO kv VALUES('access_admins','{')")
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
-  deps.store.run("DELETE FROM kv WHERE key='access_admins'")
-  deps.store.run("INSERT INTO bot_people VALUES('jess','other@example.org','1')")
-  deps.bots.save({ ...spec, channel: "whatsapp", channels: ["lasso-chat", "custom"] })
-  deps.store
-    .query(
-      `INSERT INTO chat_jobs (id,bot_id,name,message,cron,time_zone,created_by,created_at,updated_at,webhook_key_hash) SELECT 'id',id,'demo','message','* * * * *','UTC','owner','','','hash' FROM chat_bots WHERE name=?`,
-    )
-    .run(name)
-  expect(policy()).toMatchObject({
-    all: false,
-    privateReasons: ["people", "channel:whatsapp", "channel:custom", "webhook"],
-  })
-  deps.store.run("DELETE FROM bot_people WHERE email='other@example.org'")
-  deps.bots.save(spec)
-  deps.store.run("UPDATE chat_jobs SET legacy_hook='jess/demo'")
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["webhook"] })
-  deps.store.run("UPDATE chat_jobs SET webhook_key_hash=NULL")
-  expect(policy()).toMatchObject({ all: true })
-  deps.bots.save({ ...spec, args: ["--channels", "plugin:demo"] })
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["launch_channels"] })
-  deps.bots.save(spec)
-  terminals.push(
-    terminal("t42", {
-      labels: {
-        "lasso.bot": name,
-        "lasso.channels": JSON.stringify({ channels: ["telegram"], extra: false }),
-      },
-    }),
-  )
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["channel:telegram"] })
-  terminals.pop()
-  chat.store.grant(chat.store.addPerson("Guest").id, name, false)
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["people"] })
-  deps.store.run("ALTER TABLE chat_jobs RENAME TO unreadable_jobs")
-  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
-})
-
-test("/bot-mcp creates restricted agents even with zero grants, private bots use agent defaults", async () => {
+test("/bot-mcp gives a restricted bot's agents the bot's access, even with zero grants; a bot with everything uses agent defaults", async () => {
   const { deps, actions, registry, config, cwd } = await grantedWorld()
   const tokens = new BotToolTokens(deps.store)
   const token = tokens.keep("jess")
@@ -2327,7 +2265,7 @@ test("/bot-mcp creates restricted agents even with zero grants, private bots use
     expect((await response.json()).result.isError).not.toBe(true)
     return deps.gateway!.access("agent:t9")
   }
-  registry.options.privateReasons = () => ["people"]
+  registry.settings({ botsDefault: "custom" })
   expect(await launch()).toMatchObject({ mode: "custom", servers: [], skills: [] })
   registry.set({ principal: "bot:jess", kind: "server", target: "notion", tools: ["read"] })
   registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
@@ -2337,7 +2275,8 @@ test("/bot-mcp creates restricted agents even with zero grants, private bots use
     skills: ["summarize"],
   })
   expect(config()).toEqual({ notion: agentEntry("s/notion"), skills: agentEntry("skills") })
-  registry.options.privateReasons = () => []
+  registry.settings({ botsDefault: "all" })
+  registry.setPrincipal("bot:jess", "default")
   expect(await launch()).toMatchObject({ mode: "default", servers: [{ id: "docs", tools: null }] })
 })
 

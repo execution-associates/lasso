@@ -34,13 +34,14 @@ function world(codeTimeoutMs = 60000) {
   })
   const gateway = new Gateway(db, {
     allowLocalHttp: true,
-    privateReasons: () => ["people"],
     origins: () => [local, "https://self.example"],
     syncMs: 500,
     codeTimeoutMs,
     stateDir: temporary(),
   })
   const registry = gateway.registry
+  // Bots start restricted here, so each test says what one is given.
+  registry.settings({ botsDefault: "custom" })
   const config = (id: string, extra: Partial<GatewayInput> = {}): GatewayInput => ({
     id,
     name: id,
@@ -645,7 +646,7 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
   save("modern")
   expect(registry.settings()).toEqual({
     agentsDefault: "all",
-    privateBotsDefault: "all",
+    botsDefault: "custom",
     codeMode: "opt_in",
     redirectBase: "",
     clientMetadataUrl: "",
@@ -684,7 +685,7 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
   registry.settings({ redirectBase: "https://example.org/" })
   expect(new Gateway(db, { origins: () => [local] }).registry.settings()).toEqual({
     agentsDefault: "all",
-    privateBotsDefault: "all",
+    botsDefault: "custom",
     codeMode: "enforced",
     redirectBase: "https://example.org",
     clientMetadataUrl: "",
@@ -919,33 +920,29 @@ async function until(predicate: () => boolean) {
   while (!predicate() && Date.now() < deadline) await Bun.sleep(10)
   expect(predicate()).toBe(true)
 }
-test("defaults track bot people, persisted empty overrides, reset and agents grants", async () => {
+test("defaults for bots and agents, persisted empty overrides and reset", async () => {
   const { registry, gateway, save, db } = world()
-  let shared = false
-  registry.options.privateReasons = (name) => (name === "j" && shared ? ["people"] : [])
+  registry.settings({ botsDefault: "all" })
   const root = temporary()
   skill(root, "demo")
   await gateway.skills.setRoots([root])
   save("modern")
   save("disabled", { enabled: false })
   const all = { all: true, servers: [{ id: "modern", tools: null }], skills: ["demo"] }
-  expect(gateway.access(bot.principal)).toEqual({
-    ...all,
-    mode: "default",
-    private: true,
-    privateReasons: [],
-  })
+  expect(gateway.access(bot.principal)).toEqual({ ...all, mode: "default" })
   expect(gateway.effective(agent.principal)).toEqual(all)
-  shared = true
+  registry.settings({ botsDefault: "custom" })
   expect(gateway.access(bot.principal)).toEqual({
     mode: "default",
-    private: false,
-    privateReasons: ["people"],
     all: false,
     servers: [],
     skills: [],
   })
   expect(gateway.skills.granted(bot.principal)).toEqual([])
+  const every = registry.set({ principal: "bots", kind: "skill", target: "demo", tools: null })
+  expect(registry.custom()).toEqual([])
+  expect(gateway.skills.granted(bot.principal).map((s) => s.name)).toEqual(["demo"])
+  registry.revoke(every)
   const grant = registry.set({
     principal: bot.principal,
     kind: "server",
@@ -954,12 +951,25 @@ test("defaults track bot people, persisted empty overrides, reset and agents gra
   })
   expect(gateway.effective(bot.principal).servers).toEqual([{ id: "modern", tools: ["write"] }])
   registry.revoke(grant)
-  shared = false
+  registry.settings({ botsDefault: "all" })
   expect(new Gateway(db, registry.options).registry.policy(bot.principal).mode).toBe("custom")
   expect(gateway.effective(bot.principal).servers).toEqual([])
   registry.setPrincipal(bot.principal, "default")
   expect(gateway.effective(bot.principal)).toEqual(all)
-  registry.settings({ agentsDefault: "custom", privateBotsDefault: "custom" })
+  // Access of its own starts from what it had: taking one thing away keeps the rest.
+  registry.own(bot.principal)
+  registry.revoke({ principal: bot.principal, kind: "skill", target: "demo" })
+  expect(gateway.effective(bot.principal)).toEqual({
+    all: false,
+    servers: [{ id: "modern", tools: null }],
+    skills: [],
+  })
+  registry.setPrincipal(bot.principal, "default")
+  // A row saved under the setting's earlier name keeps its value.
+  registry.storeSetting("portal", { privateBotsDefault: "custom" })
+  expect(registry.settings().botsDefault).toBe("custom")
+  registry.settings({ botsDefault: "all" })
+  registry.settings({ agentsDefault: "custom", botsDefault: "custom" })
   registry.set({ ...grant, principal: "agents" })
   expect(gateway.effective(bot.principal).servers).toEqual([])
   expect(gateway.effective(agent.principal).servers).toEqual([{ id: "modern", tools: ["write"] }])

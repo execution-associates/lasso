@@ -72,8 +72,7 @@ export function gatewayActions(gateway: Gateway) {
       name: "get_gateway_settings",
       method: "GET",
       path: "gateway/settings",
-      description:
-        "Get default access for agents and private bots, code mode and OAuth callback settings.",
+      description: "Get default access for agents and bots, code mode and OAuth callback settings.",
       run: () => {
         admin()
         return db.settings()
@@ -96,7 +95,7 @@ export function gatewayActions(gateway: Gateway) {
       path: "gateway/settings",
       input: GatewaySettingsInput,
       description:
-        "Set default access for agents and private bots, aggregate code mode or OAuth redirect origin, clientMetadataUrl and cimd. Empty URLs use automatic defaults.",
+        "Set default access for agents (agentsDefault) and bots (botsDefault), each all or custom, aggregate code mode or OAuth redirect origin, clientMetadataUrl and cimd. Empty URLs use automatic defaults.",
       run: (args) => {
         admin()
         return db.settings(args)
@@ -196,7 +195,7 @@ export function gatewayActions(gateway: Gateway) {
       path: "gateway/principals",
       input: GatewayPrincipal,
       description:
-        "Choose explicit grants or reset a bot or agent to defaults, clearing its grants.",
+        "Give a bot or agent its own access (custom), or reset it to the default for bots or agents, clearing its grants.",
       run: ({ principal, mode }) => {
         admin()
         return db.setPrincipal(principal, mode)
@@ -220,7 +219,7 @@ export function gatewayActions(gateway: Gateway) {
       path: "gateway/grants",
       input: GatewayGrant,
       description:
-        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address> or agents. Individual grants switch to custom mode. Set tools to null for every tool or give original tool names.",
+        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address>, or to agents or bots: what every agent or bot without its own access gets when that default is custom. A first grant to one bot or agent gives it access of its own holding only that grant. Set tools to null for every tool or give original tool names.",
       run: (g) => {
         admin()
         return { grant: db.set(g) }

@@ -41,8 +41,8 @@ export const Details = Command.make("gateway/Details", { args: { id: S.String } 
     const who = access.ok
       ? access.value.grants
           .filter((g) => g.kind === "server" && g.target === id)
-          .map((g) => g.principal)
-          .join(", ") || "No explicit grants"
+          .map((g) => g.principal.replace(/^(bot|agent):/, ""))
+          .join(", ") || "Nobody by name. Everyone whose access is Everything has it."
       : access.reason
     return D.Loaded({ catalog: detail.value, who })
   }),
@@ -98,7 +98,7 @@ export const ServerDetails = Html.component({
         s.lastSync === null
           ? fact("Synced", "Never")
           : fact("Synced", agoLong(Date.now(), s.lastSync), new Date(s.lastSync).toLocaleString()),
-        fact("Access", m.who ? `${m.who} · inherited access is under Grants` : "…"),
+        fact("Access", m.who || "…"),
       )
     if (!c)
       return h.div

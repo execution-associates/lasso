@@ -69,8 +69,6 @@ export const GatewayPrincipal = S.Struct({
 export type GatewayPrincipal = typeof GatewayPrincipal.Type
 export const GatewayAccess = S.Struct({
   mode: GatewayPrincipal.fields.mode,
-  private: S.optionalKey(S.Boolean),
-  privateReasons: S.optionalKey(S.Array(S.String)),
   all: S.Boolean,
   servers: S.Array(S.Struct({ id: S.String, tools: GatewayGrant.fields.tools })),
   skills: S.Array(S.String),
@@ -80,7 +78,7 @@ export const GatewayGrants = S.Struct({ grants: S.Array(GatewayGrant), custom: S
 export type GatewayGrants = typeof GatewayGrants.Type
 export const GatewaySettings = S.Struct({
   agentsDefault: defaultMode,
-  privateBotsDefault: defaultMode,
+  botsDefault: defaultMode,
   codeMode: GatewayCodeMode,
   redirectBase: S.String,
   cimd: S.Boolean,
@@ -90,7 +88,7 @@ export const GatewaySettings = S.Struct({
 export type GatewaySettings = typeof GatewaySettings.Type
 export const GatewaySettingsInput = S.Struct({
   agentsDefault: S.optionalKey(defaultMode),
-  privateBotsDefault: S.optionalKey(defaultMode),
+  botsDefault: S.optionalKey(defaultMode),
   codeMode: S.optionalKey(GatewayCodeMode),
   cimd: S.optionalKey(S.Boolean),
   clientMetadataUrl: S.optionalKey(S.String),

@@ -228,7 +228,7 @@ const GatewaySettings = Html.component({
     )
   },
 })
-const tabs = ["Servers", "Grants", "Skills", "Settings"] as const
+const tabs = ["Servers", "Access", "Skills", "Settings"] as const
 const Tab = S.Literals(tabs)
 const Message = UiSchema.TaggedEnum({ PickedTab: { tab: Tab } })
 export const GatewaySection = Html.component({
@@ -255,17 +255,20 @@ export const GatewaySection = Html.component({
       ),
       tab === "Servers"
         ? Servers(h, { props: {} })
-        : tab === "Grants"
+        : tab === "Access"
           ? Panel(
               h,
               {
-                title: "Grants",
-                description: "Changes save immediately. Restart bots to apply them.",
+                title: "Access",
+                description:
+                  "Which servers, tools and skills each bot and agent gets. A tick saves at once; restart a bot to apply it.",
               },
-              GrantEditor(h, { props: { bot: null, principals: h.props.principals } }),
+              GrantEditor(h, {
+                props: { bot: null, principals: h.props.principals, show: "all" },
+              }),
             )
           : tab === "Skills"
-            ? GatewaySkills(h, { props: { bot: null } })
+            ? GatewaySkills(h, { props: { principals: h.props.principals } })
             : GatewaySettings(h, { props: {} }),
     ),
 })

@@ -624,6 +624,12 @@ select.field {
     display: flex;
   }
 
+  /* Access: who on the left, what they get beside it. */
+  .ga-list {
+    display: flex;
+    flex: 1;
+  }
+
   .gw-facts {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
@@ -658,8 +664,28 @@ select.field {
     }
   }
 
+  @container panel (min-width: 720px) {
+    .ga-list {
+      flex: none;
+      width: 240px;
+      max-height: max(320px, calc(100dvh - 300px));
+      padding-right: 12px;
+      overflow-y: auto;
+      border-right: 1px solid var(--line);
+    }
+
+    .ga-back {
+      display: none;
+    }
+  }
+
   /* Below that a server open takes the panel: the list and its filter wait behind "All servers". */
   @container panel (max-width: 719.98px) {
+    .ga-list[data-detail],
+    .ga-none {
+      display: none;
+    }
+
     .gw-top[data-detail] {
       display: none;
     }

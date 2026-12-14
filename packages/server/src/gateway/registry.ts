@@ -12,7 +12,6 @@ import { ActionError } from "../actions.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 
 export interface GatewayOptions {
-  privateReasons?: (name: string) => string[]
   stateDir?: string
   origins: () => string[]
   redirect?: () => string
@@ -44,6 +43,7 @@ export const clientKey = (id: string) => `gateway:${id}:client`
 
 export const validSkillName = (name: string) =>
   [...name].length <= 64 && /^[\p{Ll}\p{Lo}\p{Nd}]+(?:-[\p{Ll}\p{Lo}\p{Nd}]+)*$/u.test(name)
+const shared = new Set(["agents", "bots"])
 export class Registry {
   constructor(
     readonly db: Database,
@@ -59,7 +59,7 @@ export class Registry {
     )
     db.run("CREATE TABLE IF NOT EXISTS gateway_custom(principal TEXT PRIMARY KEY)")
     db.run(
-      "INSERT OR IGNORE INTO gateway_custom SELECT DISTINCT principal FROM gateway_grants WHERE principal <> 'agents'",
+      "INSERT OR IGNORE INTO gateway_custom SELECT DISTINCT principal FROM gateway_grants WHERE principal NOT IN ('agents','bots')",
     )
   }
   setting<T>(key: string, fallback: T): T {
@@ -76,7 +76,10 @@ export class Registry {
   settings(input?: GatewaySettingsInput): GatewaySettings {
     const current = this.setting<GatewaySettingsInput>("portal", {})
     const agentsDefault = input?.agentsDefault ?? current.agentsDefault ?? "all"
-    const privateBotsDefault = input?.privateBotsDefault ?? current.privateBotsDefault ?? "all"
+    // A row saved before bots had one default holds the setting under its earlier name.
+    const earlier = (current as { privateBotsDefault?: GatewaySettings["botsDefault"] })
+      .privateBotsDefault
+    const botsDefault = input?.botsDefault ?? current.botsDefault ?? earlier ?? "all"
     const codeMode = input?.codeMode ?? current.codeMode ?? "opt_in"
     let redirectBase = input?.redirectBase?.trim() ?? current.redirectBase ?? ""
     if (redirectBase) {
@@ -93,7 +96,7 @@ export class Registry {
     const clientMetadataUrl = input?.clientMetadataUrl?.trim() ?? current.clientMetadataUrl ?? ""
     const settings = {
       agentsDefault,
-      privateBotsDefault,
+      botsDefault,
       codeMode,
       redirectBase,
       cimd,
@@ -261,7 +264,7 @@ export class Registry {
     else if (g.tools !== null || !validSkillName(g.target))
       throw new ActionError("expected a skill name and null tools")
     this.db.transaction(() => {
-      if (g.principal !== "agents") this.setPrincipal(g.principal, "custom")
+      if (!shared.has(g.principal)) this.setPrincipal(g.principal, "custom")
       this.db
         .query("INSERT OR REPLACE INTO gateway_grants VALUES (?,?,?,?)")
         .run(g.principal, g.kind, g.target, JSON.stringify(g.tools))
@@ -270,11 +273,41 @@ export class Registry {
   }
   revoke(g: GatewayTarget) {
     this.db.transaction(() => {
-      if (g.principal !== "agents") this.setPrincipal(g.principal, "custom")
+      if (!shared.has(g.principal)) this.setPrincipal(g.principal, "custom")
       this.db
         .query("DELETE FROM gateway_grants WHERE principal=? AND kind=? AND target=?")
         .run(g.principal, g.kind, g.target)
     })()
+  }
+  /** Local skill names on offer, set by the gateway that scans them. */
+  skillNames: () => string[] = () => []
+  /**
+   * Gives a bot or agent access of its own, starting from what it had, so one
+   * grant given or taken away after it does not cost it the rest.
+   */
+  own(principal: string) {
+    const was = this.policy(principal)
+    this.setPrincipal(principal, "custom")
+    if (was.mode === "custom") return
+    const seed: GatewayGrant[] = was.all
+      ? [
+          ...this.all()
+            .filter((s) => s.enabled)
+            .map((s) => ({ principal, kind: "server" as const, target: s.id, tools: null })),
+          ...this.skillNames().map((target) => ({
+            principal,
+            kind: "skill" as const,
+            target,
+            tools: null,
+          })),
+        ]
+      : this.grants()
+          .filter((g) => g.principal === was.source)
+          .map((g) => ({ ...g, principal }))
+    for (const g of seed)
+      this.db
+        .query("INSERT OR REPLACE INTO gateway_grants VALUES (?,?,?,?)")
+        .run(g.principal, g.kind, g.target, JSON.stringify(g.tools))
   }
   custom() {
     return this.db
@@ -295,32 +328,15 @@ export class Registry {
     return { principal, mode }
   }
   policy(principal: string) {
-    if (!/^(agents|(?:agent|bot):\S+)$/.test(principal))
-      throw new ActionError("expected bot:<name>, agent:<address> or agents")
+    if (!/^(agents|bots|(?:agent|bot):\S+)$/.test(principal))
+      throw new ActionError("expected bot:<name>, agent:<address>, agents or bots")
     const custom = !!this.db.query("SELECT 1 FROM gateway_custom WHERE principal=?").get(principal)
     const mode: GatewayPrincipal["mode"] = custom ? "custom" : "default"
     const settings = this.settings()
-    if (principal.startsWith("bot:")) {
-      let privateReasons: string[]
-      try {
-        privateReasons = this.options.privateReasons?.(principal.slice(4)) ?? ["unknown"]
-      } catch {
-        privateReasons = ["unknown"]
-      }
-      const isPrivate = privateReasons.length === 0
-      return {
-        mode,
-        private: isPrivate,
-        privateReasons,
-        all: !custom && isPrivate && settings.privateBotsDefault === "all",
-        source: principal,
-      }
-    }
-    return {
-      mode,
-      all: !custom && settings.agentsDefault === "all",
-      source: custom ? principal : "agents",
-    }
+    // "agents" and "bots" hold what every agent or bot without its own access gets.
+    const shared = principal === "bots" || principal.startsWith("bot:") ? "bots" : "agents"
+    const everything = (shared === "bots" ? settings.botsDefault : settings.agentsDefault) === "all"
+    return { mode, all: !custom && everything, source: custom ? principal : shared }
   }
   permissions({ principal }: Caller, kind: GatewayTarget["kind"] = "server") {
     const policy = principal === undefined ? undefined : this.policy(principal)

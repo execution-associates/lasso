@@ -1,13 +1,10 @@
-import { HtmlCommand } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Menu, MenuEvents } from "@effect/ui-kit"
 import { Effect } from "effect"
 import { afterEach, vi } from "vitest"
-import { changeGatewayServer } from "../bot/client.ts"
 import {
-  getAccess,
   listServers,
   listGrants,
   listSkills,
@@ -17,7 +14,6 @@ import {
   changeGrant,
 } from "./client.ts"
 import {
-  loadBotGrants,
   GrantEditor,
   GrantMessage as G,
   SaveMode,
@@ -26,7 +22,7 @@ import {
   LoadTools,
   ApplyGrant,
 } from "./Grants.ts"
-import { GatewaySkills, SkillMessage, LoadSkills } from "./Skills.ts"
+import { GatewaySkills, SkillMessage, LoadSkills, LoadWho } from "./Skills.ts"
 import { FormMessage, ServerForm, SaveServer } from "./ServerForm.ts"
 import {
   Callback,
@@ -67,25 +63,24 @@ const skill = {
 }
 const policy = {
   agentsDefault: "custom",
-  privateBotsDefault: "all",
+  botsDefault: "all",
   codeMode: "opt_in",
   cimd: true,
   clientMetadataUrl: "https://client.example/document",
   redirectBase: "",
   callbackUrl: "",
 } as const
-const custom = { mode: "custom", all: false, servers: [], skills: [] } as const
 const access = {
   policy,
   custom: ["bot:demo"],
-  effective: { "bot:demo": custom },
-  failures: {},
   servers: [server],
   grants: [],
   skills: [skill],
   skillError: "",
 }
 const grant = { kind: "server", principal: "agents", target: "docs", tools: null } as const
+const people = [{ id: "bot:demo", label: "demo" }]
+const open = { ...access, custom: [], policy: { ...policy, agentsDefault: "all" as const } }
 const button = (name: string) => HtmlLocator.role("button", { name })
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 const combo = (name: string) => HtmlLocator.role("combobox", { name })
@@ -130,19 +125,6 @@ describe("MCP gateway requests", () => {
     assert.deepStrictEqual(await getPolicy(), { ok: true, value: policy })
     assert.deepStrictEqual(await checkMetadata(), { ok: true, value: result })
   })
-  it("encodes the principal and treats incomplete access as unavailable", async () => {
-    const fetch = vi.fn(async () => Response.json({ mode: "custom" }))
-    vi.stubGlobal("fetch", fetch)
-    assert.deepStrictEqual(await getAccess("agent:host/t1"), {
-      ok: false,
-      absent: true,
-      reason: "not available yet",
-    })
-    assert.include(
-      JSON.stringify(fetch.mock.calls),
-      "/api/gateway/access?principal=agent%3Ahost%2Ft1",
-    )
-  })
   it("distinguishes a missing endpoint from invalid data", async () => {
     vi.stubGlobal("fetch", async () => Response.json({}, { status: 404 }))
     assert.deepStrictEqual(await getPolicy(), {
@@ -157,47 +139,14 @@ describe("MCP gateway requests", () => {
       reason: "lasso's answer made no sense",
     })
   })
-  it("excludes local servers, revoked entries and the gateway skill endpoint", async () => {
-    const entry = {
-      name: "docs",
-      managed: true,
-      gateway: true,
-      kind: "http",
-      command: null,
-      args: [],
-      headers: {},
-      env: {},
-      url: "/gw/s/docs/mcp",
-      tools: ["read"],
-    }
-    vi.stubGlobal("fetch", async () =>
-      Response.json({
-        servers: [
-          entry,
-          { ...entry, name: "local", gateway: false },
-          { ...entry, name: "old", granted: false },
-          { ...entry, name: "inherited", inherited: true },
-          { ...entry, name: "skills", url: "http://localhost/gw/skills/mcp" },
-        ],
-      }),
-    )
-    assert.deepStrictEqual(await loadBotGrants("demo"), {
-      ok: true,
-      value: { custom: [], grants: [{ ...grant, principal: "bot:demo", tools: ["read"] }] },
-    })
-  })
-  it("uses gateway-only writes in bot settings and sends a target on revoke", async () => {
+  it("sends a target on revoke", async () => {
     const writes: unknown[] = []
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       writes.push([url, init.method, JSON.parse(String(init.body))])
       return Response.json({ ok: true })
     })
-    await changeGatewayServer("demo", "docs", [])
-    await changeGatewayServer("demo", "docs", undefined)
     await changeGrant(grant, true)
     assert.deepStrictEqual(writes, [
-      ["/api/bots/demo/mcp/docs", "PUT", { gateway: true, tools: [] }],
-      ["/api/bots/demo/mcp/docs", "DELETE", { gateway: true }],
       ["/api/gateway/grants", "DELETE", { principal: "agents", kind: "server", target: "docs" }],
     ])
   })
@@ -205,15 +154,23 @@ describe("MCP gateway requests", () => {
 describe("Settings › MCP gateway", () => {
   it.effect("explains skill discovery and identifies broken skills", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(GatewaySkills, { bot: null })
+      const s = yield* HtmlScene.make(GatewaySkills, { principals: people })
       s.resolve(
         LoadSkills,
         SkillMessage.Loaded({
-          data: { roots: [skill.root], skills: [{ ...skill, problem: "Unreadable SKILL.md" }] },
+          data: {
+            roots: [skill.root],
+            skills: [{ ...skill, name: "broken", problem: "Unreadable SKILL.md" }, skill],
+          },
         }),
       )
       s.expect(field("Skill folders")).toExist()
       s.expect(HtmlLocator.role("alert")).toHaveText("Unavailable · Unreadable SKILL.md")
+      s.resolve(
+        LoadWho,
+        SkillMessage.LoadedWho({ who: { policy: open.policy, custom: [], grants: [] } }),
+      )
+      s.expect(Locator.text("Given to all agents and demo")).toExist()
     }),
   )
   it.effect("syncs the cleared catalog once after a successful OAuth callback", () =>
@@ -297,74 +254,69 @@ describe("Settings › MCP gateway", () => {
       s.expect(Locator.text("mail · No metadata")).toExist()
     }),
   )
-  it.effect("shows reachability in Grants and bot Connections", () =>
+  it.effect("names what each bot gets and never who else can reach it", () =>
     Effect.gen(function* () {
-      for (const bot of [null, "demo"]) {
-        const s = yield* HtmlScene.make(GrantEditor, {
-          bot,
-          principals: [{ id: "bot:demo", label: "Demo" }],
-        })
-        s.resolve(
-          LoadAccess,
-          G.Loaded({
-            access: {
-              ...access,
-              effective: {
-                "bot:demo": {
-                  ...custom,
-                  private: false,
-                  privateReasons: ["people", "channel:whatsapp", "webhook"],
-                },
-              },
-            },
-          }),
-        )
-        s.expect(
-          Locator.text("has other people (invited people, whatsapp channel, job webhook)"),
-        ).toExist()
-      }
+      const s = yield* HtmlScene.make(GrantEditor, { bot: null, principals: people, show: "all" })
+      s.resolve(LoadAccess, G.Loaded({ access: open }))
+      s.expect(button("All bots, Everything")).toExist()
+      s.expect(button("demo, default")).toExist()
+      s.expect(Locator.text("private")).toBeAbsent()
+      s.click(button("demo, default"))
+      s.expect(HtmlLocator.role("checkbox", { name: "Documents" })).toBeDisabled()
+      s.expect(HtmlLocator.role("checkbox", { name: "calendar skill" })).toBeChecked()
     }),
   )
-  it.effect("switches defaults and confirms clearing a private bot’s custom grants", () =>
+  it.effect("starts a bot's own access from what it has, and confirms going back", () =>
     Effect.gen(function* () {
       const id = "bot:demo"
-      const s = yield* HtmlScene.make(GrantEditor, {
-        bot: null,
-        principals: [{ id, label: "Demo" }],
+      const s = yield* HtmlScene.make(GrantEditor, { bot: null, principals: people, show: "all" })
+      s.resolve(LoadAccess, G.Loaded({ access: open }))
+        .click(button("demo, default"))
+        .click(HtmlLocator.role("radio", { name: "Its own" }))
+        .expectExact(SaveMode)
+      const copied = [
+        { ...grant, principal: id },
+        { kind: "skill" as const, principal: id, target: "calendar", tools: null },
+      ]
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        principal: id,
+        mode: "custom",
+        grants: copied,
       })
-      const all = {
-        ...access,
-        policy: { ...policy, agentsDefault: "all" as const },
-        custom: [],
-        effective: {
-          [id]: {
-            ...custom,
-            mode: "default" as const,
-            private: true,
-            all: true,
-            servers: [{ id: "docs", tools: null }],
-          },
-        },
-      }
-      s.resolve(LoadAccess, G.Loaded({ access: all }))
-        .click(HtmlLocator.role("switch", { name: "Agents get every server, tool and skill" }))
-        .expectExact(SaveDefault)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { key: "agentsDefault", value: "custom" })
-      s.resolve(SaveDefault, G.Reload())
-        .resolve(LoadAccess, G.Loaded({ access: { ...all, policy } }))
-        .click(button("Demo, private, Everything"))
-        .resolve(HtmlCommand.ScrollIntoView, { found: true })
-      s.expect(Locator.text("docs · All tools · Inherited")).toExist()
-      s.click(button("Restrict…")).expectExact(SaveMode)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { principal: id, mode: "custom" })
-      s.resolve(SaveMode, G.Reload())
-        .resolve(LoadAccess, G.Loaded({ access }))
-        .click(button("Reset to default"))
+      s.resolve(SaveMode, G.Reload()).resolve(
+        LoadAccess,
+        G.Loaded({ access: { ...open, custom: [id], grants: copied } }),
+      )
+      s.expect(button("demo, 1 server · 1 skill")).toExist()
+      s.click(HtmlLocator.role("radio", { name: "Same as all bots" }))
         .click(button("Cancel"))
-        .click(button("Reset to default"))
-        .click(button("Reset"))
-      assert.deepStrictEqual(s.pending[0]?.command.args, { principal: id, mode: "default" })
-      s.resolve(SaveMode, G.Reload()).resolve(LoadAccess, G.Loaded({ access: all }))
+        .click(HtmlLocator.role("radio", { name: "Same as all bots" }))
+        .click(button("Follow"))
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        principal: id,
+        mode: "default",
+        grants: [],
+      })
+      s.resolve(SaveMode, G.Reload()).resolve(LoadAccess, G.Loaded({ access: open }))
+      s.expect(button("demo, default")).toExist()
+    }),
+  )
+  it.effect("keeps what bots have when their default narrows to a list", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GrantEditor, { bot: null, principals: people, show: "all" })
+      s.resolve(LoadAccess, G.Loaded({ access: open }))
+        .click(button("All bots, Everything"))
+        .click(HtmlLocator.role("radio", { name: "Only these" }))
+        .expectExact(SaveDefault)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        shared: "bots",
+        everything: false,
+        grants: [
+          { ...grant, principal: "bots" },
+          { kind: "skill", principal: "bots", target: "calendar", tools: null },
+        ],
+      })
+      s.resolve(SaveDefault, G.Reload()).resolve(LoadAccess, G.Loaded({ access: open }))
     }),
   )
   it.effect("refreshes on focus and confirms removal", () =>
@@ -489,56 +441,58 @@ describe("Settings › MCP gateway", () => {
       s.resolve(SaveServer, FormMessage.Saved()).emitted({ _tag: "Saved" })
     }),
   )
-  it.effect("filters a large catalog and saves the original tool name for one bot", () =>
+  it.effect("ticks one tool of a large catalog for one bot, saved at once", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(GrantEditor, { bot: "demo", principals: [] })
-      s.resolve(LoadAccess, G.Loaded({ access }))
-        .click(button("Restrict tools for docs"))
-        .expectExact(LoadTools)
+      const mine = { ...grant, principal: "bot:demo" }
+      const s = yield* HtmlScene.make(GrantEditor, { bot: "demo", principals: [], show: "server" })
+      s.resolve(LoadAccess, G.Loaded({ access: { ...access, grants: [mine] } }))
+      s.expect(HtmlLocator.role("checkbox", { name: "calendar skill" })).toBeAbsent()
+      s.click(button("Choose tools for docs")).expectExact(LoadTools)
       const tools = Array.from({ length: 200 }, (_, i) => ({ name: `find_${i}`, description: "" }))
-      s.resolve(LoadTools, G.LoadedTools({ id: "docs", tools })).type(field("Search tools"), "199")
-      s.expect(Locator.text("find_198")).toBeAbsent()
-      s.click(HtmlLocator.role("checkbox", { name: "find_199" }))
-        .click(button("Save grant"))
+      s.resolve(LoadTools, G.LoadedTools({ id: "docs", tools }))
+        .click(HtmlLocator.role("checkbox", { name: "All tools, including future ones" }))
         .expectExact(ApplyGrant)
+      const names = tools.map((t) => t.name)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
-        bot: "demo",
-        grant: { ...grant, principal: "bot:demo", tools: ["find_199"] },
+        grant: { ...mine, tools: names },
         revoke: false,
       })
-      s.resolve(
-        ApplyGrant,
-        G.Saved({ grant: { ...grant, principal: "bot:demo", tools: ["find_199"] }, revoke: false }),
-      )
-        .expect(Locator.text("1 tool"))
-        .toExist()
+      s.resolve(ApplyGrant, G.Saved()).type(field("Find a tool"), "199")
+      s.expect(Locator.text("find_198")).toBeAbsent()
+      s.click(HtmlLocator.role("checkbox", { name: "find_199" })).expectExact(ApplyGrant)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        grant: { ...mine, tools: names.filter((name) => name !== "find_199") },
+        revoke: false,
+      })
+      s.resolve(ApplyGrant, G.Saved()).expect(Locator.text("199 of 200 tools")).toExist()
     }),
   )
-  it.effect("separates agent defaults, individual skills and all-tools grants", () =>
+  it.effect("ticks servers and skills for all agents and for one agent", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(GrantEditor, {
         bot: null,
-        principals: [
-          { id: "agents", label: "All agents (default)" },
-          { id: "agent:t2", label: "Agent" },
-        ],
+        principals: [{ id: "agent:t2", label: "Agent" }],
+        show: "all",
       })
       s.resolve(LoadAccess, G.Loaded({ access }))
-        .click(button("Grant server docs"))
+        .click(button("All agents, Nothing"))
+        .click(HtmlLocator.role("checkbox", { name: "Documents" }))
         .expectExact(ApplyGrant)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { bot: null, grant, revoke: false })
-      s.resolve(ApplyGrant, G.Saved({ grant, revoke: false })).click(button("Revoke server docs"))
-      assert.deepStrictEqual(s.pending[0]?.command.args, { bot: null, grant, revoke: true })
-      s.resolve(ApplyGrant, G.Saved({ grant, revoke: true }))
-        .change(combo("Grant access to"), "agent:t2")
-        .resolve(LoadAccess, G.Loaded({ access: { ...access, effective: { "agent:t2": custom } } }))
-        .click(button("Grant skill calendar"))
+      assert.deepStrictEqual(s.pending[0]?.command.args, { grant, revoke: false })
+      s.resolve(ApplyGrant, G.Saved()).click(HtmlLocator.role("checkbox", { name: "Documents" }))
+      assert.deepStrictEqual(s.pending[0]?.command.args, { grant, revoke: true })
+      s.resolve(ApplyGrant, G.Saved())
+        .change(combo("Choose an agent"), "agent:t2")
+        .click(HtmlLocator.role("radio", { name: "Its own" }))
+        .resolve(SaveMode, G.Reload())
+        .resolve(LoadAccess, G.Loaded({ access: { ...access, custom: ["agent:t2"] } }))
+        .click(HtmlLocator.role("checkbox", { name: "calendar skill" }))
       assert.deepStrictEqual(s.pending[0]?.command.args, {
-        bot: null,
         grant: { kind: "skill", principal: "agent:t2", target: "calendar", tools: null },
         revoke: false,
       })
-      s.resolve(ApplyGrant, G.Failed({ reason: "Cannot grant" }))
+      s.resolve(ApplyGrant, G.Rejected({ reason: "Cannot grant" }))
+        .resolve(LoadAccess, G.Loaded({ access }))
         .expect(HtmlLocator.role("alert"))
         .toHaveText("Cannot grant")
     }),

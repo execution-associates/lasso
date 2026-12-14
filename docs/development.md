@@ -341,32 +341,20 @@ tool tables independently.
 
 `registry.ts` keeps public configuration in `gateway_servers`, explicit grants
 in `gateway_grants` and individual overrides in `gateway_custom`. Both
-`agentsDefault` and `privateBotsDefault` accept `all` (the default) or `custom`.
-In default mode, `all` gives an agent or private bot every enabled server,
-every tool and every local skill. With `custom`, agents inherit the grants
-of `agents` and private bots get nothing.
-
-`gateway/privacy.ts` checks reachability on each request. A bot gets no
-blanket access if `bot_people` includes a non-admin, `chat_grants` includes
-anyone besides the chat administrator, or `channel` or `channels` names
-anything besides `lasso-chat`. Extra channel flags in the launch arguments
-also count. The check includes the `lasso.channels` launch label of every
-live session so a change in settings takes effect safely across restarts.
-If lasso cannot verify the live channels, the bot gets only explicit grants.
-A non-null `chat_jobs.webhook_key_hash` counts even on a paused
-schedule. Both `/hooks/jobs/` and `/hooks/bots/` use that hash. The per-bot
-Access policy uses the invited people and admins. The lasso chat relay
-carries the inbox and jobs for its own bot. Unknown bots and unreadable or
-missing policy sources get no blanket access.
+`agentsDefault` and `botsDefault` accept `all` (the default) or `custom`.
+With `all`, every agent or bot in default mode gets every enabled server,
+every tool and every local skill. With `custom`, agents get the grants of
+the principal `agents` and bots get the grants of the principal `bots`.
+Lasso has one person, so who else can reach a bot plays no part in this.
 
 Setting or removing any grant for `agent:<address>` or `bot:<name>` switches
 that principal to custom mode. Only its own grants apply, even if none remain.
+`set_bot_mcp_server` and `remove_bot_mcp_server` with `gateway: true` first
+copy what the bot had by default (`Registry.own`), so it keeps the rest.
 Use `set_gateway_principal` with `mode: "custom"` to start empty or
 `mode: "default"` to delete all its grants and resume inheritance.
-`get_gateway_access` returns `{mode, all, servers: [{id, tools}], skills}`
-with `private` and `privateReasons` for bots. The reasons array is empty for
-private bots. It can contain `people`, `channel:<name>`, `launch_channels`,
-`webhook` or `unknown`. `Gateway.effective(principal)` provides
+`get_gateway_access` returns `{mode, all, servers: [{id, tools}], skills}`.
+`Gateway.effective(principal)` provides
 `{all, servers, skills}` to provisioning.
 
 A `skill` grant names a local skill and
@@ -539,25 +527,25 @@ plus name collision warnings.
 The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
 writes, with path parameters included as arguments on MCP.
 
-| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                           | Result                                       |
-| ------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `list_gateway_servers`          | `GET servers`                         | none                                                                                         | `{servers: GatewayView[]}`                   |
-| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                         | `GatewayServerDetail`                        |
-| `list_gateway_skills`           | `GET skills`                          | none                                                                                         | `GatewaySkills`                              |
-| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                          | `GatewaySkills`                              |
-| `get_gateway_settings`          | `GET settings`                        | none                                                                                         | `GatewaySettings`                            |
-| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, privateBotsDefault?}` | `GatewaySettings`                            |
-| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                         | `{ok, status, problem}`                      |
-| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                        | `{server: GatewayView}`                      |
-| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                         | `{ok: true}`                                 |
-| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                         | `{authorizationUrl: string}`                 |
-| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                         | `{ok: true}`                                 |
-| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                         | `{server: GatewayView}`                      |
-| `list_gateway_grants`           | `GET grants`                          | none                                                                                         | `{grants: GatewayGrant[], custom: string[]}` |
-| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                          | `{principal, mode}`                          |
-| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                         | `GatewayAccess`                              |
-| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                           | `{grant: GatewayGrant}`                      |
-| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                                  | `{ok: true}`                                 |
+| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                    | Result                                       |
+| ------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `list_gateway_servers`          | `GET servers`                         | none                                                                                  | `{servers: GatewayView[]}`                   |
+| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                  | `GatewayServerDetail`                        |
+| `list_gateway_skills`           | `GET skills`                          | none                                                                                  | `GatewaySkills`                              |
+| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                   | `GatewaySkills`                              |
+| `get_gateway_settings`          | `GET settings`                        | none                                                                                  | `GatewaySettings`                            |
+| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, botsDefault?}` | `GatewaySettings`                            |
+| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                  | `{ok, status, problem}`                      |
+| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                      |
+| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                 |
+| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                 |
+| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                  | `{ok: true}`                                 |
+| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                  | `{server: GatewayView}`                      |
+| `list_gateway_grants`           | `GET grants`                          | none                                                                                  | `{grants: GatewayGrant[], custom: string[]}` |
+| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                   | `{principal, mode}`                          |
+| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                  | `GatewayAccess`                              |
+| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                    | `{grant: GatewayGrant}`                      |
+| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                           | `{ok: true}`                                 |
 
 `GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`, with `skills` and `_local` reserved), `name`,
 `description`, `enabled`, an HTTPS `url` without query, fragment or
@@ -580,9 +568,10 @@ A grant changes access immediately. Restart the bot to apply its server list.
 ### Harness configuration
 
 `gateway-handoff.ts` asks the gateway for the principal's effective access.
-By default, local Claude Code and omp agents and private bots receive all
-enabled servers and local skills. Bots shared with other people and principals
-in custom mode receive their explicit grants. Each enabled server gets its own
+By default, local Claude Code and omp agents and bots receive all
+enabled servers and local skills. Principals in custom mode receive their
+explicit grants, and the rest follow `agents` or `bots` once that default is
+`custom`. Each enabled server gets its own
 HTTP entry under its id, even while it needs authentication or is in error.
 For example, `notion` points to `/gw/s/notion/mcp`. Claude Code also gets
 `skills` at `/gw/skills/mcp` when it has local skills. No upstream credentials
@@ -627,9 +616,10 @@ does not rewrite a running agent's file or reload its session.
 An administrator can pass `gatewayServers: ["notion"]` and
 `gatewaySkills: ["summarize"]` to `create_agent`. The supplied selection
 replaces the defaults for both kinds. Omit both to inherit the defaults.
-Through `/bot-mcp`, a non-private bot's `create_agent` takes a custom copy of
-its effective servers, tool allowlists and skills at launch, even when empty.
-Private bots create agents with the usual agent defaults. This restriction
+Through `/bot-mcp`, the `create_agent` of a bot that does not get everything
+takes a custom copy of its effective servers, tool allowlists and skills at
+launch, even when empty. A bot that gets everything creates agents with the
+usual agent defaults. This restriction
 controls what lasso hands the bot and its agent. It provides no sandbox or
 isolation from files, local listeners or other tools the process can reach.
 
