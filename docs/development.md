@@ -296,6 +296,36 @@ granted to each caller.
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
 - `docs/spikes`: measurements behind decisions.
 
+## Scheduled commands
+
+On the admin `/mcp` endpoint, call `schedule_command` with one of these argument sets.
+
+```json
+{ "command": "df -h /", "every_seconds": 300 }
+{ "command": "./report", "cwd": "/srv/reports", "once_at": "2035-01-30T09:15:00-08:00" }
+{ "command": "tail -n 0 -F /srv/app/events.log", "monitor": true, "notify_agent": "t7" }
+```
+
+The server runs `/bin/sh -c` as its own user with `HOME`, `PATH` and `LANG`.
+The default directory is that user's home. Keep secrets out of commands and
+output. Lasso stores both in `lasso.db` and exposes them to admins.
+
+- Loops start immediately and wait the specified whole seconds after each exit.
+- A one-off needs a future timestamp with `Z` or an offset. If Lasso was down,
+  it runs when Lasso starts. A one-off interrupted after Lasso claimed it stays
+  `interrupted` to avoid repeating side effects. Check before rescheduling it.
+- Monitors start immediately and restart five seconds after each exit. Use a
+  foreground command that flushes output. Loops and monitors have no expiry
+  or runtime limit. Lasso restarts interrupted loops and monitors on startup.
+
+`commands.ts` checks for work about once a second under the runner lease.
+`list_commands` returns IDs and status. Call `get_command` with `{ "id": "…" }`
+for the latest 16,384 characters of stdout and stderr across runs. Optional
+`notify_agent` queues a cue to check that ID for a live agent on completion
+and for monitor output while running. Use your own `$HC_TERMINAL_ID` to wake
+yourself. The command keeps running if the agent leaves. `cancel_command`
+takes the same ID, stops the process group and removes the stored record.
+
 ## MCP gateway
 
 `packages/server/src/gateway/http.ts` resolves callers after the host and
