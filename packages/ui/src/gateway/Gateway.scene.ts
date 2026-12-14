@@ -2,6 +2,7 @@ import { HtmlCommand } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
+import { Menu, MenuEvents } from "@effect/ui-kit"
 import { Effect } from "effect"
 import { afterEach, vi } from "vitest"
 import { changeGatewayServer } from "../bot/client.ts"
@@ -27,7 +28,16 @@ import {
 } from "./Grants.ts"
 import { GatewaySkills, SkillMessage, LoadSkills } from "./Skills.ts"
 import { FormMessage, ServerForm, SaveServer } from "./ServerForm.ts"
-import { Callback, Servers, LoadServers, ServerMessage as M, RunAction } from "./Servers.ts"
+import {
+  Callback,
+  Details,
+  DetailMessage,
+  ServerDetails,
+  Servers,
+  LoadServers,
+  ServerMessage as M,
+  RunAction,
+} from "./Servers.ts"
 
 const server = {
   id: "docs",
@@ -364,9 +374,13 @@ describe("Settings › MCP gateway", () => {
       s.resolve(LoadServers, M.Loaded({ servers: [server] }))
         .fireWindow("focus", {})
         .expectHas(LoadServers)
-      s.resolve(LoadServers, M.Loaded({ servers: [server] })).click(button("Remove docs"))
+      s.resolve(LoadServers, M.Loaded({ servers: [server] }))
+        .click(button("Details for docs"))
+        .click(button("Actions for docs"))
+        .childEmit(Menu, "gateway-menu-1", MenuEvents.Picked({ value: "Remove" }))
       s.click(button("Keep"))
-        .click(button("Remove docs"))
+        .click(button("Actions for docs"))
+        .childEmit(Menu, "gateway-menu-2", MenuEvents.Picked({ value: "Remove" }))
         .click(button("Remove"))
         .expectHas(RunAction)
       assert.deepStrictEqual(
@@ -377,6 +391,51 @@ describe("Settings › MCP gateway", () => {
         LoadServers,
         M.Loaded({ servers: [] }),
       )
+    }),
+  )
+  it.effect("lists trouble first and opens a server beside the list, one line a tool", () =>
+    Effect.gen(function* () {
+      const broken = {
+        ...server,
+        id: "mail",
+        name: "Mail",
+        status: "error",
+        message: "502",
+      } as const
+      const s = yield* HtmlScene.make(Servers, {})
+      s.resolve(Callback, M.LoadedCallback({ callback })).resolve(
+        LoadServers,
+        M.Loaded({ servers: [server, broken] }),
+      )
+      s.expect(Locator.text("1 connected · 1 error")).toExist()
+      s.expect(button("Retry mail")).toExist()
+      s.expect(Locator.text("502")).toExist()
+      s.click(button("Details for docs"))
+      s.expect(button("Refresh docs")).toExist()
+      s.click(button("All servers"))
+      s.expect(button("Refresh docs")).toBeAbsent()
+    }),
+  )
+  it.effect("gives a tool one line, its whole description on a click, and instructions a tab", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerDetails, { server })
+      s.resolve(
+        Details,
+        DetailMessage.Loaded({
+          catalog: {
+            server,
+            instructions: "Read this",
+            tools: [{ name: "read", description: "Read a page. Pass its id." }],
+            prompts: [],
+          },
+          who: "No explicit grants",
+        }),
+      )
+      s.expect(Locator.text("Read a page.")).toExist()
+      s.click(button("read Read a page."))
+      s.expect(Locator.text("Read a page. Pass its id.")).toExist()
+      s.click(HtmlLocator.role("radio", { name: "Instructions" }))
+      s.expect(Locator.text("Read this")).toExist()
     }),
   )
   it.effect("keeps a saved bearer token by omission", () =>
