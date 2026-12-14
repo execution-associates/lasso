@@ -571,6 +571,100 @@ select.field {
     box-shadow: none;
   }
 
+  /* A gateway server that answers: the theme's green, where an agent's "running" is white. */
+  .mark[data-kind="connected"] {
+    background: var(--ansi-green);
+    box-shadow: none;
+  }
+
+  /* The gateway's servers: one line each, their columns shared down the list
+     (name and what it needs; from 720px the id, host, auth, tools and sync). */
+  .gw-rows {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 16px;
+  }
+
+  .gw-row {
+    position: relative;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    min-height: 36px;
+    border-top: 1px solid var(--rule);
+  }
+
+  .gw-group + .gw-row {
+    border-top: 0;
+  }
+
+  .gw-row:hover {
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+  }
+
+  /* The name opens the server; its hit area is the whole row. */
+  .gw-open::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+  }
+
+  .gw-end {
+    position: relative;
+    z-index: 1;
+  }
+
+  .gw-wide,
+  .gw-side {
+    display: none;
+  }
+
+  .gw-top {
+    display: flex;
+  }
+
+  .gw-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 16px;
+  }
+
+  .gw-entry:hover code {
+    color: var(--peach);
+  }
+
+  @container panel (min-width: 720px) {
+    .gw-rows {
+      grid-template-columns:
+        minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.5fr)
+        auto auto auto auto;
+    }
+
+    .gw-wide {
+      display: block;
+    }
+
+    /* A server open beside the list: the list keeps its names, and each side scrolls by itself. */
+    .gw-side {
+      display: flex;
+      width: 208px;
+    }
+
+    .gw-side,
+    .gw-scroll {
+      max-height: max(320px, calc(100dvh - 360px));
+      overflow-y: auto;
+    }
+  }
+
+  /* Below that a server open takes the panel: the list and its filter wait behind "All servers". */
+  @container panel (max-width: 719.98px) {
+    .gw-top[data-detail] {
+      display: none;
+    }
+  }
+
   /* Done: an agent keeps the hollow square, a settled ask is a hollow circle. */
   .mark[data-kind="ask"] {
     border-radius: 50%;
