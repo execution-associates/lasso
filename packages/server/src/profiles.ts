@@ -13,6 +13,8 @@
 // profile only says one is there (`authTokenSet`).
 import type { Database } from "bun:sqlite"
 import type { Profile } from "@lasso/protocol"
+import { codexName, codexProvider } from "./llm/codex.ts"
+import { findModel, listProviders } from "./llm/providers.ts"
 import { readSecret, writeSecret } from "./secrets.ts"
 
 export class ProfileError extends Error {}
@@ -234,6 +236,16 @@ export async function profileEnv(
       )
     }
     env.ANTHROPIC_BASE_URL = options.gateway
+    // Claude Code assumes 200k for unknown IDs. Its override applies to the
+    // whole process, so a mixed profile cannot safely inherit one slot's limit.
+    if (modelFields.every((slot) => !profile[slot] || profile[slot] === profile.model)) {
+      const codex = profile.model.startsWith(`${codexName}/`)
+        ? await codexProvider().catch(() => undefined)
+        : undefined
+      const providers = codex ? [codex] : options.db ? listProviders(options.db) : []
+      const window = findModel(providers, profile.model)?.model.contextWindow
+      if (window) env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(window)
+    }
   } else if (profile.baseUrl !== "") env.ANTHROPIC_BASE_URL = profile.baseUrl
   const fill = (value: string) => (value === "" && onGateway ? profile.model : value)
   const set = (name: string, value: string) => {

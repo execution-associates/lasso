@@ -4,6 +4,7 @@
 // typed since says what the next turn will use. The tap (read_sdk_stream's
 // `meta`) says what the latest turn asked for, effort included, which the
 // transcript never records.
+import { findModel, type Provider } from "@lasso/protocol"
 import { Schema } from "effect"
 
 export const TapMeta = Schema.Struct({
@@ -119,6 +120,7 @@ export function sessionSettingsOf(
   meta: TapMeta | null | undefined,
   labels: Readonly<Record<string, string>>,
   efforts?: ClaudeEfforts | null,
+  providers: ReadonlyArray<Provider> = [],
 ): SessionSettings {
   let pickedModel: string | undefined
   let pickedEffort: string | undefined
@@ -183,7 +185,9 @@ export function sessionSettingsOf(
     earlierEffort ??
     (labels["lasso.effort"] || configured)
   const window =
-    meta?.window ?? ((used ?? 0) > standardWindow ? millionWindow : windowOf(model ?? ""))
+    findModel(providers, model ?? "")?.model.contextWindow ??
+    meta?.window ??
+    ((used ?? 0) > standardWindow ? millionWindow : windowOf(model ?? ""))
   return {
     model: model === undefined || model === "" ? undefined : model,
     effort: effort === undefined || effort === "" ? undefined : effort,

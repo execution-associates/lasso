@@ -621,7 +621,12 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
     )
     writeFileSync(
       join(home, "models_cache.json"),
-      JSON.stringify({ models: [{ slug: "gpt-6.3-astra" }, { slug: "gpt-5.4", priority: 2 }] }),
+      JSON.stringify({
+        models: [
+          { slug: "gpt-6.3-astra", context_window: 272000, max_context_window: 872000 },
+          { slug: "gpt-5.4", priority: 2 },
+        ],
+      }),
     )
     const { tool, runs } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
     const made = await tool("create_agent", {
@@ -636,6 +641,7 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
       env: {
         ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
         ANTHROPIC_MODEL: "codex/gpt-6.3-astra",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "872000",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "codex/gpt-6.3-astra",
       },
       labels: { "lasso.gateway": "1", "lasso.model": "codex/gpt-6.3-astra" },

@@ -37,7 +37,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
   const drafts = new Drafts()
   const hits: string[] = []
   const arrived = Promise.withResolvers<void>()
-  const cancelled = Promise.withResolvers<void>()
+  const disconnected = Promise.withResolvers<void>()
   const lasso = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -45,7 +45,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
       const path = new URL(request.url).pathname
       hits.push(path)
       if (path === "/api/draft/mine") {
-        request.signal.addEventListener("abort", () => cancelled.resolve(), { once: true })
+        request.signal.addEventListener("abort", () => disconnected.resolve(), { once: true })
         arrived.resolve()
       }
       if (options.route === "gone") return new Response(null, { status: 404 })
@@ -120,7 +120,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
   })
   return {
     arrived: arrived.promise,
-    cancelled: cancelled.promise,
+    disconnected: disconnected.promise,
     context,
     ctx,
     emit,
@@ -235,8 +235,8 @@ test("a failed poll backs off, and shutdown drops the pending one", async () => 
   await held.emit("session_start", {}, main)
   await held.arrived
   await held.emit("session_shutdown", {}, main)
-  // The client abort and its delivery to the server are asynchronous.
-  await held.cancelled
+  // Shutdown aborts the client before the server necessarily sees the disconnect.
+  await held.disconnected
   // With the poll gone, the next request waits out Drafts' short grace and answers unavailable.
   expect(await (await held.call()).json()).toEqual({
     status: "unavailable",
