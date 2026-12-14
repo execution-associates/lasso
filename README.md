@@ -62,6 +62,9 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 - **Agents that run agents.** Lasso is an MCP server: everything the UI does is
   a tool. One agent can start others, hand them work, read what they did and
   report back.
+- **Commands that outlive a session.** Use [schedule_command](docs/development.md#scheduled-commands)
+  over MCP to run a shell command once, repeat it, or monitor a stream until
+  you cancel it. Lasso can wake an agent when there’s an update.
 - **Run it by voice.** Add that same MCP server to claude.ai as a connector and
   talk to Claude on your phone: ask what your agents are doing, tell one what
   to do next.
