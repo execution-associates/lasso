@@ -224,7 +224,6 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
   const there = { ...localFolder(folder), machine: "box" }
   const spec = bot(folder, { machine: "box" })
   const gateway = new Gateway(openStore(":memory:"), {
-    privateReasons: () => [],
     origins: () => [],
     stateDir: folder,
   })
@@ -324,7 +323,7 @@ test("explicit connect backs up invalid MCP files and refuses occupied tools slo
   )
 })
 
-test("default private bot starts write stable enabled entries once and refresh every gateway URL on port changes", async () => {
+test("default bot starts write stable enabled entries once and refresh every gateway URL on port changes", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-ports-"))
   const local = localFolder(folder)
   let writes = 0
@@ -336,7 +335,6 @@ test("default private bot starts write stable enabled entries once and refresh e
     },
   }
   const gateway = new Gateway(openStore(":memory:"), {
-    privateReasons: () => [],
     origins: () => [],
     stateDir: folder,
   })

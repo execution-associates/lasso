@@ -1,19 +1,19 @@
-import { Command, Component, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
-import { GatewayView, GatewayAccess, GatewayPrincipal, GatewaySettings } from "@lasso/protocol"
+// Access: who gets which gateway servers, tools and skills. Every agent follows
+// "agents" and every bot follows "bots" until it is given access of its own.
+import { Command, UiSchema } from "@effect/ui"
+import { Html } from "@effect/ui/html"
+import { GatewayView, GatewayPrincipal } from "@lasso/protocol"
 import { Effect, Schema as S } from "effect"
-import { changeGatewayServer, loadMcp } from "../bot/client.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Switch } from "../ui/Switch.ts"
+import { Segmented } from "../ui/Segmented.ts"
 import { Confirm, Empty, ErrorLine } from "../settings/parts.ts"
 import {
   Grant,
   getPolicy,
   savePolicy,
   setMode,
-  getAccess,
   Policy,
   Skills,
   Catalog,
@@ -25,146 +25,138 @@ import {
 } from "./client.ts"
 
 export const Principals = S.Array(S.Struct({ id: S.String, label: S.String }))
-function privacy(a: GatewayAccess) {
-  if (a.private) return "private"
-  const reasons = a.privateReasons?.map((reason) => {
-    if (reason === "people") return "invited people"
-    if (reason === "webhook") return "job webhook"
-    if (reason === "launch_channels") return "extra launch channels"
-    if (reason.startsWith("channel:")) return `${reason.slice(8)} channel`
-    return "could not verify access"
-  })
-  return reasons?.length ? `has other people (${reasons.join(", ")})` : "has other people"
-}
-const DefaultKey = S.Literals(["agentsDefault", "privateBotsDefault"])
-const DefaultChange = { key: DefaultKey, value: GatewaySettings.fields.agentsDefault }
+const Shared = S.Literals(["agents", "bots"])
 const Access = S.Struct({
-  policy: S.NullOr(Policy),
+  policy: Policy,
   custom: S.Array(S.String),
-  effective: S.Record(S.String, GatewayAccess),
-  failures: S.Record(S.String, S.String),
   servers: S.Array(GatewayView),
   grants: S.Array(Grant),
   skills: Skills.fields.skills,
   skillError: S.String,
 })
+type Access = typeof Access.Type
 const Change = { grant: Grant, revoke: S.Boolean }
+const Many = { grants: S.Array(Grant), revoke: S.Boolean }
+const Default = { shared: Shared, everything: S.Boolean, grants: S.Array(Grant) }
+const Mode = { ...GatewayPrincipal.fields, grants: S.Array(Grant) }
 export const GrantMessage = UiSchema.TaggedEnum({
   Loaded: { access: Access },
-  ToggledDefault: DefaultChange,
-  ClickedReset: { confirming: S.Boolean },
-  ChangedMode: GatewayPrincipal.fields,
-  Reload: {},
   Failed: { reason: S.String },
-  PickedPrincipal: { principal: S.String },
+  Rejected: { reason: S.String },
+  Reload: {},
+  Picked: { principal: S.String },
+  PickedDefault: Default,
+  PickedMode: Mode,
+  AskedReset: { confirming: S.Boolean },
   Searched: { value: S.String },
-  ToggledGranted: {},
-  ClickedEdit: { id: S.String, tools: Grant.fields.tools },
-  ClickedCancel: {},
+  Toggled: Change,
+  ToggledMany: Many,
+  OpenedTools: { id: S.String },
   LoadedTools: { id: S.String, tools: Catalog.fields.tools },
   FailedTools: { id: S.String, reason: S.String },
   FilteredTools: { value: S.String },
-  ToggledTool: { name: S.String },
-  ToggledAll: {},
-  ClickedApply: Change,
-  Saved: Change,
+  Saved: {},
 })
 const M = GrantMessage
-const Bot = S.NullOr(S.String)
+
+const sharedOf = (id: string): typeof Shared.Type =>
+  id === "bots" || id.startsWith("bot:") ? "bots" : "agents"
+const everyone = { agents: "all agents", bots: "all bots" } as const
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
+const usable = (access: Access) => access.skills.filter((s) => s.name && !s.problem)
+/** What a bot or agent gets, and whose grants say so. */
+export function resolve(access: Access, id: string) {
+  const shared = sharedOf(id)
+  const own = id !== shared && access.custom.includes(id)
+  const all = shared === "bots" ? access.policy.botsDefault : access.policy.agentsDefault
+  const source = own ? id : shared
+  return {
+    shared,
+    own,
+    everything: !own && all !== "custom",
+    source,
+    grants: access.grants.filter((g) => g.principal === source),
+  }
+}
+/** Everything on offer now, as grants of its own: where picking starts from. */
+const everything = (access: Access, principal: string): Grant[] => [
+  ...access.servers
+    .filter((s) => s.enabled)
+    .map((s): Grant => ({ principal, kind: "server", target: s.id, tools: null })),
+  ...usable(access).map((s): Grant => ({ principal, kind: "skill", target: s.name, tools: null })),
+]
+function summary(access: Access, id: string) {
+  const at = resolve(access, id)
+  if (at.everything) return "Everything"
+  const servers = at.grants.filter(
+    (g) => g.kind === "server" && access.servers.some((s) => s.id === g.target && s.enabled),
+  ).length
+  const skills = at.grants.filter(
+    (g) => g.kind === "skill" && usable(access).some((s) => s.name === g.target),
+  ).length
+  return servers || skills
+    ? [servers && plural(servers, "server"), skills && plural(skills, "skill")]
+        .filter(Boolean)
+        .join(" · ")
+    : "Nothing"
+}
+
+export const LoadAccess = Command.make("gateway/LoadAccess", {}, () =>
+  Effect.promise(async () => {
+    const [servers, grants, skills, policy] = await Promise.all([
+      listServers(),
+      listGrants(),
+      listSkills(),
+      getPolicy(),
+    ])
+    if (!servers.ok) return M.Failed({ reason: servers.reason })
+    if (!grants.ok) return M.Failed({ reason: grants.reason })
+    if (!policy.ok) return M.Failed({ reason: policy.reason })
+    return M.Loaded({
+      access: {
+        ...servers.value,
+        grants: grants.value.grants,
+        custom: grants.value.custom ?? [],
+        policy: policy.value,
+        skills: skills.ok ? skills.value.skills : [],
+        skillError: skills.ok ? "" : skills.reason,
+      },
+    })
+  }),
+)
+const each = async (grants: readonly Grant[], revoke: boolean) => {
+  for (const grant of grants) {
+    const result = await changeGrant(grant, revoke)
+    if (!result.ok) return result.reason
+  }
+  return ""
+}
+/** "Only these" starts from the grants given, so nobody drops to nothing on the switch. */
 export const SaveDefault = Command.make(
   "gateway/SaveDefault",
-  { args: DefaultChange },
-  ({ key, value }) =>
+  { args: Default },
+  ({ shared, everything: all, grants }) =>
     Effect.promise(async () => {
-      const result = await savePolicy({ [key]: value })
-      return result.ok ? M.Reload() : M.Failed({ reason: result.reason })
+      const failed = await each(grants, false)
+      if (failed) return M.Rejected({ reason: failed })
+      const value = all ? "all" : "custom"
+      const result = await savePolicy(
+        shared === "bots" ? { botsDefault: value } : { agentsDefault: value },
+      )
+      return result.ok ? M.Reload() : M.Rejected({ reason: result.reason })
     }),
 )
 export const SaveMode = Command.make(
   "gateway/SaveMode",
-  { args: GatewayPrincipal.fields },
-  (input) =>
+  { args: Mode },
+  ({ principal, mode, grants }) =>
     Effect.promise(async () => {
-      const result = await setMode(input)
-      return result.ok ? M.Reload() : M.Failed({ reason: result.reason })
+      const result = await setMode({ principal, mode })
+      if (!result.ok) return M.Rejected({ reason: result.reason })
+      const failed = await each(grants, false)
+      return failed ? M.Rejected({ reason: failed }) : M.Reload()
     }),
 )
-export const LoadAccess = Command.make(
-  "gateway/LoadAccess",
-  { args: { bot: Bot, ids: S.Array(S.String) } },
-  ({ bot, ids }) =>
-    Effect.promise(async () => {
-      const effective: Record<string, GatewayAccess> = {}
-      const failures: Record<string, string> = {}
-      const [servers, grants, skills, policy] = await Promise.all([
-        listServers(),
-        bot === null ? listGrants() : loadBotGrants(bot),
-        bot === null ? listSkills() : null,
-        bot === null ? getPolicy() : null,
-        Effect.runPromise(
-          Effect.forEach(
-            ids,
-            (id) =>
-              Effect.promise(async () => {
-                const result = await getAccess(id)
-                if (result.ok) effective[id] = result.value
-                else failures[id] = result.reason
-              }),
-            { concurrency: 4 },
-          ),
-        ),
-      ])
-      if (!servers.ok) return M.Failed({ reason: servers.reason })
-      if (!grants.ok) return M.Failed({ reason: grants.reason })
-      if (policy && !policy.ok) return M.Failed({ reason: policy.reason })
-      if (!bot && grants.value.custom === undefined)
-        return M.Failed({ reason: "Gateway defaults are not available yet." })
-      return M.Loaded({
-        access: {
-          ...servers.value,
-          grants: grants.value.grants,
-          custom: grants.value.custom ?? [],
-          effective,
-          failures,
-          policy: policy?.value ?? null,
-          skills: skills?.ok ? skills.value.skills : [],
-          skillError: skills && !skills.ok ? skills.reason : "",
-        },
-      })
-    }),
-)
-const load = (
-  props: { bot: typeof Bot.Type; principals: typeof Principals.Type },
-  principal: string,
-) =>
-  LoadAccess.make({
-    bot: props.bot,
-    ids: props.bot
-      ? [`bot:${props.bot}`]
-      : [
-          ...props.principals.filter((p) => p.id.startsWith("bot:")).map((p) => p.id),
-          ...(principal.startsWith("agent:") ? [principal] : []),
-        ],
-  })
-export async function loadBotGrants(bot: string) {
-  const reply = await loadMcp(bot)
-  if (!reply.ok) return reply
-  const grants = reply.value
-    .filter(
-      (s) =>
-        s.gateway &&
-        !s.inherited &&
-        s.granted !== false &&
-        s.url?.split("?")[0]?.endsWith("/gw/skills/mcp") !== true,
-    )
-    .map((s): Grant => ({
-      principal: `bot:${bot}`,
-      kind: "server",
-      target: s.name,
-      tools: s.tools ?? null,
-    }))
-  return { ok: true as const, value: { grants, custom: [] } }
-}
 export const LoadTools = Command.make("gateway/LoadTools", { args: { id: S.String } }, ({ id }) =>
   Effect.promise(async () => {
     const result = await getCatalog(id)
@@ -175,33 +167,41 @@ export const LoadTools = Command.make("gateway/LoadTools", { args: { id: S.Strin
 )
 export const ApplyGrant = Command.make(
   "gateway/ApplyGrant",
-  { args: { ...Change, bot: Bot }, mode: "queue" },
-  ({ grant, revoke, bot }) =>
+  { args: Change, mode: "queue" },
+  ({ grant, revoke }) =>
     Effect.promise(async () => {
-      const result = await (bot === null
-        ? changeGrant(grant, revoke)
-        : changeGatewayServer(bot, grant.target, revoke ? undefined : grant.tools))
-      return result.ok ? M.Saved({ grant, revoke }) : M.Failed({ reason: result.reason })
+      const result = await changeGrant(grant, revoke)
+      return result.ok ? M.Saved() : M.Rejected({ reason: result.reason })
     }),
 )
-const selectedAccess = Html.ref("GatewayGrantEditor.selection", "div")
-const closed = { editing: "", selected: [], all: false, tools: null, filter: "", toolError: "" }
+export const ApplyMany = Command.make("gateway/ApplyMany", { args: Many }, ({ grants, revoke }) =>
+  Effect.promise(async () => {
+    const failed = await each(grants, revoke)
+    return failed ? M.Rejected({ reason: failed }) : M.Reload()
+  }),
+)
+
+const closed = { open: "", tools: null, filter: "", toolError: "" }
 const matches = (value: string, query: string) =>
   value.toLowerCase().includes(query.trim().toLowerCase())
+const same = (a: Grant, b: Grant) =>
+  a.principal === b.principal && a.kind === b.kind && a.target === b.target
 export const GrantEditor = Html.component({
   name: "GatewayGrantEditor",
-  props: S.Struct({ bot: Bot, principals: Principals }),
+  props: S.Struct({
+    /** One bot's own access, with no list of who beside it. */
+    bot: S.NullOr(S.String),
+    principals: Principals,
+    show: S.Literals(["all", "server", "skill"]),
+  }),
   model: S.Struct({
     access: S.NullOr(Access),
     principal: S.String,
     query: S.String,
     confirming: S.Boolean,
-    onlyGranted: S.Boolean,
     error: S.String,
     saving: S.Boolean,
-    editing: S.String,
-    selected: S.Array(S.String),
-    all: S.Boolean,
+    open: S.String,
     tools: S.NullOr(Catalog.fields.tools),
     filter: S.String,
     toolError: S.String,
@@ -212,467 +212,466 @@ export const GrantEditor = Html.component({
   init: ($) =>
     $.set({
       ...closed,
-      principal: $.props.bot === null ? "agents" : `bot:${$.props.bot}`,
+      principal: $.props.bot === null ? "" : `bot:${$.props.bot}`,
       access: null,
       query: "",
       confirming: false,
-      onlyGranted: false,
       error: "",
       saving: false,
-    }).run(load($.props, "")),
+    }).run(LoadAccess.make()),
   update: {
-    Loaded: ($, { access }) =>
-      $.evolve({
-        access,
-        saving: false,
-        confirming: false,
-        principal:
-          $.model.principal === "agents" && access.policy?.agentsDefault !== "custom"
-            ? ""
-            : $.model.principal,
-      }),
-    ToggledDefault: ($, { key, value }) =>
-      $.evolve({
-        ...closed,
-        saving: true,
-        error: "",
-        confirming: false,
-        principal: key === "agentsDefault" && value === "custom" ? "agents" : $.model.principal,
-      }).run(SaveDefault.make({ key, value })),
-    ClickedReset: ($, { confirming }) => $.evolve({ confirming }),
-    ChangedMode: ($, { principal, mode }) =>
-      $.evolve({
-        ...closed,
-        saving: true,
-        error: "",
-        confirming: false,
-        query: "",
-        onlyGranted: false,
-      }).run(SaveMode.make({ principal, mode })),
-    Reload: ($) => $.evolve({ access: null }).run(load($.props, $.model.principal)),
+    Loaded: ($, { access }) => $.evolve({ access, saving: false, confirming: false }),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
-    PickedPrincipal: ($, { principal }) => {
-      const next = $.evolve({
-        ...closed,
-        principal,
-        saving: principal.startsWith("agent:"),
-        error: "",
-        query: "",
-        onlyGranted: false,
-        confirming: false,
-      })
-      if (principal.startsWith("agent:")) return next.run(load($.props, principal))
-      return $.model.access?.effective[principal]
-        ? next.run(
-            HtmlCommand.scrollIntoView(selectedAccess, () => Component.noop, { block: "nearest" }),
-          )
-        : next
-    },
-    Searched: ($, { value }) => $.evolve({ query: value }),
-    ToggledGranted: ($) => $.evolve({ onlyGranted: !$.model.onlyGranted }),
-    ClickedEdit: ($, { id, tools }) =>
-      $.evolve({
-        ...closed,
-        editing: id,
-        selected: tools ?? [],
-        all: tools === null,
-        error: "",
-      }).run(LoadTools.make({ id })),
-    ClickedCancel: ($) => $.evolve({ ...closed, error: "" }),
-    LoadedTools: ($, { id, tools }) => (id !== $.model.editing ? $.model : $.evolve({ tools })),
-    FailedTools: ($, { id, reason }) =>
-      id !== $.model.editing ? $.model : $.evolve({ toolError: reason }),
-    FilteredTools: ($, { value }) => $.evolve({ filter: value }),
-    ToggledAll: ($) => $.evolve({ all: !$.model.all }),
-    ToggledTool: ($, { name }) =>
-      $.evolve({
-        selected: (xs) => (xs.includes(name) ? xs.filter((x) => x !== name) : [...xs, name]),
-      }),
-    ClickedApply: ($, { grant, revoke }) =>
+    // What is on screen may be ahead of what was saved: read it again.
+    Rejected: ($, { reason }) => $.evolve({ error: reason }).run(LoadAccess.make()),
+    Reload: ($) => $.run(LoadAccess.make()),
+    Picked: ($, { principal }) =>
+      $.evolve({ ...closed, principal, query: "", confirming: false, error: "" }),
+    PickedDefault: ($, change) =>
       $.model.saving
         ? $.model
-        : $.evolve({ saving: true, error: "" }).run(
-            ApplyGrant.make({ grant, revoke, bot: $.props.bot }),
+        : $.evolve({ ...closed, saving: true, error: "" }).run(
+            SaveDefault.make({
+              shared: change.shared,
+              everything: change.everything,
+              grants: change.grants,
+            }),
           ),
-    Saved: ($, { grant, revoke }) => {
+    PickedMode: ($, change) =>
+      $.model.saving
+        ? $.model
+        : $.evolve({ ...closed, saving: true, error: "", confirming: false }).run(
+            SaveMode.make({
+              principal: change.principal,
+              mode: change.mode,
+              grants: change.grants,
+            }),
+          ),
+    AskedReset: ($, { confirming }) => $.evolve({ confirming }),
+    Searched: ($, { value }) => $.evolve({ query: value }),
+    Toggled: ($, { grant, revoke }) => {
       const access = $.model.access
-      if (!access) return $.model
-      const rest = access.grants.filter(
-        (g) =>
-          g.principal !== grant.principal || g.kind !== grant.kind || g.target !== grant.target,
-      )
+      if (!access || $.model.saving) return $.model
+      const rest = access.grants.filter((g) => !same(g, grant))
       return $.evolve({
-        ...closed,
-        saving: false,
+        error: "",
         access: { ...access, grants: revoke ? rest : [...rest, grant] },
-      })
+        ...(revoke && $.model.open === grant.target ? closed : {}),
+      }).run(ApplyGrant.make({ grant, revoke }))
     },
+    ToggledMany: ($, change) =>
+      $.model.saving || !change.grants.length
+        ? $.model
+        : $.evolve({ ...closed, saving: true, error: "" }).run(
+            ApplyMany.make({ grants: change.grants, revoke: change.revoke }),
+          ),
+    OpenedTools: ($, { id }) =>
+      $.model.open === id
+        ? $.evolve(closed)
+        : $.evolve({ ...closed, open: id }).run(LoadTools.make({ id })),
+    LoadedTools: ($, { id, tools }) => (id !== $.model.open ? $.model : $.evolve({ tools })),
+    FailedTools: ($, { id, reason }) =>
+      id !== $.model.open ? $.model : $.evolve({ toolError: reason }),
+    FilteredTools: ($, { value }) => $.evolve({ filter: value }),
+    Saved: ($) => $.model,
   },
   view: (h, m) => {
     const { access, principal, saving } = m
-    if (!access) return m.error ? ErrorLine(h, m.error) : Loading(h, "Loading gateway grants…")
-    const policy = access.policy
-    const current = access.effective[principal]
-    const defaults = principal === "agents" && policy?.agentsDefault === "custom"
-    const editable = defaults || current?.mode === "custom"
-    const granted = access.grants.filter((g) => g.principal === principal)
-    const summary = (id: string) => {
-      const a = access.effective[id]
-      if (!a) return access.failures[id] ?? "Loading…"
-      const n =
-        a.mode === "custom"
-          ? access.grants.filter(
-              (g) =>
-                g.principal === id &&
-                g.kind === "server" &&
-                access.servers.some((s) => s.id === g.target && s.enabled),
-            ).length
-          : a.servers.length
-      return a.all
-        ? "Everything"
-        : `${a.mode === "custom" ? "Custom" : "Default"} (${n} ${n === 1 ? "server" : "servers"})`
-    }
-    const agents = new Map(
-      h.props.principals.filter((p) => p.id.startsWith("agent:")).map((p) => [p.id, p.label]),
-    )
-    for (const id of access.custom)
-      if (id.startsWith("agent:") && !agents.has(id)) agents.set(id, id)
-    const choose = (id: string, label: string) => {
-      const a = access.effective[id]
-      return h.button
-        .key(id)
-        .attr("type", "button")
-        .class(
-          "flex w-full flex-wrap items-center gap-2 rounded-chip px-2 py-2 text-left text-13 wrap-anywhere hover:bg-plate",
-          id === principal ? "bg-plate text-accent" : "text-strong",
-        )
-        .attr(
-          "aria-label",
-          id === "agents"
-            ? label
-            : [label, a?.private === undefined ? "" : privacy(a), summary(id)]
-                .filter(Boolean)
-                .join(", "),
-        )
-        .attr("aria-pressed", String(principal === id))
-        .disabled(saving)
-        .on("click", M.PickedPrincipal({ principal: id }))
-        .children(
-          label,
-          a?.private !== undefined &&
-            h.span
-              .class("rounded-chip border border-line px-1 text-12 text-muted")
-              .children(privacy(a)),
-          id !== "agents" && h.span.class("ml-auto text-12 text-muted").children(summary(id)),
-        )
-    }
-    const toggle = (key: typeof DefaultKey.Type, label: string) =>
-      Switch(h, {
-        label,
-        on: policy?.[key] === "all",
-        disabled: saving,
-        message: M.ToggledDefault({ key, value: policy?.[key] === "all" ? "custom" : "all" }),
-      })
-    const picker =
-      !h.props.bot &&
-      h.div.class("flex min-w-0 flex-col gap-3").children(
-        policy?.agentsDefault && policy.privateBotsDefault
-          ? h.div
-              .class("flex flex-col gap-3")
-              .children(
-                toggle("agentsDefault", "Agents get every server, tool and skill"),
-                toggle("privateBotsDefault", "Bots that only talk to you get everything"),
-                Empty(
-                  h,
-                  "Bots other people can reach — invited people, outside channels or webhooks — only get what you grant them.",
-                ),
-              )
-          : Empty(h, "Gateway defaults are not available yet."),
-        h.div.class("border-t border-line pt-2").children(
-          policy?.agentsDefault === "custom" && choose("agents", "All agents (default)"),
-          h.props.principals
-            .filter((p) => p.id.startsWith("bot:"))
-            .map((p) => choose(p.id, p.label)),
+    if (!access) return m.error ? ErrorLine(h, m.error) : Loading(h, "Loading access…")
+    const { bot, show } = h.props
+    const labels = new Map<string, string>([
+      ["agents", "All agents"],
+      ["bots", "All bots"],
+      ...h.props.principals.map((p) => [p.id, p.label] as const),
+    ])
+    const labelOf = (id: string) => labels.get(id) ?? id.replace(/^(bot|agent):/, "")
+    const bots = h.props.principals.filter((p) => p.id.startsWith("bot:"))
+    const agents = h.props.principals.filter((p) => p.id.startsWith("agent:"))
+    const ownAgents = access.custom.filter((id) => id.startsWith("agent:"))
+
+    const checkbox = (label: string, on: boolean, locked: boolean, message: typeof M.Type) =>
+      h.input
+        .attr("type", "checkbox")
+        .class("mt-1 flex-none accent-accent")
+        .attr("aria-label", label)
+        .checked(on)
+        .disabled(locked)
+        .on("change", message)
+
+    const toolsOf = (grant: Grant, total: number) => {
+      const picked = grant.tools ?? []
+      const names = new Map(m.tools?.map((t) => [t.name, t.description]))
+      for (const name of picked)
+        if (!names.has(name)) names.set(name, "Outside the current catalog")
+      const shown = [...names].filter(([name, text]) => matches(`${name} ${text}`, m.filter))
+      const save = (tools: Grant["tools"]) =>
+        M.Toggled({ grant: { ...grant, tools }, revoke: false })
+      return h.div.class("flex min-w-0 flex-col gap-2 py-2 pl-6").children(
+        h.label.class("flex items-start gap-2 text-13").children(
+          checkbox(
+            "All tools, including future ones",
+            grant.tools === null,
+            saving || !m.tools,
+            // Unticked, it keeps every tool there is now: untick the ones to take away.
+            save(grant.tools === null ? (m.tools ?? []).map((t) => t.name) : null),
+          ),
+          "All tools, including future ones",
         ),
-        agents.size > 0 &&
-          h.select
-            .class(fieldClass("max-w-field"))
-            .attr("aria-label", "Grant access to")
-            .value(principal.startsWith("agent:") ? principal : "")
-            .disabled(saving)
-            .on("change", ({ value }) => M.PickedPrincipal({ principal: value }))
-            .children(
-              h.option.attr("value", "").children("Choose an agent…"),
-              [...agents].map(([id, label]) => h.option.key(id).attr("value", id).children(label)),
-            ),
-      )
-    const intro =
-      current &&
-      h.div
-        .ref(selectedAccess)
-        .class("flex min-w-0 flex-col gap-2 border-t border-line pt-3 text-13 wrap-anywhere")
-        .children(
-          h.props.bot &&
-            current.private !== undefined &&
-            h.span
-              .class("self-start rounded-chip border border-line px-1 text-12 text-muted")
-              .children(privacy(current)),
-          !h.props.bot &&
-            h.h3
-              .class("font-medium text-strong")
-              .children(h.props.principals.find((p) => p.id === principal)?.label ?? principal),
-          h.p.children(
-            current.mode === "custom"
-              ? "Custom access. Only the grants below apply."
-              : current.all
-                ? current.private
-                  ? "This bot gets every gateway server (default for private bots)."
-                  : "This agent gets every server, tool and skill by default."
-                : current.private === false
-                  ? "This bot only gets what you grant (other people can talk to it)."
-                  : current.private
-                    ? "This private bot only gets what you grant."
-                    : "This agent uses the grants for all agents.",
-          ),
-          current.mode === "default" &&
-            h.details
-              .key(principal)
-              .class("text-12 text-muted")
-              .children(
-                h.summary
-                  .class("cursor-pointer text-ink")
-                  .children(
-                    `${current.servers.length} ${current.servers.length === 1 ? "server" : "servers"} · ${current.skills.length} ${current.skills.length === 1 ? "skill" : "skills"}`,
-                  ),
-                h.div.class("flex max-h-pre flex-col gap-1 overflow-y-auto py-2").children(
-                  current.servers.map(({ id, tools }) =>
-                    h.p
-                      .key(id)
-                      .children(
-                        `${id} · ${tools === null ? "All tools" : tools.join(", ") || "No tools"}${current.all || principal.startsWith("agent:") ? " · Inherited" : ""}`,
-                      ),
-                  ),
-                  current.skills.length > 0 &&
-                    h.p.children(`Skills · ${current.skills.join(", ")}`),
-                  !current.all &&
-                    !current.servers.length &&
-                    !current.skills.length &&
-                    "No servers or skills granted.",
-                ),
-              ),
-          current.mode === "custom" &&
-            h.props.bot &&
-            current.skills.length > 0 &&
-            Empty(
-              h,
-              `Skills · ${current.skills.join(", ")}. Edit in Settings › MCP gateway › Grants.`,
-            ),
-          h.div.class("flex flex-wrap items-center gap-2").children(
-            current.mode === "custom"
-              ? m.confirming
-                ? Confirm(h, {
-                    question: "Delete these grants and use the default access?",
-                    yes: "Reset",
-                    no: "Cancel",
-                    confirm: M.ChangedMode({ principal, mode: "default" }),
-                    cancel: M.ClickedReset({ confirming: false }),
-                  })
-                : Button(h, { label: "Reset to default" })
-                    .disabled(saving)
-                    .on("click", M.ClickedReset({ confirming: true }))
-              : Button(h, {
-                  label:
-                    current.all || current.servers.length || current.skills.length
-                      ? "Restrict…"
-                      : "Choose grants",
-                })
-                  .disabled(saving)
-                  .on("click", M.ChangedMode({ principal, mode: "custom" })),
-            current.mode === "default" && Empty(h, "Custom access starts with no grants."),
-          ),
-        )
-    if (!editable)
-      return h.div
-        .class("flex min-w-0 flex-col gap-3")
-        .children(
-          picker,
-          m.error && ErrorLine(h, m.error),
-          intro ||
-            (principal &&
-              Empty(
-                h,
-                access.failures[principal] ??
-                  (saving ? "Loading access…" : "Access is not available yet."),
-              )),
-        )
-    const editor = (target: string) => {
-      const tools = new Map(m.tools?.map((t) => [t.name, t.description]))
-      for (const name of m.selected)
-        if (!tools.has(name)) tools.set(name, "Outside the current catalog")
-      const shown = [...tools].filter(([name, description]) =>
-        matches(`${name} ${description}`, m.filter),
-      )
-      return h.div.class("flex min-w-0 flex-col gap-2 py-2").children(
-        h.label
-          .class("flex items-center gap-2 text-13")
-          .children(
-            h.input
-              .attr("type", "checkbox")
-              .class("accent-accent")
-              .checked(m.all)
-              .on("change", M.ToggledAll()),
-            "All tools, including future tools",
-          ),
-        !m.all &&
-          h.div.class("flex flex-col gap-2").children(
-            h.input
-              .class(fieldClass())
-              .attr("placeholder", "Search tools")
-              .attr("aria-label", "Search tools")
-              .value(m.filter)
-              .on("input", ({ value }) => M.FilteredTools({ value })),
-            m.toolError
-              ? ErrorLine(h, m.toolError)
-              : !m.tools
-                ? Loading(h, "Loading tools…")
-                : !shown.length
-                  ? Empty(
-                      h,
-                      m.filter
-                        ? "No matching tools."
-                        : "No tools in the catalog. Refresh the server to check again.",
-                    )
+        m.toolError
+          ? ErrorLine(h, m.toolError)
+          : !m.tools
+            ? Loading(h, "Loading tools…")
+            : grant.tools !== null &&
+              h.div.class("flex flex-col gap-2").children(
+                total > 8 &&
+                  h.input
+                    .class(fieldClass("max-w-field"))
+                    .attr("placeholder", "Find a tool")
+                    .attr("aria-label", "Find a tool")
+                    .value(m.filter)
+                    .on("input", ({ value }) => M.FilteredTools({ value })),
+                !shown.length
+                  ? Empty(h, m.filter ? "No matching tools." : "This server lists no tools.")
                   : h.div.class("max-h-pre overflow-y-auto").children(
-                      shown.map(([name, desc]) =>
+                      shown.map(([name, text]) =>
                         h.label
                           .key(name)
                           .class("flex cursor-pointer items-start gap-2 py-1 wrap-anywhere")
                           .children(
-                            h.input
-                              .class("mt-1 accent-accent")
-                              .attr("type", "checkbox")
-                              .checked(m.selected.includes(name))
-                              .attr("aria-label", name)
-                              .on("change", M.ToggledTool({ name })),
+                            checkbox(
+                              name,
+                              picked.includes(name),
+                              saving,
+                              save(
+                                picked.includes(name)
+                                  ? picked.filter((x) => x !== name)
+                                  : [...picked, name],
+                              ),
+                            ),
                             h.span.children(
                               h.span.class("font-mono text-13 text-strong").children(name),
-                              h.span.class("block text-12 text-muted").children(desc),
+                              text && h.span.class("block text-12 text-muted").children(text),
                             ),
                           ),
                       ),
                     ),
-            Empty(h, `${m.selected.length} selected. Prompts and resources remain available.`),
-          ),
-        h.div.class("flex flex-wrap gap-2").children(
-          Button(h, { kind: "primary", label: "Save grant", pending: saving })
-            .disabled(saving || (!m.all && !m.tools))
-            .on(
-              "click",
-              M.ClickedApply({
-                grant: { principal, kind: "server", target, tools: m.all ? null : m.selected },
-                revoke: false,
-              }),
-            ),
-          Button(h, { label: "Cancel", kind: "quiet" })
-            .disabled(saving)
-            .on("click", M.ClickedCancel()),
-        ),
+              ),
       )
     }
-    const list = (kind: Grant["kind"]) => {
-      const names = new Map(
+
+    const checklist = (source: string, all: boolean, editable: boolean, kind: Grant["kind"]) => {
+      const granted = new Map(
+        access.grants
+          .filter((g) => g.principal === source && g.kind === kind)
+          .map((g) => [g.target, g]),
+      )
+      const offered =
         kind === "server"
-          ? access.servers.map((s) => [s.id, s.enabled ? s.name : `${s.name} (disabled)`] as const)
-          : access.skills.filter((s) => s.name && !s.problem).map((s) => [s.name, s.name] as const),
-      )
-      const existing = new Map(granted.filter((g) => g.kind === kind).map((g) => [g.target, g]))
-      for (const id of existing.keys()) if (!names.has(id)) names.set(id, id)
-      const rows = [...names].filter(
-        ([id, name]) => (!m.onlyGranted || existing.has(id)) && matches(`${id} ${name}`, m.query),
-      )
-      return !rows.length
-        ? Empty(h, m.query || m.onlyGranted ? `No matching ${kind}s.` : `No ${kind}s yet.`)
-        : h.ul.class("divide-y divide-line").children(
-            rows.map(([id, name]) => {
-              const g = existing.get(id)
-              const editing = m.editing === id && kind === "server"
-              return h.li
-                .key(id)
-                .class("py-2 text-13")
-                .children(
-                  h.div.class("flex flex-wrap items-center gap-2").children(
-                    h.span
-                      .class("mr-auto wrap-anywhere text-strong")
-                      .children(
-                        name,
-                        id !== name &&
-                          h.span.class("font-mono text-12 text-muted").children(` · ${id}`),
-                      ),
-                    g &&
-                      h.span
-                        .class("text-12 text-muted")
-                        .children(
-                          kind === "skill"
-                            ? "Granted"
-                            : g.tools === null
-                              ? "All tools"
-                              : `${g.tools.length} ${g.tools.length === 1 ? "tool" : "tools"}`,
-                        ),
-                    !editing &&
-                      kind === "server" &&
-                      Button(h, {
-                        label: g ? "Edit tools" : "Restrict tools",
-                        ariaLabel: `${g ? "Edit" : "Restrict"} tools for ${id}`,
-                        kind: "link",
-                      })
-                        .disabled(saving || !!m.editing)
-                        .on("click", M.ClickedEdit({ id, tools: g ? g.tools : [] })),
-                    !editing &&
-                      Button(h, {
-                        label: g ? "Revoke" : kind === "skill" ? "Grant" : "Grant all",
-                        ariaLabel: `${g ? "Revoke" : "Grant"} ${kind} ${id}`,
-                      })
-                        .disabled(saving || !!m.editing)
-                        .on(
-                          "click",
-                          M.ClickedApply({
-                            grant: g ?? { principal, kind, target: id, tools: null },
-                            revoke: !!g,
-                          }),
-                        ),
-                  ),
-                  editing && editor(id),
-                )
-            }),
-          )
-    }
-    return h.div.class("flex min-w-0 flex-col gap-3").children(
-      picker,
-      intro,
-      defaults && h.h3.class("text-13 font-medium text-strong").children("All agents (default)"),
-      h.input
-        .class(fieldClass("max-w-field"))
-        .disabled(!!m.editing)
-        .attr("aria-label", "Filter grants")
-        .attr("placeholder", h.props.bot ? "Find a server" : "Find a server or skill")
-        .value(m.query)
-        .on("input", ({ value }) => M.Searched({ value })),
-      h.label
-        .class("flex items-center gap-2 text-12 text-muted")
-        .children(
-          h.input
-            .attr("type", "checkbox")
-            .class("accent-accent")
-            .disabled(!!m.editing)
-            .checked(m.onlyGranted)
-            .on("change", M.ToggledGranted()),
-          `Granted only (${granted.length})`,
+          ? access.servers.map((s) => ({
+              id: s.id,
+              name: s.name,
+              note: s.enabled ? "" : "disabled",
+              text: "",
+              tools: s.toolCount,
+            }))
+          : usable(access).map((s) => ({
+              id: s.name,
+              name: s.name,
+              note: "",
+              text: s.description,
+              tools: 0,
+            }))
+      // A grant can outlive what it names: it stays listed so it can be taken away.
+      for (const id of granted.keys())
+        if (!offered.some((o) => o.id === id))
+          offered.push({ id, name: id, note: "gone", text: "", tools: 0 })
+      const rows = offered.filter((o) => matches(`${o.id} ${o.name} ${o.text}`, m.query))
+      const has = (id: string) => all || granted.has(id)
+      const title = kind === "server" ? "Servers" : "Skills"
+      const missing = offered.filter((o) => !granted.has(o.id) && o.note !== "gone")
+      return h.section.class("flex min-w-0 flex-col gap-1").children(
+        h.div.class("flex flex-wrap items-center gap-2").children(
+          h.h4
+            .class("mr-auto text-11 font-medium tracking-wide text-muted uppercase")
+            .children(title),
+          h.span
+            .class("text-12 text-muted tabular-nums")
+            .children(`${offered.filter((o) => has(o.id)).length} of ${offered.length}`),
+          editable &&
+            offered.length > 1 && [
+              Button(h, { kind: "link", label: "All", ariaLabel: `Give every ${kind}` })
+                .disabled(saving || !missing.length)
+                .on(
+                  "click",
+                  M.ToggledMany({
+                    grants: missing.map((o) => ({
+                      principal: source,
+                      kind,
+                      target: o.id,
+                      tools: null,
+                    })),
+                    revoke: false,
+                  }),
+                ),
+              Button(h, { kind: "link", label: "None", ariaLabel: `Take every ${kind} away` })
+                .disabled(saving || !granted.size)
+                .on("click", M.ToggledMany({ grants: [...granted.values()], revoke: true })),
+            ],
         ),
+        kind === "skill" && access.skillError
+          ? ErrorLine(h, access.skillError)
+          : !rows.length
+            ? Empty(
+                h,
+                m.query
+                  ? `No matching ${kind}s.`
+                  : kind === "server"
+                    ? "No servers yet. Add one under Servers."
+                    : "No skills yet. Add a skill folder under Skills.",
+              )
+            : h.ul.class("divide-y divide-line").children(
+                rows.map((o) => {
+                  const grant = granted.get(o.id)
+                  const fresh: Grant = { principal: source, kind, target: o.id, tools: null }
+                  return h.li
+                    .key(o.id)
+                    .class("py-1 text-13")
+                    .children(
+                      h.div.class("flex min-w-0 items-start gap-2").children(
+                        h.label
+                          .class(
+                            "flex min-w-0 flex-1 items-start gap-2 wrap-anywhere",
+                            editable && "cursor-pointer",
+                          )
+                          .children(
+                            checkbox(
+                              `${o.name}${kind === "skill" ? " skill" : ""}`,
+                              has(o.id),
+                              !editable || saving,
+                              M.Toggled({ grant: grant ?? fresh, revoke: !!grant }),
+                            ),
+                            h.span
+                              .class("min-w-0")
+                              .children(
+                                h.span.class("text-strong").children(o.name),
+                                o.note &&
+                                  h.span.class("text-12 text-muted").children(` (${o.note})`),
+                                o.text &&
+                                  h.span
+                                    .class("truncate-1 block text-12 text-muted")
+                                    .children(o.text),
+                              ),
+                          ),
+                        kind === "server" &&
+                          has(o.id) &&
+                          (editable && grant
+                            ? Button(h, {
+                                kind: "link",
+                                label:
+                                  grant.tools === null
+                                    ? "All tools"
+                                    : `${grant.tools.length} of ${Math.max(o.tools, grant.tools.length)} tools`,
+                                ariaLabel: `Choose tools for ${o.id}`,
+                              })
+                                .attr("aria-expanded", String(m.open === o.id))
+                                .disabled(saving)
+                                .on("click", M.OpenedTools({ id: o.id }))
+                            : h.span
+                                .class("flex-none text-12 text-muted")
+                                .children(
+                                  !grant || grant.tools === null
+                                    ? "All tools"
+                                    : plural(grant.tools.length, "tool"),
+                                )),
+                      ),
+                      editable && grant && m.open === o.id && toolsOf(grant, o.tools),
+                    )
+                }),
+              ),
+      )
+    }
+
+    const lists = (source: string, all: boolean, editable: boolean) => [
+      editable &&
+        access.servers.length + usable(access).length > 8 &&
+        h.input
+          .class(fieldClass("max-w-field"))
+          .attr("aria-label", "Find a server or skill")
+          .attr("placeholder", show === "all" ? "Find a server or skill" : `Find a ${show}`)
+          .value(m.query)
+          .on("input", ({ value }) => M.Searched({ value })),
+      show !== "skill" && checklist(source, all, editable, "server"),
+      show !== "server" && checklist(source, all, editable, "skill"),
+    ]
+
+    const detail = (id: string) => {
+      const at = resolve(access, id)
+      const name = labelOf(id)
+      const group = everyone[at.shared]
+      if (id === at.shared) {
+        const followers = (at.shared === "bots" ? bots : agents).filter(
+          (p) => !access.custom.includes(p.id),
+        )
+        return [
+          Segmented(h, {
+            label: `What ${group} get`,
+            items: [
+              {
+                label: "Everything",
+                on: at.everything,
+                message: M.PickedDefault({ shared: at.shared, everything: true, grants: [] }),
+              },
+              {
+                label: "Only these",
+                on: !at.everything,
+                message: M.PickedDefault({
+                  shared: at.shared,
+                  everything: false,
+                  grants: at.grants.length ? [] : everything(access, at.shared),
+                }),
+              },
+            ],
+          }),
+          h.p
+            .class("text-12 text-muted wrap-anywhere")
+            .children(
+              at.everything
+                ? `Every server, tool and skill, including ones added later. `
+                : `Only what is ticked below. `,
+              followers.length
+                ? `${plural(followers.length, at.shared === "bots" ? "bot" : "agent")} ${followers.length === 1 ? "follows" : "follow"} this: ${followers.map((p) => labelOf(p.id)).join(", ")}.`
+                : `Nothing follows this right now.`,
+            ),
+          ...lists(at.shared, at.everything, !at.everything),
+        ]
+      }
+      return [
+        Segmented(h, {
+          label: `Access for ${name}`,
+          items: [
+            {
+              label: `Same as ${group}`,
+              on: !at.own,
+              message: at.own ? M.AskedReset({ confirming: true }) : M.Picked({ principal: id }),
+            },
+            {
+              label: "Its own",
+              on: at.own,
+              message: at.own
+                ? M.Picked({ principal: id })
+                : M.PickedMode({
+                    principal: id,
+                    mode: "custom",
+                    grants: (at.everything ? everything(access, id) : at.grants).map((g) => ({
+                      ...g,
+                      principal: id,
+                    })),
+                  }),
+            },
+          ],
+        }),
+        m.confirming &&
+          Confirm(h, {
+            question: `Drop what is ticked for ${name} and follow ${group}?`,
+            yes: "Follow",
+            no: "Cancel",
+            confirm: M.PickedMode({ principal: id, mode: "default", grants: [] }),
+            cancel: M.AskedReset({ confirming: false }),
+          }),
+        h.p
+          .class("text-12 text-muted wrap-anywhere")
+          .children(
+            at.own
+              ? "Only what is ticked below. A tick saves at once."
+              : at.everything
+                ? `Follows ${group}: every server, tool and skill. Pick “Its own” to take some away.`
+                : `Follows ${group}: ${summary(access, id).toLowerCase()}. Pick “Its own” to change it for ${name} alone.`,
+          ),
+        ...lists(at.source, at.everything, at.own),
+      ]
+    }
+
+    if (bot !== null)
+      return h.div
+        .class("flex min-w-0 flex-col gap-3")
+        .children(m.error && ErrorLine(h, m.error), detail(principal))
+
+    const pick = (id: string) => {
+      const at = resolve(access, id)
+      const what = id === at.shared || at.own ? summary(access, id) : "default"
+      return h.li.key(id).children(
+        h.button
+          .class(
+            "flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-13 cursor-pointer",
+            id === principal ? "bg-here text-strong" : "text-ink hover:text-strong",
+          )
+          .attr("type", "button")
+          .attr("aria-current", id === principal ? "true" : undefined)
+          .attr("aria-label", `${labelOf(id)}, ${what}`)
+          .on("click", M.Picked({ principal: id }))
+          .children(
+            h.span.class("truncate-1 mr-auto").children(labelOf(id)),
+            h.span.class("flex-none text-12 text-muted").children(what),
+          ),
+      )
+    }
+    const heading = (text: string) =>
+      h.li
+        .key(`group ${text}`)
+        .class("px-2 pt-3 pb-1 text-11 font-medium tracking-wide text-muted uppercase")
+        .children(text)
+    const others = agents.filter((p) => !ownAgents.includes(p.id) && p.id !== principal)
+    return h.div.class("flex min-w-0 flex-col gap-3").children(
       m.error && ErrorLine(h, m.error),
-      h.h3.class("text-13 font-medium text-strong").children("Servers"),
-      list("server"),
-      h.props.bot === null && h.h3.class("text-13 font-medium text-strong").children("Skills"),
-      h.props.bot === null && (access.skillError ? ErrorLine(h, access.skillError) : list("skill")),
+      h.div.class("ga-split flex min-w-0 gap-4").children(
+        h.ul
+          .class("ga-list min-w-0 flex-col gap-1")
+          .attr("aria-label", "Who")
+          .attr("data-detail", principal ? "" : undefined)
+          .children(
+            heading("Defaults"),
+            pick("agents"),
+            pick("bots"),
+            !!bots.length && heading("Bots"),
+            bots.map((p) => pick(p.id)),
+            (!!agents.length || !!ownAgents.length) && heading("Agents"),
+            [
+              ...new Set([...ownAgents, ...(principal.startsWith("agent:") ? [principal] : [])]),
+            ].map(pick),
+            !!others.length &&
+              h.li.key("agent picker").children(
+                h.select
+                  .class(fieldClass("w-full"))
+                  .attr("aria-label", "Choose an agent")
+                  .value("")
+                  .on("change", ({ value }) => M.Picked({ principal: value }))
+                  .children(
+                    h.option.attr("value", "").children("Choose an agent…"),
+                    others.map((p) => h.option.key(p.id).attr("value", p.id).children(p.label)),
+                  ),
+              ),
+          ),
+        principal
+          ? h.div
+              .class("flex min-w-0 flex-1 flex-col gap-3")
+              .attr("role", "region")
+              .attr("aria-label", `Access for ${labelOf(principal)}`)
+              .children(
+                h.div
+                  .class("ga-back")
+                  .children(
+                    Button(h, { kind: "quiet", icon: "left", label: "Everyone" }).on(
+                      "click",
+                      M.Picked({ principal: "" }),
+                    ),
+                  ),
+                h.h3.class("text-16 font-medium text-strong").children(labelOf(principal)),
+                detail(principal),
+              )
+          : h.div
+              .class("ga-none min-w-0 flex-1")
+              .children(Empty(h, "Choose who to set access for.")),
+      ),
     )
   },
 })

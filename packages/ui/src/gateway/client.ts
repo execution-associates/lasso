@@ -7,20 +7,19 @@ import {
   GatewaySettings,
   GatewaySettingsInput,
   GatewayPrincipal,
-  GatewayAccess,
   GatewayGrants,
 } from "@lasso/protocol"
 export { Grant, Skills, Catalog }
-import { Option, Schema as S } from "effect"
+import { Schema as S } from "effect"
 import { send } from "../settings/client.ts"
 
-const { agentsDefault, privateBotsDefault } = GatewaySettings.fields
+const { agentsDefault, botsDefault } = GatewaySettings.fields
 export const Policy = S.Struct({
   ...GatewaySettings.fields,
   cimd: S.optionalKey(S.Boolean),
   clientMetadataUrl: S.optionalKey(S.String),
   agentsDefault: S.optionalKey(agentsDefault),
-  privateBotsDefault: S.optionalKey(privateBotsDefault),
+  botsDefault: S.optionalKey(botsDefault),
 })
 const base = "/api/gateway"
 const path = (id: string) => `${base}/servers/${encodeURIComponent(id)}`
@@ -66,13 +65,3 @@ export const savePolicy = (input: GatewaySettingsInput) =>
 
 export const setMode = (input: GatewayPrincipal) =>
   send(S.decodeUnknownSync(GatewayPrincipal))("PUT", `${base}/principals`, input)
-export const getAccess = async (principal: string) => {
-  const r = await send(S.decodeUnknownOption(GatewayAccess))(
-    "GET",
-    `${base}/access?principal=${encodeURIComponent(principal)}`,
-  )
-  if (!r.ok) return r
-  return Option.isSome(r.value)
-    ? { ok: true as const, value: r.value.value }
-    : { ok: false as const, absent: true, reason: "not available yet" }
-}

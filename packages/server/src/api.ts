@@ -1245,7 +1245,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           const principal = gatewayContext.getStore()?.principal
           if (principal?.startsWith("bot:")) {
             const access = gateway.access(principal)
-            if (!access.private) selected = access
+            if (!access.all) selected = access
           }
         }
         const handed = handAgent(machine, asked, harness, undefined, selected)

@@ -6,25 +6,39 @@ import { areaClass } from "../ui/Field.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Empty, ErrorLine } from "../settings/parts.ts"
-import { Skills, getAccess, listSkills, saveRoots } from "./client.ts"
+import { Principals, resolve } from "./Grants.ts"
+import { Grant, Policy, Skills, getPolicy, listGrants, listSkills, saveRoots } from "./client.ts"
 
+const Who = S.NullOr(
+  S.Struct({ policy: Policy, custom: S.Array(S.String), grants: S.Array(Grant) }),
+)
 export const SkillMessage = UiSchema.TaggedEnum({
   Loaded: { data: Skills },
+  LoadedWho: { who: Who },
   Failed: { reason: S.String },
   EditedRoots: { roots: S.String },
   ClickedSave: {},
 })
 const M = SkillMessage
-const Bot = S.NullOr(S.String)
-export const LoadSkills = Command.make("gateway/LoadSkills", { args: { bot: Bot } }, ({ bot }) =>
+export const LoadSkills = Command.make("gateway/LoadSkills", {}, () =>
   Effect.promise(async () => {
-    const [r, access] = await Promise.all([listSkills(), bot ? getAccess(`bot:${bot}`) : null])
-    if (!r.ok) return M.Failed({ reason: r.reason })
-    if (!access) return M.Loaded({ data: r.value })
-    if (!access.ok) return M.Failed({ reason: access.reason })
-    const names = new Set(access.value.skills)
-    return M.Loaded({
-      data: { roots: [], skills: r.value.skills.filter((s) => names.has(s.name)) },
+    const r = await listSkills()
+    return r.ok ? M.Loaded({ data: r.value }) : M.Failed({ reason: r.reason })
+  }),
+)
+/** Who has each skill is a nicety: the list shows without it. */
+export const LoadWho = Command.make("gateway/LoadSkillAccess", {}, () =>
+  Effect.promise(async () => {
+    const [grants, policy] = await Promise.all([listGrants(), getPolicy()])
+    return M.LoadedWho({
+      who:
+        grants.ok && policy.ok
+          ? {
+              policy: policy.value,
+              custom: grants.value.custom ?? [],
+              grants: grants.value.grants,
+            }
+          : null,
     })
   }),
 )
@@ -39,16 +53,26 @@ const Save = Command.make(
 )
 export const GatewaySkills = Html.component({
   name: "GatewaySkills",
-  props: S.Struct({ bot: Bot }),
-  model: S.Struct({ data: S.NullOr(Skills), roots: S.String, error: S.String, saving: S.Boolean }),
+  props: S.Struct({ principals: Principals }),
+  model: S.Struct({
+    data: S.NullOr(Skills),
+    who: Who,
+    roots: S.String,
+    error: S.String,
+    saving: S.Boolean,
+  }),
   message: M,
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ data: null, roots: "", error: "", saving: false }).run(LoadSkills.make($.props)),
+    $.set({ data: null, who: null, roots: "", error: "", saving: false }).run(
+      LoadSkills.make(),
+      LoadWho.make(),
+    ),
   update: {
     Loaded: ($, { data }) =>
       $.evolve({ data, roots: data.roots.join("\n"), saving: false, error: "" }),
+    LoadedWho: ($, { who }) => $.evolve({ who }),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
     EditedRoots: ($, { roots }) => $.evolve({ roots }),
     ClickedSave: ($) =>
@@ -61,48 +85,63 @@ export const GatewaySkills = Html.component({
         }),
       ),
   },
-  view: (h, m) =>
-    Panel(
+  view: (h, m) => {
+    const who = (name: string) => {
+      if (!m.who) return ""
+      const access = { ...m.who, servers: [], skills: [], skillError: "" }
+      const has = (id: string) => {
+        const at = resolve(access, id)
+        return at.everything || at.grants.some((g) => g.kind === "skill" && g.target === name)
+      }
+      const named = h.props.principals.filter((p) => p.id.startsWith("bot:") && has(p.id))
+      const bots = h.props.principals.filter((p) => p.id.startsWith("bot:")).length
+      const parts = [
+        has("agents") && "all agents",
+        named.length &&
+          (named.length === bots && bots > 1 ? "all bots" : named.map((p) => p.label).join(", ")),
+      ].filter(Boolean)
+      return parts.length ? `Given to ${parts.join(" and ")}` : "Given to nobody"
+    }
+    return Panel(
       h,
-      { title: h.props.bot ? "Gateway skills" : "Skills" },
+      {
+        title: "Skills",
+        description: "Choose who gets each skill under Access.",
+      },
       m.error && ErrorLine(h, m.error),
       !m.data
         ? !m.error && Loading(h, "Loading skills…")
         : h.div.class("flex min-w-0 flex-col gap-3").children(
-            !h.props.bot &&
-              h.label.class("flex flex-col gap-2 text-12 text-muted").children(
-                h.span.class("text-13 font-medium text-strong").children("Skill folders"),
-                "Lasso looks in each folder for subfolders containing a SKILL.md file. Each one becomes a skill you can give to agents and bots.",
-                h.span.children(
-                  "Add one folder per line, for example ",
-                  h.code.children("~/.claude/skills"),
-                  ".",
-                ),
-                h.textarea
-                  .class(areaClass("font-mono"))
-                  .attr("aria-label", "Skill folders")
-                  .attr("placeholder", "~/.claude/skills")
-                  .attr("rows", "3")
-                  .attr("spellcheck", "false")
-                  .disabled(m.saving)
-                  .value(m.roots)
-                  .on("input", ({ value }) => M.EditedRoots({ roots: value })),
+            h.label.class("flex flex-col gap-2 text-12 text-muted").children(
+              h.span.class("text-13 font-medium text-strong").children("Skill folders"),
+              "Lasso looks in each folder for subfolders containing a SKILL.md file. Each one becomes a skill you can give to agents and bots.",
+              h.span.children(
+                "Add one folder per line, for example ",
+                h.code.children("~/.claude/skills"),
+                ".",
               ),
-            !h.props.bot &&
-              h.div.children(
-                Button(h, { kind: "primary", label: "Save folders", pending: m.saving }).on(
-                  "click",
-                  M.ClickedSave(),
-                ),
+              h.textarea
+                .class(areaClass("font-mono"))
+                .attr("aria-label", "Skill folders")
+                .attr("placeholder", "~/.claude/skills")
+                .attr("rows", "3")
+                .attr("spellcheck", "false")
+                .disabled(m.saving)
+                .value(m.roots)
+                .on("input", ({ value }) => M.EditedRoots({ roots: value })),
+            ),
+            h.div.children(
+              Button(h, { kind: "primary", label: "Save folders", pending: m.saving }).on(
+                "click",
+                M.ClickedSave(),
               ),
+            ),
             !m.data.skills.length
               ? Empty(
                   h,
-                  h.props.bot
-                    ? "Manage gateway skills in Settings › MCP gateway › Grants."
-                    : m.data.roots.length
-                      ? "Check that each skill has its own subfolder with a SKILL.md file, then save the folders again."
-                      : "Add a folder above and save it to find skills.",
+                  m.data.roots.length
+                    ? "Check that each skill has its own subfolder with a SKILL.md file, then save the folders again."
+                    : "Add a folder above and save it to find skills.",
                 )
               : h.ul.class("divide-y divide-line").children(
                   m.data.skills.map((s) =>
@@ -116,9 +155,11 @@ export const GatewaySkills = Html.component({
                         h.p.children(
                           `${s.root} · ${s.files} files · ${s.bytes.toLocaleString()} bytes`,
                         ),
+                        !s.problem && s.name && who(s.name) && h.p.children(who(s.name)),
                       ),
                   ),
                 ),
           ),
-    ),
+    )
+  },
 })

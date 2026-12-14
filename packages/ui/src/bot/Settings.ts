@@ -23,8 +23,7 @@ import { Mark } from "./parts.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { BotConnections } from "./Connections.ts"
 import { GrantEditor } from "../gateway/Grants.ts"
-import { GatewaySkills } from "../gateway/Skills.ts"
-import { PanelStack } from "../ui/Panel.ts"
+import { Panel, PanelStack } from "../ui/Panel.ts"
 import { BotAlerts } from "./Alerts.ts"
 import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
@@ -553,9 +552,9 @@ export const BotSettings = Html.component({
           "MCP gateway",
           Hint(
             h,
-            "Lasso serves these servers through its gateway. Grants save immediately. Restart the bot to apply changes.",
+            "Lasso serves these servers through its gateway. A tick saves at once. Restart the bot to apply changes.",
           ),
-          GrantEditor(h, { key: name, props: { bot: name, principals: [] } }),
+          GrantEditor(h, { key: name, props: { bot: name, principals: [], show: "server" } }),
         ),
         section(
           "Browsers",
@@ -636,7 +635,18 @@ export const BotSettings = Html.component({
           return PanelStack(
             h,
             BotSkills(h, { key: name, props: { bot: name } }),
-            GatewaySkills(h, { key: `gateway-${name}`, props: { bot: name } }),
+            Panel(
+              h,
+              {
+                title: "Gateway skills",
+                description:
+                  "Skills lasso serves from Settings › MCP gateway › Skills. A tick saves at once. Restart the bot to apply changes.",
+              },
+              GrantEditor(h, {
+                key: `gateway-${name}`,
+                props: { bot: name, principals: [], show: "skill" },
+              }),
+            ),
           )
         case "environment":
           return BotEnv(h, {
