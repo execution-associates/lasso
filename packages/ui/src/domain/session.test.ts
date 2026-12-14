@@ -81,6 +81,22 @@ describe("sessionSettingsOf", () => {
     expect(settings.model).toBe("claude-opus-5-5")
   })
 
+  it("keeps the gateway model's window on both sides of 200k", () => {
+    const providers = [
+      {
+        name: "codex",
+        api: "codex" as const,
+        baseUrl: "",
+        key: "",
+        models: [{ id: "gpt-6.3-astra", contextWindow: 872_000 }],
+      },
+    ]
+    for (const input_tokens of [10_000, 250_000]) {
+      const records = [reply("codex/gpt-6.3-astra", { input_tokens })]
+      expect(sessionSettingsOf(records, null, {}, null, providers).window).toBe(872_000)
+    }
+  })
+
   it("widens the window for 1M: the tap's beta, a [1m] model, or a context past 200k", () => {
     expect(sessionSettingsOf([], { model: null, effort: null, window: 1_000_000 }, {}).window).toBe(
       1_000_000,

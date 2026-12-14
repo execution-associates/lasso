@@ -35,6 +35,7 @@ const models = {
       visibility: "list",
       priority: 2,
       context_window: 272000,
+      max_context_window: 872000,
       model_messages: { instructions_template: "You are Codex, astra." },
     },
     { slug: "secret-model", visibility: "hide", priority: 1 },
@@ -63,6 +64,7 @@ test("the codex provider is there only for a ChatGPT login, its listed models in
   expect(provider?.name).toBe("codex")
   expect(provider?.detected).toBe(true)
   expect(provider?.models.map((one) => one.id)).toEqual(["gpt-6.2-astra", "gpt-6-sol"])
+  expect(provider?.models.map((one) => one.contextWindow)).toEqual([872000, 272000])
   expect(provider?.models[1]?.reasoningEfforts).toEqual(["low", "high", "max"])
   expect(JSON.stringify(provider)).not.toContain("R1")
   forgetCodex()

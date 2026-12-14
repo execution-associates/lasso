@@ -314,6 +314,14 @@ export type BotEnvEntry = typeof BotEnvEntry.Type
  * is `(set)`, since it may be a credential.
  */
 export const BotMcpServer = Schema.Struct({
+  granted: Schema.optionalKey(Schema.Boolean),
+  enabled: Schema.optionalKey(Schema.Boolean),
+  written: Schema.optionalKey(Schema.Boolean),
+  conflict: Schema.optionalKey(Schema.Boolean),
+  needsRestart: Schema.optionalKey(Schema.Boolean),
+  inherited: Schema.optionalKey(Schema.Boolean),
+  gateway: Schema.optionalKey(Schema.Boolean),
+  tools: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   name: Schema.String,
   kind: Schema.Literals(["stdio", "http", "sse", "other"]),
   command: Schema.NullOr(Schema.String),
@@ -321,7 +329,7 @@ export const BotMcpServer = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   env: Schema.Record(Schema.String, Schema.String),
   headers: Schema.Record(Schema.String, Schema.String),
-  /** Written by lasso when the bot was connected (chat, gate); changed only by connecting. */
+  /** Written by lasso on connect or start (chat, tools and gateway). */
   managed: Schema.Boolean,
 })
 export type BotMcpServer = typeof BotMcpServer.Type
@@ -518,6 +526,18 @@ export const Provider = Schema.Struct({
 })
 export type Provider = typeof Provider.Type
 
+/** `<provider>/<model>`: the provider's name, then the id as the provider knows it. */
+export function findModel(
+  providers: ReadonlyArray<Provider>,
+  id: string,
+): { provider: Provider; model: ProviderModel } | undefined {
+  const slash = id.indexOf("/")
+  if (slash <= 0) return undefined
+  const provider = providers.find((one) => one.name === id.slice(0, slash))
+  const model = provider?.models.find((one) => one.id === id.slice(slash + 1))
+  return provider && model ? { provider, model } : undefined
+}
+
 /**
  * `GET /api/naming` and `PUT /api/naming`: how lasso names a new agent (from
  * its prompt) and a new terminal (from its command and folder) when no title
@@ -599,3 +619,5 @@ export const Meeting = Schema.Struct({
   description: Schema.NullOr(Schema.String),
 })
 export type Meeting = typeof Meeting.Type
+
+export * from "./gateway.ts"

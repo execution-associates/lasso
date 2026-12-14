@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Database } from "bun:sqlite"
+import { saveProviders } from "../src/llm/providers.ts"
 import {
   gatewayEndpoint,
   migrateProfiles,
@@ -76,6 +77,29 @@ test("on the gateway: every empty slot takes the model, and a placeholder token 
   })
   // Where the gateway is not reached, the launch is refused, not sent to Anthropic.
   await expect(profileEnv(profile, { gateway: undefined, resolve })).rejects.toThrow("cannot reach")
+})
+
+test("the gateway window respects profile overrides and leaves mixed profiles alone", async () => {
+  const db = openStore(":memory:")
+  saveProviders(db, [
+    {
+      name: "local",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      api: "openai-chat",
+      key: "env:LOCAL_KEY",
+      models: [
+        { id: "large", contextWindow: 400_000 },
+        { id: "small", contextWindow: 128_000 },
+      ],
+    },
+  ])
+  const options = { gateway, resolve, db }
+  const profile = validateProfile({ name: "local", model: "local/large" })
+  expect((await profileEnv(profile, options)).CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("400000")
+  const mixed = await profileEnv({ ...profile, opus: "local/small" }, options)
+  expect(mixed.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined()
+  const env = { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "150000" }
+  expect(await profileEnv({ ...profile, env }, options)).toMatchObject(env)
 })
 
 test("Claude Code's own endpoint sets only what is given; another endpoint takes its token's reference", async () => {

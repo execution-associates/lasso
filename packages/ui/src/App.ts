@@ -692,6 +692,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["agents", "Agents: repos directories and naming"],
     ["machines", "Machines"],
     ["browsers", "Browsers"],
+    ["gateway", "MCP gateway"],
     ["appearance", "Appearance: themes and texture"],
     ["notifications", "Notifications: devices, bot alerts, channels and a test"],
     ["calendar", "Calendar: the next meeting on Now"],

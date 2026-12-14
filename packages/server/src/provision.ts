@@ -10,6 +10,9 @@
 // ~/.ssh/config block). Lasso opens no port for it.
 import { readFile } from "node:fs/promises"
 import type { BotSpec } from "@lasso/protocol"
+import { ActionError } from "./actions.ts"
+import type { Gateway } from "./gateway/catalog.ts"
+import { entries, gatewayPath, handoff, skillsPath } from "./gateway-handoff.ts"
 import type { BotFolder } from "./folder.ts"
 
 export interface ProvisionSettings {
@@ -46,18 +49,62 @@ export interface ProvisionSettings {
 
 export class ProvisionError extends Error {}
 
-interface McpFile {
+export interface McpFile {
   mcpServers?: Record<string, Record<string, unknown>>
+  lassoGateway?: string[]
   [key: string]: unknown
 }
 
-const readMcp = async (folder: BotFolder): Promise<McpFile> => {
+/** A user who replaces one of our entries owns it again, even if the old marker remains. */
+export function gatewayEntry(file: McpFile, name: string) {
+  if (!Array.isArray(file.lassoGateway) || !file.lassoGateway.includes(name)) return false
+  const entry = file.mcpServers?.[name]
+  const url = typeof entry?.url === "string" ? URL.parse(entry.url) : null
+  const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
+  return (
+    entry?.type === "http" &&
+    url?.hostname === "127.0.0.1" &&
+    (url.pathname === gatewayPath(name) ||
+      (/^(lasso-)*skills$/.test(name) && url.pathname === skillsPath)) &&
+    typeof auth === "string" &&
+    auth.startsWith("Bearer lbt_")
+  )
+}
+
+export class InvalidMcpFile extends ActionError {}
+
+export async function readMcpFile(
+  folder: BotFolder,
+  repair?: (text: string) => Promise<void>,
+): Promise<McpFile> {
+  const text = await folder.read(".mcp.json")
+  if (text === undefined) return {}
+  let repaired: McpFile = {}
   try {
-    const value: unknown = JSON.parse((await folder.read(".mcp.json")) ?? "{}")
-    return typeof value === "object" && value !== null ? (value as McpFile) : {}
-  } catch {
-    return {}
+    const value: McpFile = JSON.parse(text)
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      if (
+        value.mcpServers === undefined ||
+        (value.mcpServers !== null &&
+          typeof value.mcpServers === "object" &&
+          !Array.isArray(value.mcpServers))
+      )
+        return value
+      repaired = { ...value, mcpServers: {} }
+    }
+  } catch {}
+  if (repair) {
+    await repair(text)
+    return repaired
   }
+  throw new InvalidMcpFile(
+    "The bot's .mcp.json and its mcpServers must be JSON objects. Fix the file by hand first.",
+    409,
+  )
+}
+
+export async function writeMcpFile(folder: BotFolder, file: McpFile): Promise<void> {
+  await folder.write(".mcp.json", `${JSON.stringify(file, null, 2)}\n`, 0o600)
 }
 
 /** The MCP server a bot's chat is in its `.mcp.json`, and the channel its session loads. */
@@ -74,14 +121,24 @@ const formerTokenVar = "PARLEY_BOT_TOKEN"
 export const toolsPath = "/bot-mcp"
 
 /** Whether an entry of a bot's `.mcp.json` is lasso's tools, which lasso wrote. */
-export const isToolsEntry = (entry: Record<string, unknown> | undefined): boolean =>
-  typeof entry?.url === "string" && new URL(entry.url, "http://x").pathname === toolsPath
+export const isToolsEntry = (entry: Record<string, unknown> | undefined): boolean => {
+  const url = typeof entry?.url === "string" ? URL.parse(entry.url) : null
+  const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
+  return (
+    entry?.type === "http" &&
+    url?.hostname === "127.0.0.1" &&
+    url.pathname === toolsPath &&
+    typeof auth === "string" &&
+    auth.startsWith("Bearer lbt_")
+  )
+}
 
 /** The entry's name: `lasso`, unless the bot has a `lasso` of its own. */
 export const toolsServerName = (servers: Record<string, Record<string, unknown>>): string =>
   servers.lasso === undefined || isToolsEntry(servers.lasso) ? "lasso" : "lasso-tools"
 
 export interface Connected {
+  readonly backup?: string
   readonly chat: boolean
   readonly tools: boolean
 }
@@ -90,18 +147,30 @@ export interface Connected {
  * Connects a bot to chat and to lasso's tools, whichever are configured. Each
  * entry is written again with the token it holds, while that token is still
  * the bot's, so connecting twice replaces no token and points it at this
- * lasso. A `gate` entry, from when gate served a bot's tools, is removed.
- * Every other entry of the file is the bot's own and is kept.
+ * lasso. Only recognized managed entries change. Other servers are the bot's own.
  */
 export async function connectBot(
   bot: BotSpec,
   settings: ProvisionSettings,
   folder: BotFolder,
+  gateway?: Gateway,
 ): Promise<Connected> {
-  const file = await readMcp(folder)
+  let backup: string | undefined
+  const file = await readMcpFile(folder, async (text) => {
+    backup = `.mcp.json.bak.${Date.now()}.${crypto.randomUUID()}`
+    await folder.write(backup, text, 0o600)
+  })
   const servers = { ...file.mcpServers }
   const remote = bot.machine !== null
 
+  const slot = toolsServerName(servers)
+  if (
+    settings.tools &&
+    Object.hasOwn(servers, slot) &&
+    !isToolsEntry(servers[slot]) &&
+    !gatewayEntry(file, slot)
+  )
+    throw new ProvisionError("Both lasso and lasso-tools are in use")
   if (settings.chat) {
     const chat = settings.chat
     const url = remote ? chat.remoteUrl : chat.url
@@ -139,8 +208,8 @@ export async function connectBot(
     }
   }
 
-  // Gate served a bot's tools once; lasso serves them now.
-  delete servers.gate
+  // The managed gate URL distinguishes it from an upstream named gate.
+  if (servers.gate?.url === "http://127.0.0.1:8730/mcp") delete servers.gate
 
   let tools: string | undefined
   if (settings.tools) {
@@ -151,21 +220,79 @@ export async function connectBot(
         "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
       )
     }
-    tools = toolsServerName(servers)
-    const before = servers[tools] as { headers?: Record<string, unknown> } | undefined
-    const bearer = isToolsEntry(servers[tools]) ? before?.headers?.Authorization : undefined
-    const held = typeof bearer === "string" ? bearer.replace(/^Bearer\s+/i, "") : undefined
-    servers[tools] = {
-      type: "http",
+    tools = writeTools(
+      file,
+      servers,
+      bot.name,
+      door,
       url,
-      headers: { Authorization: `Bearer ${door.token(bot.name, held)}` },
-    }
+      gateway && handoff(gateway, `bot:${bot.name}`),
+    )
   }
+  await writeMcpFile(folder, { ...file, mcpServers: servers })
+  return {
+    ...(backup ? { backup } : {}),
+    chat: servers[chatServer] !== undefined,
+    tools: tools !== undefined,
+  }
+}
 
-  await folder.write(
-    ".mcp.json",
-    `${JSON.stringify({ ...file, mcpServers: servers }, null, 2)}\n`,
-    0o600,
-  )
-  return { chat: servers[chatServer] !== undefined, tools: tools !== undefined }
+function writeTools(
+  file: McpFile,
+  servers: NonNullable<McpFile["mcpServers"]>,
+  name: string,
+  door: NonNullable<ProvisionSettings["tools"]>,
+  url: string,
+  granted?: ReturnType<typeof handoff>,
+) {
+  if (granted)
+    for (const key of Object.keys(servers)) if (gatewayEntry(file, key)) delete servers[key]
+  const tools = toolsServerName(servers)
+  const before = servers[tools] as { headers?: Record<string, unknown> } | undefined
+  const bearer = isToolsEntry(servers[tools]) ? before?.headers?.Authorization : undefined
+  const held = typeof bearer === "string" ? bearer.replace(/^Bearer\s+/i, "") : undefined
+  const Authorization = `Bearer ${door.token(name, held)}`
+  servers[tools] = { type: "http", url, headers: { Authorization } }
+  if (granted) {
+    const names: string[] = []
+    for (const [id, entry] of Object.entries(
+      entries(granted, new URL(url).origin, Authorization),
+    )) {
+      if (Object.hasOwn(servers, id) || id === chatServer) continue
+      servers[id] = entry
+      names.push(id)
+    }
+    if (names.length) file.lassoGateway = names
+    else delete file.lassoGateway
+  }
+  return tools
+}
+
+/** Reconcile on every start, including supervisor starts. A bot without
+ * grants needs no tools token merely to remove a revoked entry. */
+export async function startBotGateway(
+  bot: BotSpec,
+  folder: BotFolder,
+  gateway: Gateway,
+  door: NonNullable<ProvisionSettings["tools"]>,
+) {
+  const file = await readMcpFile(folder)
+  const granted = handoff(gateway, `bot:${bot.name}`)
+  const servers = { ...file.mcpServers }
+  const before = { ...file }
+  if (granted.servers.length || granted.hasSkills) {
+    // Only an explicit connect can replace the fallback tools slot.
+    const slot = toolsServerName(servers)
+    if (servers[slot] && !isToolsEntry(servers[slot]) && !gatewayEntry(file, slot))
+      throw new ProvisionError("Both lasso and lasso-tools are in use")
+    const url = bot.machine === null ? door.url : door.remoteUrl
+    if (!url) throw new ProvisionError("Remote gateway servers require the bots listener")
+    writeTools(file, servers, bot.name, door, url, granted)
+  } else if (Array.isArray(file.lassoGateway)) {
+    for (const key of file.lassoGateway) if (gatewayEntry(file, key)) delete servers[key]
+    delete file.lassoGateway
+  } else return []
+  file.mcpServers = servers
+  if (!Bun.deepEquals(file, before)) await writeMcpFile(folder, file)
+  return file.lassoGateway ?? []
 }

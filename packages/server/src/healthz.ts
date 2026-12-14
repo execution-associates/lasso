@@ -1,7 +1,8 @@
 // GET /healthz: whether lasso is up and reaches herdr-core, for an uptime
-// monitor outside. It is the one path the Access listener serves without an
-// assertion (Cloudflare Access bypasses that one path too), so it says nothing
+// monitor outside. This public response says nothing
 // but "ok": no version, machines, counts or names.
+import { serveClientMetadata } from "./gateway/metadata.ts"
+import type { Registry } from "./gateway/registry.ts"
 import type { AccessIdentity } from "./access.ts"
 
 export const healthPath = "/healthz"
@@ -72,7 +73,7 @@ export function serveHealth(
 
 /**
  * The Access listener's door: the health answer, a refusal, or the verified
- * caller. Everything but GET/HEAD /healthz needs a verified assertion.
+ * caller. Only health and client metadata accept anonymous GET/HEAD.
  */
 export async function gateAccess(
   request: Request,
@@ -80,9 +81,12 @@ export async function gateAccess(
   verify: (token: string | null) => Promise<AccessIdentity | undefined>,
   health: Health,
   header: string,
+  registry?: Registry,
 ): Promise<Response | AccessIdentity> {
   const healthy = serveHealth(request, url, health)
   if (healthy) return healthy
+  const document = registry && serveClientMetadata(request, url, registry)
+  if (document) return document
   const caller = await verify(request.headers.get(header))
   return caller ?? new Response("forbidden", { status: 403 })
 }

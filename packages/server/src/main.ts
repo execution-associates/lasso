@@ -55,12 +55,16 @@ import { serverSettings, setSettings, settingsView, startSettings } from "./serv
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
+import { serveClientMetadata } from "./gateway/metadata.ts"
+import { Gateway } from "./gateway/catalog.ts"
+import { privateReasons } from "./gateway/privacy.ts"
+import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices, PushGate } from "./push.ts"
-import { ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
+import { startBotGateway, ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
 import { serveTranscriptImage } from "./transcript-image.ts"
@@ -491,6 +495,7 @@ const bots = new Bots(store, {
       db: store,
     })
   },
+  gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
   // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
   browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
@@ -595,11 +600,15 @@ async function provisionSettings(): Promise<ProvisionSettings> {
       remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
       relay,
     },
-    tools: {
-      token: (name, keep) => botToolTokens.keep(name, keep),
-      url: `http://127.0.0.1:${server.port}${toolsPath}`,
-      remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}${toolsPath}` : undefined,
-    },
+    tools: botToolsSettings(),
+  }
+}
+
+function botToolsSettings(): NonNullable<ProvisionSettings["tools"]> {
+  return {
+    token: (name, keep) => botToolTokens.keep(name, keep),
+    url: `http://127.0.0.1:${server.port}${toolsPath}`,
+    remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}${toolsPath}` : undefined,
   }
 }
 
@@ -698,7 +707,35 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   })
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
+const gateway = new Gateway(store, {
+  privateReasons: (name) => privateReasons(name, bots, frontDoor, chat),
+  origins: () => {
+    const hostname = publicHostname(process.env)
+    const extra = process.env.LASSO_LISTEN_BOTS
+    const ports = [
+      port,
+      accessListenerWant(process.env, true, true).at?.port,
+      extra ? loopback(extra).port : undefined,
+    ]
+    return [
+      ...(hostname ? [`https://${hostname}`] : []),
+      ...(process.env.LASSO_HOSTNAMES ?? "")
+        .split(",")
+        .map((h) => h.trim())
+        .filter(Boolean)
+        .map((h) => `https://${h}`),
+      ...ports.flatMap((p) =>
+        p ? [`http://127.0.0.1:${p}`, `http://localhost:${p}`, `http://[::1]:${p}`] : [],
+      ),
+    ]
+  },
+})
+await gateway.skills.warm()
+gateway.start()
 const deps: ApiDeps = {
+  // The initial snapshot can reconcile omp files using the bound listener port.
+  watchFleet: (listener) => queueMicrotask(() => fleet.watch(listener)),
+  gateway,
   replies,
   asks: agentAsks,
   fleet: () => fleet.snapshot(),
@@ -1156,20 +1193,29 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       const url = new URL(request.url)
       let caller: AccessIdentity | undefined
       if (role === "access") {
-        // Only GET/HEAD /healthz is answered without a verified assertion.
         const gated = await gateAccess(
           request,
           url,
           (token) => access?.verify(token) ?? Promise.resolve(undefined),
           health,
           accessHeader,
+          gateway.registry,
         )
         if (gated instanceof Response) return gated
         caller = gated
       } else {
+        const document = role === "local" && serveClientMetadata(request, url, gateway.registry)
+        if (document) return document
         const healthy = serveHealth(request, url, health)
         if (healthy) return healthy
       }
+      const resolveGatewayCaller = () =>
+        gatewayCaller(request, role, caller, frontDoor.admins(), (token) => {
+          const name = botToolTokens.botOf(token)
+          return name && bots.names().includes(name) ? name : undefined
+        })
+      if (url.pathname.startsWith("/gw/"))
+        return gatewayRoute(request, gateway, resolveGatewayCaller())
       // A browser's DevTools, for whoever holds its address (cdp.ts): on this
       // machine's listeners, the bots one included, never behind Access.
       if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
@@ -1309,10 +1355,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
       // bot reaches its own tools at /bot-mcp, never with its token here.
       if (url.pathname === "/mcp") {
-        if (role === "local") return serveMcp(request, mcpTools(role, request))
+        if (role === "local")
+          return gatewayContext.run(resolveGatewayCaller(), () =>
+            serveMcp(request, mcpTools(role, request)),
+          )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
-          ? serveMcp(request, mcpTools(role))
+          ? gatewayContext.run(resolveGatewayCaller(), () => serveMcp(request, mcpTools(role)))
           : new Response("forbidden", { status: 403 })
       }
       // The Access settings decide who reaches lasso, and the network secrets which
@@ -1332,7 +1381,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname.startsWith("/api/")) {
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
-        const served = await serveAction(request, url, decoded, actions)
+        const served = await gatewayContext.run(resolveGatewayCaller(), () =>
+          serveAction(request, url, decoded, actions),
+        )
         return served ?? json({ error: "not found" }, 404)
       }
       return staticFile(url.pathname)

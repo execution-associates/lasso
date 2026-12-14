@@ -173,3 +173,14 @@ export const loadSkills = (name: string) =>
   call(
     (body) => Schema.decodeUnknownSync(Schema.Struct({ skills: Schema.Array(Skill) }))(body).skills,
   )("GET", `${bot(name)}/skills`)
+
+export const changeGatewayServer = (
+  name: string,
+  server: string,
+  tools: readonly string[] | null | undefined,
+) =>
+  call(ignore)(
+    tools === undefined ? "DELETE" : "PUT",
+    `${bot(name)}/mcp/${encodeURIComponent(server)}`,
+    { gateway: true, tools },
+  )

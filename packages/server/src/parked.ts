@@ -38,6 +38,8 @@ export function migrateParked(db: Database): void {
     );
   `)
   const columns = db.query<{ name: string }, []>("PRAGMA table_info(parked)").all()
+  if (!columns.some((one) => one.name === "gateway"))
+    db.exec("ALTER TABLE parked ADD COLUMN gateway TEXT")
   if (!columns.some((one) => one.name === "session")) {
     db.exec("ALTER TABLE parked ADD COLUMN session TEXT")
     db.exec("ALTER TABLE parked ADD COLUMN transcript TEXT")
@@ -57,6 +59,7 @@ interface Row {
   machine: string | null
   labels: string
   summary: string | null
+  gateway: string | null
   parked_ms: number
   session: string | null
   transcript: string | null
@@ -90,13 +93,13 @@ export class ParkedAgents {
   }
 
   /** Records a terminal so it can be brought back. Only lasso's own agents park. */
-  park(terminal: Terminal, session?: Session): Parked | undefined {
+  park(terminal: Terminal, session?: Session, gateway: string | null = null): Parked | undefined {
     if (terminal.labels["lasso.kind"] !== "agent" || !terminal.cwd) return undefined
     const slash = terminal.address.indexOf("/")
     const row = this.db
       .query<Row, Record<string, string | number | null>>(
-        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name)
-         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript, $address, $name) RETURNING *`,
+        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
+         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript, $address, $name, $gateway) RETURNING *`,
       )
       .get({
         title: terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
@@ -107,10 +110,20 @@ export class ParkedAgents {
         now: this.now(),
         session: session?.id ?? null,
         transcript: session?.path ?? null,
+        gateway,
         address: terminal.address,
         name: terminal.name,
       })
     return row ? view(row) : undefined
+  }
+
+  /** Save selections before an address can be reused and detached from its archive. */
+  captureGateway(selection: (address: string) => string): void {
+    const pending = this.db
+      .query<Row, []>("SELECT * FROM parked WHERE gateway IS NULL AND address IS NOT NULL")
+      .all()
+    for (const row of pending)
+      this.db.query("UPDATE parked SET gateway=? WHERE id=?").run(selection(row.address!), row.id)
   }
 
   /** Terminals already looked at by `taken`, so a fleet change writes only for new ones. */
@@ -190,8 +203,8 @@ export class ParkedAgents {
   restore(row: Row): void {
     this.db
       .query(
-        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name)
-         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript, $address, $name)`,
+        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
+         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript, $address, $name, $gateway)`,
       )
       .run({ ...row })
   }

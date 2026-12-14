@@ -1,0 +1,473 @@
+import type { GatewayServer, GatewaySettings } from "@lasso/protocol"
+import {
+  discoverOAuthServerInfo,
+  exchangeAuthorization,
+  extractWWWAuthenticateParams,
+  refreshAuthorization,
+  registerClient,
+  startAuthorization,
+  type OAuthServerInfo,
+} from "@modelcontextprotocol/sdk/client/auth.js"
+import type {
+  OAuthClientInformationMixed,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js"
+import {
+  InvalidGrantError,
+  InvalidClientError,
+  UnauthorizedClientError,
+} from "@modelcontextprotocol/sdk/server/auth/errors.js"
+import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
+import { boundedBody, modernParams, mirrors } from "./protocol.ts"
+import { ActionError } from "../actions.ts"
+import { readSecret, resolveRef, writeSecret } from "../secrets.ts"
+import { clientKey, keyOf, metadataPath, NeedsAuth, secureURL, type Registry } from "./registry.ts"
+
+interface Registration {
+  issuer: string
+  metadata: NonNullable<OAuthServerInfo["authorizationServerMetadata"]>
+  clientInformation: OAuthClientInformationMixed
+  resource?: string
+}
+interface Stored extends Registration {
+  tokens: OAuthTokens
+  expires: number | null
+}
+interface Pending extends Registration {
+  redirectUri: string
+  codeVerifier: string
+  user: string
+  key: string
+  id: string
+  deadline: number
+  signal: AbortSignal
+}
+
+// Never forward an SDK exception, HTML, URLs or credential-like fields into the catalog.
+async function registrationRefusal(response: Response) {
+  const body = await response.json().catch(() => null)
+  const details = [body?.error, body?.error_description]
+    .filter(
+      (v): v is string =>
+        typeof v === "string" &&
+        /^[a-zA-Z_., -]{1,160}$/.test(v) &&
+        !/secret|bearer|password|token|[a-z]{25}/i.test(v),
+    )
+    .join(". ")
+  const advice = /redirect/i.test(details)
+    ? "Allow the callback URL shown in Settings."
+    : "Add a registered OAuth client ID."
+  return new ActionError(
+    `Client registration refused (HTTP ${response.status}). ${details ? details + ". " : ""}${advice}`,
+    409,
+    "registration_refused",
+  )
+}
+export class RetryError extends Error {
+  constructor(readonly retryAfter: string | null = null) {
+    super()
+  }
+  retryAt(now: number) {
+    const value = this.retryAfter?.trim()
+    if (!value) return 0
+    const time = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value)
+    return Number.isFinite(time) && time <= 8.64e15 ? time : 0
+  }
+}
+export class TransientAuthError extends RetryError {}
+export class SecretResolutionError extends TransientAuthError {}
+export class Credentials {
+  private problems = new Map<string, string>()
+  problem(s: GatewayServer, user: string) {
+    return this.problems.get(keyOf(s, user))
+  }
+  private refs = new Map<string, { until: number; promise: Promise<string> }>()
+  forgetRefs(id: string) {
+    for (const key of this.refs.keys()) if (key.startsWith(id + ":")) this.refs.delete(key)
+  }
+  private resolve(id: string, value: string) {
+    if (!value.startsWith("env:") && !value.startsWith("op://")) return Promise.resolve(value)
+    const key = id + ":" + value,
+      cached = this.refs.get(key)
+    if (cached && cached.until > Date.now()) return cached.promise
+    const promise = (this.registry.options.resolve ?? resolveRef)(value).catch(() => {
+      throw new SecretResolutionError()
+    })
+    this.refs.set(key, { until: Date.now() + 30000, promise })
+    void promise.catch(() => {
+      if (this.refs.get(key)?.promise === promise) this.refs.delete(key)
+    })
+    return promise
+  }
+  private async client(id: string, info: OAuthClientInformationMixed) {
+    const secret = readSecret(this.registry.db, clientKey(id))
+    return secret
+      ? { client_id: info.client_id, client_secret: await this.resolve(id, secret) }
+      : info
+  }
+  private pending = new Map<string, Pending>()
+  private refreshing = new Map<string, Promise<string>>()
+  private generations = new Map<string, AbortController>()
+  constructor(
+    private registry: Registry,
+    private changed: (id: string, key: string) => void,
+  ) {}
+  invalidate(id: string, credential?: string) {
+    this.forgetRefs(id)
+    const matches = (key: string) =>
+      credential ? key === credential : key.startsWith(`gateway:${id}:`)
+    for (const key of this.problems.keys()) if (matches(key)) this.problems.delete(key)
+    for (const [key, controller] of this.generations)
+      if (matches(key)) {
+        controller.abort()
+        this.generations.delete(key)
+      }
+    for (const [state, p] of this.pending) if (matches(p.key)) this.pending.delete(state)
+    for (const key of this.refreshing.keys()) if (matches(key)) this.refreshing.delete(key)
+  }
+  private generation(id: string) {
+    let controller = this.generations.get(id)
+    if (!controller) {
+      controller = new AbortController()
+      this.generations.set(id, controller)
+    }
+    return controller.signal
+  }
+  private fetchFn = async (url: string | URL, init?: RequestInit) => {
+    const response = await fetch(secureURL(String(url), this.registry.options.allowLocalHttp), {
+      ...init,
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    })
+    return response.body
+      ? new Response(boundedBody(response), { headers: response.headers, status: response.status })
+      : response
+  }
+  private async registration(
+    s: GatewayServer,
+    { issuer, metadata, resource }: Omit<Registration, "clientInformation">,
+    scope: string,
+    signal: AbortSignal,
+    { callbackUrl: redirectUri, cimd, clientMetadataUrl }: GatewaySettings,
+  ): Promise<OAuthClientInformationMixed> {
+    if (s.clientId) return { client_id: s.clientId }
+    const supportsDocument = metadata.client_id_metadata_document_supported === true
+    if (cimd && supportsDocument) {
+      const id = clientMetadataUrl || new URL(metadataPath, redirectUri).href
+      secureURL(id, this.registry.options.allowLocalHttp)
+      return { client_id: id }
+    }
+    if (!metadata.registration_endpoint) {
+      if (supportsDocument)
+        throw new ActionError(
+          "This server requires a published client metadata document for automatic registration. Turn on client metadata in Settings.",
+          409,
+          "needs_client_metadata",
+        )
+      throw new ActionError(
+        "This server does not allow automatic registration. Add an OAuth client ID.",
+        409,
+        "no_registration",
+      )
+    }
+    const key = `gateway:${s.id}:registration`
+    const fingerprint = JSON.stringify({ issuer, metadata, redirectUri, scope, resource })
+    const saved = readSecret(this.registry.db, key)
+    if (saved) {
+      const prior = JSON.parse(saved) as {
+        fingerprint: string
+        client: OAuthClientInformationMixed
+      }
+      if (prior.fingerprint === fingerprint) return prior.client
+    }
+    const clientMetadata = {
+      client_name: "Lasso",
+      application_type: ["localhost", "127.0.0.1", "[::1]"].includes(new URL(redirectUri).hostname)
+        ? "native"
+        : "web",
+      redirect_uris: [redirectUri],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }
+    const client = await registerClient(issuer, {
+      metadata,
+      clientMetadata,
+      ...(scope ? { scope } : {}),
+      fetchFn: async (url, init) => {
+        const response = await this.fetchFn(url, init).catch(() => {
+          throw new ActionError(
+            "Cannot reach the OAuth registration endpoint. Check network access.",
+            409,
+            "unreachable",
+          )
+        })
+        if (!response.ok) throw await registrationRefusal(response)
+        return response
+      },
+    }).catch((error) => {
+      if (error instanceof ActionError && error.reason) throw error
+      throw new ActionError(
+        "The registration endpoint returned invalid client information. Add an OAuth client ID.",
+        409,
+        "registration_refused",
+      )
+    })
+    signal.throwIfAborted()
+    writeSecret(this.registry.db, key, JSON.stringify({ fingerprint, client }))
+    return client
+  }
+  async start(s: GatewayServer, user: string) {
+    if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
+    const signal = this.generation(keyOf(s, user))
+    const { options } = this.registry
+    const settings = this.registry.settings()
+    const redirectUri = settings.callbackUrl
+    let failure = new ActionError(
+      "Cannot reach the MCP server. Check its URL and network access.",
+      409,
+      "unreachable",
+    )
+    const fetchFn = this.fetchFn
+    try {
+      const headers = mirrors("server/discover", {})
+      headers.set("Content-Type", "application/json")
+      headers.set("Accept", "application/json, text/event-stream")
+      const probe = await fetchFn(this.registry.upstream(s.url), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "server/discover",
+          params: modernParams({}),
+        }),
+      })
+      failure = new ActionError(
+        `No usable OAuth metadata found (MCP HTTP ${probe.status}). Check the server URL and authentication type.`,
+        409,
+        "no_metadata",
+      )
+      const challenge = extractWWWAuthenticateParams(probe)
+      await probe.body?.cancel()
+      const {
+        authorizationServerUrl: issuer,
+        authorizationServerMetadata: metadata,
+        resourceMetadata,
+      } = await discoverOAuthServerInfo(s.url, {
+        fetchFn,
+        ...(challenge.resourceMetadataUrl
+          ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
+          : {}),
+      })
+      const resource = resourceMetadata?.resource
+      // Compare whole path segments, including an optional final slash. Preserve the advertised audience verbatim.
+      if (
+        resource &&
+        (resource.includes("#") ||
+          !checkResourceAllowed({
+            requestedResource: s.url.endsWith("/") ? s.url : s.url + "/",
+            configuredResource: secureURL(resource, options.allowLocalHttp),
+          }))
+      )
+        throw new ActionError(
+          "The advertised OAuth resource does not match this server URL.",
+          409,
+          "resource_mismatch",
+        )
+      if (!metadata) throw failure
+      if (new URL(metadata.issuer).href !== new URL(issuer).href)
+        throw new ActionError(
+          "OAuth issuer does not match the advertised authorization server.",
+          409,
+          "issuer_mismatch",
+        )
+      secureURL(metadata.authorization_endpoint, options.allowLocalHttp)
+      const scope =
+        s.scopes?.join(" ") ||
+        challenge.scope ||
+        resourceMetadata?.scopes_supported?.join(" ") ||
+        ""
+      const clientInformation = await this.registration(
+        s,
+        { issuer, metadata, ...(resource ? { resource } : {}) },
+        scope,
+        signal,
+        settings,
+      )
+      signal.throwIfAborted()
+      failure = new ActionError(
+        "The authorization server must support authorization codes and S256 PKCE.",
+        409,
+        "unsupported_flow",
+      )
+      const state = crypto.randomUUID()
+      const { authorizationUrl, codeVerifier } = await startAuthorization(issuer, {
+        metadata,
+        clientInformation,
+        ...(resource ? { resource } : {}),
+        scope,
+        state,
+        redirectUrl: redirectUri,
+      })
+      signal.throwIfAborted()
+      for (const [name, value] of Object.entries(s.authParams ?? {}))
+        authorizationUrl.searchParams.set(name, value)
+      this.problems.delete(keyOf(s, user))
+      this.pending.set(state, {
+        id: s.id,
+        user,
+        key: keyOf(s, user),
+        issuer,
+        metadata,
+        clientInformation,
+        ...(resource ? { resource } : {}),
+        redirectUri,
+        codeVerifier,
+        deadline: Date.now() + 300000,
+        signal,
+      })
+      setTimeout(() => this.pending.delete(state), 300000).unref()
+      return { authorizationUrl: authorizationUrl.href }
+    } catch (error) {
+      if (error instanceof ActionError && error.reason) failure = error
+      if (!signal.aborted) this.problems.set(keyOf(s, user), failure.message)
+      throw failure
+    }
+  }
+  private store(
+    key: string,
+    { issuer, metadata, clientInformation, resource }: Registration,
+    tokens: OAuthTokens,
+  ) {
+    const expires = tokens.expires_in === undefined ? null : Date.now() + tokens.expires_in * 1000
+    writeSecret(
+      this.registry.db,
+      key,
+      JSON.stringify({ issuer, metadata, clientInformation, resource, tokens, expires }),
+    )
+  }
+  async callback(query: URLSearchParams, email?: string) {
+    const state = query.get("state") ?? ""
+    const p = this.pending.get(state)
+    this.pending.delete(state)
+    const authorizationCode = query.get("code")
+    if (
+      !p ||
+      p.deadline <= Date.now() ||
+      !authorizationCode ||
+      query.has("error") ||
+      (query.has("iss") && query.get("iss") !== p.issuer) ||
+      (p.user !== "local-owner" && email !== p.user)
+    )
+      return false
+    try {
+      const tokens = await exchangeAuthorization(p.issuer, {
+        ...p,
+        clientInformation: await this.client(p.id, p.clientInformation),
+        authorizationCode,
+        fetchFn: this.fetchFn,
+      })
+      p.signal.throwIfAborted()
+      this.store(p.key, p, tokens)
+      this.invalidate(p.id, p.key)
+      this.changed(p.id, p.key)
+      return true
+    } catch {
+      this.forgetRefs(p.id)
+      return false
+    }
+  }
+  private async oauth(s: GatewayServer, key: string, raw: string, rejected?: string) {
+    const data: Stored = JSON.parse(raw)
+    const token = data.tokens.access_token
+    if (
+      rejected
+        ? rejected !== `Bearer ${token}`
+        : data.expires === null || data.expires > Date.now() + 30000
+    )
+      return token
+    const running = this.refreshing.get(key)
+    if (running) return running
+    const signal = this.generation(key)
+    const refresh = async () => {
+      let retryAfter: string | null = null
+      try {
+        const refreshToken = data.tokens.refresh_token
+        if (!refreshToken) throw new NeedsAuth()
+        const tokens = await refreshAuthorization(data.issuer, {
+          ...data,
+          clientInformation: await this.client(s.id, data.clientInformation),
+          refreshToken,
+          fetchFn: async (url, init) => {
+            const response = await this.fetchFn(url, init)
+            retryAfter = response.headers.get("retry-after")
+            if (response.status >= 500 || response.status === 429) {
+              await response.body?.cancel()
+              throw new TransientAuthError()
+            }
+            return response
+          },
+        })
+        signal.throwIfAborted()
+        if (s.clientId) data.clientInformation = { client_id: s.clientId }
+        this.store(key, data, { refresh_token: refreshToken, ...tokens })
+        return tokens.access_token
+      } catch (error) {
+        this.forgetRefs(s.id)
+        if (
+          !(
+            error instanceof NeedsAuth ||
+            error instanceof InvalidGrantError ||
+            error instanceof InvalidClientError ||
+            error instanceof UnauthorizedClientError
+          )
+        )
+          throw new TransientAuthError(retryAfter)
+        if (
+          !signal.aborted &&
+          (error instanceof InvalidClientError || error instanceof UnauthorizedClientError)
+        )
+          writeSecret(this.registry.db, `gateway:${s.id}:registration`, "")
+        if (!signal.aborted) writeSecret(this.registry.db, key, "")
+        throw new NeedsAuth()
+      }
+    }
+    const promise = refresh()
+    this.refreshing.set(key, promise)
+    try {
+      return await promise
+    } finally {
+      if (this.refreshing.get(key) === promise) this.refreshing.delete(key)
+    }
+  }
+  reject(s: GatewayServer, user: string, token: string | null) {
+    const key = keyOf(s, user)
+    const raw = readSecret(this.registry.db, key)
+    // Never invalidate a newer credential after a late response.
+    if (raw && `Bearer ${(JSON.parse(raw) as Stored).tokens.access_token}` === token)
+      writeSecret(this.registry.db, key, "")
+  }
+  async headers(s: GatewayServer, user: string, rejected?: string) {
+    this.registry.upstream(s.url)
+    const headers = new Headers()
+    if (s.auth === "none") return headers
+    const key = keyOf(s, user),
+      raw = readSecret(this.registry.db, key)
+    if (!raw) throw new NeedsAuth()
+    try {
+      if (s.auth === "headers") {
+        for (const [name, value] of Object.entries(JSON.parse(raw) as Record<string, string>))
+          headers.set(name, await this.resolve(s.id, value))
+      } else
+        headers.set(
+          "authorization",
+          `Bearer ${s.auth === "oauth" ? await this.oauth(s, key, raw, rejected) : await this.resolve(s.id, raw)}`,
+        )
+      return headers
+    } catch (e) {
+      if (e instanceof TransientAuthError) throw e
+      throw new NeedsAuth()
+    }
+  }
+}
