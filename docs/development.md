@@ -177,8 +177,8 @@ granted to each caller.
     Code sends it (`anthropic-beta`, `safeguards`) and returns
     `safeguard_results` untouched. A translated model cannot carry that
     check, so `gateway-mode.ts` starts its sessions in bypass permissions
-    mode: no auto mode notice holds them. Any dialog lasso cannot read takes Enter or Esc from
-    its card (`press_dialog_key`).
+    mode: no auto mode notice holds them. A dialog herdr-core names no kind for takes Enter or Esc from
+    its card (`press_dialog_key`); a permission or a question never does.
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.

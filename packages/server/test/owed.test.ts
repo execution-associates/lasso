@@ -290,6 +290,11 @@ test("Enter or Esc goes to a dialog lasso cannot read, only while it is still up
   expect(w.calls.at(-1)?.params).toEqual({ terminal: "t1", keys: ["esc"] })
   // Only those two keys.
   expect((await w.http("POST", "dialog-key", { ...body, key: "y" })).status).toBe(400)
+  // A permission or a question goes through its own tools: Enter there would answer it unseen.
+  for (const kind of ["permission", "question"] as const) {
+    w.terminals[0] = terminal("t1", { status: { state: "blocked", kind, msg: null } })
+    expect((await w.http("POST", "dialog-key", { ...body, expect: "" })).status).toBe(409)
+  }
 })
 
 test("a permission is allowed or denied only while that very dialog is on screen", async () => {

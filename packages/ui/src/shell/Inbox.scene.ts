@@ -122,9 +122,9 @@ describe("the Inbox", () => {
         }),
       )
       s.expectMount(NowCarousel({ index: 0 }))
-      s.expect(Locator.text("A dialog is open in the agent’s terminal.")).toExist()
+      s.expect(Locator.text("Answer in the agent’s terminal.")).toExist()
       s.expect(button(/Allow once|Deny/)).toBeAbsent()
-      s.expect(button(/Esc/)).toExist()
+      s.expect(button(/Enter|Esc/)).toBeAbsent()
     }),
   )
 

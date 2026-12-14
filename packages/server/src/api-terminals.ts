@@ -546,7 +546,13 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       run: async ({ agent, key, expect }) => {
         const found = find(agent)
         const status = found?.status
-        if (!found?.live || status?.state !== "blocked" || (status.msg ?? "") !== expect) {
+        // A permission or a question goes through its own tools, which show what it asks.
+        if (
+          !found?.live ||
+          status?.state !== "blocked" ||
+          status.kind != null ||
+          (status.msg ?? "") !== expect
+        ) {
           throw new ActionError("that dialog is no longer on screen", 409)
         }
         await call("terminal.keys", { terminal: found.address, keys: [key] })
