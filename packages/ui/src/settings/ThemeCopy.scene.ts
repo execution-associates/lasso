@@ -26,6 +26,7 @@ import {
 import { AppMessage } from "../messages.ts"
 import { settingsRoute } from "../routes.ts"
 import { PaintChrome } from "../shell/chrome.ts"
+import { pageMotion } from "../shell/navigation.ts"
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
@@ -47,6 +48,7 @@ const appearance = Effect.gen(function* () {
     s.resolve(RenderTexture, Component.noop)
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
   s.expectMount(AnswerPastes({}))
+  s.expectMount(pageMotion(settingsRoute("appearance")))
   return s
 })
 

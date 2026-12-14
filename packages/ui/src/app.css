@@ -11,6 +11,7 @@
    outside its documented exceptions. */
 
 @import "tailwindcss";
+@import "./surfaces.css";
 
 @theme inline {
   /* Only the scale: no default palette, sizes, radii or spacing multiplier. */
@@ -248,8 +249,9 @@
   min-height: 36px;
 }
 
+/* A 32px menu target, 8px on either side. */
 @utility pr-actions {
-  padding-right: 44px;
+  padding-right: 48px;
 }
 
 @utility max-w-trunc {
@@ -797,6 +799,13 @@ select.field {
   backdrop-filter: blur(4px);
 }
 
+/* Keep a status sentence inside even the narrowest settings column. */
+.dl-row .state {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* A phone's tab bar runs flush to the bottom edge: each tab reaches down
    through the home indicator's inset, shorter above it than the bare 56px
    row so the label sits low, just clear of the home indicator, and
@@ -909,6 +918,18 @@ select.field {
   font-size: 12px;
 }
 
+/* Keep the sender and category legible when the actions need a second line. */
+.card-head:has(.card-corner) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.card-head .card-line {
+  flex-basis: 132px;
+}
+.card-head .card-corner {
+  margin-inline-start: auto;
+}
+
 /* A carousel's cards fill their slide (CardStrip, Now's and the Inbox's):
    each is as tall as the tallest, so nothing moves as it turns. The room a
    short card is given goes above its choices, so the options, the own-words
@@ -962,10 +983,11 @@ select.field {
   }
   .cards-slide > * {
     max-height: 55dvh;
-    overflow: hidden;
+    /* If the answers alone fill the slide, keep them reachable. */
+    overflow-y: auto;
   }
   .cards-slide .card-body {
-    min-height: 0;
+    min-height: min(72px, 15dvh);
     overflow-y: auto;
     overscroll-behavior-y: contain;
   }
@@ -1051,8 +1073,8 @@ select.field {
   image-rendering: pixelated;
 }
 
-/* Cards and dialogs: a faint wash of the theme's own colours, never grain. */
-.app[data-fx] :is(.card, .menu, .modal-popup) {
+/* A faint wash on the fallback plates before glass is ready. */
+.app[data-fx] :is(.menu, .modal-popup) {
   background-image:
     radial-gradient(
       90% 70% at 100% 0%,

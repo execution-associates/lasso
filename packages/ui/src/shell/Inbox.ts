@@ -50,7 +50,10 @@ const carousel = (name: string, whole?: string) =>
                   startIndex: index,
                   duration: 20,
                   loop: true,
-                  ...(whole === undefined ? {} : { breakpoints: { [whole]: { active: false } } }),
+                  breakpoints: {
+                    "(prefers-reduced-motion: reduce)": { duration: 0 },
+                    ...(whole === undefined ? {} : { [whole]: { active: false } }),
+                  },
                 },
                 [WheelGesturesPlugin()],
               ),
@@ -198,7 +201,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
       count > 0 &&
         h.div
           .class(
-            "inbox-foot grid flex-none grid-cols-3 items-center gap-3 border-t border-line px-2 py-1",
+            "inbox-foot grid flex-none grid-cols-3 items-center gap-3 border-t border-line px-4 py-3",
           )
           .children(
             h.div.class("flex items-center").children(

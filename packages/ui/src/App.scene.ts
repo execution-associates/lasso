@@ -13,6 +13,7 @@ import { Component, Router } from "@effect/ui"
 import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
 import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
+import { pageMotion } from "./shell/navigation.ts"
 import { NowCarousel } from "./shell/Inbox.ts"
 import { SwipeAway } from "./ui/Swipe.ts"
 import { OrbSpin } from "./ui/Orb.ts"
@@ -141,6 +142,7 @@ const scene = (
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    s.expectMount(pageMotion(route))
     return s
   })
 
@@ -184,6 +186,15 @@ describe("Settings › Appearance › Footer", () => {
 })
 
 describe("the app on screen", () => {
+  it.effect("a parked conversation keeps the Agents tab selected", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(AppRoute.Parked({ params: { id: "7" } }))
+      s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "parked:7", absent: true }))
+      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/agents")
+      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("aria-current", "page")
+    }),
+  )
+
   it.effect(
     "Now says what needs the person in one sentence, the cards, then done, working and quiet",
     () =>

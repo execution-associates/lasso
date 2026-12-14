@@ -138,8 +138,8 @@ const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
 
 /**
  * Execution Associates: "one evening on the coast, golden hour to night."
- * Quiet, near-neutral grounds under its golden accent; rounded, lifted and
- * without grain. Its first palette is a theme file of its own, Execution
+ * Quiet, near-neutral grounds under its golden accent, with fine grain
+ * and lifted surfaces. Its first palette is a theme file of its own, Execution
  * Associates (legacy), for anyone who wants it back.
  */
 export const executionAssociates: ThemeDef = {
@@ -193,7 +193,7 @@ export const executionAssociates: ThemeDef = {
     focusRing: 2,
     density: "regular",
   },
-  texture: "off",
+  texture: "subtle",
   backdrop: "02-night",
   dim: 0.7,
   wallpapers: [
@@ -264,7 +264,7 @@ export const orangeCountyAi: ThemeDef = {
     focusRing: 2,
     density: "regular",
   },
-  texture: "off",
+  texture: "subtle",
   backdrop: "06-laguna-cliffs",
   dim: 0.7,
   wallpapers: [

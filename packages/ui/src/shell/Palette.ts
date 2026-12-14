@@ -331,7 +331,7 @@ export const Palette = Html.component({
                             .children(Highlighted(h, item.label, model.query)),
                           h.span
                             .class(
-                              "palette-meta justify-self-end font-mono text-11 text-muted whitespace-nowrap",
+                              "palette-meta max-w-trunc justify-self-end truncate-1 font-mono text-11 text-muted",
                             )
                             .children(item.meta ?? ""),
                           item.hint !== "" &&

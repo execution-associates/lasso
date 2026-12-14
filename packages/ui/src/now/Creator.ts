@@ -20,34 +20,11 @@ import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
 import { imagePaths, isImagePath } from "../domain/images.ts"
 import { effortLevels } from "../domain/session.ts"
 
-// The new-agent dialog, after today's components/NewDialog.tsx: Git or
-// Scratch (⌘O, ⌘⇧O), the prompt first and optional, then where it works
-// (a project and its base branch, in a new worktree on a branch named from
-// the prompt; or a fresh scratch folder), the machine and the model profile,
-// with the branch's prefix and name under Advanced. ⌘Enter creates (and,
-// with "Go to" on, opens it), Esc closes. It starts on lasso's defaults (the kind, project and machine
-// picked last, and each project's base and branch prefix; never a model
-// profile, which always starts at None, nor the model and effort picked last,
-// which hold only while this dialog stays open). Each pick is saved as lasso's
-// defaults when it is made, and what was typed when the dialog closes, Create
-// or not: one answer for every browser and agent.
+// Machine overrides belong to one launch. Only Settings changes the saved machine.
+// Git and Scratch share the optional prompt and model controls.
 
 export const AgentKind = Schema.Literals(["git", "scratch", "terminal"])
 export type AgentKind = typeof AgentKind.Type
-
-/** Today's placeholders, one per opening. */
-export const PROMPT_PLACEHOLDERS = [
-  "Let's go!",
-  "What do you want?",
-  "What are we doing here?",
-  "What are we working on today?",
-  "What's the mission?",
-  "Point me at something.",
-  "What's broken?",
-  "Describe the dream.",
-  "Make it so.",
-  "The first line becomes the title…",
-]
 
 const ProjectDefaults = Schema.Record(
   Schema.String,
@@ -165,7 +142,9 @@ export const LoadHarnesses = Command.make(
 export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadAgentDefaults()
-    return read.ok ? CreatorMessage.LoadedDefaults({ defaults: read.value }) : Component.noop
+    return read.ok
+      ? CreatorMessage.LoadedDefaults({ defaults: read.value })
+      : CreatorMessage.DefaultsFailed()
   }),
 )
 
@@ -265,6 +244,9 @@ const CreatorModel = Schema.Struct({
   base: Schema.String,
   worktree: Schema.Boolean,
   machine: Schema.String,
+  defaultMachine: Schema.String,
+  terminalMachine: Schema.String,
+  defaultsState: Schema.Literals(["loading", "loaded", "failed"]),
   profile: Schema.String,
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
   harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
@@ -391,6 +373,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
    */
   PressedCreate: {},
   LoadedDefaults: { defaults: client.AgentDefaults },
+  DefaultsFailed: {},
   LoadedBrowsers: {
     browsers: Schema.Array(
       Schema.Struct({ id: Schema.String, name: Schema.String, isDefault: Schema.Boolean }),
@@ -479,9 +462,16 @@ const Prompt = Html.ref("Creator.prompt", "textarea")
 export const AttachPicker = Mount.makeStream(
   "CreatorAttachPicker",
   { args: { machine: Schema.String } },
-  (node: HTMLInputElement, { machine }) =>
+  (node: HTMLInputElement, { machine }, changes) =>
     Stream.callback<{ readonly state: "sending" | "landed" | "failed"; readonly text: string }>(
       Effect.fnUntraced(function* (queue) {
+        // The default can arrive after the input mounts, and Advanced can override it.
+        let destination = machine
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            destination = next.machine
+          }),
+        ).pipe(Effect.forkScoped)
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             const chose = () => {
@@ -489,7 +479,7 @@ export const AttachPicker = Mount.makeStream(
               node.value = ""
               if (files.length === 0) return
               Queue.offerUnsafe(queue, { state: "sending", text: "" })
-              void Promise.all(files.map((file) => uploadPaste(file, machine))).then(
+              void Promise.all(files.map((file) => uploadPaste(file, destination))).then(
                 (paths) => Queue.offerUnsafe(queue, { state: "landed", text: paths.join("\n") }),
                 (error: unknown) =>
                   Queue.offerUnsafe(queue, {
@@ -515,7 +505,7 @@ export const AttachPicker = Mount.makeStream(
 export const PromptPaste = Mount.makeStream(
   "CreatorPromptPaste",
   { args: { machine: Schema.String } },
-  (node: HTMLTextAreaElement, { machine }) =>
+  (node: HTMLTextAreaElement, { machine }, changes) =>
     Stream.callback<{
       readonly state: "sending" | "landed" | "failed"
       readonly text: string
@@ -523,13 +513,29 @@ export const PromptPaste = Mount.makeStream(
       readonly end: number
     }>(
       Effect.fnUntraced(function* (queue) {
+        // The default can arrive after the input mounts, and Advanced can override it.
+        let destination = machine
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            destination = next.machine
+          }),
+        ).pipe(Effect.forkScoped)
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             const send = (files: ReadonlyArray<File>) => {
+              if (node.hasAttribute("data-upload-blocked")) {
+                Queue.offerUnsafe(queue, {
+                  state: "failed",
+                  text: "Choose an available machine before attaching files.",
+                  start: 0,
+                  end: 0,
+                })
+                return
+              }
               const start = node.selectionStart
               const end = node.selectionEnd
               Queue.offerUnsafe(queue, { state: "sending", text: "", start, end })
-              void Promise.all(files.map((file) => uploadPaste(file, machine))).then(
+              void Promise.all(files.map((file) => uploadPaste(file, destination))).then(
                 (paths) =>
                   Queue.offerUnsafe(queue, { state: "landed", text: paths.join("\n"), start, end }),
                 (error: unknown) =>
@@ -589,11 +595,39 @@ const nameOf = (projects: ReadonlyArray<Project>, path: string) =>
 
 const suffixOf = (opened: number) => (opened % 1679616).toString(36).padStart(4, "0").slice(-4)
 
-/** The branch a Git agent gets, as the preview shows it: prefix, then the name or one made from the prompt. */
+const isLocal = (model: CreatorModel, machines: typeof CreatorProps.Type.machines) =>
+  !model.machine || model.machine === machines[0]?.name
+
+// Keyboard shortcuts can swap forms without unmounting the creator.
+const selectedMachine = (model: CreatorModel, kind: AgentKind) =>
+  kind === "terminal" ? model.terminalMachine : model.machine
+
+const machineProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => {
+  if (props.kind !== "terminal" && !model.touched.includes("machine")) {
+    if (model.defaultsState === "loading") return "Loading machine…"
+    if (model.defaultsState === "failed")
+      return "Couldn't load the default machine. Choose one in Advanced."
+  }
+  const selected = selectedMachine(model, props.kind)
+  if (!selected || selected === props.machines[0]?.name) return null
+  if (!props.machines.some((one) => one.name === selected && one.ready))
+    return `${selected} is unavailable. Choose another machine${props.kind === "terminal" ? "" : " in Advanced"}.`
+  return null
+}
+
+const launchProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => {
+  const issue = machineProblem(model, props)
+  if (issue || isLocal(model, props.machines) || props.kind === "terminal") return issue
+  if (model.harness === "claude-sdk")
+    return "API credits require the local machine. Change the machine in Advanced or choose a different agent."
+  if (props.kind === "git" && model.worktree)
+    return `Worktrees are local only. In Advanced, choose the local machine or turn off the new worktree to use the existing checkout on ${model.machine}.`
+  return null
+}
+
 /** Whether it can archive itself: archive_self is the lasso mod's, run by Claude Code on this machine. */
-const archivable = (model: CreatorModel, machines: ReadonlyArray<{ name: string }>): boolean =>
-  model.harness === "claude" &&
-  (model.machine === "" || model.machine === (machines[0]?.name ?? ""))
+const archivable = (model: CreatorModel, machines: typeof CreatorProps.Type.machines): boolean =>
+  model.harness === "claude" && isLocal(model, machines)
 
 const branchOf = (model: CreatorModel, opened: number): string => {
   const raw = model.branch.trim() || generateName(promptTitle(model.prompt), suffixOf(opened))
@@ -650,18 +684,13 @@ const change = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
  * fields, so a pick made before the defaults came never clears the rest.
  * Null when nothing was.
  */
-const changesOf = (
-  model: CreatorModel,
-  kind: AgentKind,
-  core: string,
-): client.AgentDefaultsChange | null => {
+const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsChange | null => {
   const has = (field: string) => model.changed.includes(field)
   const empty = (value: string) => (value === "" ? null : value)
   const agent = kind !== "terminal"
   const git = kind === "git" && model.project !== ""
   const out: Record<string, unknown> = {
     ...(agent && has("kind") ? { kind } : {}),
-    ...(has("machine") ? { machine: model.machine === core ? null : model.machine } : {}),
     ...(agent && has("harness") ? { harness: model.harness } : {}),
     ...(agent && has("preset") && model.harness === "omp"
       ? { ompPreset: empty(model.ompPreset) }
@@ -707,7 +736,7 @@ const agentCreated = (
     command: "",
     prefix: git ? model.prefix.trim() : "",
     pickedProfile: model.profile,
-    browser: model.browser,
+    browser: isLocal(model, props.machines) ? model.browser : "",
     harness: model.harness,
     model: model.ompModel.trim(),
     effort: model.ompEffort,
@@ -731,10 +760,10 @@ const draftOwed = (model: CreatorModel) => model.draftLoaded && model.prompt !==
 const keep = <S extends { emit: (event: typeof CreatorEvents.Type) => S }>(
   step: S,
   model: CreatorModel,
-  props: { readonly kind: AgentKind; readonly machines: ReadonlyArray<{ readonly name: string }> },
+  props: { readonly kind: AgentKind },
   kind: AgentKind = props.kind,
 ): S => {
-  const found = changesOf(model, kind, props.machines[0]?.name ?? "")
+  const found = changesOf(model, kind)
   return found === null ? step : step.emit(CreatorEvents.Changed({ change: found }))
 }
 
@@ -765,6 +794,9 @@ export const Creator = Html.component({
       base: "",
       worktree: true,
       machine,
+      defaultMachine: machine,
+      terminalMachine: machine,
+      defaultsState: "loading",
       profile,
       harness: "claude",
       ompModel: "",
@@ -805,7 +837,7 @@ export const Creator = Html.component({
       savedDraft: "",
       edits: 0,
     })
-    // As today: a Git agent with no project yet starts on the picker; a terminal on its command; else the prompt.
+    // Focus stays on the prompt while defaults and the saved draft arrive.
     const focused = start
       .run(
         $.props.kind === "terminal"
@@ -856,6 +888,7 @@ export const Creator = Html.component({
       status.project !== $.model.project || status.base !== statusBase($.model)
         ? $.model
         : $.evolve({ status: { ...status } }),
+    DefaultsFailed: ($) => $.evolve({ defaultsState: "failed" }),
     LoadedDefaults: ($, { defaults }) => {
       const model = $.model
       const { props } = $
@@ -868,12 +901,9 @@ export const Creator = Html.component({
         model.project === "" && !model.touched.includes("project") && known(defaults.project)
           ? defaults.project!
           : model.project
-      const machine =
-        !model.touched.includes("machine") &&
-        defaults.machine !== undefined &&
-        props.machines.some((one) => one.name === defaults.machine && one.ready)
-          ? defaults.machine
-          : model.machine
+      const core = props.machines[0]?.name ?? ""
+      const defaultMachine = defaults.machine || core
+      const machine = model.touched.includes("machine") ? model.machine : defaultMachine
       // A model profile is never a default: the dialog opens with None every time.
       const profile = model.profile
       const harness =
@@ -902,6 +932,8 @@ export const Creator = Html.component({
       const next = $.set({
         ...seeded,
         ...placed,
+        defaultsState: "loaded",
+        defaultMachine,
         machine,
         profile,
         harness,
@@ -1063,21 +1095,17 @@ export const Creator = Html.component({
       $.evolve({ worktree: on, asking: false }).run(
         loadStatus({ ...$.model, worktree: on }, $.model.project),
       ),
-    PickedMachine: ($, { value }) => {
-      const model = {
-        ...$.model,
-        machine: value,
-        touched: touch($.model, "machine"),
-        changed: change($.model, "machine"),
-      }
-      return keep(
-        $.set(model).run(
-          LoadHarnesses.make({ machine: value === ($.props.machines[0]?.name ?? "") ? "" : value }),
-        ),
-        model,
-        $.props,
-      )
-    },
+    PickedMachine: ($, { value }) =>
+      $.props.kind === "terminal"
+        ? $.evolve({ terminalMachine: value })
+        : $.evolve({
+            machine: value,
+            touched: touch($.model, "machine"),
+            ompModels: [],
+            ompAliases: {},
+            ompPresets: [],
+            ompEfforts: [],
+          }).run(LoadHarnesses.make({ machine: value === $.props.machines[0]?.name ? "" : value })),
     // The new profile supplies its own main model until explicitly overridden.
     PickedProfile: ($, { value }) =>
       $.evolve({ profile: value, ompModel: "", touched: touch($.model, "profile", "ompModel") }),
@@ -1137,14 +1165,18 @@ export const Creator = Html.component({
       $.evolve({ autoTitle: (on) => !on, touched: touch($.model, "autoTitle") }),
     ToggledOpenAfter: ($) => $.evolve({ openAfter: (on) => !on }),
     ToggledArchiveWhenFinished: ($) => $.evolve({ archiveWhenFinished: (on) => !on }),
-    // The same picks again, a new prompt: its attachments and a typed branch name went with the last.
+    // The machine override belongs to one launch, even when the dialog stays open.
     // A Git one may have updated its base: where that stands is asked again.
     Made: ($) => {
       if ($.props.kind === "terminal")
         return $.evolve({ problem: null }).run(
           HtmlCommand.focus(CommandField, () => Component.noop),
         )
-      const next = $.evolve({
+      const reset = $.model.machine !== $.model.defaultMachine
+      const cleared = $.evolve({
+        machine: $.model.defaultMachine,
+        ...(reset ? { ompModels: [], ompAliases: {}, ompPresets: [], ompEfforts: [] } : {}),
+        touched: $.model.touched.filter((field) => field !== "machine"),
         prompt: "",
         attachments: [],
         branch: "",
@@ -1153,6 +1185,14 @@ export const Creator = Html.component({
         asking: false,
         edits: (n) => n + 1,
       }).run(HtmlCommand.focus(Prompt, () => Component.noop))
+      const next = reset
+        ? cleared.run(
+            LoadHarnesses.make({
+              machine:
+                $.model.defaultMachine === $.props.machines[0]?.name ? "" : $.model.defaultMachine,
+            }),
+          )
+        : cleared
       return $.props.kind === "git" && $.model.project !== ""
         ? next.run(loadStatus($.model, $.model.project))
         : next
@@ -1190,7 +1230,7 @@ export const Creator = Html.component({
     PressedCreate: ($) => $.model,
     Submitted: ($) => {
       // A file still uploading has no path in the prompt yet: the agent would start without it.
-      if ($.props.busy || $.model.uploading > 0) return $.model
+      if ($.props.busy || $.model.uploading > 0 || launchProblem($.model, $.props)) return $.model
       const { kind, projects } = $.props
       const model = $.model
       if (kind === "terminal") {
@@ -1207,7 +1247,7 @@ export const Creator = Html.component({
             branch: null,
             base: "",
             worktree: false,
-            machine: model.machine,
+            machine: model.terminalMachine,
             profile: "",
             command,
             prefix: "",
@@ -1234,14 +1274,14 @@ export const Creator = Html.component({
         )
       }
       // Behind its upstream and able to fast-forward: Create waits for the person's answer.
-      if (kind === "git" && behindOnly(model) !== null) {
+      if (kind === "git" && isLocal(model, $.props.machines) && behindOnly(model) !== null) {
         return $.evolve({ asking: true }).run(HtmlCommand.focus(UpdateButton, () => Component.noop))
       }
       // The draft stays until the agent starts (the App clears it then): a refused Create loses nothing.
       return $.emit(agentCreated(model, $.props, false))
     },
     ChoseUpdate: ($, { update }) => {
-      if ($.props.busy || $.model.uploading > 0) return $.model
+      if ($.props.busy || $.model.uploading > 0 || launchProblem($.model, $.props)) return $.model
       return $.evolve({ asking: false }).emit(agentCreated($.model, $.props, update))
     },
   },
@@ -1262,7 +1302,10 @@ export const Creator = Html.component({
     const { kind, projects, machines, profiles, providers, opened } = h.props
     const git = kind === "git"
     const terminal = kind === "terminal"
+    const unavailable = launchProblem(model, h.props)
+    const uploadBlocked = machineProblem(model, h.props) !== null
     const choices = choicesOf(projects, model.filter)
+
     const title = promptTitle(model.prompt)
     const pictures = [
       ...new Set([...imagePaths(model.prompt), ...model.attachments.filter(isImagePath)]),
@@ -1286,20 +1329,40 @@ export const Creator = Html.component({
           h.label.class("text-12 text-muted").attr("for", h.id(id)).children(label),
           ...control,
         )
+    const needsChoice =
+      !terminal && model.defaultsState === "failed" && !model.touched.includes("machine")
+    const selected = selectedMachine(model, kind)
     const machineRow = row(
       "machine",
       "Machine",
       h.select
         .id(h.id("machine"))
-        .class(fieldClass())
+        .class(fieldClass("creator-machine"))
+        .value(needsChoice ? "" : selected || machines[0]?.name || "")
+        .disabled(model.uploading > 0)
         .on("change", ({ value }) => CreatorMessage.PickedMachine({ value }))
         .children(
+          needsChoice &&
+            h.option
+              .key("choose")
+              .attr("value", "")
+              .selected(true)
+              .disabled(true)
+              .children("Choose a machine…"),
+          selected !== "" &&
+            !machines.some((one) => one.name === selected) &&
+            h.option
+              .key(selected)
+              .attr("value", selected)
+              .selected(true)
+              .disabled(true)
+              .children(`${selected} (unavailable)`),
           machines.map((machine) =>
             h.option
               .key(machine.name)
               .attr("value", machine.name)
               .disabled(!machine.ready)
-              .selected(model.machine === machine.name)
+              .selected(!needsChoice && (selected || machines[0]?.name) === machine.name)
               .children(machine.label),
           ),
         ),
@@ -1400,7 +1463,7 @@ export const Creator = Html.component({
             .attr("role", "alert")
             .children(model.problem),
       )
-    const local = model.machine === "" || model.machine === machines[0]?.name
+    const local = isLocal(model, machines)
     const gatewayProfile = profiles[model.profile]?.gateway === true
     const gatewayModel =
       model.harness === "claude" &&
@@ -1571,32 +1634,29 @@ export const Creator = Html.component({
               "The model and effort above still win for the main session; every other role follows the preset.",
             ),
       )
-    // On a phone the repository rides in the sheet's foot, always in sight above the
-    // keyboard, and the machine takes its place in the body: `foot` is that copy.
-    const repositoryPicker = (foot: boolean) =>
-      PickerField(h, {
-        key: foot ? "repository-foot" : "repository",
-        props: {
-          label: "Repository",
-          id: h.id(foot ? "project-foot" : "project"),
-          value: model.project,
-          placeholder: "Select a repository…",
-          items: projects
-            .filter((project) => project.name !== "~")
-            .map((project) => ({ value: project.path, label: project.name })),
-          custom: false,
-          disabled: false,
-        },
-        onEmit: { Chose: ({ value }) => CreatorMessage.PickedProject({ path: value }) },
-      })
+    const repositoryPicker = PickerField(h, {
+      key: "repository",
+      props: {
+        label: "Repository",
+        id: h.id("project"),
+        value: model.project,
+        placeholder: "Select a repository…",
+        items: projects
+          .filter((project) => project.name !== "~")
+          .map((project) => ({ value: project.path, label: project.name })),
+        custom: false,
+        disabled: false,
+      },
+      onEmit: { Chose: ({ value }) => CreatorMessage.PickedProject({ path: value }) },
+    })
     const repositoryRow = h.div
       .key("project-row")
-      .class("min-w-0 max-md:hidden")
+      .class("min-w-0")
       .children(
         row(
           "project",
           "Repository",
-          repositoryPicker(false),
+          repositoryPicker,
           model.problem !== null &&
             h.p
               .class("creator-problem text-12 text-bad")
@@ -1622,7 +1682,7 @@ export const Creator = Html.component({
             ...(name === model.current ? { note: "current" } : {}),
           })),
           custom: true,
-          disabled: model.project === "",
+          disabled: model.project === "" || !local,
         },
         onEmit: { Chose: ({ value }) => CreatorMessage.PickedBase({ value }) },
       }),
@@ -1653,36 +1713,38 @@ export const Creator = Html.component({
                 label: `Update ${status.branch} and create`,
               })
                 .ref(UpdateButton)
-                .disabled(h.props.busy)
+                .disabled(h.props.busy || unavailable !== null)
                 .on("click", CreatorMessage.ChoseUpdate({ update: true })),
               Button(h, {
                 kind: "quiet",
                 label: "Create anyway",
               })
-                .disabled(h.props.busy)
+                .disabled(h.props.busy || unavailable !== null)
                 .on("click", CreatorMessage.ChoseUpdate({ update: false })),
             ),
         )
-    // Advanced, as today's lasso has it: the model profile (Claude Code's environment),
-    // the worktree and its branch, and the browser, for a scratch agent too.
     const advanced =
       model.advanced &&
-      h.div
-        .class(
-          "creator-advanced grid grid-cols-2 gap-3 border-l border-line pl-3 max-md:grid-cols-1",
-        )
-        .children(
-          // Plan mode: claude's --permission-mode plan, omp's plan overlay.
-          !sdk &&
-            h.div.class("col-span-2 max-md:col-span-1").children(
-              Switch(h, {
-                on: model.planMode,
-                label: "Start in plan mode",
-                message: CreatorMessage.ToggledPlanMode(),
-              }),
-            ),
-          // Off keeps the prompt with the agent's own models: no titling model reads it.
-          h.div.class("col-span-2 max-md:col-span-1").children(
+      h.div.class("creator-advanced grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1").children(
+        machineRow,
+        claude && profileRow,
+        h.div
+          .class("col-span-2 grid grid-cols-2 gap-x-4 gap-y-3 max-md:col-span-1 max-md:grid-cols-1")
+          .children(
+            !sdk &&
+              h.div.class("flex flex-col gap-3").children(
+                Switch(h, {
+                  on: model.planMode,
+                  label: "Start in plan mode",
+                  message: CreatorMessage.ToggledPlanMode(),
+                }),
+                archivable(model, machines) &&
+                  Switch(h, {
+                    on: model.archiveWhenFinished,
+                    label: "Archive when finished",
+                    message: CreatorMessage.ToggledArchiveWhenFinished(),
+                  }),
+              ),
             Switch(h, {
               on: model.autoTitle,
               label: "Auto-title from the prompt",
@@ -1690,82 +1752,85 @@ export const Creator = Html.component({
               message: CreatorMessage.ToggledAutoTitle(),
             }),
           ),
-          !sdk &&
-            h.div.class("col-span-2 max-md:col-span-1").children(
-              row(
-                "extraArgs",
-                "Extra CLI args",
-                h.input
-                  .id(h.id("extraArgs"))
-                  .class(fieldClass("mono font-mono"))
-                  .attr("spellcheck", "false")
-                  .attr("autocomplete", "off")
-                  .attr("placeholder", "appended to the launch command")
-                  .value(model.extraArgs)
-                  .on("input", ({ value }) => CreatorMessage.UpdatedExtraArgs({ value })),
-              ),
+        git &&
+          h.div.class("col-span-2 max-md:col-span-1").children(
+            Switch(h, {
+              on: model.worktree,
+              label: "In a new worktree, on a new branch",
+              message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
+            }),
+          ),
+        git &&
+          local &&
+          model.worktree &&
+          row(
+            "prefix",
+            "Branch prefix",
+            h.input
+              .id(h.id("prefix"))
+              .class(fieldClass("mono font-mono"))
+              .attr("placeholder", "feat/")
+              .attr("spellcheck", "false")
+              .value(model.prefix)
+              .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
+          ),
+        git &&
+          local &&
+          model.worktree &&
+          row(
+            "branch",
+            "Branch name",
+            h.input
+              .id(h.id("branch"))
+              .class(fieldClass("mono font-mono"))
+              .attr("placeholder", generateName(title || "agent", suffixOf(opened)))
+              .attr("spellcheck", "false")
+              .value(model.branch)
+              .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
+          ),
+        git &&
+          local &&
+          preview !== "" &&
+          h.p
+            .class("creator-preview col-span-2 text-12 text-muted max-md:col-span-1")
+            .children(
+              "Branch ",
+              h.span.class("mono font-mono text-strong wrap-anywhere").children(preview),
             ),
-          git &&
-            h.div.class("col-span-2 max-md:col-span-1").children(
-              Switch(h, {
-                on: model.worktree,
-                label: "In a new worktree, on a new branch",
-                message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
-              }),
-            ),
-          git &&
-            model.worktree &&
-            row(
-              "prefix",
-              "Branch prefix",
-              h.input
-                .id(h.id("prefix"))
-                .class(fieldClass("mono font-mono"))
-                .attr("placeholder", "feat/")
-                .attr("spellcheck", "false")
-                .value(model.prefix)
-                .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
-            ),
-          git &&
-            model.worktree &&
-            row(
-              "branch",
-              "Branch name",
-              h.input
-                .id(h.id("branch"))
-                .class(fieldClass("mono font-mono"))
-                .attr("placeholder", generateName(title || "agent", suffixOf(opened)))
-                .attr("spellcheck", "false")
-                .value(model.branch)
-                .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
-            ),
-          git &&
-            preview !== "" &&
-            h.p
-              .class("creator-preview col-span-2 text-12 text-muted max-md:col-span-1")
-              .children(
-                "Branch ",
-                h.span.class("mono font-mono text-strong wrap-anywhere").children(preview),
-              ),
+        !sdk &&
           h.div.class("col-span-2 max-md:col-span-1").children(
             row(
-              "attach",
-              "Attachments",
+              "extraArgs",
+              "Extra CLI args",
               h.input
-                .id(h.id("attach"))
-                .class(fieldClass("cursor-pointer py-1 text-muted"))
-                .attr("type", "file")
-                .attr("multiple", "")
-                .onMount(
-                  AttachPicker({
-                    machine:
-                      model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
-                  }).pipe(Mount.map((done) => CreatorMessage.Attached(done))),
-                ),
+                .id(h.id("extraArgs"))
+                .class(fieldClass("mono font-mono"))
+                .attr("spellcheck", "false")
+                .attr("autocomplete", "off")
+                .attr("placeholder", "appended to the launch command")
+                .value(model.extraArgs)
+                .on("input", ({ value }) => CreatorMessage.UpdatedExtraArgs({ value })),
             ),
           ),
-          claude && h.div.class("col-span-2 max-md:col-span-1").children(profileRow),
-        )
+        h.div.class("col-span-2 flex items-center justify-between max-md:col-span-1").children(
+          h.span.class("text-12 text-muted").children("Attachments"),
+          h.label.class("relative focus-within:border-accent", buttonClass("secondary")).children(
+            Icon(h, "plus"),
+            "Add files",
+            h.input
+              .class("absolute inset-0 h-full w-full cursor-pointer opacity-0")
+              .attr("type", "file")
+              .attr("multiple", "")
+              .attr("aria-label", "Add files")
+              .disabled(uploadBlocked)
+              .onMount(
+                AttachPicker({ machine: pictureHost }).pipe(
+                  Mount.map((done) => CreatorMessage.Attached(done)),
+                ),
+              ),
+          ),
+        ),
+      )
 
     const grid = (...cells: View.Children<any, never>) =>
       h.div
@@ -1810,25 +1875,22 @@ export const Creator = Html.component({
             ),
           ]
         : [
-            row(
-              "prompt",
-              "Prompt (optional)",
-              dialog
-                .initialFocus(h.textarea)
-                .id(h.id("prompt"))
-                .ref(Prompt)
-                .class(areaClass("creator-prompt resize-y"))
-                .attr("rows", "5")
-                .attr("placeholder", PROMPT_PLACEHOLDERS[opened % PROMPT_PLACEHOLDERS.length] ?? "")
-                .value(model.prompt)
-                .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value }))
-                .onMount(
-                  PromptPaste({
-                    machine:
-                      model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
-                  }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
-                ),
-            ),
+            dialog
+              .initialFocus(h.textarea)
+              .id(h.id("prompt"))
+              .ref(Prompt)
+              .class(areaClass("creator-prompt resize-y"))
+              .attr("rows", "5")
+              .attr("aria-label", "Prompt (optional)")
+              .attr("data-upload-blocked", uploadBlocked ? "" : undefined)
+              .attr("placeholder", "What would you like the agent to do?")
+              .value(model.prompt)
+              .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value }))
+              .onMount(
+                PromptPaste({
+                  machine: model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
+                }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+              ),
             // A paste of a photo can take a while on a phone: the spinner says it started.
             model.uploading > 0 &&
               Loading(
@@ -1897,10 +1959,19 @@ export const Creator = Html.component({
                       ),
                   ),
                 ),
-            git ? grid(repositoryRow, baseRow) : false,
-            // The phone's machine, in the body: the foot holds the repository there.
-            h.div.key("machine-body").class("min-w-0 md:hidden").children(machineRow),
-            git && behindNote,
+            git
+              ? grid(
+                  repositoryRow,
+                  local
+                    ? baseRow
+                    : h.p
+                        .class("self-center text-12 text-muted wrap-anywhere")
+                        .children(
+                          `Existing checkout on ${model.machine}: ${model.project || "select a repository"}`,
+                        ),
+                )
+              : false,
+            git && local && behindNote,
             !git &&
               model.problem !== null &&
               h.p
@@ -1922,11 +1993,30 @@ export const Creator = Html.component({
               h.div
                 .class("creator-preset-row grid grid-cols-3 gap-x-4 max-md:grid-cols-1")
                 .children(presetRow),
+            Button(h, {
+              kind: "quiet",
+              hook: "creator-disclosure self-start",
+              label: [
+                h.span
+                  .class(
+                    "inline-flex motion-safe:transition-transform",
+                    model.advanced && "rotate-90",
+                  )
+                  .attr("aria-hidden", "true")
+                  .children(Icon(h, "chevron")),
+                "Advanced",
+              ],
+            })
+              .attr("aria-expanded", model.advanced ? "true" : "false")
+              .on("click", CreatorMessage.ToggledAdvanced()),
+            unavailable &&
+              model.defaultsState !== "loading" &&
+              h.p.class("text-13 text-bad").attr("role", "alert").children(unavailable),
             advanced,
           ]
     const segment = (selected: boolean) =>
       cx(
-        "creator-kind inline-flex min-w-0 cursor-pointer items-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
+        "creator-kind inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
         selected ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
       )
     return Modal(h, {
@@ -1935,7 +2025,7 @@ export const Creator = Html.component({
       onClose: CreatorMessage.Cancelled(),
       place: "sheet",
       popupClass: cx(
-        "creator @container/panel flex w-full max-w-narrow flex-col p-0 md:overflow-visible",
+        "creator @container/panel flex w-full max-w-narrow max-h-full flex-col overflow-clip p-0",
         // A full-screen sheet on a phone.
         "max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:border-0",
       ),
@@ -1978,7 +2068,7 @@ export const Creator = Html.component({
                       toggle
                         .root(
                           h.div.class(
-                            "creator-kinds flex h-control flex-none overflow-hidden rounded-control border border-faint",
+                            "creator-kinds grid grid-cols-2 h-control flex-none overflow-hidden rounded-control border border-faint",
                           ),
                         )
                         .attr("aria-label", "Kind")
@@ -2005,9 +2095,7 @@ export const Creator = Html.component({
                 ),
               ),
             h.div
-              .class(
-                "creator-body flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:overflow-visible",
-              )
+              .class("creator-body flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4")
               .children(
                 ...(body(dialog) as ReadonlyArray<View.Input<typeof CreatorMessage.Type, never>>),
               ),
@@ -2022,55 +2110,7 @@ export const Creator = Html.component({
                     .class("creator-refused basis-full text-12 text-bad")
                     .attr("role", "alert")
                     .children(`Could not start it: ${h.props.refused}`),
-                // As today's lasso: the machine beside Advanced, Create on the right.
-                // On a phone, the repository in its place (a scratch agent has none).
-                git &&
-                  h.div
-                    .key("repository-foot")
-                    .class("creator-repository-foot w-full min-w-0 md:hidden")
-                    .children(repositoryPicker(true)),
-                !terminal &&
-                  h.select
-                    .id(h.id("machine-foot"))
-                    // Its own width beside Advanced; on a phone it is in the body instead.
-                    .class(
-                      fieldClass("creator-machine max-w-field").replace(" w-full ", " w-auto "),
-                      "max-md:hidden",
-                    )
-                    .attr("aria-label", "Machine")
-                    .on("change", ({ value }) => CreatorMessage.PickedMachine({ value }))
-                    .children(
-                      machines.map((machine) =>
-                        h.option
-                          .key(machine.name)
-                          .attr("value", machine.name)
-                          .disabled(!machine.ready)
-                          .selected(model.machine === machine.name)
-                          .children(machine.label),
-                      ),
-                    ),
-                !terminal &&
-                  Button(h, {
-                    kind: "quiet",
-                    label: [
-                      h.span
-                        .class("inline-flex transition-transform", model.advanced && "rotate-90")
-                        .attr("aria-hidden", "true")
-                        .children(Icon(h, "chevron")),
-                      "Advanced",
-                    ],
-                  })
-                    .attr("aria-expanded", model.advanced ? "true" : "false")
-                    .on("click", CreatorMessage.ToggledAdvanced()),
                 h.div.class("ml-auto flex flex-wrap items-center justify-end gap-3").children(
-                  // archive_self is the lasso mod's: Claude Code agents on this machine.
-                  !terminal &&
-                    archivable(model, machines) &&
-                    Switch(h, {
-                      on: model.archiveWhenFinished,
-                      label: "Archive when finished",
-                      message: CreatorMessage.ToggledArchiveWhenFinished(),
-                    }),
                   // ⌘Enter still creates; the switch says whether lasso goes to it.
                   Switch(h, {
                     on: model.openAfter,
@@ -2093,9 +2133,11 @@ export const Creator = Html.component({
                           : "Create agent",
                     type: "submit",
                     pending: h.props.busy || model.uploading > 0,
-                  }).on("mousedown", () => CreatorMessage.PressedCreate(), {
-                    preventDefault: true,
-                  }),
+                  })
+                    .disabled(h.props.busy || model.uploading > 0 || unavailable !== null)
+                    .on("mousedown", () => CreatorMessage.PressedCreate(), {
+                      preventDefault: true,
+                    }),
                 ),
               ),
           ) as unknown as View.Content<typeof CreatorMessage.Type, never>,

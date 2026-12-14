@@ -81,6 +81,7 @@ const icons = {
   inbox: Inbox,
   // Now, lasso's home: what needs the person.
   now: House,
+  bots: Bot,
   asks: MessageCircleQuestionMark,
   gear: Settings,
   external: ExternalLink,
