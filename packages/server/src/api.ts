@@ -1849,6 +1849,26 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
+      name: "close_terminal",
+      description:
+        "End a plain shell or split and its children by exact address. Running processes and unsaved terminal input may be lost. Use archive_agent for agents.",
+      method: "POST",
+      path: "terminals/:address/close",
+      input: S.Struct({ address: S.String }),
+      run: async ({ address }) => {
+        const found = terminal(address)
+        if (!found) throw new ActionError("no such terminal", 404)
+        if (
+          terminalKind(found) !== "terminal" ||
+          found.labels["lasso.kind"] === "agent" ||
+          found.labels["lasso.checkout"]
+        ) {
+          throw new ActionError("only plain terminals can be closed here", 409)
+        }
+        return close(address)
+      },
+    }),
+    action({
       name: "delete_agent",
       description:
         "Delete an agent for good: its terminal ends, it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it resumable, use archive_agent instead.",

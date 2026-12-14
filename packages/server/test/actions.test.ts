@@ -167,6 +167,67 @@ function world(extra: Partial<ApiDeps> = {}) {
 
 // ---- parity -------------------------------------------------------------------
 
+test("MCP starts, lists, reads, drives and closes a shell by address", async () => {
+  const { tool, terminals, calls, runs } = world()
+  const { address } = (await tool("start_terminal", { parent: "t1", cwd: "/work" })).json()
+  expect(runs[0]).toMatchObject({ parent: "t1", cwd: "/work", rm: true })
+  terminals.push(
+    terminal(address, { program: "bash", labels: runs[0]!.labels as Record<string, string> }),
+  )
+  expect((await tool("list_terminals", { parent: "t1" })).json()).toMatchObject([
+    { address, kind: "terminal", cols: 80, rows: 24 },
+  ])
+  expect((await tool("read_terminal", { address })).json().text).toBe("screen")
+  await tool("send_terminal", { address, text: "pwd" })
+  await tool("send_terminal_keys", { address, keys: ["up", "enter", "ctrl+c"] })
+  expect((await tool("close_terminal", { address })).json().ok).toBe(true)
+  expect(calls).toEqual([
+    'terminal.read {"terminal":"t9","lines":0}',
+    'terminal.send {"terminal":"t9","text":"pwd"}',
+    'terminal.keys {"terminal":"t9","keys":["up","enter","ctrl+c"]}',
+    'terminal.kill {"terminal":"t9"}',
+    'terminal.rm {"terminal":"t9"}',
+  ])
+})
+
+test("remote pane reads preserve layout and report incomplete history", async () => {
+  const text = "  top\n\n\n────\n  bottom  "
+  const address = "mini/t1"
+  const { tool, terminals } = world({
+    call: async <T>(method: string, params: Record<string, unknown>) => {
+      expect(method).toBe("terminal.read")
+      expect(params).toEqual({ terminal: address, lines: 400 })
+      return { text, complete: false, how: "screen", why: "working" } as T
+    },
+  })
+  terminals.push(terminal(address))
+  expect(
+    (await tool("list_terminals", { machine: "mini" })).json().map((t: Terminal) => t.address),
+  ).toEqual([address])
+  expect((await tool("read_terminal", { address, lines: 400 })).json()).toMatchObject({
+    address,
+    text,
+    complete: false,
+    how: "screen",
+    why: "working",
+  })
+})
+
+test("MCP rejects invalid pane input, stale targets, blocked dialogs and closing agents", async () => {
+  const { tool, terminals, calls } = world()
+  terminals.push(
+    terminal("t2", { live: false }),
+    terminal("t3", { status: { state: "blocked", kind: "permission", msg: "allow?" } }),
+  )
+  for (const address of ["t2", "t3", "missing"]) {
+    expect((await tool("send_terminal_keys", { address, keys: ["enter"] })).error).toBe(true)
+  }
+  expect((await tool("send_terminal_keys", { address: "t1", keys: [] })).error).toBe(true)
+  expect((await tool("read_terminal", { address: "t1", lines: 401 })).error).toBe(true)
+  expect((await tool("close_terminal", { address: "t1" })).error).toBe(true)
+  expect(calls).toEqual([])
+})
+
 test("every action is a tool, and every name is one tool", () => {
   const { actions, tools } = world()
   const chat = chatTools(async () => Response.json({}))

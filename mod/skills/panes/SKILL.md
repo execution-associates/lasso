@@ -101,8 +101,8 @@ A pane whose spec has a shader when it starts draws at 30 frames a second, any o
 
 ## Reading a pane, and your own tui app
 
-A pane is a terminal like any other: `hc read <address>` prints what it shows, and `hc keys` or
-`hc send` type into it. Use them to check what the person sees.
+Pass the address from `start_terminal` or `list_terminals` to `read_terminal` to check what the
+person sees. `send_terminal_keys` presses keys in order and `send_terminal` submits text with Enter.
 
 When a spec isn't enough (something to navigate, a layout of your own), write a
 [tui](https://github.com/vercel-labs/tui) app and run it in a pane. tui is vendored at
