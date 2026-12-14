@@ -144,10 +144,29 @@
   margin-inline: min(var(--r-control, 0px), 6px);
 }
 
-/* What sits over a rail row's ends (its grip or fold, its ⋯): inside the row's
-   tint, as far past its inset (mx-row) again; square, where it was. */
-@utility left-row {
-  left: calc(min(var(--r-control, 0px), 6px) * 2);
+/* A rail child's inset: its tint starts 8px before its title, which sits where
+   its parent's does (the row's 8px padding, 16px gutter, 8px mark and two 8px
+   gaps); a bot's thread a further 24px in, past the bot's picture and its gap. */
+@utility ml-row-child {
+  margin-left: calc(min(var(--r-control, 0px), 6px) + 40px);
+}
+@utility ml-row-deep {
+  margin-left: calc(min(var(--r-control, 0px), 6px) + 64px);
+}
+/* A rail row's left inset: its tint starts 8px before its mark, past the
+   16px gutter (and the fold in it) and its 8px gap, where the mark always sat. */
+@utility ml-row-grouped {
+  margin-left: calc(min(var(--r-control, 0px), 6px) + 24px);
+}
+@utility mr-row {
+  margin-right: min(var(--r-control, 0px), 6px);
+}
+
+/* A rail row's grip or fold: centred on its gutter, left of the row's tint
+   (with -translate-x-1/2). Its ⋯: inside the tint, as far past its inset
+   (mr-row) again; square, where it was. */
+@utility left-gutter {
+  left: calc(min(var(--r-control, 0px), 6px) + 16px);
 }
 @utility right-row {
   right: calc(8px + min(var(--r-control, 0px), 6px));
@@ -270,6 +289,11 @@
 /* A row: its 16px gutter (a fold, or nothing), its mark, its title and second line, its meta. */
 @utility grid-row {
   grid-template-columns: 16px 8px minmax(0, 1fr) auto;
+}
+
+/* A rail child: no gutter and no mark, the row itself starts at its title. */
+@utility grid-row-nested {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 @utility grid-row-bare {

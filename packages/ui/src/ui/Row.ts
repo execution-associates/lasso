@@ -4,7 +4,10 @@
 // actions (the ⋯) centred on the row: on hover with a mouse, always on touch,
 // where the row keeps room for them so nothing runs under them. 30px with one
 // line and 46px with two (44 and 56 on a phone); a child terminal is 28px and
-// starts at its parent's title.
+// starts at its parent's title. In the rail a child's tint starts there too,
+// not at the rail's edge, so a nested row lights only its own content; any
+// rail row's tint starts at its mark, past the gutter that lines up with the
+// section's caret.
 import type { Renderer, View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { cx } from "./cx.ts"
@@ -26,6 +29,8 @@ export interface RowOptions<M> {
   /** The gutter: a fold control (placed over it), or true for an empty one. Absent: no gutter. */
   readonly gutter?: true | { readonly fold: View.Input<M, never> }
   readonly child?: boolean
+  /** A child a step further in: a bot's thread, under the bot's name past its picture. */
+  readonly deep?: boolean
   readonly here?: boolean
   readonly inset?: "rail" | "page"
   /** Names for tests and hooks; no style. */
@@ -58,10 +63,15 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
   const two = o.second !== undefined && o.second !== false && o.second !== null
   const gutter = o.gutter !== undefined
   const page = o.inset === "page"
+  // A rail's child is moved in whole instead of padded in, so its tint begins at its title.
+  const nested = o.child === true && !page
+  // A rail row's gutter (and its fold or grip) sits outside its tint, which
+  // starts at its mark: only the section heads above reach the rail's edge.
+  const grouped = gutter && !page && !nested
   const hasActions = o.actions !== undefined && o.actions.length > 0
   const linkClass = cx(
     "row-link grid items-center gap-x-2 no-underline",
-    gutter ? "grid-row" : "grid-row-bare",
+    nested ? "grid-row-nested" : gutter && !grouped ? "grid-row" : "grid-row-bare",
     o.child
       ? "min-h-child max-md:min-h-touch"
       : two
@@ -74,14 +84,27 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       "pointer-coarse:pr-actions max-md:pr-actions group-hover/row:pr-actions group-focus-within/row:pr-actions",
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
     // A rail's row lights like a control, so its tint takes the theme's corners; a page's runs edge to edge.
-    !page && "mx-row rounded-control",
+    !page && "rounded-control",
+    !page &&
+      (nested
+        ? cx(o.deep ? "ml-row-deep" : "ml-row-child", "mr-row")
+        : grouped
+          ? "ml-row-grouped mr-row"
+          : "mx-row"),
   )
   const cells: ReadonlyArray<View.Input<M, never>> = [
-    gutter ? h.span.class("row-gutter w-gutter").attr("aria-hidden", "true") : false,
-    o.child || o.mark === undefined ? h.span.attr("aria-hidden", "true").children() : o.mark,
+    gutter && !nested && !grouped
+      ? h.span.class("row-gutter w-gutter").attr("aria-hidden", "true")
+      : false,
+    nested
+      ? false
+      : o.child || o.mark === undefined
+        ? h.span.attr("aria-hidden", "true").children()
+        : o.mark,
     h.span
       .class(
         "row-title truncate-1",
+        page && o.deep && "pl-6",
         o.mono === true || (o.child && o.mono !== false)
           ? "font-mono text-12"
           : o.child
@@ -112,7 +135,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
           .class(
             "row-ask truncate-1",
             page ? "text-13" : "text-12",
-            gutter ? "col-start-3" : "col-start-2",
+            nested ? "col-start-1" : gutter && !grouped ? "col-start-3" : "col-start-2",
             o.secondTone === "muted" ? "text-muted" : "text-accent",
           )
           .children(o.second)
@@ -174,9 +197,9 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       link,
       gutter && typeof o.gutter === "object"
         ? h.span
-            // Centred on the title's line (on a one-line row, the row), and inside its
-            // tint when the rail's rows are inset. A phone's taller two-line row gives
-            // its first line 4px more.
+            // Centred on the title's line (on a one-line row, the row), and in the
+            // rail on its gutter, left of its tint. A phone's taller two-line row
+            // gives its first line 4px more.
             .class(
               "row-fold-slot absolute",
               !two
@@ -184,7 +207,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
                 : page
                   ? "top-1 max-md:top-2"
                   : "top-0 max-md:top-1",
-              page ? "left-1 md:left-2" : "left-row",
+              page ? "left-1 md:left-2" : "left-gutter -translate-x-1/2",
             )
             .children(o.gutter.fold)
         : false,
