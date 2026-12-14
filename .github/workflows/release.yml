@@ -52,7 +52,7 @@ jobs:
             name="${target%%:*}" go="${target#*:}"
             stage="build/lasso-${version}-${name}"
             mkdir -p "$stage"
-            bun build --compile --minify --target="bun-${name}" packages/server/src/main.ts --outfile "$stage/lasso"
+            bun build --compile --minify --target="bun-${name}" packages/server/src/main.ts packages/server/src/gateway/codemode-worker.ts --outfile "$stage/lasso"
             (cd relay && CGO_ENABLED=0 GOOS="${go%/*}" GOARCH="${go#*/}" \
               go build -trimpath -ldflags "-s -w" -o "../$stage/lasso-chat-relay" .)
             install -m 755 scripts/lasso-ask-wait "$stage/lasso-ask-wait"

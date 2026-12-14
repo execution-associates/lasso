@@ -17,7 +17,7 @@ const refused = (answer: Answer & { ok: false }) => ({
   reason: answer.status === 404 ? "not available yet" : answer.reason,
 })
 
-const send =
+export const send =
   <A>(decode: (body: unknown) => A) =>
   async (method: string, path: string, body?: unknown): Promise<Reply<A>> => {
     const answer = await request(method, path, body)

@@ -1,0 +1,243 @@
+import {
+  GatewayPrincipal,
+  GatewaySkillRoots,
+  GatewaySettingsInput,
+  GatewayGrant,
+  GatewayInput,
+  GatewayTarget,
+  type BotMcpServer,
+} from "@lasso/protocol"
+import { Schema as S } from "effect"
+import { action, ActionError } from "../actions.ts"
+import { checkClientMetadata } from "./metadata.ts"
+import type { Gateway } from "./catalog.ts"
+import { admin, gatewayContext } from "./http.ts"
+
+export const botTarget = (name: string, target: string) => ({
+  principal: `bot:${name}`,
+  target,
+  kind: "server" as const,
+})
+export function managed(g: GatewayGrant): BotMcpServer {
+  return {
+    name: g.target,
+    managed: true,
+    gateway: true,
+    tools: g.tools,
+    kind: "http",
+    command: null,
+    args: [],
+    url: `/gw/s/${g.target}/mcp`,
+    headers: {},
+    env: {},
+  }
+}
+export function gatewayActions(gateway: Gateway) {
+  const db = gateway.registry
+  const input = S.Struct({ id: S.String })
+  const path = "gateway/servers/:id"
+  return [
+    action({
+      name: "list_gateway_skills",
+      method: "GET",
+      path: "gateway/skills",
+      description: "List skill roots, files, sizes and problems.",
+      run: () => {
+        admin()
+        return gateway.skills.list()
+      },
+    }),
+    action({
+      name: "set_gateway_skill_roots",
+      method: "PUT",
+      path: "gateway/skill-roots",
+      input: GatewaySkillRoots,
+      description: "Replace the ordered directories that contain skills.",
+      run: (args) => {
+        admin()
+        return gateway.skills.setRoots(args.roots)
+      },
+    }),
+    action({
+      name: "get_gateway_server",
+      method: "GET",
+      path,
+      input,
+      description: "Get server status and cached instructions, tools and prompts.",
+      run: (args) => {
+        return gateway.detail(args.id, admin())
+      },
+    }),
+    action({
+      name: "get_gateway_settings",
+      method: "GET",
+      path: "gateway/settings",
+      description:
+        "Get default access for agents and private bots, code mode and OAuth callback settings.",
+      run: () => {
+        admin()
+        return db.settings()
+      },
+    }),
+    action({
+      name: "check_gateway_client_metadata",
+      method: "POST",
+      path: "gateway/settings/check-client-metadata",
+      description:
+        "Fetch and verify the saved public OAuth client metadata document without credentials.",
+      run: () => {
+        admin()
+        return checkClientMetadata(db)
+      },
+    }),
+    action({
+      name: "set_gateway_settings",
+      method: "PUT",
+      path: "gateway/settings",
+      input: GatewaySettingsInput,
+      description:
+        "Set default access for agents and private bots, aggregate code mode or OAuth redirect origin, clientMetadataUrl and cimd. Empty URLs use automatic defaults.",
+      run: (args) => {
+        admin()
+        return db.settings(args)
+      },
+    }),
+    action({
+      name: "list_gateway_servers",
+      method: "GET",
+      path: "gateway/servers",
+      description: "List MCP upstreams and their cached status for this administrator.",
+      run: () => {
+        const user = admin()
+        return { servers: db.all().map((s) => gateway.view(s, user)) }
+      },
+    }),
+    action({
+      name: "set_gateway_server",
+      method: "PUT",
+      path,
+      input: GatewayInput,
+      description:
+        "Register or replace an upstream MCP server. Only the local listener accepts credential references. Omit clientId for automatic OAuth registration. authParams are public authorization query parameters. Omitted credentials stay on an unchanged auth configuration.",
+      run: (args) => {
+        const user = admin()
+        if (
+          gatewayContext.getStore()?.access &&
+          [args.bearer, args.clientSecret, ...Object.values(args.headers ?? {})].some(
+            (value) => value?.startsWith("env:") || value?.startsWith("op://"),
+          )
+        )
+          throw new ActionError(
+            "Gateway credential references can only be set on the local listener",
+            403,
+          )
+        return { server: gateway.view(db.save(args, user), user) }
+      },
+    }),
+    action({
+      name: "remove_gateway_server",
+      method: "DELETE",
+      path,
+      input,
+      description: "Forget an MCP upstream, its credentials and grants.",
+      run: ({ id }) => {
+        admin()
+        db.remove(id)
+        return { ok: true }
+      },
+    }),
+    action({
+      name: "connect_gateway_server",
+      method: "POST",
+      path: path + "/connect",
+      input,
+      description: "Start OAuth for this administrator and return the authorization URL to open.",
+      run: ({ id }) => {
+        const user = admin()
+        return gateway.credentials.start(db.get(id), user)
+      },
+    }),
+    action({
+      name: "disconnect_gateway_server",
+      method: "POST",
+      path: path + "/disconnect",
+      input,
+      description: "Forget this credential, shared or personal, for one MCP server.",
+      run: ({ id }) => {
+        const user = admin()
+        db.disconnect(db.get(id), user)
+        return { ok: true }
+      },
+    }),
+    action({
+      name: "refresh_gateway_server",
+      method: "POST",
+      path: path + "/refresh",
+      input,
+      description: "Reconnect to an MCP upstream and refresh its catalog.",
+      run: async ({ id }) => {
+        const user = admin()
+        return { server: await gateway.refresh(db.get(id), user) }
+      },
+    }),
+    action({
+      name: "list_gateway_grants",
+      method: "GET",
+      path: "gateway/grants",
+      description: "List the gateway grants for bots and agents.",
+      run: () => {
+        admin()
+        return { grants: db.grants(), custom: db.custom() }
+      },
+    }),
+    action({
+      name: "set_gateway_principal",
+      method: "PUT",
+      path: "gateway/principals",
+      input: GatewayPrincipal,
+      description:
+        "Choose explicit grants or reset a bot or agent to defaults, clearing its grants.",
+      run: ({ principal, mode }) => {
+        admin()
+        return db.setPrincipal(principal, mode)
+      },
+    }),
+    action({
+      name: "get_gateway_access",
+      method: "GET",
+      path: "gateway/access",
+      input: S.Struct({ principal: S.String }),
+      description: "Get effective server, tool and skill access for a principal.",
+      run: async ({ principal }) => {
+        admin()
+        await gateway.skills.list()
+        return gateway.access(principal)
+      },
+    }),
+    action({
+      name: "set_gateway_grant",
+      method: "PUT",
+      path: "gateway/grants",
+      input: GatewayGrant,
+      description:
+        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address> or agents. Individual grants switch to custom mode. Set tools to null for every tool or give original tool names.",
+      run: (g) => {
+        admin()
+        return { grant: db.set(g) }
+      },
+    }),
+    action({
+      name: "remove_gateway_grant",
+      method: "DELETE",
+      path: "gateway/grants",
+      input: GatewayTarget,
+      description:
+        "Revoke a gateway grant. Individual bots and agents remain in custom mode even with no grants.",
+      run: (g) => {
+        admin()
+        db.revoke(g)
+        return { ok: true }
+      },
+    }),
+  ]
+}

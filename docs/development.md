@@ -4,16 +4,16 @@ How the repository is laid out, how to work on it, how it deploys and every sett
 
 **Chat**, the bot inbox (people, threads, asks, jobs and watches, the Claude
 Code channel), is part of lasso: it runs in lasso's process, on lasso's
-database (`packages/chat/README.md`). **Gate**, the MCP gateway (which bot
-sees which servers, tools and skills), is its own repository, reached through
-a door on lasso's server so its token never reaches a browser.
+database (`packages/chat/README.md`). The **MCP gateway** runs in the
+same process and uses lasso's listeners and database. It serves the upstreams
+granted to each caller.
 
 ## Layout
 
 - `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
-- `packages/server`: a Bun server whose one runtime dependency is the Claude
-  Agent SDK (pinned exactly), for agents on the API credits. It runs on the
-  host, where herdr-core's socket is.
+- `packages/server`: a Bun server on the host, where herdr-core's socket is. It
+  uses the Claude Agent SDK for agents on API credits and the MCP SDK for
+  upstream OAuth.
   - `hc.ts`, `fleet.ts`: herdr-core's framed protocol and the live list of terminals.
   - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
     cross-site requests first; `access.ts` verifies Cloudflare Access on the
@@ -117,7 +117,9 @@ a door on lasso's server so its token never reaches a browser.
     herdr-core reaches over ssh, through its `machine.exec`).
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
-    servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
+    servers, its `.mcp.json`, where a credential for a direct connection is a
+    `${NAME}` of its store. Lasso manages its own tokens and the entries for
+    [gateway grants](#harness-configuration).
   - `sdk/`: agents on the Claude Agent SDK, billed to the plan's monthly API
     credits through the Claude API key (Settings › Models › Claude API, a
     reference resolved at launch and handed to the runner in a 0600 file it
@@ -246,6 +248,7 @@ a door on lasso's server so its token never reaches a browser.
   - `chat.ts`, `provision.ts`: chat in lasso (its tables in `lasso.db`,
     `/api/chat` as the administrator, the bot routes, the one-time import),
     and connecting a bot (its inbox, its tools token, its `.mcp.json`).
+  - `gateway/` serves upstream MCP servers at `/gw/`. See [MCP gateway](#mcp-gateway).
   - `bot-tools.ts`: a bot's own MCP server at `/bot-mcp`, on its token: the
     agent tools, itself read only, and its granted browsers (`botAccess`
     classifies every action).
@@ -286,6 +289,321 @@ a door on lasso's server so its token never reaches a browser.
   sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
 - `docs/spikes`: measurements behind decisions.
+
+## MCP gateway
+
+`packages/server/src/gateway/http.ts` resolves callers after the host and
+Origin checks and, on Access, assertion verification. On loopback, a bearer
+`lbt_` token identifies a live bot by name. Otherwise `X-Lasso-Terminal`
+identifies the agent by terminal address (`t7` or `host/t7`). A request with
+neither is the local owner. Invalid credentials fail closed. Loopback is
+trusted. The terminal header expresses policy and provides no sandboxing.
+The bots listener requires a bot token. Access admits an admin's verified
+email and refuses bot tokens. Only the local owner and Access admins can
+manage gateway settings. Lasso's own `/mcp` and `/bot-mcp` serve their own
+tool tables independently.
+
+`registry.ts` keeps public configuration in `gateway_servers`, explicit grants
+in `gateway_grants` and individual overrides in `gateway_custom`. Both
+`agentsDefault` and `privateBotsDefault` accept `all` (the default) or `custom`.
+In default mode, `all` gives an agent or private bot every enabled server,
+every tool and every local skill. With `custom`, agents inherit the grants
+of `agents` and private bots get nothing.
+
+`gateway/privacy.ts` checks reachability on each request. A bot gets no
+blanket access if `bot_people` includes a non-admin, `chat_grants` includes
+anyone besides the chat administrator, or `channel` or `channels` names
+anything besides `lasso-chat`. Extra channel flags in the launch arguments
+also count. The check includes the `lasso.channels` launch label of every
+live session so a change in settings takes effect safely across restarts.
+If lasso cannot verify the live channels, the bot gets only explicit grants.
+A non-null `chat_jobs.webhook_key_hash` counts even on a paused
+schedule. Both `/hooks/jobs/` and `/hooks/bots/` use that hash. The per-bot
+Access policy uses the invited people and admins. The lasso chat relay
+carries the inbox and jobs for its own bot. Unknown bots and unreadable or
+missing policy sources get no blanket access.
+
+Setting or removing any grant for `agent:<address>` or `bot:<name>` switches
+that principal to custom mode. Only its own grants apply, even if none remain.
+Use `set_gateway_principal` with `mode: "custom"` to start empty or
+`mode: "default"` to delete all its grants and resume inheritance.
+`get_gateway_access` returns `{mode, all, servers: [{id, tools}], skills}`
+with `private` and `privateReasons` for bots. The reasons array is empty for
+private bots. It can contain `people`, `channel:<name>`, `launch_channels`,
+`webhook` or `unknown`. `Gateway.effective(principal)` provides
+`{all, servers, skills}` to provisioning.
+
+A `skill` grant names a local skill and
+requires `tools: null`. A `server` grant allows prompts, resources and upstream skills. Its
+`tools` is null for all tools or an array of original names, including an
+empty array for none. The gateway checks access at listing and invocation.
+An ungranted or disabled server's individual endpoint returns 404.
+
+- `POST /gw/s/<id>/mcp` exposes one server's own tool and prompt names,
+  schemas, descriptions, annotations, instructions, resource URIs and
+  results. Use one client configuration entry per grant, named by id.
+- `POST /gw/mcp` combines the available servers and their instructions. It
+  prefixes tool and prompt names with `<id>_`. Splitting on the first
+  underscore recovers the id. A resource or template uses
+  `lasso-gw://<id>/<original>` with the complete original URI or template
+  appended verbatim. Treat the suffix as opaque, including escapes, query
+  and fragment. `resources/read` removes the prefix and wraps returned
+  content URIs. Tool results pass through unchanged.
+
+`protocol.ts` and `client.ts` handle Streamable HTTP JSON and SSE. A
+`2026-07-28` request uses per-request metadata and mirrored HTTP headers,
+with `server/discover` for discovery. Legacy connections use `initialize`,
+`notifications/initialized`, negotiated version and session headers, and
+one reconnect on session loss or version error. Any failed discovery probe
+except authentication failures, HTTP 429 and errors with `Retry-After` falls
+back to legacy initialization.
+Lasso answers legacy pings. Forced discovery opens a new session and waits
+for calls on the previous session to finish before sending DELETE.
+
+`catalog.ts` warms enabled servers at startup and after edits with up to
+four staggered background jobs. It re-lists expired catalogs after 60 seconds
+or inline list-change notifications, keeping the current session and serving
+cached results during refresh. A sync has 20 seconds. Aggregate lists wait
+up to 500 ms for unsynced servers. Transient failures keep the cached catalog.
+Each server backs off exponentially with jitter from about five seconds to
+ten minutes, respecting longer `Retry-After` delays. The status message gives
+the retry time for sign-in and secret lookup errors. Success, configuration
+or credential changes and manual refresh reset the delay. Manual refresh
+repeats discovery. Background sync skips `needs_auth` until an edit, sign-in
+or manual refresh. Calls have a 120-second timeout.
+A disconnected client or unambiguous `notifications/cancelled` aborts the
+matching upstream call. JSON responses and SSE streams have a 32 MiB limit.
+Legacy JSON-RPC errors use HTTP 200 and preserve upstream codes and safe
+messages. Malformed JSON and modern metadata or header errors use HTTP 400.
+A legacy tool POST with a progress token accepting SSE gets matching progress
+and the final response or error. There is no GET subscription stream.
+`dispatch.ts` accepts extra aggregate methods and capabilities. `Gateway.callTool`
+enforces the same grants for callers inside the process.
+
+Only the local listener accepts `env:NAME` or `op://…` in bearer tokens,
+header values and OAuth client secrets. Access admins can supply typed
+values. `credentials.ts` caches resolved references in memory for 30 seconds
+and clears them on edits and authentication failures. Credentials, client
+registrations and tokens live under `gateway:` keys in `secrets`. The
+`per_user` mode maps Access admins, the local owner, bots and agents to
+`local-owner`. The SDK discovers the authorization server and uses S256
+PKCE. Lasso uses the advertised `resource` for authorization and token
+requests when it matches the upstream origin and covers its path on a
+segment boundary. A final slash is optional for comparison. Legacy servers
+without protected-resource metadata omit the resource parameter.
+
+Lasso prefers a manual `clientId`, then a Client ID Metadata Document
+(CIMD) when enabled and advertised, then dynamic client registration.
+Dynamic registrations are reused for matching issuer, metadata, redirect
+URI, scope and resource. A failed start returns HTTP 409 with `{error, reason}`.
+The server row shows the message and Sign in to all lists skipped servers.
+For `registration_refused`, check the provider’s redirect URI allowlist.
+For `no_registration`, register a client with the provider and supply its
+ID and optional secret. The SDK negotiates `client_secret_basic` or
+`client_secret_post`. For Google offline access, set the required scopes and
+`authParams` to `{"access_type":"offline","prompt":"consent"}`. Enter these
+as `access_type=offline&prompt=consent` in the form.
+
+`cimd` defaults to false. The local and Access listeners serve public JSON
+at exactly `GET` or `HEAD /gw/oauth/client-metadata.json` even when disabled.
+Configure a Cloudflare Access bypass for just that document. Keep the callback
+protected. An empty `clientMetadataUrl` uses this path on the effective callback
+origin. For external hosting, serve the same document with `client_id` set to
+its own canonical HTTPS URL and save that URL in Settings. Use Check before
+enabling CIMD. It fetches the saved URL without credentials or redirects and
+checks the public client ID, name, redirect URI, grants, response type and
+`none` authentication method. `needs_client_metadata` indicates that automatic
+registration requires this setup.
+
+The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
+(HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
+(`LASSO_PUBLIC_HOSTNAME` or the first `LASSO_HOSTNAMES` entry), falling back
+to `http://127.0.0.1:<LASSO_PORT>`. A pending state is valid once for five
+minutes in this process. Refreshes run once per credential on use within
+30 seconds of expiry or after a 401. Network and server failures
+preserve the tokens for retry. Missing refresh tokens, `invalid_grant`,
+`invalid_client`, `unauthorized_client` and a 401 after refreshing a rejected
+access token require reconnecting.
+
+### Agent Skills
+
+Configure ordered absolute directories or `~/` paths with `set_gateway_skill_roots`.
+The default is `<stateDir>/gateway-skills`, created on demand. `skills.ts` scans
+immediate subdirectories asynchronously for `SKILL.md`. It refreshes the
+snapshot after 30 seconds, reuses directory entries and file digests when
+metadata is unchanged, and invalidates the snapshot on root changes.
+Startup waits at most three seconds for the first scan. Provisioning can
+run with an empty skill list while the scan completes.
+The first valid skill with a given name wins. Invalid metadata, symlinks,
+special files, shadowed names and size limits appear in `problem`. Each skill
+can contain up to 512 files and 16 MiB. Valid skills that exceed Claude Code's
+100 skills per server, 100 KB per file, 400 KB per skill or text-only limits
+remain visible over MCP. `gateway.skills.granted(principal)` returns only
+problem-free local skills for provisioning.
+
+Use `POST /gw/skills/mcp` as the `skills` server for granted local skills.
+Both `initialize` and `server/discover` advertise the
+[Skills extension](https://github.com/modelcontextprotocol/ext-skills)
+under `capabilities.extensions["io.modelcontextprotocol/skills"]` alongside
+`resources`. `skills/list` pages 25 complete entries at a time. `skills/get`
+accepts a `skill://<name>/SKILL.md` URI directly. `resources/read` serves
+exact file bytes from the snapshot. `resources/directory/read` takes a
+directory URI without a trailing slash and lists its direct children.
+
+A server endpoint forwards its upstream's Skills methods. The aggregate
+includes local skills and prefixes upstream skill URIs with the server id,
+as in `skill://docs/team/refunds/SKILL.md`. When a local skill name matches
+an upstream id, its aggregate URI starts with `skill://_local/` to keep the
+two trees distinct. For static manifests the gateway reads
+up to 16 MiB per skill to compute sizes and SHA-256 digests. It caches
+rewritten manifests for one minute across pages. Dynamic manifests retain
+`"dynamic"`. The aggregate advertises directory reads only if every visible
+skills upstream supports them. Skill contents and scripts are untrusted.
+Clients verify manifests and obtain approval before activation.
+
+### Aggregate code mode
+
+`codeMode` applies only to `/gw/mcp`. The default `opt_in` requires
+`?codemode=search_and_execute`. `default_on` lets callers opt out with
+`?codemode=off`. `off` and `enforced` ignore the query parameter.
+Prompts, resources and skills stay available. The tools are
+`portal_codemode_search` and `portal_codemode_execute`. Both accept
+`{code: string}` with an async arrow function or function body.
+
+Search with `return codemode.search("calendar")` for up to 50 ranked matches
+and `total` and `truncated`. `codemode.tools()` lists granted definitions. Above 100 tools
+it returns names, servers and up to 100 characters of the first description
+line. Search returns full definitions. A definition too large for a 1 MiB
+message gets a shortened description, `schemaOmitted: true` and a log warning.
+If its name alone is too large the worker skips it.
+`codemode.describe(name)` renders a TypeScript signature. Each name combines
+server id and tool name with `_`, maps punctuation to `_`, and prefixes a
+leading digit with `_`. Collisions get numbered suffixes and a log message.
+Execute with `return await codemode.calendar_list({})` or use `Promise.all`.
+Each call goes through `Gateway.callTool` with the request principal.
+Results carry `status` (`completed` or `error`), `result` or `error`, and
+`logs` in structured content and JSON text.
+
+`codemode.ts` starts a Bun worker per execution, with four concurrent workers
+and a `busy` error at capacity. Each worker indexes bounded batches outside
+QuickJS and returns requested search results through a host function. `codemode-worker.ts` runs
+QuickJS there and passes calls, logs and results through messages. The main
+thread checks tool grants, aborts pending calls and terminates the worker at
+the deadline. QuickJS also checks the deadline with its interrupt handler.
+`bun build --compile` takes both `packages/server/src/main.ts` and
+`packages/server/src/gateway/codemode-worker.ts` as entry points. The
+single-file WASM variant embeds QuickJS in the binary. Only JSON crosses
+the guest boundary. Limits are 60 seconds, 32 MiB of QuickJS memory, 32 calls,
+1 MiB per message and 100 log lines totalling at most 8192 characters
+plus name collision warnings.
+
+### Gateway administration
+
+`gateway/actions.ts` serves these admin actions through `/mcp` and `/api`.
+The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
+writes, with path parameters included as arguments on MCP.
+
+| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                           | Result                                       |
+| ------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `list_gateway_servers`          | `GET servers`                         | none                                                                                         | `{servers: GatewayView[]}`                   |
+| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                         | `GatewayServerDetail`                        |
+| `list_gateway_skills`           | `GET skills`                          | none                                                                                         | `GatewaySkills`                              |
+| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                          | `GatewaySkills`                              |
+| `get_gateway_settings`          | `GET settings`                        | none                                                                                         | `GatewaySettings`                            |
+| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, privateBotsDefault?}` | `GatewaySettings`                            |
+| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                         | `{ok, status, problem}`                      |
+| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                        | `{server: GatewayView}`                      |
+| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                         | `{ok: true}`                                 |
+| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                         | `{authorizationUrl: string}`                 |
+| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                         | `{ok: true}`                                 |
+| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                         | `{server: GatewayView}`                      |
+| `list_gateway_grants`           | `GET grants`                          | none                                                                                         | `{grants: GatewayGrant[], custom: string[]}` |
+| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                          | `{principal, mode}`                          |
+| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                         | `GatewayAccess`                              |
+| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                           | `{grant: GatewayGrant}`                      |
+| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                                  | `{ok: true}`                                 |
+
+`GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`, with `skills` and `_local` reserved), `name`,
+`description`, `enabled`, an HTTPS `url` without query, fragment or
+userinfo, `auth` (`none`, `bearer`, `headers`, `oauth`) and `mode`.
+`clientId`, `authParams` (public string map) and `scopes` (string array) are optional. Supply `bearer`,
+`headers` (string map), or `clientSecret` as write-only credentials. Omit
+`clientId` for automatic registration. Replacing URL, auth, mode, client id,
+client secret or scopes clears stored credentials across users. Disconnect
+forgets the selected credential. `GatewayView` shows public configuration,
+`createdAt`, `updatedAt`, `secretSet`, `clientSecretSet`, `status`
+(`syncing`, `connected`, `needs_auth`, `error`, `disabled`), `message`, `toolCount`,
+`promptCount` and nullable `lastSync`. Times are Unix milliseconds. Listing
+reads cached status immediately. `syncing` indicates a pending first sync.
+
+`list_bot_mcp_servers` includes grants marked `gateway: true, managed: true`.
+On `set_bot_mcp_server` and `remove_bot_mcp_server` pass `gateway: true`,
+`name` (bot) and `server` (upstream id), with optional `tools` when setting.
+A grant changes access immediately. Restart the bot to apply its server list.
+
+### Harness configuration
+
+`gateway-handoff.ts` asks the gateway for the principal's effective access.
+By default, local Claude Code and omp agents and private bots receive all
+enabled servers and local skills. Bots shared with other people and principals
+in custom mode receive their explicit grants. Each enabled server gets its own
+HTTP entry under its id, even while it needs authentication or is in error.
+For example, `notion` points to `/gw/s/notion/mcp`. Claude Code also gets
+`skills` at `/gw/skills/mcp` when it has local skills. No upstream credentials
+enter the harness. Starts and resumes use the current listener address.
+
+- `provision.ts` reconciles a bot's 0600 `.mcp.json` on connect and every
+  start. Each entry uses the base URL and Authorization bearer of `/bot-mcp`,
+  including the forwarded bots listener on a remote machine. `lassoGateway`
+  tracks the managed names. A hand-written server wins a gateway name conflict.
+  `list_bot_mcp_servers` shows the direct entry and a separate gateway row
+  with `conflict: true`. Gateway rows report `granted`, `enabled`, `written`
+  and `needsRestart` from effective access, the file and the running terminal's
+  launch labels. `inherited: true` marks default access. Revoking, disabling or
+  removing a server drops its managed entry at the next connect or start.
+  Invalid JSON or a malformed `mcpServers` leaves the file intact at start.
+  Strict bots launch with an empty config. The listing reports a `problem`.
+  Explicit `connect_bot` saves an invalid file as a unique 0600
+  `.mcp.json.bak.<timestamp>.<uuid>` before replacing it and reports the
+  path in `connected.backup`. It refuses to replace user entries when both `lasso`
+  and `lasso-tools` are occupied.
+- Local Claude Code agents get `--mcp-config` with the private browser file
+  on create and resume, including resumes from Done. This leaves Claude's
+  own configuration enabled. Setting `browser: null` skips browsers only.
+  Local SDK agents receive the selected browser's `LASSO_BROWSER_URL` and
+  `lasso.browser` label. SDK and remote agents receive no gateway config.
+- `omp-mcp.ts` uses `<cwd>/.omp/.mcp.json` (or `.omp/mcp.json` if the first
+  is tracked). Git ignores a generated file through `info/exclude`. Lasso
+  leaves tracked files alone and needs one untracked path. Entries in either
+  project file and the user's native omp MCP files take precedence.
+  `omp_projects` stores each live launch's folder and server ids. The shared
+  file contains their union. `lassoGateway` records generated URLs so edits
+  by the user survive cleanup. When the last agent leaves, lasso removes its
+  entries and deletes an empty file it created. omp loads local skills via
+  one `--skill=<dir>` per grant.
+
+Both local harnesses send `X-Lasso-Terminal` from `${HC_TERMINAL_ID}` to the
+loopback listener, so the gateway checks each process's own access. Access
+changes take effect immediately. Claude Code reads new entries on restart.
+In omp, `/mcp reload` rereads the current project file. A grant change alone
+does not rewrite a running agent's file or reload its session.
+
+An administrator can pass `gatewayServers: ["notion"]` and
+`gatewaySkills: ["summarize"]` to `create_agent`. The supplied selection
+replaces the defaults for both kinds. Omit both to inherit the defaults.
+Through `/bot-mcp`, a non-private bot's `create_agent` takes a custom copy of
+its effective servers, tool allowlists and skills at launch, even when empty.
+Private bots create agents with the usual agent defaults. This restriction
+controls what lasso hands the bot and its agent. It provides no sandbox or
+isolation from files, local listeners or other tools the process can reach.
+
+Lasso records grants when herdr-core returns an address. Fleet reconciliation
+keeps them until the terminal appears and while its record exists, including
+a finished terminal available to `resume_agent`. Only live terminals keep omp
+project entries. `parked.gateway` records the custom selection or JSON `null`
+for inherited defaults under the archive id, independent of address reuse.
+Resuming restores that selection to the new terminal. Deleting an agent, bot
+or archive clears its own saved access.
 
 ## Working on it
 
@@ -546,22 +864,22 @@ What it covers and what it does not:
 
 ### In the environment
 
-| variable              |                                                                                                                                                                                                                 |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                   |
-| `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) |
-| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                               |
-| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                    |
-| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                              |
-| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                       |
-| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                       |
-| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                                |
-| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                                |
-| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                      |
-| `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
-| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                           |
-| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                   |
-| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
+| variable              |                                                                                                                                                                                                                |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                  |
+| `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
+| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                              |
+| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                   |
+| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                             |
+| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                      |
+| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |
+| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                               |
+| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                               |
+| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                     |
+| `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                              |
+| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
+| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
+| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                 |
 
 ### Bot alerts
 

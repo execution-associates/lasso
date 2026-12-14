@@ -1,5 +1,5 @@
 import type { Html } from "@effect/ui/html"
-import { machineOf, ownAgents } from "../domain/fleet.ts"
+import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
@@ -19,6 +19,7 @@ import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
 import { NetworkSecretsPanel } from "./NetworkSecretsPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
+import { GatewaySection } from "../gateway/GatewaySection.ts"
 
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string }> = [
   { id: "appearance", label: "Appearance" },
@@ -26,6 +27,7 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "agents", label: "Agents" },
   { id: "machines", label: "Machines" },
   { id: "browsers", label: "Browsers" },
+  { id: "gateway", label: "MCP gateway" },
   { id: "notifications", label: "Notifications" },
   { id: "calendar", label: "Calendar" },
   { id: "server", label: "Server" },
@@ -74,6 +76,21 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       return AgentsSection(h, { props: { providers: world.providers }, onEmit })
     case "machines":
       return MachinesSection(h, { props: { core: world.core, runs: runsByMachine(model) }, onEmit })
+    case "gateway":
+      return GatewaySection(h, {
+        props: {
+          principals: [
+            { id: "agents", label: "All agents (default)" },
+            ...world.bots.map((b) => ({ id: `bot:${b.name}`, label: `Bot · ${b.name}` })),
+            ...ownAgents(world)
+              .filter((t) => !isTerminal(t))
+              .map((t) => ({
+                id: `agent:${t.address}`,
+                label: `Agent · ${t.name ?? t.title} (${t.address})`,
+              })),
+          ],
+        },
+      })
     case "browsers":
       return BrowsersSection(h, {
         props: { bots: world.bots.map((bot) => bot.name) },

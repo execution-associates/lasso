@@ -20,6 +20,7 @@ export class ActionError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    readonly reason?: string,
   ) {
     super(message)
   }
@@ -157,6 +158,8 @@ export function decodeArgs(one: LassoAction, raw: Record<string, unknown>): unkn
     // oxlint-disable-next-line typescript/no-explicit-any -- every action schema is context-free
     return Schema.decodeUnknownSync(one.input as any)(raw)
   } catch (error) {
+    if (one.name === "set_gateway_server")
+      throw new ActionError("invalid gateway server arguments", 400)
     const why = error instanceof Error ? error.message.split("\n").slice(0, 4).join(" ") : ""
     throw new ActionError(`invalid arguments for ${one.name}: ${why}`, 400)
   }
@@ -208,7 +211,10 @@ export async function serveAction(
     return Response.json(out ?? { ok: true }, { status: found.action.status ?? 200 })
   } catch (error) {
     return Response.json(
-      { error: error instanceof Error ? error.message : "failed" },
+      {
+        error: error instanceof Error ? error.message : "failed",
+        reason: error instanceof ActionError ? error.reason : undefined,
+      },
       { status: statusOf(error) },
     )
   }

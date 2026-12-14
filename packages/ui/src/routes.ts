@@ -14,6 +14,7 @@ export const SettingsSection = Schema.Literals([
   "agents",
   "machines",
   "browsers",
+  "gateway",
   "alerts",
   "notifications",
   "calendar",

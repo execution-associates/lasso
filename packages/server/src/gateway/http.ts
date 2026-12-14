@@ -1,0 +1,59 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import type { AccessIdentity } from "../access.ts"
+import { ActionError } from "../actions.ts"
+import { mcpAdmitted } from "../mcp.ts"
+import type { Gateway } from "./catalog.ts"
+import { serveGateway } from "./dispatch.ts"
+import { type Caller, owner } from "./registry.ts"
+
+// Both action adapters use the same static action table. Identity comes from the
+// listener at invocation time, never a tool argument or query parameter.
+export const gatewayContext = new AsyncLocalStorage<Caller | undefined>()
+export function admin() {
+  const caller = gatewayContext.getStore()
+  if (!caller || caller.principal) throw new ActionError("Gateway administrator required", 403)
+  return caller.user
+}
+export function gatewayCaller(
+  request: Request,
+  role: "local" | "access" | "bots",
+  identity: AccessIdentity | undefined,
+  admins: readonly string[],
+  botOf: (token: string) => string | undefined,
+): Caller | undefined {
+  const auth = request.headers.get("authorization")
+  if (role === "access")
+    return identity && mcpAdmitted(identity, admins, auth) ? { ...owner, access: true } : undefined
+  if (auth) {
+    const token = /^Bearer\s+(lbt_\S+)$/i.exec(auth)?.[1]
+    const bot = token && botOf(token)
+    return bot ? { ...owner, principal: `bot:${bot}` } : undefined
+  }
+  if (role === "bots") return undefined
+  const address = request.headers.get("x-lasso-terminal")
+  return address === null
+    ? owner
+    : address.trim()
+      ? { ...owner, principal: `agent:${address.trim()}` }
+      : undefined
+}
+export async function gatewayRoute(req: Request, gateway: Gateway, caller: Caller | undefined) {
+  const url = new URL(req.url)
+  if (!caller) return new Response("forbidden", { status: 403 })
+  if (url.pathname !== "/gw/oauth/callback") return serveGateway(req, gateway, caller)
+  if (caller.principal || req.method !== "GET") return new Response("not found", { status: 404 })
+  const ok = await gateway.credentials.callback(url.searchParams, caller.user)
+  return new Response(
+    ok
+      ? "Connected. You can close this window."
+      : "Connection failed. Start a new connection in Lasso.",
+    {
+      status: ok ? 200 : 400,
+      headers: {
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        "content-type": "text/plain; charset=utf-8",
+      },
+    },
+  )
+}

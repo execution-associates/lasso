@@ -2,9 +2,9 @@
 // which its session loads (and, with `ownMcpOnly`, only those). Lasso lists,
 // adds, changes and removes entries; every other key of the file and every
 // other entry is kept as it was. The entries lasso writes when a bot is
-// connected (chat, lasso's tools) hold tokens and change only by connecting.
+// connected or started (chat, tools and gateway) hold its own tokens.
 //
-// A credential never goes into the file: an env or header value names an
+// A direct server refers to a credential by name. Its env or header value names an
 // entry of the bot's environment as `${NAME}`, which Claude Code expands from
 // the session's own environment, and the session runs under `fnox exec`, so
 // NAME is there. `"Authorization": "Bearer ${ISB_TOKEN}"` with ISB_TOKEN in
@@ -12,7 +12,7 @@
 import type { BotMcpServer } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
 import type { BotFolder } from "./folder.ts"
-import { chatServer, isToolsEntry } from "./provision.ts"
+import { chatServer, gatewayEntry, isToolsEntry, readMcpFile, writeMcpFile } from "./provision.ts"
 
 /** Whether an entry is one lasso writes when it connects a bot. */
 export const isManaged = (name: string, entry?: Record<string, unknown>): boolean =>
@@ -20,26 +20,7 @@ export const isManaged = (name: string, entry?: Record<string, unknown>): boolea
 
 export const serverNameRule = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/
 
-interface McpFile {
-  mcpServers?: Record<string, Record<string, unknown>>
-  [key: string]: unknown
-}
-
-export async function readMcpFile(folder: BotFolder): Promise<McpFile> {
-  const text = await folder.read(".mcp.json")
-  if (text === undefined) return {}
-  try {
-    const value: unknown = JSON.parse(text)
-    if (typeof value === "object" && value !== null && !Array.isArray(value))
-      return value as McpFile
-  } catch {}
-  throw new ActionError("the bot's .mcp.json is not a JSON object; fix it by hand first", 409)
-}
-
-/** Writes the file whole, through a temporary one, readable by its owner only. */
-export async function writeMcpFile(folder: BotFolder, file: McpFile): Promise<void> {
-  await folder.write(".mcp.json", `${JSON.stringify(file, null, 2)}\n`, 0o600)
-}
+export { readMcpFile, writeMcpFile }
 
 const reference = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g
 
@@ -70,7 +51,8 @@ const strings = (value: unknown): Record<string, unknown> =>
 export async function listServers(folder: BotFolder): Promise<ReadonlyArray<BotMcpServer>> {
   const file = await readMcpFile(folder)
   return Object.entries(file.mcpServers ?? {}).map(([name, entry]) => {
-    const managed = isManaged(name, entry)
+    const gateway = gatewayEntry(file, name)
+    const managed = gateway || isManaged(name, entry)
     const type = typeof entry.type === "string" ? entry.type : entry.command ? "stdio" : "other"
     const kind = type === "stdio" || type === "http" || type === "sse" ? type : "other"
     const pairs = (record: Record<string, unknown>) =>
@@ -86,6 +68,7 @@ export async function listServers(folder: BotFolder): Promise<ReadonlyArray<BotM
       env: pairs(strings(entry.env)),
       headers: pairs(strings(entry.headers)),
       managed,
+      ...(gateway ? { gateway: true } : {}),
     }
   })
 }
@@ -162,7 +145,10 @@ export function entryOf(input: ServerInput): {
 export async function setServer(folder: BotFolder, input: ServerInput): Promise<BotMcpServer> {
   const { entry } = entryOf(input)
   const file = await readMcpFile(folder)
-  if (isManaged(input.server, file.mcpServers?.[input.server])) {
+  if (
+    gatewayEntry(file, input.server) ||
+    isManaged(input.server, file.mcpServers?.[input.server])
+  ) {
     throw new ActionError(`${input.server} is lasso's own entry; connect_bot writes it`, 409)
   }
   await writeMcpFile(folder, {
@@ -176,7 +162,7 @@ export async function setServer(folder: BotFolder, input: ServerInput): Promise<
 
 export async function removeServer(folder: BotFolder, server: string): Promise<void> {
   const file = await readMcpFile(folder)
-  if (isManaged(server, file.mcpServers?.[server])) {
+  if (gatewayEntry(file, server) || isManaged(server, file.mcpServers?.[server])) {
     throw new ActionError(
       `${server} is lasso's own entry; it goes when the bot is disconnected`,
       409,

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { Fleet, Terminal } from "@lasso/protocol"
 import { BotError, Bots, botArgv, type Core, type Environment } from "../src/bots.ts"
+import { InvalidMcpFile } from "../src/provision.ts"
 import { openStore } from "../src/store.ts"
 
 const terminal = (address: string, bot: string): Terminal => ({
@@ -19,7 +20,7 @@ const terminal = (address: string, bot: string): Terminal => ({
   createdMs: 0,
 })
 
-function world() {
+function world(gatewayServers?: Core["gatewayServers"]) {
   let clock = 1_000_000
   let connected = true
   let fail = false
@@ -65,6 +66,7 @@ function world() {
     }
   }
   const core: Core = {
+    ...(gatewayServers ? { gatewayServers } : {}),
     connected: () => connected,
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
     run: async (params) => {
@@ -548,5 +550,35 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
   for (const run of runs) {
     expect(run.env as Record<string, string>).not.toHaveProperty("HTTPS_PROXY")
     expect((run.labels as Record<string, string>)["lasso.tap"]).toBeUndefined()
+  }
+})
+
+test("the supervisor reconciles gateway servers on each launch and records the names it handed over", async () => {
+  let names = ["notion", "skills"]
+  const { bots, runs, advance, crash } = world(async () => names)
+  bots.save(spec)
+  await bots.tick()
+  expect(runs[0]?.labels).toMatchObject({ "lasso.gatewayServers": "notion,skills" })
+  advance(120_000)
+  names = []
+  crash()
+  await bots.tick()
+  expect(runs).toHaveLength(2)
+  expect(runs[1]?.labels).not.toHaveProperty("lasso.gatewayServers")
+})
+
+test("a malformed MCP file or failed gateway write does not block strict bot launches", async () => {
+  for (const error of [new InvalidMcpFile("invalid .mcp.json", 409), new Error("private detail")]) {
+    const { bots, runs } = world(async () => {
+      throw error
+    })
+    bots.save(spec)
+    await bots.tick()
+    expect(runs).toHaveLength(1)
+    expect(runs[0]?.labels).not.toHaveProperty("lasso.gatewayServers")
+    expect(runs[0]?.argv).toContain("--strict-mcp-config")
+    if (error instanceof InvalidMcpFile) expect(runs[0]?.argv).toContain('{"mcpServers":{}}')
+    expect(bots.gatewayProblems.has(spec.name)).toBe(true)
+    expect(bots.gatewayProblems.get(spec.name)).not.toContain("private detail")
   }
 })

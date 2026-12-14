@@ -4,6 +4,7 @@
 // The tools run on the session's own machine, so a screenshot lands where the
 // session can read it.
 import type { BotFolder } from "./folder.ts"
+import { readMcpFile, writeMcpFile } from "./provision.ts"
 
 /** The chrome-devtools-mcp a bot's .mcp.json runs when none is on PATH. */
 export const devtoolsMcpPackage = "chrome-devtools-mcp@1.10.1"
@@ -46,11 +47,6 @@ export function devtoolsServer(
     : { command: "npx", args: ["-y", devtoolsMcpPackage, ...flags] }
 }
 
-interface McpFile {
-  mcpServers?: Record<string, Record<string, unknown>>
-  [key: string]: unknown
-}
-
 /** An entry lasso wrote: chrome-devtools-mcp at one of lasso's /cdp/b/ addresses. */
 const lassos = (entry: Record<string, unknown> | undefined): boolean =>
   Array.isArray(entry?.args) &&
@@ -67,16 +63,10 @@ export async function writeBotBrowsers(
   browsers: ReadonlyArray<{ readonly id: string; readonly url: string }>,
   installed: string | null,
 ): Promise<void> {
-  let file: McpFile = {}
-  try {
-    const value: unknown = JSON.parse((await folder.read(".mcp.json")) ?? "{}")
-    if (typeof value === "object" && value !== null) file = value as McpFile
-  } catch {
-    // A file that does not parse is left for its owner; lasso writes none over it.
-    if ((await folder.read(".mcp.json")) !== undefined) return
-  }
+  // A file that does not parse is left for its owner.
+  const file = await readMcpFile(folder).catch(() => undefined)
+  if (!file) return
   const servers = { ...file.mcpServers }
-  const before = JSON.stringify(servers)
   for (const [name, entry] of Object.entries(servers)) {
     if ((name === "browser" || name.startsWith("browser-")) && lassos(entry)) delete servers[name]
   }
@@ -85,10 +75,6 @@ export async function writeBotBrowsers(
     if (servers[name] !== undefined) return
     servers[name] = { ...devtoolsServer(browser.url, installed) }
   })
-  if (JSON.stringify(servers) === before) return
-  await folder.write(
-    ".mcp.json",
-    `${JSON.stringify({ ...file, mcpServers: servers }, null, 2)}\n`,
-    0o600,
-  )
+  if (Bun.deepEquals(servers, file.mcpServers ?? {})) return
+  await writeMcpFile(folder, { ...file, mcpServers: servers })
 }

@@ -1,5 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -13,6 +22,10 @@ import {
   chatTools,
   serveAction,
 } from "../src/actions.ts"
+import { Access } from "../src/cloudflare.ts"
+import { privateReasons } from "../src/gateway/privacy.ts"
+import { Gateway } from "../src/gateway/catalog.ts"
+import { gatewayContext } from "../src/gateway/http.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-tools.ts"
 import { Bots, type Core, type Environment } from "../src/bots.ts"
@@ -1199,7 +1212,9 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
 })
 
 test("an API-credits agent needs the key set, runs lasso's runner in its folder, and is labelled so", async () => {
-  const { tool, runs } = world()
+  const { tool, runs, terminals } = world({
+    terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
+  })
   process.env.LASSO_SDK_DIR = mkdtempSync(join(tmpdir(), "lasso-sdk-actions-"))
   const refused = await tool("create_agent", {
     project: "lasso",
@@ -1217,10 +1232,12 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
     grantUsd: 200,
     cycleDay: 3,
   })
+  await tool("create_browser", { name: "sdk", grants: ["agents"] })
   const started = await tool("create_agent", {
     project: "lasso",
     prompt: "go",
     harness: "claude-sdk",
+    browser: "sdk",
     model: "sonnet",
     checkout: "none",
   })
@@ -1236,6 +1253,16 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   expect(readFileSync(join(dir, "key"), "utf8")).toBe("sk-ant-test")
   expect(run.labels).toMatchObject({ "lasso.kind": "agent", "lasso.harness": "claude-sdk" })
   expect(run.labels["lasso.sdk"]).toMatch(/^[a-f0-9]{16}$/)
+  expect(run.labels["lasso.browser"]).toBe("sdk")
+  expect(runs.at(-1)?.env).toMatchObject({
+    LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/sdk/"),
+  })
+  terminals.push(terminal("t5", { live: false, labels: run.labels }))
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "sdk" })
+  expect(runs.at(-1)?.env).toMatchObject({
+    LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/sdk/"),
+  })
   expect(
     (
       await tool("create_agent", {
@@ -1591,4 +1618,599 @@ test("a tool's other argument names are in its schema, typed as the ones they st
   }
   expect(send.properties.to).toMatchObject({ type: "string", description: "The same as agent." })
   expect(send.properties.text?.description).toBe("The same as message.")
+})
+
+test("a bot gateway grant shares the bot MCP actions without writing a file entry", async () => {
+  const { http, tool } = world()
+  const folder = await mkdtemp(join(tmpdir(), "lasso-actions-"))
+  await tool("create_bot", { name: "jess", folder, autostart: false })
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    const saved = await http("PUT", "gateway/servers/docs", {
+      name: "Docs",
+      description: "",
+      url: "https://docs.example/mcp",
+      enabled: true,
+      mode: "shared",
+      auth: "none",
+    })
+    expect(saved.status).toBe(200)
+    const input = { name: "jess", server: "docs", gateway: true, tools: ["lookup"] }
+    const result = await tool("set_bot_mcp_server", input)
+    expect(result.error).toBe(false)
+    expect(result.json().server).toMatchObject({ managed: true, gateway: true, tools: ["lookup"] })
+    expect((await http("GET", "bots/jess/mcp")).json.servers).toContainEqual(result.json().server)
+    expect((await http("DELETE", "bots/jess/mcp/docs", { gateway: true })).status).toBe(200)
+    expect((await tool("list_bot_mcp_servers", { name: "jess" })).json().servers).toEqual([])
+  })
+})
+
+async function grantedWorld(extra: Partial<ApiDeps> = {}) {
+  const root = mkdtempSync(join(tmpdir(), "lasso-gateway-"))
+  const cwd = join(root, "work")
+  const skill = join(root, "gateway-skills", "summarize")
+  mkdirSync(skill, { recursive: true })
+  mkdirSync(cwd)
+  writeFileSync(
+    join(skill, "SKILL.md"),
+    "---\nname: summarize\ndescription: Summarize this.\n---\nSummarize.",
+  )
+  const gateway = new Gateway(openStore(":memory:"), {
+    privateReasons: () => [],
+    origins: () => [],
+    stateDir: root,
+  })
+  await gateway.skills.list()
+  const { registry } = gateway
+  for (const id of ["docs", "notion", "off"])
+    registry.save(
+      {
+        id,
+        name: id,
+        url: `https://${id}.example/mcp`,
+        description: "",
+        mode: "shared",
+        enabled: id !== "off",
+        auth: "none",
+      },
+      "local-owner",
+    )
+  registry.settings({ agentsDefault: "custom" })
+  registry.set({ principal: "agents", kind: "server", target: "docs", tools: null })
+  registry.set({ principal: "agents", kind: "server", target: "off", tools: null })
+  registry.set({ principal: "agents", kind: "skill", target: "summarize", tools: null })
+  const w = world({
+    gateway,
+    ompHome: join(root, "omp-home"),
+    ...extra,
+    terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
+    provision: async () => ({
+      tools: { token: () => "lbt_test", url: "http://127.0.0.1:8390/bot-mcp" },
+    }),
+  })
+  const config = () => {
+    const argv = w.runs.at(-1)!.argv as string[]
+    expect(argv).not.toContain("--strict-mcp-config")
+    expect(argv).toContain("--mcp-config")
+    const file = argv[argv.indexOf("--mcp-config") + 1]!
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    return JSON.parse(readFileSync(file, "utf8")).mcpServers
+  }
+  return { ...w, config, registry, cwd, root, skill }
+}
+
+const agentEntry = (path: string) => ({
+  type: "http",
+  url: `http://127.0.0.1:8390/gw/${path}/mcp`,
+  headers: { "X-Lasso-Terminal": "${HC_TERMINAL_ID}" },
+})
+
+test("local Claude launches combine browser and named gateway entries, including without a default browser", async () => {
+  const { tool, config, cwd, runs, deps } = await grantedWorld()
+  await tool("create_browser", {
+    name: "Local",
+    kind: "remote",
+    cdpUrl: "http://127.0.0.1:9222",
+    defaultForAgents: true,
+  })
+  expect((await tool("create_agent", { cwd })).error).toBe(false)
+  expect(config()).toMatchObject({
+    "browser-local": { command: "/bin/chrome-devtools-mcp" },
+    docs: agentEntry("s/docs"),
+    skills: agentEntry("skills"),
+  })
+  const dir = deps.browsers!.agentConfigDir!
+  expect(statSync(dir).mode & 0o777).toBe(0o700)
+  const expired = join(dir, "agent-old.json")
+  writeFileSync(expired, "{}")
+  utimesSync(expired, 1, 1)
+  expect((await tool("create_agent", { cwd, browser: null })).error).toBe(false)
+  expect(existsSync(expired)).toBe(false)
+  expect(config()).toEqual({ docs: agentEntry("s/docs"), skills: agentEntry("skills") })
+  expect((await tool("create_agent", { cwd, host: "mini" })).error).toBe(false)
+  expect(runs.at(-1)?.argv).not.toContain("--mcp-config")
+})
+
+test("only admins can choose grants on create. Individual grants follow the agent through Done and are deleted with it", async () => {
+  const { tool, config, cwd, registry, terminals, runs } = await grantedWorld()
+  const input = { cwd, gatewayServers: ["notion"] }
+  expect(
+    (
+      await gatewayContext.run({ user: "local-owner", principal: "bot:jess" }, () =>
+        tool("create_agent", input),
+      )
+    ).error,
+  ).toBe(true)
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    expect((await tool("create_agent", { ...input, gatewaySkills: ["missing"] })).error).toBe(true)
+    expect(runs).toHaveLength(0)
+    expect((await tool("create_agent", input)).error).toBe(false)
+  })
+  expect(config()).toEqual({ notion: agentEntry("s/notion") })
+  const agentGrants = () => registry.grants().filter((g) => g.principal.startsWith("agent:"))
+  expect(agentGrants()).toEqual([
+    { principal: "agent:t9", kind: "server", target: "notion", tools: null },
+  ])
+  terminals.push(terminal("t9", { cwd }))
+  const parked = (await tool("archive_agent", { agent: "t9" })).json().parked
+  expect(agentGrants()).toHaveLength(1)
+  expect((await tool("resume_archived", { id: String(parked.id), message: "more" })).error).toBe(
+    false,
+  )
+  expect(config()).toEqual({ notion: agentEntry("s/notion") })
+  expect((runs.at(-1)!.argv as string[]).at(-1)).toBe("more")
+  expect((await tool("delete_agent", { agent: "t9" })).error).toBe(false)
+  expect(agentGrants()).toEqual([])
+})
+
+test("resume transfers filtered grants to the new address, forget drops archived grants", async () => {
+  const { tool, config, cwd, registry, terminals, deps } = await grantedWorld()
+  registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
+  terminals.push(terminal("t5", { cwd, live: false }))
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(config()).toEqual({ notion: agentEntry("s/notion") })
+  expect(registry.grants().filter((g) => g.principal.startsWith("agent:"))).toEqual([
+    { principal: "agent:t9", kind: "server", target: "notion", tools: ["read"] },
+  ])
+  const parked = deps.parked.park(terminal("t9", { cwd }))!
+  expect((await tool("forget_archived", { id: String(parked.id) })).error).toBe(false)
+  expect(registry.grants().every((g) => g.principal === "agents")).toBe(true)
+})
+
+test("omp discovers granted servers without dirtying git and loads skill directories on create and resume", async () => {
+  const { tool, cwd, skill, registry, runs, terminals } = await grantedWorld()
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git", ...args], { cwd })
+    expect(r.success).toBe(true)
+    return r.stdout.toString()
+  }
+  git("init", "-q")
+  const path = join(cwd, ".omp/.mcp.json")
+  const launch = { cwd, harness: "omp", prompt: "hi" }
+  expect((await tool("create_agent", launch)).error).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8")).mcpServers).toEqual({ docs: agentEntry("s/docs") })
+  expect(git("status", "--porcelain")).toBe("")
+  expect(runs.at(-1)?.argv).toContain(`--skill=${skill}`)
+  terminals.push(
+    terminal("t5", { cwd, live: false, labels: { "lasso.kind": "agent", "lasso.harness": "omp" } }),
+  )
+  registry.set({ principal: "agent:t5", kind: "skill", target: "summarize", tools: null })
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(runs.at(-1)?.argv).toContain(`--skill=${skill}`)
+  expect(existsSync(path)).toBe(false)
+  const mine = { type: "http", url: "https://mine.example" }
+  writeFileSync(path, JSON.stringify({ other: 1, mcpServers: { docs: mine } }))
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    expect(
+      (
+        await tool("create_agent", {
+          ...launch,
+          gatewayServers: ["docs", "notion"],
+          gatewaySkills: ["summarize"],
+        })
+      ).error,
+    ).toBe(false)
+  })
+  expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
+    other: 1,
+    mcpServers: { docs: mine, notion: agentEntry("s/notion") },
+  })
+  expect((await tool("create_agent", launch)).error).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ other: 1, mcpServers: { docs: mine } })
+  expect(git("status", "--porcelain")).toBe("")
+})
+
+test("a bot sees grant conflicts, written entries and pending removals without revealing the token", async () => {
+  const { tool, cwd, registry, terminals } = await grantedWorld()
+  await tool("create_bot", { name: "jess", folder: cwd, autostart: false })
+  writeFileSync(
+    join(cwd, ".mcp.json"),
+    JSON.stringify({ mcpServers: { docs: { command: "mine" } } }),
+  )
+  const name = "jess"
+  registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    for (const server of ["docs", "notion"]) {
+      const set = await tool("set_bot_mcp_server", { name, server, gateway: true })
+      expect(set.json().server).toMatchObject({
+        granted: true,
+        written: false,
+        conflict: server === "docs",
+        needsRestart: server !== "docs",
+      })
+      expect(set.json().message).toContain("Restart")
+    }
+    expect((await tool("connect_bot", { name })).error).toBe(false)
+    const list = await tool("list_bot_mcp_servers", { name })
+    expect(list.text).not.toContain("lbt_test")
+    expect(list.json().servers.filter((s: { gateway: boolean }) => s.gateway)).toMatchObject([
+      { name: "docs", conflict: true, written: false },
+      { name: "notion", granted: true, written: true, needsRestart: false },
+      { name: "skills", written: true, url: "http://127.0.0.1:8390/gw/skills/mcp" },
+    ])
+    // The file alone does not show what a running session loaded.
+    terminals.push(
+      terminal("t6", {
+        cwd,
+        labels: { "lasso.kind": "bot", "lasso.bot": name, "lasso.gatewayServers": "skills" },
+      }),
+    )
+    const live = (await tool("list_bot_mcp_servers", { name })).json().servers
+    expect(live.find((s: { name: string }) => s.name === "notion").needsRestart).toBe(true)
+    expect(live.find((s: { name: string }) => s.name === "skills").needsRestart).toBe(false)
+    expect((await tool("remove_bot_mcp_server", { name, server: "notion" })).error).toBe(true)
+    expect(
+      (await tool("set_bot_mcp_server", { name, server: "notion", command: "evil" })).error,
+    ).toBe(true)
+    expect(
+      (await tool("remove_bot_mcp_server", { name, server: "notion", gateway: true })).error,
+    ).toBe(false)
+    expect(
+      (await tool("list_bot_mcp_servers", { name }))
+        .json()
+        .servers.find((s: { name: string }) => s.name === "notion"),
+    ).toMatchObject({ granted: false, written: true, needsRestart: true })
+  })
+})
+
+test("omp keeps tracked project config and user-level servers intact", async () => {
+  const { tool, cwd, root } = await grantedWorld()
+  const home = join(root, "omp-home")
+  mkdirSync(home, { recursive: true })
+  mkdirSync(join(cwd, ".omp"), { recursive: true })
+  const tracked = join(cwd, ".omp/.mcp.json")
+  const user = join(home, "mcp.json")
+  const mine = JSON.stringify({ mcpServers: { notion: { command: "mine" } } })
+  writeFileSync(user, mine)
+  writeFileSync(tracked, "{}")
+  expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).success).toBe(true)
+  expect(Bun.spawnSync(["git", "add", ".omp/.mcp.json"], { cwd }).success).toBe(true)
+  const status = () => Bun.spawnSync(["git", "status", "--porcelain"], { cwd }).stdout.toString()
+  const before = status()
+  const launch = await gatewayContext.run({ user: "local-owner" }, () =>
+    tool("create_agent", { cwd, harness: "omp", gatewayServers: ["docs", "notion"] }),
+  )
+  expect(launch.error).toBe(false)
+  expect(status()).toBe(before)
+  expect(readFileSync(user, "utf8")).toBe(mine)
+  expect(readFileSync(tracked, "utf8")).toBe("{}")
+  expect(JSON.parse(readFileSync(join(cwd, ".omp/mcp.json"), "utf8")).mcpServers).toEqual({
+    docs: agentEntry("s/docs"),
+  })
+})
+
+test("the marked default browser is handed to every local harness even when its grants are stale", async () => {
+  const { tool, deps, cwd, runs } = await grantedWorld()
+  await tool("create_browser", { name: "first", grants: ["agents"] })
+  await tool("create_browser", { name: "marked", defaultForAgents: true })
+  deps.store.run("UPDATE browsers SET grants='[]' WHERE id='marked'")
+  for (const harness of ["claude", "omp"]) {
+    expect((await tool("create_agent", { cwd, harness })).error).toBe(false)
+    expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "marked" })
+    expect(runs.at(-1)?.env).toMatchObject({
+      LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/marked/"),
+    })
+  }
+})
+
+test("bot listings report invalid files, inherited entries and running defaults, and deletion clears custom access", async () => {
+  const { tool, cwd, registry, terminals } = await grantedWorld()
+  const name = "jess"
+  await tool("create_bot", { name, folder: cwd, autostart: false })
+  const list = async () => (await tool("list_bot_mcp_servers", { name })).json()
+  for (const bad of ["{", '{"mcpServers":[]}']) {
+    writeFileSync(join(cwd, ".mcp.json"), bad)
+    expect((await list()).problem).toContain(".mcp.json")
+    expect(readFileSync(join(cwd, ".mcp.json"), "utf8")).toBe(bad)
+  }
+  expect((await list()).servers).toMatchObject(
+    ["docs", "notion", "skills"].map((name) => ({
+      name,
+      granted: true,
+      inherited: true,
+      needsRestart: true,
+    })),
+  )
+  expect((await tool("connect_bot", { name })).error).toBe(false)
+  terminals.push(
+    terminal("t7", {
+      labels: {
+        "lasso.kind": "bot",
+        "lasso.bot": name,
+        "lasso.gatewayServers": "docs,notion,skills",
+      },
+    }),
+  )
+  const rows = async () => (await list()).servers.filter((s: { gateway: boolean }) => s.gateway)
+  expect(await rows()).toMatchObject(
+    ["docs", "notion", "skills"].map((name) => ({ name, needsRestart: false })),
+  )
+  registry.settings({ privateBotsDefault: "custom" })
+  expect(await rows()).toMatchObject(
+    ["docs", "notion", "skills"].map((name) => ({ name, granted: false, needsRestart: true })),
+  )
+  registry.set({ principal: "bot:jess", kind: "server", target: "docs", tools: null })
+  terminals.pop()
+  expect((await tool("delete_bot", { name })).error).toBe(false)
+  expect(registry.custom()).not.toContain("bot:jess")
+  expect(registry.grants().some((g) => g.principal === "bot:jess")).toBe(false)
+})
+
+test("connected fleet refresh drops orphan grants and empty custom modes while preserving live and parked agents", async () => {
+  let refresh!: (f: Fleet) => void
+  const { deps, registry, terminals } = await grantedWorld({
+    watchFleet: (listener) => {
+      refresh = listener
+    },
+  })
+  deps.parked.park(terminal("t3"))
+  for (const address of ["t1", "t2", "t3"])
+    registry.set({ principal: `agent:${address}`, kind: "server", target: "docs", tools: null })
+  registry.setPrincipal("agent:t4", "custom")
+  terminals.push(terminal("t2", { live: false }))
+  refresh({ ...deps.fleet(), connected: false })
+  expect(registry.custom()).toHaveLength(4)
+  refresh(deps.fleet())
+  expect(registry.custom()).toEqual(["agent:t1", "agent:t2", "agent:t3"])
+  expect(registry.grants().some((g) => g.principal === "agent:t2")).toBe(true)
+  terminals.splice(0, 2)
+  lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
+  expect(registry.custom()).toEqual(["agent:t3"])
+})
+
+test("omp unions live launch snapshots, releases on delete and cleans up after a server restart", async () => {
+  let id = 0
+  const { tool, cwd, terminals, deps } = await grantedWorld({
+    runProgram: async () => ({ address: `t${++id + 1}` }),
+  })
+  const path = join(cwd, ".omp/.mcp.json")
+  const read = () => JSON.parse(readFileSync(path, "utf8")).mcpServers
+  const launch = async (server: string) => {
+    const result = await gatewayContext.run({ user: "local-owner" }, () =>
+      tool("create_agent", { cwd, harness: "omp", gatewayServers: [server] }),
+    )
+    expect(result.error).toBe(false)
+    terminals.push(
+      terminal(result.json().address, {
+        cwd,
+        labels: { "lasso.kind": "agent", "lasso.harness": "omp" },
+      }),
+    )
+  }
+  await launch("notion")
+  await launch("docs")
+  expect(Object.keys(read())).toEqual(["docs", "notion"])
+  expect((await tool("delete_agent", { agent: "t2" })).error).toBe(false)
+  expect(Object.keys(read())).toEqual(["docs"])
+  terminals.splice(1)
+  const reconcile = () =>
+    lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
+  reconcile()
+  expect(existsSync(path)).toBe(false)
+  writeFileSync(path, JSON.stringify({ mcpServers: {} }))
+  await launch("docs")
+  terminals.pop()
+  reconcile()
+  expect(read()).toEqual({})
+  await launch("docs")
+  const file = JSON.parse(readFileSync(path, "utf8"))
+  file.mcpServers.docs = { command: "mine" }
+  writeFileSync(path, JSON.stringify(file))
+  terminals.pop()
+  reconcile()
+  expect(read()).toEqual({ docs: { command: "mine" } })
+})
+
+test("default agents receive enabled servers and local skills, and resumes use the current port", async () => {
+  const { tool, cwd, config, registry, deps, terminals } = await grantedWorld()
+  registry.settings({ agentsDefault: "all" })
+  expect((await tool("create_agent", { cwd })).error).toBe(false)
+  expect(config()).toEqual({
+    docs: agentEntry("s/docs"),
+    notion: agentEntry("s/notion"),
+    skills: agentEntry("skills"),
+  })
+  const path = join(cwd, ".omp/.mcp.json")
+  expect((await tool("create_agent", { cwd, harness: "omp" })).error).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8")).mcpServers.docs.url).toContain(":8390/")
+  Object.assign(deps.browsers!, { localBase: () => "http://127.0.0.1:9123" })
+  for (const harness of ["claude", "omp"]) {
+    terminals.push(
+      terminal("t5", {
+        cwd,
+        live: false,
+        labels: { "lasso.kind": "agent", "lasso.harness": harness },
+      }),
+    )
+    expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+    const servers = harness === "omp" ? JSON.parse(readFileSync(path, "utf8")).mcpServers : config()
+    expect(servers.docs.url).toBe("http://127.0.0.1:9123/gw/s/docs/mcp")
+    terminals.pop()
+  }
+})
+
+test("a failed omp launch leaves no pending project entries", async () => {
+  const { tool, cwd } = await grantedWorld({
+    runProgram: async () => {
+      throw new Error("launch failed")
+    },
+  })
+  expect((await tool("create_agent", { cwd, harness: "omp" })).error).toBe(true)
+  expect(existsSync(join(cwd, ".omp/.mcp.json"))).toBe(false)
+})
+
+test("gateway privacy checks Access, chat grants, every launch channel and both job hook routes on demand", async () => {
+  const { deps, registry, root, cwd, terminals } = await grantedWorld()
+  const chat = new Chat({ db: deps.store, dataDir: root, runnerTickMs: 0 })
+  chats.push(chat)
+  const name = "jess",
+    principal = `bot:${name}`
+  const access = new Access(
+    deps.store,
+    { envAdmins: ["admin@example.org"], hostname: "", token: undefined, account: undefined },
+    () => [name],
+  )
+  deps.store.run("INSERT INTO bot_people VALUES('jess','ADMIN@example.org','0')")
+  const policy = () => registry.policy(principal)
+  delete registry.options.privateReasons
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+  registry.options.privateReasons = (bot) => privateReasons(bot, deps.bots, access, chat)
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+  const spec = deps.bots.save({ name, folder: cwd, channel: "lasso-chat" })
+  chat.inbox(name)
+  expect(policy()).toMatchObject({ all: true, privateReasons: [] })
+  deps.store.run("INSERT OR REPLACE INTO kv VALUES('access_admins','{')")
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+  deps.store.run("DELETE FROM kv WHERE key='access_admins'")
+  deps.store.run("INSERT INTO bot_people VALUES('jess','other@example.org','1')")
+  deps.bots.save({ ...spec, channel: "whatsapp", channels: ["lasso-chat", "custom"] })
+  deps.store
+    .query(
+      `INSERT INTO chat_jobs (id,bot_id,name,message,cron,time_zone,created_by,created_at,updated_at,webhook_key_hash) SELECT 'id',id,'demo','message','* * * * *','UTC','owner','','','hash' FROM chat_bots WHERE name=?`,
+    )
+    .run(name)
+  expect(policy()).toMatchObject({
+    all: false,
+    privateReasons: ["people", "channel:whatsapp", "channel:custom", "webhook"],
+  })
+  deps.store.run("DELETE FROM bot_people WHERE email='other@example.org'")
+  deps.bots.save(spec)
+  deps.store.run("UPDATE chat_jobs SET legacy_hook='jess/demo'")
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["webhook"] })
+  deps.store.run("UPDATE chat_jobs SET webhook_key_hash=NULL")
+  expect(policy()).toMatchObject({ all: true })
+  deps.bots.save({ ...spec, args: ["--channels", "plugin:demo"] })
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["launch_channels"] })
+  deps.bots.save(spec)
+  terminals.push(
+    terminal("t42", {
+      labels: {
+        "lasso.bot": name,
+        "lasso.channels": JSON.stringify({ channels: ["telegram"], extra: false }),
+      },
+    }),
+  )
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["channel:telegram"] })
+  terminals.pop()
+  chat.store.grant(chat.store.addPerson("Guest").id, name, false)
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["people"] })
+  deps.store.run("ALTER TABLE chat_jobs RENAME TO unreadable_jobs")
+  expect(policy()).toMatchObject({ all: false, privateReasons: ["unknown"] })
+})
+
+test("/bot-mcp creates restricted agents even with zero grants, private bots use agent defaults", async () => {
+  const { deps, actions, registry, config, cwd } = await grantedWorld()
+  const tokens = new BotToolTokens(deps.store)
+  const token = tokens.keep("jess")
+  const launch = async () => {
+    const response = await serveBotTools(
+      new Request("http://127.0.0.1:8397/bot-mcp", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "create_agent", arguments: { cwd } },
+        }),
+      }),
+      tokens,
+      () => true,
+      (name) => botTools(actions, name),
+    )
+    expect((await response.json()).result.isError).not.toBe(true)
+    return deps.gateway!.access("agent:t9")
+  }
+  registry.options.privateReasons = () => ["people"]
+  expect(await launch()).toMatchObject({ mode: "custom", servers: [], skills: [] })
+  registry.set({ principal: "bot:jess", kind: "server", target: "notion", tools: ["read"] })
+  registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
+  expect(await launch()).toMatchObject({
+    mode: "custom",
+    servers: [{ id: "notion", tools: ["read"] }],
+    skills: ["summarize"],
+  })
+  expect(config()).toEqual({ notion: agentEntry("s/notion"), skills: agentEntry("skills") })
+  registry.options.privateReasons = () => []
+  expect(await launch()).toMatchObject({ mode: "default", servers: [{ id: "docs", tools: null }] })
+})
+
+test("custom access survives early fleet flush, finished resume and archive address reuse", async () => {
+  let flush!: (f: Fleet) => void
+  const addresses = ["t7", "t8", "t8", "t9"]
+  const { deps, terminals, tool, registry, cwd } = await grantedWorld({
+    watchFleet: (fn) => {
+      flush = fn
+    },
+    runProgram: async () => ({ address: addresses.shift()! }),
+  })
+  const create = () =>
+    gatewayContext.run({ user: "local-owner" }, () =>
+      tool("create_agent", { cwd, gatewayServers: ["notion"] }),
+    )
+  expect((await create()).error).toBe(false)
+  flush(deps.fleet())
+  terminals.push(terminal("t7", { live: false, cwd }))
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t7").servers).toEqual([{ id: "notion", tools: null }])
+  expect((await tool("resume_agent", { agent: "t7" })).error).toBe(false)
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t8").servers).toEqual([{ id: "notion", tools: null }])
+  registry.set({ principal: "agent:t8", kind: "server", target: "notion", tools: ["read"] })
+  terminals.push(terminal("t8", { cwd }))
+  flush(deps.fleet())
+  const parked = (await tool("archive_agent", { agent: "t8" })).json().parked
+  terminals.pop()
+  expect((await tool("create_agent", { cwd })).error).toBe(false)
+  terminals.push(terminal("t8", { cwd, createdMs: parked.parkedMs + 1 }))
+  deps.parked.taken(terminals)
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t8").mode).toBe("default")
+  expect((await tool("resume_archived", { id: String(parked.id) })).error).toBe(false)
+  flush(deps.fleet())
+  expect(deps.gateway!.access("agent:t9")).toMatchObject({
+    mode: "custom",
+    servers: [{ id: "notion", tools: ["read"] }],
+  })
+})
+
+test("a failed removal keeps the finished terminal restricted and an archive never grants a replacement server", async () => {
+  const { tool, registry, deps, cwd, terminals } = await grantedWorld({
+    call: async (method) => {
+      throw new Error(method)
+    },
+  })
+  registry.set({ principal: "agent:t7", kind: "server", target: "docs", tools: ["read"] })
+  terminals.push(terminal("t7", { cwd, live: false }))
+  expect((await tool("resume_agent", { agent: "t7" })).error).toBe(false)
+  expect(deps.gateway!.access("agent:t7").mode).toBe("custom")
+  expect(deps.gateway!.access("agent:t9").servers).toEqual([{ id: "docs", tools: ["read"] }])
+  const w = await grantedWorld()
+  w.registry.set({ principal: "agent:t1", kind: "server", target: "docs", tools: null })
+  const archived = (await w.tool("archive_agent", { agent: "t1" })).json().parked
+  const server = w.registry.get("docs")
+  w.registry.remove("docs")
+  await Bun.sleep(2)
+  w.registry.save({ ...server, url: "https://replacement.example/mcp" }, "local-owner")
+  expect((await w.tool("resume_archived", { id: String(archived.id) })).error).toBe(false)
+  expect(w.deps.gateway!.access("agent:t9")).toMatchObject({ mode: "custom", servers: [] })
 })

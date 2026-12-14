@@ -1,3 +1,4 @@
+import { gatewayContext } from "./gateway/http.ts"
 // Lasso's tools for a bot: the MCP server a bot's session reaches at
 // `/bot-mcp`, on this machine's listeners and the bots listener (which a bot
 // on another machine reaches through its ssh forward). A bot proves itself
@@ -23,6 +24,23 @@ import { serveMcp, type Tool } from "./mcp.ts"
 export type BotAccess = "open" | "self" | "browsers" | "admin"
 
 export const botAccess: Readonly<Record<string, BotAccess>> = {
+  list_gateway_skills: "admin",
+  set_gateway_skill_roots: "admin",
+  get_gateway_server: "admin",
+  get_gateway_settings: "admin",
+  check_gateway_client_metadata: "admin",
+  set_gateway_settings: "admin",
+  list_gateway_servers: "admin",
+  set_gateway_server: "admin",
+  remove_gateway_server: "admin",
+  connect_gateway_server: "admin",
+  disconnect_gateway_server: "admin",
+  refresh_gateway_server: "admin",
+  set_gateway_principal: "admin",
+  get_gateway_access: "admin",
+  list_gateway_grants: "admin",
+  set_gateway_grant: "admin",
+  remove_gateway_grant: "admin",
   // Agents: what a bot does for its person.
   list_agents: "open",
   create_agent: "open",
@@ -345,5 +363,7 @@ export async function serveBotTools(
       headers: { "www-authenticate": "Bearer" },
     })
   }
-  return serveMcp(request, toolsFor(bot))
+  return gatewayContext.run({ user: "local-owner", principal: `bot:${bot}` }, () =>
+    serveMcp(request, toolsFor(bot)),
+  )
 }
