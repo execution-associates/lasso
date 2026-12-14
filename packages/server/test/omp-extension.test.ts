@@ -37,13 +37,17 @@ const boot = async (editor: Editor, options: Options = {}) => {
   const drafts = new Drafts()
   const hits: string[] = []
   const arrived = Promise.withResolvers<void>()
+  const disconnected = Promise.withResolvers<void>()
   const lasso = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname
       hits.push(path)
-      if (path === "/api/draft/mine") arrived.resolve()
+      if (path === "/api/draft/mine") {
+        request.signal.addEventListener("abort", () => disconnected.resolve(), { once: true })
+        arrived.resolve()
+      }
       if (options.route === "gone") return new Response(null, { status: 404 })
       if (options.route === "broken") return new Response(null, { status: 500 })
       return drafts.serve(request, path, true, () => true)
@@ -114,7 +118,17 @@ const boot = async (editor: Editor, options: Options = {}) => {
     }
     await rm(home, { recursive: true, force: true })
   })
-  return { arrived: arrived.promise, context, ctx, emit, call, editor, hits, sent }
+  return {
+    arrived: arrived.promise,
+    disconnected: disconnected.promise,
+    context,
+    ctx,
+    emit,
+    call,
+    editor,
+    hits,
+    sent,
+  }
 }
 
 test("an OMP main editor answers a read, its clear, and a conditional write", async () => {
@@ -221,6 +235,8 @@ test("a failed poll backs off, and shutdown drops the pending one", async () => 
   await held.emit("session_start", {}, main)
   await held.arrived
   await held.emit("session_shutdown", {}, main)
+  // Shutdown aborts the client before the server necessarily sees the disconnect.
+  await held.disconnected
   // With the poll gone, the next request waits out Drafts' short grace and answers unavailable.
   expect(await (await held.call()).json()).toEqual({
     status: "unavailable",
