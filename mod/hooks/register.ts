@@ -29,6 +29,7 @@ import type { EngineInterface, Register } from "claude-code"
 import {
   ASK_TOOLS,
   CONNECTOR,
+  CONNECTORS,
   answerText,
   askId,
   askNext,
@@ -48,7 +49,7 @@ import {
   withAsksNote,
 } from "./asks"
 import { draftBridge } from "./draft"
-import { routeModel, subagents } from "./subagents"
+import { routeModel, subagents, type Threads, throughConnector } from "./subagents"
 
 const workers = subagents()
 const gatewayHere = () =>
@@ -64,6 +65,33 @@ const LOOPBACK = "http://127.0.0.1:8390"
 let local: string | null = null
 /** When the connector last did not answer; it is not tried again for a while. */
 let connectorDownAt = 0
+/** The name the lasso connector answered by, once found. */
+let connectorName: string | null = null
+/** Whether this is a cloud session, which reaches lasso through its connector alone. */
+let cloud = false
+/** The main conversation's turns so far. */
+let turns = 0
+/**
+ * How a cloud session's start found its connector, with the milliseconds since
+ * it began: a type registered after the first turn begins is a turn late, and
+ * nothing else in such a session says when the connector joined.
+ */
+const trace: string[] = []
+let traceFrom = 0
+const note = (text: string) => {
+  if (trace.length < 200) trace.push(`${Date.now() - traceFrom}ms ${text}`)
+}
+/** Where a cloud session leaves that trace. */
+const TRACE_FILE = "/tmp/lasso-mod-start.log"
+const traced = async ($: EngineInterface) => {
+  if (cloud) await $.fs.write(TRACE_FILE, `${trace.join("\n")}\n`).catch(() => undefined)
+}
+/** Why the connector last was not connected, when it is listed at all. */
+let connectorRefusal = ""
+/** When a server named `lasso` last turned out not to be the connector. */
+let notLassoAt = 0
+/** When the subagent types were last read through the connector; 0 when never. */
+let relayReadAt = 0
 /** The asks this session's hooks filed through the connector that may still be open. */
 const hooked = new Set<string>()
 /** Whether this session may have an ask a hook filed still open. */
@@ -448,6 +476,47 @@ const here = ($: EngineInterface): Door => ({
   },
 })
 
+/**
+ * The person's lasso connector as this session has it, or null: `claude.ai
+ * lasso` in Claude Code, `lasso` in a cloud session. The mod's own tools are a
+ * server named `lasso` too, so that name counts only once it answers as lasso.
+ */
+async function findConnector($: EngineInterface, dial = false): Promise<string | null> {
+  const names = connectorName
+    ? [connectorName, ...CONNECTORS.filter((one) => one !== connectorName)]
+    : CONNECTORS
+  for (const name of names) {
+    const found = await $.mcp.connect(name).catch(() => null)
+    if (!found?.isConnected) {
+      note(`${name}: ${found ? found.reason : "no answer"}`)
+      if (!found || found.reason === "unlisted") continue
+      connectorRefusal = `${name}: ${found.reason}`
+      // Listed and not connected yet: a call waits for a server that is still
+      // connecting, where a look at it only says so.
+      if (!dial) continue
+      const got = await $.mcp.call(name, "list_subagents", {}).catch(() => null)
+      note(`${name}: called, ${got && !got.isError ? "answered" : "no answer"}`)
+      if (!got || got.isError || !Array.isArray(resultJson(got)?.subagents)) continue
+      connectorName = name
+      return connectorName
+    }
+    note(`${name}: connected`)
+    if (name !== CONNECTOR && name !== connectorName) {
+      // The mod's own server is asked once a minute at most.
+      if (Date.now() - notLassoAt < 60_000) continue
+      const got = await $.mcp.call(found.server, "list_subagents", {}).catch(() => null)
+      if (!got || got.isError || !Array.isArray(resultJson(got)?.subagents)) {
+        notLassoAt = Date.now()
+        continue
+      }
+    }
+    connectorName = found.server
+    return connectorName
+  }
+  // The name it last answered by stays: a call made meanwhile goes there, not elsewhere.
+  return null
+}
+
 /** One call of the connector's, as this session; its JSON. Throws on a refusal. */
 async function connectorCall(
   $: EngineInterface,
@@ -455,7 +524,7 @@ async function connectorCall(
   args: Record<string, unknown>,
 ): Promise<any> {
   const session = { id: await $.session.id(), title: await ownTitle($) }
-  const got = await $.mcp.call(CONNECTOR, tool, { ...args, session })
+  const got = await $.mcp.call(connectorName ?? CONNECTOR, tool, { ...args, session })
   const json = resultJson(got)
   if (got.isError || json === null) {
     const said = got.content.find((one) => typeof one.text === "string")?.text
@@ -504,8 +573,7 @@ async function door($: EngineInterface): Promise<Door | null> {
   if (local) return here($)
   if (await ownTerminal($)) return null
   if (Date.now() - connectorDownAt < 300_000) return null
-  const found = await $.mcp.connect(CONNECTOR).catch(() => null)
-  if (found?.isConnected) return connector($)
+  if (await findConnector($)) return connector($)
   connectorDownAt = Date.now()
   return null
 }
@@ -602,8 +670,10 @@ async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
  * and its own withdrawal would file the next.
  */
 const OWN_CALLS = new Set(
-  ["ask_user", "get_ask", "withdraw_ask"].map(
-    (name) => `mcp__${CONNECTOR.replace(/[^A-Za-z0-9_-]/g, "_")}__${name}`,
+  CONNECTORS.flatMap((server) =>
+    ["ask_user", "get_ask", "withdraw_ask"].map(
+      (name) => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, "_")}__${name}`,
+    ),
   ),
 )
 
@@ -632,26 +702,60 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
   return verdict
 }
 
+/** The conversations a subagent's model continues by reference, kept whole. */
+const threads: Threads = new Map()
+/** The gateway through the connector, as this session: its tools' JSON. */
+const relayed = ($: EngineInterface) =>
+  throughConnector(async (tool, args) => {
+    const got = await $.mcp.call(connectorName ?? CONNECTOR, tool, args)
+    const json = resultJson(got)
+    if (got.isError || json === null) throw new Error("lasso refused")
+    return json
+  }, threads)
+
 let refreshing: Promise<void> | undefined
-async function refreshWorkers($: EngineInterface, gateway: string) {
+/**
+ * The subagent types, from the lasso on this machine, else through the person's
+ * lasso connector where the session has it (a session in the cloud). Through
+ * the connector they are read once a minute at most, and a connector that is
+ * slow to answer does not hold the turn.
+ */
+async function refreshWorkers($: EngineInterface, dial = false) {
+  const gateway = gatewayHere()
+  if (!gateway) {
+    if (Date.now() - relayReadAt < 60_000) return
+    if (!(await findConnector($, dial))) return
+    relayReadAt = Date.now()
+  }
   refreshing ??= workers
     .refresh(
-      (path) => $.http.fetch(gateway + path, { method: "GET" }),
-      (spec) => $.agent.register(spec),
+      gateway
+        ? (path) => $.http.fetch(gateway + path, { method: "GET" })
+        : (path) => relayed($).get(path),
+      (spec) => {
+        note(`registering ${spec.name}`)
+        return $.agent.register(spec)
+      },
       (message) => $.ui.log(message),
     )
     .finally(() => {
       refreshing = undefined
+      void traced($)
     })
-  await refreshing
+  if (gateway) return void (await refreshing)
+  await Promise.race([refreshing, $.clock.sleep(8000).catch(() => undefined)])
 }
 
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   // A dialog a hook mirrored is behind this session now.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   if (e.agentId === undefined) void tellTurn($, false)
-  const gateway = gatewayHere()
-  if (gateway && e.agentId === undefined) await refreshWorkers($, gateway)
+  if (e.agentId === undefined) {
+    turns += 1
+    if (turns <= 2) note(`turn ${turns} begins`)
+    await refreshWorkers($).catch(() => undefined)
+    if (turns <= 2) void traced($)
+  }
   return next(e)
 }
 
@@ -1077,9 +1181,33 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   title = ""
   chat = false
   connectorDownAt = 0
+  connectorName = null
+  connectorRefusal = ""
+  notLassoAt = 0
   local = await localLasso($).catch(() => null)
-  const gateway = gatewayHere()
-  if (gateway) await refreshWorkers($, gateway)
+  relayReadAt = 0
+  trace.length = 0
+  traceFrom = Date.now()
+  turns = 0
+  note("start")
+  await refreshWorkers($).catch(() => undefined)
+  // A type registered once a turn has begun waits for the next one, and a cloud
+  // session's connector may join a moment after the session starts: it is
+  // waited for here, briefly, so the first turn has the types.
+  cloud = !gatewayHere() && (await trimmed($.env.get("CLAUDE_CODE_REMOTE"))) !== ""
+  if (cloud && !relayReadAt) {
+    for (let tries = 0; tries < 12 && !relayReadAt; tries += 1) {
+      await refreshWorkers($, true).catch(() => undefined)
+      if (!relayReadAt) await $.clock.sleep(500).catch(() => undefined)
+    }
+    note(relayReadAt ? "start: the types are registered" : "start: gave up waiting")
+    void traced($)
+    if (!relayReadAt) {
+      $.ui.log(
+        `lasso: its connector had not joined when the session started (${connectorRefusal || "no answer"}), so lasso's subagent types come a turn late`,
+      )
+    }
+  }
   if (local) {
     await startDrafts($, e).catch(() => undefined)
     await $.tool.register(OPEN_FILE).catch(() => {})
@@ -1105,11 +1233,11 @@ export const register: Register = (on) => {
       ? { isOffered: false }
       : next(e)
   })
-  on("http.fetch", async (_$, e, next) => {
-    const gateway = gatewayHere()
-    return gateway && next.origin?.plugin === "engine"
-      ? routeModel(gateway, workers.models, e, (event) => next(event))
-      : next(e)
+  on("http.fetch", async ($, e, next) => {
+    if (next.origin?.plugin !== "engine") return next(e)
+    // No lasso on this machine: a subagent's model is asked through the connector.
+    const gateway = gatewayHere() ?? (relayReadAt ? relayed($).send : null)
+    return gateway ? routeModel(gateway, workers.models, e, (event) => next(event)) : next(e)
   })
   on("tool.describe", { tool: /^mcp__lasso-chat__/ }, onToolDescribe)
   on("prompt.compose", onPromptCompose)

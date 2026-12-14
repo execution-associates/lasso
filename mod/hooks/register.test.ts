@@ -42,6 +42,16 @@ function world(
     /** What the terminal's own dialog answers, once the person has. */
     dialog?: Promise<unknown>
     verdict?: string
+    /** The one name the connector answers by (a cloud session calls it `lasso`); any when absent. */
+    connectorAs?: string
+    /** How many lookups find no connector before it has joined the session. */
+    joinsAfter?: number
+    /** Whether a call reaches a connector that a lookup still says is connecting. */
+    dialable?: boolean
+    /** Whether the mod's own tools are a server named `lasso`, which is no connector. */
+    ownServer?: boolean
+    /** The subagent types lasso has, as its connector lists them. */
+    subagents?: unknown[]
     /** How long the connector takes to file an ask. */
     slowMs?: number
     /** What the judge of a turn's last message replies. */
@@ -178,6 +188,17 @@ function world(
     return answer({ withdrawn: 1 })
   })
   on("session.end", async (_$: any, e: any) => ({ sessionId: e.sessionId }))
+  on("agent.offer", async () => ({ isOffered: true }))
+  const written: Record<string, string> = {}
+  on("fs.write", async (_$: any, e: any) => {
+    written[e.path] = String(e.text)
+    return { value: undefined }
+  })
+  const types: any[] = []
+  on("agent.register", async (_$: any, e: any) => {
+    types.push(e)
+    return { value: { agent: `lasso:${e.name}` } }
+  })
   const drafts = o.drafts
   if (drafts) {
     on("session.surfaces", async () => ({ value: ["terminal"] }))
@@ -198,17 +219,42 @@ function world(
   }
   on("mcp.connect", async (_$: any, e: any) => {
     connects.push(e.server)
+    if (o.joinsAfter !== undefined && connects.length <= o.joinsAfter) {
+      return { value: { isConnected: false, reason: "failed", message: "not yet" } }
+    }
     return {
-      value: o.connector
-        ? { isConnected: true, server: e.server }
-        : { isConnected: false, reason: "unknown", message: "no such server" },
+      value:
+        (o.connector && (!o.connectorAs || e.server === o.connectorAs)) ||
+        (o.ownServer && e.server === "lasso")
+          ? { isConnected: true, server: e.server }
+          : { isConnected: false, reason: "unknown", message: "no such server" },
     }
   })
   on("mcp.call", async (_$: any, e: any) => {
     called.push({ server: e.server, tool: e.tool, args: e.args })
+    if (o.joinsAfter !== undefined && connects.length <= o.joinsAfter && !o.dialable) {
+      return { value: { content: [{ type: "text", text: "not connected" }], isError: true } }
+    }
+    if (o.ownServer && e.server === "lasso") {
+      return { value: { content: [{ type: "text", text: "no such tool" }], isError: true } }
+    }
     const text = (value: unknown) => ({
       value: { content: [{ type: "text", text: JSON.stringify(value) }], isError: false },
     })
+    if (e.tool === "list_subagents") return text({ subagents: o.subagents ?? [] })
+    if (e.tool === "model_gateway") {
+      // The first call of a request is still waiting; the next has the answer.
+      if (e.args.path === "/v1/messages") return text({ id: "mg_1", done: false })
+      return text({
+        id: "mg_1",
+        done: true,
+        status: 200,
+        headers: { "content-type": e.args.id ? "text/event-stream" : "application/json" },
+        text: e.args.id
+          ? "event: message_stop\n\n"
+          : JSON.stringify({ data: [{ id: "codex/gpt-6.3-astra", context_window: 272000 }] }),
+      })
+    }
     if (e.tool === "ask_user") {
       if (o.slowMs)
         await new Promise((resolve) => setTimeout(() => resolve(undefined), o.slowMs ?? 0))
@@ -222,7 +268,20 @@ function world(
     }
     return text({ state: "withdrawn" })
   })
-  return { sent, called, connects, logs, registered, env, read, judged, tools, drafts: o.drafts }
+  return {
+    sent,
+    called,
+    connects,
+    logs,
+    registered,
+    env,
+    read,
+    judged,
+    tools,
+    types,
+    written,
+    drafts: o.drafts,
+  }
 }
 
 const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
@@ -278,7 +337,7 @@ describe("finding lasso", () => {
     expect(filed?.headers["x-lasso-terminal"]).toBe("t7")
   })
 
-  test("no lasso here: no tool, no note, and the connector is not touched until a dialog comes up", async ($, on) => {
+  test("no lasso here: no tool, no note, and the connector is asked only for the subagent types until a dialog comes up", async ($, on) => {
     const w = world(on, { lasso: false, connector: true })
     await start($)
     expect(w.registered).toEqual([])
@@ -291,8 +350,8 @@ describe("finding lasso", () => {
       traits: [],
     })
     expect(composed.sections.map((one: any) => one.id)).toEqual(["intro"])
-    expect(w.connects).toEqual([])
-    expect(w.called).toEqual([])
+    expect(w.connects).toEqual(["claude.ai lasso"])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 
   test("no gateway address or key is read", async ($, on) => {
@@ -303,6 +362,8 @@ describe("finding lasso", () => {
     await settle()
     expect(w.called.length).toBeGreaterThan(0)
     expect([...new Set(w.read)].toSorted()).toEqual([
+      // Whether this is a cloud session, which waits for its connector as it starts.
+      "CLAUDE_CODE_REMOTE",
       "HC_TERMINAL_ID",
       "LASSO_ASKS_QUIET",
       "LASSO_URL",
@@ -362,7 +423,8 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     await start($)
     expect((await ask($)).result).toBe("from the terminal")
     await settle()
-    expect(w.connects).toEqual(["claude.ai lasso"])
+    // Once for the subagent types at the session's start, once for the dialog.
+    expect(w.connects).toEqual(["claude.ai lasso", "claude.ai lasso"])
     const filed = w.called.find((one) => one.tool === "ask_user")
     expect(filed?.server).toBe("claude.ai lasso")
     expect(filed?.args).toMatchObject({
@@ -410,7 +472,8 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     await start($)
     expect((await ask($)).result).toBe("from the terminal")
     expect((await ask($)).result).toBe("from the terminal")
-    expect(w.connects).toEqual(["claude.ai lasso"])
+    // The session's start (the subagent types) and the first dialog.
+    expect(w.connects).toEqual(["claude.ai lasso", "lasso", "claude.ai lasso", "lasso"])
     expect(w.called).toEqual([])
   })
 
@@ -420,8 +483,9 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     await ask($)
     await check($)
     await settle()
-    expect(w.connects).toEqual([])
-    expect(w.called).toEqual([])
+    // Its subagent types still come through the connector.
+    expect(w.connects).toEqual(["claude.ai lasso"])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 })
 
@@ -466,7 +530,7 @@ describe("a permission prompt", () => {
     // The model's next turn starts at once (a prompt refused with nobody to ask).
     await nextTurn($)
     await new Promise((resolve) => setTimeout(() => resolve(undefined), 120))
-    expect(w.called.map((one) => one.tool)).toEqual(["ask_user", "withdraw_ask"])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents", "ask_user", "withdraw_ask"])
   })
 
   test("the mod's own calls to the connector file nothing, whatever the engine's verdict", async ($, on) => {
@@ -478,7 +542,7 @@ describe("a permission prompt", () => {
       })
     }
     await settle()
-    expect(w.called).toEqual([])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 
   test("a call the engine allows, a question's own check, and one of lasso's terminals file nothing", async ($, on) => {
@@ -797,5 +861,140 @@ describe("an agent that starts another", () => {
     await start($)
     await create($)
     expect("caller" in w.tools.at(-1)).toBe(false)
+  })
+})
+
+describe("subagent types with no lasso on this machine", () => {
+  const ASTRA = {
+    name: "astra",
+    model: "codex/gpt-6.3-astra",
+    effort: "medium",
+    description: "Astra worker",
+  }
+
+  test("they are read through the connector and registered, once a minute at most, and nothing is asked over HTTP", async ($, on) => {
+    const w = world(on, { lasso: false, connector: true, subagents: [ASTRA] })
+    await start($)
+    // The world's clock does not wait, so the read may still be finishing.
+    await settle()
+    expect(w.types.map((one) => [one.name, one.model, one.effort, one.autoCompactWindow])).toEqual([
+      ["astra", "codex/gpt-6.3-astra", "medium", 272000],
+    ])
+    expect(w.called.map((one) => [one.server, one.tool, one.args])).toEqual([
+      ["claude.ai lasso", "list_subagents", {}],
+      ["claude.ai lasso", "model_gateway", { path: "/v1/models", wait_seconds: 20 }],
+    ])
+    expect(w.logs).toEqual([])
+    expect((await $.agent.offer({ agent: "lasso:astra" })).isOffered).not.toBe(false)
+    expect((await $.agent.offer({ agent: "lasso:gone" })).isOffered).toBe(false)
+    await nextTurn($)
+    expect(w.called.length).toBe(2)
+    // Only the probe of the loopback ever left over HTTP.
+    expect(paths(w.sent)).toEqual([`GET ${LOOPBACK}/api/agent-asks/mine`])
+  })
+
+  test("a connector that joins after the session started is read at the next turn; without one nothing is registered", async ($, on) => {
+    const o = { lasso: false, connector: false, subagents: [ASTRA] }
+    const w = world(on, o)
+    await start($)
+    await nextTurn($)
+    expect(w.types).toEqual([])
+    expect(w.called).toEqual([])
+    o.connector = true
+    await nextTurn($)
+    await settle()
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
+  })
+
+  test("a cloud session calls the connector lasso: the types and an ask go by that name, and still do when it does not answer for a moment", async ($, on) => {
+    const o = { lasso: false, connector: true, connectorAs: "lasso", subagents: [ASTRA] }
+    const w = world(on, o)
+    await start($)
+    await settle()
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
+    expect((await ask($)).result).toBe("from the terminal")
+    await settle()
+    expect(w.called.find((one) => one.tool === "ask_user")?.server).toBe("lasso")
+    // A prompt is filed, the connector drops out while a dialog looks for it, and the
+    // next turn withdraws the prompt's ask: by the name it answered by, not another.
+    await check($)
+    await settle()
+    o.connector = false
+    await ask($)
+    await nextTurn($)
+    await settle()
+    expect(w.called.at(-1)).toMatchObject({ server: "lasso", tool: "withdraw_ask" })
+    expect(new Set(w.called.map((one) => one.server))).toEqual(new Set(["lasso"]))
+  })
+
+  test("the mod's own tools are a server named lasso too: it is no connector, and nothing is registered or filed", async ($, on) => {
+    const w = world(on, { lasso: false, connector: false, ownServer: true, subagents: [ASTRA] })
+    await start($)
+    await settle()
+    expect((await ask($)).result).toBe("from the terminal")
+    expect(w.types).toEqual([])
+    // Asked once, not again at the dialog.
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
+  })
+
+  test("a cloud session whose connector joins a moment late waits for it as it starts, so the first turn has the types", async ($, on) => {
+    const cloud = { CLAUDE_CODE_REMOTE: "true" }
+    const w = world(on, {
+      lasso: false,
+      connector: true,
+      connectorAs: "lasso",
+      joinsAfter: 5,
+      subagents: [ASTRA],
+      env: cloud,
+    })
+    await start($)
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
+    expect(w.logs).toEqual([])
+  })
+
+  test("a cloud session whose connector never joins says so once and starts; elsewhere nothing waits", async ($, on) => {
+    const w = world(on, {
+      lasso: false,
+      connector: true,
+      joinsAfter: 1000,
+      env: { CLAUDE_CODE_REMOTE: "true" },
+    })
+    await start($)
+    expect(w.types).toEqual([])
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toContain("had not joined")
+    expect(w.logs[0]).toContain("failed")
+    // The session's start and its twelve looks, each by both names.
+    expect(w.connects.length).toBe(26)
+    // What it saw is left where whoever debugs it can read it.
+    const trace = w.written["/tmp/lasso-mod-start.log"] ?? ""
+    expect(trace).toContain("claude.ai lasso: failed")
+    expect(trace).toContain("start: gave up waiting")
+  })
+
+  test("a cloud session's connector that is still connecting is called, which waits for it", async ($, on) => {
+    const w = world(on, {
+      lasso: false,
+      connector: true,
+      joinsAfter: 1000,
+      dialable: true,
+      subagents: [ASTRA],
+      env: { CLAUDE_CODE_REMOTE: "true" },
+    })
+    await start($)
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
+    expect(w.logs).toEqual([])
+    await nextTurn($)
+    await settle()
+    const trace = w.written["/tmp/lasso-mod-start.log"] ?? ""
+    expect(trace.indexOf("registering astra")).toBeGreaterThan(-1)
+    expect(trace.indexOf("registering astra")).toBeLessThan(trace.indexOf("turn 1 begins"))
+  })
+
+  test("outside the cloud a session with no connector starts at once", async ($, on) => {
+    const w = world(on, { lasso: false, connector: false })
+    await start($)
+    expect(w.connects.length).toBe(2)
+    expect(w.logs).toEqual([])
   })
 })
