@@ -162,10 +162,11 @@
   margin-right: min(var(--r-control, 0px), 6px);
 }
 
-/* What sits over a rail row's ends (its grip or fold, its ⋯): inside the row's
-   tint, as far past its inset (mx-row) again; square, where it was. */
-@utility left-row {
-  left: calc(min(var(--r-control, 0px), 6px) * 2);
+/* A rail row's grip or fold: centred on its gutter, left of the row's tint
+   (with -translate-x-1/2). Its ⋯: inside the tint, as far past its inset
+   (mr-row) again; square, where it was. */
+@utility left-gutter {
+  left: calc(min(var(--r-control, 0px), 6px) + 16px);
 }
 @utility right-row {
   right: calc(8px + min(var(--r-control, 0px), 6px));

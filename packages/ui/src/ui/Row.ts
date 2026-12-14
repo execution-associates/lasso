@@ -197,9 +197,9 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       link,
       gutter && typeof o.gutter === "object"
         ? h.span
-            // Centred on the title's line (on a one-line row, the row), and inside its
-            // tint when the rail's rows are inset. A phone's taller two-line row gives
-            // its first line 4px more.
+            // Centred on the title's line (on a one-line row, the row), and in the
+            // rail on its gutter, left of its tint. A phone's taller two-line row
+            // gives its first line 4px more.
             .class(
               "row-fold-slot absolute",
               !two
@@ -207,7 +207,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
                 : page
                   ? "top-1 max-md:top-2"
                   : "top-0 max-md:top-1",
-              page ? "left-1 md:left-2" : "left-row",
+              page ? "left-1 md:left-2" : "left-gutter -translate-x-1/2",
             )
             .children(o.gutter.fold)
         : false,
