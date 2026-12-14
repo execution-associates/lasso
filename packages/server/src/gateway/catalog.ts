@@ -1,10 +1,10 @@
 import { Skills } from "./skills.ts"
 import type { Database } from "bun:sqlite"
-import type { GatewayServer, GatewayView } from "@lasso/protocol"
+import type { GatewayAccess, GatewayServer, GatewayView } from "@lasso/protocol"
 import { Client } from "./client.ts"
 import { Credentials } from "./credentials.ts"
 import { type Fields, type Progress, object, RpcError, toolHeaders } from "./protocol.ts"
-import { type Caller, type GatewayOptions, keyOf, NeedsAuth, Registry } from "./registry.ts"
+import { type Caller, type GatewayOptions, owner, keyOf, NeedsAuth, Registry } from "./registry.ts"
 
 const lists = {
   tools: "tools/list",
@@ -89,7 +89,73 @@ export class Gateway {
     this.skills = new Skills(this.registry)
     this.credentials = new Credentials(this.registry, (id, key) => this.clear(id, key))
   }
+  access(principal: string): GatewayAccess {
+    const { source, ...policy } = this.registry.policy(principal)
+    const grants = new Map(
+      this.registry
+        .grants()
+        .filter((g) => g.principal === source && g.kind === "server")
+        .map((g) => [g.target, g.tools]),
+    )
+    const servers = this.registry
+      .all()
+      .filter((s) => s.enabled && (policy.all || grants.has(s.id)))
+      .map((s) => ({ id: s.id, tools: policy.all ? null : (grants.get(s.id) ?? null) }))
+    return {
+      ...policy,
+      servers,
+      skills: this.skills.visible(principal).map((row) => row.view.name),
+    }
+  }
+  effective(principal: string) {
+    const { all, servers, skills } = this.access(principal)
+    return { all, servers, skills }
+  }
+  private queued = new Set<string>()
+  private active = 0
+  private scheduled = false
+  private enqueue(id: string) {
+    this.queued.add(id)
+    this.schedule()
+  }
+  private schedule() {
+    if (this.scheduled || this.active >= 4 || !this.queued.size) return
+    this.scheduled = true
+    setTimeout(() => {
+      this.scheduled = false
+      const id = this.queued.values().next().value!
+      this.queued.delete(id)
+      this.active++
+      void this.warm(id)
+        .catch(() => {})
+        .finally(() => {
+          this.active--
+          this.schedule()
+        })
+      this.schedule()
+    }, 50).unref()
+  }
+  private async warm(id: string) {
+    const server = this.registry.get(id)
+    if (
+      !server.enabled ||
+      (server.auth !== "none" && !this.registry.flags(server, owner.user).secretSet)
+    )
+      return
+    await this.catalog(server, owner.user, false, true)
+  }
+  start() {
+    const tick = () => {
+      for (const s of this.registry.all())
+        if (s.enabled && (this.cache.get(keyOf(s, owner.user))?.expires ?? 0) <= Date.now())
+          this.enqueue(s.id)
+      void this.skills.list().catch(() => {})
+    }
+    tick()
+    return setInterval(tick, 10000).unref()
+  }
   private clear(id: string, credential?: string) {
+    this.enqueue(id)
     for (const [key, e] of this.cache)
       if (credential ? key === credential : key.startsWith(`gateway:${id}:`)) {
         e.client.close()
@@ -131,14 +197,14 @@ export class Gateway {
       ? "disabled"
       : e?.error instanceof NeedsAuth || (s.auth !== "none" && !flags.secretSet)
         ? "needs_auth"
-        : e?.data
-          ? "connected"
-          : "error"
+        : e?.error
+          ? "error"
+          : e?.data
+            ? "connected"
+            : "syncing"
     const message =
       status === "error"
-        ? e?.error
-          ? "Upstream unavailable"
-          : "Catalog not synced"
+        ? "Upstream unavailable"
         : status === "needs_auth"
           ? "Credentials required"
           : status
@@ -152,16 +218,20 @@ export class Gateway {
       promptCount: e?.data?.prompts.length ?? 0,
     }
   }
-  async catalog(s: GatewayServer, user: string, force = false) {
+  async catalog(s: GatewayServer, user: string, force = false, wait = false): Promise<Catalog> {
     if (!s.enabled) throw new Error()
     const e = this.entry(s, user)
+    if (!force && !wait && e.data) {
+      if (Date.now() >= e.expires && !e.pending) this.enqueue(s.id)
+      return e.data
+    }
     if (e.pending) return e.pending
     if (!force && Date.now() < e.expires) {
       if (e.data) return e.data
       throw e.error
     }
-    if (force || e.lastSync !== null) e.client.rediscover()
-    const signal = AbortSignal.timeout(this.options.syncMs ?? 2500)
+    if (force) e.client.rediscover()
+    const signal = AbortSignal.timeout(this.options.syncMs ?? 20000)
     const timeout = new Promise<never>((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error()), { once: true }),
     )
@@ -183,7 +253,7 @@ export class Gateway {
     return e.pending
   }
   private failed(e: Entry, error: unknown) {
-    delete e.data
+    if (error instanceof NeedsAuth) delete e.data
     e.error = error
     e.expires = Date.now() + 5000
   }
@@ -199,7 +269,12 @@ export class Gateway {
     const rows = await Promise.all(
       servers.map(async (server) => {
         try {
-          const data = await this.catalog(server, caller.user)
+          const ready = this.catalog(server, caller.user)
+          const data =
+            id || this.cache.get(keyOf(server, caller.user))?.data
+              ? await ready
+              : await Promise.race([ready, Bun.sleep(500).then(() => undefined)])
+          if (!data) return []
           const current = this.registry.permissions(caller)
           if (!current(server.id)) return []
           return [
@@ -244,6 +319,7 @@ export class Gateway {
     headers?: Headers,
     progress?: Progress,
     signal?: AbortSignal,
+    limit?: number,
   ) {
     const allowed = this.registry.permissions(caller)
     const tool = method === "tools/call" ? params.name : undefined
@@ -257,7 +333,7 @@ export class Gateway {
     const e = this.entry(s, caller.user)
     let extra: Headers | undefined
     if (typeof tool === "string") {
-      const data = await this.catalog(s, caller.user)
+      const data = e.data ?? (await this.catalog(s, caller.user))
       if (!this.registry.allowed(caller, id, tool))
         throw new RpcError(-32602, "Unknown server or tool")
       const schema = data.tools.find((t) => t.name === tool)?.inputSchema
@@ -266,17 +342,9 @@ export class Gateway {
         for (const [k, v] of extra)
           if (headers.get(k) !== v) throw new RpcError(-32020, "Header mismatch")
     }
-    try {
-      return await e.client.call(
-        method,
-        params,
-        signal ?? AbortSignal.timeout(120000),
-        extra,
-        progress,
-      )
-    } catch (error) {
-      if (!signal?.aborted && !(error instanceof RpcError)) this.failed(e, error)
-      throw error
-    }
+    const signals = [AbortSignal.timeout(120000)]
+    if (signal) signals.push(signal)
+    if (caller.signal) signals.push(caller.signal)
+    return e.client.call(method, params, AbortSignal.any(signals), extra, progress, limit)
   }
 }

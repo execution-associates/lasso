@@ -80,7 +80,8 @@ export const SaveServer = Command.make(
       return result.ok ? M.Saved() : M.Failed({ reason: result.reason })
     }),
 )
-const reference = "Enter a value or a reference such as op://vault/item/field or env:NAME."
+const reference =
+  "Typed values work anywhere. References like op://vault/item/field or env:NAME only work when you open lasso locally."
 export const ServerForm = Html.component({
   name: "GatewayServerForm",
   props: S.Struct({ server: S.NullOr(GatewayView), ids: S.Array(S.String), callback: S.String }),
@@ -154,6 +155,10 @@ export const ServerForm = Html.component({
   view: (h, m) => {
     const d = m.draft,
       s = h.props.server
+    const hasReference = [d.bearer, d.clientSecret, ...d.headers.map((x) => x.value)].some(
+      (value) => /^(op:\/\/|env:)/.test(value.trim()),
+    )
+    const inlineError = hasReference && m.error && ErrorLine(h, m.error)
     const field = (key: typeof Field.Type, label: string, hint = "", secret = false) =>
       FormRow(
         h,
@@ -169,6 +174,7 @@ export const ServerForm = Html.component({
           .value(d[key])
           .on("input", ({ value }) => M.Edited({ field: key, value })),
         hint && Hint(h, hint),
+        secret && inlineError,
       )
     const keep =
       s?.auth === d.auth && s.secretSet ? "Set. Leave blank to keep or enter a replacement. " : ""
@@ -268,6 +274,7 @@ export const ServerForm = Html.component({
                   ),
                   Button(h, { label: "Add header" }).on("click", M.AddedHeader()),
                   Hint(h, keep + reference + " Replacing headers replaces the whole set."),
+                  inlineError,
                 ),
               d.auth === "oauth" &&
                 field("clientId", "Client ID", "Leave blank for dynamic client registration."),
@@ -276,9 +283,11 @@ export const ServerForm = Html.component({
                 field(
                   "clientSecret",
                   "Client secret",
-                  s?.clientSecretSet
+                  (s?.clientSecretSet
                     ? "Set. Leave blank to keep or type a replacement."
-                    : "Optional for public clients.",
+                    : "Optional for public clients.") +
+                    " " +
+                    reference,
                   true,
                 ),
               d.auth === "oauth" && field("scopes", "Scopes", "Optional, separated by spaces."),
@@ -310,7 +319,7 @@ export const ServerForm = Html.component({
             .children(
               "Changing the URL, authentication, credential mode, OAuth client or scopes clears saved credentials for all users.",
             ),
-        m.error && ErrorLine(h, m.error),
+        !hasReference && m.error && ErrorLine(h, m.error),
         h.div
           .class("flex gap-2")
           .children(

@@ -147,6 +147,7 @@ async function dispatch(
       }
 }
 
+const inFlight = new WeakMap<Gateway, Map<string, Set<AbortController>>>()
 export async function serveGateway(
   request: Request,
   gateway: Gateway,
@@ -167,7 +168,9 @@ export async function serveGateway(
     return new Response("not found", { status: 404 })
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "POST" } })
-  let id: unknown = null
+  let id: unknown = null,
+    validating = false,
+    modernRequest = false
   try {
     const msg = object(
       await request.json().catch(() => {
@@ -180,26 +183,59 @@ export async function serveGateway(
       (msg.id !== undefined && typeof msg.id !== "number" && typeof msg.id !== "string")
     )
       throw new RpcError(-32600, "Invalid request")
-    if (msg.id === undefined) return new Response(null, { status: 202 })
+    const key = (requestId: unknown) =>
+      JSON.stringify([
+        caller.user,
+        caller.principal,
+        path,
+        request.headers.get("Mcp-Session-Id"),
+        requestId,
+      ])
+    const calls = inFlight.get(gateway) ?? new Map<string, Set<AbortController>>()
+    inFlight.set(gateway, calls)
+    if (msg.id === undefined) {
+      if (msg.method === "notifications/cancelled") {
+        const matching = calls.get(key(object(msg.params).requestId))
+        if (matching?.size === 1) for (const c of matching) c.abort()
+      }
+      return new Response(null, { status: 202 })
+    }
     id = msg.id
+    validating = true
     const params = object(msg.params),
       modern = validateVersion(request.headers, msg.method, params)
+    validating = false
+    modernRequest = modern
+    const controller = new AbortController(),
+      requestKey = key(id)
     const method = msg.method
     const run = async (progress?: Progress) => {
-      const result = await dispatch(
-        gateway,
-        caller,
-        method,
-        params,
-        localOnly,
-        path === "/gw/mcp" &&
-          active(gateway.registry.settings().codeMode, url.searchParams.get("codemode")),
-        direct,
-        modern ? request.headers : undefined,
-        extension,
-        progress,
-      )
-      return { jsonrpc: "2.0", id, result: modern ? { resultType: "complete", ...result } : result }
+      const matching = calls.get(requestKey) ?? new Set<AbortController>()
+      calls.set(requestKey, matching)
+      matching.add(controller)
+      try {
+        const result = await dispatch(
+          gateway,
+          { ...caller, signal: AbortSignal.any([request.signal, controller.signal]) },
+          method,
+          params,
+          localOnly,
+          path === "/gw/mcp" &&
+            active(gateway.registry.settings().codeMode, url.searchParams.get("codemode")),
+          direct,
+          modern ? request.headers : undefined,
+          extension,
+          progress,
+        )
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: modern ? { resultType: "complete", ...result } : result,
+        }
+      } finally {
+        matching.delete(controller)
+        if (!matching.size) calls.delete(requestKey)
+      }
     }
     // Progress is scoped to a single POST. No general notification channel is advertised.
     if (
@@ -225,6 +261,7 @@ export async function serveGateway(
         },
         cancel() {
           closed = true
+          controller.abort()
         },
       })
       return new Response(stream, {
@@ -235,9 +272,12 @@ export async function serveGateway(
   } catch (error) {
     const body = failure(id, error)
     return Response.json(body, {
-      status: [-32020, -32021, -32022, -32700, -32600, -32602].includes(body.error.code)
-        ? 400
-        : 200,
+      status:
+        validating ||
+        (id === null && body.error.code === -32700) ||
+        (modernRequest && [-32020, -32021, -32022].includes(body.error.code))
+          ? 400
+          : 200,
     })
   }
 }

@@ -18,6 +18,17 @@ export const uri = "file:///docs/a%20b?rev=5#start"
 export function upstream() {
   const state = {
     calls: 0,
+    deletes: 0,
+    pongs: 0,
+    lists: 0,
+    listFailure: false,
+    transient: false,
+    noResource: false,
+    cancelled: false,
+    failCall: 0,
+    operationError: false,
+    toolError: false,
+    blockCall: false,
     sessions: 0,
     lost: false,
     refreshes: 0,
@@ -35,11 +46,17 @@ export function upstream() {
     port: 0,
     async fetch(req) {
       const { origin, pathname: path } = new URL(req.url)
+      if (req.method === "DELETE") {
+        state.deletes++
+        return new Response(null, { status: 204 })
+      }
       const bad = (status = 400) => new Response("private-diagnostic", { status })
       if (path === "/protected") {
         state.metadata++
+        if (state.noResource) return bad(404)
         return Response.json({ resource: origin + "/oauth", authorization_servers: [origin] })
       }
+      if (path.startsWith("/.well-known/oauth-protected-resource")) return bad(404)
       if (path === "/.well-known/oauth-authorization-server")
         return Response.json({
           issuer: origin,
@@ -70,7 +87,9 @@ export function upstream() {
         if (body.get("grant_type") === "refresh_token") {
           state.refreshes++
           await Bun.sleep(25)
-          if (state.fail || body.get("refresh_token") !== "private-refresh") return bad()
+          if (state.transient) return bad(503)
+          if (state.fail || body.get("refresh_token") !== "private-refresh")
+            return Response.json({ error: "invalid_grant" }, { status: 400 })
           state.reject = false
         } else if (
           body.get("code") !== "good" ||
@@ -102,7 +121,11 @@ export function upstream() {
         })
       if (path === "/bearer" && state.auth !== "Bearer private-typed") return bad(401)
       if (path === "/headers" && req.headers.get("x-key") !== "private-typed") return bad(401)
-      const { id, method, params } = await req.json()
+      const { id, method, params, result } = await req.json()
+      if (id === "ping") {
+        if (result && Object.keys(result).length === 0) state.pongs++
+        return new Response(null, { status: 202 })
+      }
       const info = {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         instructions: "Keep the original names",
@@ -112,7 +135,7 @@ export function upstream() {
         const msg = { jsonrpc: "2.0", id, result }
         if (path === "/sse" && method !== "initialize")
           return new Response(
-            `: keepalive\r\n\r\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":7,"progress":1}}\r\n\r\ndata: ${JSON.stringify(msg)}\r\n\r\n`,
+            `data: {"jsonrpc":"2.0","id":"ping","method":"ping"}\n\n: keepalive\r\n\r\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":7,"progress":1}}\r\n\r\ndata: ${JSON.stringify(msg)}\r\n\r\n`,
             { headers: { "Content-Type": "text/event-stream" } },
           )
         return Response.json(msg, headers ? { headers } : undefined)
@@ -133,7 +156,7 @@ export function upstream() {
           })
         if (method === "tools/call" && req.headers.get("Mcp-Name") !== params.name) return bad()
       } else {
-        if (method === "server/discover") return bad()
+        if (method === "server/discover") return bad(path === "/sse" ? 500 : 400)
         if (method === "initialize") {
           state.sessions++
           return reply(
@@ -148,8 +171,19 @@ export function upstream() {
         if (req.headers.get("Mcp-Protocol-Version") !== "2025-06-18") return bad()
         if (method === "notifications/initialized") return new Response(null, { status: 202 })
       }
+      if (state.operationError && ["tools/call", "prompts/get", "resources/read"].includes(method))
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32602, message: "Missing record id", data: { private: true } },
+          },
+          { status: 400 },
+        )
       switch (method) {
         case "tools/list":
+          state.lists++
+          if (state.listFailure) return bad(500)
           return reply(
             params.cursor
               ? { tools: [{ ...tool, name: "write" }] }
@@ -157,6 +191,16 @@ export function upstream() {
           )
         case "tools/call":
           state.calls++
+          if (state.blockCall)
+            return new Promise<Response>((resolve) =>
+              req.signal.addEventListener("abort", () => {
+                state.cancelled = true
+                resolve(bad())
+              }),
+            )
+          if (state.failCall) return bad(state.failCall)
+          if (state.toolError)
+            return reply({ isError: true, content: [{ type: "text", text: "Record not found" }] })
           return params.name === "look_up" ? reply(output) : bad()
         case "prompts/list":
           return reply({ prompts: [{ name: "draft_it" }] })

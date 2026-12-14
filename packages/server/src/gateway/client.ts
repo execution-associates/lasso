@@ -1,7 +1,9 @@
 import type { GatewayServer } from "@lasso/protocol"
-import type { Credentials } from "./credentials.ts"
+import { TransientAuthError, type Credentials } from "./credentials.ts"
 import { NeedsAuth } from "./registry.ts"
 import {
+  boundedBody,
+  maxResponseBytes,
   type Fields,
   type Progress,
   identity,
@@ -15,24 +17,40 @@ import {
 } from "./protocol.ts"
 
 class SessionLost extends Error {}
-class LegacyOnly extends Error {}
+function upstreamError(value: unknown, secrets: string[]) {
+  const { code, message } = object(value)
+  const sensitive =
+    /(?:bearer|basic)\s+\S+|(?:authorization|api[_-]?key|token|password|secret)["']?\s*[:=]|op:\/\//i
+  const text =
+    typeof message === "string" &&
+    !sensitive.test(message) &&
+    !secrets.some((v) => v && message.includes(v))
+      ? message
+      : "Upstream request failed"
+  return new RpcError(typeof code === "number" ? code : -32603, text)
+}
 interface Session {
   version: string
   id: string | null
+  headers?: Headers
   info: Fields
 }
 
-async function* events(res: Response) {
+async function* events(res: Response, limit: number) {
+  const body = boundedBody(res, limit)
   if (!res.headers.get("content-type")?.includes("text/event-stream")) {
-    yield object(await res.json())
+    yield object(await new Response(body).json())
     return
   }
-  if (!res.body) throw new Error()
+
   let buffer = ""
-  for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
-    buffer += chunk
+  const delimiter = /\r?\n\r?\n/g
+  const decoder = new TextDecoder()
+  for await (const chunk of body) {
+    delimiter.lastIndex = Math.max(0, buffer.length - 3)
+    buffer += decoder.decode(chunk, { stream: true })
     for (;;) {
-      const end = /\r?\n\r?\n/.exec(buffer)
+      const end = delimiter.exec(buffer)
       if (!end) break
       const data = buffer
         .slice(0, end.index)
@@ -40,7 +58,8 @@ async function* events(res: Response) {
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).trimStart())
         .join("\n")
-      buffer = buffer.slice(end.index + end[0].length)
+      buffer = buffer.slice(delimiter.lastIndex)
+      delimiter.lastIndex = 0
       if (data) yield object(JSON.parse(data))
     }
   }
@@ -57,16 +76,35 @@ export class Client {
   ) {}
   close() {
     this.lifetime.abort()
+    this.rediscover()
   }
-  // Refresh instructions and capabilities as well as list pages. Existing calls
-  // retain their session until their own response stream ends.
+  private release(session: Session) {
+    if (!session.id || !session.headers) return
+    const headers = new Headers(session.headers)
+    headers.set("Mcp-Session-Id", session.id)
+    headers.set("MCP-Protocol-Version", session.version)
+    void fetch(this.server.url, {
+      method: "DELETE",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    })
+      .then((r) => r.body?.cancel())
+      .catch(() => {})
+  }
   rediscover() {
+    void this.session?.then(
+      (s) => this.release(s),
+      () => {},
+    )
     this.session = undefined
   }
   private async post(body: Fields, session: Session, signal: AbortSignal, extra?: Headers) {
     const method = String(body.method)
     const send = async (rejected?: string) => {
       const headers = await this.credentials.headers(this.server, this.user, rejected)
+      const secrets = Array.from(headers.values(), (v) => v.replace(/^Bearer /i, ""))
+      if (method === "initialize") session.headers = new Headers(headers)
       headers.set("Content-Type", "application/json")
       headers.set("Accept", "application/json, text/event-stream")
       if (session.version === modern) {
@@ -82,43 +120,31 @@ export class Client {
         signal: AbortSignal.any([this.lifetime.signal, signal]),
         redirect: "error",
       })
-      return { res, token: headers.get("authorization") }
+      return { res, token: headers.get("authorization"), secrets }
     }
-    let { res, token } = await send()
+    let { res, token, secrets } = await send()
+    if (res.status === 401 || res.status === 403) this.credentials.forgetRefs(this.server.id)
     if (res.status === 401 && token && this.server.auth === "oauth") {
       await res.body?.cancel()
-      res = (await send(token)).res
+      const retry = await send(token)
+      res = retry.res
+      secrets = retry.secrets
     }
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel()
+      this.credentials.forgetRefs(this.server.id)
       throw new NeedsAuth()
     }
     if (res.status === 404 && session.id) {
       await res.body?.cancel()
       throw new SessionLost()
     }
-    if (method === "server/discover" && res.status === 400) {
-      const error = object(object(await res.json().catch(() => null)).error)
-      const supported = object(error.data).supported
-      if (
-        error.code === -32020 ||
-        error.code === -32021 ||
-        (error.code === -32022 &&
-          (!Array.isArray(supported) || !legacy.some((v) => supported.includes(v))))
-      )
-        throw new Error()
-      throw new LegacyOnly()
-    }
-    if (res.status === 400) {
-      const error = object(object(await res.json().catch(() => null)).error)
-      if (error.code === -32602) throw new RpcError(-32602, "Invalid upstream parameters")
-      throw new Error()
-    }
     if (!res.ok) {
-      await res.body?.cancel()
+      const error = object(await new Response(boundedBody(res)).json().catch(() => null)).error
+      if (error) throw upstreamError(error, secrets)
       throw new Error()
     }
-    return res
+    return { res, secrets }
   }
   private async rpc(
     method: string,
@@ -127,6 +153,7 @@ export class Client {
     signal: AbortSignal,
     extra?: Headers,
     progress?: Progress,
+    limit = maxResponseBytes,
   ) {
     const id = crypto.randomUUID()
     if (session.version !== modern && params._meta) {
@@ -135,17 +162,28 @@ export class Client {
         delete meta[prefix + key]
       params = { ...params, _meta: meta }
     }
-    const res = await this.post({ jsonrpc: "2.0", id, method, params }, session, signal, extra)
+    const { res, secrets } = await this.post(
+      { jsonrpc: "2.0", id, method, params },
+      session,
+      signal,
+      extra,
+    )
     if (method === "initialize") session.id = res.headers.get("Mcp-Session-Id")
-    for await (const msg of events(res)) {
+    for await (const msg of events(res, limit)) {
       if (typeof msg.method === "string") {
         if (msg.id !== undefined && session.version !== modern) {
           const declined = await this.post(
-            { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Unsupported request" } },
+            msg.method === "ping"
+              ? { jsonrpc: "2.0", id: msg.id, result: {} }
+              : {
+                  jsonrpc: "2.0",
+                  id: msg.id,
+                  error: { code: -32601, message: "Unsupported request" },
+                },
             session,
             signal,
           )
-          await declined.body?.cancel()
+          await declined.res.body?.cancel()
         } else if (msg.method.endsWith("/list_changed")) this.changed()
         else if (
           msg.method === "notifications/progress" &&
@@ -155,12 +193,7 @@ export class Client {
         continue
       }
       if (msg.id !== id) continue
-      if (msg.error) {
-        const code = object(msg.error).code
-        if (method === "server/discover" && (code === -32601 || code === -32600 || code === -32002))
-          throw new LegacyOnly()
-        throw new RpcError(typeof code === "number" ? code : -32603, "Upstream request failed")
-      }
+      if (msg.error) throw upstreamError(msg.error, secrets)
       if (!msg.result || typeof msg.result !== "object") throw new Error()
       return object(msg.result)
     }
@@ -169,32 +202,42 @@ export class Client {
   private async open(signal: AbortSignal) {
     const session: Session = { version: modern, id: null, info: {} }
     try {
-      const info = await this.rpc("server/discover", {}, session, signal)
-      if (!Array.isArray(info.supportedVersions)) throw new LegacyOnly()
+      const info = await this.rpc(
+        "server/discover",
+        {},
+        session,
+        AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      )
+      if (!Array.isArray(info.supportedVersions)) throw new Error()
       if (!info.supportedVersions.includes(modern)) throw new Error()
       session.info = { ...info, serverInfo: object(info._meta)[prefix + "serverInfo"] ?? identity }
       return session
     } catch (e) {
-      if (!(e instanceof LegacyOnly)) throw e
+      if (e instanceof NeedsAuth || e instanceof TransientAuthError || signal.aborted) throw e
     }
     session.version = ""
-    const init = await this.rpc(
-      "initialize",
-      { clientInfo: identity, capabilities: {}, protocolVersion: legacy[0] },
-      session,
-      signal,
-    )
-    if (typeof init.protocolVersion !== "string" || !legacy.includes(init.protocolVersion))
-      throw new Error()
-    session.info = init
-    session.version = init.protocolVersion
-    const ack = await this.post(
-      { jsonrpc: "2.0", method: "notifications/initialized" },
-      session,
-      signal,
-    )
-    await ack.body?.cancel()
-    return session
+    try {
+      const init = await this.rpc(
+        "initialize",
+        { clientInfo: identity, capabilities: {}, protocolVersion: legacy[0] },
+        session,
+        signal,
+      )
+      if (typeof init.protocolVersion !== "string" || !legacy.includes(init.protocolVersion))
+        throw new Error()
+      session.info = init
+      session.version = init.protocolVersion
+      const ack = await this.post(
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        session,
+        signal,
+      )
+      await ack.res.body?.cancel()
+      return session
+    } catch (e) {
+      this.release(session)
+      throw e
+    }
   }
   connect(signal: AbortSignal) {
     if (!this.session) {
@@ -212,14 +255,15 @@ export class Client {
     signal: AbortSignal,
     extra?: Headers,
     progress?: Progress,
+    limit = maxResponseBytes,
   ) {
     const connecting = this.connect(signal)
     try {
-      return await this.rpc(method, params, await connecting, signal, extra, progress)
+      return await this.rpc(method, params, await connecting, signal, extra, progress, limit)
     } catch (e) {
-      if (!(e instanceof SessionLost)) throw e
-      if (this.session === connecting) this.session = undefined
-      return this.rpc(method, params, await this.connect(signal), signal, extra, progress)
+      if (!(e instanceof SessionLost || (e instanceof RpcError && e.code === -32022))) throw e
+      if (this.session === connecting) this.rediscover()
+      return this.rpc(method, params, await this.connect(signal), signal, extra, progress, limit)
     }
   }
 }

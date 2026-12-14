@@ -23,9 +23,7 @@ export function gatewayCaller(
 ): Caller | undefined {
   const auth = request.headers.get("authorization")
   if (role === "access")
-    return identity && mcpAdmitted(identity, admins, auth)
-      ? { user: identity.email.toLowerCase() }
-      : undefined
+    return identity && mcpAdmitted(identity, admins, auth) ? { ...owner, access: true } : undefined
   if (auth) {
     const token = /^Bearer\s+(lbt_\S+)$/i.exec(auth)?.[1]
     const bot = token && botOf(token)

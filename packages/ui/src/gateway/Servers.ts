@@ -33,7 +33,7 @@ const Details = Command.make("gateway/Details", { args: { id: S.String } }, ({ i
       ? access.value.grants
           .filter((g) => g.kind === "server" && g.target === id)
           .map((g) => g.principal)
-          .join(", ") || "Nobody"
+          .join(", ") || "None"
       : access.reason
     return DetailMessage.Loaded({ catalog: detail.value, who })
   }),
@@ -57,7 +57,7 @@ const ServerDetails = Html.component({
       h.div.children(
         h.h4.class("font-medium text-strong").children(`${label} · ${items.length}`),
         h.ul
-          .class("max-h-64 overflow-y-auto")
+          .class("max-h-pre overflow-y-auto")
           .children(
             items.map((x) =>
               h.li
@@ -70,10 +70,10 @@ const ServerDetails = Html.component({
     return h.div
       .class("flex flex-col gap-2 text-12 wrap-anywhere text-muted")
       .children(
-        h.p.children(`Granted to ${m.who}`),
+        h.p.children(`Explicit grants · ${m.who}. See Grants for inherited access.`),
         c.server.description && h.p.children(c.server.description),
         c.instructions &&
-          h.p.class("max-h-48 overflow-y-auto whitespace-pre-wrap").children(c.instructions),
+          h.p.class("max-h-pre overflow-y-auto whitespace-pre-wrap").children(c.instructions),
         entries("Tools", c.tools),
         entries("Prompts", c.prompts),
       )
@@ -86,6 +86,11 @@ export const ServerMessage = UiSchema.TaggedEnum({
   LoadedCallback: { callback: S.String },
   FailedLoad: { reason: S.String },
   Ticked: {},
+  Returned: {},
+  ClickedSignInAll: {},
+  ClickedSkip: {},
+  ClickedStop: {},
+  ClickedContinue: {},
   Filtered: { query: S.String },
   Toggled: { id: S.String },
   ClickedEdit: { server: S.NullOr(GatewayView) },
@@ -171,6 +176,9 @@ const RefreshAll = Command.make(
       return M.Completed({ error: errors.join(" · ") })
     }),
 )
+const needsSignIn = (s: GatewayView) => s.enabled && s.auth === "oauth" && s.status === "needs_auth"
+const statusLabel = (s: GatewayView["status"]) => (s === "needs_auth" ? "needs sign-in" : s)
+const finished = { queue: [], total: 0, returned: false }
 export const Servers = Html.component({
   name: "GatewayServers",
   props: S.Struct({}),
@@ -185,6 +193,9 @@ export const Servers = Html.component({
     expanded: S.String,
     confirming: S.String,
     busy: S.String,
+    queue: S.Array(S.String),
+    total: S.Number,
+    returned: S.Boolean,
     authorizing: S.Array(S.String),
     editing: S.Boolean,
     server: S.NullOr(GatewayView),
@@ -200,12 +211,37 @@ export const Servers = Html.component({
       expanded: "",
       confirming: "",
       busy: "",
+      ...finished,
       authorizing: [],
       editing: false,
       server: null,
     }).run(LoadServers.make(), Callback.make()),
   update: {
     Loaded: ($, { servers }) => {
+      const { queue, returned, busy } = $.model
+      const current = servers.find((s) => s.id === queue[0])
+      if (
+        queue.length &&
+        returned &&
+        !busy &&
+        (!current || !current.enabled || current.status === "connected")
+      ) {
+        const rest = queue
+          .slice(1)
+          .filter((id) => servers.some((s) => s.id === id && needsSignIn(s)))
+        const next = servers.find((s) => s.id === rest[0])
+        const patch = {
+          servers,
+          loadError: "",
+          error: "",
+          authorizing: $.model.authorizing.filter((id) => id !== queue[0]),
+        }
+        return next
+          ? $.evolve({ ...patch, queue: rest, returned: false, busy: next.id }).run(
+              RunAction.make({ action: "Connect", server: next }),
+            )
+          : $.evolve({ ...patch, ...finished })
+      }
       // OAuth invalidates the catalog. Sync the newly authorized server once,
       // so a successful callback does not leave it marked as unsynced.
       const pending = $.model.authorizing.filter((id) =>
@@ -214,7 +250,8 @@ export const Servers = Html.component({
         ),
       )
       const server = servers.find(
-        (s) => pending.includes(s.id) && s.secretSet && s.lastSync === null,
+        (s) =>
+          pending.includes(s.id) && s.status !== "syncing" && s.secretSet && s.lastSync === null,
       )
       if (!server || $.model.busy) return $.evolve({ servers, loadError: "", authorizing: pending })
       return $.evolve({
@@ -228,6 +265,40 @@ export const Servers = Html.component({
       $.evolve({ busy: "", authorizing: (ids) => [...new Set([...ids, id])] }),
     LoadedCallback: ($, { callback }) => $.evolve({ callback }),
     FailedLoad: ($, { reason }) => $.evolve({ loadError: reason }),
+    Returned: ($) => $.evolve({ returned: true }).run(LoadServers.make()),
+    ClickedSignInAll: ($) => {
+      const targets = $.model.servers?.filter(needsSignIn) ?? []
+      const server = targets[0]
+      if (!server || $.model.busy) return $.model
+      return $.evolve({
+        queue: targets.map((s) => s.id),
+        total: targets.length,
+        returned: false,
+        busy: server.id,
+        error: "",
+        confirming: "",
+      }).run(RunAction.make({ action: "Connect", server }))
+    },
+    ClickedStop: ($) => $.evolve({ ...finished, error: "" }),
+    ClickedSkip: ($) => {
+      const queue = $.model.queue
+        .slice(1)
+        .filter((id) => $.model.servers?.some((s) => s.id === id && needsSignIn(s)))
+      const server = $.model.servers?.find((s) => s.id === queue[0])
+      return server
+        ? $.evolve({ queue, returned: false, busy: server.id, error: "" }).run(
+            RunAction.make({ action: "Connect", server }),
+          )
+        : $.evolve({ ...finished, error: "" })
+    },
+    ClickedContinue: ($) => {
+      const server = $.model.servers?.find((s) => s.id === $.model.queue[0])
+      return server
+        ? $.evolve({ returned: false, busy: server.id, error: "" }).run(
+            RunAction.make({ action: "Connect", server }),
+          )
+        : $.model
+    },
     Ticked: ($) => $.run(LoadServers.make()),
     Filtered: ($, { query }) => $.evolve({ query }),
     Toggled: ($, { id }) => $.evolve({ expanded: id === $.model.expanded ? "" : id }),
@@ -248,13 +319,16 @@ export const Servers = Html.component({
       ),
     Completed: ($, { error }) => $.evolve({ busy: "", error }).run(LoadServers.make()),
   },
-  subscriptions: () => [
-    HtmlSubscription.onWindow("focus", () => M.Ticked()),
-    Subscription.make("poll", "20 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => M.Ticked()),
-      ),
+  subscriptions: ({ model: m }) => [
+    HtmlSubscription.onWindow("focus", () => M.Returned()),
+    Subscription.make(
+      "poll",
+      m.queue.length || m.servers?.some((s) => s.status === "syncing") ? "3 seconds" : "20 seconds",
+      (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => M.Ticked()),
+        ),
     ),
   ],
   view: (h, m) => {
@@ -274,10 +348,12 @@ export const Servers = Html.component({
           onEmit: { Saved: () => M.SavedForm(), Cancelled: () => M.CancelledForm() },
         }),
       )
+    const active = m.queue[0]
+    const locked = !!m.busy || !!active
     const count = (status: GatewayView["status"]) =>
       servers.filter((s) => s.status === status).length
     const shown = servers.filter((s) =>
-      `${s.id} ${s.name} ${s.url} ${s.status.replace("_", " ")}`
+      `${s.id} ${s.name} ${s.url} ${statusLabel(s.status)}`
         .toLowerCase()
         .includes(m.query.trim().toLowerCase()),
     )
@@ -286,7 +362,7 @@ export const Servers = Html.component({
         open = m.expanded === id
       const actionButton = (action: typeof Action.Type) =>
         Button(h, { kind: "link", label: action, ariaLabel: `${action} ${id}` })
-          .disabled(!!m.busy)
+          .disabled(locked)
           .on("click", M.Requested({ server, action }))
       return h.li
         .key(id)
@@ -306,7 +382,7 @@ export const Servers = Html.component({
                     : status === "error"
                       ? "error"
                       : "quiet",
-                status.replace("_", " "),
+                statusLabel(status),
               ),
               m.busy === id && Loading(h, "Working…"),
             ),
@@ -320,12 +396,16 @@ export const Servers = Html.component({
             Button(h, { label: open ? "Hide details" : "Details", ariaLabel: `Details for ${id}` })
               .attr("aria-expanded", String(open))
               .on("click", M.Toggled({ id })),
-            auth === "oauth" && enabled && actionButton("Connect"),
+            needsSignIn(server)
+              ? Button(h, { kind: "primary", label: "Sign in", ariaLabel: `Sign in to ${id}` })
+                  .disabled(locked)
+                  .on("click", M.Requested({ action: "Connect", server }))
+              : auth === "oauth" && enabled && actionButton("Connect"),
             auth !== "none" && server.secretSet && actionButton("Disconnect"),
             enabled && actionButton("Refresh"),
             actionButton(enabled ? "Disable" : "Enable"),
             Button(h, { kind: "link", label: "Edit", ariaLabel: `Edit ${id}` })
-              .disabled(!!m.busy)
+              .disabled(locked)
               .on("click", M.ClickedEdit({ server })),
             m.confirming === id
               ? Confirm(h, {
@@ -336,7 +416,7 @@ export const Servers = Html.component({
                   cancel: M.ClickedRemove({ id: "" }),
                 })
               : Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${id}` })
-                  .disabled(!!m.busy)
+                  .disabled(locked)
                   .on("click", M.ClickedRemove({ id })),
           ),
           open && ServerDetails(h, { key: `${id}-${lastSync}`, props: { id } }),
@@ -346,16 +426,37 @@ export const Servers = Html.component({
       h,
       {
         title: "Servers",
-        description: `${count("connected")} connected · ${count("needs_auth")} need auth · ${count("error")} errors · ${count("disabled")} disabled`,
+        description: `${count("connected")} connected · ${count("needs_auth")} ${count("needs_auth") === 1 ? "needs" : "need"} sign-in · ${count("syncing")} syncing · ${count("error")} ${count("error") === 1 ? "error" : "errors"}${count("disabled") ? ` · ${count("disabled")} disabled` : ""}`,
         actions: [
           Button(h, { label: "Refresh all", pending: m.busy === "*" })
-            .disabled(!!m.busy || !servers.some((s) => s.enabled))
+            .disabled(locked || !servers.some((s) => s.enabled))
             .on("click", M.ClickedRefreshAll()),
           Button(h, { kind: "primary", label: "Add server" })
-            .disabled(!!m.busy)
+            .disabled(locked)
             .on("click", M.ClickedEdit({ server: null })),
         ],
       },
+      active
+        ? h.div.class("flex flex-wrap items-center gap-2 text-13").children(
+            h.span
+              .attr("role", "status")
+              .class("mr-auto wrap-anywhere")
+              .children(`Sign in to ${active} · ${m.total - m.queue.length + 1} of ${m.total}`),
+            !!m.error &&
+              Button(h, { kind: "primary", label: "Continue" })
+                .disabled(!!m.busy)
+                .on("click", M.ClickedContinue()),
+            Button(h, { label: "Skip" }).disabled(!!m.busy).on("click", M.ClickedSkip()),
+            Button(h, { kind: "quiet", label: "Stop" })
+              .disabled(!!m.busy)
+              .on("click", M.ClickedStop()),
+          )
+        : servers.some(needsSignIn) &&
+            h.div.children(
+              Button(h, { label: "Sign in to all" })
+                .disabled(locked)
+                .on("click", M.ClickedSignInAll()),
+            ),
       m.loadError && ErrorLine(h, m.loadError),
       m.error && ErrorLine(h, m.error),
       !!servers.length &&

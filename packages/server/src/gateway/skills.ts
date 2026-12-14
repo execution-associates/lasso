@@ -1,13 +1,6 @@
 import { createHash } from "node:crypto"
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readSync,
-} from "node:fs"
+import { constants, type Dirent } from "node:fs"
+import { mkdir, open, readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { parse } from "yaml"
@@ -82,18 +75,33 @@ function frontmatter(text: string, name: string) {
 }
 // Keep parent directories open while traversing on Linux. Replacing a name with a
 // link cannot redirect the next open. On Darwin O_NOFOLLOW_ANY checks all components.
-function withDirectory<T>(path: string, fn: (path: string) => T) {
-  const fd = openSync(
+async function withDirectory<T>(path: string, fn: (path: string, stamp: string) => Promise<T>) {
+  const fd = await open(
     path,
     constants.O_DIRECTORY | constants.O_NOFOLLOW | (process.platform === "darwin" ? 0x20000000 : 0),
   )
   try {
-    return fn(process.platform === "linux" ? `/proc/self/fd/${fd}` : path)
+    const stat = await fd.stat()
+    return await fn(
+      process.platform === "linux" ? `/proc/self/fd/${fd.fd}` : path,
+      `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`,
+    )
   } finally {
-    closeSync(fd)
+    await fd.close()
   }
 }
-function scan(root: string, name: string): Local | undefined {
+interface Index {
+  dirs: Map<string, { stamp: string; entries: Dirent[] }>
+  files: Map<string, { stamp: string; content: Fields; resource: Fields; binary: boolean }>
+}
+const newIndex = (): Index => ({ dirs: new Map(), files: new Map() })
+async function scan(
+  root: string,
+  name: string,
+  previous: Index,
+  next: Index,
+  link: boolean,
+): Promise<Local | undefined> {
   const dir = join(root, name),
     base = `skill://${name}`
   const files = new Map<string, Fields>(),
@@ -103,73 +111,91 @@ function scan(root: string, name: string): Local | undefined {
     description = "",
     problem = "",
     metadata: Fields | undefined
-  function visit(path: string, uri: string): boolean {
-    return withDirectory(path, (parent) => {
+  async function visit(path: string, uri: string): Promise<boolean> {
+    return withDirectory(path, async (parent, stamp) => {
       const children: Fields[] = []
       directories.set(uri, children)
-      const entries = readdirSync(parent, { withFileTypes: true }).toSorted((a, b) =>
-        a.name.localeCompare(b.name),
-      )
+      const key = join(root, uri),
+        cached = previous.dirs.get(key)
+      const entries =
+        cached?.stamp === stamp
+          ? cached.entries
+          : (await readdir(parent, { withFileTypes: true })).toSorted((a, b) =>
+              a.name.localeCompare(b.name),
+            )
+      next.dirs.set(key, { stamp, entries })
       if (uri === base && !entries.some((e) => e.name === "SKILL.md")) return false
       for (const entry of entries) {
         const file = join(parent, entry.name),
           child = uri + "/" + encodeURIComponent(entry.name)
         if (entry.isDirectory()) {
           if (directories.size >= 1024) throw new Error("Too many directories")
-          visit(file, child)
+          await visit(file, child)
           children.push({ name: entry.name, uri: child, mimeType: "inode/directory" })
           continue
         }
         if (!entry.isFile()) throw new Error("Symlinks and special files are not supported")
         if (files.size >= 512) throw new Error("Exceeds 512 files")
-        const fd = openSync(
+        const fd = await open(
           file,
           constants.O_NOFOLLOW |
             constants.O_NONBLOCK |
             (process.platform === "darwin" ? 0x20000000 : 0),
         )
-        let data: Buffer
+        let size = 0
+        const pathKey = join(root, child)
+        let item = previous.files.get(pathKey)
         try {
-          const stat = fstatSync(fd)
-          if (!stat.isFile() || bytes + stat.size > maxBytes)
+          const stat = await fd.stat()
+          size = stat.size
+          if (!stat.isFile() || bytes + size > maxBytes)
             throw new Error("Invalid file or exceeds 16 MiB")
-          data = Buffer.alloc(stat.size)
-          let offset = 0
-          while (offset < data.length) {
-            const n = readSync(fd, data, offset, data.length - offset, null)
-            if (!n) throw new Error("File changed while reading")
-            offset += n
+          const stamp = `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${size}`
+          if (item?.stamp !== stamp) {
+            const data = Buffer.alloc(size)
+            let offset = 0
+            while (offset < size) {
+              const { bytesRead } = await fd.read(data, offset, size - offset, null)
+              if (!bytesRead) throw new Error("File changed while reading")
+              offset += bytesRead
+            }
+            const after = await fd.stat()
+            if (after.size !== size || after.ctimeMs !== stat.ctimeMs)
+              throw new Error("File changed while reading")
+            const text = data.toString("utf8"),
+              binary = data.includes(0) || !Buffer.from(text).equals(data)
+            const mimeType = entry.name.endsWith(".md")
+              ? "text/markdown"
+              : binary
+                ? "application/octet-stream"
+                : "text/plain"
+            const content = {
+              uri: child,
+              mimeType,
+              ...(binary ? { blob: data.toString("base64") } : { text }),
+            }
+            item = { stamp, content, resource: digest(child, data), binary }
           }
-          if (fstatSync(fd).size !== stat.size) throw new Error("File changed while reading")
         } finally {
-          closeSync(fd)
+          await fd.close()
         }
-        bytes += data.length
-        if (bytes > maxBytes) throw new Error("Exceeds 16 MiB")
-        const text = data.toString("utf8"),
-          binary = data.includes(0) || !Buffer.from(text).equals(data)
+        next.files.set(pathKey, item)
+        const { content, resource, binary } = item,
+          { mimeType } = content
+        bytes += size
         if (child === base + "/SKILL.md") {
           if (binary) throw new Error("SKILL.md must be UTF-8 text")
-          metadata = frontmatter(text, name)
+          metadata = frontmatter(String(content.text), name)
           description = String(metadata.description)
         }
         if (binary) problem = "Claude Code supports text files only"
-        else if (data.length > 100_000) problem = "Claude Code file limit is 100 KB"
-        const mimeType = entry.name.endsWith(".md")
-          ? "text/markdown"
-          : binary
-            ? "application/octet-stream"
-            : "text/plain"
-        files.set(child, {
-          uri: child,
-          mimeType,
-          ...(binary ? { blob: data.toString("base64") } : { text }),
-        })
-        resources.push(digest(child, data))
+        else if (size > 100_000) problem = "Claude Code file limit is 100 KB"
+        files.set(child, content)
+        resources.push(resource)
         children.push({
           uri: child,
           mimeType,
-          size: data.length,
+          size,
           ...(child === base + "/SKILL.md" ? { name, description } : { name: entry.name }),
         })
       }
@@ -177,7 +203,8 @@ function scan(root: string, name: string): Local | undefined {
     })
   }
   try {
-    if (!visit(dir, base)) return
+    if (link) throw new Error("Symlinked skill directories are not supported")
+    if (!(await visit(dir, base))) return
     if (!metadata) throw new Error("Missing SKILL.md")
     if (bytes > 400_000) problem = "Claude Code skill limit is 400 KB"
     return {
@@ -200,6 +227,8 @@ function scan(root: string, name: string): Local | undefined {
 }
 export class Skills {
   private cache?: { roots: string[]; until: number; rows: Local[] }
+  private index = newIndex()
+  private pending: Promise<GatewaySkills> | undefined
   constructor(private registry: Registry) {}
   setRoots(input: readonly string[]) {
     const roots = input.map((value) => {
@@ -210,22 +239,23 @@ export class Skills {
     })
     this.registry.storeSetting("roots", [...new Set(roots)])
     delete this.cache
+    this.pending = undefined
+    this.index = newIndex()
     return this.list()
   }
-  private snapshot() {
-    if (this.cache && Date.now() < this.cache.until) return this.cache
+  private async snapshot(previous: Index, next: Index) {
     const defaultRoot = resolve(this.registry.options.stateDir ?? stateDir(), "gateway-skills")
     const roots = this.registry.setting("roots", [defaultRoot]),
       rows: Local[] = [],
       seen = new Set<string>()
     for (const root of roots) {
       try {
-        if (root === defaultRoot) mkdirSync(root, { recursive: true, mode: 0o700 })
-        for (const item of readdirSync(root, { withFileTypes: true }).toSorted((a, b) =>
+        if (root === defaultRoot) await mkdir(root, { recursive: true, mode: 0o700 })
+        for (const item of (await readdir(root, { withFileTypes: true })).toSorted((a, b) =>
           a.name.localeCompare(b.name),
         )) {
-          if (!item.isDirectory()) continue
-          const row = scan(root, item.name)
+          if (!item.isDirectory() && !item.isSymbolicLink()) continue
+          const row = await scan(root, item.name, previous, next, item.isSymbolicLink())
           if (!row) continue
           if (seen.has(item.name)) {
             row.view = { ...row.view, problem: "Shadowed by an earlier root" }
@@ -258,18 +288,33 @@ export class Skills {
         })
       }
     }
-    return (this.cache = { roots, rows, until: Date.now() + 2000 })
+    return { roots, rows, until: Date.now() + 30000 }
   }
-  list(): GatewaySkills {
-    const { roots, rows } = this.snapshot()
-    return { roots, skills: rows.map((r) => r.view) }
+  async list(force = false): Promise<GatewaySkills> {
+    if (!force && this.cache && this.cache.until > Date.now())
+      return { roots: this.cache.roots, skills: this.cache.rows.map((r) => r.view) }
+    if (this.pending) return this.pending
+    const next = newIndex()
+    const pending = this.snapshot(this.index, next)
+      .then((snapshot) => {
+        if (this.pending === pending) {
+          this.index = next
+          this.cache = snapshot
+        }
+        return { roots: snapshot.roots, skills: snapshot.rows.map((r) => r.view) }
+      })
+      .finally(() => {
+        if (this.pending === pending) this.pending = undefined
+      })
+    this.pending = pending
+    return pending
   }
   visible(principal: string | undefined) {
     const allowed = this.registry.permissions(
       principal === undefined ? owner : { ...owner, principal },
       "skill",
     )
-    return this.snapshot().rows.filter((row) => row.entry && allowed(row.view.name))
+    return (this.cache?.rows ?? []).filter((row) => row.entry && allowed(row.view.name))
   }
   granted(principal: string | undefined): { name: string; description: string; dir: string }[] {
     return this.visible(principal)

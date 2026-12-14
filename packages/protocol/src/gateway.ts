@@ -24,7 +24,7 @@ export const GatewayView = S.Struct({
   ...GatewayServer.fields,
   secretSet: S.Boolean,
   clientSecretSet: S.Boolean,
-  status: S.Literals(["connected", "needs_auth", "error", "disabled"]),
+  status: S.Literals(["syncing", "connected", "needs_auth", "error", "disabled"]),
   message: S.String,
   toolCount: S.Number,
   promptCount: S.Number,
@@ -60,13 +60,33 @@ export const GatewaySkills = S.Struct({
 export type GatewaySkills = typeof GatewaySkills.Type
 export const GatewayCodeMode = S.Literals(["off", "opt_in", "default_on", "enforced"])
 export type GatewayCodeMode = typeof GatewayCodeMode.Type
+const defaultMode = S.Literals(["all", "custom"])
+export const GatewayPrincipal = S.Struct({
+  principal: S.String,
+  mode: S.Literals(["default", "custom"]),
+})
+export type GatewayPrincipal = typeof GatewayPrincipal.Type
+export const GatewayAccess = S.Struct({
+  mode: GatewayPrincipal.fields.mode,
+  private: S.optionalKey(S.Boolean),
+  all: S.Boolean,
+  servers: S.Array(S.Struct({ id: S.String, tools: GatewayGrant.fields.tools })),
+  skills: S.Array(S.String),
+})
+export type GatewayAccess = typeof GatewayAccess.Type
+export const GatewayGrants = S.Struct({ grants: S.Array(GatewayGrant), custom: S.Array(S.String) })
+export type GatewayGrants = typeof GatewayGrants.Type
 export const GatewaySettings = S.Struct({
+  agentsDefault: defaultMode,
+  privateBotsDefault: defaultMode,
   codeMode: GatewayCodeMode,
   redirectBase: S.String,
   callbackUrl: S.String,
 })
 export type GatewaySettings = typeof GatewaySettings.Type
 export const GatewaySettingsInput = S.Struct({
+  agentsDefault: S.optionalKey(defaultMode),
+  privateBotsDefault: S.optionalKey(defaultMode),
   codeMode: S.optionalKey(GatewayCodeMode),
   redirectBase: S.optionalKey(S.String),
 })

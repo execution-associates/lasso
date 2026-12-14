@@ -1,3 +1,4 @@
+import { HtmlCommand } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -5,6 +6,7 @@ import { Effect } from "effect"
 import { afterEach, vi } from "vitest"
 import { changeGatewayServer } from "../bot/client.ts"
 import {
+  getAccess,
   listServers,
   listGrants,
   listSkills,
@@ -16,10 +18,13 @@ import {
   loadBotGrants,
   GrantEditor,
   GrantMessage as G,
+  SaveMode,
+  SaveDefault,
   LoadAccess,
   LoadTools,
   ApplyGrant,
 } from "./Grants.ts"
+import { GatewaySkills, SkillMessage, LoadSkills } from "./Skills.ts"
 import { FormMessage, ServerForm, SaveServer } from "./ServerForm.ts"
 import { Callback, Servers, LoadServers, ServerMessage as M, RunAction } from "./Servers.ts"
 
@@ -49,7 +54,24 @@ const skill = {
   bytes: 100,
   problem: "",
 }
-const access = { servers: [server], grants: [], skills: [skill], skillError: "" }
+const policy = {
+  agentsDefault: "custom",
+  privateBotsDefault: "all",
+  codeMode: "opt_in",
+  redirectBase: "",
+  callbackUrl: "",
+} as const
+const custom = { mode: "custom", all: false, servers: [], skills: [] } as const
+const access = {
+  policy,
+  custom: ["bot:demo"],
+  effective: { "bot:demo": custom },
+  failures: {},
+  servers: [server],
+  grants: [],
+  skills: [skill],
+  skillError: "",
+}
 const grant = { kind: "server", principal: "agents", target: "docs", tools: null } as const
 const button = (name: string) => HtmlLocator.role("button", { name })
 const field = (name: string) => HtmlLocator.role("textbox", { name })
@@ -71,7 +93,7 @@ describe("MCP gateway requests", () => {
       tools: [{ name: "read", description: "Read" }],
       prompts: [],
     }
-    const policy = { codeMode: "opt_in" as const, redirectBase: "", callbackUrl: callback }
+    const oldPolicy = { codeMode: "opt_in" as const, redirectBase: "", callbackUrl: callback }
     const skills = { roots: [skill.root], skills: [skill] }
     const grants = {
       grants: [
@@ -80,13 +102,26 @@ describe("MCP gateway requests", () => {
         { ...grant, tools: [] },
       ],
     }
-    const answers = [{ servers: [raw] }, { ...detail, server: raw }, policy, skills, grants]
+    const answers = [{ servers: [raw] }, { ...detail, server: raw }, oldPolicy, skills, grants]
     vi.stubGlobal("fetch", async () => Response.json(answers.shift()))
     assert.deepStrictEqual(await listServers(), { ok: true, value: { servers: [server] } })
     assert.deepStrictEqual(await getCatalog(server.id), { ok: true, value: detail })
-    assert.deepStrictEqual(await getPolicy(), { ok: true, value: policy })
+    assert.deepStrictEqual(await getPolicy(), { ok: true, value: oldPolicy })
     assert.deepStrictEqual(await listSkills(), { ok: true, value: skills })
     assert.deepStrictEqual(await listGrants(), { ok: true, value: grants })
+  })
+  it("encodes the principal and treats incomplete access as unavailable", async () => {
+    const fetch = vi.fn(async () => Response.json({ mode: "custom" }))
+    vi.stubGlobal("fetch", fetch)
+    assert.deepStrictEqual(await getAccess("agent:host/t1"), {
+      ok: false,
+      absent: true,
+      reason: "not available yet",
+    })
+    assert.include(
+      JSON.stringify(fetch.mock.calls),
+      "/api/gateway/access?principal=agent%3Ahost%2Ft1",
+    )
   })
   it("distinguishes a missing endpoint from invalid data", async () => {
     vi.stubGlobal("fetch", async () => Response.json({}, { status: 404 }))
@@ -121,13 +156,14 @@ describe("MCP gateway requests", () => {
           entry,
           { ...entry, name: "local", gateway: false },
           { ...entry, name: "old", granted: false },
+          { ...entry, name: "inherited", inherited: true },
           { ...entry, name: "skills", url: "http://localhost/gw/skills/mcp" },
         ],
       }),
     )
     assert.deepStrictEqual(await loadBotGrants("demo"), {
       ok: true,
-      value: { grants: [{ ...grant, principal: "bot:demo", tools: ["read"] }] },
+      value: { custom: [], grants: [{ ...grant, principal: "bot:demo", tools: ["read"] }] },
     })
   })
   it("uses gateway-only writes in bot settings and sends a target on revoke", async () => {
@@ -147,6 +183,19 @@ describe("MCP gateway requests", () => {
   })
 })
 describe("Settings › MCP gateway", () => {
+  it.effect("explains skill discovery and identifies broken skills", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GatewaySkills, { bot: null })
+      s.resolve(
+        LoadSkills,
+        SkillMessage.Loaded({
+          data: { roots: [skill.root], skills: [{ ...skill, problem: "Unreadable SKILL.md" }] },
+        }),
+      )
+      s.expect(field("Skill folders")).toExist()
+      s.expect(HtmlLocator.role("alert")).toHaveText("Unavailable · Unreadable SKILL.md")
+    }),
+  )
   it.effect("syncs the cleared catalog once after a successful OAuth callback", () =>
     Effect.gen(function* () {
       const oauth = {
@@ -160,7 +209,7 @@ describe("Settings › MCP gateway", () => {
         LoadServers,
         M.Loaded({ servers: [oauth] }),
       )
-      s.click(button("Connect docs")).resolve(RunAction, M.AuthorizationStarted({ id: "docs" }))
+      s.click(button("Sign in to docs")).resolve(RunAction, M.AuthorizationStarted({ id: "docs" }))
       s.fireWindow("focus", {})
         .resolve(
           LoadServers,
@@ -175,6 +224,74 @@ describe("Settings › MCP gateway", () => {
         LoadServers,
         M.Loaded({ servers: [{ ...oauth, secretSet: true, status: "error" }] }),
       )
+    }),
+  )
+  it.effect("waits for focus and connection before advancing sign-in, and supports Skip", () =>
+    Effect.gen(function* () {
+      const a = { ...server, auth: "oauth", status: "needs_auth", secretSet: false } as const
+      const b = { ...a, id: "mail" }
+      const s = yield* HtmlScene.make(Servers, {})
+      s.resolve(Callback, M.LoadedCallback({ callback }))
+        .resolve(LoadServers, M.Loaded({ servers: [a, b] }))
+        .click(button("Sign in to all"))
+        .resolve(RunAction, M.AuthorizationStarted({ id: a.id }))
+      s.fireWindow("focus", {}).resolve(
+        LoadServers,
+        M.Loaded({ servers: [{ ...a, status: "syncing", secretSet: true }, b] }),
+      )
+      s.expect(Locator.text("Sign in to docs · 1 of 2")).toExist()
+      s.fireWindow("focus", {})
+        .resolve(LoadServers, M.Loaded({ servers: [{ ...a, status: "connected" }, b] }))
+        .expectExact(RunAction)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { action: "Connect", server: b })
+      s.resolve(RunAction, M.Completed({ error: "Allow pop-ups" }))
+        .resolve(LoadServers, M.Loaded({ servers: [server, b] }))
+        .click(button("Continue"))
+        .resolve(RunAction, M.AuthorizationStarted({ id: b.id }))
+        .click(button("Skip"))
+      s.expect(button("Sign in to all")).toExist()
+    }),
+  )
+  it.effect("switches defaults and confirms clearing a private bot’s custom grants", () =>
+    Effect.gen(function* () {
+      const id = "bot:demo"
+      const s = yield* HtmlScene.make(GrantEditor, {
+        bot: null,
+        principals: [{ id, label: "Demo" }],
+      })
+      const all = {
+        ...access,
+        policy: { ...policy, agentsDefault: "all" as const },
+        custom: [],
+        effective: {
+          [id]: {
+            ...custom,
+            mode: "default" as const,
+            private: true,
+            all: true,
+            servers: [{ id: "docs", tools: null }],
+          },
+        },
+      }
+      s.resolve(LoadAccess, G.Loaded({ access: all }))
+        .click(HtmlLocator.role("switch", { name: "Agents get every server, tool and skill" }))
+        .expectExact(SaveDefault)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { key: "agentsDefault", value: "custom" })
+      s.resolve(SaveDefault, G.Reload())
+        .resolve(LoadAccess, G.Loaded({ access: { ...all, policy } }))
+        .click(button("Demo, private, Everything"))
+        .resolve(HtmlCommand.ScrollIntoView, { found: true })
+      s.expect(Locator.text("docs · All tools · Inherited")).toExist()
+      s.click(button("Restrict…")).expectExact(SaveMode)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { principal: id, mode: "custom" })
+      s.resolve(SaveMode, G.Reload())
+        .resolve(LoadAccess, G.Loaded({ access }))
+        .click(button("Reset to default"))
+        .click(button("Cancel"))
+        .click(button("Reset to default"))
+        .click(button("Reset"))
+      assert.deepStrictEqual(s.pending[0]?.command.args, { principal: id, mode: "default" })
+      s.resolve(SaveMode, G.Reload()).resolve(LoadAccess, G.Loaded({ access: all }))
     }),
   )
   it.effect("refreshes on focus and confirms removal", () =>
@@ -288,6 +405,7 @@ describe("Settings › MCP gateway", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, { bot: null, grant, revoke: true })
       s.resolve(ApplyGrant, G.Saved({ grant, revoke: true }))
         .change(combo("Grant access to"), "agent:t2")
+        .resolve(LoadAccess, G.Loaded({ access: { ...access, effective: { "agent:t2": custom } } }))
         .click(button("Grant skill calendar"))
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         bot: null,

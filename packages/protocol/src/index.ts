@@ -319,6 +319,7 @@ export const BotMcpServer = Schema.Struct({
   written: Schema.optionalKey(Schema.Boolean),
   conflict: Schema.optionalKey(Schema.Boolean),
   needsRestart: Schema.optionalKey(Schema.Boolean),
+  inherited: Schema.optionalKey(Schema.Boolean),
   gateway: Schema.optionalKey(Schema.Boolean),
   tools: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   name: Schema.String,

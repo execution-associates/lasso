@@ -8,6 +8,7 @@ import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
 import { claudeCodeOf } from "./claude-updates.ts"
 import type { BotEnvironment } from "./fnox.ts"
+import { InvalidMcpFile } from "./provision.ts"
 import { tapEnvNames } from "./tap-client.ts"
 
 export const botLabel = "lasso.bot"
@@ -158,6 +159,7 @@ interface Attempt {
 
 export class Bots {
   private readonly attempts = new Map<string, Attempt>()
+  readonly gatewayProblems = new Map<string, string>()
   /** Why each bot's last launch failed, until one takes. */
   private readonly errors = new Map<string, string>()
   // One launch per bot at a time: a second asker waits for the first.
@@ -317,6 +319,7 @@ export class Bots {
     this.db.query("DELETE FROM bots WHERE name = $name").run({ name })
     this.attempts.delete(name)
     this.errors.delete(name)
+    this.gatewayProblems.delete(name)
   }
 
   /**
@@ -499,9 +502,21 @@ export class Bots {
     }
     if (machine) params.on = machine
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
-    const gatewayServers = await this.core.gatewayServers?.(spec)
-    if (gatewayServers?.length)
-      (params.labels as Record<string, string>)["lasso.gatewayServers"] = gatewayServers.join(",")
+    try {
+      const gatewayServers = await this.core.gatewayServers?.(spec)
+      if (gatewayServers?.length)
+        (params.labels as Record<string, string>)["lasso.gatewayServers"] = gatewayServers.join(",")
+      this.gatewayProblems.delete(row.name)
+    } catch (error) {
+      const invalid = error instanceof InvalidMcpFile
+      const problem = invalid ? error.message : "Could not provision gateway servers at launch"
+      console.warn(`Bot ${row.name}: ${problem}`)
+      this.gatewayProblems.set(row.name, problem)
+      if (invalid && spec.ownMcpOnly) {
+        const argv = params.argv as string[]
+        argv[argv.indexOf("--mcp-config") + 1] = '{"mcpServers":{}}'
+      }
+    }
     // On a model profile, its environment; on none, nothing: plain claude.
     const profileEnv = spec.profile && this.core.profileEnv ? await this.core.profileEnv(spec) : {}
     let stored: Set<string> | undefined

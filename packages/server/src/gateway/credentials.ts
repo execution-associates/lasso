@@ -12,8 +12,13 @@ import type {
   OAuthClientInformationMixed,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js"
+import {
+  InvalidGrantError,
+  InvalidClientError,
+  UnauthorizedClientError,
+} from "@modelcontextprotocol/sdk/server/auth/errors.js"
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
-import { modernParams, mirrors } from "./protocol.ts"
+import { boundedBody, modernParams, mirrors } from "./protocol.ts"
 import { ActionError } from "../actions.ts"
 import { readSecret, resolveRef, writeSecret } from "../secrets.ts"
 import { clientKey, keyOf, NeedsAuth, secureURL, type Registry } from "./registry.ts"
@@ -22,7 +27,7 @@ interface Registration {
   issuer: string
   metadata: NonNullable<OAuthServerInfo["authorizationServerMetadata"]>
   clientInformation: OAuthClientInformationMixed
-  resource: string
+  resource?: string
 }
 interface Stored extends Registration {
   tokens: OAuthTokens
@@ -38,7 +43,30 @@ interface Pending extends Registration {
   signal: AbortSignal
 }
 
+export class TransientAuthError extends Error {}
 export class Credentials {
+  private refs = new Map<string, { until: number; promise: Promise<string> }>()
+  forgetRefs(id: string) {
+    for (const key of this.refs.keys()) if (key.startsWith(id + ":")) this.refs.delete(key)
+  }
+  private resolve(id: string, value: string) {
+    if (!value.startsWith("env:") && !value.startsWith("op://")) return Promise.resolve(value)
+    const key = id + ":" + value,
+      cached = this.refs.get(key)
+    if (cached && cached.until > Date.now()) return cached.promise
+    const promise = resolveRef(value)
+    this.refs.set(key, { until: Date.now() + 30000, promise })
+    void promise.catch(() => {
+      if (this.refs.get(key)?.promise === promise) this.refs.delete(key)
+    })
+    return promise
+  }
+  private async client(id: string, info: OAuthClientInformationMixed) {
+    const secret = readSecret(this.registry.db, clientKey(id))
+    return secret
+      ? { client_id: info.client_id, client_secret: await this.resolve(id, secret) }
+      : info
+  }
   private pending = new Map<string, Pending>()
   private refreshing = new Map<string, Promise<string>>()
   private generations = new Map<string, AbortController>()
@@ -47,6 +75,7 @@ export class Credentials {
     private changed: (id: string, key: string) => void,
   ) {}
   invalidate(id: string, credential?: string) {
+    this.forgetRefs(id)
     const matches = (key: string) =>
       credential ? key === credential : key.startsWith(`gateway:${id}:`)
     for (const [key, controller] of this.generations)
@@ -65,12 +94,16 @@ export class Credentials {
     }
     return controller.signal
   }
-  private fetchFn = (url: string | URL, init?: RequestInit) =>
-    fetch(secureURL(String(url), this.registry.options.allowLocalHttp), {
+  private fetchFn = async (url: string | URL, init?: RequestInit) => {
+    const response = await fetch(secureURL(String(url), this.registry.options.allowLocalHttp), {
       ...init,
       redirect: "error",
       signal: AbortSignal.timeout(10000),
     })
+    return response.body
+      ? new Response(boundedBody(response), { headers: response.headers, status: response.status })
+      : response
+  }
   async start(s: GatewayServer, user: string) {
     if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
     const signal = this.generation(keyOf(s, user))
@@ -81,7 +114,7 @@ export class Credentials {
       const headers = mirrors("server/discover", {})
       headers.set("Content-Type", "application/json")
       headers.set("Accept", "application/json, text/event-stream")
-      const probe = await fetchFn(s.url, {
+      const probe = await fetchFn(this.registry.upstream(s.url), {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -103,9 +136,10 @@ export class Credentials {
           ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
           : {}),
       })
-      const resource = resourceMetadata?.resource ?? s.url
+      const resource = resourceMetadata?.resource
       if (
-        !checkResourceAllowed({ requestedResource: s.url, configuredResource: resource }) ||
+        (resource &&
+          !checkResourceAllowed({ requestedResource: s.url, configuredResource: resource })) ||
         !metadata ||
         new URL(metadata.issuer).href !== new URL(issuer).href
       )
@@ -116,26 +150,36 @@ export class Credentials {
         challenge.scope ||
         resourceMetadata?.scopes_supported?.join(" ") ||
         ""
-      const secret = readSecret(db, clientKey(s.id))
+      const registrationKey = `gateway:${s.id}:registration`
+      const fingerprint = JSON.stringify({ issuer, metadata, redirectUri, scope, resource })
+      const saved = readSecret(db, registrationKey)
+      const prior = saved
+        ? (JSON.parse(saved) as { fingerprint: string; client: OAuthClientInformationMixed })
+        : undefined
       const clientInformation = s.clientId
-        ? { client_id: s.clientId, ...(secret ? { client_secret: await resolveRef(secret) } : {}) }
-        : await registerClient(issuer, {
-            metadata,
-            fetchFn,
-            scope,
-            clientMetadata: {
-              client_name: "Lasso",
-              redirect_uris: [redirectUri],
-              grant_types: ["authorization_code", "refresh_token"],
-              response_types: ["code"],
-              token_endpoint_auth_method: "none",
-            },
-          })
+        ? { client_id: s.clientId }
+        : prior?.fingerprint === fingerprint
+          ? prior.client
+          : await registerClient(issuer, {
+              metadata,
+              fetchFn,
+              scope,
+              clientMetadata: {
+                client_name: "Lasso",
+                redirect_uris: [redirectUri],
+                grant_types: ["authorization_code", "refresh_token"],
+                response_types: ["code"],
+                token_endpoint_auth_method: "none",
+              },
+            })
+      signal.throwIfAborted()
+      if (!s.clientId && prior?.fingerprint !== fingerprint)
+        writeSecret(db, registrationKey, JSON.stringify({ fingerprint, client: clientInformation }))
       const state = crypto.randomUUID()
       const { authorizationUrl, codeVerifier } = await startAuthorization(issuer, {
         metadata,
         clientInformation,
-        resource,
+        ...(resource ? { resource } : {}),
         scope,
         state,
         redirectUrl: redirectUri,
@@ -148,7 +192,7 @@ export class Credentials {
         issuer,
         metadata,
         clientInformation,
-        resource,
+        ...(resource ? { resource } : {}),
         redirectUri,
         codeVerifier,
         deadline: Date.now() + 300000,
@@ -189,6 +233,7 @@ export class Credentials {
     try {
       const tokens = await exchangeAuthorization(p.issuer, {
         ...p,
+        clientInformation: await this.client(p.id, p.clientInformation),
         authorizationCode,
         fetchFn: this.fetchFn,
       })
@@ -198,6 +243,7 @@ export class Credentials {
       this.changed(p.id, p.key)
       return true
     } catch {
+      this.forgetRefs(p.id)
       return false
     }
   }
@@ -219,13 +265,37 @@ export class Credentials {
         if (!refreshToken) throw new NeedsAuth()
         const tokens = await refreshAuthorization(data.issuer, {
           ...data,
+          clientInformation: await this.client(s.id, data.clientInformation),
           refreshToken,
-          fetchFn: this.fetchFn,
+          fetchFn: async (url, init) => {
+            const response = await this.fetchFn(url, init)
+            if (response.status >= 500) {
+              await response.body?.cancel()
+              throw new TransientAuthError()
+            }
+            return response
+          },
         })
         signal.throwIfAborted()
+        if (s.clientId) data.clientInformation = { client_id: s.clientId }
         this.store(key, data, { refresh_token: refreshToken, ...tokens })
         return tokens.access_token
-      } catch {
+      } catch (error) {
+        this.forgetRefs(s.id)
+        if (
+          !(
+            error instanceof NeedsAuth ||
+            error instanceof InvalidGrantError ||
+            error instanceof InvalidClientError ||
+            error instanceof UnauthorizedClientError
+          )
+        )
+          throw new TransientAuthError("OAuth refresh temporarily unavailable")
+        if (
+          !signal.aborted &&
+          (error instanceof InvalidClientError || error instanceof UnauthorizedClientError)
+        )
+          writeSecret(this.registry.db, `gateway:${s.id}:registration`, "")
         if (!signal.aborted) writeSecret(this.registry.db, key, "")
         throw new NeedsAuth()
       }
@@ -239,6 +309,7 @@ export class Credentials {
     }
   }
   async headers(s: GatewayServer, user: string, rejected?: string) {
+    this.registry.upstream(s.url)
     const headers = new Headers()
     if (s.auth === "none") return headers
     const key = keyOf(s, user),
@@ -247,14 +318,15 @@ export class Credentials {
     try {
       if (s.auth === "headers") {
         for (const [name, value] of Object.entries(JSON.parse(raw) as Record<string, string>))
-          headers.set(name, await resolveRef(value))
+          headers.set(name, await this.resolve(s.id, value))
       } else
         headers.set(
           "authorization",
-          `Bearer ${s.auth === "oauth" ? await this.oauth(s, key, raw, rejected) : await resolveRef(raw)}`,
+          `Bearer ${s.auth === "oauth" ? await this.oauth(s, key, raw, rejected) : await this.resolve(s.id, raw)}`,
         )
       return headers
-    } catch {
+    } catch (e) {
+      if (e instanceof TransientAuthError) throw e
       throw new NeedsAuth()
     }
   }

@@ -1,4 +1,5 @@
 import {
+  GatewayPrincipal,
   GatewaySkillRoots,
   GatewaySettingsInput,
   GatewayGrant,
@@ -7,9 +8,9 @@ import {
   type BotMcpServer,
 } from "@lasso/protocol"
 import { Schema as S } from "effect"
-import { action } from "../actions.ts"
+import { action, ActionError } from "../actions.ts"
 import type { Gateway } from "./catalog.ts"
-import { admin } from "./http.ts"
+import { admin, gatewayContext } from "./http.ts"
 
 export const botTarget = (name: string, target: string) => ({
   principal: `bot:${name}`,
@@ -70,7 +71,8 @@ export function gatewayActions(gateway: Gateway) {
       name: "get_gateway_settings",
       method: "GET",
       path: "gateway/settings",
-      description: "Get gateway code mode and OAuth callback settings.",
+      description:
+        "Get default access for agents and private bots, code mode and OAuth callback settings.",
       run: () => {
         admin()
         return db.settings()
@@ -82,7 +84,7 @@ export function gatewayActions(gateway: Gateway) {
       path: "gateway/settings",
       input: GatewaySettingsInput,
       description:
-        "Set aggregate code mode or OAuth redirect origin. An empty origin selects automatic discovery.",
+        "Set default access for agents and private bots, aggregate code mode or OAuth redirect origin. An empty origin selects automatic discovery.",
       run: (args) => {
         admin()
         return db.settings(args)
@@ -104,9 +106,19 @@ export function gatewayActions(gateway: Gateway) {
       path,
       input: GatewayInput,
       description:
-        "Register or replace an upstream MCP server. Use bearer or headers for values or references. Omit clientId for dynamic OAuth registration. Omitted credentials stay on an unchanged auth configuration.",
+        "Register or replace an upstream MCP server. Only the local listener accepts credential references. Omit clientId for dynamic OAuth registration. Omitted credentials stay on an unchanged auth configuration.",
       run: (args) => {
         const user = admin()
+        if (
+          gatewayContext.getStore()?.access &&
+          [args.bearer, args.clientSecret, ...Object.values(args.headers ?? {})].some(
+            (value) => value?.startsWith("env:") || value?.startsWith("op://"),
+          )
+        )
+          throw new ActionError(
+            "Gateway credential references can only be set on the local listener",
+            403,
+          )
         return { server: gateway.view(db.save(args, user), user) }
       },
     }),
@@ -163,7 +175,31 @@ export function gatewayActions(gateway: Gateway) {
       description: "List the gateway grants for bots and agents.",
       run: () => {
         admin()
-        return { grants: db.grants() }
+        return { grants: db.grants(), custom: db.custom() }
+      },
+    }),
+    action({
+      name: "set_gateway_principal",
+      method: "PUT",
+      path: "gateway/principals",
+      input: GatewayPrincipal,
+      description:
+        "Choose explicit grants or reset a bot or agent to defaults, clearing its grants.",
+      run: ({ principal, mode }) => {
+        admin()
+        return db.setPrincipal(principal, mode)
+      },
+    }),
+    action({
+      name: "get_gateway_access",
+      method: "GET",
+      path: "gateway/access",
+      input: S.Struct({ principal: S.String }),
+      description: "Get effective server, tool and skill access for a principal.",
+      run: async ({ principal }) => {
+        admin()
+        await gateway.skills.list()
+        return gateway.access(principal)
       },
     }),
     action({
@@ -172,7 +208,7 @@ export function gatewayActions(gateway: Gateway) {
       path: "gateway/grants",
       input: GatewayGrant,
       description:
-        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address> or agents (the default). Set tools to null for every tool or give original tool names.",
+        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address> or agents. Individual grants switch to custom mode. Set tools to null for every tool or give original tool names.",
       run: (g) => {
         admin()
         return { grant: db.set(g) }
@@ -183,7 +219,8 @@ export function gatewayActions(gateway: Gateway) {
       method: "DELETE",
       path: "gateway/grants",
       input: GatewayTarget,
-      description: "Revoke a gateway grant for a principal and target.",
+      description:
+        "Revoke a gateway grant. Individual bots and agents remain in custom mode even with no grants.",
       run: (g) => {
         admin()
         db.revoke(g)

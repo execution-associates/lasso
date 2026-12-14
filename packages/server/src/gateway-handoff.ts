@@ -27,45 +27,42 @@ export function handoff(
   principal: string,
   selected?: ReturnType<typeof selection>,
 ) {
-  const allowed = gateway.registry.permissions({ ...owner, principal })
-  const servers = gateway.registry
-    .all()
-    .filter((s) => s.enabled && (selected ? selected.servers.includes(s.id) : allowed(s.id)))
-  // Keep the Claude skills endpoint discoverable even when a granted
-  // skill directory is temporarily unavailable. omp needs actual paths.
-  const skillAllowed = gateway.registry.permissions({ ...owner, principal }, "skill")
-  const hasSkills = selected
-    ? selected.skills.length > 0
-    : gateway.registry.grants().some((g) => g.kind === "skill" && skillAllowed(g.target))
-  const skills = !hasSkills
-    ? []
-    : selected
-      ? gateway.skills.granted(undefined).filter((s) => selected.skills.includes(s.name))
-      : gateway.skills.granted(principal)
-  return { servers: servers.map((s) => s.id), skills, hasSkills }
+  if (selected) {
+    const servers = selected.servers.filter((id) => gateway.registry.get(id).enabled).toSorted()
+    return { servers, hasSkills: selected.skills.length > 0, all: false }
+  }
+  const access = gateway.effective(principal)
+  // A temporarily unavailable skill can come back during a session.
+  let hasSkills = access.skills.length > 0
+  if (!hasSkills && !access.all) {
+    const allowed = gateway.registry.permissions({ ...owner, principal }, "skill")
+    hasSkills = gateway.registry.grants().some((g) => g.kind === "skill" && allowed(g.target))
+  }
+  return { servers: access.servers.map((s) => s.id).toSorted(), hasSkills, all: access.all }
 }
 
 export const gatewayPath = (id: string) => `/gw/s/${id}/mcp`
 export const skillsPath = "/gw/skills/mcp"
 export function entries(
-  granted: ReturnType<typeof handoff>,
+  granted: Pick<ReturnType<typeof handoff>, "servers" | "hasSkills">,
   base: string,
   authorization?: string,
-  omp = false,
 ) {
   const headers: Record<string, string> = authorization
     ? { Authorization: authorization }
     : { "X-Lasso-Terminal": "${HC_TERMINAL_ID}" }
   const entry = (path: string) => ({ type: "http", url: base + path, headers })
   const servers = Object.fromEntries(granted.servers.map((id) => [id, entry(gatewayPath(id))]))
-  if (!omp && granted.hasSkills) servers.skills = entry(skillsPath)
+  if (granted.hasSkills) {
+    let name = "skills"
+    while (Object.hasOwn(servers, name)) name = `lasso-${name}`
+    servers[name] = entry(skillsPath)
+  }
   return servers
 }
 
 export function forgetGrants(gateway: Gateway, address: string) {
-  const principal = `agent:${address}`
-  for (const grant of gateway.registry.grants())
-    if (grant.principal === principal) gateway.registry.revoke(grant)
+  gateway.registry.setPrincipal(`agent:${address}`, "default")
 }
 
 // terminal.run assigns the address. Only after it succeeds can the grants
@@ -76,16 +73,20 @@ export function bindGrants(
   previous?: string | null,
   selected?: ReturnType<typeof selection>,
 ) {
-  if (previous === address || (!selected && !previous)) return
+  if (previous === address) return
   const registry = gateway.registry
   const principal = `agent:${address}`
   registry.db.transaction(() => {
+    // A new terminal can reuse an old address before the next fleet update.
+    forgetGrants(gateway, address)
     if (previous) {
+      if (registry.policy(`agent:${previous}`).mode === "custom")
+        registry.setPrincipal(principal, "custom")
       for (const grant of registry.grants()) {
         if (grant.principal !== `agent:${previous}`) continue
         registry.set({ ...grant, principal })
-        registry.revoke(grant)
       }
+      forgetGrants(gateway, previous)
     } else if (selected) {
       const grant = (kind: GatewayGrant["kind"], target: string) =>
         registry.set({ principal, kind, target, tools: null })

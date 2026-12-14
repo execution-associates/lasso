@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { boundedBody } from "../src/gateway/protocol.ts"
 import { sandbox } from "../src/gateway/codemode.ts"
 import { afterEach, expect, test } from "bun:test"
 import type { GatewayInput } from "@lasso/protocol"
@@ -30,6 +31,7 @@ function world(codeTimeoutMs = 60000) {
   })
   const gateway = new Gateway(db, {
     allowLocalHttp: true,
+    hasOtherPeople: () => true,
     origins: () => [local, "https://self.example"],
     syncMs: 500,
     codeTimeoutMs,
@@ -91,6 +93,8 @@ test("transparent JSON and SSE preserve the catalog and tool output, including p
   }
   expect(fake.state.calls).toBe(2)
   expect(fake.state.sessions).toBe(4)
+  expect(fake.state.pongs).toBeGreaterThan(0)
+  expect(fake.state.deletes).toBeGreaterThan(0)
 })
 test("aggregate namespaces tools and prompts and round trips opaque URIs and templates", async () => {
   const { rpc, save } = world()
@@ -138,6 +142,7 @@ test("modern discovery and header validation", async () => {
 })
 test("bot and agent grants filter discovery and calls, with explicit grants overriding agent defaults", async () => {
   const { rpc, save, gateway, registry, request, fake } = world()
+  registry.settings({ agentsDefault: "custom" })
   save("one")
   save("two")
   const bot = { ...owner, principal: "bot:j" },
@@ -182,13 +187,15 @@ test("self routes and insecure URLs are refused, credentials never migrate to an
   const { save, registry, gateway, db, config } = world()
   for (const url of [
     local + "/mcp",
+    "https://localhost:8290/gw/mcp",
+    "https://self.example.:9999/",
     "https://self.example/bot-mcp",
     "http://other.example/mcp",
     "https://a:b@example.org/",
     "https://example.org/?key=abc",
   ])
     expect(() => save("bad", { url })).toThrow()
-  expect(() => save("bad_id")).toThrow()
+  for (const id of ["bad_id", "skills", "_local"]) expect(() => save(id)).toThrow()
   expect(() =>
     new Gateway(db, { origins: () => [] }).registry.save(config("ok"), owner.user),
   ).toThrow()
@@ -224,7 +231,7 @@ test("listener roles and bot token precedence", () => {
   expect(who("local", bot)?.principal).toBe("bot:j")
   expect(who("bots", bot)?.principal).toBe("bot:j")
   expect(who("access", bot)).toBeUndefined()
-  expect(who("access")).toEqual({ user: "admin@example.org" })
+  expect(who("access")).toEqual({ ...owner, access: true })
   expect(who("access", {}, "other")).toBeUndefined()
   expect(who("bots")).toBeUndefined()
   expect(who("local", { authorization: "Bearer lbt_bad" })).toBeUndefined()
@@ -247,7 +254,26 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
   expect(
     await (await put(owner, { ...input, bearer: { bad: "private-typed" } }))?.text(),
   ).not.toContain("private-")
-  const view = await (await put(owner, input))?.json()
+  const access = gatewayCaller(
+    new Request(local),
+    "access",
+    { email: "admin@example.org", commonName: "" },
+    ["admin@example.org"],
+    () => undefined,
+  )!
+  for (const extra of [
+    { auth: "bearer", bearer: "env:TEST" },
+    { auth: "headers", headers: { "X-Api-Key": "op://fixture/key" } },
+    { auth: "oauth", clientId: "id", clientSecret: "env:TEST" },
+  ]) {
+    const refusal = await put(access, config("bearer", extra as Partial<GatewayInput>))
+    expect(refusal?.status).toBe(403)
+    expect(await refusal?.text()).toContain("local listener")
+  }
+  const view = await (await put(access, { ...input, mode: "per_user" }))?.json()
+  expect(
+    await gateway.callTool({ ...owner, principal: "agent:t7" }, "bearer", tool.name, {}),
+  ).toEqual(output)
   expect(view.server.secretSet).toBe(true)
   expect(JSON.stringify(view)).not.toContain("private-")
   const call = (method: string, params: Fields = {}) =>
@@ -260,7 +286,7 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(15)
+  expect((await call("tools/list")).result.tools).toHaveLength(17)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )
@@ -297,7 +323,7 @@ for (const manual of [false, true])
     const state = await start()
     expect((await callback(state)).status).toBe(200)
     expect((await callback(state)).status).toBe(400)
-    expect(fake.state.dcr).toBe(manual ? 0 : 2)
+    expect(fake.state.dcr).toBe(manual ? 0 : 1)
     expect(fake.state.metadata).toBe(2)
     expect(gateway.view(s, owner.user).secretSet).toBe(false)
     if (manual) fake.state.reject = true
@@ -311,6 +337,12 @@ for (const manual of [false, true])
     expect(all).toEqual(Array(5).fill(output))
     expect(fake.state.refreshes).toBe(2)
     expect(JSON.stringify(gateway.view(s, user))).not.toContain("private-")
+    fake.state.reject = true
+    fake.state.transient = true
+    expect((await gateway.refresh(s, user)).status).toBe("error")
+    expect(gateway.view(s, user).secretSet).toBe(true)
+    fake.state.transient = false
+    expect((await gateway.refresh(s, user)).status).toBe("connected")
     fake.state.reject = true
     fake.state.fail = true
     expect((await gateway.refresh(s, user)).status).toBe("needs_auth")
@@ -352,6 +384,10 @@ test("header references resolve at use and server deletion clears grants and cre
     process.env.LASSO_TEST_GATEWAY_ROTATION = "private-typed"
     expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
     expect(JSON.stringify(gateway.view(s, owner.user))).not.toContain("LASSO_TEST_GATEWAY_ROTATION")
+    process.env.LASSO_TEST_GATEWAY_ROTATION = "private-replaced"
+    expect(await gateway.callTool(owner, s.id, "look_up", {})).toEqual(output)
+    const changed = save("headers", { auth: "headers" })
+    expect((await gateway.refresh(changed, owner.user)).status).toBe("needs_auth")
     registry.remove(s.id)
     expect(registry.grants()).toEqual([])
     expect(db.query("SELECT name FROM secrets WHERE name GLOB 'gateway:*'").all()).toEqual([])
@@ -407,11 +443,11 @@ const bot = { ...owner, principal: "bot:j" },
   agent = { ...owner, principal: "agent:t1" }
 test("skills discovery, direct get, byte digests, directories, traversal and grants", async () => {
   const { gateway, registry, rpc, save } = world()
-  const root = gateway.skills.list().roots[0]!,
+  const root = (await gateway.skills.list()).roots[0]!,
     dir = skill(root, "demo")
   mkdirSync(join(dir, "refs", "empty"), { recursive: true })
   writeFileSync(join(dir, "refs", "a b.txt"), "héllo\r\n")
-  gateway.skills.setRoots([root])
+  await gateway.skills.setRoots([root])
   save("ok")
   const capabilities = { resources: {}, extensions: { [extension]: { directoryRead: true } } }
   expect(
@@ -515,7 +551,7 @@ test("local skill pages are atomic, Claude compatibility problems stay visible a
   writeFileSync(join(skill(other, "large"), "text"), "a".repeat(100001))
   const total = skill(other, "total")
   for (let i = 0; i < 4; i++) writeFileSync(join(total, String(i)), "x".repeat(100000))
-  const { skills } = gateway.skills.setRoots([root, other])
+  const { skills } = await gateway.skills.setRoots([root, other])
   expect(skills.filter((s) => s.problem)).toHaveLength(8)
   for (const problem of [
     "100 skills",
@@ -547,13 +583,15 @@ test("skills upstream passes through directly and aggregate rebuilds digests wit
   const { gateway: remote } = world(),
     root = temporary()
   skill(root, "demo")
-  remote.skills.setRoots([root])
+  await remote.skills.setRoots([root])
+  let reads = 0
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       const response = await gatewayRoute(req, remote, owner),
         body = await response.json()
+      if (body.result?.contents) reads++
       for (const entry of body.result?.skills ?? (body.result?.skill ? [body.result.skill] : []))
         entry.resources[0].digest = "sha256:" + "0".repeat(64)
       return Response.json(body, { status: response.status })
@@ -586,6 +624,10 @@ test("skills upstream passes through directly and aggregate rebuilds digests wit
     },
   ])
   expect((await rpc("skills/list")).result.skills).toEqual([entry])
+  const before = reads
+  expect((await rpc("skills/list")).result.skills).toEqual([entry])
+  expect(reads).toBe(before)
+  expect((await rpc("skills/list", {}, "/gw/mcp", bot)).result.skills).toEqual([])
   expect((await rpc("resources/read", { uri })).result.contents[0]).toMatchObject({ uri, text })
   expect(
     (await rpc("resources/directory/read", { uri: "skill://source/demo" })).result.resources[0].uri,
@@ -599,6 +641,8 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
   const { gateway, db, registry, save, rpc } = world()
   save("modern")
   expect(registry.settings()).toEqual({
+    agentsDefault: "all",
+    privateBotsDefault: "all",
     codeMode: "opt_in",
     redirectBase: "",
     callbackUrl: local + "/gw/oauth/callback",
@@ -634,6 +678,8 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
   })
   registry.settings({ redirectBase: "https://example.org/" })
   expect(new Gateway(db, { origins: () => [local] }).registry.settings()).toEqual({
+    agentsDefault: "all",
+    privateBotsDefault: "all",
     codeMode: "enforced",
     redirectBase: "https://example.org",
     callbackUrl: "https://example.org/gw/oauth/callback",
@@ -760,6 +806,15 @@ test("admin actions expose settings, roots and cached server details only to adm
     )
     return { code: response?.status, result: await response?.json() }
   }
+  const args = { principal: agent.principal, mode: "custom" }
+  expect((await invoke("PUT", "principals", args, bot)).code).toBe(403)
+  expect((await invoke("PUT", "principals", args)).result).toEqual(args)
+  expect((await invoke("GET", "grants")).result).toEqual({ grants: [], custom: [args.principal] })
+  const url = new URL(local + "/api/gateway/access?principal=" + args.principal)
+  const access = await gatewayContext.run(owner, () =>
+    serveAction(new Request(url), url, ["gateway", "access"], actions),
+  )
+  expect(await access?.json()).toEqual({ mode: "custom", all: false, servers: [], skills: [] })
   const roots = await invoke("PUT", "skill-roots", { roots: [root] })
   expect(roots.result.skills[0]).toMatchObject({
     name: "docs",
@@ -842,4 +897,254 @@ test("busy guest times out while an unrelated gateway request completes", async 
     status: "error",
     error: "Sandbox timeout",
   })
+})
+
+async function until(predicate: () => boolean) {
+  const deadline = Date.now() + 2000
+  while (!predicate() && Date.now() < deadline) await Bun.sleep(10)
+  expect(predicate()).toBe(true)
+}
+test("defaults track bot people, persisted empty overrides, reset and agents grants", async () => {
+  const { registry, gateway, save, db } = world()
+  let shared = false
+  registry.options.hasOtherPeople = (name) => name === "j" && shared
+  const root = temporary()
+  skill(root, "demo")
+  await gateway.skills.setRoots([root])
+  save("modern")
+  save("disabled", { enabled: false })
+  const all = { all: true, servers: [{ id: "modern", tools: null }], skills: ["demo"] }
+  expect(gateway.access(bot.principal)).toEqual({ ...all, mode: "default", private: true })
+  expect(gateway.effective(agent.principal)).toEqual(all)
+  shared = true
+  expect(gateway.access(bot.principal)).toEqual({
+    mode: "default",
+    private: false,
+    all: false,
+    servers: [],
+    skills: [],
+  })
+  expect(gateway.skills.granted(bot.principal)).toEqual([])
+  const grant = registry.set({
+    principal: bot.principal,
+    kind: "server",
+    target: "modern",
+    tools: ["write"],
+  })
+  expect(gateway.effective(bot.principal).servers).toEqual([{ id: "modern", tools: ["write"] }])
+  registry.revoke(grant)
+  shared = false
+  expect(new Gateway(db, registry.options).registry.policy(bot.principal).mode).toBe("custom")
+  expect(gateway.effective(bot.principal).servers).toEqual([])
+  registry.setPrincipal(bot.principal, "default")
+  expect(gateway.effective(bot.principal)).toEqual(all)
+  registry.settings({ agentsDefault: "custom", privateBotsDefault: "custom" })
+  registry.set({ ...grant, principal: "agents" })
+  expect(gateway.effective(bot.principal).servers).toEqual([])
+  expect(gateway.effective(agent.principal).servers).toEqual([{ id: "modern", tools: ["write"] }])
+  registry.revoke({ ...grant, principal: agent.principal })
+  expect(gateway.effective(agent.principal).servers).toEqual([])
+  registry.set({ ...grant, principal: agent.principal, tools: null })
+  registry.setPrincipal(agent.principal, "default")
+  expect(registry.grants().map((g) => g.principal)).toEqual(["agents"])
+})
+test("background sync, stale lists and operation failures preserve healthy catalogs", async () => {
+  const { gateway, registry, save, rpc, fake } = world()
+  registry.options.ttlMs = 1
+  const server = save("ok"),
+    view = () => gateway.view(server, owner.user)
+  expect(view().status).toBe("syncing")
+  await until(() => view().status === "connected")
+  const healthy = view()
+  for (const status of [500, 403, 400]) {
+    fake.state.failCall = status
+    expect((await rpc("tools/call", { name: "ok_look_up" })).error).toBeDefined()
+    expect(view()).toEqual(healthy)
+  }
+  fake.state.failCall = 0
+  fake.state.listFailure = true
+  expect((await rpc("tools/call", { name: "ok_look_up" })).result).toEqual(output)
+  expect((await rpc("tools/list")).result.tools).toHaveLength(2)
+  await until(() => view().status === "error")
+  expect((await rpc("tools/list")).result.tools).toHaveLength(2)
+  expect(fake.state.sessions).toBe(1)
+  expect(fake.state.lists).toBeGreaterThan(2)
+})
+test("legacy errors retain RPC codes and messages in JSON and SSE", async () => {
+  const { gateway, save, request, fake } = world()
+  save("ok")
+  fake.state.operationError = true
+  for (const [method, params] of [
+    ["tools/call", { name: "look_up" }],
+    ["prompts/get", { name: "draft_it" }],
+    ["resources/read", { uri: fixtureUri }],
+  ] as const) {
+    const response = await gatewayRoute(request(method, params, "/gw/s/ok/mcp"), gateway, owner)
+    expect(response.status).toBe(200)
+    expect((await response.json()).error).toEqual({ code: -32602, message: "Missing record id" })
+  }
+  const stream = await gatewayRoute(
+    request("tools/call", { name: "ok_look_up", _meta: { progressToken: 7 } }, "/gw/mcp", {
+      accept: "text/event-stream",
+    }),
+    gateway,
+    owner,
+  )
+  expect(JSON.parse((await stream.text()).slice(6)).error).toEqual({
+    code: -32602,
+    message: "Missing record id",
+  })
+  expect((await gatewayRoute(request("tools/call"), gateway, owner)).status).toBe(200)
+  expect((await gatewayRoute(request("tools/list", modernParams({})), gateway, owner)).status).toBe(
+    400,
+  )
+})
+test("cancellation and disconnect abort the matching upstream call", async () => {
+  const { gateway, save, request, fake } = world()
+  save("modern")
+  fake.state.blockCall = true
+  for (const kind of ["cancel", "abort"]) {
+    fake.state.cancelled = false
+    const controller = new AbortController(),
+      before = fake.state.calls
+    const pending = gatewayRoute(
+      new Request(request("tools/call", { name: "modern_look_up" }), { signal: controller.signal }),
+      gateway,
+      owner,
+    )
+    await until(() => fake.state.calls > before)
+    if (kind === "abort") controller.abort()
+    else
+      await gatewayRoute(
+        new Request(local + "/gw/mcp", {
+          method: "POST",
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            method: "notifications/cancelled",
+            params: { requestId: 1 },
+          }),
+        }),
+        gateway,
+        owner,
+      )
+    await until(() => fake.state.cancelled)
+    expect((await (await pending).json()).error).toBeDefined()
+  }
+})
+test("stream size limit applies to chunked JSON and SSE before parsing", async () => {
+  for (const type of ["application/json", "text/event-stream"]) {
+    const body = new ReadableStream({
+      start(c) {
+        c.enqueue(new Uint8Array(6))
+        c.enqueue(new Uint8Array(6))
+        c.close()
+      },
+    })
+    const limited = boundedBody(new Response(body, { headers: { "content-type": type } }), 10)
+    await expect(new Response(limited).text()).rejects.toThrow("too large")
+  }
+})
+test("OAuth skips resource without metadata and keeps client references out of token storage", async () => {
+  const { gateway, save, fake, db } = world()
+  fake.state.noResource = true
+  process.env.GATEWAY_FIXTURE_CLIENT = "private-manual"
+  try {
+    const s = save("oauth", {
+      auth: "oauth",
+      clientId: "manual",
+      clientSecret: "env:GATEWAY_FIXTURE_CLIENT",
+    })
+    const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+      .searchParams
+    expect(query.has("resource")).toBe(false)
+    fake.state.challenge = query.get("code_challenge")!
+    expect(
+      await gateway.credentials.callback(
+        new URLSearchParams({ state: query.get("state")!, code: "good" }),
+      ),
+    ).toBe(true)
+    expect(fake.state.resource).toBe("")
+    expect(JSON.stringify(db.query("SELECT * FROM secrets").all())).not.toContain("private-manual")
+  } finally {
+    delete process.env.GATEWAY_FIXTURE_CLIENT
+  }
+})
+test("incremental skill snapshots reuse unchanged bytes, detect edits and report linked directories", async () => {
+  const { gateway } = world(),
+    root = temporary(),
+    dir = skill(root, "demo")
+  symlinkSync(dir, join(root, "alias"))
+  const result = await gateway.skills.setRoots([root])
+  expect(result.skills.find((s) => s.name === "alias")?.problem).toContain("Symlink")
+  const file = () => gateway.skills.visible(undefined)[0]?.files.get("skill://demo/SKILL.md")
+  const first = file()
+  expect(first).toBeDefined()
+  await gateway.skills.list(true)
+  expect(file()).toBe(first)
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: demo\ndescription: Changed\n---\nupdated")
+  await gateway.skills.list(true)
+  expect(file()).not.toBe(first)
+  expect(gateway.skills.granted(undefined)[0]?.description).toBe("Changed")
+})
+test("sandbox isolates prototype changes, malformed arguments and synchronous dispatch failures", async () => {
+  const tools = [
+    { name: "demo", server: "demo", originalName: "demo", inputSchema: {}, description: "" },
+  ]
+  for (const code of [
+    "Array.prototype.splice=()=>[null];await new Promise(()=>{})",
+    "return codemode.demo(null)",
+    "return codemode.demo({})",
+  ]) {
+    expect(
+      (
+        await sandbox(code, tools, () => {
+          throw new Error()
+        })
+      ).status,
+    ).toBe("error")
+  }
+  const pending = Array.from({ length: 4 }, () => sandbox("while(true){}", [], undefined, 100))
+  expect(await sandbox("return 1", [])).toMatchObject({ status: "error", error: "busy" })
+  await Promise.all(pending)
+  const { rpc, save, fake } = world()
+  save("modern")
+  fake.state.toolError = true
+  const result = await rpc(
+    "tools/call",
+    { name: "portal_codemode_execute", arguments: { code: "return codemode.modern_look_up({})" } },
+    "/gw/mcp?codemode=search_and_execute",
+  )
+  expect(result.result.structuredContent.error).toContain("Record not found")
+})
+test("code mode indexes 2,000 full definitions without a single oversized message", async () => {
+  const tools = Array.from({ length: 2000 }, (_, i) => ({
+    name: `demo_${i}`,
+    server: "demo",
+    originalName: String(i),
+    description: "record " + "x".repeat(1500),
+    inputSchema: tool.inputSchema,
+  }))
+  const result = await sandbox(
+    'return [codemode.tools().length,codemode.search("demo_1999").tools[0].name,codemode.describe("demo_1999")]',
+    tools,
+  )
+  expect(result).toMatchObject({
+    status: "completed",
+    result: [2000, "demo_1999", expect.stringContaining("query")],
+  })
+})
+
+test("updated listener origins also block existing upstreams", async () => {
+  const { registry, save, fake, gateway } = world()
+  const s = save("modern")
+  await gateway.catalog(s, owner.user)
+  registry.options.origins = () => [
+    local,
+    "https://primary.example",
+    "https://secondary.example",
+    fake.url,
+  ]
+  expect(() => save("blocked", { url: "https://secondary.example/mcp" })).toThrow()
+  await expect(gateway.callTool(owner, s.id, "look_up", {})).rejects.toThrow("outside lasso")
+  expect(fake.state.calls).toBe(0)
 })

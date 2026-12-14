@@ -64,29 +64,36 @@ export function gatewayEntry(file: McpFile, name: string) {
   return (
     entry?.type === "http" &&
     url?.hostname === "127.0.0.1" &&
-    (url.pathname === gatewayPath(name) || (name === "skills" && url.pathname === skillsPath)) &&
+    (url.pathname === gatewayPath(name) ||
+      (/^(lasso-)*skills$/.test(name) && url.pathname === skillsPath)) &&
     typeof auth === "string" &&
     auth.startsWith("Bearer lbt_")
   )
 }
 
-export async function readMcpFile(folder: BotFolder): Promise<McpFile> {
+export class InvalidMcpFile extends ActionError {}
+
+export async function readMcpFile(folder: BotFolder, repair = false): Promise<McpFile> {
   const text = await folder.read(".mcp.json")
   if (text === undefined) return {}
   try {
     const value: McpFile = JSON.parse(text)
-    if (
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value) &&
-      (value.mcpServers === undefined ||
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      if (
+        value.mcpServers === undefined ||
         (value.mcpServers !== null &&
           typeof value.mcpServers === "object" &&
-          !Array.isArray(value.mcpServers)))
-    )
-      return value
+          !Array.isArray(value.mcpServers))
+      )
+        return value
+      if (repair) return { ...value, mcpServers: {} }
+    }
   } catch {}
-  throw new ActionError("the bot's .mcp.json is not a JSON object; fix it by hand first", 409)
+  if (repair) return {}
+  throw new InvalidMcpFile(
+    "The bot's .mcp.json and its mcpServers must be JSON objects. Fix the file by hand first.",
+    409,
+  )
 }
 
 export async function writeMcpFile(folder: BotFolder, file: McpFile): Promise<void> {
@@ -131,7 +138,7 @@ export async function connectBot(
   folder: BotFolder,
   gateway?: Gateway,
 ): Promise<Connected> {
-  const file = await readMcpFile(folder)
+  const file = await readMcpFile(folder, true)
   const servers = { ...file.mcpServers }
   const remote = bot.machine !== null
 
@@ -208,8 +215,6 @@ function writeTools(
   if (granted)
     for (const key of Object.keys(servers)) if (gatewayEntry(file, key)) delete servers[key]
   const tools = toolsServerName(servers)
-  if (servers[tools] && !isToolsEntry(servers[tools]))
-    throw new ProvisionError("Both lasso and lasso-tools are in use")
   const before = servers[tools] as { headers?: Record<string, unknown> } | undefined
   const bearer = isToolsEntry(servers[tools]) ? before?.headers?.Authorization : undefined
   const held = typeof bearer === "string" ? bearer.replace(/^Bearer\s+/i, "") : undefined
@@ -241,8 +246,12 @@ export async function startBotGateway(
   const file = await readMcpFile(folder)
   const granted = handoff(gateway, `bot:${bot.name}`)
   const servers = { ...file.mcpServers }
-  const before = JSON.stringify(file)
+  const before = { ...file }
   if (granted.servers.length || granted.hasSkills) {
+    // Only an explicit connect can replace the fallback tools slot.
+    const slot = toolsServerName(servers)
+    if (servers[slot] && !isToolsEntry(servers[slot]) && !gatewayEntry(file, slot))
+      throw new ProvisionError("Both lasso and lasso-tools are in use")
     const url = bot.machine === null ? door.url : door.remoteUrl
     if (!url) throw new ProvisionError("Remote gateway servers require the bots listener")
     writeTools(file, servers, bot.name, door, url, granted)
@@ -251,6 +260,6 @@ export async function startBotGateway(
     delete file.lassoGateway
   } else return []
   file.mcpServers = servers
-  if (JSON.stringify(file) !== before) await writeMcpFile(folder, file)
+  if (!Bun.deepEquals(file, before)) await writeMcpFile(folder, file)
   return file.lassoGateway ?? []
 }

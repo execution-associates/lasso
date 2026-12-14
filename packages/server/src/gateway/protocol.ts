@@ -95,3 +95,18 @@ export function toolHeaders(schema: unknown, args: unknown) {
   visit(schema, args)
   return headers
 }
+
+export const maxResponseBytes = 32 * 1024 * 1024
+export function boundedBody(res: Response, limit = maxResponseBytes) {
+  if (!res.body) throw new Error("Missing upstream response")
+  let remaining = limit
+  return res.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        remaining -= chunk.byteLength
+        if (remaining < 0) throw new Error("Upstream response too large")
+        controller.enqueue(chunk)
+      },
+    }),
+  )
+}

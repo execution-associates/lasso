@@ -300,10 +300,24 @@ email and refuses bot tokens. Only the local owner and Access admins can
 manage gateway settings. Lasso's own `/mcp` and `/bot-mcp` serve their own
 tool tables independently.
 
-`registry.ts` keeps public configuration in `gateway_servers` and grants in
-`gateway_grants`, keyed by principal, kind and target. A `bot:<name>` starts
-with no grants. An `agent:<address>` inherits `agents` only if it has no
-individual grants of either kind. A `skill` grant names a local skill and
+`registry.ts` keeps public configuration in `gateway_servers`, explicit grants
+in `gateway_grants` and individual overrides in `gateway_custom`. Both
+`agentsDefault` and `privateBotsDefault` accept `all` (the default) or `custom`.
+In default mode, `all` gives an agent or private bot every enabled server,
+every tool and every local skill. With `custom`, agents inherit the grants
+of `agents` and private bots get nothing. A bot whose `bot_people` list
+includes anyone outside the Access admins gets no blanket access. Lasso
+checks that list and the admins on each request.
+
+Setting or removing any grant for `agent:<address>` or `bot:<name>` switches
+that principal to custom mode. Only its own grants apply, even if none remain.
+Use `set_gateway_principal` with `mode: "custom"` to start empty or
+`mode: "default"` to delete all its grants and resume inheritance.
+`get_gateway_access` returns `{mode, all, servers: [{id, tools}], skills}`
+with a `private` boolean for bots. `Gateway.effective(principal)` provides
+`{all, servers, skills}` to provisioning.
+
+A `skill` grant names a local skill and
 requires `tools: null`. A `server` grant allows prompts, resources and upstream skills. Its
 `tools` is null for all tools or an array of original names, including an
 empty array for none. The gateway checks access at listing and invocation.
@@ -324,34 +338,51 @@ An ungranted or disabled server's individual endpoint returns 404.
 `2026-07-28` request uses per-request metadata and mirrored HTTP headers,
 with `server/discover` for discovery. Legacy connections use `initialize`,
 `notifications/initialized`, negotiated version and session headers, and
-one reconnect on session loss. `catalog.ts` follows list cursors, caches
-per credential for 60 seconds and fetches upstreams concurrently with a
-2.5-second catalog deadline. Failed catalogs stay out of aggregate lists
-and retry after five seconds. Calls have a 120-second HTTP timeout. Inline
-list-change notifications expire the cache. A legacy tool POST with a
-progress token accepting SSE gets matching progress and the final response.
-There is no GET subscription stream. The client declines server requests.
+one reconnect on session loss or version error. Any failed discovery probe
+except an authentication failure falls back to legacy initialization.
+Lasso answers legacy pings and sends DELETE when discarding a session.
+
+`catalog.ts` warms enabled servers at startup and after edits with up to
+four staggered background jobs. It re-lists expired catalogs after 60 seconds
+or inline list-change notifications, keeping the current session and serving
+cached results during refresh. A sync has 20 seconds. Aggregate lists wait
+up to 500 ms for unsynced servers. A failed sync retries after five seconds
+and retains good data on transient errors. Manual refresh repeats discovery.
+Calls have a 120-second timeout and their failures leave catalog state intact.
+A disconnected client or unambiguous `notifications/cancelled` aborts the
+matching upstream call. JSON responses and SSE streams have a 32 MiB limit.
+Legacy JSON-RPC errors use HTTP 200 and preserve upstream codes and safe
+messages. Malformed JSON and modern metadata or header errors use HTTP 400.
+A legacy tool POST with a progress token accepting SSE gets matching progress
+and the final response or error. There is no GET subscription stream.
 `dispatch.ts` accepts extra aggregate methods and capabilities. `Gateway.callTool`
 enforces the same grants for callers inside the process.
 
-`credentials.ts` resolves `env:NAME` and `op://…` at use. Credential values,
-OAuth client secrets and registrations, and token sets live under `gateway:`
-keys in `secrets`. `shared` uses one credential. `per_user` selects the
-lowercased Access email or `local-owner` for local use including bots and
-agents. The SDK discovers the protected resource and authorization server,
-registers a client if needed, and uses S256 PKCE and the resource parameter.
+Only the local listener accepts `env:NAME` or `op://…` in bearer tokens,
+header values and OAuth client secrets. Access admins can supply typed
+values. `credentials.ts` caches resolved references in memory for 30 seconds
+and clears them on edits and authentication failures. Credentials, client
+registrations and tokens live under `gateway:` keys in `secrets`. The
+`per_user` mode maps Access admins, the local owner, bots and agents to
+`local-owner`. The SDK discovers the authorization server and uses S256
+PKCE. Lasso sends `resource` only with protected-resource metadata and reuses
+a dynamic registration for matching metadata, redirect URI and scope.
 The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
 (HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
 (`LASSO_PUBLIC_HOSTNAME` or the first `LASSO_HOSTNAMES` entry), falling back
 to `http://127.0.0.1:<LASSO_PORT>`. A pending state is valid once for five
 minutes in this process. Refreshes run once per credential on use within
-30 seconds of expiry or after a 401. A failed refresh requires reconnecting.
+30 seconds of expiry or after a 401. Network and server failures
+preserve the tokens for retry. Missing refresh tokens, `invalid_grant`,
+`invalid_client` and `unauthorized_client` require reconnecting.
 
 ### Agent Skills
 
 Configure ordered absolute directories or `~/` paths with `set_gateway_skill_roots`.
 The default is `<stateDir>/gateway-skills`, created on demand. `skills.ts` scans
-immediate subdirectories for `SKILL.md` and caches a snapshot for two seconds.
+immediate subdirectories asynchronously for `SKILL.md`. It refreshes the
+snapshot after 30 seconds, reuses directory entries and file digests when
+metadata is unchanged, and invalidates the snapshot on root changes.
 The first valid skill with a given name wins. Invalid metadata, symlinks,
 special files, shadowed names and size limits appear in `problem`. Each skill
 can contain up to 512 files and 16 MiB. Valid skills that exceed Claude Code's
@@ -373,7 +404,8 @@ includes local skills and prefixes upstream skill URIs with the server id,
 as in `skill://docs/team/refunds/SKILL.md`. When a local skill name matches
 an upstream id, its aggregate URI starts with `skill://_local/` to keep the
 two trees distinct. For static manifests the gateway reads
-the files to compute sizes and SHA-256 digests. Dynamic manifests retain
+up to 16 MiB per skill to compute sizes and SHA-256 digests. It caches
+rewritten manifests for one minute across pages. Dynamic manifests retain
 `"dynamic"`. The aggregate advertises directory reads only if every visible
 skills upstream supports them. Skill contents and scripts are untrusted.
 Clients verify manifests and obtain approval before activation.
@@ -388,7 +420,9 @@ Prompts, resources and skills stay available. The tools are
 `{code: string}` with an async arrow function or function body.
 
 Search with `return codemode.search("calendar")` for up to 50 ranked matches
-and `total` and `truncated`. `codemode.tools()` lists granted definitions.
+and `total` and `truncated`. `codemode.tools()` lists granted definitions. Above 100 tools
+it returns names, servers and up to 100 characters of the first description
+line. Search returns full definitions.
 `codemode.describe(name)` renders a TypeScript signature. Each name combines
 server id and tool name with `_`, maps punctuation to `_`, and prefixes a
 leading digit with `_`. Collisions get numbered suffixes and a log message.
@@ -397,7 +431,9 @@ Each call goes through `Gateway.callTool` with the request principal.
 Results carry `status` (`completed` or `error`), `result` or `error`, and
 `logs` in structured content and JSON text.
 
-`codemode.ts` starts a Bun worker per execution. `codemode-worker.ts` runs
+`codemode.ts` starts a Bun worker per execution, with four concurrent workers
+and a `busy` error at capacity. Each worker indexes bounded batches outside
+QuickJS and returns requested search results through a host function. `codemode-worker.ts` runs
 QuickJS there and passes calls, logs and results through messages. The main
 thread checks tool grants, aborts pending calls and terminates the worker at
 the deadline. QuickJS also checks the deadline with its interrupt handler.
@@ -414,24 +450,26 @@ plus name collision warnings.
 The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
 writes, with path parameters included as arguments on MCP.
 
-| Tool                        | HTTP under `/api/gateway/`    | Input besides path                 | Result                       |
-| --------------------------- | ----------------------------- | ---------------------------------- | ---------------------------- |
-| `list_gateway_servers`      | `GET servers`                 | none                               | `{servers: GatewayView[]}`   |
-| `get_gateway_server`        | `GET servers/:id`             | none                               | `GatewayServerDetail`        |
-| `list_gateway_skills`       | `GET skills`                  | none                               | `GatewaySkills`              |
-| `set_gateway_skill_roots`   | `PUT skill-roots`             | `{roots: string[]}`                | `GatewaySkills`              |
-| `get_gateway_settings`      | `GET settings`                | none                               | `GatewaySettings`            |
-| `set_gateway_settings`      | `PUT settings`                | `{codeMode?, redirectBase?}`       | `GatewaySettings`            |
-| `set_gateway_server`        | `PUT servers/:id`             | `GatewayInput` fields              | `{server: GatewayView}`      |
-| `remove_gateway_server`     | `DELETE servers/:id`          | none                               | `{ok: true}`                 |
-| `connect_gateway_server`    | `POST servers/:id/connect`    | none                               | `{authorizationUrl: string}` |
-| `disconnect_gateway_server` | `POST servers/:id/disconnect` | none                               | `{ok: true}`                 |
-| `refresh_gateway_server`    | `POST servers/:id/refresh`    | none                               | `{server: GatewayView}`      |
-| `list_gateway_grants`       | `GET grants`                  | none                               | `{grants: GatewayGrant[]}`   |
-| `set_gateway_grant`         | `PUT grants`                  | `{principal, kind, target, tools}` | `{grant: GatewayGrant}`      |
-| `remove_gateway_grant`      | `DELETE grants`               | `{principal, kind, target}`        | `{ok: true}`                 |
+| Tool                        | HTTP under `/api/gateway/`    | Input besides path                                                | Result                                       |
+| --------------------------- | ----------------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
+| `list_gateway_servers`      | `GET servers`                 | none                                                              | `{servers: GatewayView[]}`                   |
+| `get_gateway_server`        | `GET servers/:id`             | none                                                              | `GatewayServerDetail`                        |
+| `list_gateway_skills`       | `GET skills`                  | none                                                              | `GatewaySkills`                              |
+| `set_gateway_skill_roots`   | `PUT skill-roots`             | `{roots: string[]}`                                               | `GatewaySkills`                              |
+| `get_gateway_settings`      | `GET settings`                | none                                                              | `GatewaySettings`                            |
+| `set_gateway_settings`      | `PUT settings`                | `{codeMode?, redirectBase?, agentsDefault?, privateBotsDefault?}` | `GatewaySettings`                            |
+| `set_gateway_server`        | `PUT servers/:id`             | `GatewayInput` fields                                             | `{server: GatewayView}`                      |
+| `remove_gateway_server`     | `DELETE servers/:id`          | none                                                              | `{ok: true}`                                 |
+| `connect_gateway_server`    | `POST servers/:id/connect`    | none                                                              | `{authorizationUrl: string}`                 |
+| `disconnect_gateway_server` | `POST servers/:id/disconnect` | none                                                              | `{ok: true}`                                 |
+| `refresh_gateway_server`    | `POST servers/:id/refresh`    | none                                                              | `{server: GatewayView}`                      |
+| `list_gateway_grants`       | `GET grants`                  | none                                                              | `{grants: GatewayGrant[], custom: string[]}` |
+| `set_gateway_principal`     | `PUT principals`              | `{principal, mode}`                                               | `{principal, mode}`                          |
+| `get_gateway_access`        | `GET access?principal=…`      | none                                                              | `GatewayAccess`                              |
+| `set_gateway_grant`         | `PUT grants`                  | `{principal, kind, target, tools}`                                | `{grant: GatewayGrant}`                      |
+| `remove_gateway_grant`      | `DELETE grants`               | `{principal, kind, target}`                                       | `{ok: true}`                                 |
 
-`GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`), `name`,
+`GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`, with `skills` and `_local` reserved), `name`,
 `description`, `enabled`, an HTTPS `url` without query, fragment or
 userinfo, `auth` (`none`, `bearer`, `headers`, `oauth`) and `mode`.
 `clientId` and `scopes` (string array) are optional. Supply `bearer`,
@@ -440,9 +478,9 @@ userinfo, `auth` (`none`, `bearer`, `headers`, `oauth`) and `mode`.
 client secret or scopes clears stored credentials across users. Disconnect
 forgets the selected credential. `GatewayView` shows public configuration,
 `createdAt`, `updatedAt`, `secretSet`, `clientSecretSet`, `status`
-(`connected`, `needs_auth`, `error`, `disabled`), `message`, `toolCount`,
+(`syncing`, `connected`, `needs_auth`, `error`, `disabled`), `message`, `toolCount`,
 `promptCount` and nullable `lastSync`. Times are Unix milliseconds. Listing
-reads cached status. Use refresh to sync a new server.
+reads cached status immediately. `syncing` indicates a pending first sync.
 
 `list_bot_mcp_servers` includes grants marked `gateway: true, managed: true`.
 On `set_bot_mcp_server` and `remove_bot_mcp_server` pass `gateway: true`,
@@ -451,40 +489,57 @@ A grant changes access immediately. Restart the bot to apply its server list.
 
 ### Harness configuration
 
-`gateway-handoff.ts` gives each enabled, granted upstream its own HTTP
-server under its id. For example, a `notion` grant adds `notion` at
-`/gw/s/notion/mcp`. Claude Code also gets `skills` at `/gw/skills/mcp`
-when it has local skills. No upstream credentials enter the harness.
+`gateway-handoff.ts` asks the gateway for the principal's effective access.
+By default, local Claude Code and omp agents and private bots receive all
+enabled servers and local skills. Bots shared with other people and principals
+in custom mode receive their explicit grants. Each enabled server gets its own
+HTTP entry under its id, even while it needs authentication or is in error.
+For example, `notion` points to `/gw/s/notion/mcp`. Claude Code also gets
+`skills` at `/gw/skills/mcp` when it has local skills. No upstream credentials
+enter the harness. Starts and resumes use the current listener address.
 
 - `provision.ts` reconciles a bot's 0600 `.mcp.json` on connect and every
   start. Each entry uses the base URL and Authorization bearer of `/bot-mcp`,
   including the forwarded bots listener on a remote machine. `lassoGateway`
-  tracks the managed names. A hand-written server wins a name conflict.
+  tracks the managed names. A hand-written server wins a gateway name conflict.
   `list_bot_mcp_servers` shows the direct entry and a separate gateway row
   with `conflict: true`. Gateway rows report `granted`, `enabled`, `written`
-  and `needsRestart` from grants, the file and the running terminal's launch
-  labels. Revoking, disabling or removing a server drops its managed entry
-  at the next connect or start.
+  and `needsRestart` from effective access, the file and the running terminal's
+  launch labels. `inherited: true` marks default access. Revoking, disabling or
+  removing a server drops its managed entry at the next connect or start.
+  Invalid JSON or a malformed `mcpServers` leaves the file intact at start.
+  Strict bots launch with an empty config. The listing reports a `problem`.
+  Explicit `connect_bot` repairs an invalid file and writes the tools entry at
+  `lasso` or, if occupied, `lasso-tools`.
 - Local Claude Code agents get `--mcp-config` with the private browser file
   on create and resume, including resumes from Done. This leaves Claude's
   own configuration enabled. Setting `browser: null` skips browsers only.
-  Both local harnesses use loopback and expand `X-Lasso-Terminal` from
-  `${HC_TERMINAL_ID}` when they start. Remote and SDK agents get no handoff.
+  Local SDK agents receive the selected browser's `LASSO_BROWSER_URL` and
+  `lasso.browser` label. SDK and remote agents receive no gateway config.
 - `omp-mcp.ts` uses `<cwd>/.omp/.mcp.json` (or `.omp/mcp.json` if the first
   is tracked). Git ignores a generated file through `info/exclude`. Lasso
   leaves tracked files alone and needs one untracked path. Entries in either
-  project file and the user’s native omp MCP files take precedence.
-  `lassoGateway` records generated URLs so
-  the next launch in the folder can replace or drop those entries. Agents
-  sharing one folder share this discovery file. Each process sends its own
-  terminal address. omp loads local skills via one `--skill=<dir>` per grant.
+  project file and the user's native omp MCP files take precedence.
+  `omp_projects` stores each live launch's folder and server ids. The shared
+  file contains their union. `lassoGateway` records generated URLs so edits
+  by the user survive cleanup. When the last agent leaves, lasso removes its
+  entries and deletes an empty file it created. omp loads local skills via
+  one `--skill=<dir>` per grant.
+
+Both local harnesses send `X-Lasso-Terminal` from `${HC_TERMINAL_ID}` to the
+loopback listener, so the gateway checks each process's own access. Access
+changes take effect immediately. Claude Code reads new entries on restart.
+In omp, `/mcp reload` rereads the current project file. A grant change alone
+does not rewrite a running agent's file or reload its session.
 
 An administrator can pass `gatewayServers: ["notion"]` and
 `gatewaySkills: ["summarize"]` to `create_agent`. The supplied selection
-replaces the `agents` defaults for both kinds. Omit both to inherit the
-defaults. Lasso records the individual grants once herdr-core returns an
-address. Resuming transfers those grants to the new terminal. Archiving
-keeps them, and `delete_agent` or `forget_archived` removes them.
+replaces the defaults for both kinds. Omit both to inherit the defaults.
+Lasso records individual grants once herdr-core returns an address. Resuming
+transfers grants and mode to the new terminal. Archiving keeps them, and
+`delete_agent`, `forget_archived` and `delete_bot` clear the principal.
+On startup and each connected fleet update, lasso clears custom agent access
+for addresses outside the live and parked sets and releases stale omp entries.
 
 ## Working on it
 

@@ -42,20 +42,25 @@ function check(uri: unknown): string {
 type Method = "skills/get" | "skills/list" | "resources/read" | "resources/directory/read"
 function upstream(gateway: Gateway, caller: Caller, id: string) {
   const signal = AbortSignal.timeout(15000)
-  const call = (method: Method, params: Fields) =>
-    gateway.invoke(caller, id, method, params, undefined, undefined, signal)
-  async function read(uri: string) {
-    const result = await call("resources/read", { uri })
+  const call = (method: Method, params: Fields, limit?: number) =>
+    gateway.invoke(caller, id, method, params, undefined, undefined, signal, limit)
+  async function read(uri: string, remaining = maxBytes) {
+    const result = await call("resources/read", { uri }, Math.ceil((remaining * 4) / 3) + 65536)
     if (!Array.isArray(result.contents) || result.contents.length !== 1) throw invalid()
     const item = object(result.contents[0])
     if (item.uri !== uri) throw invalid()
+    if (
+      (typeof item.text === "string" && Buffer.byteLength(item.text) > remaining) ||
+      (typeof item.blob === "string" && item.blob.length > Math.ceil(remaining / 3) * 4)
+    )
+      throw invalid()
     const bytes =
       typeof item.text === "string"
         ? Buffer.from(item.text)
         : typeof item.blob === "string"
           ? Buffer.from(item.blob, "base64")
           : undefined
-    if (!bytes || bytes.length > maxBytes) throw invalid()
+    if (!bytes || bytes.length > remaining) throw invalid()
     return { content: { ...item, uri: prefix(id, uri) }, bytes }
   }
   async function rewrite(skill: Fields) {
@@ -79,7 +84,7 @@ function upstream(gateway: Gateway, caller: Caller, id: string) {
     const resources = []
     let size = 0
     for (const file of files) {
-      const { content, bytes } = await read(file)
+      const { content, bytes } = await read(file, maxBytes - size)
       size += bytes.length
       if (size > maxBytes) throw invalid()
       resources.push(digest(content.uri, bytes))
@@ -129,6 +134,7 @@ function upstream(gateway: Gateway, caller: Caller, id: string) {
     },
   }
 }
+const manifests = new WeakMap<Fields, { until: number; entries: Promise<Fields[]> }>()
 export async function skillDispatch(
   gateway: Gateway,
   caller: Caller,
@@ -148,7 +154,7 @@ export async function skillDispatch(
   // distinct authority in that case so even nested supporting files cannot
   // intercept reads from an upstream with a matching path.
   const reserved = new Set(localOnly ? [] : gateway.registry.all().map((s) => s.id))
-  const local = gateway.skills.visible(caller.principal)
+  await gateway.skills.list()
   const mapLocal = (item: Fields): Fields => ({
     ...item,
     uri: String(item.uri).replace("skill://", "skill://_local/"),
@@ -158,25 +164,44 @@ export async function skillDispatch(
     return { ...mapLocal(entry), resources: (entry.resources as Fields[]).map(mapLocal) }
   }
   if (method === "skills/list") {
-    const entries = local.map((row) => localEntry(row.entry!))
+    const entries: Fields[] = []
     if (!localOnly) {
       const rows = (await gateway.visible(caller)).filter((row) => declaration(row.data.info))
       const remote = await Promise.all(
-        rows.map(({ server }) =>
-          upstream(gateway, caller, server.id)
-            .list()
-            .catch(() => []),
-        ),
+        rows.map(async ({ server, data }) => {
+          let cached = manifests.get(data.info)
+          if (!cached || cached.until < Date.now()) {
+            const entries = upstream(gateway, caller, server.id).list()
+            cached = { until: Date.now() + 60000, entries }
+            manifests.set(data.info, cached)
+          }
+          try {
+            const entries = await cached.entries
+            return entries
+          } catch {
+            if (manifests.get(data.info) === cached) manifests.delete(data.info)
+            return []
+          }
+        }),
       )
-      entries.push(...remote.flat())
+      const allowed = gateway.registry.permissions(caller)
+      const enabled = new Set(
+        gateway.registry
+          .all()
+          .filter((s) => s.enabled && allowed(s.id))
+          .map((s) => s.id),
+      )
+      for (const [i, items] of remote.entries())
+        if (enabled.has(rows[i]!.server.id)) for (const entry of items) entries.push(entry)
     }
-    return page("skills", entries, params.cursor)
+    const visible = gateway.skills.visible(caller.principal).map((row) => localEntry(row.entry!))
+    return page("skills", visible.concat(entries), params.cursor)
   }
   const requested = check(params.uri)
   if (!requested.startsWith("skill://")) throw invalid()
   const escaped = requested.startsWith("skill://_local/")
   const uri = escaped ? requested.replace("skill://_local/", "skill://") : requested
-  for (const row of local) {
+  for (const row of gateway.skills.visible(caller.principal)) {
     if (escaped !== reserved.has(row.view.name)) continue
     if (method === "skills/get" && row.entry?.uri === uri)
       return { ...complete, skill: localEntry(row.entry) }

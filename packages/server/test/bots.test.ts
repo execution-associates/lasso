@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { Fleet, Terminal } from "@lasso/protocol"
 import { BotError, Bots, botArgv, type Core, type Environment } from "../src/bots.ts"
+import { InvalidMcpFile } from "../src/provision.ts"
 import { openStore } from "../src/store.ts"
 
 const terminal = (address: string, bot: string): Terminal => ({
@@ -564,4 +565,20 @@ test("the supervisor reconciles gateway servers on each launch and records the n
   await bots.tick()
   expect(runs).toHaveLength(2)
   expect(runs[1]?.labels).not.toHaveProperty("lasso.gatewayServers")
+})
+
+test("a malformed MCP file or failed gateway write does not block strict bot launches", async () => {
+  for (const error of [new InvalidMcpFile("invalid .mcp.json", 409), new Error("private detail")]) {
+    const { bots, runs } = world(async () => {
+      throw error
+    })
+    bots.save(spec)
+    await bots.tick()
+    expect(runs).toHaveLength(1)
+    expect(runs[0]?.labels).not.toHaveProperty("lasso.gatewayServers")
+    expect(runs[0]?.argv).toContain("--strict-mcp-config")
+    if (error instanceof InvalidMcpFile) expect(runs[0]?.argv).toContain('{"mcpServers":{}}')
+    expect(bots.gatewayProblems.has(spec.name)).toBe(true)
+    expect(bots.gatewayProblems.get(spec.name)).not.toContain("private detail")
+  }
 })

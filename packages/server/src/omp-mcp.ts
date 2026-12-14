@@ -7,17 +7,20 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
+import type { Database } from "bun:sqlite"
 import { dirname, join } from "node:path"
 import { ActionError } from "./actions.ts"
-import type { entries as gatewayEntries } from "./gateway-handoff.ts"
+import { entries as gatewayEntries } from "./gateway-handoff.ts"
 
 interface File {
   mcpServers?: Record<string, unknown>
   lassoGateway?: Record<string, string>
+  lassoCreated?: boolean
 }
 
 const object = (x: unknown) => x && typeof x === "object" && !Array.isArray(x)
@@ -113,7 +116,12 @@ export function writeOmpMcp(
   if (!Object.keys(servers).length && !file.mcpServers) return
   file.mcpServers = servers
   if (before === JSON.stringify(file)) return
-  if (!Object.keys(servers).length && Object.keys(file).length === 1) {
+  if (!existsSync(path)) file.lassoCreated = true
+  if (
+    !Object.keys(servers).length &&
+    file.lassoCreated === true &&
+    Object.keys(file).length === 2
+  ) {
     rmSync(path, { force: true })
     return
   }
@@ -129,4 +137,80 @@ export function writeOmpMcp(
   const temp = `${path}.${crypto.randomUUID()}`
   writeFileSync(temp, JSON.stringify(file, null, 2) + "\n", { mode: 0o600, flag: "wx" })
   renameSync(temp, path)
+}
+
+// A project config is shared by all omp processes in this folder. Persist the
+// launch snapshots so an exit while lasso is down can be reconciled too.
+export class OmpProjects {
+  private readonly pending = new Set<string>()
+  constructor(
+    private readonly db: Database,
+    private readonly base: () => string,
+    private readonly home?: string,
+  ) {
+    db.run(
+      "CREATE TABLE IF NOT EXISTS omp_projects(address TEXT PRIMARY KEY, cwd TEXT NOT NULL, servers TEXT NOT NULL)",
+    )
+  }
+
+  private sync(cwd: string) {
+    const names = new Set<string>()
+    for (const row of this.db
+      .query<{ servers: string }, [string]>("SELECT servers FROM omp_projects WHERE cwd=?")
+      .all(cwd)) {
+      for (const id of JSON.parse(row.servers) as string[]) names.add(id)
+    }
+    writeOmpMcp(
+      cwd,
+      gatewayEntries({ servers: [...names].toSorted(), hasSkills: false }, this.base()),
+      this.home,
+    )
+  }
+
+  async launch(cwd: string, servers: string[], run: () => Promise<{ address?: string }>) {
+    if (!servers.length && !existsSync(join(cwd, ".omp"))) return run()
+    const folder = realpathSync(cwd)
+    const key = crypto.randomUUID()
+    this.pending.add(key)
+    try {
+      this.db.transaction(() => {
+        this.db
+          .query("INSERT INTO omp_projects VALUES (?,?,?)")
+          .run(key, folder, JSON.stringify(servers))
+        this.sync(folder)
+      })()
+      const ran = await run()
+      if (ran.address) {
+        this.release(ran.address)
+        this.db.query("UPDATE omp_projects SET address=? WHERE address=?").run(ran.address, key)
+      }
+      return ran
+    } finally {
+      this.pending.delete(key)
+      this.release(key)
+    }
+  }
+
+  release(address: string) {
+    try {
+      this.db.transaction(() => {
+        const row = this.db
+          .query<{ cwd: string }, [string]>(
+            "DELETE FROM omp_projects WHERE address=? RETURNING cwd",
+          )
+          .get(address)
+        if (row) this.sync(row.cwd)
+      })()
+    } catch {
+      console.warn("Could not clean up omp MCP config. Will retry on the next fleet refresh.")
+    }
+  }
+
+  reconcile(live: ReadonlySet<string>) {
+    for (const { address } of this.db
+      .query<{ address: string }, []>("SELECT address FROM omp_projects")
+      .all()) {
+      if (!live.has(address) && !this.pending.has(address)) this.release(address)
+    }
+  }
 }

@@ -1204,7 +1204,9 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
 })
 
 test("an API-credits agent needs the key set, runs lasso's runner in its folder, and is labelled so", async () => {
-  const { tool, runs } = world()
+  const { tool, runs, terminals } = world({
+    terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
+  })
   process.env.LASSO_SDK_DIR = mkdtempSync(join(tmpdir(), "lasso-sdk-actions-"))
   const refused = await tool("create_agent", {
     project: "lasso",
@@ -1222,10 +1224,12 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
     grantUsd: 200,
     cycleDay: 3,
   })
+  await tool("create_browser", { name: "sdk", grants: ["agents"] })
   const started = await tool("create_agent", {
     project: "lasso",
     prompt: "go",
     harness: "claude-sdk",
+    browser: "sdk",
     model: "sonnet",
     checkout: "none",
   })
@@ -1241,6 +1245,16 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   expect(readFileSync(join(dir, "key"), "utf8")).toBe("sk-ant-test")
   expect(run.labels).toMatchObject({ "lasso.kind": "agent", "lasso.harness": "claude-sdk" })
   expect(run.labels["lasso.sdk"]).toMatch(/^[a-f0-9]{16}$/)
+  expect(run.labels["lasso.browser"]).toBe("sdk")
+  expect(runs.at(-1)?.env).toMatchObject({
+    LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/sdk/"),
+  })
+  terminals.push(terminal("t5", { live: false, labels: run.labels }))
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "sdk" })
+  expect(runs.at(-1)?.env).toMatchObject({
+    LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/sdk/"),
+  })
   expect(
     (
       await tool("create_agent", {
@@ -1622,7 +1636,7 @@ test("a bot gateway grant shares the bot MCP actions without writing a file entr
   })
 })
 
-function grantedWorld() {
+async function grantedWorld(extra: Partial<ApiDeps> = {}) {
   const root = mkdtempSync(join(tmpdir(), "lasso-gateway-"))
   const cwd = join(root, "work")
   const skill = join(root, "gateway-skills", "summarize")
@@ -1633,6 +1647,7 @@ function grantedWorld() {
     "---\nname: summarize\ndescription: Summarize this.\n---\nSummarize.",
   )
   const gateway = new Gateway(openStore(":memory:"), { origins: () => [], stateDir: root })
+  await gateway.skills.list()
   const { registry } = gateway
   for (const id of ["docs", "notion", "off"])
     registry.save(
@@ -1647,12 +1662,14 @@ function grantedWorld() {
       },
       "local-owner",
     )
+  registry.settings({ agentsDefault: "custom" })
   registry.set({ principal: "agents", kind: "server", target: "docs", tools: null })
   registry.set({ principal: "agents", kind: "server", target: "off", tools: null })
   registry.set({ principal: "agents", kind: "skill", target: "summarize", tools: null })
   const w = world({
     gateway,
     ompHome: join(root, "omp-home"),
+    ...extra,
     terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
     provision: async () => ({
       tools: { token: () => "lbt_test", url: "http://127.0.0.1:8390/bot-mcp" },
@@ -1676,7 +1693,7 @@ const agentEntry = (path: string) => ({
 })
 
 test("local Claude launches combine browser and named gateway entries, including without a default browser", async () => {
-  const { tool, config, cwd, runs, deps } = grantedWorld()
+  const { tool, config, cwd, runs, deps } = await grantedWorld()
   await tool("create_browser", {
     name: "Local",
     kind: "remote",
@@ -1702,7 +1719,7 @@ test("local Claude launches combine browser and named gateway entries, including
 })
 
 test("only admins can choose grants on create. Individual grants follow the agent through Done and are deleted with it", async () => {
-  const { tool, config, cwd, registry, terminals, runs } = grantedWorld()
+  const { tool, config, cwd, registry, terminals, runs } = await grantedWorld()
   const input = { cwd, gatewayServers: ["notion"] }
   expect(
     (
@@ -1734,7 +1751,7 @@ test("only admins can choose grants on create. Individual grants follow the agen
 })
 
 test("resume transfers filtered grants to the new address, forget drops archived grants", async () => {
-  const { tool, config, cwd, registry, terminals, deps } = grantedWorld()
+  const { tool, config, cwd, registry, terminals, deps } = await grantedWorld()
   registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
   terminals.push(terminal("t5", { cwd, live: false }))
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
@@ -1748,7 +1765,7 @@ test("resume transfers filtered grants to the new address, forget drops archived
 })
 
 test("omp discovers granted servers without dirtying git and loads skill directories on create and resume", async () => {
-  const { tool, cwd, skill, registry, runs, terminals } = grantedWorld()
+  const { tool, cwd, skill, registry, runs, terminals } = await grantedWorld()
   const git = (...args: string[]) => {
     const r = Bun.spawnSync(["git", ...args], { cwd })
     expect(r.success).toBe(true)
@@ -1791,7 +1808,7 @@ test("omp discovers granted servers without dirtying git and loads skill directo
 })
 
 test("a bot sees grant conflicts, written entries and pending removals without revealing the token", async () => {
-  const { tool, cwd, registry, terminals } = grantedWorld()
+  const { tool, cwd, registry, terminals } = await grantedWorld()
   await tool("create_bot", { name: "jess", folder: cwd, autostart: false })
   writeFileSync(
     join(cwd, ".mcp.json"),
@@ -1844,7 +1861,7 @@ test("a bot sees grant conflicts, written entries and pending removals without r
 })
 
 test("omp keeps tracked project config and user-level servers intact", async () => {
-  const { tool, cwd, root } = grantedWorld()
+  const { tool, cwd, root } = await grantedWorld()
   const home = join(root, "omp-home")
   mkdirSync(home, { recursive: true })
   mkdirSync(join(cwd, ".omp"), { recursive: true })
@@ -1867,4 +1884,164 @@ test("omp keeps tracked project config and user-level servers intact", async () 
   expect(JSON.parse(readFileSync(join(cwd, ".omp/mcp.json"), "utf8")).mcpServers).toEqual({
     docs: agentEntry("s/docs"),
   })
+})
+
+test("the marked default browser is handed to every local harness even when its grants are stale", async () => {
+  const { tool, deps, cwd, runs } = await grantedWorld()
+  await tool("create_browser", { name: "first", grants: ["agents"] })
+  await tool("create_browser", { name: "marked", defaultForAgents: true })
+  deps.store.run("UPDATE browsers SET grants='[]' WHERE id='marked'")
+  for (const harness of ["claude", "omp"]) {
+    expect((await tool("create_agent", { cwd, harness })).error).toBe(false)
+    expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "marked" })
+    expect(runs.at(-1)?.env).toMatchObject({
+      LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/marked/"),
+    })
+  }
+})
+
+test("bot listings report invalid files, inherited entries and running defaults, and deletion clears custom access", async () => {
+  const { tool, cwd, registry, terminals } = await grantedWorld()
+  const name = "jess"
+  await tool("create_bot", { name, folder: cwd, autostart: false })
+  const list = async () => (await tool("list_bot_mcp_servers", { name })).json()
+  for (const bad of ["{", '{"mcpServers":[]}']) {
+    writeFileSync(join(cwd, ".mcp.json"), bad)
+    expect((await list()).problem).toContain(".mcp.json")
+    expect(readFileSync(join(cwd, ".mcp.json"), "utf8")).toBe(bad)
+  }
+  expect((await list()).servers).toMatchObject(
+    ["docs", "notion", "skills"].map((name) => ({
+      name,
+      granted: true,
+      inherited: true,
+      needsRestart: true,
+    })),
+  )
+  expect((await tool("connect_bot", { name })).error).toBe(false)
+  terminals.push(
+    terminal("t7", {
+      labels: {
+        "lasso.kind": "bot",
+        "lasso.bot": name,
+        "lasso.gatewayServers": "docs,notion,skills",
+      },
+    }),
+  )
+  const rows = async () => (await list()).servers.filter((s: { gateway: boolean }) => s.gateway)
+  expect(await rows()).toMatchObject(
+    ["docs", "notion", "skills"].map((name) => ({ name, needsRestart: false })),
+  )
+  registry.settings({ privateBotsDefault: "custom" })
+  expect(await rows()).toMatchObject(
+    ["docs", "notion", "skills"].map((name) => ({ name, granted: false, needsRestart: true })),
+  )
+  registry.set({ principal: "bot:jess", kind: "server", target: "docs", tools: null })
+  terminals.pop()
+  expect((await tool("delete_bot", { name })).error).toBe(false)
+  expect(registry.custom()).not.toContain("bot:jess")
+  expect(registry.grants().some((g) => g.principal === "bot:jess")).toBe(false)
+})
+
+test("connected fleet refresh drops orphan grants and empty custom modes while preserving live and parked agents", async () => {
+  let refresh!: (f: Fleet) => void
+  const { deps, registry, terminals } = await grantedWorld({
+    watchFleet: (listener) => {
+      refresh = listener
+    },
+  })
+  deps.parked.park(terminal("t3"))
+  for (const address of ["t1", "t2", "t3"])
+    registry.set({ principal: `agent:${address}`, kind: "server", target: "docs", tools: null })
+  registry.setPrincipal("agent:t4", "custom")
+  terminals.push(terminal("t2", { live: false }))
+  refresh({ ...deps.fleet(), connected: false })
+  expect(registry.custom()).toHaveLength(4)
+  refresh(deps.fleet())
+  expect(registry.custom()).toEqual(["agent:t1", "agent:t3"])
+  expect(registry.grants().some((g) => g.principal === "agent:t2")).toBe(false)
+  terminals.shift()
+  lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
+  expect(registry.custom()).toEqual(["agent:t3"])
+})
+
+test("omp unions live launch snapshots, releases on delete and cleans up after a server restart", async () => {
+  let id = 0
+  const { tool, cwd, terminals, deps } = await grantedWorld({
+    runProgram: async () => ({ address: `t${++id + 1}` }),
+  })
+  const path = join(cwd, ".omp/.mcp.json")
+  const read = () => JSON.parse(readFileSync(path, "utf8")).mcpServers
+  const launch = async (server: string) => {
+    const result = await gatewayContext.run({ user: "local-owner" }, () =>
+      tool("create_agent", { cwd, harness: "omp", gatewayServers: [server] }),
+    )
+    expect(result.error).toBe(false)
+    terminals.push(
+      terminal(result.json().address, {
+        cwd,
+        labels: { "lasso.kind": "agent", "lasso.harness": "omp" },
+      }),
+    )
+  }
+  await launch("notion")
+  await launch("docs")
+  expect(Object.keys(read())).toEqual(["docs", "notion"])
+  expect((await tool("delete_agent", { agent: "t2" })).error).toBe(false)
+  expect(Object.keys(read())).toEqual(["docs"])
+  terminals.splice(1)
+  const reconcile = () =>
+    lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
+  reconcile()
+  expect(existsSync(path)).toBe(false)
+  writeFileSync(path, JSON.stringify({ mcpServers: {} }))
+  await launch("docs")
+  terminals.pop()
+  reconcile()
+  expect(read()).toEqual({})
+  await launch("docs")
+  const file = JSON.parse(readFileSync(path, "utf8"))
+  file.mcpServers.docs = { command: "mine" }
+  writeFileSync(path, JSON.stringify(file))
+  terminals.pop()
+  reconcile()
+  expect(read()).toEqual({ docs: { command: "mine" } })
+})
+
+test("default agents receive enabled servers and local skills, and resumes use the current port", async () => {
+  const { tool, cwd, config, registry, deps, terminals } = await grantedWorld()
+  registry.settings({ agentsDefault: "all" })
+  expect((await tool("create_agent", { cwd })).error).toBe(false)
+  expect(config()).toEqual({
+    docs: agentEntry("s/docs"),
+    notion: agentEntry("s/notion"),
+    skills: agentEntry("skills"),
+  })
+  const path = join(cwd, ".omp/.mcp.json")
+  expect((await tool("create_agent", { cwd, harness: "omp" })).error).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8")).mcpServers.docs.url).toContain(":8390/")
+  Object.assign(deps.browsers!, { localBase: () => "http://127.0.0.1:9123" })
+  for (const harness of ["claude", "omp"]) {
+    terminals.push(
+      terminal("t5", {
+        cwd,
+        live: false,
+        labels: { "lasso.kind": "agent", "lasso.harness": harness },
+      }),
+    )
+    expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+    const servers = harness === "omp" ? JSON.parse(readFileSync(path, "utf8")).mcpServers : config()
+    expect(servers.docs.url).toBe("http://127.0.0.1:9123/gw/s/docs/mcp")
+    terminals.pop()
+  }
+})
+
+test("a failed omp launch leaves no pending project entries", async () => {
+  const { tool, cwd } = await grantedWorld({
+    runProgram: async () => {
+      throw new Error("launch failed")
+    },
+  })
+  expect((await tool("create_agent", { cwd, harness: "omp" })).error).toBe(true)
+  expect(existsSync(join(cwd, ".omp/.mcp.json"))).toBe(false)
 })

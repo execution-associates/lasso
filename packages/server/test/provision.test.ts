@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BotSpec } from "@lasso/protocol"
 import { localFolder } from "../src/folder.ts"
+import { entries } from "../src/gateway-handoff.ts"
+import { writeBotBrowsers } from "../src/handoff.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { openStore } from "../src/store.ts"
 import {
@@ -271,4 +273,78 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
     lasso: { command: "mine" },
     "lasso-tools": started["lasso-tools"],
   })
+})
+
+test("explicit connect repairs invalid MCP files and owns the fallback tools slot", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "lasso-repair-"))
+  const here = localFolder(folder)
+  for (const text of ["{", '{"mcpServers":null}', '{"mcpServers":42}', '{"mcpServers":[]}']) {
+    await here.write(".mcp.json", text)
+    await writeBotBrowsers(here, [{ id: "test", url: "http://127.0.0.1:1234" }], null)
+    expect(await here.read(".mcp.json")).toBe(text)
+    await connectBot(bot(folder), settings("relay", services()), here)
+    expect(JSON.parse((await here.read(".mcp.json"))!).mcpServers.lasso.url).toEndWith("/bot-mcp")
+  }
+  await here.write(
+    ".mcp.json",
+    JSON.stringify({
+      mcpServers: { lasso: { command: "mine" }, "lasso-tools": { command: "other" } },
+    }),
+  )
+  await connectBot(bot(folder), settings("relay", services()), here)
+  expect(JSON.parse((await here.read(".mcp.json"))!).mcpServers).toMatchObject({
+    lasso: { command: "mine" },
+    "lasso-tools": { url: "http://127.0.0.1:8390/bot-mcp" },
+  })
+})
+
+test("default private bot starts write stable enabled entries once and refresh every gateway URL on port changes", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "lasso-ports-"))
+  const local = localFolder(folder)
+  let writes = 0
+  const here = {
+    ...local,
+    write: async (...args: Parameters<typeof local.write>) => {
+      writes++
+      await local.write(...args)
+    },
+  }
+  const gateway = new Gateway(openStore(":memory:"), { origins: () => [], stateDir: folder })
+  for (let i = 37; i >= 0; i--) {
+    const id = `remote${i}`
+    gateway.registry.save(
+      {
+        id,
+        name: id,
+        url: `https://${id}.example`,
+        description: "",
+        mode: "shared",
+        enabled: i !== 0,
+        auth: "none",
+      },
+      "owner",
+    )
+  }
+  const tools = settings("relay", services()).tools!
+  const start = (url: string) => startBotGateway(bot(folder), here, gateway, { ...tools, url })
+  const names = await start(tools.url)
+  expect(names).toHaveLength(37)
+  expect(names).toEqual(names.toSorted())
+  expect(await start(tools.url)).toEqual(names)
+  expect(writes).toBe(1)
+  await start("http://127.0.0.1:9123/bot-mcp")
+  expect(writes).toBe(2)
+  const file = JSON.parse((await local.read(".mcp.json"))!)
+  for (const id of names)
+    expect(file.mcpServers[id].url).toBe(`http://127.0.0.1:9123/gw/s/${id}/mcp`)
+})
+
+test("a legacy skills upstream and the local skill endpoint both survive handoff", () => {
+  const map = entries(
+    { servers: ["skills", "lasso-skills"], hasSkills: true },
+    "http://127.0.0.1:8390",
+  )
+  expect(map.skills?.url).toEndWith("/gw/s/skills/mcp")
+  expect(map["lasso-skills"]?.url).toEndWith("/gw/s/lasso-skills/mcp")
+  expect(map["lasso-lasso-skills"]?.url).toEndWith("/gw/skills/mcp")
 })

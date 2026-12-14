@@ -1,12 +1,19 @@
 // This expression runs only in QuickJS. The host drives the returned function
 // with one JSON reply at a time, draining queued calls after each round.
 // oxlint-disable-next-line no-unused-vars -- codemode.ts evaluates this file as a function expression in QuickJS
-function bootstrap(definitions, signatures, source) {
+function bootstrap(definitions, source) {
   const parse = JSON.parse,
     stringify = JSON.stringify,
-    logs = [],
+    empty = Object.setPrototypeOf.bind(Object),
+    logs = empty([], null),
     waiting = new Map(),
-    queue = []
+    get = waiting.get.bind(waiting),
+    remove = waiting.delete.bind(waiting),
+    set = waiting.set.bind(waiting),
+    makeError = Error,
+    string = String,
+    promise = Promise
+  let queue = empty([], null)
   let done = false,
     result = null,
     error,
@@ -20,46 +27,24 @@ function bootstrap(definitions, signatures, source) {
       .join(" ")
       .slice(0, space)
     space -= line.length
-    logs.push(line)
+    logs[logs.length] = line
   }
   globalThis.console = { log, warn: log, error: log }
   globalThis.codemode = codemode
-  if (signatures) {
-    codemode.tools = () => definitions
-    codemode.describe = (name) =>
-      signatures[definitions.findIndex((d) => d.name === name)] ?? "unknown"
-    codemode.search = (query) => {
-      const terms = String(query).toLowerCase().split(/\s+/).filter(Boolean)
-      const ranked = definitions
-        .map((tool) => ({
-          tool,
-          score: terms.reduce(
-            (score, t) =>
-              score +
-              (tool.name.toLowerCase().includes(t)
-                ? 3
-                : tool.description.toLowerCase().includes(t)
-                  ? 1
-                  : 0),
-            0,
-          ),
-        }))
-        .filter((r) => !terms.length || r.score)
-        .toSorted((a, b) => b.score - a.score)
-      return {
-        tools: ranked.slice(0, 50).map((r) => r.tool),
-        total: ranked.length,
-        truncated: ranked.length > 50,
-      }
-    }
+  if (!definitions) {
+    const lookup = globalThis.lookup
+    delete globalThis.lookup
+    codemode.tools = () => parse(lookup("tools", ""))
+    codemode.describe = (name) => parse(lookup("describe", string(name)))
+    codemode.search = (query) => parse(lookup("search", string(query)))
   } else
     for (const { name } of definitions)
       codemode[name] = (args = {}) =>
-        new Promise((resolve, reject) => {
+        new promise((resolve, reject) => {
           const id = ++issued
-          if (id > 32) throw Error("Tool call limit exceeded")
-          waiting.set(id, { resolve, reject })
-          queue.push({ id, name, args })
+          if (id > 32) throw makeError("Tool call limit exceeded")
+          set(id, { resolve, reject })
+          queue[queue.length] = { __proto__: null, id, name, args }
         })
   const AsyncFunction = (async () => {}).constructor
   new AsyncFunction(source)().then(
@@ -68,18 +53,22 @@ function bootstrap(definitions, signatures, source) {
       done = true
     },
     (reason) => {
-      error = String(reason)
+      error = string(reason)
       done = true
     },
   )
   return (response) => {
     if (response) {
       const reply = parse(response),
-        call = waiting.get(reply.id)
-      waiting.delete(reply.id)
-      if (reply.error) call.reject(Error(reply.error))
+        call = get(reply.id)
+      remove(reply.id)
+      if (reply.error) call.reject(makeError(reply.error))
       else call.resolve(reply.value)
     }
-    return stringify(done ? { done, result, error, logs } : { calls: queue.splice(0), logs })
+    const calls = queue
+    queue = empty([], null)
+    return stringify(
+      done ? { __proto__: null, done, result, error, logs } : { __proto__: null, calls, logs },
+    )
   }
 }

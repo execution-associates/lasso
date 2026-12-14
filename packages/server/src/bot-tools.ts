@@ -34,6 +34,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   connect_gateway_server: "admin",
   disconnect_gateway_server: "admin",
   refresh_gateway_server: "admin",
+  set_gateway_principal: "admin",
+  get_gateway_access: "admin",
   list_gateway_grants: "admin",
   set_gateway_grant: "admin",
   remove_gateway_grant: "admin",

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite"
 import type {
+  GatewayPrincipal,
   GatewaySettings,
   GatewaySettingsInput,
   GatewayGrant,
@@ -11,6 +12,7 @@ import { ActionError } from "../actions.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 
 export interface GatewayOptions {
+  hasOtherPeople?: (name: string) => boolean
   stateDir?: string
   origins: () => string[]
   redirect?: () => string
@@ -19,7 +21,7 @@ export interface GatewayOptions {
   syncMs?: number
   ttlMs?: number
 }
-export type Caller = { user: string; principal?: string }
+export type Caller = { user: string; principal?: string; access?: boolean; signal?: AbortSignal }
 export const owner: Caller = { user: "local-owner" }
 export class NeedsAuth extends Error {}
 export function secureURL(value: string, allowLocalHttp = false) {
@@ -52,6 +54,10 @@ export class Registry {
     db.run(
       `CREATE TABLE IF NOT EXISTS gateway_grants(principal TEXT,kind TEXT,target TEXT,tools TEXT,PRIMARY KEY(principal,kind,target))`,
     )
+    db.run("CREATE TABLE IF NOT EXISTS gateway_custom(principal TEXT PRIMARY KEY)")
+    db.run(
+      "INSERT OR IGNORE INTO gateway_custom SELECT DISTINCT principal FROM gateway_grants WHERE principal <> 'agents'",
+    )
   }
   setting<T>(key: string, fallback: T): T {
     const row = this.db
@@ -65,12 +71,11 @@ export class Registry {
       .run(key, JSON.stringify(value))
   }
   settings(input?: GatewaySettingsInput): GatewaySettings {
-    const current = this.setting("portal", {
-      codeMode: "opt_in",
-      redirectBase: "",
-    } as Required<GatewaySettingsInput>)
-    const codeMode = input?.codeMode ?? current.codeMode
-    let redirectBase = input?.redirectBase?.trim() ?? current.redirectBase
+    const current = this.setting<GatewaySettingsInput>("portal", {})
+    const agentsDefault = input?.agentsDefault ?? current.agentsDefault ?? "all"
+    const privateBotsDefault = input?.privateBotsDefault ?? current.privateBotsDefault ?? "all"
+    const codeMode = input?.codeMode ?? current.codeMode ?? "opt_in"
+    let redirectBase = input?.redirectBase?.trim() ?? current.redirectBase ?? ""
     if (redirectBase) {
       const url = secureURL(redirectBase, true)
       if (
@@ -81,11 +86,12 @@ export class Registry {
         throw new ActionError("expected an HTTPS or loopback origin")
       redirectBase = url.origin
     }
-    if (input) this.storeSetting("portal", { codeMode, redirectBase })
+    if (input)
+      this.storeSetting("portal", { agentsDefault, privateBotsDefault, codeMode, redirectBase })
     const callbackUrl = redirectBase
       ? `${redirectBase}/gw/oauth/callback`
       : (this.options.redirect?.() ?? `${this.options.origins()[0]}/gw/oauth/callback`)
-    return { codeMode, redirectBase, callbackUrl }
+    return { agentsDefault, privateBotsDefault, codeMode, redirectBase, callbackUrl }
   }
   all(): GatewayServer[] {
     return this.db
@@ -103,6 +109,26 @@ export class Registry {
   private forget(id: string) {
     this.db.query("DELETE FROM secrets WHERE name GLOB ?").run(`gateway:${id}:*`)
   }
+  upstream(url: string) {
+    const dest = secureURL(url, this.options.allowLocalHttp)
+    if (
+      dest.search ||
+      this.options.origins().some((o) => {
+        const origin = URL.parse(o)
+        if (!origin) return false
+        const host = (u: URL) => u.hostname.replace(/\.$/, ""),
+          port = (u: URL) => u.port || (u.protocol === "https:" ? "443" : "80")
+        const loopback = (u: URL) => /^(localhost|127\..*|\[::1\])$/.test(host(u))
+        return loopback(origin)
+          ? loopback(dest) && port(origin) === port(dest)
+          : host(origin) === host(dest)
+      })
+    )
+      throw new ActionError(
+        "use an upstream URL without credentials or query parameters, outside lasso",
+      )
+    return dest
+  }
   save(input: GatewayInput, user: string) {
     const {
       id,
@@ -118,18 +144,9 @@ export class Registry {
       headers,
       clientSecret,
     } = input
-    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || !name.trim())
+    if (id === "skills" || id === "_local" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || !name.trim())
       throw new ActionError("invalid server id or name")
-    const dest = secureURL(url, this.options.allowLocalHttp)
-    if (
-      dest.search ||
-      this.options
-        .origins()
-        .some((o) => new URL(o).host.replace(/\.$/, "") === dest.host.replace(/\.$/, ""))
-    )
-      throw new ActionError(
-        "use an upstream URL without credentials or query parameters, outside lasso",
-      )
+    const dest = this.upstream(url)
     if (
       (bearer !== undefined && auth !== "bearer") ||
       (headers !== undefined && auth !== "headers") ||
@@ -207,28 +224,67 @@ export class Registry {
     if (g.kind === "server") this.get(g.target)
     else if (g.tools !== null || !validSkillName(g.target))
       throw new ActionError("expected a skill name and null tools")
-    if (!/^(agents|(?:bot|agent):\S+)$/.test(g.principal))
-      throw new ActionError("expected bot:<name>, agent:<address> or agents")
-    this.db
-      .query("INSERT OR REPLACE INTO gateway_grants VALUES (?,?,?,?)")
-      .run(g.principal, g.kind, g.target, JSON.stringify(g.tools))
+    this.db.transaction(() => {
+      if (g.principal !== "agents") this.setPrincipal(g.principal, "custom")
+      this.db
+        .query("INSERT OR REPLACE INTO gateway_grants VALUES (?,?,?,?)")
+        .run(g.principal, g.kind, g.target, JSON.stringify(g.tools))
+    })()
     return g
   }
   revoke(g: GatewayTarget) {
-    this.db
-      .query("DELETE FROM gateway_grants WHERE principal=? AND kind=? AND target=?")
-      .run(g.principal, g.kind, g.target)
+    this.db.transaction(() => {
+      if (g.principal !== "agents") this.setPrincipal(g.principal, "custom")
+      this.db
+        .query("DELETE FROM gateway_grants WHERE principal=? AND kind=? AND target=?")
+        .run(g.principal, g.kind, g.target)
+    })()
+  }
+  custom() {
+    return this.db
+      .query<{ principal: string }, []>("SELECT principal FROM gateway_custom ORDER BY principal")
+      .all()
+      .map((r) => r.principal)
+  }
+  setPrincipal(principal: string, mode: GatewayPrincipal["mode"]) {
+    if (!/^(agent|bot):\S+$/.test(principal))
+      throw new ActionError("expected bot:<name> or agent:<address>")
+    if (mode === "custom")
+      this.db.query("INSERT OR IGNORE INTO gateway_custom VALUES (?)").run(principal)
+    else
+      this.db.transaction(() => {
+        this.db.query("DELETE FROM gateway_grants WHERE principal=?").run(principal)
+        this.db.query("DELETE FROM gateway_custom WHERE principal=?").run(principal)
+      })()
+    return { principal, mode }
+  }
+  policy(principal: string) {
+    if (!/^(agents|(?:agent|bot):\S+)$/.test(principal))
+      throw new ActionError("expected bot:<name>, agent:<address> or agents")
+    const custom = !!this.db.query("SELECT 1 FROM gateway_custom WHERE principal=?").get(principal)
+    const mode: GatewayPrincipal["mode"] = custom ? "custom" : "default"
+    const settings = this.settings()
+    if (principal.startsWith("bot:")) {
+      const isPrivate = !this.options.hasOtherPeople?.(principal.slice(4))
+      return {
+        mode,
+        private: isPrivate,
+        all: !custom && isPrivate && settings.privateBotsDefault === "all",
+        source: principal,
+      }
+    }
+    return {
+      mode,
+      all: !custom && settings.agentsDefault === "all",
+      source: custom ? principal : "agents",
+    }
   }
   permissions({ principal }: Caller, kind: GatewayTarget["kind"] = "server") {
-    if (principal === undefined) return (_id: string, _tool?: string) => true
-    const grants = this.grants()
-    const effective =
-      principal.startsWith("agent:") && !grants.some((g) => g.principal === principal)
-        ? "agents"
-        : principal
+    const policy = principal === undefined ? undefined : this.policy(principal)
+    if (!policy || policy.all) return (_id: string, _tool?: string) => true
     const allowed = new Map(
-      grants
-        .filter((g) => g.principal === effective && g.kind === kind)
+      this.grants()
+        .filter((g) => g.principal === policy.source && g.kind === kind)
         .map((g) => [g.target, g.tools === null ? null : new Set(g.tools)]),
     )
     return (id: string, tool?: string) => {

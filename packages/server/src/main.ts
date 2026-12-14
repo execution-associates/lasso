@@ -705,23 +705,36 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
 const gateway = new Gateway(store, {
+  hasOtherPeople: (name) => {
+    const admins = new Set(frontDoor.admins().map((email) => email.toLowerCase()))
+    return frontDoor.people(name).some(({ email }) => !admins.has(email.toLowerCase()))
+  },
   origins: () => {
     const hostname = publicHostname(process.env)
     const extra = process.env.LASSO_LISTEN_BOTS
     const ports = [
       port,
-      accessListenerWant(process.env, true, runsLoops).at?.port,
+      accessListenerWant(process.env, true, true).at?.port,
       extra ? loopback(extra).port : undefined,
     ]
     return [
       ...(hostname ? [`https://${hostname}`] : []),
+      ...(process.env.LASSO_HOSTNAMES ?? "")
+        .split(",")
+        .map((h) => h.trim())
+        .filter(Boolean)
+        .map((h) => `https://${h}`),
       ...ports.flatMap((p) =>
         p ? [`http://127.0.0.1:${p}`, `http://localhost:${p}`, `http://[::1]:${p}`] : [],
       ),
     ]
   },
 })
+await gateway.skills.list()
+gateway.start()
 const deps: ApiDeps = {
+  // The initial snapshot can reconcile omp files using the bound listener port.
+  watchFleet: (listener) => queueMicrotask(() => fleet.watch(listener)),
   gateway,
   replies,
   asks: agentAsks,

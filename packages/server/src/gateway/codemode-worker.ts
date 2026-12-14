@@ -67,12 +67,63 @@ async function run({ code, tools, execute, timeoutMs }: Request): Promise<Sandbo
     vm.runtime.setMemoryLimit(32 * 1024 * 1024)
     vm.runtime.setMaxStackSize(512 * 1024)
     vm.runtime.setInterruptHandler(timedOut)
-    const signatures = execute
-      ? null
-      : tools.map(
-          (t) => `declare function ${t.name}(args: ${schemaType(t.inputSchema)}): Promise<unknown>`,
+    if (!execute) {
+      const index = new Map(tools.map((t) => [t.name, t]))
+      const lookup = vm.newFunction("lookup", (op, arg) => {
+        const key = vm.getString(op),
+          value = vm.getString(arg)
+        if (key === "describe") {
+          const t = index.get(value)
+          return vm.newString(
+            bounded(
+              JSON.stringify(
+                t
+                  ? `declare function ${t.name}(args: ${schemaType(t.inputSchema)}): Promise<unknown>`
+                  : "unknown",
+              ),
+            ),
+          )
+        }
+        if (key === "tools")
+          return vm.newString(
+            bounded(
+              JSON.stringify(
+                tools.length > 100
+                  ? tools.map(({ name, server, description }) => ({
+                      name,
+                      server,
+                      description: description.split("\n", 1)[0]?.slice(0, 100),
+                    }))
+                  : tools,
+              ),
+            ),
+          )
+        const terms = value.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 64)
+        const ranked = tools
+          .map((tool) => {
+            const name = tool.name.toLowerCase(),
+              description = tool.description.toLowerCase()
+            return {
+              tool,
+              score: terms.reduce(
+                (n, term) => n + (name.includes(term) ? 3 : description.includes(term) ? 1 : 0),
+                0,
+              ),
+            }
+          })
+          .filter((r) => !terms.length || r.score)
+          .sort((a, b) => b.score - a.score)
+        const hits = ranked.slice(0, 50).map((r) => r.tool)
+        return vm.newString(
+          bounded(
+            JSON.stringify({ tools: hits, total: ranked.length, truncated: ranked.length > 50 }),
+          ),
         )
-    const config = bounded(JSON.stringify([tools, signatures, normalize(code)]))
+      })
+      vm.setProp(vm.global, "lookup", lookup)
+      lookup.dispose()
+    }
+    const config = bounded(JSON.stringify([execute ? tools : null, normalize(code)]))
     const init = vm.evalCode(`(${bootstrap})(...JSON.parse(${JSON.stringify(config)}))`)
     if (init.error) {
       init.error.dispose()
@@ -119,6 +170,20 @@ async function run({ code, tools, execute, timeoutMs }: Request): Promise<Sandbo
         return { status: "completed", result: state.result ?? null, logs }
       }
 
+      if (
+        !Array.isArray(state.calls) ||
+        state.calls.length > 32 ||
+        state.calls.some((item: unknown) => {
+          const row = object(item)
+          return (
+            item !== row ||
+            !Number.isSafeInteger(row.id) ||
+            typeof row.name !== "string" ||
+            row.args !== object(row.args)
+          )
+        })
+      )
+        throw new Error("Invalid sandbox calls")
       if (state.calls.length) {
         pending += state.calls.length
         send({ type: "calls", calls: state.calls, logs })
@@ -147,11 +212,18 @@ async function run({ code, tools, execute, timeoutMs }: Request): Promise<Sandbo
     vm.dispose()
   }
 }
-globalThis.addEventListener(
-  "message",
-  async ({ data }: MessageEvent<string>) => {
-    const result = await run(JSON.parse(data))
-    send({ type: "done", result })
-  },
-  { once: true },
-)
+const catalog: Definition[] = []
+async function receive({ data }: MessageEvent<string>) {
+  try {
+    const message = JSON.parse(bounded(data))
+    if (Array.isArray(message)) {
+      for (const tool of message) catalog.push(tool)
+      return
+    }
+    globalThis.removeEventListener("message", receive)
+    send({ type: "done", result: await run({ ...message, tools: catalog }) })
+  } catch {
+    send({ type: "done", result: { status: "error", error: "Invalid sandbox request", logs: [] } })
+  }
+}
+globalThis.addEventListener("message", receive)

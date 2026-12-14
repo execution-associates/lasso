@@ -1,14 +1,20 @@
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { GatewayView } from "@lasso/protocol"
+import { Command, Component, UiSchema } from "@effect/ui"
+import { Html, HtmlCommand } from "@effect/ui/html"
+import { GatewayView, GatewayAccess, GatewayPrincipal, GatewaySettings } from "@lasso/protocol"
 import { Effect, Schema as S } from "effect"
 import { changeGatewayServer, loadMcp } from "../bot/client.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Empty, ErrorLine } from "../settings/parts.ts"
+import { Switch } from "../ui/Switch.ts"
+import { Confirm, Empty, ErrorLine } from "../settings/parts.ts"
 import {
   Grant,
+  getPolicy,
+  savePolicy,
+  setMode,
+  getAccess,
+  Policy,
   Skills,
   Catalog,
   changeGrant,
@@ -19,7 +25,13 @@ import {
 } from "./client.ts"
 
 export const Principals = S.Array(S.Struct({ id: S.String, label: S.String }))
+const DefaultKey = S.Literals(["agentsDefault", "privateBotsDefault"])
+const DefaultChange = { key: DefaultKey, value: GatewaySettings.fields.agentsDefault }
 const Access = S.Struct({
+  policy: S.NullOr(Policy),
+  custom: S.Array(S.String),
+  effective: S.Record(S.String, GatewayAccess),
+  failures: S.Record(S.String, S.String),
   servers: S.Array(GatewayView),
   grants: S.Array(Grant),
   skills: Skills.fields.skills,
@@ -28,6 +40,10 @@ const Access = S.Struct({
 const Change = { grant: Grant, revoke: S.Boolean }
 export const GrantMessage = UiSchema.TaggedEnum({
   Loaded: { access: Access },
+  ToggledDefault: DefaultChange,
+  ClickedReset: { confirming: S.Boolean },
+  ChangedMode: GatewayPrincipal.fields,
+  Reload: {},
   Failed: { reason: S.String },
   PickedPrincipal: { principal: S.String },
   Searched: { value: S.String },
@@ -44,25 +60,81 @@ export const GrantMessage = UiSchema.TaggedEnum({
 })
 const M = GrantMessage
 const Bot = S.NullOr(S.String)
-export const LoadAccess = Command.make("gateway/LoadAccess", { args: { bot: Bot } }, ({ bot }) =>
-  Effect.promise(async () => {
-    const [servers, grants, skills] = await Promise.all([
-      listServers(),
-      bot === null ? listGrants() : loadBotGrants(bot),
-      bot === null ? listSkills() : null,
-    ])
-    if (!servers.ok) return M.Failed({ reason: servers.reason })
-    if (!grants.ok) return M.Failed({ reason: grants.reason })
-    return M.Loaded({
-      access: {
-        ...servers.value,
-        ...grants.value,
-        skills: skills?.ok ? skills.value.skills : [],
-        skillError: skills && !skills.ok ? skills.reason : "",
-      },
-    })
-  }),
+export const SaveDefault = Command.make(
+  "gateway/SaveDefault",
+  { args: DefaultChange },
+  ({ key, value }) =>
+    Effect.promise(async () => {
+      const result = await savePolicy({ [key]: value })
+      return result.ok ? M.Reload() : M.Failed({ reason: result.reason })
+    }),
 )
+export const SaveMode = Command.make(
+  "gateway/SaveMode",
+  { args: GatewayPrincipal.fields },
+  (input) =>
+    Effect.promise(async () => {
+      const result = await setMode(input)
+      return result.ok ? M.Reload() : M.Failed({ reason: result.reason })
+    }),
+)
+export const LoadAccess = Command.make(
+  "gateway/LoadAccess",
+  { args: { bot: Bot, ids: S.Array(S.String) } },
+  ({ bot, ids }) =>
+    Effect.promise(async () => {
+      const effective: Record<string, GatewayAccess> = {}
+      const failures: Record<string, string> = {}
+      const [servers, grants, skills, policy] = await Promise.all([
+        listServers(),
+        bot === null ? listGrants() : loadBotGrants(bot),
+        bot === null ? listSkills() : null,
+        bot === null ? getPolicy() : null,
+        Effect.runPromise(
+          Effect.forEach(
+            ids,
+            (id) =>
+              Effect.promise(async () => {
+                const result = await getAccess(id)
+                if (result.ok) effective[id] = result.value
+                else failures[id] = result.reason
+              }),
+            { concurrency: 4 },
+          ),
+        ),
+      ])
+      if (!servers.ok) return M.Failed({ reason: servers.reason })
+      if (!grants.ok) return M.Failed({ reason: grants.reason })
+      if (policy && !policy.ok) return M.Failed({ reason: policy.reason })
+      if (!bot && grants.value.custom === undefined)
+        return M.Failed({ reason: "Gateway defaults are not available yet." })
+      return M.Loaded({
+        access: {
+          ...servers.value,
+          grants: grants.value.grants,
+          custom: grants.value.custom ?? [],
+          effective,
+          failures,
+          policy: policy?.value ?? null,
+          skills: skills?.ok ? skills.value.skills : [],
+          skillError: skills && !skills.ok ? skills.reason : "",
+        },
+      })
+    }),
+)
+const load = (
+  props: { bot: typeof Bot.Type; principals: typeof Principals.Type },
+  principal: string,
+) =>
+  LoadAccess.make({
+    bot: props.bot,
+    ids: props.bot
+      ? [`bot:${props.bot}`]
+      : [
+          ...props.principals.filter((p) => p.id.startsWith("bot:")).map((p) => p.id),
+          ...(principal.startsWith("agent:") ? [principal] : []),
+        ],
+  })
 export async function loadBotGrants(bot: string) {
   const reply = await loadMcp(bot)
   if (!reply.ok) return reply
@@ -70,6 +142,7 @@ export async function loadBotGrants(bot: string) {
     .filter(
       (s) =>
         s.gateway &&
+        !s.inherited &&
         s.granted !== false &&
         s.url?.split("?")[0]?.endsWith("/gw/skills/mcp") !== true,
     )
@@ -79,7 +152,7 @@ export async function loadBotGrants(bot: string) {
       target: s.name,
       tools: s.tools ?? null,
     }))
-  return { ok: true as const, value: { grants } }
+  return { ok: true as const, value: { grants, custom: [] } }
 }
 export const LoadTools = Command.make("gateway/LoadTools", { args: { id: S.String } }, ({ id }) =>
   Effect.promise(async () => {
@@ -100,6 +173,7 @@ export const ApplyGrant = Command.make(
       return result.ok ? M.Saved({ grant, revoke }) : M.Failed({ reason: result.reason })
     }),
 )
+const selectedAccess = Html.ref("GatewayGrantEditor.selection", "div")
 const closed = { editing: "", selected: [], all: false, tools: null, filter: "", toolError: "" }
 const matches = (value: string, query: string) =>
   value.toLowerCase().includes(query.trim().toLowerCase())
@@ -110,6 +184,7 @@ export const GrantEditor = Html.component({
     access: S.NullOr(Access),
     principal: S.String,
     query: S.String,
+    confirming: S.Boolean,
     onlyGranted: S.Boolean,
     error: S.String,
     saving: S.Boolean,
@@ -129,14 +204,59 @@ export const GrantEditor = Html.component({
       principal: $.props.bot === null ? "agents" : `bot:${$.props.bot}`,
       access: null,
       query: "",
+      confirming: false,
       onlyGranted: false,
       error: "",
       saving: false,
-    }).run(LoadAccess.make({ bot: $.props.bot })),
+    }).run(load($.props, "")),
   update: {
-    Loaded: ($, { access }) => $.evolve({ access }),
+    Loaded: ($, { access }) =>
+      $.evolve({
+        access,
+        saving: false,
+        confirming: false,
+        principal:
+          $.model.principal === "agents" && access.policy?.agentsDefault !== "custom"
+            ? ""
+            : $.model.principal,
+      }),
+    ToggledDefault: ($, { key, value }) =>
+      $.evolve({
+        ...closed,
+        saving: true,
+        error: "",
+        confirming: false,
+        principal: key === "agentsDefault" && value === "custom" ? "agents" : $.model.principal,
+      }).run(SaveDefault.make({ key, value })),
+    ClickedReset: ($, { confirming }) => $.evolve({ confirming }),
+    ChangedMode: ($, { principal, mode }) =>
+      $.evolve({
+        ...closed,
+        saving: true,
+        error: "",
+        confirming: false,
+        query: "",
+        onlyGranted: false,
+      }).run(SaveMode.make({ principal, mode })),
+    Reload: ($) => $.evolve({ access: null }).run(load($.props, $.model.principal)),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
-    PickedPrincipal: ($, { principal }) => $.evolve({ ...closed, principal, error: "", query: "" }),
+    PickedPrincipal: ($, { principal }) => {
+      const next = $.evolve({
+        ...closed,
+        principal,
+        saving: principal.startsWith("agent:"),
+        error: "",
+        query: "",
+        onlyGranted: false,
+        confirming: false,
+      })
+      if (principal.startsWith("agent:")) return next.run(load($.props, principal))
+      return $.model.access?.effective[principal]
+        ? next.run(
+            HtmlCommand.scrollIntoView(selectedAccess, () => Component.noop, { block: "nearest" }),
+          )
+        : next
+    },
     Searched: ($, { value }) => $.evolve({ query: value }),
     ToggledGranted: ($) => $.evolve({ onlyGranted: !$.model.onlyGranted }),
     ClickedEdit: ($, { id, tools }) =>
@@ -180,11 +300,196 @@ export const GrantEditor = Html.component({
   view: (h, m) => {
     const { access, principal, saving } = m
     if (!access) return m.error ? ErrorLine(h, m.error) : Loading(h, "Loading gateway grants…")
-    const choices = new Map(h.props.principals.map((p) => [p.id, p.label]))
-    for (const g of access.grants)
-      if (!choices.has(g.principal)) choices.set(g.principal, g.principal)
-    choices.set(principal, choices.get(principal) ?? principal)
+    const policy = access.policy
+    const current = access.effective[principal]
+    const defaults = principal === "agents" && policy?.agentsDefault === "custom"
+    const editable = defaults || current?.mode === "custom"
     const granted = access.grants.filter((g) => g.principal === principal)
+    const summary = (id: string) => {
+      const a = access.effective[id]
+      if (!a) return access.failures[id] ?? "Loading…"
+      const n =
+        a.mode === "custom"
+          ? access.grants.filter(
+              (g) =>
+                g.principal === id &&
+                g.kind === "server" &&
+                access.servers.some((s) => s.id === g.target && s.enabled),
+            ).length
+          : a.servers.length
+      return a.all
+        ? "Everything"
+        : `${a.mode === "custom" ? "Custom" : "Default"} (${n} ${n === 1 ? "server" : "servers"})`
+    }
+    const agents = new Map(
+      h.props.principals.filter((p) => p.id.startsWith("agent:")).map((p) => [p.id, p.label]),
+    )
+    for (const id of access.custom)
+      if (id.startsWith("agent:") && !agents.has(id)) agents.set(id, id)
+    const choose = (id: string, label: string) => {
+      const a = access.effective[id]
+      return h.button
+        .key(id)
+        .attr("type", "button")
+        .class(
+          "flex w-full flex-wrap items-center gap-2 rounded-chip px-2 py-2 text-left text-13 wrap-anywhere hover:bg-plate",
+          id === principal ? "bg-plate text-accent" : "text-strong",
+        )
+        .attr(
+          "aria-label",
+          id === "agents"
+            ? label
+            : [
+                label,
+                a?.private === undefined ? "" : a.private ? "private" : "has other people",
+                summary(id),
+              ]
+                .filter(Boolean)
+                .join(", "),
+        )
+        .attr("aria-pressed", String(principal === id))
+        .disabled(saving)
+        .on("click", M.PickedPrincipal({ principal: id }))
+        .children(
+          label,
+          a?.private !== undefined &&
+            h.span
+              .class("rounded-chip border border-line px-1 text-12 text-muted")
+              .children(a.private ? "private" : "has other people"),
+          id !== "agents" && h.span.class("ml-auto text-12 text-muted").children(summary(id)),
+        )
+    }
+    const toggle = (key: typeof DefaultKey.Type, label: string) =>
+      Switch(h, {
+        label,
+        on: policy?.[key] === "all",
+        disabled: saving,
+        message: M.ToggledDefault({ key, value: policy?.[key] === "all" ? "custom" : "all" }),
+      })
+    const picker =
+      !h.props.bot &&
+      h.div.class("flex min-w-0 flex-col gap-3").children(
+        policy?.agentsDefault && policy.privateBotsDefault
+          ? h.div
+              .class("flex flex-col gap-3")
+              .children(
+                toggle("agentsDefault", "Agents get every server, tool and skill"),
+                toggle("privateBotsDefault", "Bots that only talk to you get everything"),
+                Empty(h, "Bots other people can talk to only get what you grant them."),
+              )
+          : Empty(h, "Gateway defaults are not available yet."),
+        h.div.class("border-t border-line pt-2").children(
+          policy?.agentsDefault === "custom" && choose("agents", "All agents (default)"),
+          h.props.principals
+            .filter((p) => p.id.startsWith("bot:"))
+            .map((p) => choose(p.id, p.label)),
+        ),
+        agents.size > 0 &&
+          h.select
+            .class(fieldClass("max-w-field"))
+            .attr("aria-label", "Grant access to")
+            .value(principal.startsWith("agent:") ? principal : "")
+            .disabled(saving)
+            .on("change", ({ value }) => M.PickedPrincipal({ principal: value }))
+            .children(
+              h.option.attr("value", "").children("Choose an agent…"),
+              [...agents].map(([id, label]) => h.option.key(id).attr("value", id).children(label)),
+            ),
+      )
+    const intro =
+      current &&
+      h.div
+        .ref(selectedAccess)
+        .class("flex min-w-0 flex-col gap-2 border-t border-line pt-3 text-13 wrap-anywhere")
+        .children(
+          !h.props.bot &&
+            h.h3
+              .class("font-medium text-strong")
+              .children(h.props.principals.find((p) => p.id === principal)?.label ?? principal),
+          h.p.children(
+            current.mode === "custom"
+              ? "Custom access. Only the grants below apply."
+              : current.all
+                ? current.private
+                  ? "This bot gets every gateway server (default for private bots)."
+                  : "This agent gets every server, tool and skill by default."
+                : current.private === false
+                  ? "This bot only gets what you grant (other people can talk to it)."
+                  : current.private
+                    ? "This private bot only gets what you grant."
+                    : "This agent uses the grants for all agents.",
+          ),
+          current.mode === "default" &&
+            h.details
+              .key(principal)
+              .class("text-12 text-muted")
+              .children(
+                h.summary
+                  .class("cursor-pointer text-ink")
+                  .children(
+                    `${current.servers.length} ${current.servers.length === 1 ? "server" : "servers"} · ${current.skills.length} ${current.skills.length === 1 ? "skill" : "skills"}`,
+                  ),
+                h.div.class("flex max-h-pre flex-col gap-1 overflow-y-auto py-2").children(
+                  current.servers.map(({ id, tools }) =>
+                    h.p
+                      .key(id)
+                      .children(
+                        `${id} · ${tools === null ? "All tools" : tools.join(", ") || "No tools"}${current.all || principal.startsWith("agent:") ? " · Inherited" : ""}`,
+                      ),
+                  ),
+                  current.skills.length > 0 &&
+                    h.p.children(`Skills · ${current.skills.join(", ")}`),
+                  !current.all &&
+                    !current.servers.length &&
+                    !current.skills.length &&
+                    "No servers or skills granted.",
+                ),
+              ),
+          current.mode === "custom" &&
+            h.props.bot &&
+            current.skills.length > 0 &&
+            Empty(
+              h,
+              `Skills · ${current.skills.join(", ")}. Edit in Settings › MCP gateway › Grants.`,
+            ),
+          h.div.class("flex flex-wrap items-center gap-2").children(
+            current.mode === "custom"
+              ? m.confirming
+                ? Confirm(h, {
+                    question: "Delete these grants and use the default access?",
+                    yes: "Reset",
+                    no: "Cancel",
+                    confirm: M.ChangedMode({ principal, mode: "default" }),
+                    cancel: M.ClickedReset({ confirming: false }),
+                  })
+                : Button(h, { label: "Reset to default" })
+                    .disabled(saving)
+                    .on("click", M.ClickedReset({ confirming: true }))
+              : Button(h, {
+                  label:
+                    current.all || current.servers.length || current.skills.length
+                      ? "Restrict…"
+                      : "Choose grants",
+                })
+                  .disabled(saving)
+                  .on("click", M.ChangedMode({ principal, mode: "custom" })),
+            current.mode === "default" && Empty(h, "Custom access starts with no grants."),
+          ),
+        )
+    if (!editable)
+      return h.div
+        .class("flex min-w-0 flex-col gap-3")
+        .children(
+          picker,
+          m.error && ErrorLine(h, m.error),
+          intro ||
+            (principal &&
+              Empty(
+                h,
+                access.failures[principal] ??
+                  (saving ? "Loading access…" : "Access is not available yet."),
+              )),
+        )
     const editor = (target: string) => {
       const tools = new Map(m.tools?.map((t) => [t.name, t.description]))
       for (const name of m.selected)
@@ -222,7 +527,7 @@ export const GrantEditor = Html.component({
                         ? "No matching tools."
                         : "No tools in the catalog. Refresh the server to check again.",
                     )
-                  : h.div.class("max-h-64 overflow-y-auto").children(
+                  : h.div.class("max-h-pre overflow-y-auto").children(
                       shown.map(([name, desc]) =>
                         h.label
                           .key(name)
@@ -262,7 +567,7 @@ export const GrantEditor = Html.component({
     const list = (kind: Grant["kind"]) => {
       const names = new Map(
         kind === "server"
-          ? access.servers.map((s) => [s.id, s.name] as const)
+          ? access.servers.map((s) => [s.id, s.enabled ? s.name : `${s.name} (disabled)`] as const)
           : access.skills.filter((s) => s.name && !s.problem).map((s) => [s.name, s.name] as const),
       )
       const existing = new Map(granted.filter((g) => g.kind === kind).map((g) => [g.target, g]))
@@ -327,23 +632,9 @@ export const GrantEditor = Html.component({
           )
     }
     return h.div.class("flex min-w-0 flex-col gap-3").children(
-      h.props.bot === null &&
-        h.select
-          .class(fieldClass("max-w-field"))
-          .attr("aria-label", "Grant access to")
-          .value(principal)
-          .disabled(saving)
-          .on("change", ({ value }) => M.PickedPrincipal({ principal: value }))
-          .children(
-            [...choices].map(([id, label]) => h.option.key(id).attr("value", id).children(label)),
-          ),
-      principal.startsWith("agent:") &&
-        Empty(
-          h,
-          granted.length
-            ? "Individual grants replace all defaults. Revoking the last restores the defaults."
-            : "This agent inherits the defaults. Its first individual grant replaces all defaults.",
-        ),
+      picker,
+      intro,
+      defaults && h.h3.class("text-13 font-medium text-strong").children("All agents (default)"),
       h.input
         .class(fieldClass("max-w-field"))
         .disabled(!!m.editing)

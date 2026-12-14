@@ -1,4 +1,4 @@
-import { bounded, type SandboxResult, type FromWorker } from "./codemode-messages.ts"
+import { bounded, limit, type SandboxResult, type FromWorker } from "./codemode-messages.ts"
 import type { GatewayCodeMode } from "@lasso/protocol"
 import type { Gateway } from "./catalog.ts"
 import type { Caller } from "./registry.ts"
@@ -24,7 +24,7 @@ export const codeTools = [
     name: search,
     inputSchema,
     description:
-      'Searches available tools by running JavaScript in a sandbox. Use codemode.tools() for all definitions, codemode.search(query) for ranked {tools,total,truncated}, and codemode.describe(name) for a TypeScript signature. Example: async () => codemode.search("calendar")',
+      'Searches available tools by running JavaScript in a sandbox. Use codemode.tools() for a compact list (name, server and first description line for large catalogs), codemode.search(query) for ranked {tools,total,truncated}, and codemode.describe(name) for a TypeScript signature. Example: async () => codemode.search("calendar")',
   },
   {
     name: execute,
@@ -69,8 +69,16 @@ function definitions(rows: Awaited<ReturnType<Gateway["visible"]>>, logs: string
       }),
   )
 }
+class ToolError extends Error {}
 function unwrap(result: Fields) {
-  if (result.isError) throw new Error("Upstream tool failed")
+  if (result.isError) {
+    const text = Array.isArray(result.content)
+      ? result.content
+          .flatMap((item) => (typeof item?.text === "string" ? [item.text] : []))
+          .join("\n")
+      : ""
+    throw new ToolError(text.slice(0, 2048) || "Upstream tool failed")
+  }
   if (result.structuredContent !== undefined) return result.structuredContent
   const content = result.content
   if (!Array.isArray(content) || content.length !== 1 || typeof content[0]?.text !== "string")
@@ -87,12 +95,14 @@ const workerUrl = new URL(
   Bun.isStandaloneExecutable ? "./gateway/codemode-worker.ts" : "./codemode-worker.ts",
   import.meta.url,
 )
+let running = 0
 export async function sandbox(
   code: string,
   tools: Definition[],
   call?: (tool: Definition, args: Fields, signal: AbortSignal) => Promise<unknown>,
   timeoutMs = 60000,
 ): Promise<SandboxResult> {
+  if (running >= 4) return { status: "error", error: "busy", logs: [] }
   const controller = new AbortController(),
     byName = new Map(tools.map((t) => [t.name, t]))
   let logs: string[] = [],
@@ -100,11 +110,12 @@ export async function sandbox(
     worker: Worker | undefined,
     timer: ReturnType<typeof setTimeout> | undefined
   const failure = (error: string): SandboxResult => ({ status: "error", error, logs })
+  running++
   try {
     const request = bounded(
       JSON.stringify({
         code,
-        tools: call ? tools.map(({ name }) => ({ name })) : tools,
+
         execute: !!call,
         timeoutMs,
       }),
@@ -115,29 +126,62 @@ export async function sandbox(
       thread.addEventListener("error", () => resolve(failure("Sandbox worker failed")))
       thread.addEventListener("close", () => resolve(failure("Sandbox worker stopped")))
       thread.addEventListener("message", ({ data }: MessageEvent<FromWorker>) => {
-        if (controller.signal.aborted) return
-        if (data.type === "done") return resolve(data.result)
-        logs = data.logs
-        for (const { id, name, args } of data.calls) {
-          const tool = byName.get(name)
-          if (!call || !tool || !Number.isSafeInteger(id) || args !== object(args) || ++count > 32)
-            return resolve(failure("Invalid tool request or call limit exceeded"))
-          void call(tool, args, controller.signal)
-            .then(
-              (value) => ({ id, value }),
-              () => ({ id, error: "Upstream tool call failed" }),
+        try {
+          if (controller.signal.aborted) return
+          if (data.type === "done") return resolve(data.result)
+          logs = data.logs
+          for (const { id, name, args } of data.calls) {
+            const tool = byName.get(name)
+            if (
+              !call ||
+              !tool ||
+              !Number.isSafeInteger(id) ||
+              args !== object(args) ||
+              ++count > 32
             )
-            .then((reply) => {
-              if (!controller.signal.aborted) thread.postMessage(bounded(JSON.stringify(reply)), [])
-            })
-            .catch(() => resolve(failure("Sandbox message exceeds 1 MiB")))
+              return resolve(failure("Invalid tool request or call limit exceeded"))
+            void call(tool, args, controller.signal)
+              .then(
+                (value) => ({ id, value }),
+                (e) => ({
+                  id,
+                  error:
+                    e instanceof ToolError || e instanceof RpcError
+                      ? e.message
+                      : "Upstream tool call failed",
+                }),
+              )
+              .then((reply) => {
+                if (!controller.signal.aborted)
+                  thread.postMessage(bounded(JSON.stringify(reply)), [])
+              })
+              .catch(() => resolve(failure("Sandbox message exceeds 1 MiB")))
+          }
+        } catch {
+          resolve(failure("Invalid sandbox message"))
         }
       })
+      // Send bounded batches. The worker indexes the catalog outside QuickJS.
+      let batch: string[] = [],
+        size = 2
+      for (const tool of tools) {
+        const json = bounded(JSON.stringify(call ? { name: tool.name } : tool)),
+          bytes = Buffer.byteLength(json) + 1
+        if (size + bytes > limit) {
+          thread.postMessage(bounded(`[${batch.join(",")}]`), [])
+          batch = []
+          size = 2
+        }
+        batch.push(json)
+        size += bytes
+      }
+      if (batch.length) thread.postMessage(bounded(`[${batch.join(",")}]`), [])
       thread.postMessage(request, [])
     })
   } catch (error) {
     return failure(error instanceof Error ? error.message.slice(0, 2048) : "Sandbox failed")
   } finally {
+    running--
     clearTimeout(timer)
     controller.abort()
     worker?.terminate()
