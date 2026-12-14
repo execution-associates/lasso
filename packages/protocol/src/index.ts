@@ -518,6 +518,18 @@ export const Provider = Schema.Struct({
 })
 export type Provider = typeof Provider.Type
 
+/** `<provider>/<model>`: the provider's name, then the id as the provider knows it. */
+export function findModel(
+  providers: ReadonlyArray<Provider>,
+  id: string,
+): { provider: Provider; model: ProviderModel } | undefined {
+  const slash = id.indexOf("/")
+  if (slash <= 0) return undefined
+  const provider = providers.find((one) => one.name === id.slice(0, slash))
+  const model = provider?.models.find((one) => one.id === id.slice(slash + 1))
+  return provider && model ? { provider, model } : undefined
+}
+
 /**
  * `GET /api/naming` and `PUT /api/naming`: how lasso names a new agent (from
  * its prompt) and a new terminal (from its command and folder) when no title
