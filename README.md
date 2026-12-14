@@ -69,7 +69,7 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   agents that depend on them. Over MCP, `start_terminal` opens a shell or a split
   (`parent` sets its parent). Pass its `address` or one from `list_terminals` to
   `read_terminal` for the screen and up to 400 lines of history, `send_terminal`
-  for text plus Enter, or `send_terminal_keys` for keys like `["up", "enter"]`
+  for text plus Enter, or `send_terminal_keys` in plain terminals for keys like `["up", "enter"]`
   or `["ctrl+c"]`. `close_terminal` ends a plain terminal and its children.
 - **Your phone is a full client.** The same lasso at a phone's width, with a
   push notification the moment something lands in the Inbox.

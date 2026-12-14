@@ -3,7 +3,14 @@
 // answers to its dialogs (a permission, a question in the person's own words,
 // every question of a dialog at once). Each is an action (`actions.ts`), so
 // an MCP client does the same with the same checks.
-import { type DialogQuestion, type Fleet, parseQuestion, type Terminal } from "@lasso/protocol"
+import {
+  becameAgent,
+  terminalKind,
+  type DialogQuestion,
+  type Fleet,
+  parseQuestion,
+  type Terminal,
+} from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import {
@@ -14,6 +21,7 @@ import {
   DialogError,
   type DialogDeps,
 } from "./dialogs.ts"
+import { toTerminal } from "./fleet.ts"
 import { agentEntry, machineArg } from "./agents-find.ts"
 import type { ChatQueue } from "./chat-queue.ts"
 import type { Drafts } from "./drafts.ts"
@@ -119,6 +127,34 @@ export async function terminalSession(
 /** ctrl+u presses that clear a restored prompt of up to 31 lines. */
 const clearPresses = 64
 
+// A run can return before its fleet event. For keys and close, also check the
+// current foreground program in case an agent has taken over the shell.
+export async function currentTerminal(
+  call: TerminalDeps["call"],
+  address: string,
+): Promise<Terminal> {
+  const raw = await call<Record<string, unknown>>("terminal.get", { terminal: address }).catch(
+    (error: unknown) => {
+      if ((error as { kind?: string }).kind === "not_found")
+        throw new ActionError("no such terminal", 404)
+      throw error
+    },
+  )
+  if (raw?.address !== address) throw new ActionError("no such terminal", 404)
+  return toTerminal(raw)
+}
+
+export function requirePlainTerminal(found: Terminal) {
+  if (
+    terminalKind(found) !== "terminal" ||
+    becameAgent(found) ||
+    found.labels["lasso.kind"] === "agent" ||
+    found.labels["lasso.checkout"]
+  ) {
+    throw new ActionError("only plain terminals support this operation", 409)
+  }
+}
+
 export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> {
   const { call, fleet } = deps
   const find = (address: string) => fleet().terminals.find((one) => one.address === address)
@@ -185,10 +221,10 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       input: S.Struct({ machine: optional(S.String), parent: optional(S.String) }),
       run: ({ machine, parent }) => {
         const on = machine === undefined ? undefined : machineArg(machine)
-        return fleet()
-          .terminals.filter(
-            (one) => one.live && (on === undefined || machineOf(one.address) === on),
-          )
+        const snapshot = fleet()
+        if (!snapshot.connected) throw new ActionError("herdr-core is not connected", 503)
+        return snapshot.terminals
+          .filter((one) => one.live && (on === undefined || machineOf(one.address) === on))
           .map((one) => ({ ...agentEntry(one), cols: one.cols, rows: one.rows }))
           .filter((one) => parent === undefined || one.parent === parent)
       },
@@ -208,8 +244,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         ),
       }),
       run: async ({ address, lines = 0 }) => {
-        const found = find(address)
-        if (!found) throw new ActionError("no such terminal", 404)
+        const found = find(address) ?? (await currentTerminal(call, address))
         if (!Number.isInteger(lines) || lines < 0 || lines > 400)
           throw new ActionError("lines must be an integer from 0 to 400")
         const { text, complete, how, why } = await call<{
@@ -224,17 +259,19 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "send_terminal_keys",
       description:
-        'Press keys in order at an exact terminal address, e.g. ["up", "enter"], ["ctrl+c"], ["esc"] or ["a", "tab"]. No implicit Enter. Keys can change an unsent draft. Use send_terminal for text plus Enter and the dialog tools for blocked agents.',
+        'Press keys in order at an exact plain terminal address, e.g. ["up", "enter"], ["ctrl+c"], ["esc"] or ["a", "tab"]. No implicit Enter. Keys can change an unsent draft. Use send_terminal for text plus Enter and the dialog tools for agents.',
       method: "POST",
       path: "terminals/:address/keys",
       input: S.Struct({ address: S.String, keys: S.Array(S.String) }),
       run: async ({ address, keys }) => {
-        const found = find(address)
+        if (keys.length === 0 || keys.some((key) => key === ""))
+          throw new ActionError("give one or more key names")
+        const found = await currentTerminal(call, address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
         if (found.status?.state === "blocked")
           throw new ActionError("it is waiting on a dialog; answer that first", 409)
-        if (keys.length === 0 || keys.some((key) => key === ""))
-          throw new ActionError("give one or more key names")
+        // terminal.keys has no atomic dialog guard. Agents use the checked dialog actions.
+        requirePlainTerminal(found)
         await call("terminal.keys", { terminal: address, keys })
         return { ok: true }
       },
@@ -426,7 +463,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       input: S.Struct({ address: S.String, text: S.String, fromChat: optional(S.Boolean) }),
       run: async ({ address, text, fromChat }) => {
         if (text.trim() === "") throw new ActionError("text is required")
-        const found = find(address)
+        const found = find(address) ?? (await currentTerminal(call, address))
         if (!found?.live) throw new ActionError("no such terminal", 404)
         // An Agent SDK agent takes a follow-up on its runner's socket, even mid-turn.
         const sdkId = found.labels["lasso.sdk"]

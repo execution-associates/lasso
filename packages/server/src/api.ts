@@ -51,7 +51,12 @@ import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
 import { OmpTheme, ompThemeName, ompThemePin } from "./omp-theme.ts"
 import { prepareOmpExtension } from "./omp-live.ts"
 import { ThemeStore } from "./themes.ts"
-import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
+import {
+  currentTerminal,
+  requirePlainTerminal,
+  type TerminalDeps,
+  terminalActions,
+} from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
@@ -687,9 +692,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return found[0]?.path ?? project
   }
 
-  const close = async (address: string, force = false) => {
-    const found = terminal(address)
-    if (!found) throw new ActionError("no such terminal", 404)
+  const close = async (found: Terminal, force = false) => {
     // The fleet can lag a shell that just exited: herdr-core has already
     // removed it, and a kill finds no terminal. That is the close done.
     if (found.live) {
@@ -697,7 +700,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if ((error as { kind?: string }).kind !== "not_found") throw error
       })
     }
-    await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
+    await call("terminal.rm", { terminal: found.address }).catch((error: unknown) => {
+      if (!found.live && (error as { kind?: string }).kind !== "not_found") throw error
+    })
     deps.asks?.withdrawTerminal(found.address)
     // Its worktree goes with it only when nothing would be lost (or, forced, at
     // all); otherwise it stays and the answer says what it still holds.
@@ -1856,16 +1861,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       path: "terminals/:address/close",
       input: S.Struct({ address: S.String }),
       run: async ({ address }) => {
-        const found = terminal(address)
-        if (!found) throw new ActionError("no such terminal", 404)
-        if (
-          terminalKind(found) !== "terminal" ||
-          found.labels["lasso.kind"] === "agent" ||
-          found.labels["lasso.checkout"]
-        ) {
-          throw new ActionError("only plain terminals can be closed here", 409)
-        }
-        return close(address)
+        const found = await currentTerminal(call, address)
+        requirePlainTerminal(found)
+        return close(found)
       },
     }),
     action({
@@ -1887,7 +1885,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       aliases: { terminal: "agent", pane_id: "agent", ...agentAliases },
       run: async ({ agent, machine, folder }) => {
         const found = find(agent, machine)
-        const closed = await close(found.address, folder === "delete")
+        const closed = await close(found, folder === "delete")
         projects.release(found.address)
         forgetGrants(gateway, found.address)
         return { ...closed, closed: found.address, title: agentEntry(found).title }
