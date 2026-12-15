@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Shared Page</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 16px/1.5 system-ui;
+        background: light-dark(#f5f5f1, #191a1c);
+        color: light-dark(#252627, #f5f5f2);
+      }
+      body {
+        margin: 0;
+        display: grid;
+        place-items: center;
+        min-height: 100dvh;
+      }
+      main {
+        width: min(22rem, 86vw);
+      }
+      h1 {
+        font-size: 1.65rem;
+        letter-spacing: -0.035em;
+      }
+      label {
+        display: block;
+        font-weight: 550;
+      }
+      input,
+      button {
+        box-sizing: border-box;
+        width: 100%;
+        font: inherit;
+        border: 1px solid #8888;
+        border-radius: 0.55rem;
+        padding: 0.65rem 0.8rem;
+        margin-top: 0.5rem;
+      }
+      button {
+        font-weight: 600;
+        background: light-dark(#27282a, #eee);
+        color: light-dark(white, #222);
+        cursor: pointer;
+      }
+      iframe {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        background: white;
+        border: 0;
+      }
+    </style>
+    <script defer src="_shell.js"></script>
+  </head>
+  <body>
+    <main>
+      <form hidden>
+        <h1>Open a shared page</h1>
+        <label
+          >Email address<input type="email" required maxlength="254" autocomplete="email" /></label
+        ><button>Email me a link</button>
+      </form>
+      <p role="status">Connecting…</p>
+    </main>
+  </body>
+</html>

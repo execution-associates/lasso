@@ -1,0 +1,73 @@
+import { listenToPage, queuePageState } from "../../ui/src/agent/page-bridge.ts"
+const form = document.querySelector("form")!,
+  statusLine = document.querySelector("p")!
+form.onsubmit = async (e) => {
+  e.preventDefault()
+  const email = form.querySelector("input")!.value
+  try {
+    const response = await fetch("_auth/request", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+    })
+    if (!response.ok) throw new Error()
+    statusLine.textContent = "If this address has access, check your email for a link."
+  } catch {
+    statusLine.textContent = "Could not request a link. Please try again."
+  }
+}
+let frame: HTMLIFrameElement | undefined, detach: (() => void) | undefined
+function clear() {
+  detach?.()
+  frame?.remove()
+  frame = undefined
+}
+function connect() {
+  const url = new URL("_ws", location.href)
+  url.protocol = "wss:"
+  const ws = new WebSocket(url)
+  const send = (m: object) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
+  }
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data)
+    if (m.type === "hello") {
+      clear()
+      form.hidden = true
+      statusLine.textContent = ""
+      document.title = m.page.title
+      const next = document.createElement("iframe")
+      frame = next
+      next.title = m.page.title
+      next.referrerPolicy = "no-referrer"
+      next.sandbox.value =
+        "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
+      const src = `_p/${m.token}/index.html${m.device ? "?d=" + m.device : ""}`
+      detach = listenToPage(
+        next,
+        { page: m.page.id, id: m.page.id, title: m.page.title, url: "/" + src },
+        (body) => send({ type: "event", lasso: 1, ...JSON.parse(body) }),
+        (request) => {
+          void queuePageState(request.frame, async () =>
+            send({ ...JSON.parse(request.body), id: request.requestId, type: "state", lasso: 1 }),
+          )
+        },
+        m.viewer,
+      )
+      next.src = src
+      document.body.append(next)
+    } else if (["state.result", "state.change", "message"].includes(m.type))
+      frame?.contentWindow?.postMessage({ ...m, lasso: 1 }, "*")
+  }
+  ws.onclose = (e) => {
+    clear()
+    if (e.code === 4001) {
+      form.hidden = false
+      statusLine.textContent = "Use the address that received the invitation."
+    } else {
+      statusLine.textContent = "Reconnecting…"
+      setTimeout(connect, 1500)
+    }
+  }
+}
+connect()

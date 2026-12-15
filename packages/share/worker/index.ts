@@ -1,0 +1,262 @@
+import { DurableObject } from "cloudflare:workers"
+import { Signer } from "./auth.ts"
+import { Guests } from "./guests.ts"
+import { Store, type Input } from "./store.ts"
+import { Files, fail } from "./files.ts"
+declare const SHELL_HTML: string, SHELL_JS: string
+interface Env {
+  SHARES: DurableObjectNamespace<Share>
+  FILES: R2Bucket
+  ACCOUNT_KEY: string
+  MAIL: SendEmail
+  FROM: string
+  HOSTS: Record<string, string>
+}
+function route(url: URL, env: Env) {
+  const admin = /^\/_lasso\/(link|api)\/([a-z0-9-]{1,63})(?:\/(.+))?$/.exec(url.pathname)
+  if (admin) return { slug: admin[2]!, path: admin[3] ?? "", kind: admin[1]! }
+  const host = Object.hasOwn(env.HOSTS, url.host) ? env.HOSTS[url.host] : undefined
+  const slug = host ?? url.pathname.split("/")[1] ?? ""
+  if (!/^[a-z0-9-]{1,63}$/.test(slug)) return
+  const prefix = host ? "/" : `/${slug}/`
+  if (!url.pathname.startsWith(prefix)) return
+  return { slug, path: url.pathname.slice(prefix.length), kind: "guest", base: url.origin + prefix }
+}
+export default {
+  fetch(req, env) {
+    const url = new URL(req.url),
+      target = route(url, env)
+    if (!target || url.protocol !== "https:") return fail()
+    return env.SHARES.getByName(target.slug).fetch(req)
+  },
+} satisfies ExportedHandler<Env>
+const send = (ws: WebSocket, message: unknown) => {
+  if (ws.readyState === 1) ws.send(JSON.stringify(message))
+}
+export class Share extends DurableObject<Env> {
+  private guests: Guests
+  private store: Store
+  private files: Files
+  private signer: Signer
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    const sql = ctx.storage.sql
+    sql.exec("CREATE TABLE IF NOT EXISTS replay(signature TEXT PRIMARY KEY,expires INTEGER)")
+    this.signer = new Signer(env.ACCOUNT_KEY)
+    this.guests = new Guests(sql, this.signer, env.MAIL, env.FROM)
+    this.store = new Store(sql)
+    this.files = new Files(sql, env.FILES, this.signer)
+  }
+  async fetch(req: Request) {
+    try {
+      return await this.handle(req)
+    } catch (error) {
+      return error instanceof Response ? error : fail(400)
+    }
+  }
+  private async handle(req: Request) {
+    const url = new URL(req.url),
+      { slug, path, kind, base } = route(url, this.env)!
+    const ws = req.method === "GET" && req.headers.get("upgrade")?.toLowerCase() === "websocket"
+    if (kind !== "guest") {
+      if (kind === "api" ? req.method !== "POST" : !ws || path) return fail(405)
+      const signed = await this.signer.admin(req, this.ctx.storage.sql)
+      if (!signed) return fail(401)
+      if (kind === "link") return this.socket("link")
+      if (path.startsWith("blob/"))
+        return path === "blob/" + signed.sha
+          ? this.files.upload(signed.sha, signed.body)
+          : fail(400)
+      const input = JSON.parse(new TextDecoder().decode(signed.body) || "{}")
+      switch (path) {
+        case "access": {
+          const target = route(new URL(input.base), this.env)
+          if (
+            !target ||
+            target.slug !== slug ||
+            target.base !== input.base ||
+            !input.base.startsWith("https://")
+          )
+            return fail(400)
+          this.guests.configure(input)
+          this.presence()
+          break
+        }
+        case "invite":
+          return this.guests.invite(this.guests.config()!, input.email)
+        case "signout":
+          this.guests.signout()
+          this.presence()
+          break
+        case "delete":
+          this.guests.clear()
+          this.files.clear()
+          this.store.clear()
+          for (const socket of this.ctx.getWebSockets()) socket.close(4001)
+          break
+        case "manifest":
+          return this.files.stage(input)
+        case "publish":
+          if (await this.files.publish(input.version))
+            await Promise.all(this.ctx.getWebSockets("guest").map((s) => this.hello(s)))
+          break
+        default:
+          return fail()
+      }
+      return fail(204)
+    }
+    const c = this.guests.config()
+    if (!c || c.base !== base) return fail()
+    if (path === "_auth/request" && req.method === "POST") return this.guests.request(req, this.ctx)
+    if (req.method !== "GET") return fail(405)
+    if (path === "_auth") return this.guests.exchange(url, c)
+    if (path === "_ws" && ws && req.headers.get("origin") === url.origin)
+      return this.socket("guest", this.guests.session(req))
+    if (path.startsWith("_p/")) return this.files.serve(req, path, c, this.guests, this.store)
+    if (path === "_shell.js")
+      return new Response(SHELL_JS, {
+        headers: {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
+      })
+    if (path) return fail()
+    const headers = new Headers({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": `default-src 'none'; script-src ${base}_shell.js; style-src 'unsafe-inline'; frame-src ${base}_p/; connect-src ${base}_auth/request ${base.replace("https:", "wss:")}_ws; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+    })
+    const cookie = this.guests.device(req, c)
+    if (cookie) headers.set("set-cookie", cookie)
+    return new Response(SHELL_HTML, { headers })
+  }
+  private socket(kind: "guest" | "link", session = "") {
+    const { 0: client, 1: server } = new WebSocketPair()
+    if (kind === "link") for (const old of this.ctx.getWebSockets("link")) old.close(4000)
+    this.ctx.acceptWebSocket(server, [kind])
+    server.serializeAttachment({ kind, session })
+    if (kind === "guest") this.ctx.waitUntil(this.hello(server))
+    else {
+      for (const row of this.store.snapshot()) send(server, row)
+      for (const row of this.store.pending()) send(server, row)
+    }
+    this.presence()
+    return new Response(null, { status: 101, webSocket: client })
+  }
+  private async hello(ws: WebSocket) {
+    const { session } = ws.deserializeAttachment(),
+      live = this.files.live(),
+      c = this.guests.config()
+    if (!live || !c || !this.guests.viewer(session)) {
+      ws.close(4001)
+      return
+    }
+    const pub = c.visibility === "public"
+    const cap = await this.files.token(c.base, live.version, session),
+      token = pub ? await this.files.token(c.base, live.version, "") : cap
+    const v = this.guests.viewer(session)
+    if (!v || ws.readyState !== 1 || live.version !== this.files.live()?.version) return
+    this.files.remember(cap, session)
+    send(ws, {
+      type: "hello",
+      token,
+      device: pub ? cap : undefined,
+      viewer: { role: v.role },
+      page: {
+        title: c.title,
+        id: new URL(c.base).pathname.split("/")[1] || new URL(c.base).hostname,
+      },
+    })
+  }
+  private link(message: unknown) {
+    for (const ws of this.ctx.getWebSockets("link")) send(ws, message)
+  }
+  private each(fn: (ws: WebSocket, id: string, who: string) => void) {
+    for (const ws of this.ctx.getWebSockets("guest")) {
+      if (ws.readyState !== 1) continue
+      const viewer = this.guests.viewer(ws.deserializeAttachment().session)
+      if (!viewer) ws.close(4001)
+      else fn(ws, viewer.id, viewer.who)
+    }
+  }
+  private presence() {
+    const viewers: string[] = [],
+      connected = this.ctx.getWebSockets("link").some((s) => s.readyState === 1)
+    this.each((ws, _, who) => {
+      viewers.push(who)
+      send(ws, { type: "presence", connected })
+    })
+    this.link({ type: "presence", viewers, dropped: this.store.dropped() })
+  }
+  webSocketClose() {
+    this.presence()
+  }
+  webSocketError(ws: WebSocket) {
+    ws.close(1011)
+    this.presence()
+  }
+  alarm() {
+    for (const event of this.store.flush()) this.link(event)
+    const next = this.store.next()
+    if (next) return this.ctx.storage.setAlarm(next)
+  }
+  webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    if (
+      ws.readyState !== 1 ||
+      typeof raw !== "string" ||
+      raw.length > 300 * 1024 ||
+      new TextEncoder().encode(raw).length > 300 * 1024
+    )
+      return
+    let m: Input
+    try {
+      m = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (!m || typeof m !== "object") return
+    const { kind, session } = ws.deserializeAttachment(),
+      link = kind === "link"
+    const v = link ? { id: "", who: "lasso" } : this.guests.viewer(session)
+    if (!v) {
+      ws.close(4001)
+      return
+    }
+    if (!link && m.lasso !== 1) return
+    if (link && m.type === "ack" && m.seq) this.store.ack(m.seq)
+    if (link && m.type === "send_page") this.each((s) => send(s, { type: "message", data: m.data }))
+    if (
+      !link &&
+      m.type === "event" &&
+      new TextEncoder().encode(JSON.stringify({ name: m.name, data: m.data })).length <= 9216
+    ) {
+      const live = this.files.live()
+      if (!live) return
+      const event = this.store.event(m, v.id, v.who, live.events)
+      if (event) this.link(event)
+      const next = this.store.next()
+      if (next) return this.ctx.storage.setAlarm(next)
+    }
+    if (m.type !== "state" || (!link && typeof m.id !== "number" && typeof m.id !== "string"))
+      return
+    const c = this.guests.config()
+    const result = this.store.state(
+      m,
+      v.id,
+      v.who,
+      link,
+      link || v.who === "anonymous" || c?.people[v.who] === "edit",
+    )
+    const { change, ...reply } = { change: undefined, ...result }
+    send(ws, { ...reply, type: "state.result", id: m.id })
+    if (change) {
+      if (change.scope === "shared") this.link(change)
+      this.each((s, id) => {
+        if (s !== ws && (change.scope === "shared" || id === v.id)) send(s, change)
+      })
+    }
+  }
+}

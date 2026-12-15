@@ -1,4 +1,4 @@
-import { Signer } from "./auth.ts"
+import { Signer, readBody } from "./auth.ts"
 export interface Config {
   base: string
   owner: string
@@ -145,9 +145,9 @@ export class Guests {
   }
   async request(req: Request, ctx: DurableObjectState) {
     const answer = new Response(null, { status: 202 })
-    if (!req.headers.has("content-length") || Number(req.headers.get("content-length")) > 2048)
-      return answer
-    const email = normalize((await req.json<{ email: string }>().catch(() => null))?.email),
+    const email = await readBody(req, 2048)
+        .then((body) => normalize(JSON.parse(new TextDecoder().decode(body))?.email))
+        .catch(() => ""),
       c = this.config()
     if (!c || !email || email.length > 254) return answer
     const now = Date.now(),

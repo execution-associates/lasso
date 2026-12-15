@@ -37,13 +37,7 @@ export class Signer {
     const url = new URL(request.url)
     if (url.search) return
     const limit = url.pathname.includes("/blob/") ? 25 * 1024 * 1024 : 1024 * 1024
-    if (
-      request.body &&
-      (!request.headers.has("content-length") ||
-        Number(request.headers.get("content-length")) > limit)
-    )
-      throw new Response(null, { status: 413 })
-    const body = await request.arrayBuffer(),
+    const body = await readBody(request, limit),
       sha = await hash(body)
     if (
       !(await this.verify([request.method, url.pathname, time, sha].join("\n"), signature)) ||
@@ -58,4 +52,21 @@ export class Signer {
       return
     return { body, sha }
   }
+}
+export async function readBody(req: Request, limit: number) {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  if (req.body)
+    for await (const chunk of req.body) {
+      size += chunk.length
+      if (size > limit) throw new Response(null, { status: 413 })
+      chunks.push(chunk)
+    }
+  const result = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    result.set(chunk, offset)
+    offset += chunk.length
+  }
+  return result.buffer
 }
