@@ -742,16 +742,6 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
 })
 const gateway = new Gateway(store, {
   home: realpathSync(stateDir()),
-  signInLost: (server, user, message) => {
-    void adminPush
-      .send("agent_notify", {
-        title: `Gateway sign-in ended: ${server.name || server.id}`,
-        body: `${message}${user === "local-owner" ? "" : ` (${user})`}`,
-        tag: `gateway-signin-${server.id}`,
-        url: "/settings/gateway",
-      })
-      .catch(() => {})
-  },
   origins: () => {
     const hostname = publicHostname(process.env)
     const extra = process.env.LASSO_LISTEN_BOTS

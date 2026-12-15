@@ -246,6 +246,7 @@ export class Gateway {
     }
     if (force) {
       e.failures = 0
+      this.credentials.retry(s, user)
       this.credentials.forgetRefs(s.id)
       e.client.rediscover()
     }
@@ -255,6 +256,7 @@ export class Gateway {
     )
     e.pending = Promise.race([sync(e.client, signal), timeout])
       .then((data) => {
+        if (s.auth !== "none") this.credentials.ok(s, user)
         e.data = data
         delete e.error
         e.failures = 0

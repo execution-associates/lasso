@@ -23,8 +23,6 @@ export interface GatewayOptions {
   ttlMs?: number
   /** Names this lasso's state, so a copy of its database never refreshes its OAuth grants. */
   home?: string
-  /** A stored sign-in stopped working for good: the person must sign in again. */
-  signInLost?: (server: GatewayServer, user: string, message: string) => void
 }
 export type Caller = { user: string; principal?: string; access?: boolean; signal?: AbortSignal }
 export const owner: Caller = { user: "local-owner" }
