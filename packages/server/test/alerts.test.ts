@@ -1,4 +1,5 @@
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -18,7 +19,17 @@ import {
 } from "../src/alerts.ts"
 import { alertActions } from "../src/api-alerts.ts"
 import { runAction } from "../src/actions.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
+
+const dbs: Db[] = []
+afterEach(async () => {
+  await Promise.all(dbs.splice(0).map((db) => db.close()))
+})
+const fresh = async (): Promise<Db> => {
+  const db = await memoryStore()
+  dbs.push(db)
+  return db
+}
 
 const cfg: AlertConfig = effectiveConfig(alertDefaults, null)
 const signals = (over: Partial<Signals> = {}): Signals => ({
@@ -245,8 +256,8 @@ const botTerminal = (
   createdMs: 0,
 })
 
-function world(askedAt?: () => number | undefined) {
-  const db = openStore(":memory:")
+async function world(askedAt?: () => number | undefined) {
+  const db = await fresh()
   const dir = mkdtempSync(join(tmpdir(), "alerts-"))
   let clock = 1_800_000_000_000
   const terminals: Array<Terminal> = []
@@ -265,9 +276,9 @@ function world(askedAt?: () => number | undefined) {
     now: () => clock,
     retryDelays: [0, 0, 0],
   })
-  db.query(
+  await db.run(
     "INSERT INTO bots (name, folder, channel, created_ms) VALUES ('tester', '/bots/x', NULL, 0)",
-  ).run()
+  )
   const tick = async (ms = 5000) => {
     clock += ms
     await alerts.tick()
@@ -277,22 +288,22 @@ function world(askedAt?: () => number | undefined) {
 }
 
 test("channels: secrets are sealed at rest, never returned, kept on an update", async () => {
-  const w = world()
+  const w = await world()
   const secret = "hook-secret-value-123"
-  const made = w.alerts.createChannel({
+  const made = await w.alerts.createChannel({
     kind: "webhook",
     name: "ops",
     secrets: { url: `${base}/hook/${secret}`, signing_secret: "sign-me-please" },
   })
   expect(made.secrets_set).toEqual(["signing_secret", "url"])
-  expect(JSON.stringify(w.alerts.channels())).not.toContain(secret)
+  expect(JSON.stringify(await w.alerts.channels())).not.toContain(secret)
   expect(made.target).toBe(base)
-  const row = w.db.query<{ secret: string }, []>("SELECT secret FROM alert_channels").get()
+  const row = await w.db.get<{ secret: string }>("SELECT secret FROM alert_channels")
   expect(row?.secret.startsWith("v1:")).toBe(true)
   expect(row?.secret).not.toContain(secret)
   expect(readFileSync(join(w.dir, "alert-secrets.key"), "utf8").length).toBeGreaterThan(40)
   // A save that leaves a secret out keeps it; "" clears one.
-  const renamed = w.alerts.updateChannel(made.id, {
+  const renamed = await w.alerts.updateChannel(made.id, {
     name: "ops 2",
     secrets: { signing_secret: "" },
   })
@@ -300,14 +311,14 @@ test("channels: secrets are sealed at rest, never returned, kept on an update", 
   hits.length = 0
   expect(await w.alerts.testChannel(made.id)).toEqual({ ok: true })
   expect(hits[0]?.path).toBe(`/hook/${secret}`)
-  expect(() => w.alerts.updateChannel(made.id, { kind: "slack" })).toThrow("cannot change")
-  expect(() =>
+  await expect(w.alerts.updateChannel(made.id, { kind: "slack" })).rejects.toThrow("cannot change")
+  await expect(
     w.alerts.createChannel({
       kind: "heartbeat",
       config: { bot: "tester" },
       secrets: { url: base },
     }),
-  ).toThrow("ping secret")
+  ).rejects.toThrow("ping secret")
   // A failed test says why without the URL.
   failNext = 1
   const failed = await w.alerts.testChannel(made.id)
@@ -317,24 +328,24 @@ test("channels: secrets are sealed at rest, never returned, kept on an update", 
 })
 
 test("the tick: a bot gone past down_after alerts its channels and the admin, then recovers", async () => {
-  const w = world()
-  const hook = w.alerts.createChannel({
+  const w = await world()
+  const hook = await w.alerts.createChannel({
     kind: "webhook",
     secrets: { url: `${base}/down`, signing_secret: "k3y" },
   })
-  w.alerts.updateSettings({ channels: [hook.id] })
+  await w.alerts.updateSettings({ channels: [hook.id] })
   w.terminals.push(botTerminal("tester"))
   await w.tick()
-  expect(w.alerts.stateOf("tester")?.state).toBe("ok")
+  expect((await w.alerts.stateOf("tester"))?.state).toBe("ok")
   // Its process is killed.
   w.terminals.length = 0
   hits.length = 0
   await w.tick()
-  expect(w.alerts.stateOf("tester")?.state).toBe("gone")
+  expect((await w.alerts.stateOf("tester"))?.state).toBe("gone")
   await w.tick(60_000)
   expect(hits).toEqual([])
   await w.tick(60_000)
-  expect(w.alerts.stateOf("tester")?.down).toBe(true)
+  expect((await w.alerts.stateOf("tester"))?.down).toBe(true)
   expect(w.pushed).toEqual(["bot_down:tester is gone"])
   const sent = hits.find((one) => one.path === "/down")
   expect(sent).toBeDefined()
@@ -351,12 +362,12 @@ test("the tick: a bot gone past down_after alerts its channels and the admin, th
   expect(w.pushed.length).toBe(1)
   await w.tick(35_000)
   expect(w.pushed).toEqual(["bot_down:tester is gone"])
-  expect(w.alerts.deliveries("tester").map((d) => `${d.event}:${d.status}`)).toEqual([
+  expect((await w.alerts.deliveries("tester")).map((d) => `${d.event}:${d.status}`)).toEqual([
     "recovered:sent",
     "down:sent",
   ])
   // Recoveries pushed when asked for.
-  w.alerts.updateSettings({ push_recovered: true })
+  await w.alerts.updateSettings({ push_recovered: true })
   w.terminals.length = 0
   await w.tick()
   await w.tick(130_000)
@@ -369,7 +380,7 @@ test("the tick: a bot gone past down_after alerts its channels and the admin, th
     "bot_recovered:tester recovered",
   ])
   // A bot alerted "off" routes nothing and pushes nothing.
-  w.alerts.setBotAlerts("tester", { mode: "off" })
+  await w.alerts.setBotAlerts("tester", { mode: "off" })
   w.terminals.length = 0
   await w.tick()
   await w.tick(130_000)
@@ -378,7 +389,7 @@ test("the tick: a bot gone past down_after alerts its channels and the admin, th
 
 test("the tick: a bot lasso was asked to restart is not alerted while it comes back", async () => {
   let asked: number | undefined
-  const w = world(() => asked)
+  const w = await world(() => asked)
   w.terminals.push(botTerminal("tester"))
   await w.tick()
   // Save & restart, restart_bot or a migration's cutover: gone, then up behind a dialog.
@@ -389,7 +400,7 @@ test("the tick: a bot lasso was asked to restart is not alerted while it comes b
   w.terminals.push(botTerminal("tester", null))
   await w.tick(60_000)
   await w.tick(50_000)
-  expect(w.alerts.stateOf("tester")?.down).toBe(false)
+  expect((await w.alerts.stateOf("tester"))?.down).toBe(false)
   expect(w.pushed).toEqual([])
   // Past the grace, a bot still not back is alerted.
   w.terminals.length = 0
@@ -399,33 +410,33 @@ test("the tick: a bot lasso was asked to restart is not alerted while it comes b
 })
 
 test("the tick: a delivery is retried, and its error stored scrubbed", async () => {
-  const w = world()
+  const w = await world()
   const secret = "retry-secret-path"
-  const hook = w.alerts.createChannel({
+  const hook = await w.alerts.createChannel({
     kind: "slack",
     secrets: { webhook_url: `${base}/${secret}` },
   })
-  w.alerts.updateSettings({ channels: [hook.id] })
+  await w.alerts.updateSettings({ channels: [hook.id] })
   await w.tick()
   failNext = 2
   await w.tick(130_000)
-  const [d] = w.alerts.deliveries("tester")
+  const [d] = await w.alerts.deliveries("tester")
   expect(d).toMatchObject({ event: "down", status: "sent", attempts: 3 })
   failNext = 5
   w.terminals.push(botTerminal("tester"))
   await w.tick()
   await w.tick(65_000)
-  const [again] = w.alerts.deliveries("tester")
+  const [again] = await w.alerts.deliveries("tester")
   expect(again).toMatchObject({ event: "recovered", status: "failed", attempts: 3 })
   expect(again?.error).toContain("HTTP 500")
-  expect(JSON.stringify(w.alerts.channels())).not.toContain(secret)
+  expect(JSON.stringify(await w.alerts.channels())).not.toContain(secret)
   failNext = 0
 })
 
 test("heartbeats: ping while up with the ping secret, silent while down, paused while stopped or held", async () => {
-  const w = world()
+  const w = await world()
   w.terminals.push(botTerminal("tester"))
-  w.alerts.createChannel({
+  await w.alerts.createChannel({
     kind: "heartbeat",
     config: { bot: "tester", every: "60" },
     secrets: { url: `${base}/ping/tok`, ping_secret: "ps-123" },
@@ -449,7 +460,7 @@ test("heartbeats: ping while up with the ping secret, silent while down, paused 
   await w.tick(65_000)
   expect(hits.map((h) => h.path)).toEqual(["/ping/tok/report"])
   // Stopped by hand: the outage is resolved and the monitor paused.
-  w.db.query("UPDATE bots SET held = 1").run()
+  await w.db.run("UPDATE bots SET held = 1")
   hits.length = 0
   await w.tick()
   expect(hits.map((h) => h.path).sort()).toEqual(["/ping/tok", "/ping/tok/pause"])
@@ -457,24 +468,24 @@ test("heartbeats: ping while up with the ping secret, silent while down, paused 
   await w.tick(120_000)
   expect(hits).toEqual([])
   // Started again and up: resumed, pinged.
-  w.db.query("UPDATE bots SET held = 0").run()
+  await w.db.run("UPDATE bots SET held = 0")
   w.terminals.push(botTerminal("tester"))
   await w.tick()
   expect(hits.map((h) => h.path)).toEqual(["/ping/tok", "/ping/tok/resume", "/ping/tok"])
   // Held: paused, though it is still running.
   hits.length = 0
-  w.alerts.hold("tester", { minutes: 30, reason: "maintenance" })
+  await w.alerts.hold("tester", { minutes: 30, reason: "maintenance" })
   await w.tick()
   expect(hits.map((h) => h.path)).toEqual(["/ping/tok/pause"])
   expect(JSON.parse(hits[0]?.body ?? "{}").report.reason).toBe("held: maintenance")
-  w.alerts.release("tester")
+  await w.alerts.release("tester")
   hits.length = 0
   await w.tick()
   expect(hits.map((h) => h.path)).toEqual(["/ping/tok", "/ping/tok/resume", "/ping/tok"])
 })
 
 test("the actions: hold, release, settings and channels as tools; a bad value is a 400", async () => {
-  const w = world()
+  const w = await world()
   const actions = alertActions(w.alerts)
   const call = (name: string, args: Record<string, unknown>) => {
     const one = actions.find((a) => a.name === name)
@@ -498,11 +509,11 @@ test("the actions: hold, release, settings and channels as tools; a bad value is
   await expect(call("update_alert_settings", { channels: [999] })).rejects.toThrow("does not exist")
   await expect(call("hold_bot", { name: "nobody" })).rejects.toMatchObject({ status: 404 })
   await call("delete_alert_channel", { id: made.channel.id })
-  expect(w.alerts.channels()).toEqual([])
+  expect(await w.alerts.channels()).toEqual([])
 })
 
 test("a bot whose relaunches keep failing is gone, not starting, and pages", async () => {
-  const db = openStore(":memory:")
+  const db = await fresh()
   let clock = 1_800_000_000_000
   let launching = false
   const alerts = new Alerts({
@@ -515,17 +526,17 @@ test("a bot whose relaunches keep failing is gone, not starting, and pages", asy
     launching: () => launching,
     now: () => clock,
   })
-  db.query("INSERT INTO bots (name, folder, created_ms) VALUES ('loop', '/b', 0)").run()
+  await db.run("INSERT INTO bots (name, folder, created_ms) VALUES ('loop', '/b', 0)")
   await alerts.tick()
-  expect(alerts.stateOf("loop")?.state).toBe("gone")
-  expect(alerts.stateOf("loop")?.reason).toContain("no model profile x")
+  expect((await alerts.stateOf("loop"))?.state).toBe("gone")
+  expect((await alerts.stateOf("loop"))?.reason).toContain("no model profile x")
   // A launch on its way reads starting, which is neutral.
   launching = true
   clock += 60_000
   await alerts.tick()
-  expect(alerts.stateOf("loop")?.state).toBe("starting")
+  expect((await alerts.stateOf("loop"))?.state).toBe("starting")
   launching = false
   clock += 65_000
   await alerts.tick()
-  expect(alerts.stateOf("loop")?.down).toBe(true)
+  expect((await alerts.stateOf("loop"))?.down).toBe(true)
 })

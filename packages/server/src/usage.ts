@@ -45,12 +45,12 @@ export interface UsageOptions {
   readonly codex?: CodexOptions
   readonly now?: () => number
   /**
-   * Keeps the last good reading across restarts (lasso.db), so a restart while
-   * the endpoint is rate-limiting still shows real figures.
+   * Keeps the last good reading across restarts (the database), so a restart
+   * while the endpoint is rate-limiting still shows real figures.
    */
   readonly kept?: {
-    readonly load: () => UsageProvider | undefined
-    readonly save: (provider: UsageProvider) => void
+    readonly load: () => Promise<UsageProvider | undefined>
+    readonly save: (provider: UsageProvider) => Promise<void>
   }
 }
 
@@ -173,6 +173,8 @@ const planName = (value: unknown): string | undefined =>
 export class Usage {
   private cached: { at: number; providers: ReadonlyArray<UsageProvider> } | undefined
   private lastGood: UsageProvider | undefined
+  /** The kept reading, read once, before the first read uses it. */
+  private loaded: Promise<void> | undefined
   private quietUntil = 0
   private running: Promise<ReadonlyArray<UsageProvider>> | undefined
   private codexCached: { at: number; provider: UsageProvider | undefined } | undefined
@@ -180,8 +182,14 @@ export class Usage {
   private codexQuietUntil = 0
   private codexRunning: Promise<UsageProvider | undefined> | undefined
 
-  constructor(private readonly options: UsageOptions = {}) {
-    this.lastGood = options.kept?.load()
+  constructor(private readonly options: UsageOptions = {}) {}
+
+  private loadKept(): Promise<void> {
+    this.loaded ??= (async () => {
+      const kept = await this.options.kept?.load().catch(() => undefined)
+      this.lastGood ??= kept
+    })()
+    return this.loaded
   }
 
   private now(): number {
@@ -255,6 +263,7 @@ export class Usage {
   }
 
   private async fetchClaude(): Promise<UsageProvider | undefined> {
+    await this.loadKept()
     const token = await (this.options.credentials ?? (() => claudeToken()))()
     if (!token) return undefined
     const failed = (err: string): UsageProvider =>
@@ -289,7 +298,7 @@ export class Usage {
     const provider: UsageProvider = { name: "Claude Code", limits }
     if (limits.length > 0) {
       this.lastGood = provider
-      this.options.kept?.save(provider)
+      await this.options.kept?.save(provider).catch(() => undefined)
     }
     return provider
   }

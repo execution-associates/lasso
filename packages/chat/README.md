@@ -46,7 +46,8 @@ and spawning the relay) and the relay's `go test`; `mise run check`
 typechecks (`packages/chat/tsconfig.json`), lints, gofmts and vets the
 relay; `mise run build` writes `dist/lasso-chat-relay-<os>-<arch>` and
 `dist/lasso-chat-relay` (linux/amd64). `bun packages/chat/cli/src/main.ts` is the
-admin CLI against lasso's database (`LASSO_CHAT_DB` names another).
+admin CLI against the database a running lasso serves (`LASSO_CHAT_SOCKET` names
+another socket folder).
 
 TypeScript is strict with `exactOptionalPropertyTypes`: an optional field with
 no value is omitted, never `undefined` or `""`, in types and on the wire.
@@ -84,8 +85,9 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   MCP SDK's client standing in for Claude Code; the SDK is a test dependency
   only. Lasso's `packages/server/test/chat.test.ts` runs the same relay
   through lasso's own routing.
-- `cli`: `chat`, which opens the SQLite file directly and calls `Store`:
-  whoever can write the database file is an administrator.
+- `cli`: `chat`, which connects to the socket lasso serves its database on
+  and calls `Store`: whoever can reach that socket (lasso's user alone) is an
+  administrator.
 
 ## Model
 
@@ -129,14 +131,13 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   per-person stream log behind `GET /v1/stream`; `notifications` is the push
   outbox; `push_subscriptions` holds one subscription per device.
 
-Storage is lasso's SQLite file (WAL mode), in tables named `chat_…`
-beside lasso's own, plus the attachments directory (`<lasso state>/attachments`).
-`migrate` runs at every start: `migrations` in `db.ts` is an ordered list,
-each step applied once and recorded in `chat_schema_migrations`. Add a
-step; never edit one. A CHECK cannot be altered, so a step that widens one
-rebuilds the table. Before its steps, `migrate` moves tables still under
-their former `parley_` names to `chat_` (`renameFormerTables`), data and
-applied steps included.
+Storage is lasso's Postgres database (PGlite, served on a socket: `pg.ts`),
+in tables named `chat_…` beside lasso's own, plus the attachments directory
+(`<lasso state>/attachments`). `migrateChat` runs at every start: `steps` in
+`db.ts` is an ordered list, each step applied once in its own transaction and
+recorded in `chat_schema_migrations`. Add a step; never edit one. Chat on its
+own (`server/src/main.ts`) keeps PGlite, its socket and attachments in one
+folder, `LASSO_CHAT_STATE`.
 
 ## Request flow
 

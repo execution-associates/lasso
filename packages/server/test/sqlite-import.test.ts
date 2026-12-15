@@ -23,6 +23,7 @@ function sqliteFile(chatVersion = 9): string {
   db.exec(`
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     INSERT INTO kv VALUES ('theme', '{"name":"dusk"}');
+    INSERT INTO kv VALUES ('claude_theme_before', char(0) || 'absent');
     -- No 'position' column: one lasso.db may lack a column lasso has since added.
     CREATE TABLE bots (name TEXT PRIMARY KEY, folder TEXT NOT NULL, autostart INTEGER NOT NULL DEFAULT 1,
       created_ms INTEGER NOT NULL, env TEXT NOT NULL DEFAULT '{}');
@@ -44,10 +45,13 @@ function sqliteFile(chatVersion = 9): string {
       thread_id TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL);
   `)
-  const insert = db.query("INSERT INTO chat_messages (id, thread_id, role, text, created_at) VALUES (?, 't_1', ?, ?, ?)")
+  const insert = db.query(
+    "INSERT INTO chat_messages (id, thread_id, role, text, created_at) VALUES (?, 't_1', ?, ?, ?)",
+  )
   // More rows than one INSERT takes in parameters.
   db.transaction(() => {
-    for (let i = 0; i < 7000; i++) insert.run(`m_${i}`, i % 2 ? "bot" : "person", `hello ${i}`, "2026-12-01T00:00:00Z")
+    for (let i = 0; i < 7000; i++)
+      insert.run(`m_${i}`, i % 2 ? "bot" : "person", `hello ${i}`, "2026-12-01T00:00:00Z")
   })()
   db.close()
   return path
@@ -62,7 +66,7 @@ const store = async () => {
 test("every row of lasso.db comes in once, and identities go on from the largest", async () => {
   const db = await store()
   const path = sqliteFile()
-  expect(await importSqlite(db, path)).toBe(7006)
+  expect(await importSqlite(db, path)).toBe(7007)
   expect(await db.get("SELECT name, folder, autostart, created_ms, position FROM bots")).toEqual({
     name: "exa",
     folder: "/bots/exa",
@@ -70,11 +74,22 @@ test("every row of lasso.db comes in once, and identities go on from the largest
     created_ms: 1765000000000,
     position: null,
   })
-  expect(await db.get("SELECT value FROM kv WHERE key = 'theme'")).toEqual({ value: '{"name":"dusk"}' })
-  expect(await db.get("SELECT COUNT(*) AS n, MAX(seq) AS top FROM chat_messages")).toEqual({ n: 7000, top: 7000 })
+  expect(await db.get("SELECT value FROM kv WHERE key = 'theme'")).toEqual({
+    value: '{"name":"dusk"}',
+  })
+  // A NUL, which Postgres text cannot hold: the marker it was is the one now.
+  expect(await db.get("SELECT value FROM kv WHERE key = 'claude_theme_before'")).toEqual({
+    value: "lasso:absent",
+  })
+  expect(await db.get("SELECT COUNT(*) AS n, MAX(seq) AS top FROM chat_messages")).toEqual({
+    n: 7000,
+    top: 7000,
+  })
   // New rows take the next id, not one already used.
   expect(
-    await db.get("INSERT INTO parked (title, cwd, labels, parked_ms) VALUES ('new', '/y', '[]', 2) RETURNING id"),
+    await db.get(
+      "INSERT INTO parked (title, cwd, labels, parked_ms) VALUES ('new', '/y', '[]', 2) RETURNING id",
+    ),
   ).toEqual({ id: 42 })
   expect(await db.get(`SELECT 1 AS done FROM kv WHERE key = ?`, IMPORTED)).toEqual({ done: 1 })
   // Again: nothing more.

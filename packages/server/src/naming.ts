@@ -11,7 +11,7 @@
 // the home folder. Each source's failure is one line of the error, never
 // fatal: a start never waits for a name. The name is the terminal's `lasso.title` label, set in the background
 // once it is known, and never over a title someone gave.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { type NamingLlm, NamingSettings } from "@lasso/protocol"
@@ -206,10 +206,8 @@ export function cleanTitle(raw: string, limit: number): string {
   return truncateTitle(title, limit)
 }
 
-export function readNaming(store: Database): NamingSettings {
-  const row = store
-    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-    .get(namingKey)
+export async function readNaming(store: Db): Promise<NamingSettings> {
+  const row = await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", namingKey)
   if (!row) return defaultNaming
   try {
     return { ...defaultNaming, ...Schema.decodeUnknownSync(NamingSettings)(JSON.parse(row.value)) }
@@ -447,7 +445,7 @@ export function cliAsker(timeoutMs = cliTimeoutMs): AskCli {
 }
 
 export interface NamerDeps {
-  readonly store: Database
+  readonly store: Db
   /** The naming endpoint; `openAiAsker()` when not given. */
   readonly askModel?: AskModel
   /** `claude -p`; `claudeAsker()` when not given, none when null. */
@@ -487,12 +485,12 @@ export class Namer {
     this.now = deps.now ?? Date.now
   }
 
-  settings(): NamingSettings {
+  settings(): Promise<NamingSettings> {
     return readNaming(this.deps.store)
   }
 
   /** Replaces the settings whole; an endpoint's key is a reference, or empty for none. */
-  save(input: NamingSettings): NamingSettings {
+  async save(input: NamingSettings): Promise<NamingSettings> {
     let llm: NamingLlm | null = null
     if (input.llm !== null) {
       const baseUrl = endpointUrl(input.llm.baseUrl)
@@ -514,17 +512,17 @@ export class Namer {
       agents: input.agents,
       terminals: input.terminals,
     }
-    this.deps.store
-      .query(
-        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(namingKey, JSON.stringify(saved))
+    await this.deps.store.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      namingKey,
+      JSON.stringify(saved),
+    )
     return saved
   }
 
   /** The endpoint, then each CLI in turn, as the settings say; the first usable name. */
   async name(instruction: string, limit: number): Promise<Named> {
-    const settings = this.settings()
+    const settings = await this.settings()
     const started = this.now()
     const failures: Array<string> = []
     const sources: Array<["model" | Cli, () => Promise<string>]> = []

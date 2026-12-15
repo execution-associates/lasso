@@ -1,13 +1,19 @@
 import { createAdmin } from "./admin.ts"
 import { type App, type AppOptions, createApp } from "./app.ts"
-import { openDatabase } from "./db.ts"
+import { migrateChat } from "./db.ts"
+import { type Db, ownDb } from "./pg.ts"
 import { Notifier, type PushOptions } from "./push.ts"
 import { Runner } from "./runner.ts"
 import { Store, type StoreOptions } from "./store.ts"
 
 export interface ServeOptions extends StoreOptions, AppOptions, PushOptions {
-  /** The SQLite file. Its schema is brought up to date at start. */
-  dbPath: string
+  /**
+   * The database, which stays its holder's: `stop` leaves it open. Without
+   * one, PGlite is opened in `pg` and served on its socket, and `stop` closes
+   * it. Either way chat's tables are brought up to date at start.
+   */
+  db?: Db
+  pg?: { dataDir: string; socketFolder: string }
   /** 0 picks a free port. */
   port?: number
   /** A loopback address. Anything else is refused. */
@@ -41,14 +47,17 @@ export interface Running {
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"])
 
 /** Starts Chat on loopback. It listens nowhere else. */
-export function serve(options: ServeOptions): Running {
+export async function serve(options: ServeOptions): Promise<Running> {
   const hostname = options.hostname ?? "127.0.0.1"
   if (!LOOPBACK.has(hostname)) {
     throw new Error(
       `chat listens on loopback only, not ${hostname}: put a tunnel or a reverse proxy in front of it`,
     )
   }
-  const db = openDatabase(options.dbPath)
+  if (!options.db && !options.pg) throw new Error("chat needs a database: db, or pg to open one")
+  const db = options.db ?? (await ownDb(options.pg as { dataDir: string; socketFolder: string })).db
+  const close = options.db ? async () => {} : () => db.close()
+  await migrateChat(db)
   const store = new Store(db, options)
   const notifier = new Notifier(store, options)
   const app = createApp(store, notifier, options)
@@ -73,7 +82,7 @@ export function serve(options: ServeOptions): Running {
   if (options.adminPort !== undefined) {
     if (options.adminPort !== 0 && options.adminPort === port) {
       void server.stop(true)
-      db.close()
+      await close()
       throw new Error("the Admin API needs a port of its own, not the one people and bots use")
     }
     const admin = createAdmin(store)
@@ -94,11 +103,11 @@ export function serve(options: ServeOptions): Running {
     notifier,
     runner,
     async stop() {
-      runner.stop()
+      await runner.stop()
       app.close()
       await adminServer?.stop(true)
       await server.stop(true)
-      db.close()
+      await close()
     },
   }
 }

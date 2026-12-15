@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type {
   GatewayPrincipal,
   GatewaySettings,
@@ -44,36 +44,125 @@ export const clientKey = (id: string) => `gateway:${id}:client`
 export const validSkillName = (name: string) =>
   [...name].length <= 64 && /^[\p{Ll}\p{Lo}\p{Nd}]+(?:-[\p{Ll}\p{Lo}\p{Nd}]+)*$/u.test(name)
 const shared = new Set(["agents", "bots"])
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/** The gateway's tables as last read: what every request's checks read. */
+interface Snapshot {
+  readonly settings: ReadonlyMap<string, string>
+  readonly servers: ReadonlyArray<GatewayServer>
+  readonly grants: ReadonlyArray<GatewayGrant>
+  readonly custom: ReadonlyArray<string>
+  /** The names of the gateway's secrets that are set; never their values. */
+  readonly secrets: ReadonlySet<string>
+}
+const empty: Snapshot = {
+  settings: new Map(),
+  servers: [],
+  grants: [],
+  custom: [],
+  secrets: new Set(),
+}
+
+/**
+ * The gateway's servers, grants and settings. Every MCP request checks them,
+ * so they are read from a copy held in memory: `load` reads it, each change
+ * here reads it again inside the change's transaction, and the gateway's tick
+ * reads it every ten seconds for a change made by another lasso on the same
+ * database. A secret's value is never held: only whether one is set.
+ */
 export class Registry {
+  private snapshot: Snapshot = empty
   constructor(
-    readonly db: Database,
+    readonly db: Db,
     readonly options: GatewayOptions,
     readonly invalidate: (id: string, key?: string) => void,
-  ) {
-    db.run(
-      `CREATE TABLE IF NOT EXISTS gateway_settings(name TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  ) {}
+  /** Reads the tables into memory. */
+  async load(): Promise<void> {
+    // One after another: inside a transaction they share its one connection.
+    const settings = await this.db.all<{ name: string; value: string }>(
+      "SELECT name, value FROM gateway_settings",
     )
-    db.run(`CREATE TABLE IF NOT EXISTS gateway_servers(id TEXT PRIMARY KEY, config TEXT NOT NULL)`)
-    db.run(
-      `CREATE TABLE IF NOT EXISTS gateway_grants(principal TEXT,kind TEXT,target TEXT,tools TEXT,PRIMARY KEY(principal,kind,target))`,
+    const servers = await this.db.all<{ id: string; config: string }>(
+      "SELECT id, config FROM gateway_servers",
     )
-    db.run("CREATE TABLE IF NOT EXISTS gateway_custom(principal TEXT PRIMARY KEY)")
-    db.run(
-      "INSERT OR IGNORE INTO gateway_custom SELECT DISTINCT principal FROM gateway_grants WHERE principal NOT IN ('agents','bots')",
+    const grants = await this.db.all<GatewayTarget & { tools: string }>(
+      "SELECT principal, kind, target, tools FROM gateway_grants",
     )
+    const custom = await this.db.all<{ principal: string }>("SELECT principal FROM gateway_custom")
+    const secrets = await this.db.all<{ name: string }>(
+      "SELECT name FROM secrets WHERE name LIKE 'gateway:%'",
+    )
+    this.snapshot = {
+      settings: new Map(settings.map((r) => [r.name, r.value])),
+      servers: servers
+        .toSorted((a, b) => byText(a.id, b.id))
+        .map((r) => JSON.parse(r.config) as GatewayServer),
+      grants: grants
+        .map((r) => ({ ...r, tools: JSON.parse(r.tools) as GatewayGrant["tools"] }))
+        .toSorted(
+          (a, b) =>
+            byText(a.principal, b.principal) ||
+            byText(a.kind, b.kind) ||
+            byText(a.target, b.target),
+        ),
+      custom: custom.map((r) => r.principal).toSorted(byText),
+      secrets: new Set(secrets.map((r) => r.name)),
+    }
+  }
+  /**
+   * Runs a change in a transaction that starts from the tables as they are,
+   * and leaves the copy in memory as the change left them.
+   */
+  async change<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await this.db.tx(async () => {
+        await this.load()
+        const result = await fn()
+        await this.load()
+        return result
+      })
+    } catch (error) {
+      await this.load().catch(() => {})
+      throw error
+    }
   }
   setting<T>(key: string, fallback: T): T {
-    const row = this.db
-      .query<{ value: string }, [string]>("SELECT value FROM gateway_settings WHERE name=?")
-      .get(key)
-    return row ? JSON.parse(row.value) : fallback
+    const value = this.snapshot.settings.get(key)
+    return value === undefined ? fallback : JSON.parse(value)
   }
-  storeSetting(key: string, value: unknown) {
-    this.db
-      .query("INSERT OR REPLACE INTO gateway_settings VALUES (?,?)")
-      .run(key, JSON.stringify(value))
+  storeSetting(key: string, value: unknown): Promise<void> {
+    return this.change(async () => {
+      await this.db.run(
+        "INSERT INTO gateway_settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        key,
+        JSON.stringify(value),
+      )
+    })
   }
-  settings(input?: GatewaySettingsInput): GatewaySettings {
+  /** A gateway secret's value, read where it is used. */
+  secret(key: string): Promise<string | undefined> {
+    return readSecret(this.db, key)
+  }
+  /** Keeps a gateway secret; "" forgets it. */
+  async storeSecret(key: string, value: string): Promise<void> {
+    await writeSecret(this.db, key, value)
+    const secrets = new Set(this.snapshot.secrets)
+    if (value === "") secrets.delete(key)
+    else secrets.add(key)
+    this.snapshot = { ...this.snapshot, secrets }
+  }
+  settings(): GatewaySettings {
+    return this.settingsFrom()
+  }
+  /** Changes the settings given, keeping the rest. */
+  async saveSettings(input: GatewaySettingsInput): Promise<GatewaySettings> {
+    const settings = this.settingsFrom(input)
+    const { callbackUrl: _, ...kept } = settings
+    await this.storeSetting("portal", kept)
+    return settings
+  }
+  private settingsFrom(input?: GatewaySettingsInput): GatewaySettings {
     const current = this.setting<GatewaySettingsInput>("portal", {})
     const agentsDefault = input?.agentsDefault ?? current.agentsDefault ?? "all"
     // A row saved before bots had one default holds the setting under its earlier name.
@@ -105,34 +194,27 @@ export class Registry {
     const callbackUrl = redirectBase
       ? `${redirectBase}/gw/oauth/callback`
       : (this.options.redirect?.() ?? `${this.options.origins()[0]}/gw/oauth/callback`)
-    if (input) {
-      if (clientMetadataUrl || cimd) {
-        const value = clientMetadataUrl || new URL(metadataPath, callbackUrl).href
-        const url = secureURL(value, this.options.allowLocalHttp)
-        if (url.pathname === "/" || value.includes("#") || url.href !== value || url.search)
-          throw new ActionError(
-            "Use a canonical HTTPS client metadata URL with a path and no query or fragment.",
-          )
-      }
-      this.storeSetting("portal", settings)
+    if (input && (clientMetadataUrl || cimd)) {
+      const value = clientMetadataUrl || new URL(metadataPath, callbackUrl).href
+      const url = secureURL(value, this.options.allowLocalHttp)
+      if (url.pathname === "/" || value.includes("#") || url.href !== value || url.search)
+        throw new ActionError(
+          "Use a canonical HTTPS client metadata URL with a path and no query or fragment.",
+        )
     }
     return { ...settings, callbackUrl }
   }
   all(): GatewayServer[] {
-    return this.db
-      .query<{ config: string }, []>("SELECT config FROM gateway_servers ORDER BY id")
-      .all()
-      .map((r) => JSON.parse(r.config))
+    return [...this.snapshot.servers]
   }
   get(id: string) {
-    const server = this.db
-      .query<{ config: string }, [string]>("SELECT config FROM gateway_servers WHERE id=?")
-      .get(id)
+    const server = this.snapshot.servers.find((s) => s.id === id)
     if (!server) throw new ActionError("unknown gateway server", 404)
-    return JSON.parse(server.config) as GatewayServer
+    return server
   }
-  private forget(id: string) {
-    this.db.query("DELETE FROM secrets WHERE name GLOB ?").run(`gateway:${id}:*`)
+  private async forget(id: string) {
+    // An id is [a-z0-9-]: nothing in it is a LIKE wildcard.
+    await this.db.run("DELETE FROM secrets WHERE name LIKE ?", `gateway:${id}:%`)
   }
   upstream(url: string) {
     const dest = secureURL(url, this.options.allowLocalHttp)
@@ -154,7 +236,7 @@ export class Registry {
       )
     return dest
   }
-  save(input: GatewayInput, user: string) {
+  async save(input: GatewayInput, user: string): Promise<GatewayServer> {
     const {
       id,
       name,
@@ -200,9 +282,8 @@ export class Registry {
         ))
     )
       throw new ActionError("Invalid or reserved OAuth authorization parameter")
-    const old = this.all().find((s) => s.id === id)
     const now = Date.now()
-    const s: GatewayServer = {
+    const given = {
       id,
       name,
       description,
@@ -213,10 +294,11 @@ export class Registry {
       ...(clientId ? { clientId } : {}),
       ...(authParams ? { authParams } : {}),
       ...(scopes ? { scopes } : {}),
-      createdAt: old?.createdAt ?? now,
       updatedAt: now,
     }
-    this.db.transaction(() => {
+    const s = await this.change(async () => {
+      const old = this.snapshot.servers.find((one) => one.id === id)
+      const s: GatewayServer = { ...given, createdAt: old?.createdAt ?? now }
       // Never retarget another person's credentials, even on a change of mode.
       if (
         !old ||
@@ -227,57 +309,65 @@ export class Registry {
         clientSecret !== undefined ||
         JSON.stringify(old.scopes) !== JSON.stringify(scopes)
       )
-        this.forget(id)
-      if (clientSecret !== undefined) writeSecret(this.db, clientKey(id), clientSecret)
+        await this.forget(id)
+      if (clientSecret !== undefined) await writeSecret(this.db, clientKey(id), clientSecret)
       if (bearer !== undefined || headers !== undefined)
-        writeSecret(this.db, keyOf(s, user), bearer ?? JSON.stringify(headers))
-      this.db
-        .query("INSERT OR REPLACE INTO gateway_servers VALUES (?,?)")
-        .run(id, JSON.stringify(s))
-    })()
+        await writeSecret(this.db, keyOf(s, user), bearer ?? JSON.stringify(headers))
+      await this.db.run(
+        "INSERT INTO gateway_servers (id, config) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET config = excluded.config",
+        id,
+        JSON.stringify(s),
+      )
+      return s
+    })
     this.invalidate(id)
     return s
   }
-  disconnect(s: GatewayServer, user: string) {
-    writeSecret(this.db, keyOf(s, user), "")
+  async disconnect(s: GatewayServer, user: string): Promise<void> {
+    await this.storeSecret(keyOf(s, user), "")
     this.invalidate(s.id, keyOf(s, user))
   }
-  remove(id: string) {
+  async remove(id: string): Promise<void> {
     this.get(id)
-    this.db.transaction(() => {
-      this.forget(id)
-      this.db.query("DELETE FROM gateway_servers WHERE id=?").run(id)
-      this.db.query("DELETE FROM gateway_grants WHERE kind='server' AND target=?").run(id)
-    })()
+    await this.change(async () => {
+      await this.forget(id)
+      await this.db.run("DELETE FROM gateway_servers WHERE id = ?", id)
+      await this.db.run("DELETE FROM gateway_grants WHERE kind = 'server' AND target = ?", id)
+    })
     this.invalidate(id)
   }
   grants(): GatewayGrant[] {
-    return this.db
-      .query<GatewayTarget & { tools: string }, []>(
-        "SELECT * FROM gateway_grants ORDER BY principal,kind,target",
-      )
-      .all()
-      .map((r) => ({ ...r, tools: JSON.parse(r.tools) }))
+    return [...this.snapshot.grants]
   }
-  set(g: GatewayGrant) {
+  private async putGrant(g: GatewayGrant): Promise<void> {
+    await this.db.run(
+      "INSERT INTO gateway_grants (principal, kind, target, tools) VALUES (?, ?, ?, ?) ON CONFLICT (principal, kind, target) DO UPDATE SET tools = excluded.tools",
+      g.principal,
+      g.kind,
+      g.target,
+      JSON.stringify(g.tools),
+    )
+  }
+  async set(g: GatewayGrant): Promise<GatewayGrant> {
     if (g.kind === "server") this.get(g.target)
     else if (g.tools !== null || !validSkillName(g.target))
       throw new ActionError("expected a skill name and null tools")
-    this.db.transaction(() => {
-      if (!shared.has(g.principal)) this.setPrincipal(g.principal, "custom")
-      this.db
-        .query("INSERT OR REPLACE INTO gateway_grants VALUES (?,?,?,?)")
-        .run(g.principal, g.kind, g.target, JSON.stringify(g.tools))
-    })()
+    await this.change(async () => {
+      if (!shared.has(g.principal)) await this.setPrincipal(g.principal, "custom")
+      await this.putGrant(g)
+    })
     return g
   }
-  revoke(g: GatewayTarget) {
-    this.db.transaction(() => {
-      if (!shared.has(g.principal)) this.setPrincipal(g.principal, "custom")
-      this.db
-        .query("DELETE FROM gateway_grants WHERE principal=? AND kind=? AND target=?")
-        .run(g.principal, g.kind, g.target)
-    })()
+  async revoke(g: GatewayTarget): Promise<void> {
+    await this.change(async () => {
+      if (!shared.has(g.principal)) await this.setPrincipal(g.principal, "custom")
+      await this.db.run(
+        "DELETE FROM gateway_grants WHERE principal = ? AND kind = ? AND target = ?",
+        g.principal,
+        g.kind,
+        g.target,
+      )
+    })
   }
   /** Local skill names on offer, set by the gateway that scans them. */
   skillNames: () => string[] = () => []
@@ -285,10 +375,15 @@ export class Registry {
    * Gives a bot or agent access of its own, starting from what it had, so one
    * grant given or taken away after it does not cost it the rest.
    */
-  own(principal: string) {
-    const was = this.policy(principal)
-    this.setPrincipal(principal, "custom")
-    if (was.mode === "custom") return
+  own(principal: string): Promise<void> {
+    return this.change(async () => {
+      const was = this.policy(principal)
+      await this.setPrincipal(principal, "custom")
+      if (was.mode === "custom") return
+      await this.seed(principal, was)
+    })
+  }
+  private async seed(principal: string, was: { all: boolean; source: string }) {
     const seed: GatewayGrant[] = was.all
       ? [
           ...this.all()
@@ -304,33 +399,34 @@ export class Registry {
       : this.grants()
           .filter((g) => g.principal === was.source)
           .map((g) => ({ ...g, principal }))
-    for (const g of seed)
-      this.db
-        .query("INSERT OR REPLACE INTO gateway_grants VALUES (?,?,?,?)")
-        .run(g.principal, g.kind, g.target, JSON.stringify(g.tools))
+    for (const g of seed) await this.putGrant(g)
   }
   custom() {
-    return this.db
-      .query<{ principal: string }, []>("SELECT principal FROM gateway_custom ORDER BY principal")
-      .all()
-      .map((r) => r.principal)
+    return [...this.snapshot.custom]
   }
-  setPrincipal(principal: string, mode: GatewayPrincipal["mode"]) {
+  async setPrincipal(
+    principal: string,
+    mode: GatewayPrincipal["mode"],
+  ): Promise<{ principal: string; mode: GatewayPrincipal["mode"] }> {
     if (!/^(agent|bot):\S+$/.test(principal))
       throw new ActionError("expected bot:<name> or agent:<address>")
-    if (mode === "custom")
-      this.db.query("INSERT OR IGNORE INTO gateway_custom VALUES (?)").run(principal)
-    else
-      this.db.transaction(() => {
-        this.db.query("DELETE FROM gateway_grants WHERE principal=?").run(principal)
-        this.db.query("DELETE FROM gateway_custom WHERE principal=?").run(principal)
-      })()
+    await this.change(async () => {
+      if (mode === "custom") {
+        await this.db.run(
+          "INSERT INTO gateway_custom (principal) VALUES (?) ON CONFLICT DO NOTHING",
+          principal,
+        )
+      } else {
+        await this.db.run("DELETE FROM gateway_grants WHERE principal = ?", principal)
+        await this.db.run("DELETE FROM gateway_custom WHERE principal = ?", principal)
+      }
+    })
     return { principal, mode }
   }
   policy(principal: string) {
     if (!/^(agents|bots|(?:agent|bot):\S+)$/.test(principal))
       throw new ActionError("expected bot:<name>, agent:<address>, agents or bots")
-    const custom = !!this.db.query("SELECT 1 FROM gateway_custom WHERE principal=?").get(principal)
+    const custom = this.snapshot.custom.includes(principal)
     const mode: GatewayPrincipal["mode"] = custom ? "custom" : "default"
     const settings = this.settings()
     // "agents" and "bots" hold what every agent or bot without its own access gets.
@@ -356,8 +452,8 @@ export class Registry {
   }
   flags(s: GatewayServer, user: string) {
     return {
-      secretSet: !!readSecret(this.db, keyOf(s, user)),
-      clientSecretSet: !!readSecret(this.db, clientKey(s.id)),
+      secretSet: this.snapshot.secrets.has(keyOf(s, user)),
+      clientSecretSet: this.snapshot.secrets.has(clientKey(s.id)),
     }
   }
 }

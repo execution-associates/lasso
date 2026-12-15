@@ -7,7 +7,7 @@ import type { ClaudeTheme } from "./claude-theme.ts"
 import { textProblem } from "./text.ts"
 import { shownDir, ThemeStore } from "./themes.ts"
 import { themeJsonSchema } from "@lasso/protocol"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { type Access, AccessError } from "./cloudflare.ts"
@@ -20,7 +20,7 @@ import { type Credits, readCredits } from "./sdk/credits.ts"
 import { readClaudeApi, writeClaudeApi } from "./sdk/settings.ts"
 
 export interface SettingsDeps {
-  readonly store: Database
+  readonly store: Db
   readonly usage: Usage
   readonly projectList: Projects
   /** Undefined while chat is not there, which holds the push system. */
@@ -80,14 +80,15 @@ const Theme = S.Record(S.String, S.Unknown)
 const appearanceKey = "appearance"
 
 /**
- * The appearance as lasso.db keeps it. Themes once lived beside it there; they
+ * The appearance as the database keeps it. Themes once lived beside it there; they
  * are files now, and the first read moves any that are left (each written
  * before the row lets it go).
  */
-const readStoredAppearance = (store: Database, themes: ThemeStore): unknown => {
-  const row = store
-    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-    .get(appearanceKey)
+const readStoredAppearance = async (store: Db, themes: ThemeStore): Promise<unknown> => {
+  const row = await store.get<{ value: string }>(
+    "SELECT value FROM kv WHERE key = ?",
+    appearanceKey,
+  )
   if (!row) return defaultAppearance
   let stored: { appearance?: unknown; themes?: unknown }
   try {
@@ -99,9 +100,11 @@ const readStoredAppearance = (store: Database, themes: ThemeStore): unknown => {
   if (left.length > 0) {
     const refused = themes.saveFromPage(left)
     if (refused.length === 0)
-      store
-        .query("UPDATE kv SET value = ? WHERE key = ?")
-        .run(JSON.stringify({ appearance: stored.appearance ?? defaultAppearance }), appearanceKey)
+      await store.run(
+        "UPDATE kv SET value = ? WHERE key = ?",
+        JSON.stringify({ appearance: stored.appearance ?? defaultAppearance }),
+        appearanceKey,
+      )
   }
   return stored.appearance ?? defaultAppearance
 }
@@ -290,10 +293,8 @@ export const agentViewLimit = 500
 
 const uiStateKey = "ui_state"
 
-export const readUiState = (store: Database): UiState => {
-  const row = store
-    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-    .get(uiStateKey)
+export const readUiState = async (store: Db): Promise<UiState> => {
+  const row = await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", uiStateKey)
   if (!row) return { folded: {} }
   try {
     const parsed = JSON.parse(row.value) as Partial<UiState> & { readonly sidebars?: unknown }
@@ -326,15 +327,15 @@ export const readUiState = (store: Database): UiState => {
     return { folded: {} }
   }
 }
-const writeUiState = (store: Database, next: UiState): void => {
+const writeUiState = async (store: Db, next: UiState): Promise<void> => {
   const value = JSON.stringify(next)
   if (value.length > 64 * 1024 + draftLimit * 2)
     throw new ActionError("the UI's state is too large to keep")
-  store
-    .query(
-      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    )
-    .run(uiStateKey, value)
+  await store.run(
+    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    uiStateKey,
+    value,
+  )
 }
 
 /**
@@ -343,27 +344,28 @@ const writeUiState = (store: Database, next: UiState): void => {
  * put away. Kept whether or not anyone is looking, so it is there when they do.
  */
 export const keepOpenedPage = (
-  store: Database,
+  store: Db,
   page: string,
   id: string,
   opened: PaneKeptPage,
-): void => {
-  const now = readUiState(store)
-  const panes = new Map(Object.entries(now.panes ?? {}))
-  const had = panes.get(page) ?? {}
-  panes.delete(page)
-  const tab = `p:${id}`
-  const tabs = had.tabs?.includes(tab) ? had.tabs : [...(had.tabs ?? []), tab]
-  const { hidden: _, ...rest } = had
-  const merged = keptPane({
-    ...rest,
-    tabs: tabs.slice(-tabsLimit),
-    selected: tab,
-    pages: { ...had.pages, [id]: opened },
+): Promise<void> =>
+  store.tx(async () => {
+    const now = await readUiState(store)
+    const panes = new Map(Object.entries(now.panes ?? {}))
+    const had = panes.get(page) ?? {}
+    panes.delete(page)
+    const tab = `p:${id}`
+    const tabs = had.tabs?.includes(tab) ? had.tabs : [...(had.tabs ?? []), tab]
+    const { hidden: _, ...rest } = had
+    const merged = keptPane({
+      ...rest,
+      tabs: tabs.slice(-tabsLimit),
+      selected: tab,
+      pages: { ...had.pages, [id]: opened },
+    })
+    if (merged) panes.set(page, merged)
+    await writeUiState(store, { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) })
   })
-  if (merged) panes.set(page, merged)
-  writeUiState(store, { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) })
-}
 
 const themesLimit = 64
 const storedLimit = 512 * 1024
@@ -415,7 +417,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
   const { store, access } = deps
   /** The credits, when the Claude API is set up at all; read at most every five minutes. */
   const creditsNow = async (): Promise<Credits | undefined> => {
-    const settings = readClaudeApi(deps.store)
+    const settings = await readClaudeApi(deps.store)
     if (!settings.key && !settings.adminKey) return undefined
     if (cachedCredits && Date.now() - cachedCredits.at < 5 * 60_000) return cachedCredits.credits
     const credits = await readCredits(settings, resolveRef)
@@ -443,8 +445,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         "The UI's appearance, kept by lasso for every browser: the mode (system, light, dark), the theme for each scheme, each theme's texture, backdrop and dim; and the person's own themes, read from their files in ~/.config/lasso/themes (themesDir), with what is wrong with any file that is not a theme (themeProblems).",
       method: "GET",
       path: "appearance",
-      run: () => {
-        const appearance = readStoredAppearance(store, themeStore)
+      run: async () => {
+        const appearance = await readStoredAppearance(store, themeStore)
         const listing = themeStore.list()
         return {
           appearance,
@@ -461,7 +463,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       method: "PUT",
       path: "appearance",
       input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
-      run: ({ appearance, themes }) => {
+      run: async ({ appearance, themes }) => {
         if (themes.length > themesLimit) throw new ActionError(`at most ${themesLimit} themes`)
         const wrong = textProblem(appearance.text)
         if (wrong) throw new ActionError(wrong)
@@ -481,12 +483,12 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         const value = JSON.stringify({ appearance })
         if (value.length > storedLimit) throw new ActionError("the appearance is too large to keep")
         // Themes still in the row (a lasso before files) move first, so this write keeps none.
-        readStoredAppearance(store, themeStore)
-        store
-          .query(
-            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-          )
-          .run(appearanceKey, value)
+        await readStoredAppearance(store, themeStore)
+        await store.run(
+          "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          appearanceKey,
+          value,
+        )
         const refused = themeStore.saveFromPage(themes)
         void deps.claudeTheme?.sync()
         if (refused.length > 0) throw new ActionError(`not saved: ${refused.join(" · ")}`)
@@ -502,7 +504,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       input: S.Struct({ scheme: S.Literals(["light", "dark"]) }),
       run: async ({ scheme }) => {
         await deps.claudeTheme?.report(scheme)
-        return { scheme: deps.claudeTheme?.scheme() ?? scheme }
+        return { scheme: (await deps.claudeTheme?.scheme()) ?? scheme }
       },
     }),
     action({
@@ -585,7 +587,9 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       method: "GET",
       path: "usage",
       run: async () => {
-        const appearance = readStoredAppearance(store, themeStore) as { codexUsage?: unknown }
+        const appearance = (await readStoredAppearance(store, themeStore)) as {
+          codexUsage?: unknown
+        }
         const [providers, codex, credits] = await Promise.all([
           deps.usage.read(),
           appearance.codexUsage === true ? deps.usage.readCodex() : undefined,
@@ -608,7 +612,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         "The folders lasso looks in for git repositories, which the new-agent dialog offers (each repository one or two levels down).",
       method: "GET",
       path: "projects/roots",
-      run: () => ({ roots: deps.projectList.roots() }),
+      run: async () => ({ roots: await deps.projectList.roots() }),
     }),
     action({
       name: "set_project_roots",
@@ -617,7 +621,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       method: "PUT",
       path: "projects/roots",
       input: S.Struct({ roots: S.Array(S.String) }),
-      run: ({ roots }) => refusing(() => ({ roots: deps.projectList.setRoots(roots) })),
+      run: ({ roots }) => refusing(async () => ({ roots: await deps.projectList.setRoots(roots) })),
     }),
 
     // ---- the Claude API: agents on its monthly credits --------------------------------
@@ -641,8 +645,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         grantUsd: optional(S.Number),
         cycleDay: optional(S.Number),
       }),
-      run: ({ key, adminKey, grantUsd, cycleDay }) => {
-        const current = readClaudeApi(deps.store)
+      run: async ({ key, adminKey, grantUsd, cycleDay }) => {
+        const current = await readClaudeApi(deps.store)
         const ref = (value: string | undefined, kept: string, what: string) => {
           if (value === undefined) return kept
           if (value.trim() === "") return ""
@@ -659,7 +663,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         )
           throw new ActionError("cycleDay is a day of the month, 1 to 28")
         cachedCredits = undefined
-        return writeClaudeApi(deps.store, {
+        return await writeClaudeApi(deps.store, {
           key: ref(key, current.key, "key"),
           adminKey: ref(adminKey, current.adminKey, "adminKey"),
           grantUsd: grantUsd ?? current.grantUsd,
@@ -719,48 +723,50 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       run: ({ folded, agentOrder, agentView, newAgentView, panes, draft }) => {
         if (typeof draft === "string" && draft.length > draftLimit)
           throw new ActionError("the draft prompt is too long to keep")
-        const now = readUiState(store)
-        // Set ones move to the end, so the oldest is the first to go past the limit.
-        const views = new Map(Object.entries(now.agentView ?? {}))
-        for (const [id, view] of Object.entries(agentView ?? {})) {
-          views.delete(id)
-          if (view !== null) views.set(id, view)
-        }
-        const kept = [...views].slice(-agentViewLimit)
-        // A page's fields merge into what it had; a null field forgets it, a null entry forgets the page.
-        const pages = new Map(Object.entries(now.panes ?? {}))
-        for (const [page, change] of Object.entries(panes ?? {})) {
-          const had = pages.get(page)
-          pages.delete(page)
-          if (change === null) continue
-          const merged = keptPane(
-            Object.fromEntries(
-              Object.entries({ ...had, ...change }).filter(([, value]) => value !== null),
+        return store.tx(async () => {
+          const now = await readUiState(store)
+          // Set ones move to the end, so the oldest is the first to go past the limit.
+          const views = new Map(Object.entries(now.agentView ?? {}))
+          for (const [id, view] of Object.entries(agentView ?? {})) {
+            views.delete(id)
+            if (view !== null) views.set(id, view)
+          }
+          const kept = [...views].slice(-agentViewLimit)
+          // A page's fields merge into what it had; a null field forgets it, a null entry forgets the page.
+          const pages = new Map(Object.entries(now.panes ?? {}))
+          for (const [page, change] of Object.entries(panes ?? {})) {
+            const had = pages.get(page)
+            pages.delete(page)
+            if (change === null) continue
+            const merged = keptPane(
+              Object.fromEntries(
+                Object.entries({ ...had, ...change }).filter(([, value]) => value !== null),
+              ),
+            )
+            if (merged) pages.set(page, merged)
+          }
+          const keptPages = [...pages].slice(-panesLimit)
+          const next: UiState = {
+            folded: Object.fromEntries(
+              Object.entries({ ...now.folded, ...folded }).filter(([, on]) => on),
             ),
-          )
-          if (merged) pages.set(page, merged)
-        }
-        const keptPages = [...pages].slice(-panesLimit)
-        const next: UiState = {
-          folded: Object.fromEntries(
-            Object.entries({ ...now.folded, ...folded }).filter(([, on]) => on),
-          ),
-          ...((agentOrder ?? now.agentOrder) ? { agentOrder: agentOrder ?? now.agentOrder } : {}),
-          ...(kept.length > 0 ? { agentView: Object.fromEntries(kept) } : {}),
-          ...((newAgentView ?? now.newAgentView)
-            ? { newAgentView: newAgentView ?? now.newAgentView }
-            : {}),
-          ...(keptPages.length > 0 ? { panes: Object.fromEntries(keptPages) } : {}),
-          ...(draft === undefined
-            ? now.draft
-              ? { draft: now.draft }
-              : {}
-            : draft
-              ? { draft }
+            ...((agentOrder ?? now.agentOrder) ? { agentOrder: agentOrder ?? now.agentOrder } : {}),
+            ...(kept.length > 0 ? { agentView: Object.fromEntries(kept) } : {}),
+            ...((newAgentView ?? now.newAgentView)
+              ? { newAgentView: newAgentView ?? now.newAgentView }
               : {}),
-        }
-        writeUiState(store, next)
-        return next
+            ...(keptPages.length > 0 ? { panes: Object.fromEntries(keptPages) } : {}),
+            ...(draft === undefined
+              ? now.draft
+                ? { draft: now.draft }
+                : {}
+              : draft
+                ? { draft }
+                : {}),
+          }
+          await writeUiState(store, next)
+          return next
+        })
       },
     }),
 
@@ -774,7 +780,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       run: async () => {
         const one = push()
         const key = await one.publicKey()
-        return { key: key !== "", public_key: key, devices: one.devices() }
+        return { key: key !== "", public_key: key, devices: await one.devices() }
       },
     }),
     action({
@@ -788,7 +794,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         keys: S.Struct({ p256dh: S.String, auth: S.String }),
         name: optional(S.String),
       }),
-      run: (args) => refusing(() => ({ device: push().add(args) })),
+      run: (args) => refusing(async () => ({ device: await push().add(args) })),
     }),
     action({
       name: "set_push_kinds",
@@ -797,7 +803,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       method: "PUT",
       path: "push/devices/:id",
       input: S.Struct({ id: S.String, kinds: S.Record(S.String, S.Boolean) }),
-      run: ({ id, kinds }) => refusing(() => ({ device: push().setKinds(id, kinds) })),
+      run: ({ id, kinds }) => refusing(async () => ({ device: await push().setKinds(id, kinds) })),
     }),
     action({
       name: "test_push_device",
@@ -814,8 +820,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       path: "push/devices/:id",
       input: S.Struct({ id: S.String }),
       run: ({ id }) =>
-        refusing(() => {
-          push().remove(id)
+        refusing(async () => {
+          await push().remove(id)
           return { ok: true }
         }),
     }),
@@ -866,7 +872,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       input: S.Struct({ name: S.String }),
       run: ({ name }) =>
         refusing(async () => ({
-          people: access.people(name),
+          people: await access.people(name),
           url: access.urlOf(name),
           access: await access.botAccess(name),
         })),

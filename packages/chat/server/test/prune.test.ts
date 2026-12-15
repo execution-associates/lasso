@@ -6,14 +6,14 @@ const DAY = 24 * 60 * 60 * 1000
 let h: Harness
 afterEach(() => h.close())
 
-const count = (table: string, where = "1 = 1") =>
+const count = async (table: string, where = "1 = 1") =>
   (
-    h.store.db.query(`SELECT COUNT(*) AS n FROM chat_${table} WHERE ${where}`).get() as {
+    (await h.store.db.get(`SELECT COUNT(*) AS n FROM chat_${table} WHERE ${where}`)) as {
       n: number
     }
   ).n
 
-async function history(w: ReturnType<typeof world>) {
+async function history(w: Awaited<ReturnType<typeof world>>) {
   await w.send(w.annToken, "jess", "an old message")
   const e = await h.claim(w.jess.token)
   await h.call(w.jess.token, "POST", "/bot/v1/reply", {
@@ -30,24 +30,24 @@ async function history(w: ReturnType<typeof world>) {
 
 describe("pruning", () => {
   test("after 30 days the stream log and closed asks go; open asks and messages stay", async () => {
-    h = harness()
-    const w = world(h)
+    h = await harness()
+    const w = await world(h)
     const { answered, stillOpen } = await history(w)
-    expect(count("events")).toBeGreaterThan(3)
+    expect(await count("events")).toBeGreaterThan(3)
 
     h.clock.offset += 29 * DAY
     await h.runner.tick()
-    expect(count("asks")).toBe(2)
-    expect(count("events")).toBeGreaterThan(3)
+    expect(await count("asks")).toBe(2)
+    expect(await count("events")).toBeGreaterThan(3)
 
     h.clock.offset += 2 * DAY
     await h.runner.tick()
-    expect(count("events", "type <> 'bot_presence'")).toBe(0)
-    expect(count("bot_events", "state IN ('acked', 'dropped')")).toBe(0)
+    expect(await count("events", "type <> 'bot_presence'")).toBe(0)
+    expect(await count("bot_events", "state IN ('acked', 'dropped')")).toBe(0)
     expect((await h.call(w.annToken, "GET", `/v1/asks/${answered}`)).status).toBe(404)
     // What is still waiting on someone is never pruned, however old.
     expect((await h.call(w.annToken, "GET", `/v1/asks/${stillOpen}`)).json.ask.state).toBe("open")
-    expect(count("bot_events", "kind = 'ask_answered' AND state = 'queued'")).toBe(1)
+    expect(await count("bot_events", "kind = 'ask_answered' AND state = 'queued'")).toBe(1)
     // Nor is anything that was said.
     const kept = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     expect(kept.json.messages.map((m: any) => m.text)).toEqual(["an old message", "an old reply"])
@@ -56,16 +56,16 @@ describe("pruning", () => {
   })
 
   test("the age is configurable, and 0 keeps everything", async () => {
-    h = harness({ retentionMs: 2 * DAY })
-    let w = world(h)
+    h = await harness({ retentionMs: 2 * DAY })
+    let w = await world(h)
     const first = await history(w)
     h.clock.offset += 3 * DAY
     await h.runner.tick()
     expect((await h.call(w.annToken, "GET", `/v1/asks/${first.answered}`)).status).toBe(404)
     await h.close()
 
-    h = harness({ retentionMs: 0 })
-    w = world(h)
+    h = await harness({ retentionMs: 0 })
+    w = await world(h)
     const second = await history(w)
     h.clock.offset += 400 * DAY
     await h.runner.tick()
@@ -75,23 +75,24 @@ describe("pruning", () => {
   })
 
   test("only the loop holder prunes, and not at every pass", async () => {
-    h = harness({ retentionMs: DAY })
-    const w = world(h)
+    h = await harness({ retentionMs: DAY })
+    const w = await world(h)
     await history(w)
     h.clock.offset += 2 * DAY
     // Another process holds the lock: this one's pass does nothing.
-    h.store.acquireLock("runner", "someone-else", 60_000)
+    await h.store.acquireLock("runner", "someone-else", 60_000)
     expect(await h.runner.tick()).toBe(false)
-    expect(count("asks")).toBe(2)
-    h.store.releaseLock("runner", "someone-else")
+    expect(await count("asks")).toBe(2)
+    await h.store.releaseLock("runner", "someone-else")
     expect(await h.runner.tick()).toBe(true)
-    expect(count("asks")).toBe(1)
+    expect(await count("asks")).toBe(1)
 
     // The next look is an hour on, not five seconds on.
     const again = await history(w)
-    h.store.db
-      .query("UPDATE chat_asks SET closed_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
-      .run(again.answered)
+    await h.store.db.run(
+      "UPDATE chat_asks SET closed_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
+      again.answered,
+    )
     h.clock.offset += 10_000
     await h.runner.tick()
     expect((await h.call(w.annToken, "GET", `/v1/asks/${again.answered}`)).status).toBe(200)

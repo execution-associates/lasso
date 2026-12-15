@@ -26,8 +26,8 @@
 //
 // A dismissal can be undone for a while (the same window as a bot's ask): the
 // agent reads its ask as open until the window has run out, then dismissed.
-import type { Database } from "bun:sqlite"
 import { randomBytes } from "node:crypto"
+import type { Db } from "@lasso/chat-server/pg"
 import { askUrlOf, type Terminal } from "@lasso/protocol"
 import { pageOf } from "./push.ts"
 
@@ -214,6 +214,12 @@ interface Pull {
   readonly session?: string | undefined
 }
 
+/**
+ * The next place in the order asks settle in, read in the statement that
+ * settles one: the database runs one statement at a time, so no two share it.
+ */
+const NEXT_SEQ = "(SELECT COALESCE(MAX(settle_seq), 0) + 1 FROM agent_asks)"
+
 export class AgentAsks {
   private readonly now: () => number
   private readonly undoMs: number
@@ -223,72 +229,18 @@ export class AgentAsks {
   private readonly pulls = new Set<Pull>()
 
   constructor(
-    readonly db: Database,
+    readonly db: Db,
     private readonly options: AgentAsksOptions = {},
   ) {
     this.now = options.now ?? Date.now
     this.undoMs = options.undoMs ?? 60_000
     this.ackMs = options.ackMs ?? 15_000
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS agent_asks (
-        id            TEXT PRIMARY KEY,
-        terminal      TEXT NOT NULL,
-        session       TEXT,
-        title         TEXT NOT NULL,
-        page          TEXT,
-        question      TEXT NOT NULL,
-        why           TEXT,
-        options       TEXT NOT NULL DEFAULT '[]',
-        allow_other   INTEGER NOT NULL DEFAULT 1,
-        dedupe_key    TEXT,
-        blocking      INTEGER NOT NULL DEFAULT 0,
-        quiet         INTEGER NOT NULL DEFAULT 0,
-        source        TEXT NOT NULL DEFAULT 'tool',
-        terminal_only INTEGER NOT NULL DEFAULT 0,
-        state         TEXT NOT NULL,
-        revision      INTEGER NOT NULL DEFAULT 1,
-        answer        TEXT,
-        created_ms    INTEGER NOT NULL,
-        updated_ms    INTEGER NOT NULL,
-        closed_ms     INTEGER,
-        deadline_ms   INTEGER,
-        -- on a dismissal: when the agent hears of it; NULL once it has
-        tell_ms       INTEGER,
-        -- the order the agent hears its asks settle in: set once, when it does
-        settle_seq    INTEGER
-      );
-      CREATE INDEX IF NOT EXISTS agent_asks_open ON agent_asks(state, created_ms);
-      CREATE INDEX IF NOT EXISTS agent_asks_terminal ON agent_asks(terminal, settle_seq);
-      CREATE UNIQUE INDEX IF NOT EXISTS agent_asks_dedupe ON agent_asks(terminal, dedupe_key)
-        WHERE state = 'open' AND dedupe_key IS NOT NULL;
-    `)
-    const columns = db.query<{ name: string }, []>("PRAGMA table_info(agent_asks)").all()
-    if (!columns.some((one) => one.name === "delivered_ms")) {
-      // What was settled before lasso kept this has reached its agent, or never
-      // will: none of it is typed into a terminal now.
-      db.exec(`
-        ALTER TABLE agent_asks ADD COLUMN delivered_ms INTEGER;
-        ALTER TABLE agent_asks ADD COLUMN delivered_via TEXT;
-        ALTER TABLE agent_asks ADD COLUMN held_until_ms INTEGER;
-        UPDATE agent_asks SET delivered_ms = updated_ms, delivered_via = 'before'
-          WHERE settle_seq IS NOT NULL;
-      `)
-    }
   }
 
   // ---- reading
 
-  private row(id: string): Row | undefined {
-    return (
-      this.db.query<Row, [string]>("SELECT * FROM agent_asks WHERE id = ?").get(id) ?? undefined
-    )
-  }
-
-  private nextSeq(): number {
-    const got = this.db
-      .query<{ n: number | null }, []>("SELECT MAX(settle_seq) AS n FROM agent_asks")
-      .get()
-    return (got?.n ?? 0) + 1
+  private row(id: string): Promise<Row | undefined> {
+    return this.db.get<Row>("SELECT * FROM agent_asks WHERE id = ?", id)
   }
 
   /** The ask as the UI shows it. */
@@ -362,66 +314,66 @@ export class AgentAsks {
   }
 
   /** Settles what time settles: open asks past their deadline, dismissals past the undo. */
-  sweep(): void {
+  async sweep(): Promise<void> {
     const now = this.now()
+    // Each settles in one statement that checks it still should, so a sweep
+    // beside this one, or an answer, never settles it twice.
     const changed: Row[] = []
-    this.db
-      .transaction(() => {
-        const late = this.db
-          .query<Row, [number]>(
-            "SELECT * FROM agent_asks WHERE state = 'open' AND deadline_ms IS NOT NULL AND deadline_ms <= ?",
-          )
-          .all(now)
-        for (const one of late) {
-          this.db
-            .query(
-              "UPDATE agent_asks SET state = 'expired', closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ? AND state = 'open'",
-            )
-            .run(now, now, this.nextSeq(), one.id)
-          changed.push(one)
-        }
-        const told = this.db
-          .query<Row, [number]>(
-            "SELECT * FROM agent_asks WHERE state = 'dropped' AND tell_ms IS NOT NULL AND tell_ms <= ?",
-          )
-          .all(now)
-        for (const one of told) {
-          this.db
-            .query(
-              "UPDATE agent_asks SET tell_ms = NULL, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ? AND state = 'dropped'",
-            )
-            .run(now, this.nextSeq(), one.id)
-          changed.push(one)
-        }
-      })
-      .immediate()
-    for (const one of changed) this.announce(one.id)
+    const late = await this.db.all<Row>(
+      "SELECT * FROM agent_asks WHERE state = 'open' AND deadline_ms IS NOT NULL AND deadline_ms <= ?",
+      now,
+    )
+    for (const one of late) {
+      const done = await this.db.run(
+        `UPDATE agent_asks SET state = 'expired', closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ${NEXT_SEQ}
+         WHERE id = ? AND state = 'open' AND deadline_ms <= ?`,
+        now,
+        now,
+        one.id,
+        now,
+      )
+      if (done.changes > 0) changed.push(one)
+    }
+    const told = await this.db.all<Row>(
+      "SELECT * FROM agent_asks WHERE state = 'dropped' AND tell_ms IS NOT NULL AND tell_ms <= ?",
+      now,
+    )
+    for (const one of told) {
+      const done = await this.db.run(
+        `UPDATE agent_asks SET tell_ms = NULL, updated_ms = ?, revision = revision + 1, settle_seq = ${NEXT_SEQ}
+         WHERE id = ? AND state = 'dropped' AND tell_ms <= ?`,
+        now,
+        one.id,
+        now,
+      )
+      if (done.changes > 0) changed.push(one)
+    }
+    for (const one of changed) await this.announce(one.id)
   }
 
-  private announce(id: string): void {
-    const row = this.row(id)
+  private async announce(id: string): Promise<void> {
+    const row = await this.row(id)
     if (row) this.options.changed?.(this.view(row))
     // A waiter removes itself as it wakes, which a Set allows mid-iteration.
     for (const wake of this.waiters) wake()
   }
 
   /** One ask, by its id, as the UI shows it. */
-  get(id: string): AgentAskView {
-    this.sweep()
-    const row = this.row(id)
+  async get(id: string): Promise<AgentAskView> {
+    await this.sweep()
+    const row = await this.row(id)
     if (!row) throw new AskError("no ask has that id", 404)
     return this.view(row)
   }
 
   /** What the UI holds: the open asks, oldest first, and dismissals that can still be undone. */
-  listOpen(): AgentAskView[] {
-    this.sweep()
-    return this.db
-      .query<Row, []>(
+  async listOpen(): Promise<AgentAskView[]> {
+    await this.sweep()
+    return (
+      await this.db.all<Row>(
         "SELECT * FROM agent_asks WHERE state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL) ORDER BY created_ms, id",
       )
-      .all()
-      .map((row) => this.view(row))
+    ).map((row) => this.view(row))
   }
 
   /**
@@ -429,20 +381,21 @@ export class AgentAsks {
    * the asks closed in the last `days`, for Done. A dismissal still inside its
    * undo is one of them, as it is of the open list.
    */
-  listClosed(days = 7, limit = 100): AgentAskView[] {
-    this.sweep()
+  async listClosed(days = 7, limit = 100): Promise<AgentAskView[]> {
+    await this.sweep()
     const sinceMs = this.now() - days * 86_400_000
-    return this.db
-      .query<Row, [number, number]>(
+    return (
+      await this.db.all<Row>(
         "SELECT * FROM agent_asks WHERE state <> 'open' AND closed_ms IS NOT NULL AND closed_ms >= ? ORDER BY closed_ms DESC, id LIMIT ?",
+        sinceMs,
+        Math.min(Math.max(Math.trunc(limit), 1), 500),
       )
-      .all(sinceMs, Math.min(Math.max(Math.trunc(limit), 1), 500))
-      .map((row) => this.view(row))
+    ).map((row) => this.view(row))
   }
 
   /** The open asks, for the Inbox rule: `{id, bot, state, category, created_at}` and more. */
-  openForInbox(): AgentAskView[] {
-    return this.listOpen().filter((one) => one.state === "open")
+  async openForInbox(): Promise<AgentAskView[]> {
+    return (await this.listOpen()).filter((one) => one.state === "open")
   }
 
   // ---- the agent's side
@@ -455,8 +408,8 @@ export class AgentAsks {
     )
   }
 
-  private mine(asker: Asker, id: string): Row {
-    const row = this.row(id)
+  private async mine(asker: Asker, id: string): Promise<Row> {
+    const row = await this.row(id)
     if (!row || (asker.address !== "" && !this.owns(asker, row))) {
       throw new AskError("you have no ask with that id", 404)
     }
@@ -471,24 +424,24 @@ export class AgentAsks {
   }
 
   /** Records that the ask's settlement reached its agent; false when it already had, or is not settled. */
-  delivered(id: string, via: DeliveredVia): boolean {
-    return (
-      this.db
-        .query(
-          "UPDATE agent_asks SET delivered_ms = ?, delivered_via = ?, held_until_ms = NULL WHERE id = ? AND delivered_ms IS NULL AND settle_seq IS NOT NULL",
-        )
-        .run(this.now(), via, id).changes > 0
+  async delivered(id: string, via: DeliveredVia): Promise<boolean> {
+    const done = await this.db.run(
+      "UPDATE agent_asks SET delivered_ms = ?, delivered_via = ?, held_until_ms = NULL WHERE id = ? AND delivered_ms IS NULL AND settle_seq IS NOT NULL",
+      this.now(),
+      via,
+      id,
     )
+    return done.changes > 0
   }
 
   /** The session an ask was filed by, when lasso knows it. */
-  sessionOf(id: string): string | undefined {
-    return this.row(id)?.session ?? undefined
+  async sessionOf(id: string): Promise<string | undefined> {
+    return (await this.row(id))?.session ?? undefined
   }
 
   /** How one ask's settlement reached its agent, and when; null while it has not. */
-  deliveryOf(id: string): { via: DeliveredVia; at: string } | null {
-    const row = this.row(id)
+  async deliveryOf(id: string): Promise<{ via: DeliveredVia; at: string } | null> {
+    const row = await this.row(id)
     return row && row.delivered_ms !== null
       ? { via: (row.delivered_via ?? "pull") as DeliveredVia, at: iso(row.delivered_ms) as string }
       : null
@@ -499,22 +452,23 @@ export class AgentAsks {
    * will acknowledge, or a push in flight. False when another holds it or it
    * is delivered.
    */
-  hold(id: string, ms: number): boolean {
+  async hold(id: string, ms: number): Promise<boolean> {
     const now = this.now()
-    return (
-      this.db
-        .query(
-          "UPDATE agent_asks SET held_until_ms = ? WHERE id = ? AND delivered_ms IS NULL AND settle_seq IS NOT NULL AND (held_until_ms IS NULL OR held_until_ms <= ?)",
-        )
-        .run(now + ms, id, now).changes > 0
+    const done = await this.db.run(
+      "UPDATE agent_asks SET held_until_ms = ? WHERE id = ? AND delivered_ms IS NULL AND settle_seq IS NOT NULL AND (held_until_ms IS NULL OR held_until_ms <= ?)",
+      now + ms,
+      id,
+      now,
     )
+    return done.changes > 0
   }
 
   /** Lets go of a hold whose delivery did not happen. */
-  release(id: string): void {
-    this.db
-      .query("UPDATE agent_asks SET held_until_ms = NULL WHERE id = ? AND delivered_ms IS NULL")
-      .run(id)
+  async release(id: string): Promise<void> {
+    await this.db.run(
+      "UPDATE agent_asks SET held_until_ms = NULL WHERE id = ? AND delivered_ms IS NULL",
+      id,
+    )
   }
 
   /**
@@ -523,18 +477,20 @@ export class AgentAsks {
    * a session it can follow, undelivered, held by nobody, settled within
    * `maxAgeMs`. Oldest settlement first.
    */
-  pushable(maxAgeMs: number): PushableAsk[] {
-    this.sweep()
+  async pushable(maxAgeMs: number): Promise<PushableAsk[]> {
+    await this.sweep()
     const now = this.now()
-    return this.db
-      .query<Row, [number, number]>(
+    return (
+      await this.db.all<Row>(
         `SELECT * FROM agent_asks
          WHERE settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
            AND source = 'tool' AND terminal_only = 0 AND session IS NOT NULL AND session <> ''
            AND (held_until_ms IS NULL OR held_until_ms <= ?) AND updated_ms >= ?
          ORDER BY settle_seq`,
+        now,
+        now - maxAgeMs,
       )
-      .all(now, now - maxAgeMs)
+    )
       .filter((row) => this.settled(row))
       .map((row) => ({
         ask_id: row.id,
@@ -545,10 +501,10 @@ export class AgentAsks {
   }
 
   /** Files an ask. Under a `dedupe_key` still open for this agent, that ask is answered instead. */
-  create(
+  async create(
     asker: Asker,
     input: NewAsk,
-  ): { ask: AgentAskView; status: AgentAskStatus; created: boolean } {
+  ): Promise<{ ask: AgentAskView; status: AgentAskStatus; created: boolean }> {
     const question = clean(input.question ?? "", LIMITS.question)
     if (question === "") throw new AskError("question is empty")
     const why = input.why === undefined ? "" : clean(input.why, LIMITS.why)
@@ -571,27 +527,27 @@ export class AgentAsks {
       throw new AskError("give options, or let the person answer in their own words")
     }
     const dedupe = input.dedupe_key === undefined ? "" : clean(input.dedupe_key, 200)
-    if (dedupe !== "") {
-      const open = this.db
-        .query<Row, [string, string]>(
-          "SELECT * FROM agent_asks WHERE terminal = ? AND dedupe_key = ? AND state = 'open'",
-        )
-        .get(asker.address, dedupe)
-      if (open) return { ask: this.view(open), status: this.status(open), created: false }
-    }
     const minutes = input.expires_in_minutes
     if (minutes !== undefined && !(minutes > 0 && minutes <= 60 * 24 * 30)) {
       throw new AskError("expires_in_minutes is from 1 to 43200")
     }
     const now = this.now()
     const id = `aask_${randomBytes(9).toString("base64url")}`
-    this.db
-      .query(
+    // The check for an open ask under the key and the insert are one step:
+    // two calls with the same key at once file one ask.
+    const open = await this.db.tx(async () => {
+      if (dedupe !== "") {
+        const already = await this.db.get<Row>(
+          "SELECT * FROM agent_asks WHERE terminal = ? AND dedupe_key = ? AND state = 'open'",
+          asker.address,
+          dedupe,
+        )
+        if (already) return already
+      }
+      await this.db.run(
         `INSERT INTO agent_asks (id, terminal, session, title, page, question, why, options, allow_other,
           dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
-      )
-      .run(
         id,
         asker.address,
         asker.session ?? null,
@@ -610,42 +566,48 @@ export class AgentAsks {
         now,
         minutes === undefined ? null : now + Math.round(minutes * 60_000),
       )
-    this.announce(id)
-    const row = this.row(id) as Row
+      return undefined
+    })
+    if (open) return { ask: this.view(open), status: this.status(open), created: false }
+    await this.announce(id)
+    const row = (await this.row(id)) as Row
     return { ask: this.view(row), status: this.status(row), created: true }
   }
 
   /** Whether an ask was filed quiet: no push for it. */
-  quiet(id: string): boolean {
-    return this.row(id)?.quiet === 1
+  async quiet(id: string): Promise<boolean> {
+    return (await this.row(id))?.quiet === 1
   }
 
   /** The agent reads its ask; a settled one has then reached it. */
-  statusOf(asker: Asker, id: string): AgentAskStatus {
-    this.sweep()
-    const row = this.mine(asker, id)
-    if (this.owns(asker, row) && this.settled(row)) this.delivered(row.id, "read")
+  async statusOf(asker: Asker, id: string): Promise<AgentAskStatus> {
+    await this.sweep()
+    const row = await this.mine(asker, id)
+    if (this.owns(asker, row) && this.settled(row)) await this.delivered(row.id, "read")
     return this.status(row)
   }
 
   /** The agent's own asks, newest first; `state` keeps those in it. */
-  listMine(
+  async listMine(
     asker: Asker,
     filter: {
       state?: string | undefined
       limit?: number | undefined
     } = {},
-  ): AgentAskStatus[] {
-    this.sweep()
-    const shown = this.db
-      .query<Row, [string, string, number]>(
+  ): Promise<AgentAskStatus[]> {
+    await this.sweep()
+    const shown = (
+      await this.db.all<Row>(
         "SELECT * FROM agent_asks WHERE terminal = ? OR (session IS NOT NULL AND session = ?) ORDER BY created_ms DESC, id LIMIT ?",
+        asker.address,
+        asker.session ?? "",
+        Math.min(Math.max(filter.limit ?? 50, 1), 200),
       )
-      .all(asker.address, asker.session ?? "", Math.min(Math.max(filter.limit ?? 50, 1), 200))
+    )
       .map((row) => ({ row, status: this.status(row) }))
       .filter((one) => filter.state === undefined || one.status.state === filter.state)
     // What the agent is shown settled has reached it.
-    for (const one of shown) if (this.settled(one.row)) this.delivered(one.row.id, "read")
+    for (const one of shown) if (this.settled(one.row)) await this.delivered(one.row.id, "read")
     return shown.map((one) => one.status)
   }
 
@@ -654,42 +616,49 @@ export class AgentAsks {
    * them (with their options): what the mod's `/asks` pane draws. A hook's
    * mirror of a dialog is left out: that dialog is up in the session itself.
    */
-  openOf(asker: Asker): AgentAskView[] {
-    this.sweep()
-    return this.db
-      .query<Row, [string, string]>(
+  async openOf(asker: Asker): Promise<AgentAskView[]> {
+    await this.sweep()
+    return (
+      await this.db.all<Row>(
         "SELECT * FROM agent_asks WHERE (terminal = ? OR (session IS NOT NULL AND session = ?)) AND state = 'open' AND source = 'tool' ORDER BY created_ms, id",
+        asker.address,
+        asker.session ?? "",
       )
-      .all(asker.address, asker.session ?? "")
-      .map((row) => this.view(row))
+    ).map((row) => this.view(row))
   }
 
   /** The agent takes its ask back: it no longer needs the answer. */
-  withdraw(asker: Asker, id: string): AgentAskStatus {
-    this.sweep()
-    const row = this.mine(asker, id)
-    if (row.state === "open" || (row.state === "dropped" && row.tell_ms !== null)) {
-      const now = this.now()
-      this.db
-        .query(
-          "UPDATE agent_asks SET state = 'withdrawn', tell_ms = NULL, closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ?, delivered_ms = ?, delivered_via = 'self' WHERE id = ?",
-        )
-        .run(now, now, this.nextSeq(), now, id)
-      this.announce(id)
-    }
-    return this.status(this.row(id) as Row)
+  async withdraw(asker: Asker, id: string): Promise<AgentAskStatus> {
+    await this.sweep()
+    const now = this.now()
+    const changed = await this.db.tx(async () => {
+      const row = await this.mine(asker, id)
+      if (!(row.state === "open" || (row.state === "dropped" && row.tell_ms !== null))) return false
+      await this.db.run(
+        `UPDATE agent_asks SET state = 'withdrawn', tell_ms = NULL, closed_ms = ?, updated_ms = ?, revision = revision + 1,
+           settle_seq = ${NEXT_SEQ}, delivered_ms = ?, delivered_via = 'self' WHERE id = ?`,
+        now,
+        now,
+        now,
+        id,
+      )
+      return true
+    })
+    if (changed) await this.announce(id)
+    return this.status((await this.row(id)) as Row)
   }
 
   /** Withdraws every open ask a hook filed for this session (its dialog was answered in the terminal). */
-  withdrawHooked(asker: Asker, except: ReadonlyArray<string> = []): number {
-    const open = this.db
-      .query<Row, [string]>(
+  async withdrawHooked(asker: Asker, except: ReadonlyArray<string> = []): Promise<number> {
+    const open = (
+      await this.db.all<Row>(
         "SELECT * FROM agent_asks WHERE terminal = ? AND source = 'hook' AND (state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL))",
+        asker.address,
       )
-      .all(asker.address)
+    )
       .filter((row) => (asker.session ? row.session === asker.session : true))
       .filter((row) => !except.includes(row.id))
-    for (const row of open) this.withdraw(asker, row.id)
+    for (const row of open) await this.withdraw(asker, row.id)
     return open.length
   }
 
@@ -697,38 +666,42 @@ export class AgentAsks {
    * Takes back every open ask filed from this terminal: the person closed or
    * archived the agent, so nothing is left there to answer. Returns how many.
    */
-  withdrawTerminal(address: string): number {
-    const open = this.db
-      .query<Row, [string]>("SELECT * FROM agent_asks WHERE terminal = ? AND state = 'open'")
-      .all(address)
-    for (const row of open) this.withdraw({ address, title: row.title }, row.id)
+  async withdrawTerminal(address: string): Promise<number> {
+    const open = await this.db.all<Row>(
+      "SELECT * FROM agent_asks WHERE terminal = ? AND state = 'open'",
+      address,
+    )
+    for (const row of open) await this.withdraw({ address, title: row.title }, row.id)
     return open.length
   }
 
   /** Every open ask with the terminal and session that filed it (ask-orphans.ts). */
-  openFiled(): Array<{ id: string; terminal: string; session: string | null; title: string }> {
-    return this.db
-      .query<Row, []>("SELECT * FROM agent_asks WHERE state = 'open' ORDER BY created_ms, id")
-      .all()
-      .map((row) => ({
-        id: row.id,
-        terminal: row.terminal,
-        session: row.session,
-        title: row.title,
-      }))
+  async openFiled(): Promise<
+    Array<{ id: string; terminal: string; session: string | null; title: string }>
+  > {
+    return (
+      await this.db.all<Row>(
+        "SELECT * FROM agent_asks WHERE state = 'open' ORDER BY created_ms, id",
+      )
+    ).map((row) => ({
+      id: row.id,
+      terminal: row.terminal,
+      session: row.session,
+      title: row.title,
+    }))
   }
 
   // ---- the person's side
 
-  answer(
+  async answer(
     id: string,
     req: { choice?: string | undefined; other?: string | undefined },
-  ): AgentAskView {
+  ): Promise<AgentAskView> {
     if ((req.choice === undefined) === (req.other === undefined)) {
       throw new AskError("give exactly one of choice and other")
     }
-    this.sweep()
-    const row = this.row(id)
+    await this.sweep()
+    const row = await this.row(id)
     if (!row) throw new AskError("no ask has that id", 404)
     if (row.state !== "open") {
       // Answering again what was answered the same way is no error.
@@ -756,50 +729,59 @@ export class AgentAsks {
           at: now,
         }
       : { text, at: now }
-    const changed = this.db
-      .query(
-        "UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ? AND state = 'open'",
+    // Only an ask still open is answered: the first answer stands.
+    const changed = (
+      await this.db.run(
+        `UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1,
+           settle_seq = ${NEXT_SEQ} WHERE id = ? AND state = 'open'`,
+        JSON.stringify(answer),
+        now,
+        now,
+        id,
       )
-      .run(JSON.stringify(answer), now, now, this.nextSeq(), id).changes
-    if (changed === 0) return this.view(this.row(id) as Row)
-    this.announce(id)
-    return this.view(this.row(id) as Row)
+    ).changes
+    if (changed > 0) await this.announce(id)
+    return this.view((await this.row(id)) as Row)
   }
 
   /** Dismisses without answering; the agent hears of it once the undo has run out. */
-  drop(id: string): AgentAskView {
-    this.sweep()
-    const row = this.row(id)
+  async drop(id: string): Promise<AgentAskView> {
+    await this.sweep()
+    const row = await this.row(id)
     if (!row) throw new AskError("no ask has that id", 404)
     if (row.state === "dropped") return this.view(row)
     if (row.state !== "open") throw new AskError(`that ask is ${row.state}`, 409)
     const now = this.now()
-    this.db
-      .query(
-        "UPDATE agent_asks SET state = 'dropped', closed_ms = ?, updated_ms = ?, tell_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'open'",
-      )
-      .run(now, now, now + this.undoMs, id)
-    this.announce(id)
-    return this.view(this.row(id) as Row)
+    const changed = await this.db.run(
+      "UPDATE agent_asks SET state = 'dropped', closed_ms = ?, updated_ms = ?, tell_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'open'",
+      now,
+      now,
+      now + this.undoMs,
+      id,
+    )
+    if (changed.changes > 0) await this.announce(id)
+    return this.view((await this.row(id)) as Row)
   }
 
   /** Undoes a dismissal while the agent has not heard of it. */
-  reopen(id: string): AgentAskView {
-    this.sweep()
-    const row = this.row(id)
+  async reopen(id: string): Promise<AgentAskView> {
+    await this.sweep()
+    const row = await this.row(id)
     if (!row) throw new AskError("no ask has that id", 404)
     if (row.state === "open") return this.view(row)
     if (row.state !== "dropped" || row.tell_ms === null) {
       throw new AskError("that ask can no longer be reopened", 409)
     }
     const now = this.now()
-    this.db
-      .query(
-        "UPDATE agent_asks SET state = 'open', closed_ms = NULL, tell_ms = NULL, updated_ms = ?, revision = revision + 1 WHERE id = ?",
-      )
-      .run(now, id)
-    this.announce(id)
-    return this.view(this.row(id) as Row)
+    // Only while the agent has not heard of the dismissal (the sweep clears tell_ms as it tells).
+    const changed = await this.db.run(
+      "UPDATE agent_asks SET state = 'open', closed_ms = NULL, tell_ms = NULL, updated_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'dropped' AND tell_ms IS NOT NULL",
+      now,
+      id,
+    )
+    if (changed.changes === 0) throw new AskError("that ask can no longer be reopened", 409)
+    await this.announce(id)
+    return this.view((await this.row(id)) as Row)
   }
 
   // ---- waiting
@@ -864,14 +846,14 @@ export class AgentAsks {
   ): Promise<AgentAskStatus | undefined> {
     const until = this.now() + ms
     for (;;) {
-      this.sweep()
-      const row = this.row(id)
+      await this.sweep()
+      const row = await this.row(id)
       if (!row) throw new AskError("no ask has that id", 404)
       const status = this.status(row)
       if (status.state !== "open") {
         // Asked for by its id, it is answered whoever else was handed it.
-        if (options.acks) this.hold(id, this.ackMs)
-        else this.delivered(id, "pull")
+        if (options.acks) await this.hold(id, this.ackMs)
+        else await this.delivered(id, "pull")
         return status
       }
       const left = until - this.now()
@@ -902,12 +884,12 @@ export class AgentAsks {
   ): Promise<{ cursor: number; asks: AgentAskStatus[] }> {
     const until = this.now() + ms
     for (;;) {
-      this.sweep()
-      const rows = this.db
-        .query<Row, [string, number]>(
-          "SELECT * FROM agent_asks WHERE terminal = ? AND settle_seq > ? ORDER BY settle_seq",
-        )
-        .all(terminal, filter.after)
+      await this.sweep()
+      const rows = await this.db.all<Row>(
+        "SELECT * FROM agent_asks WHERE terminal = ? AND settle_seq > ? ORDER BY settle_seq",
+        terminal,
+        filter.after,
+      )
       const cursor = rows.reduce((top, row) => Math.max(top, row.settle_seq ?? 0), filter.after)
       const asks = rows
         .map((row) => this.status(row))
@@ -915,7 +897,7 @@ export class AgentAsks {
       const left = until - this.now()
       if (asks.length > 0 || left <= 0 || signal?.aborted) {
         // A cursor's caller acknowledges nothing: what it is handed has reached it.
-        for (const one of asks) this.delivered(one.ask_id, "pull")
+        for (const one of asks) await this.delivered(one.ask_id, "pull")
         return { cursor, asks }
       }
       filter = { ...filter, after: cursor }
@@ -948,20 +930,26 @@ export class AgentAsks {
   ): Promise<AgentAskStatus[]> {
     const until = this.now() + ms
     for (;;) {
-      this.sweep()
+      await this.sweep()
       const now = this.now()
-      const asks = this.db
-        .query<Row, [string, string, string, number]>(
+      const settled = (
+        await this.db.all<Row>(
           `SELECT * FROM agent_asks
-           WHERE ((terminal = ? AND (session IS NULL OR session = '' OR ? = '')) OR session = NULLIF(?, ''))
+           WHERE ((terminal = ? AND (session IS NULL OR session = '' OR ?::text = '')) OR session = NULLIF(?::text, ''))
              AND settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
              AND (held_until_ms IS NULL OR held_until_ms <= ?)
            ORDER BY settle_seq`,
+          who.terminal,
+          who.session ?? "",
+          who.session ?? "",
+          now,
         )
-        .all(who.terminal, who.session ?? "", who.session ?? "", now)
+      )
         .filter((row) => this.settled(row))
         .map((row) => this.status(row))
-        .filter((one) => this.hold(one.ask_id, this.ackMs))
+      // Each is handed out only when this caller takes its hold.
+      const asks: AgentAskStatus[] = []
+      for (const one of settled) if (await this.hold(one.ask_id, this.ackMs)) asks.push(one)
       const left = until - this.now()
       if (asks.length > 0 || left <= 0 || signal?.aborted) return asks
       await this.changeOrTimeout(Math.min(left, 1000), signal)
@@ -969,8 +957,11 @@ export class AgentAsks {
   }
 
   /** The current end of every agent's settled asks: a cursor that skips what is already settled. */
-  cursorNow(): number {
-    return this.nextSeq() - 1
+  async cursorNow(): Promise<number> {
+    const got = await this.db.get<{ n: number | null }>(
+      "SELECT MAX(settle_seq) AS n FROM agent_asks",
+    )
+    return got?.n ?? 0
   }
 }
 

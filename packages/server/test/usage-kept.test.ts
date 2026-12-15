@@ -8,7 +8,12 @@ const good = {
 
 test("the last good reading is kept, and a restart rate-limited from the start still shows it", async () => {
   let saved: UsageProvider | undefined
-  const kept = { load: () => saved, save: (one: UsageProvider) => (saved = one) }
+  const kept = {
+    load: async () => saved,
+    save: async (one: UsageProvider) => {
+      saved = one
+    },
+  }
   const first = new Usage({
     credentials: async () => "token",
     fetch: (async () => Response.json(good)) as unknown as typeof fetch,

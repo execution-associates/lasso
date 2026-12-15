@@ -7,7 +7,7 @@
 // a profile, a fallback chain or a subagent may name it and a silent removal
 // would break them without a word. The key is resolved for the request only and
 // never logged, stored or put into an error.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Provider, ProviderModel } from "@lasso/protocol"
 import { resolveRef } from "../secrets.ts"
 import { forgetKeys, listProviders, providerKey, saveProviders } from "./providers.ts"
@@ -192,10 +192,8 @@ export function mergeModels(
 const statusKey = "provider_models_refreshed"
 type Status = Record<string, { at: string; error?: string }>
 
-export function refreshStatus(db: Database): Status {
-  const row = db
-    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-    .get(statusKey)
+export async function refreshStatus(db: Db): Promise<Status> {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", statusKey)
   if (!row) return {}
   try {
     const parsed: unknown = JSON.parse(row.value)
@@ -205,13 +203,16 @@ export function refreshStatus(db: Database): Status {
   }
 }
 
-const noteStatus = (db: Database, name: string, error?: string): void => {
-  const status = refreshStatus(db)
-  status[name] = { at: new Date().toISOString(), ...(error === undefined ? {} : { error }) }
-  db.query(
-    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(statusKey, JSON.stringify(status))
-}
+const noteStatus = (db: Db, name: string, error?: string): Promise<void> =>
+  db.tx(async () => {
+    const status = await refreshStatus(db)
+    status[name] = { at: new Date().toISOString(), ...(error === undefined ? {} : { error }) }
+    await db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      statusKey,
+      JSON.stringify(status),
+    )
+  })
 
 const running = new Map<string, Promise<Provider>>()
 
@@ -221,32 +222,40 @@ const running = new Map<string, Promise<Provider>>()
  * Concurrent refreshes of one provider share one request.
  */
 export function refreshProvider(
-  db: Database,
+  db: Db,
   name: string,
   options: { fetch?: Fetch; key?: (provider: Provider) => Promise<string>; now?: Date } = {},
 ): Promise<Provider> {
   const already = running.get(name)
   if (already) return already
   const work = (async () => {
-    const provider = listProviders(db).find((one) => one.name === name)
+    const provider = (await listProviders(db)).find((one) => one.name === name)
     if (!provider) throw new ModelListError(`no provider is named ${name}`)
     let offered: Array<ProviderModel>
     try {
       offered = await fetchModels(provider, options)
     } catch (error) {
-      noteStatus(db, name, error instanceof Error ? error.message : "the list could not be read")
+      await noteStatus(
+        db,
+        name,
+        error instanceof Error ? error.message : "the list could not be read",
+      )
       throw error
     }
-    // Read again after the wait: a person may have saved meanwhile.
-    const providers = listProviders(db)
-    const current = providers.find((one) => one.name === name)
-    if (!current) throw new ModelListError(`${name} was removed meanwhile`)
-    const updated = { ...current, models: mergeModels(current.models, offered, options.now) }
-    saveProviders(
-      db,
-      providers.map((one) => (one.name === name ? updated : one)),
-    )
-    noteStatus(db, name)
+    // Read again after the wait, in one transaction with the save: a person
+    // may have saved meanwhile.
+    const updated = await db.tx(async () => {
+      const providers = await listProviders(db)
+      const current = providers.find((one) => one.name === name)
+      if (!current) throw new ModelListError(`${name} was removed meanwhile`)
+      const updated = { ...current, models: mergeModels(current.models, offered, options.now) }
+      await saveProviders(
+        db,
+        providers.map((one) => (one.name === name ? updated : one)),
+      )
+      return updated
+    })
+    await noteStatus(db, name)
     return updated
   })().finally(() => running.delete(name))
   running.set(name, work)
@@ -258,9 +267,9 @@ export function refreshProvider(
  * older than an hour (or was never read). Called whenever the providers are
  * listed, so the lists stay current while lasso is in use. Failures are noted.
  */
-export function refreshStale(db: Database, now: number = Date.now()): void {
-  const status = refreshStatus(db)
-  for (const provider of listProviders(db)) {
+export async function refreshStale(db: Db, now: number = Date.now()): Promise<void> {
+  const status = await refreshStatus(db)
+  for (const provider of await listProviders(db)) {
     const last = status[provider.name]
     const at = last ? Date.parse(last.at) : 0
     if (running.has(provider.name) || now - at < staleMs) continue

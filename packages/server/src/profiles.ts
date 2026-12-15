@@ -8,10 +8,10 @@
 // models on the subscription), or any Anthropic-compatible URL.
 //
 // Its auth token is a reference (`op://…` or `env:NAME`) or a value typed
-// straight in. A value is kept in lasso.db's `secrets` table under a name of
+// straight in. A value is kept in the database's `secrets` table under a name of
 // its own, never in the profiles' kv entry and never in an API answer: the
 // profile only says one is there (`authTokenSet`).
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Profile } from "@lasso/protocol"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { findModel, listProviders } from "./llm/providers.ts"
@@ -97,42 +97,40 @@ export function validateProfile(input: unknown): Profile {
 }
 
 export class Profiles {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Db) {}
 
-  list(): ReadonlyArray<Profile> {
-    const row = this.db
-      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get(key)
+  async list(): Promise<ReadonlyArray<Profile>> {
+    const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
     if (!row) return []
+    let parsed: unknown
     try {
-      const parsed: unknown = JSON.parse(row.value)
-      if (!Array.isArray(parsed)) return []
-      // Listing profiles must never read the tokens themselves.
-      const stored = new Set(
-        this.db
-          .query<{ name: string }, []>(
-            "SELECT name FROM secrets WHERE name GLOB 'profile.*.auth-token'",
-          )
-          .all()
-          .map(({ name }) => name),
-      )
-      return parsed.flatMap((one) => {
-        try {
-          const profile = validateProfile(one)
-          return profile.authToken === "" && stored.has(profileTokenSecret(profile.name))
-            ? [{ ...profile, authTokenSet: true }]
-            : [profile]
-        } catch {
-          return []
-        }
-      })
+      parsed = JSON.parse(row.value)
     } catch {
       return []
     }
+    if (!Array.isArray(parsed)) return []
+    // Listing profiles must never read the tokens themselves.
+    const stored = new Set(
+      (
+        await this.db.all<{ name: string }>(
+          "SELECT name FROM secrets WHERE name LIKE 'profile.%.auth-token'",
+        )
+      ).map(({ name }) => name),
+    )
+    return parsed.flatMap((one) => {
+      try {
+        const profile = validateProfile(one)
+        return profile.authToken === "" && stored.has(profileTokenSecret(profile.name))
+          ? [{ ...profile, authTokenSet: true }]
+          : [profile]
+      } catch {
+        return []
+      }
+    })
   }
 
-  get(name: string): Profile | undefined {
-    return this.list().find((one) => one.name === name)
+  async get(name: string): Promise<Profile | undefined> {
+    return (await this.list()).find((one) => one.name === name)
   }
 
   /**
@@ -142,7 +140,7 @@ export class Profiles {
    * so an edit that only changes a model keeps its token. A changed endpoint
    * with no token given is refused rather than sent the old one.
    */
-  set(input: unknown): Profile {
+  async set(input: unknown): Promise<Profile> {
     const body = (input ?? {}) as Record<string, unknown>
     const profile = validateProfile(body)
     const hasReference = Object.hasOwn(body, "authToken")
@@ -156,8 +154,8 @@ export class Profiles {
     if (/[\s\0]/.test(direct)) {
       throw new ProfileError("the auth token value is one line with no spaces in it")
     }
-    return this.db.transaction(() => {
-      const all = this.list()
+    return this.db.tx(async () => {
+      const all = await this.list()
       const existing = all.find((one) => one.name === profile.name)
       const keep = existing && !hasReference && !hasValue
       if (
@@ -169,42 +167,39 @@ export class Profiles {
           "The endpoint changed. Enter the token again or remove it before saving.",
         )
       }
-      if (!keep) writeSecret(this.db, profileTokenSecret(profile.name), direct)
+      if (!keep) await writeSecret(this.db, profileTokenSecret(profile.name), direct)
       const saved = keep ? { ...profile, authToken: existing.authToken } : profile
       const rest = all.filter((one) => one.name !== profile.name)
-      this.write([...rest, saved].toSorted((a, b) => a.name.localeCompare(b.name)))
+      await this.write([...rest, saved].toSorted((a, b) => a.name.localeCompare(b.name)))
       return (keep ? existing.authTokenSet : direct !== "")
         ? { ...saved, authTokenSet: true }
         : saved
-    })()
+    })
   }
 
-  delete(name: string): boolean {
-    return this.db.transaction(() => {
-      const before = this.list()
+  delete(name: string): Promise<boolean> {
+    return this.db.tx(async () => {
+      const before = await this.list()
       const after = before.filter((one) => one.name !== name)
       if (after.length === before.length) return false
-      writeSecret(this.db, profileTokenSecret(name), "")
-      this.write(after)
+      await writeSecret(this.db, profileTokenSecret(name), "")
+      await this.write(after)
       // Whoever named it runs on no profile now.
-      this.db.query("UPDATE bots SET profile = NULL WHERE profile = ?").run(name)
+      await this.db.run("UPDATE bots SET profile = NULL WHERE profile = ?", name)
       return true
-    })()
+    })
   }
 
-  private write(profiles: ReadonlyArray<Profile>): void {
-    this.db
-      .query(
-        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(
-        key,
-        JSON.stringify(
-          profiles.map((profile) =>
-            profile.authTokenSet ? { ...profile, authTokenSet: undefined } : profile,
-          ),
+  private async write(profiles: ReadonlyArray<Profile>): Promise<void> {
+    await this.db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      JSON.stringify(
+        profiles.map((profile) =>
+          profile.authTokenSet ? { ...profile, authTokenSet: undefined } : profile,
         ),
-      )
+      ),
+    )
   }
 }
 
@@ -213,8 +208,8 @@ export interface ProfileEnvOptions {
   readonly gateway: string | undefined
   /** Reads the auth token's reference. */
   readonly resolve: (reference: string) => Promise<string>
-  /** lasso.db, where a profile's directly typed auth token is kept (secrets.ts). */
-  readonly db?: Database
+  /** The database, where a profile's directly typed auth token is kept (secrets.ts). */
+  readonly db?: Db
 }
 
 /**
@@ -242,7 +237,7 @@ export async function profileEnv(
       const codex = profile.model.startsWith(`${codexName}/`)
         ? await codexProvider().catch(() => undefined)
         : undefined
-      const providers = codex ? [codex] : options.db ? listProviders(options.db) : []
+      const providers = codex ? [codex] : options.db ? await listProviders(options.db) : []
       const window = findModel(providers, profile.model)?.model.contextWindow
       if (window) env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(window)
     }
@@ -268,7 +263,7 @@ export async function profileEnv(
         `${profile.name}'s auth token is kept in lasso, which this environment cannot read; give the profile a reference instead`,
       )
     }
-    const token = readSecret(options.db, profileTokenSecret(profile.name))
+    const token = await readSecret(options.db, profileTokenSecret(profile.name))
     if (token === undefined || token === "") {
       throw new ProfileError(`${profile.name}'s stored auth token is gone; set it again`)
     }
@@ -285,13 +280,18 @@ export async function profileEnv(
  * defaults that name a profile that does not exist afterwards name none.
  * Answers the names it made.
  */
-export function migrateProfiles(
-  db: Database,
+export async function migrateProfiles(
+  db: Db,
   file: Record<string, unknown>,
-): ReadonlyArray<string> {
-  const done = db
-    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-    .get("profiles_migrated")
+): Promise<ReadonlyArray<string>> {
+  return db.tx(() => migrateProfilesNow(db, file))
+}
+
+async function migrateProfilesNow(
+  db: Db,
+  file: Record<string, unknown>,
+): Promise<ReadonlyArray<string>> {
+  const done = await db.get("SELECT value FROM kv WHERE key = ?", "profiles_migrated")
   if (done) return []
   const store = new Profiles(db)
   const made: Array<string> = []
@@ -306,10 +306,10 @@ export function migrateProfiles(
     const subagent = first("subagent")
     const haiku = first("fast")
     if (model === "" && subagent === "" && haiku === "") continue
-    if (store.get(name)) continue
+    if (await store.get(name)) continue
     const routed = [model, subagent, haiku].some((one) => one.includes("/"))
     try {
-      store.set({
+      await store.set({
         name,
         baseUrl: routed && model !== "" ? gatewayEndpoint : "",
         model,
@@ -321,24 +321,26 @@ export function migrateProfiles(
       // A profile that cannot be said this way is left behind.
     }
   }
-  const names = store.list().map((one) => one.name)
+  const names = (await store.list()).map((one) => one.name)
   const known = (profile: string | null) => profile === null || names.includes(profile)
-  for (const row of db
-    .query<{ name: string; profile: string | null }, []>("SELECT name, profile FROM bots")
-    .all()) {
+  for (const row of await db.all<{ name: string; profile: string | null }>(
+    "SELECT name, profile FROM bots",
+  )) {
     if (!known(row.profile)) {
-      db.query("UPDATE bots SET profile = NULL WHERE name = ?").run(row.name)
+      await db.run("UPDATE bots SET profile = NULL WHERE name = ?", row.name)
     }
   }
-  const defaults = db
-    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-    .get("agent_defaults")
+  const defaults = await db.get<{ value: string }>(
+    "SELECT value FROM kv WHERE key = ?",
+    "agent_defaults",
+  )
   if (defaults) {
     try {
       const parsed = JSON.parse(defaults.value) as Record<string, unknown>
       if (typeof parsed.profile === "string" && !known(parsed.profile)) {
         delete parsed.profile
-        db.query("UPDATE kv SET value = ? WHERE key = ?").run(
+        await db.run(
+          "UPDATE kv SET value = ? WHERE key = ?",
           JSON.stringify(parsed),
           "agent_defaults",
         )
@@ -347,6 +349,6 @@ export function migrateProfiles(
       // Unreadable defaults read as none already.
     }
   }
-  db.query("INSERT INTO kv (key, value) VALUES (?, ?)").run("profiles_migrated", "1")
+  await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", "profiles_migrated", "1")
   return made
 }

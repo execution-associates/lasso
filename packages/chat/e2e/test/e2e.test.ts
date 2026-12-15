@@ -14,13 +14,13 @@ import { relayBinary, spawnChannel } from "./spawn.ts"
 beforeAll(() => void relayBinary(), 180_000)
 
 let h: Harness
-let w: ReturnType<typeof world>
+let w: Awaited<ReturnType<typeof world>>
 /** The bot's folder: the channel's working directory. */
 let botDir: string
 const channels: { close(): Promise<void> }[] = []
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
   botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
 })
 afterEach(async () => {
@@ -338,8 +338,8 @@ describe("the channel, end to end", () => {
   test("what waited for the bot is held until its session has settled, then delivered", async () => {
     // A server that waits a second after the tools are listed, as a real one waits three.
     await h.close()
-    h = harness({ settleMs: 1000 })
-    w = world(h)
+    h = await harness({ settleMs: 1000 })
+    w = await world(h)
     const sent = await w.send(w.annToken, "jess", "sent while you were away")
     const state = async () =>
       (await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)).json.messages.find(
@@ -524,7 +524,7 @@ describe("the permission relay, end to end", () => {
   })
 
   test("on: the owner allows from their inbox and Claude Code is sent the verdict", async () => {
-    h.store.setPermissionRelay("jess", true)
+    await h.store.setPermissionRelay("jess", true)
     const c = await channel()
     expect(c.client.getServerCapabilities()?.experimental).toEqual({
       "claude/channel": {},

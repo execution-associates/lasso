@@ -4,10 +4,10 @@ import { type Harness, harness, openStream, world } from "./helpers.ts"
 
 const UNDO = 60_000
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness({ askUndoMs: UNDO })
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness({ askUndoMs: UNDO })
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -21,13 +21,13 @@ const act = (id: string, what: "answer" | "drop" | "reopen", body?: unknown, tok
   h.call(token, "POST", `/v1/asks/${id}/${what}`, body)
 const get = async (id: string) => (await h.call(w.annToken, "GET", `/v1/asks/${id}`)).json.ask
 const inFuture = (ms: number) => new Date(Date.now() + h.clock.offset + ms).toISOString()
-const botEvents = (askId: string) =>
-  h.store.db
-    .query<{ kind: string }, [string]>(
+const botEvents = async (askId: string) =>
+  (
+    await h.store.db.all<{ kind: string }>(
       "SELECT kind FROM chat_bot_events WHERE ask_id = ? ORDER BY id",
+      askId,
     )
-    .all(askId)
-    .map((e) => e.kind)
+  ).map((e) => e.kind)
 
 describe("what an ask carries", () => {
   test("options with ids and labels, why, and a category", async () => {
@@ -91,7 +91,7 @@ describe("a deadline", () => {
     const said = await s.until((e) => e.event === "ask" && e.data.ask.state === "expired")
     expect(said.data.ask.id).toBe(id)
     s.close()
-    expect(botEvents(id)).toEqual(["ask_expired"])
+    expect(await botEvents(id)).toEqual(["ask_expired"])
 
     const e = await h.claim(w.jess.token)
     expect(e?.meta).toMatchObject({
@@ -117,7 +117,7 @@ describe("a deadline", () => {
     // No runner pass has happened: the route itself reads the clock.
     expect((await act(id, "answer", { choice: "send" })).status).toBe(409)
     expect((await get(id)).state).toBe("expired")
-    expect(botEvents(id)).toEqual(["ask_expired"])
+    expect(await botEvents(id)).toEqual(["ask_expired"])
   })
 
   test("the key of an expired ask is free again", async () => {
@@ -141,13 +141,13 @@ describe("dropping an ask", () => {
 
     h.clock.offset += UNDO - 5000
     await h.runner.tick()
-    expect(botEvents(id)).toEqual([])
+    expect(await botEvents(id)).toEqual([])
     expect(await h.claim(w.jess.token)).toBeNull()
 
     h.clock.offset += 6000
     await h.runner.tick()
     await h.runner.tick()
-    expect(botEvents(id)).toEqual(["ask_dropped"])
+    expect(await botEvents(id)).toEqual(["ask_dropped"])
     const e = await h.claim(w.jess.token)
     expect(e?.meta).toMatchObject({ event: "ask_dropped", ask_id: id, dedupe_key: "nda" })
     expect(e?.content).toContain("not a go-ahead")
@@ -173,10 +173,10 @@ describe("dropping an ask", () => {
 
     h.clock.offset += UNDO * 2
     await h.runner.tick()
-    expect(botEvents(id)).toEqual([])
+    expect(await botEvents(id)).toEqual([])
 
     expect((await act(id, "answer", { choice: "send" })).status).toBe(200)
-    expect(botEvents(id)).toEqual(["ask_answered"])
+    expect(await botEvents(id)).toEqual(["ask_answered"])
   })
 
   test("drop is one of the closes: it loses to an answer and an answer loses to it", async () => {
@@ -231,10 +231,10 @@ describe("dropping an ask", () => {
     const key = (await h.claim(w.jess.token))?.meta.reply_token
     const id = (await ask({ to: w.bob.id, reply_token: key })).json.ask_id
     await act(id, "drop", undefined, w.bobToken)
-    h.store.revokeGrant(w.bob.id, "jess")
+    await h.store.revokeGrant(w.bob.id, "jess")
     h.clock.offset += UNDO * 2
     await h.runner.tick()
-    expect(botEvents(id)).toEqual([])
+    expect(await botEvents(id)).toEqual([])
   })
 })
 
@@ -288,7 +288,7 @@ describe("ask_resolve", () => {
     await h.call(w.jess.token, "POST", "/bot/v1/ask_resolve", { ask_id: id, note: "Moot." })
     h.clock.offset += UNDO * 2
     await h.runner.tick()
-    expect(botEvents(id)).toEqual([])
+    expect(await botEvents(id)).toEqual([])
     expect((await act(id, "reopen")).status).toBe(409)
   })
 })

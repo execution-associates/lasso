@@ -20,7 +20,7 @@ import {
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
 import { boundedBody, modernParams, mirrors } from "./protocol.ts"
 import { ActionError } from "../actions.ts"
-import { readSecret, resolveRef, writeSecret } from "../secrets.ts"
+import { resolveRef } from "../secrets.ts"
 import { clientKey, keyOf, metadataPath, NeedsAuth, secureURL, type Registry } from "./registry.ts"
 
 interface Registration {
@@ -100,7 +100,7 @@ export class Credentials {
     return promise
   }
   private async client(id: string, info: OAuthClientInformationMixed) {
-    const secret = readSecret(this.registry.db, clientKey(id))
+    const secret = await this.registry.secret(clientKey(id))
     return secret
       ? { client_id: info.client_id, client_secret: await this.resolve(id, secret) }
       : info
@@ -172,7 +172,7 @@ export class Credentials {
     }
     const key = `gateway:${s.id}:registration`
     const fingerprint = JSON.stringify({ issuer, metadata, redirectUri, scope, resource })
-    const saved = readSecret(this.registry.db, key)
+    const saved = await this.registry.secret(key)
     if (saved) {
       const prior = JSON.parse(saved) as {
         fingerprint: string
@@ -214,7 +214,7 @@ export class Credentials {
       )
     })
     signal.throwIfAborted()
-    writeSecret(this.registry.db, key, JSON.stringify({ fingerprint, client }))
+    await this.registry.storeSecret(key, JSON.stringify({ fingerprint, client }))
     return client
   }
   async start(s: GatewayServer, user: string) {
@@ -335,14 +335,13 @@ export class Credentials {
       throw failure
     }
   }
-  private store(
+  private async store(
     key: string,
     { issuer, metadata, clientInformation, resource }: Registration,
     tokens: OAuthTokens,
-  ) {
+  ): Promise<void> {
     const expires = tokens.expires_in === undefined ? null : Date.now() + tokens.expires_in * 1000
-    writeSecret(
-      this.registry.db,
+    await this.registry.storeSecret(
       key,
       JSON.stringify({ issuer, metadata, clientInformation, resource, tokens, expires }),
     )
@@ -369,7 +368,7 @@ export class Credentials {
         fetchFn: this.fetchFn,
       })
       p.signal.throwIfAborted()
-      this.store(p.key, p, tokens)
+      await this.store(p.key, p, tokens)
       this.invalidate(p.id, p.key)
       this.changed(p.id, p.key)
       return true
@@ -411,7 +410,7 @@ export class Credentials {
         })
         signal.throwIfAborted()
         if (s.clientId) data.clientInformation = { client_id: s.clientId }
-        this.store(key, data, { refresh_token: refreshToken, ...tokens })
+        await this.store(key, data, { refresh_token: refreshToken, ...tokens })
         return tokens.access_token
       } catch (error) {
         this.forgetRefs(s.id)
@@ -428,8 +427,8 @@ export class Credentials {
           !signal.aborted &&
           (error instanceof InvalidClientError || error instanceof UnauthorizedClientError)
         )
-          writeSecret(this.registry.db, `gateway:${s.id}:registration`, "")
-        if (!signal.aborted) writeSecret(this.registry.db, key, "")
+          await this.registry.storeSecret(`gateway:${s.id}:registration`, "")
+        if (!signal.aborted) await this.registry.storeSecret(key, "")
         throw new NeedsAuth()
       }
     }
@@ -441,19 +440,21 @@ export class Credentials {
       if (this.refreshing.get(key) === promise) this.refreshing.delete(key)
     }
   }
-  reject(s: GatewayServer, user: string, token: string | null) {
+  reject(s: GatewayServer, user: string, token: string | null): Promise<void> {
     const key = keyOf(s, user)
-    const raw = readSecret(this.registry.db, key)
-    // Never invalidate a newer credential after a late response.
-    if (raw && `Bearer ${(JSON.parse(raw) as Stored).tokens.access_token}` === token)
-      writeSecret(this.registry.db, key, "")
+    // Never invalidate a newer credential after a late response: read and forget at once.
+    return this.registry.db.tx(async () => {
+      const raw = await this.registry.secret(key)
+      if (raw && `Bearer ${(JSON.parse(raw) as Stored).tokens.access_token}` === token)
+        await this.registry.storeSecret(key, "")
+    })
   }
   async headers(s: GatewayServer, user: string, rejected?: string) {
     this.registry.upstream(s.url)
     const headers = new Headers()
     if (s.auth === "none") return headers
     const key = keyOf(s, user),
-      raw = readSecret(this.registry.db, key)
+      raw = await this.registry.secret(key)
     if (!raw) throw new NeedsAuth()
     try {
       if (s.auth === "headers") {

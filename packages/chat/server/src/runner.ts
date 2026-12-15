@@ -34,19 +34,19 @@ export class Runner {
     this.busy = true
     try {
       // The lease outlives a few missed ticks, then another process may take over.
-      if (!this.store.acquireLock(LOCK, this.holder, Math.max(this.tickMs * 6, 30_000))) {
+      if (!(await this.store.acquireLock(LOCK, this.holder, Math.max(this.tickMs * 6, 30_000)))) {
         return false
       }
-      this.store.expireAsks()
-      this.store.tellDroppedAsks()
-      this.store.jobs.fireDue()
-      this.store.jobs.dropStale()
-      this.store.jobs.sweepRuns()
-      this.store.files.sweep()
-      this.store.sweepPresence()
+      await this.store.expireAsks()
+      await this.store.tellDroppedAsks()
+      await this.store.jobs.fireDue()
+      await this.store.jobs.dropStale()
+      await this.store.jobs.sweepRuns()
+      await this.store.files.sweep()
+      await this.store.sweepPresence()
       if (this.retentionMs > 0 && this.store.clock() - this.prunedAt >= 60 * 60_000) {
         this.prunedAt = this.store.clock()
-        this.store.prune(this.retentionMs)
+        await this.store.prune(this.retentionMs)
       }
       await this.notifier.flush()
       return true
@@ -64,11 +64,11 @@ export class Runner {
     void this.tick().catch(() => {})
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
     try {
-      this.store.releaseLock(LOCK, this.holder)
+      await this.store.releaseLock(LOCK, this.holder)
     } catch {}
   }
 }

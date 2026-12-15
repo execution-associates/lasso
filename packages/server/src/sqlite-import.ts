@@ -17,15 +17,29 @@ const CHAT_VERSION = 9
 // Postgres caps one statement's parameters at 65535.
 const MAX_PARAMS = 30_000
 
+/**
+ * Postgres text cannot hold a NUL. claude-theme.ts marked a theme that was
+ * not set with "\0absent" in SQLite, "lasso:absent" now; any other NUL goes.
+ */
+const text = (value: Param): Param =>
+  typeof value !== "string" || !value.includes("\0")
+    ? value
+    : value === "\0absent"
+      ? "lasso:absent"
+      : value.replaceAll("\0", "")
+
 /** Copies lasso.db at `path` into `db` unless that was done. Returns the rows copied. */
 export async function importSqlite(db: Db, path: string): Promise<number> {
   if (await db.get("SELECT 1 FROM kv WHERE key = ?", IMPORTED)) return 0
   const sqlite = new Database(path, { readonly: true })
   try {
     const has = (table: string) =>
-      sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== null
+      sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !==
+      null
     if (has("chat_schema_migrations")) {
-      const v = sqlite.query<{ v: number }, []>("SELECT MAX(version) AS v FROM chat_schema_migrations").get()?.v
+      const v = sqlite
+        .query<{ v: number }, []>("SELECT MAX(version) AS v FROM chat_schema_migrations")
+        .get()?.v
       if (v !== CHAT_VERSION) {
         throw new Error(
           `${path} is from lasso before 9.42 (chat schema ${v}, wants ${CHAT_VERSION}): run lasso 9.42 on it once, then this one`,
@@ -57,7 +71,9 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
         const columns = ours.map((c) => c.column_name).filter((c) => theirs.has(c))
         if (columns.length === 0) continue
         const rows = sqlite
-          .query<Record<string, Param>, []>(`SELECT ${columns.map((c) => `"${c}"`).join(", ")} FROM "${table}"`)
+          .query<Record<string, Param>, []>(
+            `SELECT ${columns.map((c) => `"${c}"`).join(", ")} FROM "${table}"`,
+          )
           .all()
         const per = Math.max(1, Math.floor(MAX_PARAMS / columns.length))
         for (let i = 0; i < rows.length; i += per) {
@@ -65,12 +81,14 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
           const tuple = `(${columns.map(() => "?").join(", ")})`
           await db.run(
             `INSERT INTO ${table} (${columns.join(", ")}) VALUES ${batch.map(() => tuple).join(", ")}`,
-            ...batch.flatMap((row) => columns.map((c) => row[c])),
+            ...batch.flatMap((row) => columns.map((c) => text(row[c]))),
           )
         }
         copied += rows.length
         // An identity column goes on from the largest id brought in.
-        for (const c of ours.filter((one) => one.is_identity === "YES" && theirs.has(one.column_name))) {
+        for (const c of ours.filter(
+          (one) => one.is_identity === "YES" && theirs.has(one.column_name),
+        )) {
           await db.get(
             `SELECT setval(pg_get_serial_sequence('${table}', '${c.column_name}'), m) FROM
              (SELECT MAX(${c.column_name}) AS m FROM ${table}) s WHERE m IS NOT NULL`,

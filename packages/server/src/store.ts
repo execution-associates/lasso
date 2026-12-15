@@ -13,14 +13,15 @@ import { importSqlite } from "./sqlite-import.ts"
 
 /**
  * Where lasso keeps its state: `LASSO_STATE_DIR`, else `~/.lasso/state`. An
- * install whose state is still in `~/.lasso/next` (it holds a `lasso.db` and
+ * install whose state is still in `~/.lasso/next` (it holds a database and
  * `~/.lasso/state` does not) keeps running on it, untouched.
  */
 export const stateDir = (home: string = homedir()): string => {
   if (process.env.LASSO_STATE_DIR) return process.env.LASSO_STATE_DIR
   const dir = join(home, ".lasso", "state")
   const earlier = join(home, ".lasso", "next")
-  return !existsSync(join(dir, "lasso.db")) && existsSync(join(earlier, "lasso.db")) ? earlier : dir
+  const holds = (d: string) => existsSync(join(d, "pg")) || existsSync(join(d, "lasso.db"))
+  return !holds(dir) && holds(earlier) ? earlier : dir
 }
 
 /** The folder of the socket the owner serves the database on. */

@@ -63,7 +63,7 @@ import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
-import { AdminPush, AgentNotices, PushGate } from "./push.ts"
+import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
 import { startBotGateway, ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
@@ -216,7 +216,7 @@ function fleetStream(request: Request): Response {
 
 /** The app's page, with the kept theme's colours in its head (chrome.ts). */
 const appPage = async (file: ReturnType<typeof Bun.file>): Promise<Response> =>
-  new Response(withChrome(await file.text(), chromeColours(store)), {
+  new Response(withChrome(await file.text(), await chromeColours(store)), {
     headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" },
   })
 
@@ -256,16 +256,18 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
   })
 }
 
-const store = openStore()
+// The lasso that runs the loops owns the database and serves it; a dev
+// server beside it (LASSO_RUNNER=0) connects to production's.
+const store = await openStore({ owner: process.env.LASSO_RUNNER !== "0" })
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const drafts = new Drafts()
-fleet.queued = () => chatQueue.all()
+fleet.queued = () => chatQueue.known()
 // Lasso's own settings live in lasso.db (server-settings.ts): what the environment
 // holds anew comes in first, then the environment is made the database's, so
 // everything below that reads `process.env.LASSO_…` reads lasso.db.
 // Only the lasso that runs the loops brings the environment's in: a dev server beside it reads.
-const settingsStart = startSettings(store, process.env, process.env.LASSO_RUNNER !== "0")
+const settingsStart = await startSettings(store, process.env, process.env.LASSO_RUNNER !== "0")
 if (settingsStart.imported.length > 0) {
   console.log(`settings: brought into lasso.db: ${settingsStart.imported.join(", ")}`)
 }
@@ -278,7 +280,7 @@ if (settingsStart.unused.length > 0) {
 // the runner lease; LASSO_RUNNER=0 (a dev server beside production) never takes it.
 const runsLoops = process.env.LASSO_RUNNER !== "0"
 const runner = new Lease(store, "runner", 30_000, runsLoops)
-runner.hold()
+await runner.hold()
 let shuttingDown = false
 const commands = new Commands(store, {
   created: (address) => {
@@ -303,7 +305,14 @@ if (runsLoops)
   setInterval(() => {
     try {
       if (shuttingDown) return
-      if (runner.held()) commands.tick()
+      if (runner.held())
+        void commands
+          .tick()
+          .catch((error: unknown) =>
+            console.error(
+              `Command scheduler: ${error instanceof Error ? error.message : "tick failed"}`,
+            ),
+          )
       else void commands.stop().catch(() => console.error("Command shutdown failed"))
     } catch (error) {
       console.error(`Command scheduler: ${error instanceof Error ? error.message : "tick failed"}`)
@@ -313,7 +322,7 @@ if (runsLoops)
 // kept move here once, and the file keeps only the mod's subagent types.
 {
   const file = await readModels()
-  const made = migrateProfiles(store, file)
+  const made = await migrateProfiles(store, file)
   if (made.length > 0) console.log(`model profiles moved from models.json: ${made.join(", ")}`)
   if ("profiles" in file || "active" in file) {
     await writeAgents(file).catch((error: unknown) => {
@@ -357,10 +366,13 @@ const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserT
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     shuttingDown = true
-    void Promise.allSettled([commands.stop(), browserManager.stopAll()]).finally(() => {
-      runner.release()
-      process.exit(0)
-    })
+    void Promise.allSettled([commands.stop(), browserManager.stopAll()])
+      .then(() => runner.release())
+      .catch(() => undefined)
+      // The database last, so a restart opens it without recovering it.
+      .then(() => Promise.race([store.close(), Bun.sleep(5000)]))
+      .catch(() => undefined)
+      .finally(() => process.exit(0))
   })
 }
 // The chat between people and bots lives in lasso's database.
@@ -375,10 +387,10 @@ const chat: Chat = new Chat({
   ...(process.env.LASSO_VAPID_SUBJECT ? { vapidSubject: process.env.LASSO_VAPID_SUBJECT } : {}),
   // The admin's devices choose by kind; a bot's ask is `bot_ask`, and reaches
   // one of them only while it is in the Inbox (the push gate).
-  deviceAccepts: (deviceId, payload): boolean =>
-    adminPush.accepts(deviceId, payload) &&
-    (adminPush.kindsOf(deviceId) === undefined ||
-      (payload.ask_id !== undefined && pushGate?.allows(`ask:${payload.ask_id}`) === true)),
+  deviceAccepts: async (deviceId, payload): Promise<boolean> =>
+    (await adminPush.accepts(deviceId, payload)) &&
+    ((await adminPush.kindsOf(deviceId)) === undefined ||
+      (payload.ask_id !== undefined && (await pushGate?.allows(`ask:${payload.ask_id}`)) === true)),
   log: (line) => console.log(line),
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
@@ -395,33 +407,38 @@ const agentAsks = new AgentAsks(store, {
   terminals: () => askTerminals,
   changed: (ask) => {
     askDelivery?.kick()
-    try {
-      chat.store.emit(chat.adminPersonId(), "", "ask", { ask })
-    } catch {
+    void chat
+      .adminPersonId()
+      .then((person) => chat.store.emit(person, "", "ask", { ask }))
       // No admin person yet: the UI reads the asks when it loads.
-    }
+      .catch(() => {})
   },
 })
 const agentAskDeps: AgentAskDeps = {
   asks: agentAsks,
   terminals: () => fleet.snapshot().terminals,
   filed: (id) => {
-    if (!runner.held() || agentAsks.quiet(id)) return
-    const ask = agentAsks.get(id)
-    pushGate?.offer("agent_question", {
-      title: `${ask.agent.title} asks`,
-      body: ask.question,
-      tag: `ask:${ask.id}`,
-      url: ask.agent.page ?? "/",
-    })
+    if (!runner.held()) return
+    void (async () => {
+      if (await agentAsks.quiet(id)) return
+      const ask = await agentAsks.get(id)
+      await pushGate?.offer("agent_question", {
+        title: `${ask.agent.title} asks`,
+        body: ask.question,
+        tag: `ask:${ask.id}`,
+        url: ask.agent.page ?? "/",
+      })
+    })().catch(() => undefined)
   },
   session: async (address) => (await transcripts.askSession(address))?.id,
   pushes: () => askPush,
-  botAsks: (address) => {
+  botAsks: async (address) => {
     const bot = fleet.snapshot().terminals.find((one) => one.address === address)?.labels[botLabel]
     if (!bot) return []
     try {
-      return chat.store.listAsks(chat.admin().personId, "open", 500).filter((a) => a.bot === bot)
+      return (await chat.store.listAsks((await chat.admin()).personId, "open", 500)).filter(
+        (a) => a.bot === bot,
+      )
     } catch {
       return []
     }
@@ -430,18 +447,17 @@ const agentAskDeps: AgentAskDeps = {
 // A dismissal the agent may now hear of, an ask past its deadline, and what
 // is settled (here or by another lasso on this database) and still owed its agent.
 setInterval(() => {
-  try {
-    agentAsks.sweep()
-    askDelivery?.kick()
-  } catch {
+  void agentAsks
+    .sweep()
     // The next tick tries again.
-  }
+    .catch(() => undefined)
+    .then(() => askDelivery?.kick())
 }, 5000)
 const parkedAgents = new ParkedAgents(store)
 // A newer terminal at a done agent's address or name is what old links to it mean now.
 fleet.watch((current) => {
   askTerminals = current.terminals
-  if (current.connected) parkedAgents.taken(current.terminals)
+  if (current.connected) void parkedAgents.taken(current.terminals).catch(() => undefined)
 })
 const seen = new Seen(store)
 
@@ -519,7 +535,7 @@ const bots = new Bots(store, {
     return status ? tapEnv(status) : undefined
   },
   profileEnv: async (bot: BotSpec) => {
-    const profile = bot.profile ? profiles.get(bot.profile) : undefined
+    const profile = bot.profile ? await profiles.get(bot.profile) : undefined
     if (!profile) throw new ProfileError(`no model profile ${bot.profile}`)
     // The gateway is on this machine's loopback; a bot elsewhere does not reach it.
     return profileEnv(profile, {
@@ -532,7 +548,7 @@ const bots = new Bots(store, {
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
   // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
   browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
-    const granted = browserStore.forBot(bot.name)
+    const granted = await browserStore.forBot(bot.name)
     const base: string | undefined =
       bot.machine === null
         ? `http://127.0.0.1:${server.port}`
@@ -549,6 +565,8 @@ const bots = new Bots(store, {
     return handed[0] ? { LASSO_BROWSER_URL: handed[0].url } : {}
   },
 })
+// Bots' names are read before anything asks for them (pins, nesting, bot tokens).
+await bots.load()
 // Bot liveness (alerts.ts): judged, alerted and heartbeaten only by the
 // runner lease's holder; every lasso on the database reads the stored result.
 const alerts = new Alerts({
@@ -600,9 +618,15 @@ setInterval(() => {
 // The supervisor: every five seconds, start whatever should be running and
 // judge every bot, in the one process holding the runner lease.
 setInterval(() => {
-  if (shuttingDown || !runner.hold()) return
-  void bots.tick()
-  void alerts.tick().catch((error: unknown) => console.log(`alerts: ${error}`))
+  if (shuttingDown) return
+  void runner
+    .hold()
+    .then((held) => {
+      if (!held || shuttingDown) return
+      void bots.tick()
+      void alerts.tick().catch((error: unknown) => console.log(`alerts: ${error}`))
+    })
+    .catch((error: unknown) => console.log(`runner lease: ${error}`))
 }, 5000)
 
 /**
@@ -693,23 +717,28 @@ queueDelivery.ended = async (terminal) => {
 // herdr-core's status stays working while a turn ends, so the fleet need not change.
 setInterval(() => {
   if (!runner.held() || fleet.client() === undefined) return
-  if (Object.keys(chatQueue.all()).length > 0) queueDelivery.poke()
+  void chatQueue
+    .all()
+    .then((all) => (Object.keys(all).length > 0 ? queueDelivery.poke() : undefined))
+    .catch((error: unknown) => console.log(`chat queue: ${error}`))
 }, 3000)
 fleet.watch((current) => {
   if (!runner.held() || fleet.client() === undefined || !current.connected) return
-  // This machine's terminals that are gone take their queues with them.
-  chatQueue.prune(
-    new Set([
-      ...Object.keys(chatQueue.all()).filter((address) => address.includes("/")),
-      ...current.terminals.map((one) => one.address),
-    ]),
-  )
-  queueDelivery.fleetChanged(current.terminals)
+  void (async () => {
+    // This machine's terminals that are gone take their queues with them.
+    await chatQueue.prune(
+      new Set([
+        ...Object.keys(await chatQueue.all()).filter((address) => address.includes("/")),
+        ...current.terminals.map((one) => one.address),
+      ]),
+    )
+    await queueDelivery.fleetChanged(current.terminals)
+  })().catch((error: unknown) => console.log(`chat queue: ${error}`))
 })
 const projectList = new Projects(store)
 // Lasso's Cloudflare Access applications, and its admins: the settings' and those added.
 // Read at each use, so a change in Settings › Server applies at once.
-const frontDoor = new Access(
+const frontDoor = await Access.open(
   store,
   {
     get token() {
@@ -728,7 +757,7 @@ const frontDoor = new Access(
         .filter((one) => one !== "")
     },
   },
-  () => bots.list().map((one) => one.name),
+  () => bots.names(),
 )
 
 // Agents' answers to send_agent's messages, read from their machines through herdr-core.
@@ -740,7 +769,7 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   })
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
-const gateway = new Gateway(store, {
+const gateway = await Gateway.open(store, {
   origins: () => {
     const hostname = publicHostname(process.env)
     const extra = process.env.LASSO_LISTEN_BOTS
@@ -804,22 +833,24 @@ const deps: ApiDeps = {
     themes: themeStore,
     usage: new Usage({
       kept: {
-        load: () => {
-          const row = store
-            .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-            .get("usage_last_good")
+        load: async () => {
+          const row = await store.get<{ value: string }>(
+            "SELECT value FROM kv WHERE key = ?",
+            "usage_last_good",
+          )
           try {
             return row ? (JSON.parse(row.value) as UsageProvider) : undefined
           } catch {
             return undefined
           }
         },
-        save: (provider) =>
-          store
-            .query(
-              "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            )
-            .run("usage_last_good", JSON.stringify(provider)),
+        save: async (provider) => {
+          await store.run(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            "usage_last_good",
+            JSON.stringify(provider),
+          )
+        },
       },
     }),
     projectList,
@@ -842,12 +873,12 @@ const deps: ApiDeps = {
     : [process.execPath, process.argv[1] ?? "", "sdk-run"],
 }
 // The Files tab's reads and saves, and open_file, by which an agent shows a file.
-const settingsWithListener = () => ({
-  ...settingsView(store, process.env),
+const settingsWithListener = async () => ({
+  ...(await settingsView(store, process.env)),
   accessListener: accessListener.status(),
 })
-const changeSettings = (change: Readonly<Record<string, string>>) => {
-  const names = setSettings(store, process.env, change)
+const changeSettings = async (change: Readonly<Record<string, string>>) => {
+  const names = await setSettings(store, process.env, change)
   // Access's team, audiences and service tokens: the verifier is made again,
   // and the Access listener opens, moves or closes to match.
   if (names.some((name) => accessNames.has(name))) {
@@ -885,8 +916,8 @@ const actions: ReadonlyArray<LassoAction> = [
       if (!process.env.LASSO_ACCESS_PORT && !process.env.LASSO_LISTEN_ACCESS) {
         change.LASSO_ACCESS_PORT = "8096"
       }
-      changeSettings(change)
-      return { connected: door, ...settingsWithListener() }
+      await changeSettings(change)
+      return { connected: door, ...(await settingsWithListener()) }
     },
   }),
   ...calendarActions({
@@ -959,8 +990,8 @@ const actions: ReadonlyArray<LassoAction> = [
 ]
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
-const botBase = (name: string): string | undefined => {
-  const spec = bots.list().find((one) => one.name === name)
+const botBase = async (name: string): Promise<string | undefined> => {
+  const spec = (await bots.list()).find((one) => one.name === name)
   if (!spec) return undefined
   return spec.machine === null
     ? `http://127.0.0.1:${server.port}`
@@ -1025,46 +1056,31 @@ fleet.watch((current) => {
 
 // The Inbox as the server reads it, by the rule the UI lists by: what the
 // push gate lets through, and what leaving it closes on the devices.
-const serverInbox = (): ReadonlyArray<InboxItem> | undefined => {
+const serverInbox = async (): Promise<ReadonlyArray<InboxItem> | undefined> => {
   const now = fleet.snapshot()
   if (!now.connected) return undefined
   try {
-    const asks = [...chat.store.listAsks(chat.adminPersonId(), "open"), ...agentAsks.openForInbox()]
-    return inboxItems({ terminals: now.terminals, asks, bots: bots.list() })
+    const asks = [
+      ...(await chat.store.listAsks(await chat.adminPersonId(), "open")),
+      ...(await agentAsks.openForInbox()),
+    ]
+    return inboxItems({ terminals: now.terminals, asks, bots: await bots.list() })
   } catch {
     return undefined
   }
 }
-const sentKey = "push_sent_tags"
 pushGate = new PushGate({
   inbox: serverInbox,
   send: (kind, notice) => adminPush.send(kind, notice),
   close: (tags) => adminPush.close(tags),
-  sent: {
-    load: () => {
-      const row = store
-        .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-        .get(sentKey)
-      try {
-        return row ? (JSON.parse(row.value) as Record<string, number>) : {}
-      } catch {
-        return {}
-      }
-    },
-    save: (all) =>
-      store
-        .query(
-          "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        )
-        .run(sentKey, JSON.stringify(all)),
-  },
+  sent: sentTags(store),
   log: (line) => console.log(line),
 })
 
 // The admin's notifications from herdr-core's status: a question or a
 // permission request, each to the devices that chose it, through the gate.
 const agentNotices = new AgentNotices((kind, notice) => {
-  if (runner.held()) pushGate?.offer(kind, notice)
+  if (runner.held()) void pushGate?.offer(kind, notice).catch(() => undefined)
 })
 fleet.watch((current) => agentNotices.observe(current))
 // What left the Inbox is closed on the devices: on a change of the fleet, at
@@ -1237,13 +1253,16 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const healthy = serveHealth(request, url, health)
         if (healthy) return healthy
       }
-      const resolveGatewayCaller = () =>
-        gatewayCaller(request, role, caller, frontDoor.admins(), (token) => {
-          const name = botToolTokens.botOf(token)
-          return name && bots.names().includes(name) ? name : undefined
-        })
+      // A bot's token is read from the database before the caller is decided.
+      const resolveGatewayCaller = async () => {
+        const held = /^Bearer\s+(lbt_\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
+        const named = held ? await botToolTokens.botOf(held) : undefined
+        return gatewayCaller(request, role, caller, frontDoor.admins(), (token) =>
+          token === held && named && bots.names().includes(named) ? named : undefined,
+        )
+      }
       if (url.pathname.startsWith("/gw/"))
-        return gatewayRoute(request, gateway, resolveGatewayCaller())
+        return gatewayRoute(request, gateway, await resolveGatewayCaller())
       // A browser's DevTools, for whoever holds its address (cdp.ts): on this
       // machine's listeners, the bots one included, never behind Access.
       if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
@@ -1255,7 +1274,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           return serveBotTools(
             request,
             botToolTokens,
-            (name) => bots.list().some((one) => one.name === name),
+            (name) => bots.names().includes(name),
             botToolsFor,
           )
         }
@@ -1302,7 +1321,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // A bot's picture: raw bytes in and out, never JSON (avatar.ts).
       const pictured = /^\/api\/bots\/([^/]+)\/avatar$/.exec(url.pathname)
       if (pictured) {
-        const bot = bots.list().find((one) => one.name === decodeURIComponent(pictured[1]!))
+        const bot = (await bots.list()).find((one) => one.name === decodeURIComponent(pictured[1]!))
         if (!bot) return new Response("no such bot", { status: 404 })
         return serveAvatar(request, folderOf(bot))
       }
@@ -1323,7 +1342,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const terminal = request.headers.get("x-lasso-terminal") ?? ""
         if (!/^t[0-9a-z]{1,32}$/.test(terminal))
           return json({ error: "x-lasso-terminal is required" }, 400)
-        const taken = chatQueue.take(terminal)
+        const taken = await chatQueue.take(terminal)
         return json({ text: taken.length > 0 ? queuedText(taken) : null, count: taken.length })
       }
       // The mod's word that its main turn ended or began: a turn that ended with a
@@ -1384,12 +1403,14 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // bot reaches its own tools at /bot-mcp, never with its token here.
       if (url.pathname === "/mcp") {
         if (role === "local")
-          return gatewayContext.run(resolveGatewayCaller(), () =>
+          return gatewayContext.run(await resolveGatewayCaller(), () =>
             serveMcp(request, mcpTools(role, request)),
           )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
-          ? gatewayContext.run(resolveGatewayCaller(), () => serveMcp(request, mcpTools(role)))
+          ? gatewayContext.run(await resolveGatewayCaller(), () =>
+              serveMcp(request, mcpTools(role)),
+            )
           : new Response("forbidden", { status: 403 })
       }
       // The Access settings decide who reaches lasso, and the network secrets which
@@ -1409,7 +1430,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname.startsWith("/api/")) {
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
-        const served = await gatewayContext.run(resolveGatewayCaller(), () =>
+        const served = await gatewayContext.run(await resolveGatewayCaller(), () =>
           serveAction(request, url, decoded, actions),
         )
         return served ?? json({ error: "not found" }, 404)

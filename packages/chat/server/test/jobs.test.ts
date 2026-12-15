@@ -1,17 +1,17 @@
 /** Jobs: scheduled prompts, the runner that fires them, the owner's API, the webhook and the bot's own tools. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { hashToken, Notifier, openDatabase, Runner, Store } from "../src/index.ts"
+import { connectDb, hashToken, Notifier, Runner, Store } from "../src/index.ts"
 import { type Harness, harness, world } from "./helpers.ts"
 
 const LA = "America/Los_Angeles"
 const OFFLINE = 10 * 60_000
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
   // A fixed start, so that "the next 8:30" is the same on every run: Monday noon in Los Angeles.
-  h = harness({ jobOfflineMs: OFFLINE })
+  h = await harness({ jobOfflineMs: OFFLINE })
   h.clock.offset = Date.parse("2026-06-01T12:00:00-07:00") - Date.now()
-  w = world(h)
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -27,11 +27,10 @@ const fireAt = async (iso: string, channelThere = true) => {
   await h.runner.tick()
 }
 const jobEvents = (jobId: string) =>
-  h.store.db
-    .query<{ id: number; state: string; count: number }, [string]>(
-      "SELECT id, state, count FROM chat_bot_events WHERE job_id = ? ORDER BY id",
-    )
-    .all(jobId)
+  h.store.db.all<{ id: number; state: string; count: number }>(
+    "SELECT id, state, count FROM chat_bot_events WHERE job_id = ? ORDER BY id",
+    jobId,
+  )
 
 describe("a schedule's clock", () => {
   test("a job without a time zone is refused, never read in UTC", async () => {
@@ -48,14 +47,14 @@ describe("a schedule's clock", () => {
     const viaTool = await tool("job_create", brief)
     expect(viaTool.status).toBe(400)
     expect(viaTool.json.error.code).toBe("time_zone_required")
-    expect(h.store.db.query("SELECT COUNT(*) AS n FROM chat_jobs").get()).toEqual({ n: 0 })
+    expect(await h.store.db.get("SELECT COUNT(*) AS n FROM chat_jobs")).toEqual({ n: 0 })
     // And the table itself has no default to fall back on.
-    expect(() =>
+    await expect(
       h.store.db.exec(
         `INSERT INTO chat_jobs (id, bot_id, name, message, cron, enabled, created_by, created_at, updated_at)
          VALUES ('j_x', '${w.jess.id}', 'n', 'm', '* * * * *', 1, 'owner', 'now', 'now')`,
       ),
-    ).toThrow(/NOT NULL/)
+    ).rejects.toThrow(/not-null/)
   })
 
   test("a schedule that does not parse is refused with what is wrong", async () => {
@@ -154,7 +153,7 @@ describe("the runner", () => {
     const job = (await create()).json.job
     await h.claim(w.jess.token) // the bot's channel is here
     await fireAt("2026-06-02T08:29:00-07:00")
-    expect(jobEvents(job.id)).toHaveLength(0)
+    expect(await jobEvents(job.id)).toHaveLength(0)
     await fireAt("2026-06-02T08:30:02-07:00")
 
     const e = await h.claim(w.jess.token)
@@ -202,14 +201,14 @@ describe("the runner", () => {
     for (const t of ["12:01:01", "12:02:01", "12:03:01"]) {
       await fireAt(`2026-06-01T${t}-07:00`, false)
     }
-    expect(jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 3 }])
+    expect(await jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 3 }])
     const e = await h.claim(w.jess.token)
     expect(e?.meta.count).toBe("3")
     expect(e?.content).toBe("Write the morning brief.")
 
     // Handed over is handed over: the next firing is a new event.
     await fireAt("2026-06-01T12:04:01-07:00", false)
-    expect(jobEvents(job.id).map((x) => [x.state, x.count])).toEqual([
+    expect((await jobEvents(job.id)).map((x) => [x.state, x.count])).toEqual([
       ["claimed", 3],
       ["queued", 1],
     ])
@@ -219,7 +218,7 @@ describe("the runner", () => {
     const job = (await create({ cron: "* * * * *" })).json.job
     // The channel never connected.
     await fireAt("2026-06-01T12:01:01-07:00", false)
-    expect(jobEvents(job.id)).toHaveLength(0)
+    expect(await jobEvents(job.id)).toHaveLength(0)
     expect((await h.call(w.annToken, "GET", `/v1/jobs/${job.id}`)).json.job.last_status).toBe(
       "dropped_offline",
     )
@@ -227,18 +226,18 @@ describe("the runner", () => {
     // It connects, and goes away for longer than the window before taking anything.
     await h.claim(w.jess.token)
     await fireAt("2026-06-01T12:02:01-07:00", false)
-    expect(jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 1 }])
+    expect(await jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 1 }])
     h.clock.offset += OFFLINE + 60_000
     await h.runner.tick()
     // What waited is dropped too, and nothing new is queued while it is away.
-    expect(jobEvents(job.id)).toEqual([{ id: 1, state: "dropped", count: 1 }])
+    expect(await jobEvents(job.id)).toEqual([{ id: 1, state: "dropped", count: 1 }])
     expect(await h.claim(w.jess.token)).toBeNull()
   })
 
   test("a time found long past (the server was down) is skipped, and the schedule moves on", async () => {
     const job = (await create()).json.job
     await fireAt("2026-06-02T14:00:00-07:00")
-    expect(jobEvents(job.id)).toHaveLength(0)
+    expect(await jobEvents(job.id)).toHaveLength(0)
     const after = (await h.call(w.annToken, "GET", `/v1/jobs/${job.id}`)).json.job
     expect(after.last_status).toBe("missed")
     expect(after.next_run).toBe("2026-06-03T15:30:00.000Z")
@@ -247,7 +246,7 @@ describe("the runner", () => {
   test("a disabled job does not fire on schedule, but run-now fires it", async () => {
     const job = (await create({ enabled: false })).json.job
     await fireAt("2026-06-02T08:30:02-07:00")
-    expect(jobEvents(job.id)).toHaveLength(0)
+    expect(await jobEvents(job.id)).toHaveLength(0)
 
     const run = await h.call(w.annToken, "POST", `/v1/jobs/${job.id}/run`)
     expect(run.status).toBe(202)
@@ -262,10 +261,10 @@ describe("the runner", () => {
   test("only one process runs the loop: the lock is in the database", async () => {
     const job = (await create({ cron: "* * * * *" })).json.job
     await h.claim(w.jess.token)
-    // A second Chat process on the same database file.
-    const db = openDatabase(h.dbPath)
+    // A second Chat process on the same database.
+    const db = await connectDb(h.socketFolder)
     const clock = () => Date.now() + h.clock.offset
-    const otherStore = new Store(db, { now: clock, jobOfflineMs: OFFLINE })
+    const otherStore = new Store(db, { now: clock, jobOfflineMs: OFFLINE, dataDir: h.dir })
     const other = new Runner(otherStore, new Notifier(otherStore), 5000)
 
     // The holder renews its lease at every pass; nobody else gets a turn.
@@ -276,7 +275,7 @@ describe("the runner", () => {
       h.clock.offset += 20_000
     }
     // 12:01 and 12:02 fired once each, though two processes were looking.
-    expect(jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 2 }])
+    expect(await jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 2 }])
 
     // The holder stops renewing: once its lease runs out the other takes over.
     h.clock.offset += 31_000
@@ -284,10 +283,10 @@ describe("the runner", () => {
     expect(await h.runner.tick()).toBe(false)
     h.clock.offset = Date.parse("2026-06-01T12:03:01-07:00") - Date.now()
     expect(await other.tick()).toBe(true)
-    expect(jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 3 }])
-    other.stop()
+    expect(await jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 3 }])
+    await other.stop()
     expect(await h.runner.tick()).toBe(true)
-    db.close()
+    await db.close()
   })
 })
 
@@ -305,11 +304,10 @@ describe("a job's webhook", () => {
     expect(on.json.path).toBe(`/hooks/jobs/${id}`)
     expect(on.json.key).toMatch(/^pwh_[A-Za-z0-9_-]{43}$/)
     expect(on.json.job.webhook).toBe(true)
-    const stored = h.store.db
-      .query<{ webhook_key_hash: string }, [string]>(
-        "SELECT webhook_key_hash FROM chat_jobs WHERE id = ?",
-      )
-      .get(id)
+    const stored = await h.store.db.get<{ webhook_key_hash: string }>(
+      "SELECT webhook_key_hash FROM chat_jobs WHERE id = ?",
+      id,
+    )
     expect(stored?.webhook_key_hash).toBe(hashToken(on.json.key))
     const read = await h.call(w.annToken, "GET", `/v1/jobs/${id}`)
     expect(read.text).not.toContain("pwh_")
@@ -369,7 +367,7 @@ describe("a job's webhook", () => {
     const bodies = await Promise.all(answers.map((r) => r.text()))
     expect(answers.map((r) => r.status)).toEqual([401, 401, 401, 401, 401, 401, 401])
     expect(new Set(bodies).size).toBe(1)
-    expect(jobEvents(id)).toHaveLength(0)
+    expect(await jobEvents(id)).toHaveLength(0)
 
     // Rotating replaces the key; turning it off closes the door.
     const rotated = (await h.call(w.annToken, "POST", `/v1/jobs/${id}/webhook`)).json.key
@@ -385,7 +383,7 @@ describe("a job's webhook", () => {
     expect((await hook(id, key, "x")).status).toBe(409)
     await h.claim(w.jess.token)
     expect((await hook(id, key, "x".repeat(64 * 1024 + 1))).status).toBe(413)
-    expect(jobEvents(id)).toHaveLength(0)
+    expect(await jobEvents(id)).toHaveLength(0)
   })
 })
 
@@ -408,11 +406,10 @@ describe("a webhook moved from lasso 8", () => {
     expect(put.status).toBe(200)
     expect(put.json.job.legacy_path).toBe(`/${old}`)
     expect(put.text).not.toContain(key)
-    const stored = h.store.db
-      .query<{ webhook_key_hash: string }, [string]>(
-        "SELECT webhook_key_hash FROM chat_jobs WHERE id = ?",
-      )
-      .get(id)
+    const stored = await h.store.db.get<{ webhook_key_hash: string }>(
+      "SELECT webhook_key_hash FROM chat_jobs WHERE id = ?",
+      id,
+    )
     expect(stored?.webhook_key_hash).toBe(hashToken(key))
     await h.claim(w.jess.token)
 
@@ -548,9 +545,9 @@ describe("a one-off (once_at)", () => {
   test("fires exactly once at its time, then is done and never fires again", async () => {
     const job = (await once()).json.job
     await fireAt("2026-06-03T08:59:00-07:00")
-    expect(jobEvents(job.id)).toHaveLength(0)
+    expect(await jobEvents(job.id)).toHaveLength(0)
     await fireAt("2026-06-03T09:00:02-07:00")
-    expect(jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 1 }])
+    expect(await jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 1 }])
     const e = await h.claim(w.jess.token)
     expect(e?.content).toBe("Write the morning brief.")
     expect(e?.meta).toMatchObject({ job_id: job.id, trigger: "schedule" })
@@ -562,7 +559,7 @@ describe("a one-off (once_at)", () => {
     for (const t of ["2026-06-03T09:01:02", "2026-06-04T09:00:02", "2027-06-03T09:00:02"]) {
       await fireAt(`${t}-07:00`)
     }
-    expect(jobEvents(job.id)).toHaveLength(1)
+    expect(await jobEvents(job.id)).toHaveLength(1)
     // Run now still works by hand, and leaves it done.
     expect((await h.call(w.annToken, "POST", `/v1/jobs/${job.id}/run`)).status).toBe(202)
     expect((await read(job.id)).done).toBe(true)
@@ -571,21 +568,21 @@ describe("a one-off (once_at)", () => {
   test("no refire after a restart: a new process on the same database sees it done", async () => {
     const job = (await once()).json.job
     await fireAt("2026-06-03T09:00:02-07:00")
-    expect(jobEvents(job.id)).toHaveLength(1)
-    h.runner.stop()
-    const db = openDatabase(h.dbPath)
+    expect(await jobEvents(job.id)).toHaveLength(1)
+    await h.runner.stop()
+    const db = await connectDb(h.socketFolder)
     const clock = () => Date.now() + h.clock.offset
-    const store = new Store(db, { now: clock, jobOfflineMs: OFFLINE })
+    const store = new Store(db, { now: clock, jobOfflineMs: OFFLINE, dataDir: h.dir })
     const runner = new Runner(store, new Notifier(store), 5000)
     h.clock.offset += 61_000 // past the old holder's lease
     await store.claim(w.jess.id, "session-two")
     expect(await runner.tick()).toBe(true)
     h.clock.offset += 3_600_000
     expect(await runner.tick()).toBe(true)
-    expect(jobEvents(job.id)).toHaveLength(1)
-    expect(store.jobs.get(w.jess.id, job.id).done).toBe(true)
-    runner.stop()
-    db.close()
+    expect(await jobEvents(job.id)).toHaveLength(1)
+    expect((await store.jobs.get(w.jess.id, job.id)).done).toBe(true)
+    await runner.stop()
+    await db.close()
   })
 
   test("found late (the server was down): it fires once within the grace, past it is missed", async () => {
@@ -593,27 +590,27 @@ describe("a one-off (once_at)", () => {
     const later = (await once({ name: "later", once_at: "2026-06-04T09:00" })).json.job
     // Down at 09:00, back at 09:40: it still fires, once.
     await fireAt("2026-06-03T09:40:00-07:00")
-    expect(jobEvents(soon.id)).toHaveLength(1)
+    expect(await jobEvents(soon.id)).toHaveLength(1)
     expect(await read(soon.id)).toMatchObject({ done: true, last_status: "queued" })
     // Down from before 09:00 until 10:30 the next day: too late, missed, done.
     await fireAt("2026-06-04T10:30:00-07:00")
-    expect(jobEvents(later.id)).toHaveLength(0)
+    expect(await jobEvents(later.id)).toHaveLength(0)
     expect(await read(later.id)).toMatchObject({ done: true, last_status: "missed" })
     await fireAt("2026-06-05T09:00:00-07:00")
-    expect(jobEvents(later.id)).toHaveLength(0)
+    expect(await jobEvents(later.id)).toHaveLength(0)
   })
 
   test("its bot's channel away at its time: it waits for the channel within the grace", async () => {
     const job = (await once()).json.job
     // The channel has never polled: nothing is dropped, nothing fired.
     await fireAt("2026-06-03T09:00:02-07:00", false)
-    expect(jobEvents(job.id)).toHaveLength(0)
+    expect(await jobEvents(job.id)).toHaveLength(0)
     const waiting = await read(job.id)
     expect(waiting.done).toBe(false)
     expect(waiting.last_status).toBeUndefined()
     // It connects twenty minutes on, and gets it then.
     await fireAt("2026-06-03T09:20:00-07:00")
-    expect(jobEvents(job.id)).toHaveLength(1)
+    expect(await jobEvents(job.id)).toHaveLength(1)
     expect((await read(job.id)).done).toBe(true)
     // One whose channel never came back within the hour is missed.
     const gone = (await once({ name: "gone", once_at: "2026-06-04T09:00" })).json.job
@@ -621,7 +618,7 @@ describe("a one-off (once_at)", () => {
     await h.runner.tick()
     h.clock.offset += 61 * 60_000
     await h.runner.tick()
-    expect(jobEvents(gone.id)).toHaveLength(0)
+    expect(await jobEvents(gone.id)).toHaveLength(0)
     expect(await read(gone.id)).toMatchObject({ done: true, last_status: "missed" })
   })
 
@@ -635,13 +632,13 @@ describe("a one-off (once_at)", () => {
     expect(renamed.json.job).toMatchObject({ done: true, once_at: "2026-06-03T16:00:00.000Z" })
     await patch({ enabled: true })
     await fireAt("2026-06-03T09:05:00-07:00")
-    expect(jobEvents(job.id)).toHaveLength(1)
+    expect(await jobEvents(job.id)).toHaveLength(1)
     // Moved into the past: refused. Moved ahead: it fires again, once.
     expect((await patch({ once_at: "2026-06-02T09:00" })).json.error.code).toBe("once_at_passed")
     const moved = await patch({ once_at: "2026-06-05T09:00" })
     expect(moved.json.job).toMatchObject({ done: false, next_run: "2026-06-05T16:00:00.000Z" })
     await fireAt("2026-06-05T09:00:02-07:00")
-    expect(jobEvents(job.id)).toHaveLength(2)
+    expect(await jobEvents(job.id)).toHaveLength(2)
     // A cron makes it repeat again, and once_at goes.
     const repeating = await patch({ cron: "0 9 * * *" })
     expect(repeating.json.job.once_at).toBeUndefined()
@@ -661,9 +658,9 @@ describe("a one-off (once_at)", () => {
       await once({ name: "check-once", message: "", command: "echo hi", timeout_seconds: 30 })
     ).json.job
     await fireAt("2026-06-03T09:00:02-07:00")
-    expect(h.store.jobs.claimRun(w.jess.id)?.job_id).toBe(job.id)
+    expect((await h.store.jobs.claimRun(w.jess.id))?.job_id).toBe(job.id)
     expect((await read(job.id)).done).toBe(true)
     await fireAt("2026-06-04T09:00:02-07:00")
-    expect(h.store.jobs.claimRun(w.jess.id)).toBeNull()
+    expect(await h.store.jobs.claimRun(w.jess.id)).toBeNull()
   })
 })

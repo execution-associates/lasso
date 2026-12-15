@@ -98,7 +98,7 @@ export function gatewayActions(gateway: Gateway) {
         "Set default access for agents (agentsDefault) and bots (botsDefault), each all or custom, aggregate code mode or OAuth redirect origin, clientMetadataUrl and cimd. Empty URLs use automatic defaults.",
       run: (args) => {
         admin()
-        return db.settings(args)
+        return db.saveSettings(args)
       },
     }),
     action({
@@ -118,7 +118,7 @@ export function gatewayActions(gateway: Gateway) {
       input: GatewayInput,
       description:
         "Register or replace an upstream MCP server. Only the local listener accepts credential references. Omit clientId for automatic OAuth registration. authParams are public authorization query parameters. Omitted credentials stay on an unchanged auth configuration.",
-      run: (args) => {
+      run: async (args) => {
         const user = admin()
         if (
           gatewayContext.getStore()?.access &&
@@ -130,7 +130,7 @@ export function gatewayActions(gateway: Gateway) {
             "Gateway credential references can only be set on the local listener",
             403,
           )
-        return { server: gateway.view(db.save(args, user), user) }
+        return { server: gateway.view(await db.save(args, user), user) }
       },
     }),
     action({
@@ -139,9 +139,9 @@ export function gatewayActions(gateway: Gateway) {
       path,
       input,
       description: "Forget an MCP upstream, its credentials and grants.",
-      run: ({ id }) => {
+      run: async ({ id }) => {
         admin()
-        db.remove(id)
+        await db.remove(id)
         return { ok: true }
       },
     }),
@@ -162,9 +162,9 @@ export function gatewayActions(gateway: Gateway) {
       path: path + "/disconnect",
       input,
       description: "Forget this credential, shared or personal, for one MCP server.",
-      run: ({ id }) => {
+      run: async ({ id }) => {
         const user = admin()
-        db.disconnect(db.get(id), user)
+        await db.disconnect(db.get(id), user)
         return { ok: true }
       },
     }),
@@ -220,9 +220,9 @@ export function gatewayActions(gateway: Gateway) {
       input: GatewayGrant,
       description:
         "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address>, or to agents or bots: what every agent or bot without its own access gets when that default is custom. A first grant to one bot or agent gives it access of its own holding only that grant. Set tools to null for every tool or give original tool names.",
-      run: (g) => {
+      run: async (g) => {
         admin()
-        return { grant: db.set(g) }
+        return { grant: await db.set(g) }
       },
     }),
     action({
@@ -232,9 +232,9 @@ export function gatewayActions(gateway: Gateway) {
       input: GatewayTarget,
       description:
         "Revoke a gateway grant. Individual bots and agents remain in custom mode even with no grants.",
-      run: (g) => {
+      run: async (g) => {
         admin()
-        db.revoke(g)
+        await db.revoke(g)
         return { ok: true }
       },
     }),

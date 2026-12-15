@@ -235,7 +235,7 @@ export class Jobs {
 
   constructor(
     private readonly store: Store,
-    options: StoreOptions = {},
+    options: StoreOptions,
   ) {
     this.offlineMs = options.jobOfflineMs ?? 10 * 60_000
     this.graceMs = options.jobGraceMs ?? 10 * 60_000
@@ -247,13 +247,15 @@ export class Jobs {
   }
 
   /** A bot's job by id or by name, or the one 404. */
-  private row(botId: string, ref: string): JobRow {
-    const row = this.db
-      .query<JobRow, [string, string, string]>(
-        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
-         WHERE j.bot_id = ? AND (j.id = ? OR j.name = ?) ORDER BY j.id = ?2 DESC LIMIT 1`,
-      )
-      .get(botId, ref, ref)
+  private async row(botId: string, ref: string): Promise<JobRow> {
+    const row = await this.db.get<JobRow>(
+      `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+         WHERE j.bot_id = ? AND (j.id = ? OR j.name = ?) ORDER BY (j.id = ?) DESC LIMIT 1`,
+      botId,
+      ref,
+      ref,
+      ref,
+    )
     if (!row) throw notFound()
     return row
   }
@@ -263,29 +265,29 @@ export class Jobs {
    * a bot they do not hold, and one of a bot they hold without owning it are
    * not told apart.
    */
-  owned(personId: string, jobId: string): { botId: string; job: Job } {
-    const row = this.db
-      .query<JobRow, [string, string]>(
-        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+  async owned(personId: string, jobId: string): Promise<{ botId: string; job: Job }> {
+    const row = await this.db.get<JobRow>(
+      `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
          JOIN chat_grants g ON g.bot_id = j.bot_id AND g.person_id = ? AND g.owner = 1
          WHERE j.id = ?`,
-      )
-      .get(personId, jobId)
+      personId,
+      jobId,
+    )
     if (!row) throw notFound()
     return { botId: row.bot_id, job: toJob(row) }
   }
 
-  list(botId: string): Job[] {
-    return this.db
-      .query<JobRow, [string]>(
+  async list(botId: string): Promise<Job[]> {
+    return (
+      await this.db.all<JobRow>(
         `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id WHERE j.bot_id = ? ORDER BY j.name`,
+        botId,
       )
-      .all(botId)
-      .map(toJob)
+    ).map(toJob)
   }
 
-  get(botId: string, ref: string): Job {
-    return toJob(this.row(botId, ref))
+  async get(botId: string, ref: string): Promise<Job> {
+    return toJob(await this.row(botId, ref))
   }
 
   /** A saved job's next fire times: a one-off's one time while it is ahead, else its cron's. */
@@ -316,7 +318,7 @@ export class Jobs {
     return { time_zone: tz, times: times.map((t) => new Date(t).toISOString()) }
   }
 
-  create(botId: string, req: CreateJobRequest, by: "owner" | "bot"): Job {
+  async create(botId: string, req: CreateJobRequest, by: "owner" | "bot"): Promise<Job> {
     const name = jobName(req.name)
     // A job without a zone is refused, never read in UTC.
     const zone = checkZone(req.time_zone)
@@ -332,49 +334,47 @@ export class Jobs {
     const message = req.message ?? ""
     checkShape(message, command, req.timeout_seconds)
     const id = newId("j")
-    this.store.tx(() => {
-      const n = this.db
-        .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM chat_jobs WHERE bot_id = ?")
-        .get(botId)
+    await this.store.tx(async () => {
+      const n = await this.db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM chat_jobs WHERE bot_id = ?",
+        botId,
+      )
       if ((n?.n ?? 0) >= Limits.jobsPerBot) {
         throw new ApiError(409, "too_many_jobs", `A bot has at most ${Limits.jobsPerBot} jobs.`)
       }
-      if (this.db.query("SELECT 1 FROM chat_jobs WHERE bot_id = ? AND name = ?").get(botId, name)) {
+      if (await this.db.get("SELECT 1 FROM chat_jobs WHERE bot_id = ? AND name = ?", botId, name)) {
         throw new ApiError(409, "exists", "This bot has a job with that name.")
       }
       const now = this.store.iso()
-      this.db
-        .query(
-          `INSERT INTO chat_jobs (id, bot_id, name, message, cron, once_at, time_zone, enabled, next_run, command, timeout_seconds, created_by, created_at, updated_at)
+      await this.db.run(
+        `INSERT INTO chat_jobs (id, bot_id, name, message, cron, once_at, time_zone, enabled, next_run, command, timeout_seconds, created_by, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          botId,
-          name,
-          message,
-          source,
-          once,
-          zone,
-          enabled ? 1 : 0,
-          cron === null ? once : (nextFire(cron, this.store.clock(), zone) ?? null),
-          command,
-          req.timeout_seconds ?? Limits.watchTimeoutDefault,
-          by,
-          now,
-          now,
-        )
+        id,
+        botId,
+        name,
+        message,
+        source,
+        once,
+        zone,
+        enabled ? 1 : 0,
+        cron === null ? once : (nextFire(cron, this.store.clock(), zone) ?? null),
+        command,
+        req.timeout_seconds ?? Limits.watchTimeoutDefault,
+        by,
+        now,
+        now,
+      )
     })
-    return this.get(botId, id)
+    return await this.get(botId, id)
   }
 
-  update(botId: string, ref: string, patch: UpdateJobRequest): Job {
-    return this.store.tx(() => {
-      const row = this.row(botId, ref)
+  async update(botId: string, ref: string, patch: UpdateJobRequest): Promise<Job> {
+    return await this.store.tx(async () => {
+      const row = await this.row(botId, ref)
       const name = patch.name === undefined ? row.name : jobName(patch.name)
       if (
         name !== row.name &&
-        this.db.query("SELECT 1 FROM chat_jobs WHERE bot_id = ? AND name = ?").get(botId, name)
+        (await this.db.get("SELECT 1 FROM chat_jobs WHERE bot_id = ? AND name = ?", botId, name))
       ) {
         throw new ApiError(409, "exists", "This bot has a job with that name.")
       }
@@ -403,62 +403,61 @@ export class Jobs {
       const message = patch.message ?? row.message
       checkShape(message, command, command === null ? patch.timeout_seconds : undefined)
       if (command !== null && row.webhook_key_hash !== null) throw watchNoWebhook()
-      this.db
-        .query(
-          `UPDATE chat_jobs SET name = ?, message = ?, cron = ?, once_at = ?, time_zone = ?, enabled = ?, next_run = ?,
+      await this.db.run(
+        `UPDATE chat_jobs SET name = ?, message = ?, cron = ?, once_at = ?, time_zone = ?, enabled = ?, next_run = ?,
              command = ?, timeout_seconds = ?, updated_at = ? WHERE id = ?`,
-        )
-        .run(
-          name,
-          message,
-          source,
-          once,
-          zone,
-          enabled ? 1 : 0,
-          nextRun,
-          command,
-          patch.timeout_seconds ?? row.timeout_seconds,
-          this.store.iso(),
-          row.id,
-        )
+        name,
+        message,
+        source,
+        once,
+        zone,
+        enabled ? 1 : 0,
+        nextRun,
+        command,
+        patch.timeout_seconds ?? row.timeout_seconds,
+        this.store.iso(),
+        row.id,
+      )
       if (command === null && row.command !== null) {
         // No longer a watch: whatever run it had is nobody's, and its failures are forgotten.
-        this.db
-          .query(
-            "UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL, fail_streak = 0 WHERE id = ?",
-          )
-          .run(row.id)
+        await this.db.run(
+          "UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL, fail_streak = 0 WHERE id = ?",
+          row.id,
+        )
       }
-      return this.get(botId, row.id)
+      return await this.get(botId, row.id)
     })
   }
 
-  delete(botId: string, ref: string): void {
-    this.store.tx(() => {
-      const row = this.row(botId, ref)
-      this.db.query("DELETE FROM chat_jobs WHERE id = ?").run(row.id)
+  async delete(botId: string, ref: string): Promise<void> {
+    await this.store.tx(async () => {
+      const row = await this.row(botId, ref)
+      await this.db.run("DELETE FROM chat_jobs WHERE id = ?", row.id)
       // What it had queued goes with it.
-      this.db
-        .query(
-          "UPDATE chat_bot_events SET state = 'dropped', body = '' WHERE job_id = ? AND state IN ('queued', 'claimed')",
-        )
-        .run(row.id)
+      await this.db.run(
+        "UPDATE chat_bot_events SET state = 'dropped', body = '' WHERE job_id = ? AND state IN ('queued', 'claimed')",
+        row.id,
+      )
     })
   }
 
   // ---- the webhook -------------------------------------------------------
 
   /** Turns a job's webhook on, or replaces its key. The key is returned here and never again. */
-  enableWebhook(botId: string, ref: string): { job: Job; path: string; key: string } {
-    const row = this.row(botId, ref)
+  async enableWebhook(
+    botId: string,
+    ref: string,
+  ): Promise<{ job: Job; path: string; key: string }> {
+    const row = await this.row(botId, ref)
     if (row.command !== null) throw watchNoWebhook()
     const key = newToken("pwh")
-    this.db
-      .query(
-        "UPDATE chat_jobs SET webhook_key_hash = ?, legacy_hook = NULL, updated_at = ? WHERE id = ?",
-      )
-      .run(hashToken(key), this.store.iso(), row.id)
-    return { job: this.get(botId, row.id), path: `/hooks/jobs/${row.id}`, key }
+    await this.db.run(
+      "UPDATE chat_jobs SET webhook_key_hash = ?, legacy_hook = NULL, updated_at = ? WHERE id = ?",
+      hashToken(key),
+      this.store.iso(),
+      row.id,
+    )
+    return { job: await this.get(botId, row.id), path: `/hooks/jobs/${row.id}`, key }
   }
 
   /**
@@ -466,32 +465,34 @@ export class Jobs {
    * there (`/hooks/bots/<bot>/<job>`) with the key its callers already send,
    * kept as its hash. Only that address takes it: `/hooks/jobs/` wants its own keys.
    */
-  importWebhook(botId: string, ref: string, path: string, key: string): Job {
-    const row = this.row(botId, ref)
+  async importWebhook(botId: string, ref: string, path: string, key: string): Promise<Job> {
+    const row = await this.row(botId, ref)
     if (row.command !== null) throw watchNoWebhook()
     const legacy = path.replace(/^\/hooks\/bots\//, "")
-    const taken = this.db
-      .query<{ id: string }, [string, string]>(
-        "SELECT id FROM chat_jobs WHERE legacy_hook = ? AND id <> ?",
-      )
-      .get(legacy, row.id)
+    const taken = await this.db.get<{ id: string }>(
+      "SELECT id FROM chat_jobs WHERE legacy_hook = ? AND id <> ?",
+      legacy,
+      row.id,
+    )
     if (taken) throw invalid(`${path} is another job's address already`)
-    this.db
-      .query(
-        "UPDATE chat_jobs SET webhook_key_hash = ?, legacy_hook = ?, updated_at = ? WHERE id = ?",
-      )
-      .run(hashToken(key), legacy, this.store.iso(), row.id)
-    return this.get(botId, row.id)
+    await this.db.run(
+      "UPDATE chat_jobs SET webhook_key_hash = ?, legacy_hook = ?, updated_at = ? WHERE id = ?",
+      hashToken(key),
+      legacy,
+      this.store.iso(),
+      row.id,
+    )
+    return await this.get(botId, row.id)
   }
 
-  disableWebhook(botId: string, ref: string): Job {
-    const row = this.row(botId, ref)
-    this.db
-      .query(
-        "UPDATE chat_jobs SET webhook_key_hash = NULL, legacy_hook = NULL, updated_at = ? WHERE id = ?",
-      )
-      .run(this.store.iso(), row.id)
-    return this.get(botId, row.id)
+  async disableWebhook(botId: string, ref: string): Promise<Job> {
+    const row = await this.row(botId, ref)
+    await this.db.run(
+      "UPDATE chat_jobs SET webhook_key_hash = NULL, legacy_hook = NULL, updated_at = ? WHERE id = ?",
+      this.store.iso(),
+      row.id,
+    )
+    return await this.get(botId, row.id)
   }
 
   /**
@@ -499,17 +500,17 @@ export class Jobs {
    * as data. An unknown job, a job whose webhook is off and a wrong key are
    * the same 401.
    */
-  webhook(jobId: string, key: string, payload: string): { queued: true } {
+  async webhook(jobId: string, key: string, payload: string): Promise<{ queued: true }> {
     const row = key.startsWith("pwh_")
-      ? this.db
-          .query<JobRow, [string, string]>(
-            `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+      ? await this.db.get<JobRow>(
+          `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
              WHERE j.id = ? AND j.webhook_key_hash = ?`,
-          )
-          .get(jobId, hashToken(key))
+          jobId,
+          hashToken(key),
+        )
       : null
     if (!row) throw unauthorized()
-    this.fire(row, "webhook", payload)
+    await this.fire(row, "webhook", payload)
     return { queued: true }
   }
 
@@ -518,27 +519,26 @@ export class Jobs {
    * moved here with its key. An unknown address and a wrong key are the
    * same 401, as on `/hooks/jobs/`.
    */
-  legacyWebhook(legacy: string, key: string, payload: string): { queued: true } {
-    const row = this.db
-      .query<JobRow, [string, string]>(
-        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+  async legacyWebhook(legacy: string, key: string, payload: string): Promise<{ queued: true }> {
+    const row = await this.db.get<JobRow>(
+      `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
          WHERE j.legacy_hook = ? AND j.webhook_key_hash = ?`,
-      )
-      .get(legacy, hashToken(key))
+      legacy,
+      hashToken(key),
+    )
     if (!row) throw unauthorized()
-    this.fire(row, "webhook", payload)
+    await this.fire(row, "webhook", payload)
     return { queued: true }
   }
 
   // ---- firing ------------------------------------------------------------
 
   /** Whether the bot's channel polled within the window. */
-  private connected(botId: string): boolean {
-    const b = this.db
-      .query<{ channel_seen_at: number | null }, [string]>(
-        "SELECT channel_seen_at FROM chat_bots WHERE id = ?",
-      )
-      .get(botId)
+  private async connected(botId: string): Promise<boolean> {
+    const b = await this.db.get<{ channel_seen_at: number | null }>(
+      "SELECT channel_seen_at FROM chat_bots WHERE id = ?",
+      botId,
+    )
     return (
       b?.channel_seen_at !== null &&
       b?.channel_seen_at !== undefined &&
@@ -547,14 +547,17 @@ export class Jobs {
   }
 
   /** Fires a job now, whatever its schedule and whether or not it is enabled. */
-  runNow(botId: string, ref: string): { job: Job; event_id?: number; run_id?: string } {
-    const row = this.row(botId, ref)
+  async runNow(
+    botId: string,
+    ref: string,
+  ): Promise<{ job: Job; event_id?: number; run_id?: string }> {
+    const row = await this.row(botId, ref)
     if (row.command !== null) {
-      const run_id = this.queueRun(row, "manual")
-      return { job: this.get(botId, row.id), run_id }
+      const run_id = await this.queueRun(row, "manual")
+      return { job: await this.get(botId, row.id), run_id }
     }
-    const event_id = this.fire(row, "manual")
-    return { job: this.get(botId, row.id), event_id }
+    const event_id = await this.fire(row, "manual")
+    return { job: await this.get(botId, row.id), event_id }
   }
 
   /**
@@ -563,21 +566,22 @@ export class Jobs {
    * channel is not there to take it: a firing is dropped, never queued for a
    * bot that may be gone for good.
    */
-  private fire(row: JobRow, trigger: Trigger, payload?: string): number {
-    const id = this.store.tx(() => {
+  private async fire(row: JobRow, trigger: Trigger, payload?: string): Promise<number> {
+    const id = await this.store.tx(async () => {
       const now = this.store.clock()
       const at = this.store.iso()
-      if (!this.connected(row.bot_id)) {
-        this.db
-          .query("UPDATE chat_jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?")
-          .run(now, row.id)
+      if (!(await this.connected(row.bot_id))) {
+        await this.db.run(
+          "UPDATE chat_jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?",
+          now,
+          row.id,
+        )
         return undefined
       }
-      const waiting = this.db
-        .query<{ id: number; body: string }, [string]>(
-          "SELECT id, body FROM chat_bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
-        )
-        .get(row.id)
+      const waiting = await this.db.get<{ id: number; body: string }>(
+        "SELECT id, body FROM chat_bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+        row.id,
+      )
       const f: Firings = waiting
         ? (JSON.parse(waiting.body) as Firings)
         : { triggers: [], first_at: at, last_at: at, payloads: [], omitted: 0 }
@@ -591,21 +595,27 @@ export class Jobs {
           f.omitted++
         }
       }
-      this.db
-        .query("UPDATE chat_jobs SET last_run = ?, last_status = 'queued' WHERE id = ?")
-        .run(now, row.id)
+      await this.db.run(
+        "UPDATE chat_jobs SET last_run = ?, last_status = 'queued' WHERE id = ?",
+        now,
+        row.id,
+      )
       if (waiting) {
-        this.db
-          .query("UPDATE chat_bot_events SET count = count + 1, body = ? WHERE id = ?")
-          .run(JSON.stringify(f), waiting.id)
+        await this.db.run(
+          "UPDATE chat_bot_events SET count = count + 1, body = ? WHERE id = ?",
+          JSON.stringify(f),
+          waiting.id,
+        )
         return waiting.id
       }
-      const made = this.db
-        .query<{ id: number }, [string, string, string, string]>(
-          `INSERT INTO chat_bot_events (bot_id, kind, job_id, body, state, created_at)
+      const made = await this.db.get<{ id: number }>(
+        `INSERT INTO chat_bot_events (bot_id, kind, job_id, body, state, created_at)
            VALUES (?, 'job', ?, ?, 'queued', ?) RETURNING id`,
-        )
-        .get(row.bot_id, row.id, JSON.stringify(f), at)
+        row.bot_id,
+        row.id,
+        JSON.stringify(f),
+        at,
+      )
       return (made as { id: number }).id
     })
     if (id === undefined) {
@@ -627,33 +637,35 @@ export class Jobs {
    * found late fires late within the one-off grace, and while its bot's
    * channel is away it waits for it within that grace, then is missed.
    */
-  fireDue(): number {
+  async fireDue(): Promise<number> {
     const now = this.store.clock()
-    const due = this.db
-      .query<JobRow, [number]>(
-        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+    const due = await this.db.all<JobRow>(
+      `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
          WHERE j.enabled = 1 AND j.next_run IS NOT NULL AND j.next_run <= ? ORDER BY j.next_run`,
-      )
-      .all(now)
+      now,
+    )
     let fired = 0
     for (const row of due) {
       if (row.once_at !== null) {
-        if (this.fireOnce(row, now)) fired++
+        if (await this.fireOnce(row, now)) fired++
         continue
       }
       const next = nextFire(parseCron(row.cron), now, row.time_zone) ?? null
       // Only the process that moves next_run fires: the claim is this update.
-      const mine = this.db
-        .query("UPDATE chat_jobs SET next_run = ? WHERE id = ? AND next_run = ?")
-        .run(next, row.id, row.next_run)
+      const mine = await this.db.run(
+        "UPDATE chat_jobs SET next_run = ? WHERE id = ? AND next_run = ?",
+        next,
+        row.id,
+        row.next_run,
+      )
       if (mine.changes === 0) continue
       if (now - (row.next_run as number) > this.graceMs) {
-        this.db.query("UPDATE chat_jobs SET last_status = 'missed' WHERE id = ?").run(row.id)
+        await this.db.run("UPDATE chat_jobs SET last_status = 'missed' WHERE id = ?", row.id)
         continue
       }
       try {
-        if (row.command !== null) this.queueRun(row, "schedule")
-        else this.fire(row, "schedule")
+        if (row.command !== null) await this.queueRun(row, "schedule")
+        else await this.fire(row, "schedule")
         fired++
       } catch (err) {
         if (!(err instanceof ApiError)) throw err
@@ -663,25 +675,29 @@ export class Jobs {
   }
 
   /** A one-off's turn in the runner's pass: whether it fired. */
-  private fireOnce(row: JobRow, now: number): boolean {
+  private async fireOnce(row: JobRow, now: number): Promise<boolean> {
     const late = now - (row.next_run as number) > this.onceGraceMs
     // Within the grace a one-off waits for its bot's channel (or its watch's
     // last run) rather than being dropped: it has no next time to wait for.
-    if (!late && (!this.connected(row.bot_id) || row.run_state !== null)) return false
+    if (!late && (!(await this.connected(row.bot_id)) || row.run_state !== null)) return false
     // Only the process that clears next_run fires: the claim is this update.
-    const mine = this.db
-      .query("UPDATE chat_jobs SET next_run = NULL WHERE id = ? AND next_run = ?")
-      .run(row.id, row.next_run)
+    const mine = await this.db.run(
+      "UPDATE chat_jobs SET next_run = NULL WHERE id = ? AND next_run = ?",
+      row.id,
+      row.next_run,
+    )
     if (mine.changes === 0) return false
     if (late) {
-      this.db
-        .query("UPDATE chat_jobs SET last_run = ?, last_status = 'missed' WHERE id = ?")
-        .run(now, row.id)
+      await this.db.run(
+        "UPDATE chat_jobs SET last_run = ?, last_status = 'missed' WHERE id = ?",
+        now,
+        row.id,
+      )
       return false
     }
     try {
-      if (row.command !== null) this.queueRun(row, "schedule")
-      else this.fire(row, "schedule")
+      if (row.command !== null) await this.queueRun(row, "schedule")
+      else await this.fire(row, "schedule")
       return true
     } catch (err) {
       if (!(err instanceof ApiError)) throw err
@@ -693,25 +709,25 @@ export class Jobs {
    * Drops job events still waiting for a bot whose channel has been away
    * longer than the window: they are not kept for whenever it returns.
    */
-  dropStale(): number {
+  async dropStale(): Promise<number> {
     const now = this.store.clock()
-    return this.db
-      .query(
+    return (
+      await this.db.run(
         `UPDATE chat_bot_events SET state = 'dropped', body = ''
          WHERE kind = 'job' AND state = 'queued' AND bot_id IN
            (SELECT id FROM chat_bots WHERE channel_seen_at IS NULL OR channel_seen_at < ?)`,
+        now - this.offlineMs,
       )
-      .run(now - this.offlineMs).changes
+    ).changes
   }
 
   // ---- watches -----------------------------------------------------------
 
-  private clearRun(jobId: string): void {
-    this.db
-      .query(
-        "UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL WHERE id = ?",
-      )
-      .run(jobId)
+  private async clearRun(jobId: string): Promise<void> {
+    await this.db.run(
+      "UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL WHERE id = ?",
+      jobId,
+    )
   }
 
   /**
@@ -719,27 +735,30 @@ export class Jobs {
    * run at a time: while one is queued or under way, the next is refused. As
    * with a prompt job, nothing is queued for a bot whose channel is away.
    */
-  private queueRun(row: JobRow, trigger: Trigger): string {
-    const out = this.store.tx(() => {
+  private async queueRun(row: JobRow, trigger: Trigger): Promise<string> {
+    const out = await this.store.tx(async () => {
       const now = this.store.clock()
-      const current = this.db
-        .query<{ run_state: string | null }, [string]>(
-          "SELECT run_state FROM chat_jobs WHERE id = ?",
-        )
-        .get(row.id)
+      const current = await this.db.get<{ run_state: string | null }>(
+        "SELECT run_state FROM chat_jobs WHERE id = ?",
+        row.id,
+      )
       if (!current || current.run_state !== null) return "busy" as const
-      if (!this.connected(row.bot_id)) {
-        this.db
-          .query("UPDATE chat_jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?")
-          .run(now, row.id)
+      if (!(await this.connected(row.bot_id))) {
+        await this.db.run(
+          "UPDATE chat_jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?",
+          now,
+          row.id,
+        )
         return "offline" as const
       }
       const id = newId("run")
-      this.db
-        .query(
-          "UPDATE chat_jobs SET run_id = ?, run_state = 'queued', run_at = ?, run_trigger = ? WHERE id = ?",
-        )
-        .run(id, now, trigger, row.id)
+      await this.db.run(
+        "UPDATE chat_jobs SET run_id = ?, run_state = 'queued', run_at = ?, run_trigger = ? WHERE id = ?",
+        id,
+        now,
+        trigger,
+        row.id,
+      )
       return { id }
     })
     if (out === "busy") {
@@ -761,22 +780,23 @@ export class Jobs {
    * to carry out, never the session's to read; the watch stays busy until the
    * channel reports (`report`) or the run is given up on (`sweepRuns`).
    */
-  claimRun(botId: string): WatchRun | null {
-    return this.store.tx(() => {
-      const row = this.db
-        .query<JobRow, [string]>(
-          `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+  async claimRun(botId: string): Promise<WatchRun | null> {
+    return await this.store.tx(async () => {
+      const row = await this.db.get<JobRow>(
+        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
            WHERE j.bot_id = ? AND j.run_state = 'queued' ORDER BY j.run_at LIMIT 1`,
-        )
-        .get(botId)
+        botId,
+      )
       if (!row || row.run_id === null) return null
       if (row.command === null) {
-        this.clearRun(row.id)
+        await this.clearRun(row.id)
         return null
       }
-      this.db
-        .query("UPDATE chat_jobs SET run_state = 'running', run_at = ? WHERE id = ?")
-        .run(this.store.clock(), row.id)
+      await this.db.run(
+        "UPDATE chat_jobs SET run_state = 'running', run_at = ? WHERE id = ?",
+        this.store.clock(),
+        row.id,
+      )
       return {
         run_id: row.run_id,
         job_id: row.id,
@@ -794,17 +814,17 @@ export class Jobs {
    * undelivered event, when there is some; a failure only at the 1st, 2nd,
    * 4th, 8th… in a row; and one notice when the watch works again.
    */
-  report(botId: string, r: WatchReport): { delivered: boolean } {
-    const out = this.store.tx(() => {
-      const row = this.db
-        .query<JobRow, [string, string]>(
-          `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+  async report(botId: string, r: WatchReport): Promise<{ delivered: boolean }> {
+    const out = await this.store.tx(async () => {
+      const row = await this.db.get<JobRow>(
+        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
            WHERE j.bot_id = ? AND j.run_id = ? AND j.run_state = 'running'`,
-        )
-        .get(botId, r.run_id)
+        botId,
+        r.run_id,
+      )
       // A report of a run that was given up on, or of another bot's, is the one 404.
       if (!row) throw notFound()
-      return this.settle(row, {
+      return await this.settle(row, {
         exit: r.exit_code,
         ms: Math.max(0, Math.round(r.ms)),
         kind: r.timed_out ? "timeout" : r.exit_code === 0 ? "ok" : "failure",
@@ -816,7 +836,7 @@ export class Jobs {
   }
 
   /** Records a finished run on its job and queues what, if anything, the bot should read. */
-  private settle(
+  private async settle(
     row: JobRow,
     run: {
       exit: number
@@ -824,7 +844,7 @@ export class Jobs {
       kind: "ok" | "failure" | "timeout" | "lost"
       text: string
     },
-  ): boolean {
+  ): Promise<boolean> {
     const at = this.store.iso()
     const trigger = row.run_trigger ?? "schedule"
     let entry: WatchEntry | undefined
@@ -845,20 +865,23 @@ export class Jobs {
         entry = { at, exit: run.exit, kind: run.kind, text: run.text, streak }
       }
     }
-    this.db
-      .query(
-        `UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
+    await this.db.run(
+      `UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
            last_run = ?, last_status = ?, last_exit = ?, last_ms = ?, fail_streak = ? WHERE id = ?`,
-      )
-      .run(this.store.clock(), status, run.exit, run.ms, streak, row.id)
+      this.store.clock(),
+      status,
+      run.exit,
+      run.ms,
+      streak,
+      row.id,
+    )
     if (!entry) return false
     // Appended under its own header to the job's one undelivered event, never
     // written over what is already waiting there.
-    const waiting = this.db
-      .query<{ id: number; body: string }, [string]>(
-        "SELECT id, body FROM chat_bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
-      )
-      .get(row.id)
+    const waiting = await this.db.get<{ id: number; body: string }>(
+      "SELECT id, body FROM chat_bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+      row.id,
+    )
     const f: Firings = waiting
       ? (JSON.parse(waiting.body) as Firings)
       : { triggers: [], first_at: at, last_at: at, payloads: [], omitted: 0 }
@@ -874,15 +897,20 @@ export class Jobs {
     f.runs = runs
     f.dropped = dropped
     if (waiting) {
-      this.db
-        .query("UPDATE chat_bot_events SET count = ?, body = ? WHERE id = ?")
-        .run(runs.length + dropped, JSON.stringify(f), waiting.id)
+      await this.db.run(
+        "UPDATE chat_bot_events SET count = ?, body = ? WHERE id = ?",
+        runs.length + dropped,
+        JSON.stringify(f),
+        waiting.id,
+      )
     } else {
-      this.db
-        .query(
-          "INSERT INTO chat_bot_events (bot_id, kind, job_id, body, state, created_at) VALUES (?, 'job', ?, ?, 'queued', ?)",
-        )
-        .run(row.bot_id, row.id, JSON.stringify(f), at)
+      await this.db.run(
+        "INSERT INTO chat_bot_events (bot_id, kind, job_id, body, state, created_at) VALUES (?, 'job', ?, ?, 'queued', ?)",
+        row.bot_id,
+        row.id,
+        JSON.stringify(f),
+        at,
+      )
     }
     return true
   }
@@ -892,26 +920,30 @@ export class Jobs {
    * channel that went away is dropped, and one the channel took and never
    * reported on (it died, or was restarted mid-run) counts as a failure.
    */
-  sweepRuns(): number {
+  async sweepRuns(): Promise<number> {
     const now = this.store.clock()
     const bots = new Set<string>()
-    const n = this.store.tx(() => {
-      const dropped = this.db
-        .query(
+    const n = await this.store.tx(async () => {
+      const dropped = (
+        await this.db.run(
           `UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
              last_run = ?, last_status = 'dropped_offline'
            WHERE run_state = 'queued' AND (run_at < ? OR bot_id IN
              (SELECT id FROM chat_bots WHERE channel_seen_at IS NULL OR channel_seen_at < ?))`,
+          now,
+          now - this.offlineMs,
+          now - this.offlineMs,
         )
-        .run(now, now - this.offlineMs, now - this.offlineMs).changes
-      const lost = this.db
-        .query<JobRow, [number, number]>(
-          `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+      ).changes
+      const lost = await this.db.all<JobRow>(
+        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
            WHERE j.run_state = 'running' AND j.run_at + j.timeout_seconds * 1000 + ? < ?`,
-        )
-        .all(REPORT_GRACE_MS, now)
+        REPORT_GRACE_MS,
+        now,
+      )
       for (const row of lost) {
-        if (this.settle(row, { exit: -1, ms: null, kind: "lost", text: "" })) bots.add(row.bot_id)
+        if (await this.settle(row, { exit: -1, ms: null, kind: "lost", text: "" }))
+          bots.add(row.bot_id)
       }
       return dropped + lost.length
     })
@@ -963,13 +995,13 @@ export class Jobs {
    * that opens that owner's conversation for this run's report. A webhook's
    * bodies follow the prompt, fenced and labelled as data from outside.
    */
-  buildEvent(e: BotEventRow): BotEvent | null {
+  async buildEvent(e: BotEventRow): Promise<BotEvent | null> {
     const row = e.job_id
-      ? this.db
-          .query<JobRow, [string, string]>(
-            `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id WHERE j.id = ? AND j.bot_id = ?`,
-          )
-          .get(e.job_id, e.bot_id)
+      ? await this.db.get<JobRow>(
+          `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id WHERE j.id = ? AND j.bot_id = ?`,
+          e.job_id,
+          e.bot_id,
+        )
       : null
     if (!row) return null
     const f = JSON.parse(e.body) as Firings
@@ -983,18 +1015,23 @@ export class Jobs {
       fired_at: f.last_at,
       time_zone: row.time_zone,
     }
-    const owner = this.store.soleOwner(e.bot_id)
+    const owner = await this.store.soleOwner(e.bot_id)
     if (owner) {
-      const conversation = this.store.conversationOf(owner.id, e.bot_id)
+      const conversation = await this.store.conversationOf(owner.id, e.bot_id)
       const token = newToken("prt")
       // One open key per delivery: a redelivered run gets a new one.
-      this.db.query("DELETE FROM chat_event_tokens WHERE event_id = ?").run(e.id)
-      this.db
-        .query(
-          `INSERT INTO chat_event_tokens (token_hash, event_id, bot_id, person_id, thread_id, job_id, opened_at)
+      await this.db.run("DELETE FROM chat_event_tokens WHERE event_id = ?", e.id)
+      await this.db.run(
+        `INSERT INTO chat_event_tokens (token_hash, event_id, bot_id, person_id, thread_id, job_id, opened_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(hashToken(token), e.id, e.bot_id, owner.id, conversation, row.id, this.store.clock())
+        hashToken(token),
+        e.id,
+        e.bot_id,
+        owner.id,
+        conversation,
+        row.id,
+        this.store.clock(),
+      )
       meta.owner_id = owner.id
       meta.owner = cleanAttr(owner.name)
       meta.reply_token = token

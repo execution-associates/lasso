@@ -1,18 +1,25 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { LassoAction } from "../src/actions.ts"
 import { Files, type OpenRequest } from "../src/files.ts"
 import { pageActions, pageIdOf, servePage, type PageOwner } from "../src/pages.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 
 const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
 }
 
-const setup = () => {
-  const store = openStore(":memory:")
+const opened: Array<Db> = []
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
+
+const setup = async () => {
+  const store = await memoryStore()
+  opened.push(store)
   const files = new Files(call)
   const heard: Array<OpenRequest> = []
   files.watch((one) => heard.push(one))
@@ -39,14 +46,13 @@ const setup = () => {
   return { store, heard, dir, open: open!, get }
 }
 
-const uiState = (store: ReturnType<typeof openStore>) =>
+const uiState = async (store: Db) =>
   JSON.parse(
-    store.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get("ui_state")!
-      .value,
+    (await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", "ui_state"))!.value,
   )
 
 test("open_page keeps the page in its agent's pane, shown, and tells every lasso page", async () => {
-  const { store, heard, dir, open } = setup()
+  const { store, heard, dir, open } = await setup()
   writeFileSync(join(dir, "report.html"), "<h1>hello</h1>")
   const answer = (await open.run({ path: "report.html", session: "s1" })) as {
     path: string
@@ -60,7 +66,7 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
     tab: `p:${id}`,
     shown: 1,
   } as never)
-  expect(uiState(store).panes["agent-one"]).toEqual({
+  expect((await uiState(store)).panes["agent-one"]).toEqual({
     tabs: [`p:${id}`],
     selected: `p:${id}`,
     pages: { [id]: { path: join(dir, "report.html"), title: "report" } },
@@ -68,33 +74,32 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
   expect(heard.at(-1)?.page).toEqual({ id, title: "report" })
   // The same file again, from a tab of the agent, titled: the same tab, renamed and shown.
   await open.run({ path: join(dir, "report.html"), terminal: "t2", title: "Weekly report" })
-  const pane = uiState(store).panes["agent-one"]
+  const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.tabs).toEqual([`p:${id}`])
   expect(pane.pages[id].title).toBe("Weekly report")
 })
 
 test("an opened page brings back a pane put away, and keeps its other tabs", async () => {
-  const { store, dir, open } = setup()
-  store
-    .query("INSERT INTO kv (key, value) VALUES (?, ?)")
-    .run(
-      "ui_state",
-      JSON.stringify({ folded: {}, panes: { "agent-one": { tabs: ["files"], hidden: true } } }),
-    )
+  const { store, dir, open } = await setup()
+  await store.run(
+    "INSERT INTO kv (key, value) VALUES (?, ?)",
+    "ui_state",
+    JSON.stringify({ folded: {}, panes: { "agent-one": { tabs: ["files"], hidden: true } } }),
+  )
   await open.run({ path: join(dir, "a.html"), terminal: "t1" })
-  const pane = uiState(store).panes["agent-one"]
+  const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.hidden).toBeUndefined()
   expect(pane.tabs).toEqual(["files", `p:${pageIdOf(null, join(dir, "a.html"))}`])
 })
 
 test("open_page needs an agent lasso runs", async () => {
-  const { open } = setup()
+  const { open } = await setup()
   await expect(open.run({ path: "/x.html" })).rejects.toThrow(/beside an agent/)
   await expect(open.run({ path: "/x.html", session: "unknown" })).rejects.toThrow(/beside an agent/)
 })
 
 test("an opened page is served as a sandboxed document with an ETag, and only while its tab is kept", async () => {
-  const { store, dir, open, get } = setup()
+  const { store, dir, open, get } = await setup()
   const path = join(dir, "page.html")
   writeFileSync(path, "<h1>hello</h1><script>parent.fetch('/api/fleet')</script>")
   await open.run({ path, terminal: "t1" })
@@ -120,21 +125,21 @@ test("an opened page is served as a sandboxed document with an ETag, and only wh
   expect((await get("agent-one", "000000000000")).status).toBe(404)
   expect((await get("someone-else", id)).status).toBe(404)
   // Its tab closed: the page is forgotten with it.
-  const state = uiState(store)
+  const state = await uiState(store)
   state.panes["agent-one"].tabs = []
-  store.query("UPDATE kv SET value = ? WHERE key = ?").run(JSON.stringify(state), "ui_state")
+  await store.run("UPDATE kv SET value = ? WHERE key = ?", JSON.stringify(state), "ui_state")
   const { readUiState } = await import("../src/api-settings.ts")
-  expect(readUiState(store).panes?.["agent-one"]?.pages).toBeUndefined()
+  expect((await readUiState(store)).panes?.["agent-one"]?.pages).toBeUndefined()
   expect((await get("agent-one", id)).status).toBe(404)
 })
 
 test("open_page takes an https address: kept as one tab, told to every page, never served through lasso", async () => {
-  const { store, heard, open, get } = setup()
+  const { store, heard, open, get } = await setup()
   const url = "https://titan.example.ts.net:5173/"
   const answer = (await open.run({ url, terminal: "t1" })) as { tab: string; url: string }
   const id = answer.tab.slice(2)
   expect(answer.url).toBe(url)
-  expect(uiState(store).panes["agent-one"].pages[id]).toEqual({
+  expect((await uiState(store)).panes["agent-one"].pages[id]).toEqual({
     url,
     title: "titan.example.ts.net:5173",
   })
@@ -143,12 +148,12 @@ test("open_page takes an https address: kept as one tab, told to every page, nev
   expect(((await open.run({ url, terminal: "t1", title: "App" })) as { tab: string }).tab).toBe(
     answer.tab,
   )
-  expect(uiState(store).panes["agent-one"].pages[id].title).toBe("App")
+  expect((await uiState(store)).panes["agent-one"].pages[id].title).toBe("App")
   expect((await get("agent-one", id)).status).toBe(404)
 })
 
 test("open_page refuses an address that is not https, and wants a path or a url, not both", async () => {
-  const { open } = setup()
+  const { open } = await setup()
   await expect(open.run({ url: "http://titan:5173/", terminal: "t1" })).rejects.toThrow(/https/)
   await expect(open.run({ url: "javascript:alert(1)", terminal: "t1" })).rejects.toThrow(/https/)
   await expect(open.run({ terminal: "t1" })).rejects.toThrow(/one of the two/)

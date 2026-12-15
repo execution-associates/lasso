@@ -337,7 +337,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         (run.timeout_seconds + 30) * 1000,
       )
       const report = decode(WatchReport, { ...result, run_id: run.run_id })
-      if (report) store.jobs.report(s.botId, report)
+      if (report) await store.jobs.report(s.botId, report)
     } catch {
       // Unreported: the runner counts the run lost once its time is up.
     }
@@ -354,7 +354,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     for (const [i, file] of files.entries()) {
       const key = `attachment_${i + 1}`
       try {
-        const { bytes } = store.files.readForBot(s.botId, file.id)
+        const { bytes } = await store.files.readForBot(s.botId, file.id)
         const saved = await op<{ path?: unknown }>(
           s,
           "write",
@@ -402,7 +402,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     if (s.kind === "http") {
       // Claude Code gives no receipt: written to its stream is as delivered as it gets.
       push(s, "message", message)
-      store.ack(s.botId, [event.id])
+      await store.ack(s.botId, [event.id])
       return
     }
     // The relay writes it to Claude Code and says so; the ack is taken there (`ack`).
@@ -421,17 +421,17 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         if (listed !== undefined && now >= listed + settleMs) break
         if (now - touched >= 1000) {
           touched = now
-          store.touchChannel(s.botId)
+          await store.touchChannel(s.botId)
         }
         await nap(s.botId, 50)
       }
       while (alive(s)) {
         if (s.kind === "relay") {
-          const run = store.jobs.claimRun(s.botId)
+          const run = await store.jobs.claimRun(s.botId)
           if (run) void watch(s, run)
         }
         // Every claim also marks the bot's channel as seen: this loop is its presence.
-        const event = store.claim(s.botId, s.id)
+        const event = await store.claim(s.botId, s.id)
         if (!event) {
           await nap(s.botId, 5000)
           continue
@@ -459,7 +459,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
           `Not attached: ${err instanceof OpError ? err.message : "that file could not be read"}. Nothing was sent.`,
         )
       }
-      ids.push(store.files.botUpload(s.botId, input.reply_token, file.bytes, file.name).id)
+      ids.push((await store.files.botUpload(s.botId, input.reply_token, file.bytes, file.name)).id)
     }
     return ids
   }
@@ -468,36 +468,38 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     const botId = s.botId
     // A tool call means the session moved on: an approval still waiting in
     // the owner's inbox was answered in the terminal.
-    store.expirePermissionAsks(botId)
+    await store.expirePermissionAsks(botId)
     switch (name) {
       case "reply": {
         const { attachments: _paths, ...rest } = input as ReplyToolInput
         const ids = await uploads(s, input as ReplyToolInput)
         return {
-          message: store.reply(botId, {
+          message: await store.reply(botId, {
             ...rest,
             ...(ids.length > 0 ? { attachment_ids: ids } : {}),
           }),
         }
       }
       case "ask":
-        return store.ask(botId, input as typeof AskRequest.Type)
+        return await store.ask(botId, input as typeof AskRequest.Type)
       case "ask_withdraw":
-        return { withdrawn: store.askWithdraw(botId, input as typeof AskWithdrawRequest.Type) }
+        return {
+          withdrawn: await store.askWithdraw(botId, input as typeof AskWithdrawRequest.Type),
+        }
       case "ask_resolve":
-        return { ask: store.askResolve(botId, input as typeof AskResolveRequest.Type) }
+        return { ask: await store.askResolve(botId, input as typeof AskResolveRequest.Type) }
       case "history_read":
-        return store.historyRead(botId, input as typeof HistoryReadRequest.Type)
+        return await store.historyRead(botId, input as typeof HistoryReadRequest.Type)
       case "job_list":
-        return { jobs: store.jobs.list(botId) }
+        return { jobs: await store.jobs.list(botId) }
       case "job_create":
-        return { job: store.jobs.create(botId, input as typeof CreateJobRequest.Type, "bot") }
+        return { job: await store.jobs.create(botId, input as typeof CreateJobRequest.Type, "bot") }
       case "job_update": {
         const { job, ...patch } = input as typeof JobUpdateRequest.Type
-        return { job: store.jobs.update(botId, job, patch) }
+        return { job: await store.jobs.update(botId, job, patch) }
       }
       case "job_delete":
-        store.jobs.delete(botId, (input as typeof JobDeleteRequest.Type).job)
+        await store.jobs.delete(botId, (input as typeof JobDeleteRequest.Type).job)
         return { deleted: true }
     }
   }
@@ -512,7 +514,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   ): Promise<unknown> {
     switch (method) {
       case "initialize": {
-        s.permission = store.botConfig(s.botId).permission_relay && tooOld === undefined
+        s.permission = (await store.botConfig(s.botId)).permission_relay && tooOld === undefined
         const asked = params.protocolVersion
         return {
           protocolVersion:
@@ -564,7 +566,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     throw new RpcError(-32601, "Method not found")
   }
 
-  function notification(s: Session, method: string, params: unknown): void {
+  async function notification(s: Session, method: string, params: unknown): Promise<void> {
     // Claude Code asks for a tool-use approval. Its words about the call are
     // the session's own text; a request that does not fit is ignored, and the
     // terminal's dialog stands either way.
@@ -572,7 +574,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
       const asked = decode(PermissionRequest, params)
       if (asked === undefined) return
       try {
-        store.permissionRequest(s.botId, asked)
+        await store.permissionRequest(s.botId, asked)
       } catch {}
     }
   }
@@ -591,7 +593,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         ? (msg.params as Record<string, unknown>)
         : {}
     if (msg.id === undefined || msg.id === null) {
-      notification(s, msg.method, params)
+      await notification(s, msg.method, params)
       return undefined
     }
     try {
@@ -620,13 +622,13 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   // ---- the stream ---------------------------------------------------------
 
   /** Opens a session's stream and makes it the one its bot's events go to. */
-  function stream(
+  async function stream(
     req: Request,
     s: Session,
     fresh: boolean,
     write: (frame: Frame) => string,
     hello: string,
-  ): Response {
+  ): Promise<Response> {
     const cursor = /^([0-9a-f]{12}):(\d{1,12})$/.exec(req.headers.get("last-event-id") ?? "")
     if (cursor && cursor[1] === epoch) {
       const seen = Number(cursor[2])
@@ -634,7 +636,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     }
     // A session this process has not seen before held its claims under
     // another: what it had not confirmed is queued again, now.
-    if (fresh) store.releaseClaims(s.botId, s.id)
+    if (fresh) await store.releaseClaims(s.botId, s.id)
     const prior = holders.get(s.botId)
     if (prior && prior !== s) {
       prior.stream?.close("replaced", "Another session for this bot connected.")
@@ -644,7 +646,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     holders.set(s.botId, s)
     s.connectedAt = Date.now()
     // Connected is connected, before anything is handed over.
-    store.touchChannel(s.botId)
+    await store.touchChannel(s.botId)
     const enc = new TextEncoder()
     const signal = AbortSignal.any([req.signal, closing.signal])
     let handle: StreamHandle
@@ -728,7 +730,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
       // After a server restart the relay says how long ago the tools were listed.
       const ready = url.searchParams.get("ready_ms")
       if (ready !== null && /^\d{1,12}$/.test(ready)) s.listedAt ??= Date.now() - Number(ready)
-      return stream(
+      return await stream(
         req,
         s,
         fresh,
@@ -754,10 +756,10 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         const seq = Number(at[2])
         s.lastSeen = Date.now()
         s.frames = s.frames.filter((f) => f.seq > seq)
-        if (Number.isInteger(body.event_id)) store.ack(auth.botId, [body.event_id as number])
+        if (Number.isInteger(body.event_id)) await store.ack(auth.botId, [body.event_id as number])
         s.acks.get(seq)?.(true)
       } else if (Number.isInteger(body.event_id)) {
-        store.ack(auth.botId, [body.event_id as number])
+        await store.ack(auth.botId, [body.event_id as number])
       }
       return json(200, { ok: true })
     }
@@ -790,7 +792,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
             WatchReport,
             JSON.parse(new TextDecoder().decode(await bytesOf(req, 256 * 1024))),
           )
-          if (report) return json(200, store.jobs.report(auth.botId, report))
+          if (report) return json(200, await store.jobs.report(auth.botId, report))
         } catch (err) {
           if (err instanceof ApiError) throw err
         }
@@ -843,7 +845,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     if (given === null) throw invalid()
     if (req.method === "GET") {
       const { s, fresh } = session(auth, given, "http")
-      return stream(
+      return await stream(
         req,
         s,
         fresh,
@@ -865,7 +867,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   return {
     async fetch(req, url, path) {
       const h = req.headers.get("authorization") ?? ""
-      const auth = store.authBot(h.startsWith("Bearer ") ? h.slice(7).trim() : "")
+      const auth = await store.authBot(h.startsWith("Bearer ") ? h.slice(7).trim() : "")
       if (!auth) throw unauthorized()
       if (path[0] === "mcp" && path.length === 1) return mcpRoute(req, auth)
       if (path[0] === "relay" && path[1] === "v1") return relayRoutes(req, url, path.slice(2), auth)

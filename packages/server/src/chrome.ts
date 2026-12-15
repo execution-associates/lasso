@@ -3,7 +3,7 @@
 // before the app runs), the page's ground behind the app. lasso keeps the
 // appearance (`appearance` in kv), so the served index.html carries the
 // colours of the theme each scheme shows; the app then follows every change.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 
 /** The built-in themes' grounds (the UI's domain/themes.ts `ui.panelBg`). */
 const builtIn: Readonly<Record<string, string>> = {
@@ -15,13 +15,14 @@ const hex = (value: unknown): string | undefined =>
   typeof value === "string" && /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : undefined
 
 /** The ground of the theme each scheme shows, per the kept appearance. */
-export function chromeColours(store: Database): { light: string; dark: string } {
+export async function chromeColours(store: Db): Promise<{ light: string; dark: string }> {
   let appearance: { mode?: unknown; light?: unknown; dark?: unknown } = {}
   let themes: ReadonlyArray<{ id?: unknown; ui?: { panelBg?: unknown } }> = []
   try {
-    const row = store
-      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get("appearance")
+    const row = await store.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key = ?",
+      "appearance",
+    )
     if (row) {
       const parsed = JSON.parse(row.value) as {
         appearance?: typeof appearance

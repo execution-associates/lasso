@@ -12,6 +12,7 @@
 //
 // A subscription's endpoint is a bearer capability to push to that device:
 // it is never returned to a client and never logged.
+import type { Db } from "@lasso/chat-server/pg"
 import type { Fleet, InboxItem, Terminal } from "@lasso/protocol"
 import { inboxTag, lassoAnswersTrust, parseQuestion } from "@lasso/protocol"
 import type { Chat } from "./chat.ts"
@@ -82,43 +83,55 @@ export class AdminPush {
     return this.chat.store.db
   }
 
-  private allKinds(): Record<string, Partial<Kinds>> {
+  private async allKinds(): Promise<Record<string, Partial<Kinds>>> {
     try {
-      return JSON.parse(this.chat.store.setting(kindsKey) ?? "{}") as Record<string, Partial<Kinds>>
+      return JSON.parse((await this.chat.store.setting(kindsKey)) ?? "{}") as Record<
+        string,
+        Partial<Kinds>
+      >
     } catch {
       return {}
     }
   }
 
-  private saveKinds(all: Record<string, Partial<Kinds>>): void {
-    this.db
-      .query(
+  /** Reads, changes and writes every device's kinds as one step. */
+  private changeKinds(change: (all: Record<string, Partial<Kinds>>) => void): Promise<void> {
+    return this.db.tx(async () => {
+      const all = await this.allKinds()
+      change(all)
+      await this.db.run(
         "INSERT INTO chat_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        kindsKey,
+        JSON.stringify(all),
       )
-      .run(kindsKey, JSON.stringify(all))
+    })
   }
 
-  /** A device's kinds; undefined for a device that is not one of lasso's. */
-  kindsOf(deviceId: string): Kinds | undefined {
-    const chosen = this.allKinds()[deviceId]
+  private static kindsIn(all: Record<string, Partial<Kinds>>, deviceId: string): Kinds | undefined {
+    const chosen = all[deviceId]
     return chosen ? { ...defaultKinds, ...chosen } : undefined
   }
 
+  /** A device's kinds; undefined for a device that is not one of lasso's. */
+  async kindsOf(deviceId: string): Promise<Kinds | undefined> {
+    return AdminPush.kindsIn(await this.allKinds(), deviceId)
+  }
+
   /** The admin's devices with a push subscription, oldest first. */
-  devices(): ReadonlyArray<PushDevice> {
-    const person = this.chat.adminPersonId()
-    const rows = this.db
-      .query<{ id: string; label: string; created_at: string }, [string]>(
-        `SELECT d.id, d.label, d.created_at FROM chat_devices d
-         JOIN chat_push_subscriptions s ON s.device_id = d.id
-         WHERE d.person_id = ? AND d.revoked_at IS NULL ORDER BY d.created_at`,
-      )
-      .all(person)
+  async devices(): Promise<ReadonlyArray<PushDevice>> {
+    const person = await this.chat.adminPersonId()
+    const rows = await this.db.all<{ id: string; label: string; created_at: string }>(
+      `SELECT d.id, d.label, d.created_at FROM chat_devices d
+       JOIN chat_push_subscriptions s ON s.device_id = d.id
+       WHERE d.person_id = ? AND d.revoked_at IS NULL ORDER BY d.created_at`,
+      person,
+    )
+    const all = await this.allKinds()
     return rows.map((row) => ({
       id: row.id,
       name: row.label,
       added_at: Date.parse(row.created_at) || 0,
-      kinds: this.kindsOf(row.id) ?? { ...defaultKinds },
+      kinds: AdminPush.kindsIn(all, row.id) ?? { ...defaultKinds },
     }))
   }
 
@@ -131,65 +144,71 @@ export class AdminPush {
    * Adds a browser: a device of the admin's with its subscription. The same
    * browser subscribing again (its endpoint) is the device it already was.
    */
-  add(input: {
+  async add(input: {
     endpoint: string
     keys: { p256dh: string; auth: string }
     name?: string | undefined
-  }): PushDevice {
-    const person = this.chat.adminPersonId()
+  }): Promise<PushDevice> {
+    const person = await this.chat.adminPersonId()
     const name =
       (input.name ?? "")
         .replace(/[<>"\\`\n\r\t]/g, "")
         .trim()
         .slice(0, 64) || "browser"
-    const same = this.db
-      .query<{ id: string }, [string, string]>(
+    // One step, so the same browser subscribing twice at once is one device.
+    const added = await this.db.tx(async () => {
+      const same = await this.db.get<{ id: string }>(
         `SELECT d.id FROM chat_push_subscriptions s JOIN chat_devices d ON d.id = s.device_id
          WHERE s.endpoint = ? AND d.person_id = ? AND d.revoked_at IS NULL`,
+        input.endpoint,
+        person,
       )
-      .get(input.endpoint, person)
-    const id = same?.id ?? this.chat.store.addDevice(person, name).id
-    try {
-      this.chat.notifier.subscribe({ personId: person, deviceId: id }, input)
-    } catch (error) {
-      if (!same) this.chat.store.revokeDevice(id)
-      throw new PushError(error instanceof Error ? error.message : "not a push subscription")
-    }
-    if (same) this.db.query("UPDATE chat_devices SET label = ? WHERE id = ?").run(name, id)
-    const all = this.allKinds()
-    all[id] ??= { ...defaultKinds }
-    this.saveKinds(all)
-    return this.device(id)
+      const id = same?.id ?? (await this.chat.store.addDevice(person, name)).id
+      try {
+        await this.chat.notifier.subscribe({ personId: person, deviceId: id }, input)
+      } catch (error) {
+        if (!same) await this.chat.store.revokeDevice(id)
+        throw new PushError(error instanceof Error ? error.message : "not a push subscription")
+      }
+      if (same) await this.db.run("UPDATE chat_devices SET label = ? WHERE id = ?", name, id)
+      await this.changeKinds((all) => {
+        all[id] ??= { ...defaultKinds }
+      })
+      return id
+    })
+    return this.device(added)
   }
 
-  private device(id: string): PushDevice {
-    const found = this.devices().find((one) => one.id === id)
+  private async device(id: string): Promise<PushDevice> {
+    const found = (await this.devices()).find((one) => one.id === id)
     if (!found) throw new PushError("no such device", 404)
     return found
   }
 
   /** Replaces a device's kinds whole; a kind left out is off. */
-  setKinds(id: string, kinds: Record<string, boolean>): PushDevice {
-    this.device(id)
+  async setKinds(id: string, kinds: Record<string, boolean>): Promise<PushDevice> {
+    await this.device(id)
     for (const key of Object.keys(kinds)) {
       // A finished turn was a kind once; a page from before may still send it.
       if (key === "agent_done") continue
       if (!(pushKinds as ReadonlyArray<string>).includes(key)) throw new PushError(`no kind ${key}`)
     }
-    const all = this.allKinds()
-    all[id] = Object.fromEntries(pushKinds.map((kind) => [kind, kinds[kind] === true])) as Kinds
-    this.saveKinds(all)
+    await this.changeKinds((all) => {
+      all[id] = Object.fromEntries(pushKinds.map((kind) => [kind, kinds[kind] === true])) as Kinds
+    })
     return this.device(id)
   }
 
   /** Forgets a device: its subscription and its kinds go. */
-  remove(id: string): void {
-    this.device(id)
-    this.db.query("DELETE FROM chat_push_subscriptions WHERE device_id = ?").run(id)
-    this.chat.store.revokeDevice(id)
-    const all = this.allKinds()
-    delete all[id]
-    this.saveKinds(all)
+  async remove(id: string): Promise<void> {
+    await this.device(id)
+    await this.db.tx(async () => {
+      await this.db.run("DELETE FROM chat_push_subscriptions WHERE device_id = ?", id)
+      await this.chat.store.revokeDevice(id)
+      await this.changeKinds((all) => {
+        delete all[id]
+      })
+    })
   }
 
   /**
@@ -197,25 +216,32 @@ export class AdminPush {
    * takes a bot's ask when it chose `bot_ask`, and nothing else chat sends
    * (replies have no kind here). Anyone else's device takes what chat sends.
    */
-  accepts(deviceId: string, payload: { readonly type: string }): boolean {
-    const kinds = this.kindsOf(deviceId)
+  async accepts(deviceId: string, payload: { readonly type: string }): Promise<boolean> {
+    const kinds = await this.kindsOf(deviceId)
     if (!kinds) return true
     return payload.type === "ask" && kinds.bot_ask
   }
 
+  /** The admin's devices' subscriptions, each with its kinds; none for a device not lasso's. */
+  private async subscriptions(): Promise<ReadonlyArray<Sub & { kinds: Kinds }>> {
+    const person = await this.chat.adminPersonId()
+    const rows = await this.db.all<Sub>(
+      `SELECT s.device_id, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
+       JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
+      person,
+    )
+    const all = await this.allKinds()
+    return rows.flatMap((sub) => {
+      const kinds = AdminPush.kindsIn(all, sub.device_id)
+      return kinds ? [{ ...sub, kinds }] : []
+    })
+  }
+
   /** Sends a notice to every device that chose its kind; how many took it. */
   async send(kind: PushKind | "test", notice: Notice, only?: string): Promise<number> {
-    const person = this.chat.adminPersonId()
-    const subs = this.db
-      .query<Sub, [string]>(
-        `SELECT s.device_id, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
-         JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
-      )
-      .all(person)
-      .filter(
-        (sub) => (only === undefined || sub.device_id === only) && this.kindsOf(sub.device_id),
-      )
-      .filter((sub) => kind === "test" || this.kindsOf(sub.device_id)?.[kind])
+    const subs = (await this.subscriptions())
+      .filter((sub) => only === undefined || sub.device_id === only)
+      .filter((sub) => kind === "test" || sub.kinds[kind])
     let sent = 0
     for (const sub of subs) {
       const result = await this.chat.notifier.webpush.send(sub, JSON.stringify(notice), {
@@ -225,7 +251,7 @@ export class AdminPush {
       if (result === "sent") sent++
       // Only a push service saying the subscription is gone removes it.
       if (result === "gone") {
-        this.db.query("DELETE FROM chat_push_subscriptions WHERE device_id = ?").run(sub.device_id)
+        await this.db.run("DELETE FROM chat_push_subscriptions WHERE device_id = ?", sub.device_id)
       }
     }
     return sent
@@ -239,14 +265,7 @@ export class AdminPush {
    */
   async close(tags: ReadonlyArray<string>): Promise<number> {
     if (tags.length === 0) return 0
-    const person = this.chat.adminPersonId()
-    const subs = this.db
-      .query<Sub, [string]>(
-        `SELECT s.device_id, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
-         JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
-      )
-      .all(person)
-      .filter((sub) => this.kindsOf(sub.device_id) && !appleEndpoint(sub.endpoint))
+    const subs = (await this.subscriptions()).filter((sub) => !appleEndpoint(sub.endpoint))
     let sent = 0
     for (const sub of subs) {
       const result = await this.chat.notifier.webpush.send(sub, JSON.stringify({ close: tags }), {
@@ -255,15 +274,15 @@ export class AdminPush {
       })
       if (result === "sent") sent++
       if (result === "gone") {
-        this.db.query("DELETE FROM chat_push_subscriptions WHERE device_id = ?").run(sub.device_id)
+        await this.db.run("DELETE FROM chat_push_subscriptions WHERE device_id = ?", sub.device_id)
       }
     }
     return sent
   }
 
   /** A test notification to one device. */
-  test(id: string): Promise<number> {
-    this.device(id)
+  async test(id: string): Promise<number> {
+    await this.device(id)
     return this.send(
       "test",
       {
@@ -349,13 +368,43 @@ export function noticeOf(terminal: Terminal): { kind: PushKind; notice: Notice }
   return undefined
 }
 
+/** The tags notified and not yet closed, kept where every lasso on the database reads them. */
+export interface SentTags {
+  /** Reads them, lets `change` change them, and writes them back, as one step. */
+  change<T>(change: (all: Record<string, number>) => T): Promise<T>
+}
+
+/** SentTags in the database's `kv`. */
+export const sentTags = (db: Db, key = "push_sent_tags"): SentTags => ({
+  change: (change) =>
+    db.tx(async () => {
+      const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
+      let all: Record<string, number> = {}
+      try {
+        all = row ? (JSON.parse(row.value) as Record<string, number>) : {}
+      } catch {}
+      const before = JSON.stringify(all)
+      const result = change(all)
+      if (JSON.stringify(all) !== before) {
+        await db.run(
+          "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          key,
+          JSON.stringify(all),
+        )
+      }
+      return result
+    }),
+})
+
 export interface GateDeps {
   /** The Inbox as the server reads it now; undefined while it cannot tell (herdr-core away). */
-  readonly inbox: () => ReadonlyArray<InboxItem> | undefined
+  readonly inbox: () =>
+    | ReadonlyArray<InboxItem>
+    | undefined
+    | Promise<ReadonlyArray<InboxItem> | undefined>
   readonly send: (kind: PushKind, notice: Notice) => Promise<number>
   readonly close: (tags: ReadonlyArray<string>) => Promise<number>
-  /** The tags notified and not yet closed, kept where every lasso on the database reads them. */
-  readonly sent: { load(): Record<string, number>; save(all: Record<string, number>): void }
+  readonly sent: SentTags
   /** How long an agent's dialog must stay in the Inbox before it is pushed. */
   readonly settleMs?: number
   readonly log?: (line: string) => void
@@ -375,27 +424,26 @@ export class PushGate {
 
   constructor(private readonly deps: GateDeps) {}
 
-  private present(tag: string): boolean {
-    return this.deps.inbox()?.some((item) => inboxTag(item) === tag) === true
+  private async present(tag: string): Promise<boolean> {
+    return (await this.deps.inbox())?.some((item) => inboxTag(item) === tag) === true
   }
 
-  private mark(tag: string): void {
-    const all = this.deps.sent.load()
-    if (all[tag] !== undefined) return
-    all[tag] = Date.now()
-    this.deps.sent.save(all)
+  private mark(tag: string): Promise<void> {
+    return this.deps.sent.change((all) => {
+      all[tag] ??= Date.now()
+    })
   }
 
   /** Sends a notice now when its tag is in the Inbox; how many devices took it. */
   async send(kind: PushKind, notice: Notice): Promise<number> {
-    if (!this.present(notice.tag)) return 0
-    this.mark(notice.tag)
+    if (!(await this.present(notice.tag))) return 0
+    await this.mark(notice.tag)
     return this.deps.send(kind, notice)
   }
 
   /** Sends a notice once its tag has stayed in the Inbox for the settle time. */
-  offer(kind: PushKind, notice: Notice): void {
-    if (!this.present(notice.tag)) return
+  async offer(kind: PushKind, notice: Notice): Promise<void> {
+    if (!(await this.present(notice.tag))) return
     const before = this.waiting.get(notice.tag)
     if (before) clearTimeout(before)
     this.waiting.set(
@@ -408,9 +456,9 @@ export class PushGate {
   }
 
   /** Whether chat's notifier may push this tag (a bot's ask): only while it is in the Inbox. */
-  allows(tag: string): boolean {
-    if (!this.present(tag)) return false
-    this.mark(tag)
+  async allows(tag: string): Promise<boolean> {
+    if (!(await this.present(tag))) return false
+    await this.mark(tag)
     return true
   }
 
@@ -432,7 +480,7 @@ export class PushGate {
   }
 
   private async sweepOnce(): Promise<void> {
-    const inbox = this.deps.inbox()
+    const inbox = await this.deps.inbox()
     if (inbox === undefined) return
     const here = new Set(inbox.map(inboxTag))
     for (const [tag, timer] of this.waiting) {
@@ -440,11 +488,12 @@ export class PushGate {
       clearTimeout(timer)
       this.waiting.delete(tag)
     }
-    const all = this.deps.sent.load()
-    const gone = Object.keys(all).filter((tag) => !here.has(tag))
+    const gone = await this.deps.sent.change((all) => {
+      const left = Object.keys(all).filter((tag) => !here.has(tag))
+      for (const tag of left) delete all[tag]
+      return left
+    })
     if (gone.length === 0) return
-    for (const tag of gone) delete all[tag]
-    this.deps.sent.save(all)
     await this.deps.close(gone).catch(() => 0)
   }
 }

@@ -10,9 +10,10 @@
 // its connection in AsyncLocalStorage: every query made inside it, through
 // any `Db`, joins it.
 import { AsyncLocalStorage } from "node:async_hooks"
-import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs"
+import { dlopen, FFIType } from "bun:ffi"
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { PGlite } from "@electric-sql/pglite"
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket"
 // Embedded in the compiled binary (`with { type: "file" }`), which has no
@@ -87,7 +88,8 @@ const types = {
   }) as typeof pg.types.getTypeParser,
 }
 
-const value = (p: Param): unknown => (p === undefined ? null : typeof p === "boolean" ? (p ? 1 : 0) : p)
+const value = (p: Param): unknown =>
+  p === undefined ? null : typeof p === "boolean" ? (p ? 1 : 0) : p
 
 interface Open {
   client: pg.PoolClient
@@ -99,12 +101,18 @@ const current = new AsyncLocalStorage<Open>()
 
 /** A Db on a pool of connections to a PGlite socket (or any Postgres). */
 export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () => {}): Db {
-  const on = (): pg.Pool | pg.PoolClient => {
+  // pglite-socket keeps one connection's messages together only inside a
+  // transaction: outside one, two connections' Parse/Bind/Execute interleave
+  // ("bind message supplies 2 parameters, but prepared statement requires 1").
+  // So a query on its own runs in a transaction of its own.
+  const query = (sql: string, params: Param[]) => {
+    const run = (client: pg.PoolClient) => client.query(placeholders(sql), params.map(value))
     const open = current.getStore()
-    return open?.live ? open.client : pool
+    return open?.live
+      ? run(open.client)
+      : db.tx(async () => run((current.getStore() as Open).client))
   }
-  const query = (sql: string, params: Param[]) => on().query(placeholders(sql), params.map(value))
-  return {
+  const db: Db = {
     async get<T>(sql: string, ...params: Param[]) {
       return (await query(sql, params)).rows[0] as T | undefined
     },
@@ -115,7 +123,9 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
       return { changes: (await query(sql, params)).rowCount ?? 0 }
     },
     async exec(sql: string) {
-      await on().query(sql)
+      // One simple-protocol message, which the socket does not split.
+      const open = current.getStore()
+      await (open?.live ? open.client : pool).query(sql)
     },
     async tx<T>(fn: () => Promise<T>) {
       if (current.getStore()?.live) return fn()
@@ -141,12 +151,14 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
       await onClose()
     },
   }
+  return db
 }
 
 /** A pool on the socket in `folder`. */
 export function connectPool(folder: string, max = 4): pg.Pool {
   return new pg.Pool({
-    host: folder,
+    // A host that is not an absolute path is a host name to node-postgres.
+    host: resolve(folder),
     user: "postgres",
     database: "postgres",
     max,
@@ -157,7 +169,11 @@ export function connectPool(folder: string, max = 4): pg.Pool {
 }
 
 let assets:
-  | Promise<{ pgliteWasmModule: WebAssembly.Module; initdbWasmModule: WebAssembly.Module; fsBundle: Blob }>
+  | Promise<{
+      pgliteWasmModule: WebAssembly.Module
+      initdbWasmModule: WebAssembly.Module
+      fsBundle: Blob
+    }>
   | undefined
 
 /** PGlite's wasm and data, read once per process. */
@@ -168,6 +184,28 @@ export function pgliteAssets() {
     fsBundle: new Blob([await Bun.file(pgliteData).arrayBuffer()]),
   }))()
   return assets
+}
+
+let libc: { flock: (fd: number, op: number) => number } | undefined
+
+/**
+ * Takes `<dataDir>.lock` for this process, or throws. PGlite does not lock
+ * its data folder, and a second process opening it overwrites the first's
+ * writes; flock is let go by the kernel when the process ends, however it
+ * ends. Returns the descriptor, whose closing lets it go.
+ */
+function lockFolder(dataDir: string): number {
+  libc ??= dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+    flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  }).symbols
+  const fd = openSync(`${dataDir}.lock`, "a", 0o600)
+  const LOCK_EX = 2
+  const LOCK_NB = 4
+  if (libc.flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+    closeSync(fd)
+    throw new Error(`another process has the database at ${dataDir} open`)
+  }
+  return fd
 }
 
 export interface Owned {
@@ -190,6 +228,7 @@ export async function ownDb(options: {
 }): Promise<Owned> {
   const { dataDir, socketFolder } = options
   if (dataDir) mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+  const lock = dataDir ? lockFolder(dataDir) : undefined
   mkdirSync(socketFolder, { recursive: true, mode: 0o700 })
   const socket = join(socketFolder, SOCKET)
   // One left by a process that died: nothing listens on it.
@@ -199,7 +238,11 @@ export async function ownDb(options: {
     ...(options.load ? { loadDataDir: options.load } : {}),
     ...(await pgliteAssets()),
   })
-  const server = new PGLiteSocketServer({ db: pglite, path: socket, maxConnections: options.maxConnections ?? 32 })
+  const server = new PGLiteSocketServer({
+    db: pglite,
+    path: socket,
+    maxConnections: options.maxConnections ?? 32,
+  })
   await server.start()
   // It serves the secrets table: lasso's user alone may connect.
   chmodSync(socket, 0o600)
@@ -207,6 +250,7 @@ export async function ownDb(options: {
     await server.stop()
     await pglite.close()
     rmSync(socket, { force: true })
+    if (lock !== undefined) closeSync(lock)
   })
   return { db, pglite, socketFolder }
 }
@@ -221,7 +265,9 @@ export async function memoryDb(setup: (db: Db) => Promise<void>): Promise<Db> {
   let template = templates.get(setup)
   if (!template) {
     template = (async () => {
-      const made = await ownDb({ socketFolder: join(tmpdir(), `lasso-tpl-${process.pid}-${templates.size}`) })
+      const made = await ownDb({
+        socketFolder: join(tmpdir(), `lasso-tpl-${process.pid}-${templates.size}`),
+      })
       await setup(made.db)
       const dump = await made.pglite.dumpDataDir("none")
       await made.db.close()
@@ -248,12 +294,18 @@ export async function connectDb(socketFolder: string, max = 4): Promise<Db> {
  * transaction. A step is appended, never edited.
  */
 export async function migrate(db: Db, table: string, steps: readonly string[]): Promise<void> {
-  await db.exec(`CREATE TABLE IF NOT EXISTS ${table} (version BIGINT PRIMARY KEY, applied_at TEXT NOT NULL)`)
+  await db.exec(
+    `CREATE TABLE IF NOT EXISTS ${table} (version BIGINT PRIMARY KEY, applied_at TEXT NOT NULL)`,
+  )
   const row = await db.get<{ v: number | null }>(`SELECT MAX(version) AS v FROM ${table}`)
   for (let v = row?.v ?? 0; v < steps.length; v++) {
     await db.tx(async () => {
       await db.exec(steps[v] as string)
-      await db.run(`INSERT INTO ${table} (version, applied_at) VALUES (?, ?)`, v + 1, new Date().toISOString())
+      await db.run(
+        `INSERT INTO ${table} (version, applied_at) VALUES (?, ?)`,
+        v + 1,
+        new Date().toISOString(),
+      )
     })
   }
 }

@@ -17,7 +17,19 @@ import {
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "../src/cdp.ts"
 import { localFolder } from "../src/folder.ts"
 import { writeBotBrowsers } from "../src/handoff.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
+
+/**
+ * `p` once settled, as a function that answers or throws: bun's
+ * expect(p).rejects on a database call still pending waits up to seconds.
+ */
+const settled = <T>(p: Promise<T>): Promise<() => T> =>
+  p.then(
+    (value) => () => value,
+    (error: unknown) => () => {
+      throw error
+    },
+  )
 
 const dir = mkdtempSync(join(tmpdir(), "lasso-browsers-test-"))
 
@@ -80,24 +92,35 @@ test("a socks proxy is Chromium's proxy, and nothing is resolved past it", () =>
   expect(cappedCommand(["chrome"], { cpu: "200%", mem: "2G" }, false)).toEqual(["chrome"])
 })
 
-test("a browser's settings are checked, and one is the default for agents", () => {
-  const store = new BrowserStore(openStore(":memory:"))
+test("a browser's settings are checked, and one is the default for agents", async () => {
+  const db = await memoryStore()
+  const store = new BrowserStore(db)
   const base = { ...spec(), name: "Main" }
   const { id: _id, ...input } = base
-  expect(() => store.create({ ...input, proxy: "socks5://user:pw@h:1080" })).toThrow(/forwarder/)
-  expect(() => store.create({ ...input, proxy: "ftp://h:21" })).toThrow(/socks5/)
-  expect(() => store.create({ ...input, extraArgs: ["--user-data-dir=/x"] })).toThrow(/lasso's/)
-  expect(() => store.create({ ...input, extraArgs: ["rm -rf"] })).toThrow(/flag/)
-  expect(() => store.create({ ...input, grants: ["Not A Bot"] })).toThrow(/bot/)
-  expect(() => store.create({ ...input, kind: "remote" })).toThrow(/cdpUrl/)
-  const first = store.create({ ...input, defaultForAgents: true })
+  expect(await settled(store.create({ ...input, proxy: "socks5://user:pw@h:1080" }))).toThrow(
+    /forwarder/,
+  )
+  expect(await settled(store.create({ ...input, proxy: "ftp://h:21" }))).toThrow(/socks5/)
+  expect(await settled(store.create({ ...input, extraArgs: ["--user-data-dir=/x"] }))).toThrow(
+    /lasso's/,
+  )
+  expect(await settled(store.create({ ...input, extraArgs: ["rm -rf"] }))).toThrow(/flag/)
+  expect(await settled(store.create({ ...input, grants: ["Not A Bot"] }))).toThrow(/bot/)
+  expect(await settled(store.create({ ...input, kind: "remote" }))).toThrow(/cdpUrl/)
+  const first = await store.create({ ...input, defaultForAgents: true })
   expect(first).toMatchObject({ id: "main", grants: ["agents"] })
-  const second = store.create({ ...input, name: "Other", defaultForAgents: true })
-  expect(store.defaultForAgents()?.id).toBe(second.id)
-  expect(store.get("main")?.defaultForAgents).toBe(false)
-  const remote = store.create({ ...input, name: "Far", kind: "remote", cdpUrl: "http://h:9222/" })
+  const second = await store.create({ ...input, name: "Other", defaultForAgents: true })
+  expect((await store.defaultForAgents())?.id).toBe(second.id)
+  expect((await store.get("main"))?.defaultForAgents).toBe(false)
+  const remote = await store.create({
+    ...input,
+    name: "Far",
+    kind: "remote",
+    cdpUrl: "http://h:9222/",
+  })
   expect(remote.cdpUrl).toBe("http://h:9222")
-  expect(() => store.create({ ...input })).toThrow(/exists/)
+  expect(await settled(store.create({ ...input }))).toThrow(/exists/)
+  await db.close()
 })
 
 test("a token names its holder, is lasso's signature, and admits only while granted", () => {
@@ -153,10 +176,11 @@ const chromium = Bun.serve({
   },
 })
 
-const store = new BrowserStore(openStore(":memory:"))
+const db = await memoryStore()
+const store = new BrowserStore(db)
 const tokens = new BrowserTokens(join(dir, "door-key"))
 const manager = new BrowserManager(store, { dir })
-store.create({
+await store.create({
   ...spec(),
   id: "far",
   name: "Far",
@@ -178,9 +202,10 @@ const lasso = Bun.serve<CdpSocket>({
   websocket: { open: cdpOpen, message: cdpMessage, close: cdpClose },
 })
 
-afterAll(() => {
+afterAll(async () => {
   chromium.stop(true)
   lasso.stop(true)
+  await db.close()
 })
 
 const base = () => `http://127.0.0.1:${lasso.port}`

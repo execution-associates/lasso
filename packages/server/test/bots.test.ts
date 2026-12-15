@@ -1,8 +1,19 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Fleet, Terminal } from "@lasso/protocol"
 import { BotError, Bots, botArgv, type Core, type Environment } from "../src/bots.ts"
 import { InvalidMcpFile } from "../src/provision.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
+
+const dbs: Db[] = []
+afterEach(async () => {
+  await Promise.all(dbs.splice(0).map((db) => db.close()))
+})
+
+/** Waits until `done`, for what a pass does before herdr-core is reached. */
+const until = async (done: () => boolean): Promise<void> => {
+  for (let i = 0; i < 500 && !done(); i++) await new Promise((r) => setTimeout(r, 5))
+}
 
 const terminal = (address: string, bot: string): Terminal => ({
   address,
@@ -20,7 +31,7 @@ const terminal = (address: string, bot: string): Terminal => ({
   createdMs: 0,
 })
 
-function world(gatewayServers?: Core["gatewayServers"]) {
+async function world(gatewayServers?: Core["gatewayServers"]) {
   let clock = 1_000_000
   let connected = true
   let fail = false
@@ -96,7 +107,8 @@ function world(gatewayServers?: Core["gatewayServers"]) {
     },
     tap: async (spec) => (spec.machine ? undefined : tapped),
   }
-  const db = openStore(":memory:")
+  const db = await memoryStore()
+  dbs.push(db)
   const bots = new Bots(db, core, () => clock, 5)
   return {
     bots,
@@ -125,7 +137,7 @@ const spec = { name: "jess", folder: "/bots/jess" }
 // A bot loads only its own folder's MCP servers unless told otherwise.
 const mine = ["claude", "--strict-mcp-config", "--mcp-config", ".mcp.json"]
 
-test("the launch resumes only a bot that has run, and carries model, channel and args", () => {
+test("the launch resumes only a bot that has run, and carries model, channel and args", async () => {
   const full = {
     name: "j",
     folder: "/b",
@@ -147,21 +159,21 @@ test("the launch resumes only a bot that has run, and carries model, channel and
   expect(botArgv(full, true)[1]).toBe("--continue")
 })
 
-test("a bad name, a relative folder and a bad channel are refused", () => {
-  const { bots } = world()
-  expect(() => bots.save({ name: "Bad Name", folder: "/b" })).toThrow(BotError)
-  expect(() => bots.save({ name: "ok", folder: "relative" })).toThrow(BotError)
-  expect(() => bots.save({ name: "ok", folder: "/b", channel: "a b" })).toThrow(BotError)
+test("a bad name, a relative folder and a bad channel are refused", async () => {
+  const { bots } = await world()
+  await expect(bots.save({ name: "Bad Name", folder: "/b" })).rejects.toThrow(BotError)
+  await expect(bots.save({ name: "ok", folder: "relative" })).rejects.toThrow(BotError)
+  await expect(bots.save({ name: "ok", folder: "/b", channel: "a b" })).rejects.toThrow(BotError)
 })
 
 test("the supervisor starts a bot once, and brings it back resumed after a crash", async () => {
-  const { bots, runs, crash, advance } = world()
-  bots.save(spec)
+  const { bots, runs, crash, advance } = await world()
+  await bots.save(spec)
   await bots.tick()
   await bots.tick()
   expect(runs.length).toBe(1)
   expect(runs[0]?.argv).toEqual(mine)
-  expect(bots.list()[0]?.terminal).toBe("t1")
+  expect((await bots.list())[0]?.terminal).toBe("t1")
 
   advance(120_000)
   await bots.tick()
@@ -172,8 +184,8 @@ test("the supervisor starts a bot once, and brings it back resumed after a crash
 })
 
 test("a resume that dies at once is retried fresh, after the backoff", async () => {
-  const { bots, runs, crash, advance } = world()
-  bots.save(spec)
+  const { bots, runs, crash, advance } = await world()
+  await bots.save(spec)
   await bots.tick()
   advance(120_000)
   await bots.tick()
@@ -189,8 +201,8 @@ test("a resume that dies at once is retried fresh, after the backoff", async () 
 })
 
 test("a bot that cannot start backs off instead of spinning", async () => {
-  const { bots, runs, setFail, advance } = world()
-  bots.save(spec)
+  const { bots, runs, setFail, advance } = await world()
+  await bots.save(spec)
   setFail(true)
   for (let pass = 0; pass < 10; pass++) await bots.tick()
   expect(runs.length).toBe(1)
@@ -206,22 +218,22 @@ test("a bot that cannot start backs off instead of spinning", async () => {
 })
 
 test("a stopped bot is held, and starting it lets the supervisor have it again", async () => {
-  const { bots, runs, advance } = world()
-  bots.save(spec)
+  const { bots, runs, advance } = await world()
+  await bots.save(spec)
   await bots.tick()
   await bots.stop("jess")
-  expect(bots.list()[0]).toMatchObject({ held: true, terminal: null })
+  expect((await bots.list())[0]).toMatchObject({ held: true, terminal: null })
   advance(600_000)
   await bots.tick()
   expect(runs.length).toBe(1)
   await bots.start("jess")
-  expect(bots.list()[0]).toMatchObject({ held: false, terminal: "t2" })
+  expect((await bots.list())[0]).toMatchObject({ held: false, terminal: "t2" })
 })
 
 test("nothing starts while herdr-core is away, or for a bot that is not autostart", async () => {
-  const { bots, runs, setConnected } = world()
-  bots.save(spec)
-  bots.save({ name: "manual", folder: "/bots/manual", autostart: false })
+  const { bots, runs, setConnected } = await world()
+  await bots.save(spec)
+  await bots.save({ name: "manual", folder: "/bots/manual", autostart: false })
   setConnected(false)
   await bots.tick()
   expect(runs.length).toBe(0)
@@ -231,22 +243,22 @@ test("nothing starts while herdr-core is away, or for a bot that is not autostar
 })
 
 test("a bot on a machine runs there, and is found only there", async () => {
-  const { bots, runs, terminals } = world()
-  bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "sandbox" })
+  const { bots, runs, terminals } = await world()
+  await bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "sandbox" })
   terminals.push(terminal("t99", "boxed"))
   await bots.tick()
   expect(runs[0]?.on).toBe("sandbox")
-  expect(bots.list()[0]?.terminal).toBe("sandbox/t1")
+  expect((await bots.list())[0]?.terminal).toBe("sandbox/t1")
 })
 
 test("a bot on another machine runs in its folder there, under fnox driven there once it has a store", async () => {
-  const { bots, runs, stores } = world()
-  const saved = bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "eba-box" })
+  const { bots, runs, stores } = await world()
+  const saved = await bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "eba-box" })
   expect(saved.machine).toBe("eba-box")
   await bots.tick()
   expect(runs[0]).toMatchObject({ on: "eba-box", cwd: "/home/dev/bot", argv: mine })
   expect(runs[0]?.env).toEqual({ LASSO_SESSION: "1" })
-  await bots.environment("boxed").set("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+  await (await bots.environment("boxed")).set("CLAUDE_CODE_OAUTH_TOKEN", "tok")
   await bots.restart("boxed")
   expect(runs[1]?.argv).toEqual(["fnox", "exec", "--", "claude", "--continue", ...mine.slice(1)])
   expect(JSON.stringify(runs)).not.toContain("tok")
@@ -254,10 +266,11 @@ test("a bot on another machine runs in its folder there, under fnox driven there
 })
 
 test("references a bot had are moved into its store at its first launch, and dropped", async () => {
-  const { bots, db, runs, stores } = world()
-  bots.save({ name: "old", folder: "/bots/old" })
-  bots.save({ name: "old", folder: "/bots/old", model: "opus" })
-  db.query("UPDATE bots SET env = ? WHERE name = 'old'").run(
+  const { bots, db, runs, stores } = await world()
+  await bots.save({ name: "old", folder: "/bots/old" })
+  await bots.save({ name: "old", folder: "/bots/old", model: "opus" })
+  await db.run(
+    "UPDATE bots SET env = ? WHERE name = 'old'",
     JSON.stringify({
       GH_TOKEN: "fnox:GH_TOKEN",
       COPY: "fnox:GH_TOKEN",
@@ -275,9 +288,7 @@ test("references a bot had are moved into its store at its first launch, and dro
     HOME_URL: { value: "resolved(env:HOME_URL)", secret: true },
     MODE: { value: "quiet", secret: false },
   })
-  expect(db.query<{ env: string }, []>("SELECT env FROM bots WHERE name = 'old'").get()?.env).toBe(
-    "{}",
-  )
+  expect((await db.get<{ env: string }>("SELECT env FROM bots WHERE name = 'old'"))?.env).toBe("{}")
   expect(runs[0]?.argv).toEqual([
     "fnox",
     "exec",
@@ -288,62 +299,62 @@ test("references a bot had are moved into its store at its first launch, and dro
     ...mine.slice(1),
   ])
   // A settings save never touches the store nor what is waiting to move.
-  expect(JSON.stringify(bots.list())).not.toContain("resolved(")
+  expect(JSON.stringify(await bots.list())).not.toContain("resolved(")
 })
 
 test("a bot elsewhere has the references it had moved into its store there, like any other", async () => {
-  const { bots, db, runs, stores } = world()
-  bots.save({ name: "far", folder: "/home/me/far", machine: "box" })
-  db.query("UPDATE bots SET env = ? WHERE name = 'far'").run(JSON.stringify({ A: "env:A" }))
+  const { bots, db, runs, stores } = await world()
+  await bots.save({ name: "far", folder: "/home/me/far", machine: "box" })
+  await db.run("UPDATE bots SET env = ? WHERE name = 'far'", JSON.stringify({ A: "env:A" }))
   await bots.tick()
   expect(stores.get("far")?.get("A")?.value).toBe("resolved(env:A)")
   expect(runs[0]).toMatchObject({ on: "box", cwd: "/home/me/far" })
 })
 
 test("a launch that fails is said on the bot until one takes", async () => {
-  const { bots, setFail, advance } = world()
-  bots.save(spec)
+  const { bots, setFail, advance } = await world()
+  await bots.save(spec)
   setFail(true)
   await bots.tick()
-  expect(bots.get("jess").error).toBe("cannot start")
+  expect((await bots.get("jess")).error).toBe("cannot start")
   setFail(false)
   advance(5_000)
   await bots.tick()
-  expect(bots.get("jess")).toMatchObject({ error: null, terminal: "t1" })
+  expect(await bots.get("jess")).toMatchObject({ error: null, terminal: "t1" })
 })
 
 test("a restart ends the session and resumes it, also for a held bot", async () => {
-  const { bots, runs, terminals } = world()
-  bots.save(spec)
+  const { bots, runs, terminals } = await world()
+  await bots.save(spec)
   await bots.tick()
   await bots.stop("jess")
   expect(terminals.length).toBe(0)
   await bots.restart("jess")
   expect(terminals.length).toBe(1)
   expect(runs.at(-1)?.argv).toContain("--continue")
-  expect(bots.get("jess").held).toBe(false)
+  expect((await bots.get("jess")).held).toBe(false)
 })
 
-test("a bot inherits the person's connectors only when that is turned off on purpose", () => {
-  const { bots } = world()
-  expect(botArgv(bots.save({ name: "a", folder: "/b" }), false)).toEqual(mine)
-  expect(botArgv(bots.save({ name: "a", folder: "/b", ownMcpOnly: false }), false)).toEqual([
+test("a bot inherits the person's connectors only when that is turned off on purpose", async () => {
+  const { bots } = await world()
+  expect(botArgv(await bots.save({ name: "a", folder: "/b" }), false)).toEqual(mine)
+  expect(botArgv(await bots.save({ name: "a", folder: "/b", ownMcpOnly: false }), false)).toEqual([
     "claude",
   ])
 })
 
 test("a bot is launched with the lasso mod when it is installed", async () => {
-  const { bots, runs } = world()
-  bots.save({ name: "modded", folder: "/bots/modded" })
+  const { bots, runs } = await world()
+  await bots.save({ name: "modded", folder: "/bots/modded" })
   await bots.tick()
   expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
 })
 
 test("a bot's profile is its session's environment; on none, only LASSO_SESSION", async () => {
-  const { bots, runs } = world()
-  bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
-  bots.save({ name: "plain", folder: "/bots/plain" })
-  bots.save({ name: "lost", folder: "/bots/lost", profile: "gone" })
+  const { bots, runs } = await world()
+  await bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
+  await bots.save({ name: "plain", folder: "/bots/plain" })
+  await bots.save({ name: "lost", folder: "/bots/lost", profile: "gone" })
   await bots.tick()
   const env = (name: string) =>
     runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
@@ -351,12 +362,14 @@ test("a bot's profile is its session's environment; on none, only LASSO_SESSION"
   expect(env("plain")).toEqual({ LASSO_SESSION: "1" })
   // A profile that does not exist fails the launch, saying why.
   expect(env("lost")).toBeUndefined()
-  expect(bots.list().find((one) => one.name === "lost")?.error).toBe("no model profile gone")
-  expect(() => bots.save({ name: "x", folder: "/b", profile: "Bad Name" })).toThrow()
+  expect((await bots.list()).find((one) => one.name === "lost")?.error).toBe(
+    "no model profile gone",
+  )
+  await expect(bots.save({ name: "x", folder: "/b", profile: "Bad Name" })).rejects.toThrow()
 })
 
 test("a store naming a variable its profile sets fails the launch, since fnox exec would win", async () => {
-  const { bots, runs, stores } = world()
+  const { bots, runs, stores } = await world()
   stores.set(
     "moved",
     new Map([
@@ -364,19 +377,21 @@ test("a store naming a variable its profile sets fails the launch, since fnox ex
       ["GH_TOKEN", { value: "t", secret: true }],
     ]),
   )
-  bots.save({ name: "moved", folder: "/bots/moved", profile: "economy" })
+  await bots.save({ name: "moved", folder: "/bots/moved", profile: "economy" })
   await bots.tick()
   expect(runs).toHaveLength(0)
-  expect(bots.list().find((one) => one.name === "moved")?.error).toContain("ANTHROPIC_MODEL")
+  expect((await bots.list()).find((one) => one.name === "moved")?.error).toContain(
+    "ANTHROPIC_MODEL",
+  )
   // Once it is gone from the store, the bot starts on its profile.
   stores.get("moved")?.delete("ANTHROPIC_MODEL")
   await bots.start("moved")
   expect(runs[0]?.env).toMatchObject({ ANTHROPIC_MODEL: "deepseek/v4-flash" })
 })
 
-test("a bot with several channels loads them all, its main one first, each once", () => {
-  const { bots } = world()
-  const saved = bots.save({
+test("a bot with several channels loads them all, its main one first, each once", async () => {
+  const { bots } = await world()
+  const saved = await bots.save({
     name: "many",
     folder: "/bots/many",
     channel: "lasso-chat",
@@ -389,12 +404,12 @@ test("a bot with several channels loads them all, its main one first, each once"
     "--dangerously-load-development-channels=server:gmail-channel",
     "--dangerously-load-development-channels=server:hotline",
   ])
-  expect(() => bots.save({ name: "x", folder: "/b", channels: ["bad name"] })).toThrow()
+  await expect(bots.save({ name: "x", folder: "/b", channels: ["bad name"] })).rejects.toThrow()
 })
 
 test("a start by hand whose resume dies at once starts fresh", async () => {
-  const w = world()
-  w.bots.save({ ...spec, autostart: false })
+  const w = await world()
+  await w.bots.save({ ...spec, autostart: false })
   await w.bots.start("jess")
   w.crash()
   await w.bots.start("jess")
@@ -407,8 +422,8 @@ test("a start by hand whose resume dies at once starts fresh", async () => {
 })
 
 test("a start by hand that takes is left alone", async () => {
-  const w = world()
-  w.bots.save({ ...spec, autostart: false })
+  const w = await world()
+  await w.bots.save({ ...spec, autostart: false })
   await w.bots.start("jess")
   w.crash()
   await w.bots.start("jess")
@@ -420,8 +435,8 @@ const resumes = (run: Record<string, unknown> | undefined) =>
   ((run?.argv ?? []) as ReadonlyArray<string>).includes("--continue")
 
 test("a resume that dies at once starts fresh even once the backoff is past the window", async () => {
-  const w = world()
-  w.bots.save(spec)
+  const w = await world()
+  await w.bots.save(spec)
   await w.bots.tick()
   w.advance(120_000)
   await w.bots.tick()
@@ -447,11 +462,11 @@ test("a resume that dies at once starts fresh even once the backoff is past the 
 })
 
 test("a bot stopped while its launch is on its way does not stay up", async () => {
-  const w = world()
-  w.bots.save(spec)
+  const w = await world()
+  await w.bots.save(spec)
   const open = w.hold()
   const pass = w.bots.tick()
-  await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(() => w.runs.length > 0)
   await w.bots.stop("jess")
   open()
   await pass
@@ -460,13 +475,13 @@ test("a bot stopped while its launch is on its way does not stay up", async () =
 })
 
 test("a start by hand while the supervisor is launching starts the bot once", async () => {
-  const w = world()
-  w.bots.save(spec)
+  const w = await world()
+  await w.bots.save(spec)
   const open = w.hold()
   const pass = w.bots.tick()
-  await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(() => w.runs.length > 0)
   const started = w.bots.start("jess")
-  await new Promise((resolve) => setTimeout(resolve, 5))
+  await new Promise((resolve) => setTimeout(resolve, 50))
   open()
   await Promise.all([pass, started])
   expect(w.terminals.length).toBe(1)
@@ -474,17 +489,18 @@ test("a start by hand while the supervisor is launching starts the bot once", as
 })
 
 test("a hold keeps the supervisor from bringing a bot back, without stopping it", async () => {
-  const w = world()
-  w.bots.save(spec)
+  const w = await world()
+  await w.bots.save(spec)
   await w.bots.tick()
   expect(w.runs.length).toBe(1)
   // Held for an hour (alerts.ts): still running, and not brought back once gone.
-  const until = Math.floor((1_000_000 + 3_600_000) / 1000)
-  w.db
-    .query("UPDATE bots SET hold_until = ?, hold_reason = 'deploy' WHERE name = 'jess'")
-    .run(until)
-  expect(w.bots.get("jess").hold).toEqual({
-    until: new Date(until * 1000).toISOString(),
+  const holdUntil = Math.floor((1_000_000 + 3_600_000) / 1000)
+  await w.db.run(
+    "UPDATE bots SET hold_until = ?, hold_reason = 'deploy' WHERE name = 'jess'",
+    holdUntil,
+  )
+  expect((await w.bots.get("jess")).hold).toEqual({
+    until: new Date(holdUntil * 1000).toISOString(),
     reason: "deploy",
   })
   expect(w.terminals.length).toBe(1)
@@ -496,7 +512,7 @@ test("a hold keeps the supervisor from bringing a bot back, without stopping it"
   w.advance(3_600_000)
   await w.bots.tick()
   expect(w.runs.length).toBe(2)
-  expect(w.bots.get("jess").hold).toBeNull()
+  expect((await w.bots.get("jess")).hold).toBeNull()
 })
 
 const tapEnvFake = {
@@ -508,14 +524,14 @@ const tapEnvFake = {
 }
 
 test("a bot on this machine goes out through the tap while it is up, labelled so", async () => {
-  const { bots, runs, setTap } = world()
-  bots.save({ name: "direct", folder: "/bots/direct" })
+  const { bots, runs, setTap } = await world()
+  await bots.save({ name: "direct", folder: "/bots/direct" })
   await bots.tick()
   expect(runs[0]?.env).toEqual({ LASSO_SESSION: "1" })
   expect(runs[0]?.labels).not.toHaveProperty("lasso.tap")
   setTap(tapEnvFake)
-  bots.save({ name: "tapped", folder: "/bots/tapped" })
-  bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
+  await bots.save({ name: "tapped", folder: "/bots/tapped" })
+  await bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
   await bots.tick()
   const run = (name: string) =>
     runs.find((one) => (one.labels as Record<string, string>)["lasso.bot"] === name)
@@ -526,7 +542,7 @@ test("a bot on this machine goes out through the tap while it is up, labelled so
 })
 
 test("a bot goes out directly on another endpoint, or when its store sets the tap's variables", async () => {
-  const { bots, runs, stores, setTap } = world()
+  const { bots, runs, stores, setTap } = await world()
   setTap(tapEnvFake)
   stores.set("proxied", new Map([["HTTPS_PROXY", { value: "http://corp:3128", secret: false }]]))
   // Not set by the tap now (no host is listed), but one it may set: its store's own wins.
@@ -537,12 +553,12 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
     "elsewhere",
     new Map([["ANTHROPIC_BASE_URL", { value: "https://gw.example", secret: false }]]),
   )
-  bots.save({ name: "gw", folder: "/bots/gw", profile: "gateway" })
-  bots.save({ name: "proxied", folder: "/bots/proxied" })
-  bots.save({ name: "elsewhere", folder: "/bots/elsewhere" })
-  bots.save({ name: "far", folder: "/bots/far", machine: "macmini" })
-  bots.save({ name: "bundled", folder: "/bots/bundled" })
-  bots.save({ name: "unlisted", folder: "/bots/unlisted" })
+  await bots.save({ name: "gw", folder: "/bots/gw", profile: "gateway" })
+  await bots.save({ name: "proxied", folder: "/bots/proxied" })
+  await bots.save({ name: "elsewhere", folder: "/bots/elsewhere" })
+  await bots.save({ name: "far", folder: "/bots/far", machine: "macmini" })
+  await bots.save({ name: "bundled", folder: "/bots/bundled" })
+  await bots.save({ name: "unlisted", folder: "/bots/unlisted" })
   await bots.tick()
   expect(runs).toHaveLength(6)
   for (const run of runs) {
@@ -553,8 +569,8 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
 
 test("the supervisor reconciles gateway servers on each launch and records the names it handed over", async () => {
   let names = ["notion", "skills"]
-  const { bots, runs, advance, crash } = world(async () => names)
-  bots.save(spec)
+  const { bots, runs, advance, crash } = await world(async () => names)
+  await bots.save(spec)
   await bots.tick()
   expect(runs[0]?.labels).toMatchObject({ "lasso.gatewayServers": "notion,skills" })
   advance(120_000)
@@ -567,10 +583,10 @@ test("the supervisor reconciles gateway servers on each launch and records the n
 
 test("a malformed MCP file or failed gateway write does not block strict bot launches", async () => {
   for (const error of [new InvalidMcpFile("invalid .mcp.json", 409), new Error("private detail")]) {
-    const { bots, runs } = world(async () => {
+    const { bots, runs } = await world(async () => {
       throw error
     })
-    bots.save(spec)
+    await bots.save(spec)
     await bots.tick()
     expect(runs).toHaveLength(1)
     expect(runs[0]?.labels).not.toHaveProperty("lasso.gatewayServers")

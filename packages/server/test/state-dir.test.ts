@@ -15,10 +15,13 @@ afterEach(() => {
 })
 
 const home = () => mkdtempSync(join(tmpdir(), "lasso-state-dir-"))
+/** A database from before Postgres: SQLite's lasso.db, which the first start imports and leaves. */
 const database = (dir: string) => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, "lasso.db"), "")
 }
+/** Postgres's data folder, which the lasso that owns the database keeps there. */
+const postgres = (dir: string) => mkdirSync(join(dir, "pg"), { recursive: true })
 
 test("a new install keeps its state in ~/.lasso/state", () => {
   const h = home()
@@ -39,6 +42,21 @@ test("once the database is in ~/.lasso/state, that is the state", () => {
   database(join(h, ".lasso/state"))
   // What deploy/host/migrate-names.sh leaves: the earlier name, a link.
   symlinkSync("state", join(h, ".lasso/next"))
+  expect(stateDir(h)).toBe(join(h, ".lasso/state"))
+})
+
+test("an install on ~/.lasso/next keeps running on its Postgres once lasso.db is gone", () => {
+  const h = home()
+  postgres(join(h, ".lasso/next"))
+  expect(stateDir(h)).toBe(join(h, ".lasso/next"))
+  mkdirSync(join(h, ".lasso/state"))
+  expect(stateDir(h)).toBe(join(h, ".lasso/next"))
+})
+
+test("Postgres in ~/.lasso/state makes it the state, whatever ~/.lasso/next holds", () => {
+  const h = home()
+  database(join(h, ".lasso/next"))
+  postgres(join(h, ".lasso/state"))
   expect(stateDir(h)).toBe(join(h, ".lasso/state"))
 })
 

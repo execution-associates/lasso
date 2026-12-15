@@ -32,6 +32,14 @@ rolled back.
   every caller goes through the socket, the process that owns PGlite included.
 - A consequence: code inside a transaction that awaits a query on another
   connection waits forever. A transaction uses its own client and nothing else.
+- **Outside a transaction the socket does not keep a connection's messages
+  together:** two connections' extended-protocol queries (Parse, Bind,
+  Execute) interleave, and one fails with "bind message supplies 2
+  parameters, but prepared statement "" requires 1" or "unnamed prepared
+  statement does not exist". About one chat test in 200 hit it. So every
+  query with parameters runs inside a transaction (`BEGIN`, query, `COMMIT`
+  on one connection), which the socket serves to its end. A simple-protocol
+  query (no parameters) is one message and is not split.
 
 ## effect-dbos
 

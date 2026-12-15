@@ -23,7 +23,9 @@ afterEach(async () => {
 })
 
 test("? placeholders are numbered, outside quotes and comments", () => {
-  expect(placeholders("SELECT * FROM t WHERE a = ? AND b = ?")).toBe("SELECT * FROM t WHERE a = $1 AND b = $2")
+  expect(placeholders("SELECT * FROM t WHERE a = ? AND b = ?")).toBe(
+    "SELECT * FROM t WHERE a = $1 AND b = $2",
+  )
   expect(placeholders("SELECT '?', \"a?\" -- why?\nFROM t WHERE x = ?")).toBe(
     "SELECT '?', \"a?\" -- why?\nFROM t WHERE x = $1",
   )
@@ -32,11 +34,27 @@ test("? placeholders are numbered, outside quotes and comments", () => {
 
 test("rows come back as SQLite gave them: numbers for integers, 1/0 for truths", async () => {
   const db = await fresh()
-  const { changes } = await db.run("INSERT INTO t (name, n, flag) VALUES (?, ?, ?), (?, ?, ?)", "a", 2 ** 40, true, "b", 1, undefined)
+  const { changes } = await db.run(
+    "INSERT INTO t (name, n, flag) VALUES (?, ?, ?), (?, ?, ?)",
+    "a",
+    2 ** 40,
+    true,
+    "b",
+    1,
+    undefined,
+  )
   expect(changes).toBe(2)
-  expect(await db.get("SELECT name, n, flag FROM t WHERE name = ?", "a")).toEqual({ name: "a", n: 2 ** 40, flag: 1 })
+  expect(await db.get("SELECT name, n, flag FROM t WHERE name = ?", "a")).toEqual({
+    name: "a",
+    n: 2 ** 40,
+    flag: 1,
+  })
   expect(await db.get("SELECT flag FROM t WHERE name = ?", "b")).toEqual({ flag: null })
-  expect(await db.get("SELECT COUNT(*) AS n, SUM(n) AS s, 1 = 1 AS yes FROM t")).toEqual({ n: 2, s: 2 ** 40 + 1, yes: 1 })
+  expect(await db.get("SELECT COUNT(*) AS n, SUM(n) AS s, 1 = 1 AS yes FROM t")).toEqual({
+    n: 2,
+    s: 2 ** 40 + 1,
+    yes: 1,
+  })
   expect(await db.get("SELECT * FROM t WHERE name = ?", "none")).toBeUndefined()
 })
 
@@ -53,7 +71,9 @@ test("a transaction commits, rolls back on a throw, and every query inside joins
       throw new Error("no")
     }),
   ).rejects.toThrow("no")
-  expect((await db.all<{ name: string }>("SELECT name FROM t ORDER BY id")).map((r) => r.name)).toEqual(["in", "nested"])
+  expect(
+    (await db.all<{ name: string }>("SELECT name FROM t ORDER BY id")).map((r) => r.name),
+  ).toEqual(["in", "nested"])
 })
 
 test("concurrent read-modify-write transactions lose no update", async () => {
@@ -95,4 +115,23 @@ test("another process connects to the socket, and waits for an open transaction"
 
 test("connecting where nothing is served says so", async () => {
   await expect(connectDb(join(tmpdir(), "nothing-here"))).rejects.toThrow("is lasso running?")
+})
+
+test("one process at a time owns a data folder: a second is refused, not let overwrite it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pg-lock-"))
+  try {
+    const first = await ownDb({ dataDir: join(dir, "pg"), socketFolder: join(dir, "a") })
+    const second = await ownDb({ dataDir: join(dir, "pg"), socketFolder: join(dir, "b") }).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(String(second)).toContain("another process has the database")
+    await first.db.close()
+    // Let go: the next owner opens it, with what the first wrote.
+    const third = await ownDb({ dataDir: join(dir, "pg"), socketFolder: join(dir, "c") })
+    expect(await third.db.get("SELECT 1 AS ok")).toEqual({ ok: 1 })
+    await third.db.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

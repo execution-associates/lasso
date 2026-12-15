@@ -11,9 +11,9 @@ import { SettingError, serverSettings } from "./server-settings.ts"
 const S = Schema
 
 export interface ServerSettingDeps {
-  readonly view: () => unknown
+  readonly view: () => Promise<unknown>
   /** Changes settings (name → value, "" unsets); answers the names changed. */
-  readonly set: (change: Readonly<Record<string, string>>) => ReadonlyArray<string>
+  readonly set: (change: Readonly<Record<string, string>>) => Promise<ReadonlyArray<string>>
   /**
    * Finds or makes lasso's own Access application through the Cloudflare API,
    * then sets the team, its audience and (when none is set) the listener's port.
@@ -67,7 +67,7 @@ export const toolsFor = <T extends { readonly name: string }>(
 const localOnly = new Set(serverSettings.filter((one) => one.localOnly).map((one) => one.name))
 
 export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<LassoAction> {
-  const change = (settings: Readonly<Record<string, string>>, access: boolean) => {
+  const change = async (settings: Readonly<Record<string, string>>, access: boolean) => {
     for (const name of Object.keys(settings)) {
       if (localOnly.has(name) !== access) {
         throw new ActionError(
@@ -79,7 +79,8 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
       }
     }
     try {
-      return { changed: deps.set(settings), ...(deps.view() as object) }
+      const changed = await deps.set(settings)
+      return { changed, ...((await deps.view()) as object) }
     } catch (error) {
       if (error instanceof SettingError) throw new ActionError(error.message)
       throw error
@@ -90,7 +91,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: "get_server_settings",
       description:
-        "Lasso's own settings (Settings › Server), kept in lasso.db: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/lasso.env.",
+        "Lasso's own settings (Settings › Server), kept in lasso's database: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/lasso.env.",
       method: "GET",
       path: "server-settings",
       run: () => deps.view(),

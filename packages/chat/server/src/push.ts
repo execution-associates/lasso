@@ -38,7 +38,7 @@ export interface PushOptions {
    * Whether a device takes this notification: the host's own choice per
    * device (lasso's admin devices choose by kind). Every device does when unset.
    */
-  deviceAccepts?: (deviceId: string, payload: PushPayload) => boolean
+  deviceAccepts?: (deviceId: string, payload: PushPayload) => boolean | Promise<boolean>
 }
 
 const b64url = (bytes: ArrayBuffer | Uint8Array): string =>
@@ -149,7 +149,7 @@ export class WebPush implements Transport {
 
   private keys(): Promise<Vapid> {
     this.vapid ??= (async () => {
-      let stored = this.store.setting("vapid_jwk")
+      let stored = await this.store.setting("vapid_jwk")
       if (!stored) {
         const pair = (await crypto.subtle.generateKey(
           { name: "ECDSA", namedCurve: "P-256" },
@@ -157,7 +157,7 @@ export class WebPush implements Transport {
           ["sign"],
         )) as CryptoKeyPair
         // If another process made one first, that one is kept and used.
-        stored = this.store.settingOnce(
+        stored = await this.store.settingOnce(
           "vapid_jwk",
           JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey)),
         )
@@ -282,41 +282,39 @@ export class Notifier {
   }
 
   /** Records where to push this device. One subscription per device; a new one replaces it. */
-  subscribe(
+  async subscribe(
     auth: DeviceAuth,
     req: { transport?: "webpush"; endpoint: string; keys: { p256dh: string; auth: string } },
-  ): void {
+  ): Promise<void> {
     const endpoint = checkEndpoint(req.endpoint)
     if (!p256(req.keys.p256dh) || !/^[A-Za-z0-9_-]{16,44}$/.test(req.keys.auth)) {
       throw invalid("keys are not a Web Push subscription's p256dh and auth.")
     }
-    this.db
-      .query(
-        `INSERT INTO chat_push_subscriptions (device_id, transport, endpoint, p256dh, auth, created_at)
+    await this.db.run(
+      `INSERT INTO chat_push_subscriptions (device_id, transport, endpoint, p256dh, auth, created_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (device_id) DO UPDATE SET transport = excluded.transport,
            endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth`,
-      )
-      .run(
-        auth.deviceId,
-        req.transport ?? "webpush",
-        endpoint,
-        req.keys.p256dh,
-        req.keys.auth,
-        this.store.iso(),
-      )
+      auth.deviceId,
+      req.transport ?? "webpush",
+      endpoint,
+      req.keys.p256dh,
+      req.keys.auth,
+      this.store.iso(),
+    )
   }
 
-  unsubscribe(auth: DeviceAuth): void {
-    this.db.query("DELETE FROM chat_push_subscriptions WHERE device_id = ?").run(auth.deviceId)
+  async unsubscribe(auth: DeviceAuth): Promise<void> {
+    await this.db.run("DELETE FROM chat_push_subscriptions WHERE device_id = ?", auth.deviceId)
   }
 
   /** Whether this device has a subscription. The subscription itself is never read back. */
-  subscribed(auth: DeviceAuth): boolean {
+  async subscribed(auth: DeviceAuth): Promise<boolean> {
     return (
-      this.db
-        .query("SELECT 1 FROM chat_push_subscriptions WHERE device_id = ?")
-        .get(auth.deviceId) !== null
+      (await this.db.get(
+        "SELECT 1 FROM chat_push_subscriptions WHERE device_id = ?",
+        auth.deviceId,
+      )) !== undefined
     )
   }
 
@@ -347,61 +345,65 @@ export class Notifier {
   private async pass(): Promise<number> {
     const now = this.store.clock()
     // A pass that died mid-send left rows taken: give them back.
-    this.db
-      .query(
-        "UPDATE chat_notifications SET state = 'pending' WHERE state = 'sending' AND updated_ms < ?",
-      )
-      .run(now - 5 * 60_000)
-    const due = this.db
-      .query<Due, [number, number]>(
-        `UPDATE chat_notifications SET state = 'sending', updated_ms = ?
+    await this.db.run(
+      "UPDATE chat_notifications SET state = 'pending' WHERE state = 'sending' AND updated_ms < ?",
+      now - 5 * 60_000,
+    )
+    const due = await this.db.all<Due>(
+      `UPDATE chat_notifications SET state = 'sending', updated_ms = ?
          WHERE state = 'pending' AND not_before <= ?
          RETURNING id, person_id, bot_id, kind, ref, payload, attempts`,
-      )
-      .all(now, now)
+      now,
+      now,
+    )
     let sent = 0
     for (const n of due.toSorted((a, b) => a.id - b.id)) {
       const state = await this.deliver(n)
       if (state === "sent") sent++
       const at = this.store.clock()
-      this.db
-        .query(
-          `UPDATE chat_notifications SET state = ?, attempts = attempts + 1, updated_ms = ?,
-             not_before = CASE WHEN ? = 'pending' THEN ? ELSE not_before END WHERE id = ?`,
-        )
-        // A push service that failed is asked again later, each time after a longer wait.
-        .run(state, at, state, at + RETRY_MS * 2 ** n.attempts, n.id)
+      // A push service that failed is asked again later, each time after a longer wait.
+      await this.db.run(
+        `UPDATE chat_notifications SET state = ?, attempts = attempts + 1, updated_ms = ?,
+           not_before = CASE WHEN ?::text = 'pending' THEN ?::bigint ELSE not_before END WHERE id = ?`,
+        state,
+        at,
+        state,
+        at + RETRY_MS * 2 ** n.attempts,
+        n.id,
+      )
     }
     return sent
   }
 
   /** What stands now decides: access may have changed, or the ask closed, while this waited. */
-  private current(n: Due): boolean {
-    const holds = this.db
-      .query(
-        `SELECT 1 FROM chat_grants g JOIN chat_people p ON p.id = g.person_id
+  private async current(n: Due): Promise<boolean> {
+    const holds = await this.db.get(
+      `SELECT 1 FROM chat_grants g JOIN chat_people p ON p.id = g.person_id
          WHERE g.person_id = ? AND g.bot_id = ? AND p.disabled = 0`,
-      )
-      .get(n.person_id, n.bot_id)
+      n.person_id,
+      n.bot_id,
+    )
     if (!holds) return false
     if (n.kind !== "ask") return true
-    this.store.expireAsks()
+    await this.store.expireAsks()
     return (
-      this.db.query("SELECT 1 FROM chat_asks WHERE id = ? AND state = 'open'").get(n.ref) !== null
+      (await this.db.get("SELECT 1 FROM chat_asks WHERE id = ? AND state = 'open'", n.ref)) !==
+      undefined
     )
   }
 
   private async deliver(n: Due): Promise<"sent" | "skipped" | "pending" | "failed"> {
-    if (!this.current(n)) return "skipped"
-    const subs = this.db
-      .query<Subscription & { device_id: string; transport: string }, [string]>(
-        `SELECT s.device_id, s.transport, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
+    if (!(await this.current(n))) return "skipped"
+    const subs = await this.db.all<Subscription & { device_id: string; transport: string }>(
+      `SELECT s.device_id, s.transport, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
          JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
-      )
-      .all(n.person_id)
+      n.person_id,
+    )
     const payload = JSON.parse(n.payload) as PushPayload
     const accepts = this.accepts
-    const taking = accepts ? subs.filter((sub) => accepts(sub.device_id, payload)) : subs
+    const taking: typeof subs = []
+    for (const sub of subs)
+      if (!accepts || (await accepts(sub.device_id, payload))) taking.push(sub)
     if (taking.length === 0) return "skipped"
     const urgent = payload.type === "ask"
     // A relayed approval is worth nothing once its two minutes are up.
@@ -418,7 +420,7 @@ export class Notifier {
       else if (result === "retry") retry = true
       // Only a push service saying the subscription is gone removes it.
       else
-        this.db.query("DELETE FROM chat_push_subscriptions WHERE device_id = ?").run(sub.device_id)
+        await this.db.run("DELETE FROM chat_push_subscriptions WHERE device_id = ?", sub.device_id)
     }
     if (reached) return "sent"
     if (!retry) return "skipped"

@@ -37,7 +37,7 @@ export interface AgentAskDeps {
    * The open asks of the bot a terminal runs, as chat holds them (a bot's ask
    * is chat's), and none for any other terminal: `/asks` in a bot's session.
    */
-  readonly botAsks?: (address: string) => ReadonlyArray<unknown>
+  readonly botAsks?: (address: string) => Promise<ReadonlyArray<unknown>>
 }
 
 /** The shape of a terminal's address: `t7`, `machine/t7`. */
@@ -229,25 +229,25 @@ export async function serveAgentAsks(
         const limit = Number(url.searchParams.get("limit") ?? 100)
         if (!(days > 0 && days <= 90)) throw new AskError("days is from 1 to 90")
         if (!(limit >= 1)) throw new AskError("limit is 1 or more")
-        return json({ asks: asks.listClosed(days, limit) })
+        return json({ asks: await asks.listClosed(days, limit) })
       }
-      return json({ asks: asks.listOpen() })
+      return json({ asks: await asks.listOpen() })
     }
     if (parts.length === 2 && parts[0] !== "mine" && method === "POST") {
       const [id, verb] = parts as [string, string]
       if (verb === "answer") {
         const b = await body(request)
         return json({
-          ask: asks.answer(id, {
+          ask: await asks.answer(id, {
             choice: optionalString(b.choice, "choice"),
             other: optionalString(b.other, "other"),
           }),
         })
       }
-      if (verb === "drop") return json({ ask: asks.drop(id) })
-      if (verb === "reopen") return json({ ask: asks.reopen(id) })
+      if (verb === "drop") return json({ ask: await asks.drop(id) })
+      if (verb === "reopen") return json({ ask: await asks.reopen(id) })
       // lasso-ask-wait printed this ask's line: it has reached its agent.
-      if (verb === "ack") return json({ ask_id: id, delivered: asks.delivered(id, "pull") })
+      if (verb === "ack") return json({ ask_id: id, delivered: await asks.delivered(id, "pull") })
     }
 
     // ---- the Monitor's: one line when it is settled, nothing (204) while it is open
@@ -276,7 +276,7 @@ export async function serveAgentAsks(
         return new Response(`${lines.join("\n")}\n`, { headers: { "content-type": "text/plain" } })
       }
       const afterRaw = url.searchParams.get("after") ?? "0"
-      const after = afterRaw === "now" ? asks.cursorNow() : Number(afterRaw)
+      const after = afterRaw === "now" ? await asks.cursorNow() : Number(afterRaw)
       if (!Number.isInteger(after) || after < 0) throw new AskError("after is a cursor or now")
       const got = await asks.waitMine(terminal, { after }, wait, request.signal)
       // The cursor is the last line, so a loop can carry it to its next call.
@@ -297,7 +297,7 @@ export async function serveAgentAsks(
       const fields = newAskOf(b)
       const hook = b.source === "hook"
       const filer = hook ? asker : await withSession(asker, deps)
-      const made = asks.create(filer, {
+      const made = await asks.create(filer, {
         ...fields,
         ...(hook ? { source: "hook" as const, terminal_only: b.terminal_only === true } : {}),
       })
@@ -320,7 +320,7 @@ export async function serveAgentAsks(
     }
     if (parts.length === 1 && method === "GET") {
       return json({
-        asks: asks.listMine(asker, {
+        asks: await asks.listMine(asker, {
           state: url.searchParams.get("state") ?? undefined,
         }),
       })
@@ -328,7 +328,7 @@ export async function serveAgentAsks(
     // What the person can answer from the asker's own session (the mod's `/asks`).
     if (parts.length === 2 && parts[1] === "open" && method === "GET") {
       return json({
-        asks: [...asks.openOf(asker), ...(deps.botAsks?.(asker.address) ?? [])],
+        asks: [...(await asks.openOf(asker)), ...((await deps.botAsks?.(asker.address)) ?? [])],
       })
     }
     if (
@@ -339,13 +339,13 @@ export async function serveAgentAsks(
     ) {
       const b = await body(request)
       const except = Array.isArray(b.except) ? b.except.map(String) : []
-      return json({ withdrawn: asks.withdrawHooked(asker, except) })
+      return json({ withdrawn: await asks.withdrawHooked(asker, except) })
     }
     if (parts.length === 2 && method === "GET") {
-      return json(asks.statusOf(asker, parts[1] as string))
+      return json(await asks.statusOf(asker, parts[1] as string))
     }
     if (parts.length === 3 && parts[2] === "withdraw" && method === "POST") {
-      return json(asks.withdraw(asker, parts[1] as string))
+      return json(await asks.withdraw(asker, parts[1] as string))
     }
     return json({ error: "not found" }, 404)
   } catch (error) {
@@ -464,7 +464,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
           throw new AskError("dialog is question or permission")
         }
         const named = mcpAsker(args, caller())
-        const made = deps.asks.create(
+        const made = await deps.asks.create(
           dialog === undefined ? await withSession(named, deps) : named,
           {
             ...newAskOf(args),
@@ -477,7 +477,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         const result = { ask_id: made.ask.id, state: made.status.state }
         if (dialog !== undefined) return text(result)
         const delivery = deliveryOf(
-          { ...made.ask.agent, session: deps.asks.sessionOf(made.ask.id) },
+          { ...made.ask.agent, session: await deps.asks.sessionOf(made.ask.id) },
           false,
           deps.pushes?.() ?? false,
         )
@@ -512,7 +512,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         const asker = mcpAsker(args, caller())
         const wait = seconds(String(args.wait_seconds ?? 0), 0)
         if (wait > 0) await deps.asks.waitOne(id, wait * 1000)
-        return text(deps.asks.statusOf(asker, id))
+        return text(await deps.asks.statusOf(asker, id))
       },
     },
     {
@@ -525,7 +525,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         additionalProperties: false,
       },
       run: async (args) =>
-        text(deps.asks.withdraw(mcpAsker(args, caller()), String(args.ask_id ?? ""))),
+        text(await deps.asks.withdraw(mcpAsker(args, caller()), String(args.ask_id ?? ""))),
     },
     {
       name: "list_my_asks",
@@ -540,7 +540,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
       },
       run: async (args) =>
         text({
-          asks: deps.asks.listMine(mcpAsker(args, caller()), {
+          asks: await deps.asks.listMine(mcpAsker(args, caller()), {
             state: args.state === undefined ? undefined : String(args.state),
           }),
         }),

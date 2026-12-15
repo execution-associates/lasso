@@ -1,5 +1,5 @@
 import { Skills } from "./skills.ts"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { GatewayAccess, GatewayServer, GatewayView } from "@lasso/protocol"
 import { Client } from "./client.ts"
 import {
@@ -84,8 +84,15 @@ export class Gateway {
   readonly registry: Registry
   readonly credentials: Credentials
   private cache = new Map<string, Entry>()
+  /** A gateway on `db`, its registry read. */
+  static async open(db: Db, options: GatewayOptions): Promise<Gateway> {
+    const gateway = new Gateway(db, options)
+    await gateway.registry.load()
+    return gateway
+  }
+  /** The registry reads as empty until it is loaded (`open` does) or changed. */
   constructor(
-    db: Database,
+    db: Db,
     private options: GatewayOptions,
   ) {
     this.registry = new Registry(db, options, (id, key) => {
@@ -157,6 +164,8 @@ export class Gateway {
   }
   start() {
     const tick = () => {
+      // Another lasso on the same database may have changed the registry.
+      void this.registry.load().catch(() => {})
       for (const s of this.registry.all())
         if (s.enabled && (this.cache.get(keyOf(s, owner.user))?.expires ?? 0) <= this.now())
           this.enqueue(s.id)

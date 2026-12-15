@@ -132,7 +132,8 @@ export class Client {
     if (res.status === 401 && token && this.server.auth === "oauth") {
       await res.body?.cancel()
       const retry = await send(token)
-      if (retry.res.status === 401) this.credentials.reject(this.server, this.user, retry.token)
+      if (retry.res.status === 401)
+        await this.credentials.reject(this.server, this.user, retry.token)
       res = retry.res
       secrets = retry.secrets
     }

@@ -1,4 +1,5 @@
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -18,7 +19,7 @@ import {
   trivialCommand,
 } from "../src/naming.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 
 // ---- a fake OpenAI-compatible endpoint ------------------------------------------------
 
@@ -84,8 +85,18 @@ const kept = () => ({
   key: "env:NAMING_TEST_KEY",
 })
 
-const namer = (more: Partial<NamerDeps> = {}) => {
-  const store = openStore(":memory:")
+const opened: Array<Db> = []
+const fresh = async (): Promise<Db> => {
+  const db = await memoryStore()
+  opened.push(db)
+  return db
+}
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
+
+const namer = async (more: Partial<NamerDeps> = {}) => {
+  const store = await fresh()
   // Only claude, faked: a test never runs a real CLI on this machine.
   return new Namer({
     store,
@@ -120,8 +131,8 @@ test("a trivial command is its own name; a secret never leaves", () => {
 // ---- sources ---------------------------------------------------------------------------
 
 test("the endpoint names first, as an OpenAI-compatible chat completion", async () => {
-  const one = namer()
-  one.save({ ...defaultNaming, llm: fake() })
+  const one = await namer()
+  await one.save({ ...defaultNaming, llm: fake() })
   asked.length = 0
   const named = await one.nameAgent("Fix the redirect loop after SSO sign-in")
   expect(named).toMatchObject({ title: "Fix the login redirect", source: "model" })
@@ -132,7 +143,7 @@ test("the endpoint names first, as an OpenAI-compatible chat completion", async 
 
 test("after the endpoint, the CLIs are asked in today's lasso's order until one answers", async () => {
   const asked: Array<string> = []
-  const n = namer({
+  const n = await namer({
     chain: ["claude", "codex", "opencode", "omp", "pi"],
     askClaude: async () => {
       asked.push("claude")
@@ -152,17 +163,19 @@ test("after the endpoint, the CLIs are asked in today's lasso's order until one 
 })
 
 test("an endpoint with no model yet is kept as a draft and skipped; an empty key sends none", async () => {
-  const n = namer()
-  const saved = n.save({ ...defaultNaming, llm: { ...kept(), model: "", key: "" } })
+  const n = await namer()
+  const saved = await n.save({ ...defaultNaming, llm: { ...kept(), model: "", key: "" } })
   expect(saved.llm).toEqual({ baseUrl: kept().baseUrl, model: "", key: "" })
   expect(await n.nameAgent("make deploy fail when alchemy wants approval")).toMatchObject({
     source: "claude",
   })
-  expect(() => n.save({ ...defaultNaming, llm: { ...kept(), key: "sk-literal key" } })).toThrow()
+  await expect(
+    n.save({ ...defaultNaming, llm: { ...kept(), key: "sk-literal key" } }),
+  ).rejects.toThrow()
 })
 
 test("claude is asked when there is no model, with no tools, no MCP and the instruction on stdin", async () => {
-  const named = await namer().nameAgent("make deploy fail when alchemy wants approval")
+  const named = await (await namer()).nameAgent("make deploy fail when alchemy wants approval")
   expect(named).toMatchObject({ title: "Tidy the deploy task", source: "claude" })
   const argv = readFileSync(join(dir, "argv"), "utf8").split("\n")
   expect(argv.slice(0, 6)).toEqual([
@@ -180,12 +193,12 @@ test("claude is asked when there is no model, with no tools, no MCP and the inst
 })
 
 test("a failing model falls back to claude; with no fallback the failure is the answer", async () => {
-  const one = namer()
-  one.save({ ...defaultNaming, llm: fake() })
+  const one = await namer()
+  await one.save({ ...defaultNaming, llm: fake() })
   reply = () => Response.json({ error: { message: "overloaded" } }, { status: 503 })
   try {
     expect(await one.nameAgent("anything at all")).toMatchObject({ source: "claude" })
-    one.save({ ...defaultNaming, llm: fake(), fallback: "none" })
+    await one.save({ ...defaultNaming, llm: fake(), fallback: "none" })
     await expect(one.nameAgent("anything at all")).rejects.toThrow(/^model: /)
   } finally {
     reply = () =>
@@ -196,13 +209,13 @@ test("a failing model falls back to claude; with no fallback the failure is the 
 })
 
 test("claude is cut off after its timeout, and its failure names why", async () => {
-  const slow = namer({ askClaude: claudeAsker(slowClaude, 200) })
+  const slow = await namer({ askClaude: claudeAsker(slowClaude, 200) })
   const started = Date.now()
   await expect(slow.nameAgent("x")).rejects.toThrow(/claude: timed out/)
   expect(Date.now() - started).toBeLessThan(3_000)
-  const failing = namer({ askClaude: claudeAsker(failingClaude, 2_000) })
+  const failing = await namer({ askClaude: claudeAsker(failingClaude, 2_000) })
   await expect(failing.nameAgent("x")).rejects.toThrow(/exited 1 \(not logged in\)/)
-  await expect(namer({ askClaude: claudeAsker(null) }).nameAgent("x")).rejects.toThrow(
+  await expect((await namer({ askClaude: claudeAsker(null) })).nameAgent("x")).rejects.toThrow(
     /not installed/,
   )
 })
@@ -225,8 +238,8 @@ const terminalOf = (address: string, labels: Record<string, string> = {}): Termi
   createdMs: 0,
 })
 
-function world(naming: Namer) {
-  const db = openStore(":memory:")
+async function world(naming: Namer) {
+  const db = await fresh()
   const terminals: Array<Terminal> = []
   const labelled: Array<Record<string, unknown>> = []
   const runs: Array<Record<string, unknown>> = []
@@ -290,8 +303,8 @@ const settle = async (until: () => boolean) => {
   for (let i = 0; i < 100 && !until(); i++) await Bun.sleep(10)
 }
 
-test("GET and PUT /api/naming keep the settings in lasso.db, and never a key itself", async () => {
-  const { http, tool } = world(namer())
+test("GET and PUT /api/naming keep the settings in the database, and never a key itself", async () => {
+  const { http, tool } = await world(await namer())
   expect((await http("GET", "naming")).json).toEqual(defaultNaming)
   const saved = { llm: fake(), fallback: "none", agents: false, terminals: true }
   const stored = { ...saved, llm: kept() }
@@ -310,7 +323,7 @@ test("GET and PUT /api/naming keep the settings in lasso.db, and never a key its
 })
 
 test("POST /api/naming/models lists the endpoint's models through the key's reference", async () => {
-  const { http } = world(namer())
+  const { http } = await world(await namer())
   const listed = await http("POST", "naming/models", {
     baseUrl: fake().baseUrl,
     key: "NAMING_TEST_KEY",
@@ -322,7 +335,7 @@ test("POST /api/naming/models lists the endpoint's models through the key's refe
 })
 
 test("POST /api/naming/test names a sample and says which source did", async () => {
-  const { http, tool } = world(namer())
+  const { http, tool } = await world(await namer())
   const tested = await http("POST", "naming/test", { prompt: "port the naming of agents" })
   expect(tested.status).toBe(200)
   expect(tested.json).toMatchObject({ title: "Tidy the deploy task", source: "claude" })
@@ -336,7 +349,7 @@ test("POST /api/naming/test names a sample and says which source did", async () 
 })
 
 test("an agent started with no title is named from its prompt in the background; a title is kept", async () => {
-  const { http, labelled, runs } = world(namer())
+  const { http, labelled, runs } = await world(await namer())
   const started = await http("POST", "agents", {
     project: "lasso",
     prompt: "make deploy fail",
@@ -362,8 +375,8 @@ test("an agent started with no title is named from its prompt in the background;
 
 test("a title given while the name was being asked for is never replaced", async () => {
   const { promise: gate, resolve: release } = Promise.withResolvers<void>()
-  const { http, labelled, terminals } = world(
-    namer({
+  const { http, labelled, terminals } = await world(
+    await namer({
       askClaude: async () => {
         await gate
         return "Late name"
@@ -379,7 +392,7 @@ test("a title given while the name was being asked for is never replaced", async
 })
 
 test("a terminal: a trivial command names itself at start, another in the background, a secret never", async () => {
-  const { http, labelled, runs } = world(namer())
+  const { http, labelled, runs } = await world(await namer())
   await http("POST", "terminals", { command: "git status", cwd: "/p/exa/lasso" })
   expect(titleOf(runs[0])).toBe("git status")
 

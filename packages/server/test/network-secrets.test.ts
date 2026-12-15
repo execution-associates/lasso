@@ -1,4 +1,5 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,7 +8,7 @@ import { networkSecretActions } from "../src/api-network-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
 import { botAccess } from "../src/bot-tools.ts"
 import { NetworkSecretsSync, readRules, resolveRules, saveRule } from "../src/network-secrets.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import { tapEnv } from "../src/tap-client.ts"
 import { forwardInjected, injected, rulesByHost, type TapRule } from "../src/tap-inject.ts"
 import {
@@ -20,6 +21,28 @@ import {
 } from "../src/tap-proxy.ts"
 
 const key = "sk-live-0123456789abcdef"
+
+const opened: Array<Db> = []
+const fresh = async (): Promise<Db> => {
+  const db = await memoryStore()
+  opened.push(db)
+  return db
+}
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
+
+/**
+ * `p` once settled, as a function that answers or throws: bun's
+ * expect(p).rejects on a database call still pending waits up to seconds.
+ */
+const settled = <T>(p: Promise<T>): Promise<() => T> =>
+  p.then(
+    (value) => () => value,
+    (error: unknown) => () => {
+      throw error
+    },
+  )
 
 const named = (actions: ReadonlyArray<LassoAction>, name: string) => {
   const found = actions.find((one) => one.name === name)
@@ -51,22 +74,24 @@ const fakeTap = () => {
 }
 
 describe("rules", () => {
-  test("a rule names one exact host and a header, and says where the secret goes", () => {
-    const db = openStore(":memory:")
-    const refused = (change: Parameters<typeof saveRule>[1]) =>
-      expect(() => saveRule(db, { header: "Authorization", secret: key, ...change })).toThrow()
-    refused({ host: "*.example.com" })
-    refused({ host: "https://api.example.com" })
-    refused({ host: "api.example.com:443" })
-    refused({ host: "10.0.0.1" })
-    refused({ host: "localhost" })
-    refused({ host: "api.anthropic.com" })
-    refused({ host: "api.example.com", header: "Host" })
-    refused({ host: "api.example.com", header: "Proxy-Authorization" })
-    refused({ host: "api.example.com", header: "bad header" })
-    refused({ host: "api.example.com", template: "Bearer token" })
-    refused({ host: "api.example.com", secret: "" })
-    const rule = saveRule(db, {
+  test("a rule names one exact host and a header, and says where the secret goes", async () => {
+    const db = await fresh()
+    const refused = async (change: Parameters<typeof saveRule>[1]) =>
+      expect(
+        await settled(saveRule(db, { header: "Authorization", secret: key, ...change })),
+      ).toThrow()
+    await refused({ host: "*.example.com" })
+    await refused({ host: "https://api.example.com" })
+    await refused({ host: "api.example.com:443" })
+    await refused({ host: "10.0.0.1" })
+    await refused({ host: "localhost" })
+    await refused({ host: "api.anthropic.com" })
+    await refused({ host: "api.example.com", header: "Host" })
+    await refused({ host: "api.example.com", header: "Proxy-Authorization" })
+    await refused({ host: "api.example.com", header: "bad header" })
+    await refused({ host: "api.example.com", template: "Bearer token" })
+    await refused({ host: "api.example.com", secret: "" })
+    const rule = await saveRule(db, {
       host: " API.Example.com. ",
       header: "Authorization",
       template: "Bearer {secret}",
@@ -74,23 +99,25 @@ describe("rules", () => {
     })
     expect(rule).toMatchObject({ host: "api.example.com", header: "Authorization" })
     // One rule per host and header.
-    expect(() =>
-      saveRule(db, { host: "api.example.com", header: "authorization", secret: "x" }),
+    expect(
+      await settled(
+        saveRule(db, { host: "api.example.com", header: "authorization", secret: "x" }),
+      ),
     ).toThrow("already has a rule")
     // A second header for the same host is its own rule; the template defaults to the secret alone.
     expect(
-      saveRule(db, { host: "api.example.com", header: "x-api-key", secret: "k2" }),
+      await saveRule(db, { host: "api.example.com", header: "x-api-key", secret: "k2" }),
     ).toMatchObject({ template: "{secret}" })
     // A change keeps what it does not give, the secret too.
-    saveRule(db, { id: rule.id, template: "Token {secret}" })
-    expect(readRules(db).find((one) => one.id === rule.id)).toMatchObject({
+    await saveRule(db, { id: rule.id, template: "Token {secret}" })
+    expect((await readRules(db)).find((one) => one.id === rule.id)).toMatchObject({
       host: "api.example.com",
       template: "Token {secret}",
     })
   })
 
   test("a secret is kept in the secrets table and never in the rules or any answer", async () => {
-    const db = openStore(":memory:")
+    const db = await fresh()
     const { tap } = fakeTap()
     const sync = new NetworkSecretsSync(db, tap)
     const actions = networkSecretActions({
@@ -113,28 +140,32 @@ describe("rules", () => {
       expect(JSON.stringify(answer)).not.toContain(key)
     }
     expect((got as { rules: Array<{ secretSet: boolean }> }).rules[0]?.secretSet).toBe(true)
-    const kv = db.query<{ value: string }, []>("SELECT value FROM kv").all()
+    const kv = await db.all<{ value: string }>("SELECT value FROM kv")
     expect(JSON.stringify(kv)).not.toContain(key)
-    const secrets = db.query<{ value: string }, []>("SELECT value FROM secrets").all()
+    const secrets = await db.all<{ value: string }>("SELECT value FROM secrets")
     expect(secrets.map((one) => one.value)).toEqual([key])
     // Removed, its secret goes with it.
     const id = (got as { rules: Array<{ id: string }> }).rules[0]!.id
     await named(actions, "remove_network_secret")({ id })
-    expect(db.query("SELECT value FROM secrets").all()).toEqual([])
-    expect((async () => named(actions, "remove_network_secret")({ id }))()).rejects.toThrow(
+    expect(await db.all("SELECT value FROM secrets")).toEqual([])
+    expect(await settled((async () => named(actions, "remove_network_secret")({ id }))())).toThrow(
       "no network secret",
     )
   })
 
   test("each rule's header value is its template with the secret read; one unread says why", async () => {
-    const db = openStore(":memory:")
-    saveRule(db, {
+    const db = await fresh()
+    await saveRule(db, {
       host: "api.example.com",
       header: "Authorization",
       template: "Bearer {secret}",
       secret: "op://vault/item/key",
     })
-    saveRule(db, { host: "api.other.com", header: "x-api-key", secret: "env:LASSO_TEST_MISSING" })
+    await saveRule(db, {
+      host: "api.other.com",
+      header: "x-api-key",
+      secret: "env:LASSO_TEST_MISSING",
+    })
     const resolve = async (reference: string) => {
       if (reference === "op://vault/item/key") return `${key}\n`
       const { resolveRef } = await import("../src/secrets.ts")
@@ -149,8 +180,8 @@ describe("rules", () => {
   })
 
   test("a key's own $ is kept as it is in the header's value", async () => {
-    const db = openStore(":memory:")
-    saveRule(db, {
+    const db = await fresh()
+    await saveRule(db, {
       host: "api.example.com",
       header: "Authorization",
       template: "Bearer {secret}",
@@ -160,26 +191,26 @@ describe("rules", () => {
     expect(rules[0]?.value).toBe("Bearer a$$b$&c$'d")
   })
 
-  test("a rule moved to another host needs its secret again; an empty template keeps the saved one", () => {
-    const db = openStore(":memory:")
-    const rule = saveRule(db, {
+  test("a rule moved to another host needs its secret again; an empty template keeps the saved one", async () => {
+    const db = await fresh()
+    const rule = await saveRule(db, {
       host: "api.example.com",
       header: "Authorization",
       template: "Bearer {secret}",
       secret: key,
     })
-    expect(() => saveRule(db, { id: rule.id, host: "attacker.example.net" })).toThrow(
+    expect(await settled(saveRule(db, { id: rule.id, host: "attacker.example.net" }))).toThrow(
       "needs its secret again",
     )
-    expect(readRules(db)[0]?.host).toBe("api.example.com")
-    saveRule(db, { id: rule.id, template: "" })
-    expect(readRules(db)[0]?.template).toBe("Bearer {secret}")
-    saveRule(db, { id: rule.id, host: "api.other.com", secret: "a-new-key" })
-    expect(readRules(db)[0]?.host).toBe("api.other.com")
+    expect((await readRules(db))[0]?.host).toBe("api.example.com")
+    await saveRule(db, { id: rule.id, template: "" })
+    expect((await readRules(db))[0]?.template).toBe("Bearer {secret}")
+    await saveRule(db, { id: rule.id, host: "api.other.com", secret: "a-new-key" })
+    expect((await readRules(db))[0]?.host).toBe("api.other.com")
   })
 
   test("a read that fails on the hourly refresh keeps the key read before, and is tried again soon", async () => {
-    const db = openStore(":memory:")
+    const db = await fresh()
     const fake = fakeTap()
     let clock = 0
     let up = true
@@ -193,7 +224,7 @@ describe("rules", () => {
       return key
     }
     const sync = new NetworkSecretsSync(db, fake.tap, resolve, () => clock)
-    saveRule(db, { host: "api.example.com", header: "x-api-key", secret: "op://v/i/f" })
+    await saveRule(db, { host: "api.example.com", header: "x-api-key", secret: "op://v/i/f" })
     await sync.tick()
     expect(fake.pushes.at(-1)).toEqual([
       { host: "api.example.com", header: "x-api-key", value: key },
@@ -203,7 +234,7 @@ describe("rules", () => {
     await sync.tick()
     // Still the key read before: nothing new to hand over, and the problem is named.
     expect(fake.pushes).toHaveLength(1)
-    expect(sync.view()[0]?.problem).toContain("still using the key read before")
+    expect((await sync.view())[0]?.problem).toContain("still using the key read before")
     const before = reads
     clock += 5000
     await sync.tick()
@@ -212,12 +243,12 @@ describe("rules", () => {
     up = true
     await sync.tick()
     expect(reads).toBe(before + 1)
-    expect(sync.view()[0]?.problem).toBeUndefined()
+    expect((await sync.view())[0]?.problem).toBeUndefined()
     expect(fake.pushes).toHaveLength(1)
   })
 
   test("the tap is handed the rules when its generation is not lasso's, and again after a change", async () => {
-    const db = openStore(":memory:")
+    const db = await fresh()
     const fake = fakeTap()
     let clock = 0
     // What 1Password holds now: the reference reads as this.
@@ -232,7 +263,7 @@ describe("rules", () => {
     expect(fake.pushes).toEqual([[]])
     await sync.tick()
     expect(fake.pushes).toHaveLength(1)
-    saveRule(db, { host: "api.example.com", header: "x-api-key", secret: key })
+    await saveRule(db, { host: "api.example.com", header: "x-api-key", secret: key })
     await sync.tick()
     expect(fake.pushes.at(-1)).toEqual([
       { host: "api.example.com", header: "x-api-key", value: key },
@@ -255,11 +286,11 @@ describe("rules", () => {
     ])
   })
 
-  test("changing or removing a rule is the local listener's alone, however its path is spelled", () => {
-    const db = openStore(":memory:")
+  test("changing or removing a rule is the local listener's alone, however its path is spelled", async () => {
+    const db = await fresh()
     const actions = networkSecretActions({
       db,
-      view: () => [],
+      view: async () => [],
       tap: async () => ({ up: false, hosts: [] }),
       changed: async () => {},
     })

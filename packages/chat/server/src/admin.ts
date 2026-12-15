@@ -69,7 +69,8 @@ export function createAdmin(store: Store): { fetch(req: Request): Promise<Respon
         if (req.headers.get("sec-fetch-site") === "cross-site") throw forbidden()
         // Authentication before routing: without the token, no route exists.
         const h = req.headers.get("authorization") ?? ""
-        if (!h.startsWith("Bearer ") || !store.authAdmin(h.slice(7).trim())) throw unauthorized()
+        if (!h.startsWith("Bearer ") || !(await store.authAdmin(h.slice(7).trim())))
+          throw unauthorized()
         const url = new URL(req.url)
         const path = url.pathname.split("/").filter(Boolean)
         if (path[0] !== "admin" || path[1] !== "v1") throw notFound()
