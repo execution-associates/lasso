@@ -29,7 +29,7 @@ export class Files {
     private signer: Signer,
   ) {
     sql.exec(`CREATE TABLE IF NOT EXISTS versions(slot TEXT PRIMARY KEY,version TEXT,manifest TEXT);
- CREATE TABLE IF NOT EXISTS capabilities(token TEXT PRIMARY KEY,session TEXT)`)
+ CREATE TABLE IF NOT EXISTS capabilities(token TEXT PRIMARY KEY,session TEXT REFERENCES sessions(id) ON DELETE CASCADE); CREATE INDEX IF NOT EXISTS by_session ON capabilities(session)`)
   }
   clear() {
     this.sql.exec("DELETE FROM versions; DELETE FROM capabilities")

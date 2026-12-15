@@ -1,7 +1,7 @@
 import { listenToPage, queuePageState } from "../../ui/src/agent/page-bridge.ts"
 const form = document.querySelector("form")!,
   statusLine = document.querySelector("p")!
-form.onsubmit = async (e) => {
+form.addEventListener("submit", async (e) => {
   e.preventDefault()
   const email = form.querySelector("input")!.value
   try {
@@ -15,7 +15,7 @@ form.onsubmit = async (e) => {
   } catch {
     statusLine.textContent = "Could not request a link. Please try again."
   }
-}
+})
 let frame: HTMLIFrameElement | undefined, detach: (() => void) | undefined
 function clear() {
   detach?.()
@@ -29,7 +29,7 @@ function connect() {
   const send = (m: object) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
   }
-  ws.onmessage = (e) => {
+  ws.addEventListener("message", (e) => {
     const m = JSON.parse(e.data)
     if (m.type === "hello") {
       clear()
@@ -58,8 +58,8 @@ function connect() {
       document.body.append(next)
     } else if (["state.result", "state.change", "message"].includes(m.type))
       frame?.contentWindow?.postMessage({ ...m, lasso: 1 }, "*")
-  }
-  ws.onclose = (e) => {
+  })
+  ws.addEventListener("close", (e) => {
     clear()
     if (e.code === 4001) {
       form.hidden = false
@@ -68,6 +68,6 @@ function connect() {
       statusLine.textContent = "Reconnecting…"
       setTimeout(connect, 1500)
     }
-  }
+  })
 }
 connect()
