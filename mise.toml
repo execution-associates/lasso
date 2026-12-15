@@ -33,7 +33,7 @@ run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bunx oxfmt"
 
 [tasks.build]
 description = "Build the UI and the single binary into dist/, and lasso-chat-relay for each platform"
-run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun build --compile --minify packages/server/src/main.ts packages/server/src/gateway/codemode-worker.ts --outfile dist/lasso && scripts/build-relay.sh'"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && scripts/compile-server.sh dist/lasso && scripts/build-relay.sh'"
 
 [tasks."build:relay"]
 description = "Build lasso-chat-relay (Go, static) for linux/amd64, linux/arm64 and darwin/arm64 into dist/"

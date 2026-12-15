@@ -48,6 +48,7 @@ import { Lease } from "./lease.ts"
 import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
+import { type DurableWork, startDurable } from "./durable.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
@@ -258,7 +259,13 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 
 // The lasso that runs the loops owns the database and serves it; a dev
 // server beside it (LASSO_RUNNER=0) connects to production's.
-const store = await openStore({ owner: process.env.LASSO_RUNNER !== "0" })
+const store = await openStore({ owner: process.env.LASSO_RUNNER !== "0" }).catch(
+  (error: unknown) => {
+    // Said plainly: it says what to do about it.
+    console.error(`lasso: ${error instanceof Error ? error.message : error}`)
+    process.exit(1)
+  },
+)
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const drafts = new Drafts()
@@ -376,6 +383,9 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     shuttingDown = true
     void Promise.allSettled([commands.stop(), browserManager.stopAll()])
+      // DBOS before the database its steps write to.
+      .then(() => Promise.race([durableStarting.then((work) => work?.close()), Bun.sleep(8000)]))
+      .catch(() => undefined)
       .then(() => runner.release())
       .catch(() => undefined)
       // The database last, so a restart opens it without recovering it.
@@ -620,8 +630,41 @@ const claudeUpdates = new ClaudeUpdates({
   },
   log: (line) => console.log(line),
 })
+// Durable work (durable.ts) in the lasso that owns the database: job firings
+// and watch runs as workflows, and the updates' daily schedule. Started
+// beside the rest, not before it; should it fail, jobs fire as chat fires
+// them by itself and the updates run on the minute below.
+let durable: DurableWork | undefined
+const durableStarting = runsLoops
+  ? startDurable({
+      dataDir: join(stateDir(), "dbos"),
+      jobs: chat.store.jobs,
+      updates: claudeUpdates,
+      log: (line) => console.log(line),
+    })
+      .then((work) => {
+        durable = work
+        chat.store.jobs.dispatch = work.dispatch
+        chat.store.jobs.watcher = work.watch
+        return work
+      })
+      .catch((error: unknown) => {
+        console.log(`durable: not started, so nothing is durable: ${error}`)
+        return undefined
+      })
+  : Promise.resolve(undefined)
 setInterval(() => {
-  if (!runner.held() || fleet.client() === undefined) return
+  if (!runner.held()) return
+  if (durable) {
+    // The schedule follows the setting, which any lasso on the database may change.
+    const work = durable
+    void claudeUpdates
+      .settings()
+      .then((settings) => work.schedule(settings.time, settings.timezone))
+      .catch((error: unknown) => console.log(`claude updates: ${error}`))
+    return
+  }
+  if (fleet.client() === undefined) return
   void claudeUpdates.tick().catch((error: unknown) => console.log(`claude updates: ${error}`))
 }, 60_000)
 // The supervisor: every five seconds, start whatever should be running and

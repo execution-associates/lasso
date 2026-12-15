@@ -20,6 +20,8 @@ function sqliteFile(chatVersion = 9): string {
   dirs.push(dir)
   const path = join(dir, "lasso.db")
   const db = new Database(path, { create: true })
+  // As lasso 9.42 kept it: with a write-ahead log.
+  db.exec("PRAGMA journal_mode = WAL")
   db.exec(`
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     INSERT INTO kv VALUES ('theme', '{"name":"dusk"}');

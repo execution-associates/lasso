@@ -241,8 +241,11 @@ export class Store {
     return () => this.wakes.delete(fn)
   }
 
+  /** Tells the waiting of a change, once the transaction it is in commits. */
   wake(kind: "bot" | "person" | "push", id: string): void {
-    for (const fn of this.wakes) fn(kind, id)
+    this.db.afterCommit(() => {
+      for (const fn of this.wakes) fn(kind, id)
+    })
   }
 
   /** The clock, in milliseconds. */

@@ -538,10 +538,28 @@ export class ClaudeUpdates {
    * read again on the next pass.
    */
   async tick(): Promise<void> {
-    if (this.ticking) return
     const day = dueDay(await this.settings(), this.now())
-    if (day === undefined) return
+    if (day !== undefined) await this.pass(day)
+  }
+
+  /**
+   * The pass of `tick` for the day whose window opens at `at` (the daily
+   * schedule's time, durable.ts), when that window is the one open now.
+   * Whether a bot is left to do that day: the schedule passes again a
+   * minute later while one is.
+   */
+  async passAt(at: number): Promise<boolean> {
+    const settings = await this.settings()
+    const day = dueDay(settings, this.now())
+    if (day === undefined || day !== dueDay(settings, at)) return false
+    return await this.pass(day)
+  }
+
+  /** One pass over the bots for `day`; whether one is left to do. */
+  private async pass(day: string): Promise<boolean> {
+    if (this.ticking) return true
     this.ticking = true
+    let left = false
     try {
       const latest = await this.latest()
       for (const bot of await this.deps.bots()) {
@@ -560,12 +578,16 @@ export class ClaudeUpdates {
           }
           continue
         }
-        if (bot.held || bot.hold || bot.terminal === null) continue
+        if (bot.held || bot.hold || bot.terminal === null) {
+          left = true
+          continue
+        }
         const seen = await this.check(bot, latest)
         if (seen.would === "current") {
           await this.save(bot.name, { day, note: null })
           continue
         }
+        left = true
         if (seen.would === "busy") {
           await this.save(bot.name, { note: `${seen.reason}; tried again until the window closes` })
           continue
@@ -589,8 +611,9 @@ export class ClaudeUpdates {
           this.deps.log?.(`claude updates: restarting ${bot.name} failed: ${why}`)
         }
         // One a pass: the rest wait their turn.
-        return
+        return true
       }
+      return left
     } finally {
       this.ticking = false
     }

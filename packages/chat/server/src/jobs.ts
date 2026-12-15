@@ -43,7 +43,38 @@ interface JobRow {
   updated_at: string
 }
 
-type Trigger = "schedule" | "manual" | "webhook"
+export type Trigger = "schedule" | "manual" | "webhook"
+
+/** One firing of a job, as `carryOut` does it. */
+export interface Firing {
+  readonly job: string
+  readonly trigger: Trigger
+  readonly payload?: string
+  /** A scheduled firing: the `next_run` it takes, so it fires once however often it is tried. */
+  readonly due?: number
+}
+
+/** What a firing came to. */
+export type Fired =
+  | { readonly event_id: number }
+  | { readonly run_id: string }
+  | { readonly refused: "bot_offline" | "run_in_progress" }
+  | { readonly skipped: true }
+
+/**
+ * Carries a firing out under `key`, which names it: one key, one firing. By
+ * itself Chat does it at once (`carryOut`); lasso runs it as a durable
+ * workflow (durable.ts), so a firing begun survives a crash.
+ */
+export type Dispatch = (key: string, firing: Firing) => Promise<Fired>
+
+/** A watch run under way, and when to look at it again. */
+export type RunDeadline =
+  | { readonly state: "gone" }
+  | { readonly state: "queued" | "running"; readonly until: number }
+
+/** Hands a run to what sees it to its end; set by lasso (durable.ts). */
+export type RunWatcher = (run: { readonly job: string; readonly run: string }) => Promise<void>
 
 /**
  * One run of a watch's command that is worth the bot's attention: it printed
@@ -229,6 +260,10 @@ function jobName(name: string): string {
  * is called. Each is delivered through the bot's event queue as `event="job"`.
  */
 export class Jobs {
+  /** How a firing is carried out: here and now, unless lasso runs it durably. */
+  dispatch: Dispatch = (_key, firing) => this.carryOut(firing)
+  /** When set, each run's end is the watcher's to see, not `sweepRuns`'s. */
+  watcher: RunWatcher | undefined
   private readonly offlineMs: number
   private readonly graceMs: number
   private readonly onceGraceMs: number
@@ -510,7 +545,7 @@ export class Jobs {
         )
       : null
     if (!row) throw unauthorized()
-    await this.fire(row, "webhook", payload)
+    await this.fired(row.id, "webhook", payload)
     return { queued: true }
   }
 
@@ -527,7 +562,7 @@ export class Jobs {
       hashToken(key),
     )
     if (!row) throw unauthorized()
-    await this.fire(row, "webhook", payload)
+    await this.fired(row.id, "webhook", payload)
     return { queued: true }
   }
 
@@ -552,12 +587,84 @@ export class Jobs {
     ref: string,
   ): Promise<{ job: Job; event_id?: number; run_id?: string }> {
     const row = await this.row(botId, ref)
-    if (row.command !== null) {
-      const run_id = await this.queueRun(row, "manual")
-      return { job: await this.get(botId, row.id), run_id }
+    const out = await this.fired(row.id, "manual")
+    return { job: await this.get(botId, row.id), ...out }
+  }
+
+  /** A firing on demand (a webhook, run now), dispatched under a key of its own. */
+  private async fired(
+    job: string,
+    trigger: Trigger,
+    payload?: string,
+  ): Promise<{ event_id: number } | { run_id: string }> {
+    const out = await this.dispatch(`job-${job}-${trigger}-${newId("fire")}`, {
+      job,
+      trigger,
+      ...(payload === undefined ? {} : { payload }),
+    })
+    if ("refused" in out) {
+      throw out.refused === "bot_offline"
+        ? new ApiError(
+            409,
+            "bot_offline",
+            "The bot's channel is not connected, so the job was not queued.",
+          )
+        : new ApiError(409, "run_in_progress", "This watch's last run has not finished.")
     }
-    const event_id = await this.fire(row, "manual")
-    return { job: await this.get(botId, row.id), event_id }
+    if ("skipped" in out) throw notFound()
+    return out
+  }
+
+  /**
+   * One firing, in one transaction: a scheduled one first takes its
+   * `next_run` (another try of the same firing finds it taken, and stops) and
+   * is missed when found later than its grace; then a prompt job is queued
+   * for the bot, or a watch's command for its channel. A refusal (the
+   * channel is away, the watch is busy) is recorded and returned, not thrown.
+   */
+  async carryOut(f: Firing): Promise<Fired> {
+    return await this.store.tx(async (): Promise<Fired> => {
+      const row = await this.db.get<JobRow>(
+        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id WHERE j.id = ?`,
+        f.job,
+      )
+      if (!row) return { skipped: true }
+      if (f.due !== undefined) {
+        const now = this.store.clock()
+        const once = row.once_at !== null
+        const next = once ? null : (nextFire(parseCron(row.cron), now, row.time_zone) ?? null)
+        const mine = await this.db.run(
+          "UPDATE chat_jobs SET next_run = ? WHERE id = ? AND next_run = ?",
+          next,
+          row.id,
+          f.due,
+        )
+        if (mine.changes === 0) return { skipped: true }
+        if (now - f.due > (once ? this.onceGraceMs : this.graceMs)) {
+          await (once
+            ? this.db.run(
+                "UPDATE chat_jobs SET last_run = ?, last_status = 'missed' WHERE id = ?",
+                now,
+                row.id,
+              )
+            : this.db.run("UPDATE chat_jobs SET last_status = 'missed' WHERE id = ?", row.id))
+          return { skipped: true }
+        }
+      }
+      try {
+        return row.command !== null
+          ? { run_id: await this.queueRun(row, f.trigger) }
+          : { event_id: await this.fire(row, f.trigger, f.payload) }
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          (err.code === "bot_offline" || err.code === "run_in_progress")
+        ) {
+          return { refused: err.code }
+        }
+        throw err
+      }
+    })
   }
 
   /**
@@ -646,63 +753,24 @@ export class Jobs {
     )
     let fired = 0
     for (const row of due) {
-      if (row.once_at !== null) {
-        if (await this.fireOnce(row, now)) fired++
+      const at = row.next_run as number
+      // Within the grace a one-off waits for its bot's channel (or its watch's
+      // last run) rather than being dropped: it has no next time to wait for.
+      if (
+        row.once_at !== null &&
+        now - at <= this.onceGraceMs &&
+        (!(await this.connected(row.bot_id)) || row.run_state !== null)
+      ) {
         continue
       }
-      const next = nextFire(parseCron(row.cron), now, row.time_zone) ?? null
-      // Only the process that moves next_run fires: the claim is this update.
-      const mine = await this.db.run(
-        "UPDATE chat_jobs SET next_run = ? WHERE id = ? AND next_run = ?",
-        next,
-        row.id,
-        row.next_run,
-      )
-      if (mine.changes === 0) continue
-      if (now - (row.next_run as number) > this.graceMs) {
-        await this.db.run("UPDATE chat_jobs SET last_status = 'missed' WHERE id = ?", row.id)
-        continue
-      }
-      try {
-        if (row.command !== null) await this.queueRun(row, "schedule")
-        else await this.fire(row, "schedule")
-        fired++
-      } catch (err) {
-        if (!(err instanceof ApiError)) throw err
-      }
+      const out = await this.dispatch(`job-${row.id}-${at}`, {
+        job: row.id,
+        trigger: "schedule",
+        due: at,
+      })
+      if ("event_id" in out || "run_id" in out) fired++
     }
     return fired
-  }
-
-  /** A one-off's turn in the runner's pass: whether it fired. */
-  private async fireOnce(row: JobRow, now: number): Promise<boolean> {
-    const late = now - (row.next_run as number) > this.onceGraceMs
-    // Within the grace a one-off waits for its bot's channel (or its watch's
-    // last run) rather than being dropped: it has no next time to wait for.
-    if (!late && (!(await this.connected(row.bot_id)) || row.run_state !== null)) return false
-    // Only the process that clears next_run fires: the claim is this update.
-    const mine = await this.db.run(
-      "UPDATE chat_jobs SET next_run = NULL WHERE id = ? AND next_run = ?",
-      row.id,
-      row.next_run,
-    )
-    if (mine.changes === 0) return false
-    if (late) {
-      await this.db.run(
-        "UPDATE chat_jobs SET last_run = ?, last_status = 'missed' WHERE id = ?",
-        now,
-        row.id,
-      )
-      return false
-    }
-    try {
-      if (row.command !== null) await this.queueRun(row, "schedule")
-      else await this.fire(row, "schedule")
-      return true
-    } catch (err) {
-      if (!(err instanceof ApiError)) throw err
-      return false
-    }
   }
 
   /**
@@ -818,7 +886,7 @@ export class Jobs {
     const out = await this.store.tx(async () => {
       const row = await this.db.get<JobRow>(
         `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
-           WHERE j.bot_id = ? AND j.run_id = ? AND j.run_state = 'running'`,
+           WHERE j.bot_id = ? AND j.run_id = ? AND j.run_state = 'running' FOR UPDATE OF j`,
         botId,
         r.run_id,
       )
@@ -921,6 +989,15 @@ export class Jobs {
    * reported on (it died, or was restarted mid-run) counts as a failure.
    */
   async sweepRuns(): Promise<number> {
+    if (this.watcher) {
+      // Each run's end is its watcher's. Handing it every run under way again
+      // is harmless (one run, one watch) and catches one queued elsewhere.
+      const runs = await this.db.all<{ id: string; run_id: string }>(
+        "SELECT id, run_id FROM chat_jobs WHERE run_id IS NOT NULL",
+      )
+      for (const r of runs) await this.watcher({ job: r.id, run: r.run_id })
+      return 0
+    }
     const now = this.store.clock()
     const bots = new Set<string>()
     const n = await this.store.tx(async () => {
@@ -949,6 +1026,77 @@ export class Jobs {
     })
     for (const b of bots) this.store.wake("bot", b)
     return n
+  }
+
+  /**
+   * When the run could next be given up on: a queued one once its channel
+   * has been away the window (or it waited that long), a running one once
+   * its timeout and the report's grace are past. Gone once it is settled.
+   */
+  async runDeadline(job: string, run: string): Promise<RunDeadline> {
+    const row = await this.db.get<{
+      run_state: string | null
+      run_at: number | null
+      timeout_seconds: number
+      channel_seen_at: number | null
+    }>(
+      `SELECT j.run_state, j.run_at, j.timeout_seconds, b.channel_seen_at
+         FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id WHERE j.id = ? AND j.run_id = ?`,
+      job,
+      run,
+    )
+    if (!row || row.run_at === null) return { state: "gone" }
+    if (row.run_state === "queued") {
+      return {
+        state: "queued",
+        until: Math.min(row.run_at, row.channel_seen_at ?? 0) + this.offlineMs,
+      }
+    }
+    if (row.run_state === "running") {
+      return {
+        state: "running",
+        until: row.run_at + row.timeout_seconds * 1000 + REPORT_GRACE_MS,
+      }
+    }
+    return { state: "gone" }
+  }
+
+  /**
+   * Gives the run up if its deadline has passed: a queued one is dropped, a
+   * running one counts as a failure, as `sweepRuns` does. Whether it did.
+   */
+  async endRun(job: string, run: string): Promise<boolean> {
+    const now = this.store.clock()
+    const deadline = await this.runDeadline(job, run)
+    if (deadline.state === "gone" || now < deadline.until) return false
+    let woke: string | undefined
+    const ended = await this.store.tx(async () => {
+      if (deadline.state === "queued") {
+        return (
+          (
+            await this.db.run(
+              `UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
+                 last_run = ?, last_status = 'dropped_offline'
+               WHERE id = ? AND run_id = ? AND run_state = 'queued'`,
+              now,
+              job,
+              run,
+            )
+          ).changes > 0
+        )
+      }
+      const row = await this.db.get<JobRow>(
+        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+           WHERE j.id = ? AND j.run_id = ? AND j.run_state = 'running' FOR UPDATE OF j`,
+        job,
+        run,
+      )
+      if (!row) return false
+      if (await this.settle(row, { exit: -1, ms: null, kind: "lost", text: "" })) woke = row.bot_id
+      return true
+    })
+    if (woke) this.store.wake("bot", woke)
+    return ended
   }
 
   // ---- delivery ----------------------------------------------------------

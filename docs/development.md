@@ -272,7 +272,21 @@ granted to each caller.
   - `sqlite-import.ts`: a `lasso.db` (SQLite, lasso 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one
     transaction; `kv`'s `imported_from_sqlite` records it, and `lasso.db`
-    is left as it was, so the release before still runs on it.
+    is left as it was, so the release before still runs on it. Its
+    modification times are recorded too: when they change (that release ran
+    on it again), the owner refuses to start and says which folder to move
+    aside, rather than go on without what was written there.
+  - `durable.ts`: durable work on DBOS (`effect-dbos`), in the owner only,
+    on a PGlite of its own in `<state>/dbos`. Each job firing is a workflow
+    named for it (chat's `Jobs.dispatch`), so one begun before a crash is
+    finished after it, once; each watch run is a workflow that gives it up
+    at its deadline (`Jobs.watcher`); the daily Claude Code updates are a
+    DBOS schedule in the setting's zone. When a job is due stays chat's
+    (`fireDue`, in SQL). DBOS's application version is fixed, not lasso's
+    release, so a deploy recovers the runs the last one left. Should DBOS
+    not start, jobs fire as chat fires them by itself and the updates run
+    on a minute timer. `scripts/compile-server.sh` builds the binary without
+    the logging and tracing packages DBOS loads only when they are on.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
     lasso's database, Settings › Server, and how they come in from the environment
     (Settings, below).

@@ -14,7 +14,11 @@ export const IMPORTED = "imported_from_sqlite"
 /** `kv`'s key for lasso.db's modification times when it was brought in. */
 export const IMPORTED_STAMP = "imported_from_sqlite_stamp"
 
-/** lasso.db's and its write-ahead log's modification times: a write changes one. */
+/**
+ * lasso.db's and its write-ahead log's modification times: a write changes
+ * one. Taken once the copy's own reader is closed, since opening lasso.db
+ * makes its log when there is none.
+ */
 const stamp = (path: string): string =>
   [path, `${path}-wal`].map((p) => (existsSync(p) ? statSync(p).mtimeMs : 0)).join(" ")
 
@@ -49,7 +53,10 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
       "SELECT value FROM kv WHERE key = ?",
       IMPORTED_STAMP,
     )
-    if (seen && seen.value !== stamp(path)) {
+    if (!seen) {
+      // Copied, and stopped before this was recorded: what lasso.db is now is what was copied.
+      await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", IMPORTED_STAMP, stamp(path))
+    } else if (seen.value !== stamp(path)) {
       throw new Error(
         `${path} changed after it was copied into this database on ${done.value}: a lasso before 10 ran on it, and what it wrote is not here. ` +
           `To keep what that lasso wrote, move the pg folder beside it aside and start again: lasso.db is copied anew. ` +
@@ -58,8 +65,8 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
     }
     return 0
   }
-  const before = stamp(path)
   const sqlite = new Database(path, { readonly: true })
+  let copied = 0
   try {
     const has = (table: string) =>
       sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !==
@@ -81,7 +88,6 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
        WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname NOT LIKE '%schema_migrations'
        ORDER BY c.oid`,
     )
-    let copied = 0
     await db.tx(async () => {
       for (const { table_name: table } of tables) {
         if (!has(table)) continue
@@ -124,10 +130,10 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
         }
       }
       await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", IMPORTED, new Date().toISOString())
-      await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", IMPORTED_STAMP, before)
     })
-    return copied
   } finally {
     sqlite.close()
   }
+  await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", IMPORTED_STAMP, stamp(path))
+  return copied
 }

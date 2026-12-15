@@ -15,6 +15,15 @@ export {
 export { CronError, nextFire, nextFires, parseCron } from "./cron.ts"
 export { ApiError } from "./errors.ts"
 export { safeName, sniff } from "./files.ts"
+export {
+  type Dispatch,
+  type Fired,
+  type Firing,
+  Jobs,
+  type RunDeadline,
+  type RunWatcher,
+  type Trigger,
+} from "./jobs.ts"
 export { cleanAttr, hashToken, neutralizeBody } from "./ids.ts"
 export { encryptPush, Notifier, type PushOptions } from "./push.ts"
 export { createRelay, RELAY_PROTOCOL } from "./relay.ts"

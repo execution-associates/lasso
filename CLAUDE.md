@@ -16,7 +16,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 
 ## Deploying
 
-`scripts/deploy.sh` (`mise run deploy:script`) typechecks and tests in the sandbox unless `mise run verify` already passed on this tree, builds there, installs into `~/.local/share/lasso` and restarts `lasso.service`. It holds this host's deploy lock while it installs, so a second deploy waits for the first. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` is in `/etc/lasso.env`), which answers `ok`. Its state is `~/.lasso/state`: the database is PGlite in `pg/` (one process at a time, under `pg.lock`), served on the socket in `pg-socket/`; anything else reads it through that socket.
+`scripts/deploy.sh` (`mise run deploy:script`) typechecks and tests in the sandbox unless `mise run verify` already passed on this tree, builds there, installs into `~/.local/share/lasso` and restarts `lasso.service`. It holds this host's deploy lock while it installs, so a second deploy waits for the first. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` is in `/etc/lasso.env`), which answers `ok`. Its state is `~/.lasso/state`: the database is PGlite in `pg/` (one process at a time, under `pg.lock`), served on the socket in `pg-socket/`; anything else reads it through that socket. DBOS (durable job firings, watch runs, the updates' schedule, `durable.ts`) keeps its own PGlite in `dbos/`.
 
 ## Releasing
 

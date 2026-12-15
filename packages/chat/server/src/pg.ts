@@ -39,6 +39,12 @@ export interface Db {
    * outer one.
    */
   tx<T>(fn: () => Promise<T>): Promise<T>
+  /**
+   * Runs `fn` once the open transaction commits, and never if it rolls back;
+   * outside a transaction, now. What tells others of a write (a wake) goes
+   * here, so they never look before it is there to see.
+   */
+  afterCommit(fn: () => void): void
   close(): Promise<void>
 }
 
@@ -94,6 +100,7 @@ const value = (p: Param): unknown =>
 interface Open {
   client: pg.PoolClient
   live: boolean
+  committed: Array<() => void>
 }
 
 /** The transaction open in this async context, across every Db. */
@@ -130,12 +137,12 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
     async tx<T>(fn: () => Promise<T>) {
       if (current.getStore()?.live) return fn()
       const client = await pool.connect()
-      const open: Open = { client, live: true }
+      const open: Open = { client, live: true, committed: [] }
+      let result: T
       try {
         await client.query("BEGIN")
-        const result = await current.run(open, fn)
+        result = await current.run(open, fn)
         await client.query("COMMIT")
-        return result
       } catch (err) {
         await client.query("ROLLBACK").catch(() => {})
         throw err
@@ -145,6 +152,13 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
         open.live = false
         client.release()
       }
+      for (const after of open.committed) after()
+      return result
+    },
+    afterCommit(fn: () => void) {
+      const open = current.getStore()
+      if (open?.live) open.committed.push(fn)
+      else fn()
     },
     async close() {
       await pool.end()

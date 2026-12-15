@@ -267,7 +267,14 @@ them when changing the code they name.
   fire and a repeated one fires once (`nextFire`).
 - **One process runs the loops.** Only the holder of the `runner` lock fires
   jobs; a job is also claimed by the conditional update that moves its
-  `next_run`. A time found more than ten minutes late is skipped (`missed`).
+  `next_run`, in the same transaction as the firing (`Jobs.carryOut`), so a
+  firing is done whole or not at all. A time found more than ten minutes late
+  is skipped (`missed`).
+- **A firing goes through `Jobs.dispatch`, under a key that names it**
+  (`job-<id>-<next_run>` for a due time). By itself Chat carries it out at
+  once; lasso runs it as a durable workflow (`packages/server/src/durable.ts`)
+  and sets `Jobs.watcher`, which then sees each watch run to its end in place
+  of `sweepRuns`.
 - **A job's firings merge and do not pile up.** A firing joins the job's
   `queued` event (`count` goes up); one already handed to the bot is left
   alone. A firing for a bot whose channel has not polled within `jobOfflineMs`
@@ -283,7 +290,7 @@ them when changing the code they name.
   a run-now is refused (`run_in_progress`). A queued run is dropped when the
   bot's channel has been away for `jobOfflineMs`; a run taken and not reported
   within its timeout plus a minute is settled as `lost`, a failure
-  (`sweepRuns`).
+  (`sweepRuns`, or the watcher's `runDeadline` and `endRun`).
 - **What a watch says is decided in `settle`.** Exit 0 with no output delivers
   nothing. Output is appended to the job's one `queued` event under a per-run
   header, never over what waits there (at most 20 runs and 128 KiB; past that
