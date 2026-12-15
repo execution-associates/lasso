@@ -1,11 +1,13 @@
-// New asks as they arrive. One from the agent on screen shows on its page
-// when the page draws it, inline in its chat. Any other, an agent's shown as
-// its terminal and a bot's included, raises a toast at the corner of the
+// New asks as they arrive. One from the agent or bot on screen shows on its
+// page when the page draws it: inline in an agent's chat, or in the Asks tab
+// of its pane while that shows. Any other raises a toast at the corner of the
 // screen, whose Open shows the ask in the Inbox's carousel, on that agent's
 // asks alone when an agent asked it.
 import type { Html } from "@effect/ui/html"
 import { type Ask, askerOf } from "../domain/chat.ts"
+import { askPage, paneShown } from "../agent/Pane.ts"
 import { agentById } from "../domain/fleet.ts"
+import { botPage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type Toast, viewOf } from "../model.ts"
@@ -36,6 +38,14 @@ export const freshAsks = (
 export const arrivalOf = (model: AppModel, ask: Ask): "shown" | "toast" => {
   if (model.inbox) return "shown"
   const place = placeOf(model.route)
+  const page = askPage(model, ask)
+  const onScreen =
+    page !== undefined &&
+    (place.kind === "agent"
+      ? place.id === page
+      : place.kind === "bot" && botPage(place.name) === page)
+  // Its Asks tab is on screen, and shows it (arrive brings the tab forward).
+  if (onScreen && paneShown(model, page) && model.panes[page]?.selected === "asks") return "shown"
   if (place.kind === "agent" && ask.agent !== undefined) {
     const terminal = agentById(model.world, place.id)
     if (terminal === undefined || terminal.address !== ask.agent.address) return "toast"

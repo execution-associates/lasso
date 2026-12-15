@@ -1,15 +1,19 @@
 // An agent's or a bot's page is one pane: the agent on one side and, when
 // anything is open beside it, one side area of tabs on the other. A tab is a
 // terminal the agent or the person started under it (a shell, a canvas, a page)
-// or its Files (the folder's tree, or what changed in it); or a page the agent opened
-// (open_page). Files is always a tab and never closes; closing a page's tab
+// or its Files (the folder's tree, or what changed in it); a page the agent opened
+// (open_page); or its Asks, while it has any open. Files is always a tab and
+// never closes; Asks is there exactly while asks are open; closing a page's tab
 // ends nothing; closing a terminal's ends that terminal.
 import { Schema } from "effect"
 import { botOf, type Fleetish, idOf, splitHostById, terminalOfBot } from "./fleet.ts"
 import type { Terminal } from "@lasso/protocol"
 
-/** A view's tab: the agent's Files, which show its folder's tree or what changed in it. */
-export type View = "files"
+/**
+ * A view's tab: the agent's Files, which show its folder's tree or what
+ * changed in it, or its Asks, the ones it has open.
+ */
+export type View = "files" | "asks"
 
 /** What the Files tab shows: the folder's tree, or what changed in it (where it is a repository). */
 export const FilesView = Schema.Literals(["tree", "changes"])
@@ -40,7 +44,7 @@ export const Pane = Schema.Struct({
   orientation: Schema.optionalKey(Orientation),
   /** The agent's share of the pane, `paneShare.min` to `.max`. Absent: `paneShare.initial`. */
   size: Schema.optionalKey(Schema.Number),
-  /** The side area's tabs in order: `files`, `changes`, or `t:<address>`. */
+  /** The side area's tabs in order: `files`, `asks`, `t:<address>` or `p:<id>`. */
   tabs: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The tab shown. Absent or gone: the last. */
   selected: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -95,7 +99,7 @@ export const pageTab = (id: string): string => `p:${id}`
 /** The page a tab shows, by its id, or null. */
 export const pageIdOf = (tab: string): string | null => (tab.startsWith("p:") ? tab.slice(2) : null)
 
-export const isView = (tab: string): tab is View => tab === "files"
+export const isView = (tab: string): tab is View => tab === "files" || tab === "asks"
 
 /** A page's key: an agent's id, or `bot:<name>` for a bot (the same across its restarts). */
 export const botPage = (name: string): string => `bot:${name}`
@@ -117,9 +121,9 @@ export const horizontalOf = (pane: Pane | undefined, atLeast1024: boolean): bool
 
 /**
  * The side area's tabs as drawn: the kept ones whose terminal is still there,
- * whose view this page has and whose page it keeps, then any child not yet
- * placed (one the agent started), in the order they came. Its Files are always
- * among them: first, until the person moves them.
+ * whose view this page has and whose page it keeps, then any view or child not
+ * yet placed (Asks, one the agent started), in the order they came. Its Files
+ * are always among them: first, until the person moves them.
  */
 export const tabsOf = (
   kids: ReadonlyArray<string>,
@@ -134,7 +138,11 @@ export const tabsOf = (
     return address === null ? allowed.has(tab) : there.has(address)
   })
   const placed = new Set(known)
-  const all = [...known, ...kids.map(terminalTab).filter((tab) => !placed.has(tab))]
+  const all = [
+    ...known,
+    ...views.filter((view) => view !== "files" && !placed.has(view)),
+    ...kids.map(terminalTab).filter((tab) => !placed.has(tab)),
+  ]
   return all.includes("files") ? all : ["files", ...all]
 }
 

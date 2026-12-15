@@ -16,6 +16,10 @@ const model = (fields: Partial<AppModel>): AppModel =>
     narrow: false,
     route: nowRoute,
     agentView: {},
+    held: {},
+    answered: {},
+    answeredAsks: {},
+    panes: {},
     world: { ...emptyWorld, terminals: [terminal("t7"), terminal("t8")] },
     ...fields,
   }) as AppModel
@@ -47,9 +51,48 @@ describe("a new ask", () => {
     ).toBe("shown")
   })
 
-  it("raises a toast on its bot's page too: the bot's chat draws no asks, they wait in the Inbox", () => {
+  it("raises a toast on its bot's page while its Asks tab is not the one showing", () => {
     const asked = ask("m", 1, { bot: "kit" })
     expect(arrivalOf(model({ route: botRoute("kit", "chat") }), asked)).toBe("toast")
     expect(arrivalOf(model({ route: botRoute("kit", "terminal") }), asked)).toBe("toast")
+  })
+
+  it("shows in its asker's Asks tab when that is on screen, an agent's or a bot's", () => {
+    const asked = ask("m", 1, { bot: "kit" })
+    const onAsks = (page: string, hidden = false) => ({ [page]: { selected: "asks", hidden } })
+    const world = (asks: ReadonlyArray<ReturnType<typeof ask>>) => ({
+      ...emptyWorld,
+      terminals: [terminal("t7"), terminal("t8")],
+      asks,
+    })
+    expect(
+      arrivalOf(
+        model({ route: botRoute("kit", "chat"), panes: onAsks("bot:kit"), world: world([asked]) }),
+        asked,
+      ),
+    ).toBe("shown")
+    // Put away, the tab is not on screen.
+    expect(
+      arrivalOf(
+        model({
+          route: botRoute("kit", "chat"),
+          panes: onAsks("bot:kit", true),
+          world: world([asked]),
+        }),
+        asked,
+      ),
+    ).toBe("toast")
+    const mine = agentAsk("a", "t7")
+    expect(
+      arrivalOf(
+        model({
+          route: agentRoute("t7"),
+          agentView: { t7: "terminal" },
+          panes: onAsks("t7"),
+          world: world([mine]),
+        }),
+        mine,
+      ),
+    ).toBe("shown")
   })
 })

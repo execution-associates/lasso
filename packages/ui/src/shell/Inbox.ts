@@ -13,11 +13,12 @@ import type { Html } from "@effect/ui/html"
 import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { agentAsks } from "../domain/agentAsks.ts"
-import { agentById, needsCount, waiting } from "../domain/fleet.ts"
+import { paneAsks } from "../agent/Pane.ts"
+import { needsCount, waiting } from "../domain/fleet.ts"
+import { botPage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, shownWorld } from "../model.ts"
+import type { AppModel } from "../model.ts"
 import { placeOf } from "../routes.ts"
 import { CardStrip, waitingKey } from "../now/Cards.ts"
 import { buttonClass } from "../ui/Button.ts"
@@ -85,16 +86,11 @@ export const NowCarousel = carousel("NowCarousel", "(min-width: 1200px)")
  */
 const focusedAsks = (model: AppModel): number => {
   const place = placeOf(model.route)
-  const shown = shownWorld(model)
-  if (place.kind === "agent") {
-    const terminal = agentById(model.world, place.id)
-    return terminal ? agentAsks(shown, terminal).open.length : 0
-  }
-  if (place.kind === "bot")
-    return shown.asks.filter(
-      (ask) => ask.state === "open" && ask.agent === undefined && ask.bot === place.name,
-    ).length
-  return 0
+  return place.kind === "agent"
+    ? paneAsks(model, place.id).length
+    : place.kind === "bot"
+      ? paneAsks(model, botPage(place.name)).length
+      : 0
 }
 
 /** Count the whole Inbox, highlighting asks from the agent or bot on screen. */

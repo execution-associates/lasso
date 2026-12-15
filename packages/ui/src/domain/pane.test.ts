@@ -40,6 +40,17 @@ describe("a pane's side area", () => {
     expect(tabsOf([], undefined, ["files"])).toEqual(["files"])
   })
 
+  it("has its Asks while any are open: where the person put them, else after the kept tabs", () => {
+    expect(tabsOf(["a"], ["files", "t:a"], ["files", "asks"])).toEqual(["files", "t:a", "asks"])
+    expect(tabsOf(["a"], ["asks", "files", "t:a"], ["files", "asks"])).toEqual([
+      "asks",
+      "files",
+      "t:a",
+    ])
+    expect(tabsOf(["a"], ["asks", "files", "t:a"], ["files"])).toEqual(["files", "t:a"])
+    expect(sideOpen(undefined, tabsOf([], undefined, ["files", "asks"]))).toBe(true)
+  })
+
   it("shows the side area as last chosen, else while it holds more than its Files", () => {
     expect(sideOpen(undefined, ["files"])).toBe(false)
     expect(sideOpen(undefined, ["files", "t:a"])).toBe(true)
