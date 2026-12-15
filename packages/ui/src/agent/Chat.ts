@@ -1694,6 +1694,8 @@ export const ChatView = (
   terminalAt?: AppRoute,
   /** What the stream says while the session is read: the composer works meanwhile. */
   reading: string = `Loading ${name}'s session…`,
+  /** Drawn as its page's pane's main side: its asks can be left to the pane's Asks tab. */
+  inPane: boolean = false,
 ) => {
   const id = idOf(terminal)
   const transcript = model.world.transcripts[terminal.address]
@@ -1710,7 +1712,7 @@ export const ChatView = (
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const kind = attention(terminal)
   const openAsks = agentAsks(model.world, terminal).open
-  const asksBeside = paneShowsAsks(model, pageOf(terminal))
+  const asksBeside = inPane && paneShowsAsks(model, pageOf(terminal))
   const blocked =
     kind === "needs-you" &&
     !answeredHere(model.world, terminal) &&
