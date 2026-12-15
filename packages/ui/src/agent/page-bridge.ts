@@ -88,6 +88,7 @@ export function listenToPage(
   args: FramePage,
   emit: (body: string) => void,
   state?: (input: StateRequest) => void,
+  viewer: object = { role: "owner" },
 ) {
   const mounted = { ...args, token: frameIds.get(frame) ?? frameToken() }
   frameIds.set(frame, mounted.token)
@@ -131,7 +132,7 @@ export function listenToPage(
         {
           lasso: 1,
           type: "hello",
-          viewer: { role: "owner" },
+          viewer,
           page: { id: args.id, title: args.title },
         },
         origin,

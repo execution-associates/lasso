@@ -22,7 +22,8 @@
 // as the zone's Email Obfuscation turns a strong ETag weak or drops it, and a
 // tab that waited for one never loaded the page at all. no-transform asks
 // proxies to hand the agent's HTML over as it wrote it.
-import bridge from "./page-bridge.js" with { type: "text" }
+import { bridge, inject, pageHeaders, isDocument } from "./page-document.ts"
+import { eventName } from "./page-event-types.ts"
 import { folderVersion, pageTokens } from "./page-assets.ts"
 import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
@@ -38,15 +39,6 @@ import { openBytes } from "./file-media.ts"
 import type { Call, Files } from "./files.ts"
 
 const pageLimit = 25 * 1024 * 1024
-
-const pageHeaders = {
-  "Content-Type": "text/html; charset=utf-8",
-  "X-Content-Type-Options": "nosniff",
-  "Content-Security-Policy":
-    "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; frame-ancestors 'self'",
-  "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-cache, no-transform",
-}
 
 /** The header the tab polls for a page's version (PageView.ts). */
 export const pageVersionHeader = "Lasso-Page-Version"
@@ -78,7 +70,6 @@ export interface PageActionDeps {
   readonly sessionTerminal: (session: string) => Promise<{ address: string } | undefined>
 }
 
-const eventName = /^[a-z][a-z0-9_.-]{0,63}$/
 const Rule = Schema.Struct({
   on: Schema.Literals(["click", "submit", "change", "input"]),
   selector: Schema.String.check(Schema.isMaxLength(256)),
@@ -327,24 +318,6 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
   ]
 }
 
-const inline = (data: unknown) => JSON.stringify(data).replaceAll("<", "\\u003c")
-function inject(
-  bytes: Uint8Array,
-  events: PageEventsConfig | undefined,
-  entries: Awaited<ReturnType<PageState["entries"]>>,
-) {
-  const rules = inline(events?.forward ?? [])
-  const snapshot = inline(entries)
-  const script = `<script>window.__lassoStorage=${snapshot};\n${bridge}\nwindow.lasso.forward(${rules})</script>`
-  const html = new TextDecoder().decode(bytes)
-  // Keep the doctype first so the browser stays in standards mode.
-  const start =
-    /^(?:\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>)*(?:<!doctype[^>]*>)?(?:\s*<html\b[^>]*>)?(?:\s*<head\b[^>]*>)?/i.exec(
-      html,
-    )![0]
-  return start + script + html.slice(start.length)
-}
-
 const missing = () => new Response("no such page", { status: 404 })
 
 export async function servePage(
@@ -418,12 +391,7 @@ export async function servePage(
     ? await file.read(0, file.size - 1).catch(() => undefined)
     : new Uint8Array()
   if (!body || body.length !== file.size) return missing()
-  const dest = request.headers.get("sec-fetch-dest")
-  if (
-    !html ||
-    (dest !== null && !["iframe", "document", "frame", "embed", "object"].includes(dest))
-  )
-    return new Response(body as BodyInit, { headers })
+  if (!html || !isDocument(request)) return new Response(body as BodyInit, { headers })
   const entries = state
     ? await state.entries({ page, id, scope: "mine", viewer: stateViewer }, "ls:", storageLimit)
     : { entries: [], omitted: [] }

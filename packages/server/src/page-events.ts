@@ -1,7 +1,7 @@
 import type { Db } from "@lasso/chat-server/pg"
 import { eventBatchBytes, type EventItem, type EventProvider } from "./event-delivery.ts"
 import {
-  declaredNames,
+  validatedEvent,
   defaultDelivery,
   type Delivery,
   type PageEvent,
@@ -54,25 +54,6 @@ const maxQueuedAge = 24 * 60 * 60 * 1000
 const columns = `seq, page, page_id AS id, name, data, who, at, delivery, state, count, via, until`
 const decode = (row: StoredEvent): StoredEvent => ({ ...row, data: JSON.parse(row.data as string) })
 
-function trim(
-  value: unknown,
-  fields?: Readonly<Record<string, number>>,
-  depth = 0,
-  limit = 500,
-): unknown {
-  if (typeof value === "string") return Array.from(value).slice(0, Math.max(0, limit)).join("")
-  if (!value || typeof value !== "object") return value
-  if (depth >= 4) return null
-  if (Array.isArray(value))
-    return value.slice(0, 50).map((item) => trim(item, undefined, depth + 1))
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      trim(item, undefined, depth + 1, fields && Object.hasOwn(fields, key) ? fields[key] : 500),
-    ]),
-  )
-}
-
 const clean = (text: string) => text.replace(/[\p{Cc}\u2028\u2029]/gu, " ").trim()
 
 // Both editors interpret raw @paths as file mentions. Keep the JSON value intact.
@@ -105,10 +86,8 @@ export class PageEvents implements PageEventSink {
         accepted: false,
         reason: (await this.deps.title(page, id)) === undefined ? "no-page" : "undeclared",
       }
-    const { names, any } = declaredNames(config)
-    if (!any && !names.has(name)) return { accepted: false, reason: "undeclared" }
-    const raw = JSON.stringify(event.data ?? null)
-    if (Buffer.byteLength(raw) > 8192) return { accepted: false, reason: "too-large" }
+    const checked = validatedEvent(config, name, event.data)
+    if (!checked.accepted) return checked
     const delivery =
       this.deps.push === false
         ? "hold"
@@ -116,7 +95,7 @@ export class PageEvents implements PageEventSink {
           ? config.deliver[name]!
           : (config.deliver?.["*"] ?? defaultDelivery)
     const state = delivery === "hold" ? "held" : "queued"
-    const data = JSON.stringify(trim(event.data ?? null, config.fields?.[name]))
+    const data = JSON.stringify(checked.data)
     const at = this.now()
     const inserted = await this.db.tx(async () => {
       // Wait out the window before typing its count. A mixed burst takes the most
