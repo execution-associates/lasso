@@ -33,7 +33,7 @@ SERVICE=${LASSO_RELEASE_SERVICE:-${SERVICE:-lasso}}
 ENV_FILE=${LASSO_RELEASE_ENV_FILE:-${ENV_FILE:-/etc/lasso.env}}
 KEEP=${KEEP:-3}
 # The only names a release may set in /etc/lasso.env. Lasso brings a new value of
-# one into lasso.db when it starts (server-settings.ts), so the release stays how
+# one into lasso's database when it starts (server-settings.ts), so the release stays how
 # a rotated token arrives.
 ENV_NAMES=(LASSO_CLOUDFLARE_API_TOKEN LASSO_CLOUDFLARE_ACCOUNT_ID)
 

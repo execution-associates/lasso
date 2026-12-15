@@ -8,7 +8,7 @@
 # `mise run dev -- --server` (or LASSO_DEV_SERVER=1) also runs this checkout's
 # server on the host, `bun --watch`, on the first free loopback port from 8291,
 # and points Vite at it: a server edit restarts it in about a second. It shares
-# production's lasso.db and herdr-core, so it runs with LASSO_RUNNER=0 and
+# production's database and herdr-core, so it runs with LASSO_RUNNER=0 and
 # never takes the runner lease (packages/server/src/lease.ts): the bot
 # supervisor, agent notifications, the trust answer and chat's loops stay
 # production's alone. It gets production's settings by name only (mod dir,
@@ -86,7 +86,7 @@ if [ -n "$with_server" ]; then
   sport=$(free_port 8291 8389) || { echo "dev: no free loopback port in 8291-8389" >&2; exit 1; }
   # bun --watch restarts it on every server edit. LASSO_RUNNER=0: production
   # keeps the bot supervisor, notifications and chat's loops (lease.ts), and
-  # alone brings settings into lasso.db; this one reads production's settings
+  # alone brings settings into the database; this one reads production's settings
   # from the database it shares. Its parent's death ends it (pdeathsig), so a
   # killed run leaves no server behind.
   env -u LASSO_LISTEN_ACCESS -u LASSO_LISTEN_BOTS \

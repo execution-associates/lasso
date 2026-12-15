@@ -263,17 +263,17 @@ const store = await openStore({ owner: process.env.LASSO_RUNNER !== "0" })
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const drafts = new Drafts()
 fleet.queued = () => chatQueue.known()
-// Lasso's own settings live in lasso.db (server-settings.ts): what the environment
+// Lasso's own settings live in its database (server-settings.ts): what the environment
 // holds anew comes in first, then the environment is made the database's, so
-// everything below that reads `process.env.LASSO_…` reads lasso.db.
+// everything below that reads `process.env.LASSO_…` reads the database.
 // Only the lasso that runs the loops brings the environment's in: a dev server beside it reads.
 const settingsStart = await startSettings(store, process.env, process.env.LASSO_RUNNER !== "0")
 if (settingsStart.imported.length > 0) {
-  console.log(`settings: brought into lasso.db: ${settingsStart.imported.join(", ")}`)
+  console.log(`settings: brought into the database: ${settingsStart.imported.join(", ")}`)
 }
 if (settingsStart.unused.length > 0) {
   console.log(
-    `settings: these environment lines are no longer read, lasso.db holds them: ${settingsStart.unused.join(", ")}`,
+    `settings: these environment lines are no longer read, the database holds them: ${settingsStart.unused.join(", ")}`,
   )
 }
 // The once-only work (lease.ts) runs in whichever lasso on this database holds

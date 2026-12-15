@@ -20,8 +20,8 @@ const DEFAULT_SOCKET = (() => {
   const state = join(homedir(), ".lasso", "state")
   // An install whose state is still in ~/.lasso/next (store.ts in lasso's server).
   const earlier = join(homedir(), ".lasso", "next")
-  const dir =
-    !existsSync(join(state, "lasso.db")) && existsSync(join(earlier, "lasso.db")) ? earlier : state
+  const holds = (d: string) => existsSync(join(d, "pg")) || existsSync(join(d, "lasso.db"))
+  const dir = !holds(state) && holds(earlier) ? earlier : state
   return join(dir, "pg-socket")
 })()
 

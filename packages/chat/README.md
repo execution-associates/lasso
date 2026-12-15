@@ -9,7 +9,7 @@ architecture and the rules its code keeps.
 
 ## How lasso serves it
 
-- `Chat` (lasso's `chat.ts`) makes chat's tables in `lasso.db` and runs the
+- `Chat` (lasso's `chat.ts`) makes chat's tables in lasso's database and runs the
   store, the notifier and the runner's loops.
 - `/api/chat/<path>` is the People API (`/v1/<path>` of a standalone chat)
   as lasso's administrator, through `app.person(req, auth, path)`. The

@@ -72,7 +72,7 @@ granted to each caller.
     naming the session (`session: {id, title}`) and the dialog (`dialog:
     question | permission`), and the asker is that session.
   - `chat-queue.ts`: what the person sends from an agent's chat while it
-    works. Lasso holds it (`queue_message`, kept in `lasso.db`) and the chat
+    works. Lasso holds it (`queue_message`, kept in lasso's database) and the chat
     shows it as Queued, with Edit (back into the box) and Remove
     (`unqueue_message`), until the agent takes it: the lasso mod at the
     agent's next step (`POST /api/chat-queue/mine/take`, by its
@@ -248,17 +248,42 @@ granted to each caller.
     process the agent runs goes out through it, so `scripts/deploy.sh`
     restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
     environment starts agents without it.
+  - `store.ts`, `schema.ts`, chat's `pg.ts` and `db.ts`: lasso's database,
+    Postgres as PGlite (`@electric-sql/pglite`, embedded in the binary). The
+    lasso that runs the loops owns it: PGlite in `<state>/pg`, held under
+    `flock` on `<state>/pg.lock` (PGlite does not lock its folder, and a
+    second process would overwrite the first's writes), and served on a Unix
+    socket in `<state>/pg-socket` (`@electric-sql/pglite-socket`). Every
+    caller goes through that socket with node-postgres, the owner included:
+    a query on the PGlite instance itself would run inside whichever
+    client's transaction is open. A dev server (`LASSO_RUNNER=0`) and the
+    `lasso-chat` CLI (`LASSO_CHAT_SOCKET`) connect to it. The socket runs one
+    transaction to its end before any other connection's statements, so a
+    transaction is serializable and every other client waits for it: a
+    transaction holds database statements only, never network or terminal
+    calls. `Db.tx` carries its connection in AsyncLocalStorage, so every
+    query made inside it joins it; a query outside one runs in a transaction
+    of its own, since the socket otherwise interleaves two connections'
+    prepared statements. `?` placeholders are numbered for Postgres, and
+    integers and truths come back as numbers, as SQLite gave them.
+    `schema.ts` (lasso's tables) and `db.ts` (chat's, `chat_…`) are ordered
+    steps, each applied once at the owner's start; a new step is appended.
+    docs/spikes/pglite.md has the measurements behind this.
+  - `sqlite-import.ts`: a `lasso.db` (SQLite, lasso 9.42 or later) in the
+    state folder is copied in once, on the owner's first start, in one
+    transaction; `kv`'s `imported_from_sqlite` records it, and `lasso.db`
+    is left as it was, so the release before still runs on it.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
-    `lasso.db`, Settings › Server, and how they come in from the environment
+    lasso's database, Settings › Server, and how they come in from the environment
     (Settings, below).
   - `network-secrets.ts`, `api-network-secrets.ts`, `tap-inject.ts`:
     network secrets (Network secrets, below).
   - `secrets.ts`: lasso's own secrets: one typed into Settings is kept in
-    `lasso.db`'s `secrets` table, read only where it is used and never served;
+    the database's `secrets` table, read only where it is used and never served;
     a reference (`op://…`, `env:NAME`) is resolved when it is used.
   - `calendar.ts`, `api-calendar.ts`: the next meeting on Now, read from the
     CalDAV calendar set up in Settings › Calendar (its address and login in
-    `lasso.db`, its password in the `secrets` table) with a REPORT (the server expands
+    lasso's database, its password in the `secrets` table) with a REPORT (the server expands
     repeating events) at most once a minute; all-day, cancelled and declined
     events are left out. With none set up, Now counts what needs the person.
   - `naming.ts`: new agents and terminals named from their prompt or command,
@@ -286,7 +311,7 @@ granted to each caller.
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access
     app and its people, the admins), a bot's skills.
-  - `chat.ts`, `provision.ts`: chat in lasso (its tables in `lasso.db`,
+  - `chat.ts`, `provision.ts`: chat in lasso (its tables in lasso's database,
     `/api/chat` as the administrator, the bot routes, the one-time import),
     and connecting a bot (its inbox, its tools token, its `.mcp.json`).
   - `gateway/` serves upstream MCP servers at `/gw/`. See [MCP gateway](#mcp-gateway).
@@ -343,7 +368,7 @@ On the admin `/mcp` endpoint, call `schedule_command` with one of these argument
 
 The server runs `/bin/sh -c` as its own user with `HOME`, `PATH` and `LANG`.
 The default directory is that user's home. Keep secrets out of commands and
-output. Lasso stores both in `lasso.db` and exposes them to admins.
+output. Lasso stores both in lasso's database and exposes them to admins.
 
 - Loops start immediately and wait the specified whole seconds after each exit.
 - A one-off needs a future timestamp with `Z` or an offset. If Lasso was down,
@@ -709,15 +734,17 @@ With `--server` (or `LASSO_DEV_SERVER=1`) the run also starts this checkout's
 server on the host with `bun --watch`, on the first free loopback port from
 8291, and points Vite at it, so a server edit is live in about a second with
 no deploy. It is the run's child and ends with it, even when the run is killed.
-It shares production's `lasso.db` and herdr-core, so it starts with
-`LASSO_RUNNER=0`: the once-only work stays with production, which holds the
-runner lease (`packages/server/src/lease.ts`, a row in `lasso.db` renewed
+It shares production's database and herdr-core, so it starts with
+`LASSO_RUNNER=0`: it connects to the database production serves on
+`~/.lasso/state/pg-socket` (and fails to start when production is not
+running), and the once-only work stays with production, which holds the
+runner lease (`packages/server/src/lease.ts`, a row in the database renewed
 every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
 the admin's agent notifications and the trust dialog's answer — and chat's
 loops, which hold their own lock. It shares production's tap too (its
 socket is in the same state folder), so an agent it starts streams when
 `lasso-tap.service` runs; `lasso tap` from the checkout stands in for it. It reads production's settings from that
-`lasso.db` (Settings › Server), never bringing any in, and never takes its Access
+database (Settings › Server), never bringing any in, and never takes its Access
 or bots listeners. Bots keep talking to production. Local Claude Code agents
 started here get this checkout's `mod/` for their session, ahead of any
 installed copy. Start a new agent from the dev page to try draft handoff:
@@ -760,7 +787,7 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
 - **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
   for lasso itself. It reaches the host only through the release's `env`, which the
   installer writes into `/etc/lasso.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
-  `LASSO_CLOUDFLARE_ACCOUNT_ID`; lasso brings a new one into `lasso.db` when it
+  `LASSO_CLOUDFLARE_ACCOUNT_ID`; lasso brings a new one into lasso's database when it
   starts (Settings). Creating it needs a deploy token with "API Tokens
   Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
 
@@ -789,7 +816,7 @@ A host installed by lasso 9.0 to 9.2 has other names: `lasso-next.service`,
 earlier name as a link, so nothing that still uses one breaks; `--plan` says
 what it would do, `--rollback` undoes it, and a failed run puts everything
 back by itself. `scripts/deploy.sh` runs it when it is needed. Without it lasso
-keeps working where it is: state stays in `~/.lasso/next` while its `lasso.db`
+keeps working where it is: state stays in `~/.lasso/next` while its database
 is there and `~/.lasso/state` has none.
 
 A rolled-back release is not installed again until a new one is deployed (or
@@ -798,7 +825,7 @@ read fail before it is sent, for proving that a deploy writes nothing there.
 
 ## Settings
 
-Lasso's own settings live in `lasso.db` and are changed in Settings › Server
+Lasso's own settings live in lasso's database and are changed in Settings › Server
 (`server-settings.ts`, its actions in `api-server-settings.ts`). What tells one
 process where to listen and which state to open stays in that process's
 environment (`/etc/lasso.env` for the service), since a dev server sharing the
@@ -807,7 +834,7 @@ exception: it is a setting, so reaching lasso from anywhere is set up in
 Settings alone, and a dev server never opens it from the shared database
 (`access-listener.ts`).
 
-### In lasso.db: Settings › Server
+### In the database: Settings › Server
 
 On start, the lasso that holds the runner lease brings each setting in from its
 environment when the value there is new: one it has not brought in before (it
@@ -916,7 +943,7 @@ What it covers and what it does not:
   without the key. Only HTTP/1.1 requests are passed on: no WebSocket upgrade.
 - An agent or bot can use a key on its host, and the host's answer may echo
   it (an echo service will). Agents run as the person's own user, so one that
-  sets out to can still read `lasso.db` or the `op` CLI itself; network secrets
+  sets out to can still read lasso's database or the `op` CLI itself; network secrets
   keep keys out of the model's context and the session's environment, they are
   not a sandbox. Anything that reaches `127.0.0.1:8380` can send requests to a
   listed host with its key.
@@ -1025,7 +1052,7 @@ Appearance with what is wrong with it. A theme may set its terminals' text
 Importing, duplicating, editing and deleting in Settings write and delete those
 files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
-kept in `lasso.db`.
+kept in lasso's database.
 
 Claude Code paints with the terminal's colours on lasso's scheme
 (`claude-theme.ts`), chosen under Settings › Appearance › Claude Code. Follow,
