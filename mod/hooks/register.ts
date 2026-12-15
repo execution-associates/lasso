@@ -1004,9 +1004,15 @@ const CREATE_AGENT = /^mcp__(?:[a-z0-9_-]+_)?lasso__create_agent$/
  * top). The hostname keeps a lasso on another machine from reading the id as a
  * terminal of its own, and one that knows no machine by it nests nothing.
  * Only in a herdr-core terminal; a bot's session starts one at the top level.
+ * A fork (fork: true) is of the caller's own session, so it carries the caller
+ * even from a bot (lasso nests a bot's fork under the bot) and with parent:
+ * null (a fork that nests nowhere).
  */
 async function onCreateAgent($: EngineInterface, e: any, next: any) {
-  if (chat || "caller" in e || "parent" in e || "parent_agent" in e) return next(e)
+  const forks = e.fork === true || e.fork_session === true
+  const named = "parent" in e || "parent_agent" in e
+  const topFork = forks && e.parent === null && !("parent_agent" in e)
+  if ((chat && !forks) || "caller" in e || (named && !topFork)) return next(e)
   const terminal = await ownTerminal($)
   if (!terminal) return next(e)
   const host = await $.process

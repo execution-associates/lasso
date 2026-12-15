@@ -10,6 +10,8 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { basename, isAbsolute, join } from "node:path"
 import {
   attention,
+  botParentKey,
+  botParentOf,
   parentOf,
   terminalKind,
   type Bot,
@@ -24,7 +26,17 @@ import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
-import { agentEntry, findAgent, machineArg, machineOfAddress, plainScreen } from "./agents-find.ts"
+import {
+  agentEntry,
+  findAgent,
+  forkFromLabel,
+  forkNote,
+  forkOfLabel,
+  forkSessionLabel,
+  machineArg,
+  machineOfAddress,
+  plainScreen,
+} from "./agents-find.ts"
 import { replyFooter, type ReplyInbox } from "./replies.ts"
 import {
   claudeHarness,
@@ -56,11 +68,12 @@ import {
   requirePlainTerminal,
   type TerminalDeps,
   terminalActions,
+  terminalSession,
 } from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
-import type { Bots } from "./bots.ts"
+import { botLabel, type Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
 import {
   branchName,
@@ -100,7 +113,13 @@ import { gatewayEndpoint, ProfileError, profileEnv, Profiles } from "./profiles.
 import { resolveRef } from "./secrets.ts"
 import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
 import { claudeApiKey } from "./sdk/settings.ts"
-import { InvalidMcpFile, chatServer, connectBot, type ProvisionSettings } from "./provision.ts"
+import {
+  InvalidMcpFile,
+  chatServer,
+  connectBot,
+  readMcpFile,
+  type ProvisionSettings,
+} from "./provision.ts"
 import { listSkills } from "./skills.ts"
 import type { AgentAsks } from "./agent-asks.ts"
 
@@ -254,6 +273,26 @@ async function pickedModel(db: Database, id: string): Promise<PickedModel | unde
   return { kind: "gateway", id }
 }
 
+/**
+ * Adds keys to the one --settings JSON a Claude Code argv has (a second flag
+ * would replace the first), or adds the flag.
+ */
+export function withClaudeSettings(argv: Array<string>, keys: Record<string, unknown>): void {
+  const at = argv.indexOf("--settings")
+  if (at >= 0 && at + 1 < argv.length) {
+    try {
+      const given: unknown = JSON.parse(argv[at + 1]!)
+      if (typeof given === "object" && given !== null && !Array.isArray(given)) {
+        argv[at + 1] = JSON.stringify({ ...given, ...keys })
+        return
+      }
+    } catch {
+      // Not JSON: left as it is, and the keys go in a flag of their own.
+    }
+  }
+  argv.push("--settings", JSON.stringify(keys))
+}
+
 export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const { bots, call, fleet } = deps
   const gateway =
@@ -280,15 +319,75 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const find = (agent: string, machine?: string | null) =>
     findAgent(fleet().terminals, agent, machine === null ? undefined : machine)
 
+  /** A bot's live terminal, by its name. */
+  const botTerminal = (name: string) =>
+    fleet().terminals.find((one) => one.live && one.labels[botLabel] === name)
+
   /**
-   * The agent a new one is started under (create_agent's parent): a live
-   * agent, never a bot or a plain terminal. A child's child goes under the
-   * top-level agent, since the sidebar nests one level.
+   * What a new agent started under this terminal nests under (create_agent's
+   * parent), as its `lasso.parent`: the top-level agent, since the sidebar
+   * nests one level, or a bot (`bot:<name>`) for a bot and the agents working
+   * for it. Undefined for a plain terminal or one gone.
    */
-  const parentAgent = (named: string): Terminal => {
-    const top = topAgent(find(named))
-    if (!top) throw new ActionError("no such agent to start a child of", 404)
-    return top
+  const nestUnder = (found: Terminal | undefined): string | undefined => {
+    if (!found?.live) return undefined
+    if (terminalKind(found) === "bot") {
+      const name = found.labels[botLabel]
+      return name ? botParentKey(name) : undefined
+    }
+    const bot = botParentOf(found)
+    if (bot !== undefined) return bots.names().includes(bot) ? botParentKey(bot) : found.address
+    return topAgent(found)?.address
+  }
+
+  /**
+   * What a new agent named under another nests under (create_agent's parent):
+   * a live agent's top-level agent, or a bot.
+   */
+  const parentAgent = (named: string): string => {
+    const key = nestUnder(find(named))
+    if (!key) throw new ActionError("no such agent to start a child of", 404)
+    return key
+  }
+
+  /** The terminal a nesting key names: an agent's address, or a bot's (`bot:<name>`) live terminal. */
+  const nestedHost = (key: string): Terminal | undefined =>
+    key.startsWith("bot:") ? botTerminal(key.slice(4)) : terminal(key)
+
+  /**
+   * The agent or bot whose session a fork continues: the parent named, else
+   * the calling agent (the mod's caller), else the bot calling through its
+   * gateway. Never a plain terminal or an API-credits agent.
+   */
+  const forkSource = (named: string | null | undefined, caller: string | undefined): Terminal => {
+    const principal = gatewayContext.getStore()?.principal
+    const found = named
+      ? find(named)
+      : caller
+        ? callerTerminal(caller)
+        : principal?.startsWith("bot:")
+          ? botTerminal(principal.slice(4))
+          : undefined
+    if (!found) {
+      throw new ActionError(
+        "fork: name the agent or bot whose session to fork as parent (a calling agent in lasso is the default)",
+      )
+    }
+    if (!found.live) throw new ActionError("fork: that agent is not running", 409)
+    if (terminalKind(found) === "terminal") {
+      throw new ActionError("fork: only an agent or a bot has a session to fork")
+    }
+    if (found.labels["lasso.sdk"] !== undefined) {
+      throw new ActionError("fork: an API-credits agent's session cannot be forked")
+    }
+    // A bot forks only its own session or its own agents': another's holds what it may not read.
+    const bot = principal?.startsWith("bot:") ? principal.slice(4) : undefined
+    if (bot !== undefined) {
+      const own =
+        terminalKind(found) === "bot" ? found.labels[botLabel] === bot : botParentOf(found) === bot
+      if (!own) throw new ActionError("fork: a bot forks only itself or its own agents", 403)
+    }
+    return found
   }
 
   /** A terminal, or the top-level one it is nested under; undefined unless that is a live agent. */
@@ -329,6 +428,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const resumedLabels = (labels: Record<string, string>, since: number) => {
     const parent = labels["lasso.parent"]
     if (parent === undefined || labels["lasso.kind"] !== "agent") return labels
+    // A bot's agents go back under it while it is there: its name, not a terminal.
+    if (parent.startsWith("bot:") && bots.names().includes(parent.slice(4))) return labels
     const host = terminal(parent)
     if (host?.live && terminalKind(host) === "agent" && host.createdMs <= since) return labels
     const { "lasso.parent": _gone, ...rest } = labels
@@ -977,6 +1078,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "Leave it out: lasso's plugin fills it in with the calling agent's own terminal (<hostname>/<terminal>), the parent when parent is not given.",
           }),
         ),
+        fork: optional(
+          S.Boolean.annotate({
+            description:
+              "Start it from a fork of its parent's session instead of a fresh one: it knows everything the parent's conversation holds up to now, and goes on alone with prompt as its next turn. The parent is the agent or bot named in parent, else the calling agent (or bot); a bot's fork nests under the bot. It runs on the parent's harness (claude or omp) and machine, in the parent's folder unless project, cwd, scratch or checkout: worktree says otherwise, and with the parent's model and effort unless given.",
+          }),
+        ),
         profile: optional(
           S.NullOr(
             S.String.annotate({
@@ -1100,6 +1207,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         host: "machine",
         repo: "project",
         parent_agent: "parent",
+        fork_session: "fork",
         agent: "harness",
         branch_name: "branch",
         base_branch: "base",
@@ -1114,21 +1222,78 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async (given) => {
         // This machine by any of its names is no other machine.
         const named = machineArg(given.machine)
+        const onDefault =
+          given.machine === undefined || given.machine === null || given.machine.trim() === ""
+        // A fork continues another's session: that agent or bot, found first.
+        const source = given.fork === true ? forkSource(given.parent, given.caller) : undefined
         // The parent named, none for null, else the calling agent (the mod's caller),
-        // when that is a live agent in lasso: a bot or a plain shell starts one at the top.
+        // when that is a live agent in lasso: a plain shell starts one at the top, and
+        // so does a bot, unless it forks itself (its fork nests under it).
+        const callerOf = (caller: string) => {
+          const found = callerTerminal(caller)
+          return found && terminalKind(found) === "bot" ? undefined : nestUnder(found)
+        }
         const parent =
           given.parent === null
             ? undefined
-            : given.parent
-              ? parentAgent(given.parent)
-              : given.caller
-                ? topAgent(callerTerminal(given.caller))
-                : undefined
-        const onDefault =
-          given.machine === undefined || given.machine === null || given.machine.trim() === ""
+            : source
+              ? nestUnder(source)
+              : given.parent
+                ? parentAgent(given.parent)
+                : given.caller
+                  ? callerOf(given.caller)
+                  : undefined
+        const host = parent === undefined ? undefined : nestedHost(parent)
+        // A fork runs where its session's file is: the source's machine.
+        const sourceMachine = source ? machineOfAddress(source.address) : null
+        if (source && !onDefault && named !== sourceMachine) {
+          throw new ActionError("fork: it runs on its parent's machine, where the session is")
+        }
+        // The source's session, and the harness that reads it.
+        const session = source
+          ? await Promise.resolve()
+              .then(() => terminalSession(deps.terminals.transcripts, source))
+              .catch(() => undefined)
+          : undefined
+        if (source && !session) {
+          throw new ActionError(
+            `fork: lasso cannot find the session of ${source.title || source.address}`,
+            409,
+          )
+        }
+        const forkHarness = session ? (session.kind === "omp" ? "omp" : "claude") : undefined
+        if (forkHarness && given.harness !== undefined && given.harness !== forkHarness) {
+          throw new ActionError(`fork: it runs on its parent's harness, ${forkHarness}`)
+        }
+        // With no folder given, the parent's own; a worktree of its repository when asked for one.
+        const own =
+          !given.project && !given.cwd && given.scratch !== true && given.type !== "scratch"
+        if (source && own && !source.cwd) throw new ActionError("fork: its parent has no folder")
+        const sourceFolder =
+          source && own
+            ? given.checkout === "worktree"
+              ? (source.labels["lasso.repo"] ?? source.cwd ?? "")
+              : (source.cwd ?? "")
+            : undefined
         const args = {
           ...given,
-          machine: parent && onDefault ? machineOfAddress(parent.address) : named,
+          ...(sourceFolder === undefined ? {} : { cwd: sourceFolder }),
+          ...(forkHarness ? { harness: forkHarness } : {}),
+          // A fork goes on as its parent was: its model, effort and profile unless given.
+          ...(source && given.model === undefined && source.labels["lasso.model"]
+            ? { model: source.labels["lasso.model"] }
+            : {}),
+          ...(source && given.effort === undefined && source.labels["lasso.effort"]
+            ? { effort: source.labels["lasso.effort"] }
+            : {}),
+          ...(source && given.profile === undefined && source.labels["lasso.profile"]
+            ? { profile: source.labels["lasso.profile"] }
+            : {}),
+          machine: source
+            ? sourceMachine
+            : host && onDefault
+              ? machineOfAddress(host.address)
+              : named,
           scratch: given.scratch === true || given.type === "scratch",
         }
         const prompt = (args.prompt ?? "").trim()
@@ -1242,7 +1407,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         if (title !== "") labels["lasso.title"] = title
         // Only lasso's label, never herdr-core's parent: that would end it with its parent.
-        if (parent) labels["lasso.parent"] = parent.address
+        if (parent) labels["lasso.parent"] = parent
+        // A fork names the session it was forked from, and the terminal that ran it.
+        const forkId = source && !omp ? crypto.randomUUID() : ""
+        if (source && session) {
+          labels[forkOfLabel] = session.id
+          labels[forkFromLabel] = source.address
+          if (forkId !== "") labels[forkSessionLabel] = forkId
+        }
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
         const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
@@ -1318,6 +1490,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ? ["--permission-mode", "plan", "--allow-dangerously-skip-permissions"]
             : []),
           ...themed,
+          // Its parent's session, forked under an id lasso chose. Claude Code finds
+          // it whatever folder it was in, and keeps the fork in this agent's own.
+          ...(forkId !== "" && session
+            ? ["--resume", session.id, "--fork-session", "--session-id", forkId]
+            : []),
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (!omp && !sdk) {
@@ -1395,12 +1572,20 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           return writeOmpOverlay(ompOverlayText(keys, what.join(", ")), machine)
         }
         // The files it was handed, named after the prompt as today's lasso does.
-        const told =
+        const handedPrompt =
           attachments.length === 0
             ? prompt
             : [prompt, `Attachments (absolute paths): ${attachments.join(", ")}`]
                 .filter((one) => one !== "")
                 .join("\n\n")
+        // A fork's first turn says what it is: the conversation so far is its
+        // parent's, which goes on without it. In the turn, not the system prompt,
+        // so the forked history stays cached.
+        // Always a first turn for a fork, prompt or not: until one, Claude Code has
+        // written no session of the fork's own, and a resume would find the parent's.
+        const told = source
+          ? [forkNote(source, handedPrompt !== ""), handedPrompt].filter(Boolean).join("\n\n")
+          : handedPrompt
         const argvFor = async (overlay: string | undefined): Promise<ReadonlyArray<string>> =>
           omp
             ? ompArgv({
@@ -1411,12 +1596,29 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 advisor: args.advisor,
                 overlay,
                 ...(await ompBridge(machine, labels)),
-                extra,
+                // omp copies its parent's session file into a new session of this folder.
+                extra: source && omp && session ? ["--fork", session.path, ...extra] : extra,
               })
             : told === ""
               ? [...claude, ...extra]
               : [...claude, ...extra, told]
+        /**
+         * A bot's folder holds the bot's own MCP servers (its chat, its tokens).
+         * A fork there is an agent, not the bot: they are off for it, so no
+         * approval dialog for them holds it either.
+         */
+        const botServersOff = async (cwd: string): Promise<ReadonlyArray<string>> => {
+          if (!source || omp) return []
+          const bot = terminalKind(source) === "bot" ? source.labels[botLabel] : botParentOf(source)
+          if (bot === undefined || !bots.names().includes(bot)) return []
+          const spec = bots.spec(bot)
+          if (spec.folder !== cwd || spec.machine !== machine) return []
+          const file = await readMcpFile(folderOf(bot)).catch(() => undefined)
+          return Object.keys(file?.mcpServers ?? {})
+        }
         const launch = async (cwd: string) => {
+          const off = await botServersOff(cwd)
+          if (off.length > 0) withClaudeSettings(claude, { disabledMcpjsonServers: off })
           const argv = sdk
             ? [
                 ...(deps.sdkRunner ?? [process.execPath, "sdk-run"]),

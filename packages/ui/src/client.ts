@@ -353,6 +353,20 @@ export const startAgent = (body: {
   )("POST", "/api/agents", body)
 
 /**
+ * A new agent from a fork of an agent's session (create_agent's fork), nested
+ * under it, in its folder, on its harness. It waits for a prompt. Answers its address.
+ */
+export const forkAgent = (parent: string) =>
+  read(
+    Schema.decodeUnknownSync(
+      Schema.Struct({
+        address: Schema.NullOr(Schema.String),
+        checkout: Schema.optional(Schema.String),
+      }),
+    ),
+  )("POST", "/api/agents", { fork: true, parent })
+
+/**
  * OWED: `POST /api/terminals {cwd, command, title?, machine?, parent?}`
  * starts a plain terminal (a login shell when `command` is empty), labelled
  * `lasso.kind=terminal`, `lasso.command`, and `lasso.parent` and `lasso.by=you`
