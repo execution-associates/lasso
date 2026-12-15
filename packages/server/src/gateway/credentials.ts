@@ -448,9 +448,16 @@ export class Credentials {
       // A copy of lasso.db (a dev server, a migration trial) holds the same refresh tokens.
       // Refreshing there rotates them out from under the lasso that signed in, whose next
       // refresh is then refused: only the lasso that signed in refreshes. The copy stores
-      // nothing, so the original is untouched.
-      if (home && data.home && data.home !== home) {
-        this.problems.set(key, "Signed in from another lasso's state. Sign in again here.")
+      // nothing, so the original is untouched. A sign-in stored before lasso kept its home
+      // names no lasso, so none refreshes it: a new sign-in replaces it. (Adopting one on a
+      // refresh would let a copy's "Refresh all" claim it.)
+      if (home && data.home !== home) {
+        this.problems.set(
+          key,
+          data.home
+            ? "Signed in from another lasso's state. Sign in again here."
+            : "Signed in before lasso recorded which lasso signed in. Sign in again here.",
+        )
         throw new NeedsAuth()
       }
       const refreshToken = data.tokens.refresh_token
