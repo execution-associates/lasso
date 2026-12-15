@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
+import { afterEach, expect, test } from "bun:test"
 import { chmodSync, mkdtempSync, writeFileSync, symlinkSync, mkdirSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -21,14 +22,20 @@ import {
   servePage,
   type PageOwner,
 } from "../src/pages.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 
 const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
 }
 
-const setup = () => {
-  const store = openStore(":memory:")
+const opened: Array<Db> = []
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
+
+const setup = async () => {
+  const store = await memoryStore()
+  opened.push(store)
   const files = new Files(call)
   const heard: Array<OpenRequest> = []
   files.watch((one) => heard.push(one))
@@ -77,14 +84,13 @@ const setup = () => {
   }
 }
 
-const uiState = (store: ReturnType<typeof openStore>) =>
+const uiState = async (store: Db) =>
   JSON.parse(
-    store.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get("ui_state")!
-      .value,
+    (await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", "ui_state"))!.value,
   )
 
 test("open_page keeps the page in its agent's pane, shown, and tells every lasso page", async () => {
-  const { store, heard, dir, open } = setup()
+  const { store, heard, dir, open } = await setup()
   writeFileSync(join(dir, "report.html"), "<h1>hello</h1>")
   const answer = (await open.run({ path: "report.html", session: "s1" })) as {
     path: string
@@ -98,7 +104,7 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
     tab: `p:${id}`,
     shown: 1,
   } as never)
-  expect(uiState(store).panes["agent-one"]).toEqual({
+  expect((await uiState(store)).panes["agent-one"]).toEqual({
     tabs: [`p:${id}`],
     selected: `p:${id}`,
     pages: { [id]: { path: join(dir, "report.html"), title: "report", address: "t1" } },
@@ -106,33 +112,32 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
   expect(heard.at(-1)?.page).toEqual({ id, title: "report" })
   // The same file again, from a tab of the agent, titled: the same tab, renamed and shown.
   await open.run({ path: join(dir, "report.html"), terminal: "t2", title: "Weekly report" })
-  const pane = uiState(store).panes["agent-one"]
+  const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.tabs).toEqual([`p:${id}`])
   expect(pane.pages[id].title).toBe("Weekly report")
 })
 
 test("an opened page brings back a pane put away, and keeps its other tabs", async () => {
-  const { store, dir, open } = setup()
-  store
-    .query("INSERT INTO kv (key, value) VALUES (?, ?)")
-    .run(
-      "ui_state",
-      JSON.stringify({ folded: {}, panes: { "agent-one": { tabs: ["files"], hidden: true } } }),
-    )
+  const { store, dir, open } = await setup()
+  await store.run(
+    "INSERT INTO kv (key, value) VALUES (?, ?)",
+    "ui_state",
+    JSON.stringify({ folded: {}, panes: { "agent-one": { tabs: ["files"], hidden: true } } }),
+  )
   await open.run({ path: join(dir, "a.html"), terminal: "t1" })
-  const pane = uiState(store).panes["agent-one"]
+  const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.hidden).toBeUndefined()
   expect(pane.tabs).toEqual(["files", `p:${pageIdOf(null, join(dir, "a.html"))}`])
 })
 
 test("open_page needs an agent lasso runs", async () => {
-  const { open } = setup()
+  const { open } = await setup()
   await expect(open.run({ path: "/x.html" })).rejects.toThrow(/beside an agent/)
   await expect(open.run({ path: "/x.html", session: "unknown" })).rejects.toThrow(/beside an agent/)
 })
 
 test("an opened page is served as a private sandboxed document, and only while its tab is kept", async () => {
-  const { store, dir, open, get } = setup()
+  const { store, dir, open, get } = await setup()
   const path = join(dir, "page.html")
   writeFileSync(path, "<h1>hello</h1><script>parent.fetch('/api/fleet')</script>")
   await open.run({ path, terminal: "t1" })
@@ -154,21 +159,21 @@ test("an opened page is served as a private sandboxed document, and only while i
   expect((await get("agent-one", "000000000000")).status).toBe(404)
   expect((await get("someone-else", id)).status).toBe(404)
   // Its tab closed: the page is forgotten with it.
-  const state = uiState(store)
+  const state = await uiState(store)
   state.panes["agent-one"].tabs = []
-  store.query("UPDATE kv SET value = ? WHERE key = ?").run(JSON.stringify(state), "ui_state")
+  await store.run("UPDATE kv SET value = ? WHERE key = ?", JSON.stringify(state), "ui_state")
   const { readUiState } = await import("../src/api-settings.ts")
-  expect(readUiState(store).panes?.["agent-one"]?.pages).toBeUndefined()
+  expect((await readUiState(store)).panes?.["agent-one"]?.pages).toBeUndefined()
   expect((await get("agent-one", id)).status).toBe(404)
 })
 
 test("open_page takes an https address: kept as one tab, told to every page, never served through lasso", async () => {
-  const { store, heard, open, get } = setup()
+  const { store, heard, open, get } = await setup()
   const url = "https://titan.example.ts.net:5173/"
   const answer = (await open.run({ url, terminal: "t1" })) as { tab: string; url: string }
   const id = answer.tab.slice(2)
   expect(answer.url).toBe(url)
-  expect(uiState(store).panes["agent-one"].pages[id]).toEqual({
+  expect((await uiState(store)).panes["agent-one"].pages[id]).toEqual({
     url,
     title: "titan.example.ts.net:5173",
     address: "t1",
@@ -178,12 +183,12 @@ test("open_page takes an https address: kept as one tab, told to every page, nev
   expect(((await open.run({ url, terminal: "t1", title: "App" })) as { tab: string }).tab).toBe(
     answer.tab,
   )
-  expect(uiState(store).panes["agent-one"].pages[id].title).toBe("App")
+  expect((await uiState(store)).panes["agent-one"].pages[id].title).toBe("App")
   expect((await get("agent-one", id)).status).toBe(404)
 })
 
 test("open_page refuses an address that is not https, and wants a path or a url, not both", async () => {
-  const { open } = setup()
+  const { open } = await setup()
   await expect(open.run({ url: "http://titan:5173/", terminal: "t1" })).rejects.toThrow(/https/)
   await expect(open.run({ url: "javascript:alert(1)", terminal: "t1" })).rejects.toThrow(/https/)
   await expect(open.run({ terminal: "t1" })).rejects.toThrow(/one of the two/)
@@ -193,7 +198,7 @@ test("open_page refuses an address that is not https, and wants a path or a url,
 })
 
 test("a folder's index and sibling assets share a scoped, expiring capability", async () => {
-  const { store, dir, open, get, messages } = setup()
+  const { store, dir, open, get, messages } = await setup()
   await expect(open.run({ path: dir, terminal: "t1" })).rejects.toThrow(/index.html/)
   const html = '<script type="module" src="app.js"></script>'
   writeFileSync(join(dir, "index.html"), html)
@@ -212,7 +217,8 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
       method,
       headers: { host: "localhost", origin: "null", "sec-fetch-site": "cross-site" },
     })
-  const guard = (req: Request) => refuse(req, true, pageTokens(store))
+  const tokens = await pageTokens(store)
+  const guard = (req: Request) => refuse(req, true, tokens)
   const request = (file: string) => cross(`/~${token}/${file}`)
   const serve = (file: string) => pageRoute(request(file), { store, call, messages }, "owner")
   expect(guard(cross(""))?.status).toBe(403)
@@ -241,20 +247,20 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
   expect(await version()).toBe(head.headers.get("lasso-page-version"))
   writeFileSync(join(dir, "app.js"), "export default 123")
   expect(await version()).not.toBe(head.headers.get("lasso-page-version"))
-  expect(pageTokens(store).asset(request("app.js"), Date.now() + 3600000)).toBeUndefined()
+  expect((await pageTokens(store)).asset(request("app.js"), Date.now() + 3600000)).toBeUndefined()
   expect(guard(request("app.js"))?.status).toBe(403)
   expect((await serve("app.js")).status).toBe(404)
 })
 
 test("all pages get the bridge, with declared rules escaped in the script", async () => {
-  const { dir, open, get, store } = setup()
+  const { dir, open, get, store } = await setup()
   const path = join(dir, "index.html")
   const html = "<!doctype html><html><head></head><body>test</body>"
   writeFileSync(path, html)
   const id = pageIdOf(null, path)
   const events = { forward: [{ on: "click", selector: "</script><!--", name: "pick" }] }
   await open.run({ path, terminal: "t1", events })
-  expect(pageEventsConfig(store, "agent-one", id)).toEqual(events)
+  expect(await pageEventsConfig(store, "agent-one", id)).toEqual(events)
   const answer = await get("agent-one", id)
   const injected = await answer.text()
   expect(injected).toContain("<head><script>")
@@ -262,18 +268,18 @@ test("all pages get the bridge, with declared rules escaped in the script", asyn
   expect(injected).toContain("\\u003c/script>\\u003c!--")
   expect(injected.match(/<\/script>/gi)).toHaveLength(1)
   await open.run(decodeArgs(open, { path, terminal: "t1", events: {} }))
-  expect(pageEventsConfig(store, "agent-one", id)).toEqual({})
+  expect(await pageEventsConfig(store, "agent-one", id)).toEqual({})
   const listening = await get("agent-one", id)
   expect(await listening.text()).toContain("window.lasso.forward([])")
   await open.run({ path, terminal: "t1" })
-  expect(pageEventsConfig(store, "agent-one", id)).toBeUndefined()
+  expect(await pageEventsConfig(store, "agent-one", id)).toBeUndefined()
   const plain = await get("agent-one", id)
   expect(plain.headers.get("lasso-page-version")).not.toBe(answer.headers.get("lasso-page-version"))
   expect(await plain.text()).toContain("window.lasso.forward([])")
 })
 
-test("open_page validates event names, rules and field lengths", () => {
-  const { open, send } = setup()
+test("open_page validates event names, rules and field lengths", async () => {
+  const { open, send } = await setup()
   expect(actionTools([open, send]).length).toBe(2)
   const rule = { on: "submit", selector: "form", name: "save" }
   const decode = (events: unknown) => decodeArgs(open, { path: "a", events })
@@ -294,7 +300,7 @@ test("open_page validates event names, rules and field lengths", () => {
 })
 
 test("the shell supplies the event identity and acknowledges only frames it reached", async () => {
-  const { open, send, messages, store } = setup()
+  const { open, send, messages, store } = await setup()
   const url = "https://example.org/"
   const { tab } = (await open.run({ url, terminal: "t1" })) as { tab: string }
   const id = tab.slice(2)
@@ -340,7 +346,7 @@ test("the shell supplies the event identity and acknowledges only frames it reac
 
 for (const host of [null, "remote"]) {
   test(`${host ?? "local"} pages follow a linked parent and keep folder assets inside the physical site`, async () => {
-    const { store, dir, messages } = setup()
+    const { store, dir, messages } = await setup()
     let offline = false
     const remote = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
       if (offline) throw new Error("offline")
@@ -425,7 +431,7 @@ for (const host of [null, "remote"]) {
 }
 
 test("the event envelope leaves room for 8 KiB of serialized data", async () => {
-  const { open, store, events, messages } = setup()
+  const { open, store, events, messages } = await setup()
   const { tab } = (await open.run({
     terminal: "t1",
     path: "events.html",
@@ -446,7 +452,7 @@ test("the event envelope leaves room for 8 KiB of serialized data", async () => 
 })
 
 test("page_events scopes reads to the caller, updates future delivery, and closing the tab forgets events", async () => {
-  const { store, open, read, events, messages } = setup()
+  const { store, open, read, events, messages } = await setup()
   const { tab } = (await open.run({
     session: "s1",
     path: "board.html",
@@ -498,26 +504,27 @@ test("only a live agent or bot owning the pane receives its page events", () => 
   expect(pageAddress([first, split], "one", "t5")).toBe("t1")
 })
 
-test("a restart preserves each folder URL but requires a fresh shell poll", () => {
-  const store = openStore(":memory:")
-  const first = new PageTokens(store)
+test("a restart preserves each folder URL but requires a fresh shell poll", async () => {
+  const { store } = await setup()
+  const [first, concurrent] = await Promise.all([PageTokens.open(store), PageTokens.open(store)])
   const token = first.mint("bot:foo", "aa")
   const request = new Request(`http://localhost/api/pages/bot%3Afoo/aa/~${token}/app.js`)
   expect(first.asset(request)?.relative).toBe("app.js")
-  const next = new PageTokens(store)
+  expect(concurrent.mint("bot:foo", "aa")).toBe(token)
+  const next = await PageTokens.open(store)
   expect(next.asset(request)).toBeUndefined()
   expect(next.mint("bot:foo", "aa")).toBe(token)
   expect(next.asset(request)?.relative).toBe("app.js")
   expect(next.mint("bot:bar", "aa")).not.toBe(token)
   expect(next.mint("bot:foo", "bb")).not.toBe(token)
-  expect(new PageTokens(openStore(":memory:")).mint("bot:foo", "aa")).not.toBe(token)
+  expect((await PageTokens.open((await setup()).store)).mint("bot:foo", "aa")).not.toBe(token)
   next.revoke("bot:foo", "aa")
   expect(next.asset(request)).toBeUndefined()
   expect(first.asset(request)?.relative).toBe("app.js")
 })
 
 test("delivery changes preserve folder frame URLs while injected rules and the bridge change them", async () => {
-  const { store, dir, open, get, read } = setup()
+  const { store, dir, open, get, read } = await setup()
   writeFileSync(join(dir, "index.html"), "<main>page</main>")
   const id = pageIdOf(null, dir)
   const show = (events?: unknown) => open.run({ path: ".", terminal: "t1", events })
@@ -532,27 +539,31 @@ test("delivery changes preserve folder frame URLs while injected rules and the b
   const initial = await version()
   await read.run({ terminal: "t1", id, deliver: { pick: "hold" } })
   expect(await version()).toEqual(initial)
-  const req = new Request(`http://localhost/api/pages/agent-one/${id}/~${initial.token}/index.html`)
-  const restarted = new PageTokens(store)
-  expect(restarted.mint("agent-one", id, uiState(store).panes["agent-one"].pages[id].nonce)).toBe(
-    initial.token,
+  const req = new Request(
+    `http://localhost/api/pages/agent-one/${id}/~${initial.token}/index.html`,
+    { headers: { host: "localhost", origin: "null" } },
   )
+  const restarted = await PageTokens.open(store)
+  expect(
+    restarted.mint("agent-one", id, (await uiState(store)).panes["agent-one"].pages[id].nonce),
+  ).toBe(initial.token)
   await show({ fields: { pick: { value: 9 } } })
   expect(await version()).toEqual(initial)
-  expect(pageTokens(store).asset(req)).toBeDefined()
+  expect((await pageTokens(store)).asset(req)).toBeDefined()
   const patch = settingsActions({ store } as SettingsDeps).find(
     (one) => one.name === "update_ui_state",
   )!
   await patch.run({ panes: { "agent-one": null } } as never)
+  expect(refuse(req, true, await pageTokens(store))?.status).toBe(403)
   await show({ fields: { pick: { value: 9 } } })
-  expect(pageTokens(store).asset(req)).toBeUndefined()
+  expect((await pageTokens(store)).asset(req)).toBeUndefined()
   const reopened = await version()
   expect(reopened.version).toBe(initial.version)
   expect(reopened.token).not.toBe(initial.token)
-  expect(pageTokens(store).asset(req)).toBeUndefined()
-  const afterRestart = new PageTokens(store)
+  expect((await pageTokens(store)).asset(req)).toBeUndefined()
+  const afterRestart = await PageTokens.open(store)
   expect(
-    afterRestart.mint("agent-one", id, uiState(store).panes["agent-one"].pages[id].nonce),
+    afterRestart.mint("agent-one", id, (await uiState(store)).panes["agent-one"].pages[id].nonce),
   ).toBe(reopened.token)
   expect(afterRestart.asset(req)).toBeUndefined()
   await show({ forward: [{ on: "click", selector: "button", name: "pick" }] })
@@ -562,7 +573,7 @@ test("delivery changes preserve folder frame URLs while injected rules and the b
 })
 
 test("a folder remains available with an unreadable subfolder", async () => {
-  const { dir, open, get } = setup()
+  const { dir, open, get } = await setup()
   writeFileSync(join(dir, "index.html"), "site")
   const folder = join(dir, "restricted")
   mkdirSync(folder, { mode: 0 })
@@ -575,7 +586,7 @@ test("a folder remains available with an unreadable subfolder", async () => {
 })
 
 test("an offline machine can keep a file tab, and the Files viewer tolerates a short read", async () => {
-  const { store } = setup()
+  const { store } = await setup()
   const [open] = pageActions({
     store,
     files: new Files(call),
@@ -583,9 +594,9 @@ test("an offline machine can keep a file tab, and the Files viewer tolerates a s
     sessionTerminal: async () => undefined,
   })
   await open!.run({ terminal: "remote/t1", path: "file.html" } as never)
-  expect(uiState(store).panes.offline.pages[pageIdOf("remote", "/src/file.html")].path).toBe(
-    "/src/file.html",
-  )
+  expect(
+    (await uiState(store)).panes.offline.pages[pageIdOf("remote", "/src/file.html")].path,
+  ).toBe("/src/file.html")
   const remote = async <T>(_method: string, args: Record<string, unknown>): Promise<T> => {
     const stat = (args.argv as string[])[0] === "stat"
     return {
@@ -598,7 +609,7 @@ test("an offline machine can keep a file tab, and the Files viewer tolerates a s
 })
 
 test("Access and local callers share owner state without disclosing an email to frames", async () => {
-  const { state, store, messages, open, stateTool, dir, events } = setup()
+  const { state, store, messages, open, stateTool, dir, events } = await setup()
   const path = join(dir, "app.html")
   writeFileSync(path, "<head><script>start()</script>")
   const { tab } = (await open.run({ terminal: "t1", path })) as { tab: string }
@@ -688,7 +699,7 @@ test("Access and local callers share owner state without disclosing an email to 
 })
 
 test("only documents get the bridge and the doctype remains ahead of it", async () => {
-  const { dir, open, store, get, state, messages } = setup()
+  const { dir, open, store, get, state, messages } = await setup()
   const html =
     '﻿ \n<!--hello--><?xml version="1.0"?><!DOCTYPE html><html><head></head><body>hi</body>'
   writeFileSync(join(dir, "index.html"), html)
@@ -712,7 +723,7 @@ test("only documents get the bridge and the doctype remains ahead of it", async 
 })
 
 test("large state changes send a hint and agent reads need full for a large value", async () => {
-  const { open, stateTool, messages } = setup()
+  const { open, stateTool, messages } = await setup()
   const url = "https://example.org"
   await open.run({ terminal: "t1", url })
   const changes: string[] = []

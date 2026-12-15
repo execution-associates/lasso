@@ -1,91 +1,98 @@
-// Lasso's own state: one SQLite file. The schema is additive and its
-// migrations are idempotent, run at every start. Chat's tables are in the
-// same file, named chat_…, with migrations of their own (chat.ts).
-import { Database } from "bun:sqlite"
-import { chmodSync, existsSync, mkdirSync } from "node:fs"
+// Lasso's own state: one Postgres database. That is the Postgres server at
+// LASSO_DATABASE_URL when it is set; else PGlite in `pg/` under the state
+// folder, which the lasso that runs the loops owns and serves on a socket in
+// `pg-socket/`. A lasso beside it (a dev server, LASSO_RUNNER=0) and the
+// `lasso-chat` CLI connect to the same URL, or to that socket. Chat's tables
+// are in the same database, named chat_…, with migrations of their own
+// (chat.ts).
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { ensureAlertSchema } from "./alerts.ts"
+import { migrateChat } from "@lasso/chat-server/db"
+import { connectDb, type Db, memoryDb, type Owned, ownDb, ownUrlDb } from "@lasso/chat-server/pg"
+import { backUp } from "./backups.ts"
+import { migrateLasso } from "./schema.ts"
+import { importSqlite } from "./sqlite-import.ts"
 
 /**
  * Where lasso keeps its state: `LASSO_STATE_DIR`, else `~/.lasso/state`. An
- * install whose state is still in `~/.lasso/next` (it holds a `lasso.db` and
+ * install whose state is still in `~/.lasso/next` (it holds a database and
  * `~/.lasso/state` does not) keeps running on it, untouched.
  */
 export const stateDir = (home: string = homedir()): string => {
   if (process.env.LASSO_STATE_DIR) return process.env.LASSO_STATE_DIR
   const dir = join(home, ".lasso", "state")
   const earlier = join(home, ".lasso", "next")
-  return !existsSync(join(dir, "lasso.db")) && existsSync(join(earlier, "lasso.db")) ? earlier : dir
+  const holds = (d: string) => existsSync(join(d, "pg")) || existsSync(join(d, "lasso.db"))
+  return !holds(dir) && holds(earlier) ? earlier : dir
 }
 
-export function openStore(path?: string): Database {
-  const file = path ?? join(stateDir(), "lasso.db")
-  if (file !== ":memory:") mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 })
-  const db = new Database(file, { create: true, strict: true })
-  db.exec("PRAGMA journal_mode = WAL")
-  // It holds secrets typed into Settings (secrets.ts): readable by lasso's user alone.
-  if (file !== ":memory:") {
-    for (const one of [file, `${file}-wal`, `${file}-shm`]) {
-      try {
-        chmodSync(one, 0o600)
-      } catch {
-        // Not made yet: SQLite makes it with the file's mode.
-      }
+/**
+ * The Postgres server lasso keeps its database on: `LASSO_DATABASE_URL`. A
+ * password is best kept out of it, in `~/.pgpass`, which node-postgres reads.
+ * Unset: PGlite in the state folder.
+ */
+export const databaseUrl = (): string | undefined =>
+  process.env.LASSO_DATABASE_URL?.trim() || undefined
+
+/** The folder of the socket the owner serves the database on. */
+export const socketFolder = (state: string = stateDir()): string => join(state, "pg-socket")
+
+let owned: Owned | undefined
+let backups: string | undefined
+
+/**
+ * In the lasso that owns a PGlite database: a copy in `<state>/backups` once
+ * a day (backups.ts). A Postgres server's backups are the server's own.
+ */
+export const backUpDatabase = (now?: number): Promise<string | undefined> =>
+  owned && backups ? backUp(owned, backups, 7, now) : Promise.resolve(undefined)
+
+/** Applies lasso's and chat's migrations. */
+export async function migrateAll(db: Db): Promise<void> {
+  await migrateLasso(db)
+  await migrateChat(db)
+}
+
+/**
+ * The database. `owner` (the lasso that runs the loops) opens it (PGlite, or
+ * the Postgres server at `url`, where it takes the owner's lock), brings the
+ * schema up to date and brings in a `lasso.db` from before
+ * (sqlite-import.ts); on PGlite it serves it. Any other lasso connects to the
+ * same URL, or to the owner's socket.
+ */
+export async function openStore(
+  options: { state?: string; owner?: boolean; url?: string; lost?: (why: string) => void } = {},
+): Promise<Db> {
+  const state = options.state ?? stateDir()
+  const url = "url" in options ? options.url : databaseUrl()
+  if (options.owner === false) return connectDb(url ?? socketFolder(state))
+  let db: Db
+  if (url) {
+    // Nothing moves a PGlite database to a server: starting on an empty one
+    // beside it would look like losing everything.
+    if (existsSync(join(state, "pg"))) {
+      throw new Error(
+        `LASSO_DATABASE_URL is set, but lasso's database is the PGlite one in ${join(state, "pg")}, which is not copied to Postgres. Unset LASSO_DATABASE_URL to keep it, or move that folder aside to start on Postgres.`,
+      )
     }
+    db = await ownUrlDb(url, options.lost ?? (() => {}))
+  } else {
+    owned = await ownDb({ dataDir: join(state, "pg"), socketFolder: socketFolder(state) })
+    backups = join(state, "backups")
+    db = owned.db
   }
-  db.exec("PRAGMA busy_timeout = 5000")
-  // Chat's tables, in this file too, delete what was a bot's by cascade.
-  db.exec("PRAGMA foreign_keys = ON")
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS bots (
-      name       TEXT PRIMARY KEY,
-      folder     TEXT NOT NULL,
-      machine    TEXT,
-      model      TEXT,
-      channel    TEXT,
-      args       TEXT NOT NULL DEFAULT '[]',
-      autostart  INTEGER NOT NULL DEFAULT 1,
-      held       INTEGER NOT NULL DEFAULT 0,
-      started    INTEGER NOT NULL DEFAULT 0,
-      created_ms INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS kv (
-      key   TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-    -- Secrets typed into Settings (secrets.ts): read where they are used, never served.
-    CREATE TABLE IF NOT EXISTS secrets (
-      name  TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `)
-  // Columns added since the table was first made. Adding one twice fails, which
-  // is how an existing database says it already has it. `shell_sandbox`,
-  // `shell_hosts`, `sandbox`, `forwards` and `position` are read by nothing; the schema only grows.
-  for (const column of [
-    "sandbox INTEGER NOT NULL DEFAULT 0",
-    "forwards TEXT NOT NULL DEFAULT '[]'",
-    "env TEXT NOT NULL DEFAULT '{}'",
-    "shell_sandbox INTEGER NOT NULL DEFAULT 0",
-    "own_mcp_only INTEGER NOT NULL DEFAULT 1",
-    "profile TEXT",
-    "channels TEXT NOT NULL DEFAULT '[]'",
-    "shell_hosts TEXT NOT NULL DEFAULT '[]'",
-    "position INTEGER",
-  ]) {
-    try {
-      db.exec(`ALTER TABLE bots ADD COLUMN ${column}`)
-    } catch {
-      // Already there.
-    }
+  try {
+    await migrateAll(db)
+    const sqlite = join(state, "lasso.db")
+    if (existsSync(sqlite)) await importSqlite(db, sqlite)
+  } catch (error) {
+    await db.close()
+    owned = undefined
+    throw error
   }
-  // Liveness alerts' tables, and the bots' hold and alerts columns (alerts.ts).
-  ensureAlertSchema(db)
-  // A bot's chat channel is lasso-chat; one saved under its former name follows.
-  db.exec("UPDATE bots SET channel = 'lasso-chat' WHERE channel = 'parley'")
-  db.exec(
-    `UPDATE bots SET channels = replace(channels, '"parley"', '"lasso-chat"') WHERE channels LIKE '%"parley"%'`,
-  )
   return db
 }
+
+/** A database in memory with lasso's and chat's schema, for tests. */
+export const memoryStore = (): Promise<Db> => memoryDb(migrateAll)

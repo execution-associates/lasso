@@ -1,12 +1,23 @@
-import { expect, test } from "bun:test"
+import { memoryStore } from "../src/store.ts"
+import type { Db } from "@lasso/chat-server/pg"
+import { afterEach, expect, test } from "bun:test"
 import { PageState, type StateAddress } from "../src/page-state.ts"
-import { openStore } from "../src/store.ts"
+
+const stores: Db[] = []
+async function database() {
+  const db = await memoryStore()
+  stores.push(db)
+  return db
+}
+afterEach(async () => {
+  await Promise.all(stores.splice(0).map((db) => db.close()))
+})
 
 const shared: StateAddress = { page: "agent", id: "app", scope: "shared", viewer: "owner" }
 const mine: StateAddress = { ...shared, scope: "mine" }
 
 test("state revisions, prefix matching and deletion stay scoped to one page", async () => {
-  const store = openStore(":memory:")
+  const store = await database()
   const state = new PageState(store)
   for (const key of ["", "x".repeat(201)])
     await expect(state.set(shared, key, null, "owner")).rejects.toThrow(/200/)
@@ -33,7 +44,7 @@ test("state revisions, prefix matching and deletion stay scoped to one page", as
 })
 
 test("a page's byte budget spans all viewers and excludes the replaced value", async () => {
-  const state = new PageState(openStore(":memory:"))
+  const state = new PageState(await database())
   const full = "é".repeat(128 * 1024 - 1)
   await expect(state.set(shared, "bad", full + "a", "owner")).rejects.toThrow(/256 KiB/)
   for (let i = 0; i < 40; i++) await state.set(shared, String(i), full, "owner")
@@ -43,16 +54,16 @@ test("a page's byte budget spans all viewers and excludes the replaced value", a
 })
 
 test("5,000 keys allow updates and refuse a new key until another is deleted", async () => {
-  const state = new PageState(openStore(":memory:"))
+  const state = new PageState(await database())
   for (let i = 0; i < 5000; i++) await state.set(shared, String(i), 0, "owner")
   await expect(state.set(mine, "extra", 0, "owner")).rejects.toThrow(/5,000/)
   expect(await state.set(shared, "0", 1, "owner")).toBe(5001)
   expect(await state.delete(shared, "1")).toBe(5002)
   expect(await state.set(mine, "extra", 0, "owner")).toBe(5003)
-})
+}, 120_000)
 
 test("localStorage counts stored JSON per viewer before escaping it", async () => {
-  const store = openStore(":memory:")
+  const store = await database()
   const state = new PageState(store)
   const chunk = "<".repeat(256 * 1024 - 2)
   for (let i = 0; i < 8; i++) await state.set(mine, `ls:${i}`, chunk, "owner")
@@ -69,7 +80,7 @@ test("localStorage counts stored JSON per viewer before escaping it", async () =
 })
 
 test("a pane has a shared 50 MiB ceiling across page ids", async () => {
-  const state = new PageState(openStore(":memory:"))
+  const state = new PageState(await database())
   const value = "x".repeat(256 * 1024 - 2)
   for (let i = 0; i < 200; i++)
     await state.set({ ...shared, id: String(i % 5) }, String(i), value, "agent")
@@ -77,4 +88,22 @@ test("a pane has a shared 50 MiB ceiling across page ids", async () => {
   await state.set({ ...shared, page: "other" }, "free", 0, "agent")
   await state.forget(shared.page, "0")
   await state.set(shared, "free", 0, "agent")
+})
+
+test("concurrent writes share the last key slot and only the winner advances the revision", async () => {
+  const db = await database()
+  await db.exec(`INSERT INTO page_state(page,page_id,scope,viewer,key,value,rev,at,"by")
+    SELECT 'agent','app','shared','',i::text,'0',i,0,'owner' FROM generate_series(1,4999) i;
+    INSERT INTO page_state_revisions VALUES ('agent','app',4999)`)
+  const state = new PageState(db)
+  const results = await Promise.allSettled([
+    state.set(shared, "a", 1, "owner"),
+    state.set(mine, "b", 2, "owner"),
+  ])
+  expect(results.filter((result) => result.status === "fulfilled")).toEqual([
+    { status: "fulfilled", value: 5000 },
+  ])
+  const failure = results.find((result) => result.status === "rejected")
+  expect(failure?.reason.message).toContain("5,000")
+  expect(await state.set(shared, "1", 3, "owner")).toBe(5001)
 })

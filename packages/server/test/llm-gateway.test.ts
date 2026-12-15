@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, expect, test } from "bun:test"
 import type { Json } from "../src/llm/anthropic.ts"
-import { type LlmOptions, serveLlm } from "../src/llm/gateway.ts"
+import { type ServeOptions, serveLlm } from "../src/llm/gateway.ts"
 import { forgetKeys, saveProviders } from "../src/llm/providers.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 
 // Not a real key: it only has to be recognisable wherever it must not appear.
 const KEY = "sk-test-0f9e8d7c6b5a-provider-key"
@@ -33,8 +33,9 @@ const fake = Bun.serve({
 })
 afterAll(() => fake.stop(true))
 
-const db = openStore(":memory:")
-saveProviders(db, [
+const db = await memoryStore()
+afterAll(() => db.close())
+await saveProviders(db, [
   {
     name: "fake",
     baseUrl: `http://127.0.0.1:${fake.port}/v1`,
@@ -70,7 +71,7 @@ saveProviders(db, [
 ])
 
 const lines: Array<string> = []
-const base: LlmOptions = { db, retryMs: 5, log: (line) => lines.push(line) }
+const base: ServeOptions = { db, retryMs: 5, log: (line) => lines.push(line) }
 
 beforeEach(() => {
   seen.length = 0
@@ -81,7 +82,7 @@ beforeEach(() => {
 
 const post = (
   body: Json,
-  options: LlmOptions = base,
+  options: ServeOptions = base,
   path = "/v1/messages",
   headers: Record<string, string> = {},
 ) =>
@@ -582,7 +583,7 @@ test("the error table", async () => {
 
 test("no answer at all: one retry before the first byte, then overloaded", async () => {
   let attempts = 0
-  const counting: LlmOptions = {
+  const counting: ServeOptions = {
     ...base,
     fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       attempts += 1
@@ -600,7 +601,7 @@ test("no answer at all: one retry before the first byte, then overloaded", async
   // The connection fails once and then works: the caller never knows.
   attempts = 0
   answer = () => sse([chunk({ content: "second time" }, "stop")])
-  const flaky: LlmOptions = {
+  const flaky: ServeOptions = {
     ...base,
     fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       attempts += 1
@@ -701,7 +702,7 @@ test("the key is in no response, no header and no log line", async () => {
 
 test("a key is read once and kept, and read again after the provider refuses it", async () => {
   let reads = 0
-  const options: LlmOptions = {
+  const options: ServeOptions = {
     ...base,
     resolve: async (ref) => {
       reads += 1

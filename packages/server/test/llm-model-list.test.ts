@@ -10,7 +10,7 @@ import {
   scrub,
 } from "../src/llm/model-list.ts"
 import { listProviders, saveProviders } from "../src/llm/providers.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 
 const secret = "sk-live-0123456789abcdefSECRET"
 const key = async () => secret
@@ -134,24 +134,25 @@ test("a merge adds new models, keeps what lasso knew, and marks the missing as g
 })
 
 test("a refresh saves the merge and notes when; a failure keeps the list and notes why", async () => {
-  const store = openStore(":memory:")
-  saveProviders(store, [{ ...provider, models: [{ id: "old" }] }])
+  const store = await memoryStore()
+  await saveProviders(store, [{ ...provider, models: [{ id: "old" }] }])
   const now = new Date("2026-11-29T04:00:00Z")
   await refreshProvider(store, "refuseless", {
     fetch: async () => Response.json({ data: [{ id: "new-one" }] }),
     key,
     now,
   })
-  expect(listProviders(store)[0]?.models).toEqual([
+  expect((await listProviders(store))[0]?.models).toEqual([
     { id: "old", gone: true },
     { id: "new-one", addedAt: now.toISOString() },
   ])
-  expect(refreshStatus(store).refuseless?.error).toBeUndefined()
+  expect((await refreshStatus(store)).refuseless?.error).toBeUndefined()
   await refreshProvider(store, "refuseless", {
     fetch: async () => new Response("down", { status: 503 }),
     key,
   }).catch(() => undefined)
-  expect(listProviders(store)[0]?.models.map((one) => one.id)).toEqual(["old", "new-one"])
-  expect(refreshStatus(store).refuseless?.error).toContain("503")
-  expect(JSON.stringify(refreshStatus(store))).not.toContain(secret)
+  expect((await listProviders(store))[0]?.models.map((one) => one.id)).toEqual(["old", "new-one"])
+  expect((await refreshStatus(store)).refuseless?.error).toContain("503")
+  expect(JSON.stringify(await refreshStatus(store))).not.toContain(secret)
+  await store.close()
 })

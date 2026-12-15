@@ -1,4 +1,4 @@
-// Lasso's own settings, kept in lasso.db: the source of truth for every
+// Lasso's own settings, kept in the database: the source of truth for every
 // setting that is a choice about this lasso. Settings › Server changes them;
 // a secret among them is kept in the `secrets` table (secrets.ts) and never
 // served. What tells one running process where to listen and which state to
@@ -17,7 +17,7 @@
 // `process.env.LASSO_…` reads the database; a change in Settings does the
 // same, live.
 import { createHash } from "node:crypto"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
 
 export type SettingSection = "access" | "notifications" | "browsers" | "machines" | "agents"
@@ -265,8 +265,8 @@ type Env = Record<string, string | undefined>
 
 const settingOf = (name: string) => serverSettings.find((one) => one.name === name)
 
-const readJson = (db: Database, key: string): Record<string, string> => {
-  const row = db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key)
+const readJson = async (db: Db, key: string): Promise<Record<string, string>> => {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
   try {
     const parsed = row ? (JSON.parse(row.value) as unknown) : {}
     return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, string>) : {}
@@ -274,43 +274,44 @@ const readJson = (db: Database, key: string): Record<string, string> => {
     return {}
   }
 }
-const writeJson = (db: Database, key: string, value: Record<string, string>) =>
-  db
-    .query(
-      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    )
-    .run(key, JSON.stringify(value))
+const writeJson = (db: Db, key: string, value: Record<string, string>) =>
+  db.run(
+    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    key,
+    JSON.stringify(value),
+  )
 
 /** A setting's value as kept: "" when unset. */
-export function settingValue(db: Database, name: string): string {
+export async function settingValue(db: Db, name: string): Promise<string> {
   const setting = settingOf(name)
   if (!setting) return ""
   return setting.kind === "secret"
-    ? (readSecret(db, name) ?? "")
-    : (readJson(db, kvKey)[name] ?? "")
+    ? ((await readSecret(db, name)) ?? "")
+    : ((await readJson(db, kvKey))[name] ?? "")
 }
 
-const store = (db: Database, setting: ServerSetting, value: string) => {
+/** Read-modify-write of the settings row: called inside a transaction. */
+const store = async (db: Db, setting: ServerSetting, value: string): Promise<void> => {
   if (setting.kind === "secret") return writeSecret(db, setting.name, value)
-  const all = readJson(db, kvKey)
+  const all = await readJson(db, kvKey)
   if (value === "") delete all[setting.name]
   else all[setting.name] = value
-  writeJson(db, kvKey, all)
+  await writeJson(db, kvKey, all)
 }
 
 /** What a value in the environment was when it was last brought in: a digest, never the value. */
 const digest = (value: string) => createHash("sha256").update(value).digest("hex")
 
 /** The digest a setting was last brought in at; a secret's lives with the secrets, like the secret. */
-const importedDigest = (db: Database, seen: Record<string, string>, setting: ServerSetting) =>
-  setting.kind === "secret" ? readSecret(db, `${setting.name}#imported`) : seen[setting.name]
-const rememberDigest = (
-  db: Database,
+const importedDigest = async (db: Db, seen: Record<string, string>, setting: ServerSetting) =>
+  setting.kind === "secret" ? await readSecret(db, `${setting.name}#imported`) : seen[setting.name]
+const rememberDigest = async (
+  db: Db,
   seen: Record<string, string>,
   setting: ServerSetting,
   value: string,
-) => {
-  if (setting.kind === "secret") writeSecret(db, `${setting.name}#imported`, digest(value))
+): Promise<void> => {
+  if (setting.kind === "secret") await writeSecret(db, `${setting.name}#imported`, digest(value))
   else seen[setting.name] = digest(value)
 }
 
@@ -331,45 +332,53 @@ export interface Started {
  * On start: brings each setting the environment holds anew into the database,
  * then makes the environment the database's. Call it before anything reads one.
  */
-export function startSettings(
-  db: Database,
+export async function startSettings(
+  db: Db,
   env: Env,
   /** False for a lasso beside production (a dev server, LASSO_RUNNER=0): it reads, never brings in. */
   bringIn = true,
-): Started {
-  const seen = readJson(db, importedKey)
+): Promise<Started> {
   const imported: Array<string> = []
   const unused: Array<string> = []
-  for (const setting of serverSettings) {
-    const given = env[setting.name]?.trim() ?? ""
-    if (given !== "" && bringIn) {
-      unused.push(setting.name)
-      if (importedDigest(db, seen, setting) !== digest(given)) {
-        store(db, setting, given)
-        rememberDigest(db, seen, setting, given)
-        imported.push(setting.name)
+  const values = await db.tx(async () => {
+    // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+    imported.length = 0
+    unused.length = 0
+    const seen = await readJson(db, importedKey)
+    const values = new Map<string, string>()
+    for (const setting of serverSettings) {
+      const given = env[setting.name]?.trim() ?? ""
+      if (given !== "" && bringIn) {
+        unused.push(setting.name)
+        if ((await importedDigest(db, seen, setting)) !== digest(given)) {
+          await store(db, setting, given)
+          await rememberDigest(db, seen, setting, given)
+          imported.push(setting.name)
+        }
       }
+      values.set(setting.name, await settingValue(db, setting.name))
     }
-    overlay(env, setting.name, settingValue(db, setting.name))
-  }
+    if (bringIn) await writeJson(db, importedKey, seen)
+    return values
+  })
+  for (const [name, value] of values) overlay(env, name, value)
   for (const name of retiredSettings) {
     if (env[name] !== undefined) {
       unused.push(name)
       delete env[name]
     }
   }
-  writeJson(db, importedKey, seen)
   return { imported, unused }
 }
 
 export class SettingError extends Error {}
 
 /** Changes settings (name → value; "" unsets); refused whole when one is unknown or wrong. */
-export function setSettings(
-  db: Database,
+export async function setSettings(
+  db: Db,
   env: Env,
   change: Readonly<Record<string, string>>,
-): ReadonlyArray<string> {
+): Promise<ReadonlyArray<string>> {
   const valid: Array<[ServerSetting, string]> = []
   for (const [name, raw] of Object.entries(change)) {
     const setting = settingOf(name)
@@ -382,18 +391,20 @@ export function setSettings(
     if (why !== null) throw new SettingError(`${name}: ${why}`)
     valid.push([setting, value])
   }
-  for (const [setting, value] of valid) {
-    store(db, setting, value)
-    overlay(env, setting.name, value)
-  }
+  await db.tx(async () => {
+    for (const [setting, value] of valid) await store(db, setting, value)
+  })
+  for (const [setting, value] of valid) overlay(env, setting.name, value)
   return valid.map(([setting]) => setting.name)
 }
 
 /** Settings as Settings shows them: a secret's value is never here, only whether one is set. */
-export function settingsView(db: Database, env: Env) {
+export async function settingsView(db: Db, env: Env) {
+  const values: Array<string> = []
+  for (const setting of serverSettings) values.push(await settingValue(db, setting.name))
   return {
-    settings: serverSettings.map((setting) => {
-      const value = settingValue(db, setting.name)
+    settings: serverSettings.map((setting, i) => {
+      const value = values[i] ?? ""
       return {
         name: setting.name,
         section: setting.section,

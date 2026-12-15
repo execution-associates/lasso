@@ -7,10 +7,10 @@ import { type Harness, harness, openStream, world } from "./helpers.ts"
 
 const MAX = 64 * 1024
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness({ attachmentMaxBytes: MAX, quotaBytes: 3 * MAX, quotaFiles: 5 })
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness({ attachmentMaxBytes: MAX, quotaBytes: 3 * MAX, quotaFiles: 5 })
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -127,7 +127,7 @@ describe("what a file is", () => {
     })
   })
 
-  test("a name is kept as a name: no folders, no dots in front, nothing odd", () => {
+  test("a name is kept as a name: no folders, no dots in front, nothing odd", async () => {
     expect(safeName("../../etc/passwd")).toBe("passwd")
     expect(safeName("..\\..\\boot.ini")).toBe("boot.ini")
     expect(safeName(".bashrc")).toBe("bashrc")
@@ -173,11 +173,10 @@ describe("limits", () => {
       expect((await upload(PNG, `b${i}.png`, w.bobToken)).status).toBe(201)
     expect((await upload(PNG, "b6.png", w.bobToken)).json.error.code).toBe("quota_exceeded")
     // Deleting makes room.
-    const mine = h.store.db
-      .query<{ id: string }, [string]>(
-        "SELECT id FROM chat_attachments WHERE person_id = ? LIMIT 1",
-      )
-      .get(w.ann.id)
+    const mine = await h.store.db.get<{ id: string }>(
+      "SELECT id FROM chat_attachments WHERE person_id = ? LIMIT 1",
+      w.ann.id,
+    )
     expect((await h.call(w.annToken, "DELETE", `/v1/attachments/${mine?.id}`)).status).toBe(200)
     expect((await upload(PNG, "now-it-fits.png")).status).toBe(201)
   })
@@ -273,7 +272,7 @@ describe("on a message", () => {
     expect(new Uint8Array(await got.arrayBuffer())).toEqual(PDF)
     expect((await raw(w.bobToken, `/v1/attachments/${id}`)).status).toBe(404)
     // The file is gone with the grant.
-    h.store.revokeGrant(w.ann.id, "jess")
+    await h.store.revokeGrant(w.ann.id, "jess")
     expect((await raw(w.annToken, `/v1/attachments/${id}`)).status).toBe(404)
   })
 

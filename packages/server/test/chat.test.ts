@@ -1,24 +1,25 @@
-import { Database } from "bun:sqlite"
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 import { relayBinary, spawnChannel } from "../../chat/e2e/test/spawn.ts"
 import { AdminUnknown, Chat } from "../src/chat.ts"
-import { openStore } from "../src/store.ts"
+import type { Db } from "@lasso/chat-server/pg"
+import { memoryStore } from "../src/store.ts"
 
-const made: Array<{ chat: Chat; dir: string; server?: ReturnType<typeof Bun.serve> }> = []
+const made: Array<{ chat: Chat; db: Db; dir: string; server?: ReturnType<typeof Bun.serve> }> = []
 afterEach(async () => {
   for (const one of made.splice(0)) {
-    one.chat.close()
+    await one.chat.close()
     await one.server?.stop(true)
+    await one.db.close()
     rmSync(one.dir, { recursive: true, force: true })
   }
 })
 
-function lasso(adminPerson?: string) {
+async function lasso(adminPerson?: string) {
   const dir = mkdtempSync(join(tmpdir(), "lasso-chat-"))
-  const db = openStore(join(dir, "lasso.db"))
+  const db = await memoryStore()
   const chat = new Chat({
     db,
     dataDir: dir,
@@ -27,7 +28,7 @@ function lasso(adminPerson?: string) {
     settleMs: 0,
     streamTickMs: 50,
   })
-  const one: (typeof made)[number] = { chat, dir }
+  const one: (typeof made)[number] = { chat, db, dir }
   made.push(one)
   return { db, chat, dir, one }
 }
@@ -46,77 +47,77 @@ const call = async (chat: Chat, method: string, path: string, body?: unknown) =>
 }
 
 describe("chat inside lasso", () => {
-  test("its tables sit beside lasso's own, which they leave alone", () => {
-    const { db } = lasso()
+  test("its tables sit beside lasso's own, which they leave alone", async () => {
+    const { db } = await lasso()
     const tables = (
-      db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]
+      await db.all<{ name: string }>(
+        "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public'",
+      )
     ).map((t) => t.name)
     expect(tables).toContain("bots")
     expect(tables).toContain("chat_bots")
-    expect(tables.filter((t) => !t.startsWith("chat_") && t !== "sqlite_sequence")).toEqual(
+    expect(tables.filter((t) => !t.startsWith("chat_"))).toEqual(
       expect.arrayContaining(["bots", "kv"]),
     )
-    expect(
-      db
-        .query("PRAGMA table_info(bots)")
-        .all()
-        .map((c: any) => c.name),
-    ).toContain("folder")
+    const columns = await db.all<{ name: string }>(
+      "SELECT column_name AS name FROM information_schema.columns WHERE table_name = 'bots'",
+    )
+    expect(columns.map((c) => c.name)).toContain("folder")
   })
 
   test("the administrator is one chat person, found or made once", async () => {
-    const { chat } = lasso()
-    const first = chat.admin()
-    expect(chat.admin()).toEqual(first)
+    const { chat } = await lasso()
+    const first = await chat.admin()
+    expect(await chat.admin()).toEqual(first)
     const me = await call(chat, "GET", "/me")
     expect(me.status).toBe(200)
     expect(me.json.person.name).toBe(userInfo().username)
     // A bot connected through lasso is the administrator's.
-    chat.inbox("jess")
+    await chat.inbox("jess")
     const bots = await call(chat, "GET", "/bots")
     expect(bots.json.bots.map((b: any) => [b.name, b.is_owner])).toEqual([["jess", true]])
   })
 
-  test("a chat with one owner has it as the administrator; several owners need naming", () => {
-    const { chat } = lasso()
-    const ann = chat.store.addPerson("Ann")
-    chat.store.addBot("jess")
-    chat.store.grant(ann.id, "jess", true)
-    expect(chat.adminPersonId()).toBe(ann.id)
+  test("a chat with one owner has it as the administrator; several owners need naming", async () => {
+    const { chat } = await lasso()
+    const ann = await chat.store.addPerson("Ann")
+    await chat.store.addBot("jess")
+    await chat.store.grant(ann.id, "jess", true)
+    expect(await chat.adminPersonId()).toBe(ann.id)
 
-    const other = lasso()
+    const other = await lasso()
     const s = other.chat.store
-    s.addBot("a")
-    s.addBot("b")
-    s.grant(s.addPerson("Ann").id, "a", true)
-    const bob = s.addPerson("Bob")
-    s.grant(bob.id, "b", true)
-    expect(() => other.chat.admin()).toThrow(AdminUnknown)
-    const named = lasso("Bob")
-    named.chat.store.addPerson("Bob")
-    expect(named.chat.store.overview().people[0]?.id).toBe(named.chat.adminPersonId())
+    await s.addBot("a")
+    await s.addBot("b")
+    await s.grant((await s.addPerson("Ann")).id, "a", true)
+    const bob = await s.addPerson("Bob")
+    await s.grant(bob.id, "b", true)
+    await expect(other.chat.admin()).rejects.toThrow(AdminUnknown)
+    const named = await lasso("Bob")
+    await named.chat.store.addPerson("Bob")
+    expect((await named.chat.store.overview()).people[0]?.id).toBe(await named.chat.adminPersonId())
   })
 
   test("an administrator lasso cannot tell is a 503 that says what to set", async () => {
-    const { chat } = lasso("Nobody")
+    const { chat } = await lasso("Nobody")
     const answer = await call(chat, "GET", "/bots/jess/messages")
     expect(answer.status).toBe(503)
     expect(answer.json.error.code).toBe("admin_unknown")
   })
 
-  test("an inbox keeps the token the bot holds, and replaces one that is not its", () => {
-    const { chat } = lasso()
-    const token = chat.inbox("jess")
+  test("an inbox keeps the token the bot holds, and replaces one that is not its", async () => {
+    const { chat } = await lasso()
+    const token = await chat.inbox("jess")
     expect(token).toMatch(/^pb_/)
-    expect(chat.inbox("jess", token)).toBe(token)
-    const fresh = chat.inbox("jess", "pb_not-this-bots")
+    expect(await chat.inbox("jess", token)).toBe(token)
+    const fresh = await chat.inbox("jess", "pb_not-this-bots")
     expect(fresh).not.toBe(token)
-    expect(chat.store.authBot(token)).toBeUndefined()
-    expect(chat.store.authBot(fresh)?.botName).toBe("jess")
+    expect(await chat.store.authBot(token)).toBeUndefined()
+    expect((await chat.store.authBot(fresh))?.botName).toBe("jess")
   })
 
-  test("a bot's surfaces are chat's; /mcp is chat's only for a bot token", () => {
-    const { chat } = lasso()
+  test("a bot's surfaces are chat's; /mcp is chat's only for a bot token", async () => {
+    const { chat } = await lasso()
     const at = (path: string, auth?: string) =>
       chat.serveBot(
         new Request(`http://127.0.0.1${path}`, auth ? { headers: { authorization: auth } } : {}),
@@ -137,7 +138,7 @@ describe("a bot's relay, through lasso", () => {
   beforeAll(() => void relayBinary(), 180_000)
 
   test("a message from lasso's UI reaches the bot, and its reply comes back", async () => {
-    const { chat, dir, one } = lasso()
+    const { chat, dir, one } = await lasso()
     // Lasso's routing for a bot and for its UI, on one listener.
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -154,7 +155,7 @@ describe("a bot's relay, through lasso", () => {
       },
     })
     one.server = server
-    const token = chat.inbox("jess")
+    const token = await chat.inbox("jess")
     const botDir = mkdtempSync(join(dir, "bot-"))
     const channel = await spawnChannel(`http://127.0.0.1:${server.port}`, token, botDir)
     try {
@@ -180,10 +181,10 @@ describe("a bot's relay, through lasso", () => {
   })
 })
 
-test("lasso's database opens with foreign keys on, which chat's cascades need", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-store-"))
-  const db: Database = openStore(join(dir, "lasso.db"))
-  expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 })
-  db.close()
-  rmSync(dir, { recursive: true, force: true })
+test("a bot deleted from lasso's database takes its grants with it, as chat's cascades need", async () => {
+  const { chat, db } = await lasso()
+  await chat.inbox("jess")
+  expect(await db.get("SELECT 1 FROM chat_grants")).toBeDefined()
+  await chat.store.deleteBot("jess")
+  expect(await db.get("SELECT 1 FROM chat_grants")).toBeUndefined()
 })

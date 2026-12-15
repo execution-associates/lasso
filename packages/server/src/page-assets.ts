@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
 import { opendir, lstat } from "node:fs/promises"
 import { join } from "node:path"
@@ -15,16 +15,18 @@ export class PageTokens {
   readonly #secret: Buffer
   private readonly live = new Map<string, { token: Buffer; until: number; nonce: string }>()
 
-  constructor(db: Database) {
-    this.#secret = db
-      .transaction(() => {
-        const saved = readSecret(db, secretName)
-        if (saved) return Buffer.from(saved, "hex")
-        const key = randomBytes(32)
-        writeSecret(db, secretName, key.toString("hex"))
-        return key
-      })
-      .immediate()
+  private constructor(secret: Buffer) {
+    this.#secret = secret
+  }
+
+  static async open(db: Db) {
+    return db.tx(async () => {
+      const saved = await readSecret(db, secretName)
+      if (saved) return new PageTokens(Buffer.from(saved, "hex"))
+      const key = randomBytes(32)
+      await writeSecret(db, secretName, key.toString("hex"))
+      return new PageTokens(key)
+    })
   }
 
   revoke(page: string, id: string) {
@@ -73,11 +75,25 @@ export class PageTokens {
   }
 }
 
-const byStore = new WeakMap<Database, PageTokens>()
-export function pageTokens(store: Database): PageTokens {
+const byStore = new WeakMap<Db, Promise<PageTokens>>()
+export function revokePageToken(store: Db, page: string, id: string) {
+  const tokens = byStore.get(store)
+  if (tokens)
+    store.afterCommit(() => {
+      void tokens.then(
+        (live) => live.revoke(page, id),
+        () => {},
+      )
+    })
+}
+
+export function pageTokens(store: Db): Promise<PageTokens> {
   let tokens = byStore.get(store)
   if (!tokens) {
-    tokens = new PageTokens(store)
+    tokens = PageTokens.open(store).catch((error: unknown) => {
+      byStore.delete(store)
+      throw error
+    })
     byStore.set(store, tokens)
   }
   return tokens

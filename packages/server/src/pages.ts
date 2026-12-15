@@ -30,7 +30,7 @@ import { stateViewer, storageLimit, type PageState, type StateAddress } from "./
 import type { PageMessages } from "./page-messages.ts"
 import { createHash } from "node:crypto"
 import { basename, extname, isAbsolute, normalize, posix } from "node:path"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { keepOpenedPage, pageUrlOk, readUiState, setPageDelivery } from "./api-settings.ts"
@@ -68,7 +68,7 @@ export interface PageOwner {
 
 export interface PageActionDeps {
   readonly state?: PageState
-  readonly store: Database
+  readonly store: Db
   readonly files: Files
   readonly messages?: PageMessages
   readonly events?: PageEvents
@@ -106,12 +106,12 @@ const Events = Schema.Struct({
   ),
 })
 
-export function pageEventsConfig(
-  store: Database,
+export async function pageEventsConfig(
+  store: Db,
   page: string,
   id: string,
-): PageEventsConfig | undefined {
-  return readUiState(store).panes?.[page]?.pages?.[id]?.events
+): Promise<PageEventsConfig | undefined> {
+  return (await readUiState(store)).panes?.[page]?.pages?.[id]?.events
 }
 
 const target = {
@@ -169,7 +169,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
       )
     return owner
   }
-  const resolvePage = (owner: PageOwner, id?: string, path?: string, url?: string) => {
+  const resolvePage = async (owner: PageOwner, id?: string, path?: string, url?: string) => {
     if ([id, path, url].filter((x) => x?.trim()).length !== 1)
       throw new ActionError("give one page id, path or url")
     const key = id?.trim()
@@ -177,7 +177,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
       : url?.trim()
         ? pageIdOf(null, `url\n${url.trim()}`)
         : pageIdOf(owner.machine, fullPath(owner, path!.trim()))
-    const pages = readUiState(deps.store).panes?.[owner.page]?.pages
+    const pages = (await readUiState(deps.store)).panes?.[owner.page]?.pages
     if (!pages || !Object.hasOwn(pages, key)) throw new ActionError("no such page", 404)
     return key
   }
@@ -208,28 +208,31 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         const detected = !link && (await deps.files.isFolder(host, full))
         if (detected && !(await deps.files.hasEntry(host, full)))
           throw new ActionError("a folder page needs an index.html")
-        const prior = readUiState(deps.store).panes?.[owner.page]?.pages?.[id]
-        const site =
-          prior && "path" in prior && prior.path === full && prior.folder ? prior : undefined
-        const folder = detected ?? !!site
         const source = link ? { url: link } : { path: full }
-        await keepOpenedPage(
-          deps.store,
-          owner.page,
-          id,
-          {
-            ...source,
-            ...(host === null ? {} : { host }),
-            ...(folder
-              ? { folder: true, nonce: site ? (site.nonce ?? "") : crypto.randomUUID() }
-              : {}),
-            title: name,
-            address: owner.address,
-            ...(events ? { events } : {}),
-          },
-          deps.events?.forget.bind(deps.events),
-        )
-        if (!site || !folder) pageTokens(deps.store).revoke(owner.page, id)
+        const revoke = await deps.store.tx(async () => {
+          const prior = (await readUiState(deps.store)).panes?.[owner.page]?.pages?.[id]
+          const site =
+            prior && "path" in prior && prior.path === full && prior.folder ? prior : undefined
+          const folder = detected ?? !!site
+          await keepOpenedPage(
+            deps.store,
+            owner.page,
+            id,
+            {
+              ...source,
+              ...(host === null ? {} : { host }),
+              ...(folder
+                ? { folder: true, nonce: site ? (site.nonce ?? "") : crypto.randomUUID() }
+                : {}),
+              title: name,
+              address: owner.address,
+              ...(events ? { events } : {}),
+            },
+            deps.events?.forget.bind(deps.events),
+          )
+          return !site || !folder
+        })
+        if (revoke) (await pageTokens(deps.store)).revoke(owner.page, id)
         const shown = deps.files.open({
           path: full,
           host,
@@ -255,7 +258,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         if (data === undefined || Buffer.byteLength(JSON.stringify(data)) > 8192)
           throw new ActionError("give up to 8 KB of JSON data")
         const owner = await ownerOf(session, terminal)
-        const key = resolvePage(owner, id, path, url)
+        const key = await resolvePage(owner, id, path, url)
         return { frames: (await deps.messages?.send(owner.page, key, data)) ?? 0 }
       },
     }),
@@ -282,7 +285,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         if (id !== undefined && !key) throw new ActionError("give a page id")
         if (deliver) {
           if (!key) throw new ActionError("give the page id to change delivery")
-          setPageDelivery(deps.store, page, key, deliver)
+          await setPageDelivery(deps.store, page, key, deliver)
         }
         const events = await deps.events.read({
           page,
@@ -307,7 +310,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
       }),
       run: async ({ id, path, url, session, terminal, full, ...input }) => {
         const owner = await ownerOf(session, terminal)
-        const key = resolvePage(owner, id, path, url)
+        const key = await resolvePage(owner, id, path, url)
         const result = await operate(
           deps,
           { page: owner.page, id: key, viewer: "", scope: "shared" },
@@ -346,7 +349,7 @@ const missing = () => new Response("no such page", { status: 404 })
 
 export async function servePage(
   request: Request,
-  store: Database,
+  store: Db,
   call: Call,
   page: string,
   id: string,
@@ -354,9 +357,9 @@ export async function servePage(
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response("not allowed", { status: 405 })
-  const opened = readUiState(store).panes?.[page]?.pages?.[id]
+  const opened = (await readUiState(store)).panes?.[page]?.pages?.[id]
   if (!opened || !("path" in opened)) return missing()
-  const asset = pageTokens(store).asset(request)
+  const asset = (await pageTokens(store)).asset(request)
   // A shell poll can straddle a reopen, or another process can reopen the same site.
   if (
     asset &&
@@ -400,7 +403,7 @@ export async function servePage(
     headers.set("Cross-Origin-Resource-Policy", "cross-origin")
     if (!html) headers.set("Content-Type", Bun.file(path).type || "application/octet-stream")
   } else if (opened.folder && request.method === "HEAD") {
-    headers.set("Lasso-Page-Token", pageTokens(store).mint(page, id, opened.nonce))
+    headers.set("Lasso-Page-Token", (await pageTokens(store)).mint(page, id, opened.nonce))
     headers.set("Cache-Control", "no-store, no-transform")
   }
   // The viewer's storage is private and changes independently of the site.
@@ -429,7 +432,7 @@ export async function servePage(
 
 export interface PageRouteDeps {
   readonly state?: PageState
-  readonly store: Database
+  readonly store: Db
   readonly call: Call
   readonly messages: PageMessages
   readonly sink?: PageEventSink
@@ -492,7 +495,7 @@ export async function pageRoute(
     return new Response("invalid JSON", { status: 400 })
   }
   if (op === "state") {
-    const pages = readUiState(deps.store).panes?.[page]?.pages
+    const pages = (await readUiState(deps.store)).panes?.[page]?.pages
     if (!pages || !Object.hasOwn(pages, id)) return missing()
     const parsed = Schema.decodeUnknownOption(stateRequest)(input)
     if (parsed._tag === "None")

@@ -8,8 +8,8 @@ import { gatewayContext } from "./gateway/http.ts"
 // and reaches the browsers it is granted, and never touches settings, other
 // bots or their secrets. An action missing from the table is refused, and a
 // test fails on it, so a new action is never a bot's by accident.
-import type { Database } from "bun:sqlite"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import type { Db } from "@lasso/chat-server/pg"
 import { actionTools, inputSchema, type LassoAction, runAction } from "./actions.ts"
 import { admits, type BrowserStore, type BrowserTokens } from "./browsers.ts"
 import { cdpAddress } from "./cdp.ts"
@@ -223,14 +223,12 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
 const key = "bot_tool_tokens"
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex")
 
-/** Each bot's token for its tools, kept as a hash in lasso.db. */
+/** Each bot's token for its tools, kept as a hash in the database. */
 export class BotToolTokens {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Db) {}
 
-  private all(): Record<string, string> {
-    const row = this.db
-      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get(key)
+  private async all(): Promise<Record<string, string>> {
+    const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
     try {
       const value: unknown = row ? JSON.parse(row.value) : {}
       return value && typeof value === "object" ? (value as Record<string, string>) : {}
@@ -239,36 +237,41 @@ export class BotToolTokens {
     }
   }
 
-  private put(all: Record<string, string>): void {
-    this.db
-      .query(
-        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(key, JSON.stringify(all))
+  private async put(all: Record<string, string>): Promise<void> {
+    await this.db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      JSON.stringify(all),
+    )
   }
 
   /** The bot's token: `held` while it is still the bot's, else a new one. */
-  keep(bot: string, held?: string): string {
-    const all = this.all()
-    if (held !== undefined && all[bot] === hash(held)) return held
-    const token = `lbt_${randomBytes(32).toString("base64url")}`
-    this.put({ ...all, [bot]: hash(token) })
-    return token
+  keep(bot: string, held?: string): Promise<string> {
+    // Read, change, write together: two bots connected at once keep both tokens.
+    return this.db.tx(async () => {
+      const all = await this.all()
+      if (held !== undefined && all[bot] === hash(held)) return held
+      const token = `lbt_${randomBytes(32).toString("base64url")}`
+      await this.put({ ...all, [bot]: hash(token) })
+      return token
+    })
   }
 
   /** The bot a token is, or undefined. */
-  botOf(token: string): string | undefined {
+  async botOf(token: string): Promise<string | undefined> {
     const given = Buffer.from(hash(token))
-    for (const [bot, stored] of Object.entries(this.all())) {
+    for (const [bot, stored] of Object.entries(await this.all())) {
       const expected = Buffer.from(stored)
       if (expected.length === given.length && timingSafeEqual(expected, given)) return bot
     }
     return undefined
   }
 
-  forget(bot: string): void {
-    const { [bot]: _gone, ...rest } = this.all()
-    this.put(rest)
+  forget(bot: string): Promise<void> {
+    return this.db.tx(async () => {
+      const { [bot]: _gone, ...rest } = await this.all()
+      await this.put(rest)
+    })
   }
 }
 
@@ -278,7 +281,7 @@ export interface BotBrowsers {
   readonly store: BrowserStore
   readonly tokens: BrowserTokens
   /** Where this bot reaches lasso: this machine's listener, or the bots listener. */
-  readonly baseFor: (bot: string) => string | undefined
+  readonly baseFor: (bot: string) => Promise<string | undefined>
 }
 
 const textOf = (out: unknown): string => JSON.stringify(out ?? { ok: true }, null, 2)
@@ -314,7 +317,7 @@ export function botTools(
   }
   if (browsers) {
     const holder = `bot-${bot}` as const
-    const granted = () => browsers.store.list().filter((spec) => admits(spec, holder))
+    const granted = async () => (await browsers.store.list()).filter((spec) => admits(spec, holder))
     tools.push(
       {
         name: "list_browsers",
@@ -322,7 +325,7 @@ export function botTools(
           "The browsers you may use: each one's id and name. browser_address gives the address a CDP client (chrome-devtools-mcp --browserUrl, a script, Playwright's connectOverCDP) connects to.",
         inputSchema: inputSchema(undefined),
         run: async () =>
-          textOf({ browsers: granted().map((spec) => ({ id: spec.id, name: spec.name })) }),
+          textOf({ browsers: (await granted()).map((spec) => ({ id: spec.id, name: spec.name })) }),
       },
       {
         name: "browser_address",
@@ -336,9 +339,9 @@ export function botTools(
         },
         run: async (args) => {
           const id = String(args.id ?? "")
-          const spec = granted().find((one) => one.id === id)
+          const spec = (await granted()).find((one) => one.id === id)
           if (!spec) throw new Error(`no browser ${id} of yours`)
-          const base = browsers.baseFor(bot)
+          const base = await browsers.baseFor(bot)
           if (!base) throw new Error("lasso has no address this bot reaches it at")
           return textOf({ url: cdpAddress(base, id, browsers.tokens.token(id, holder)) })
         },
@@ -360,7 +363,7 @@ export async function serveBotTools(
 ): Promise<Response> {
   const header = request.headers.get("authorization") ?? ""
   const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1]
-  const bot = token ? tokens.botOf(token) : undefined
+  const bot = token ? await tokens.botOf(token) : undefined
   if (!bot || !exists(bot)) {
     return new Response("unauthorized", {
       status: 401,

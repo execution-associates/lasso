@@ -9,7 +9,7 @@ architecture and the rules its code keeps.
 
 ## How lasso serves it
 
-- `Chat` (lasso's `chat.ts`) makes chat's tables in `lasso.db` and runs the
+- `Chat` (lasso's `chat.ts`) makes chat's tables in lasso's database and runs the
   store, the notifier and the runner's loops.
 - `/api/chat/<path>` is the People API (`/v1/<path>` of a standalone chat)
   as lasso's administrator, through `app.person(req, auth, path)`. The
@@ -46,7 +46,8 @@ and spawning the relay) and the relay's `go test`; `mise run check`
 typechecks (`packages/chat/tsconfig.json`), lints, gofmts and vets the
 relay; `mise run build` writes `dist/lasso-chat-relay-<os>-<arch>` and
 `dist/lasso-chat-relay` (linux/amd64). `bun packages/chat/cli/src/main.ts` is the
-admin CLI against lasso's database (`LASSO_CHAT_DB` names another).
+admin CLI against the database a running lasso serves (`LASSO_CHAT_SOCKET` names
+another socket folder).
 
 TypeScript is strict with `exactOptionalPropertyTypes`: an optional field with
 no value is omitted, never `undefined` or `""`, in types and on the wire.
@@ -84,8 +85,9 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   MCP SDK's client standing in for Claude Code; the SDK is a test dependency
   only. Lasso's `packages/server/test/chat.test.ts` runs the same relay
   through lasso's own routing.
-- `cli`: `chat`, which opens the SQLite file directly and calls `Store`:
-  whoever can write the database file is an administrator.
+- `cli`: `chat`, which connects to the socket lasso serves its database on
+  and calls `Store`: whoever can reach that socket (lasso's user alone) is an
+  administrator.
 
 ## Model
 
@@ -129,14 +131,13 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   per-person stream log behind `GET /v1/stream`; `notifications` is the push
   outbox; `push_subscriptions` holds one subscription per device.
 
-Storage is lasso's SQLite file (WAL mode), in tables named `chat_…`
-beside lasso's own, plus the attachments directory (`<lasso state>/attachments`).
-`migrate` runs at every start: `migrations` in `db.ts` is an ordered list,
-each step applied once and recorded in `chat_schema_migrations`. Add a
-step; never edit one. A CHECK cannot be altered, so a step that widens one
-rebuilds the table. Before its steps, `migrate` moves tables still under
-their former `parley_` names to `chat_` (`renameFormerTables`), data and
-applied steps included.
+Storage is lasso's Postgres database (PGlite, served on a socket: `pg.ts`),
+in tables named `chat_…` beside lasso's own, plus the attachments directory
+(`<lasso state>/attachments`). `migrateChat` runs at every start: `steps` in
+`db.ts` is an ordered list, each step applied once in its own transaction and
+recorded in `chat_schema_migrations`. Add a step; never edit one. Chat on its
+own (`server/src/main.ts`) keeps PGlite, its socket and attachments in one
+folder, `LASSO_CHAT_STATE`.
 
 ## Request flow
 
@@ -266,7 +267,14 @@ them when changing the code they name.
   fire and a repeated one fires once (`nextFire`).
 - **One process runs the loops.** Only the holder of the `runner` lock fires
   jobs; a job is also claimed by the conditional update that moves its
-  `next_run`. A time found more than ten minutes late is skipped (`missed`).
+  `next_run`, in the same transaction as the firing (`Jobs.carryOut`), so a
+  firing is done whole or not at all. A time found more than ten minutes late
+  is skipped (`missed`).
+- **A firing goes through `Jobs.dispatch`, under a key that names it**
+  (`job-<id>-<next_run>` for a due time). By itself Chat carries it out at
+  once; lasso runs it as a durable workflow (`packages/server/src/durable.ts`)
+  and sets `Jobs.watcher`, which then sees each watch run to its end in place
+  of `sweepRuns`.
 - **A job's firings merge and do not pile up.** A firing joins the job's
   `queued` event (`count` goes up); one already handed to the bot is left
   alone. A firing for a bot whose channel has not polled within `jobOfflineMs`
@@ -282,7 +290,7 @@ them when changing the code they name.
   a run-now is refused (`run_in_progress`). A queued run is dropped when the
   bot's channel has been away for `jobOfflineMs`; a run taken and not reported
   within its timeout plus a minute is settled as `lost`, a failure
-  (`sweepRuns`).
+  (`sweepRuns`, or the watcher's `runDeadline` and `endRun`).
 - **What a watch says is decided in `settle`.** Exit 0 with no output delivers
   nothing. Output is appended to the job's one `queued` event under a per-run
   header, never over what waits there (at most 20 runs and 128 KiB; past that

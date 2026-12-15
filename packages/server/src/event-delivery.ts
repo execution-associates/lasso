@@ -14,9 +14,9 @@ export interface EventItem {
 export interface EventProvider {
   /** Include leased items so later lines cannot pass them. */
   items(): Promise<readonly EventItem[]>
-  hold(seq: number, ms: number): Promise<boolean>
-  release(seq: number): Promise<void>
-  delivered(seq: number): Promise<unknown>
+  hold(seqs: readonly number[], ms: number): Promise<boolean>
+  release(seqs: readonly number[]): Promise<void>
+  delivered(seqs: readonly number[]): Promise<unknown>
   holdForPull(address: string, seqs: readonly number[]): Promise<void>
   notice(key: string, address: string): Promise<{ line: string; through: number } | undefined>
   announced(key: string, address: string, through: number, by: number): Promise<void>
@@ -261,19 +261,16 @@ export class EventDelivery {
     const quiet = this.quiet(address)
     if (quiet) return quiet
     const original = { ...this.deps.terminal(address) }
-    const claimed: number[] = []
+    const claimed = batch.map((item) => item.seq)
     let sent = false
     const first = batch[0]!
     const acknowledge = async () => {
-      await Promise.all(claimed.map((seq) => provider.delivered(seq)))
+      await provider.delivered(claimed)
       if (noticeThrough !== undefined)
         await provider.announced(first.key, address, noticeThrough, first.seq)
     }
+    if (!(await provider.hold(claimed, 120_000))) return failed
     try {
-      for (const item of batch) {
-        if (!(await provider.hold(item.seq, 120_000))) return failed
-        claimed.push(item.seq)
-      }
       const draft = await drafts.read(address, delivery)
       if (draft.status === "conflict") return failed
       if (draft.status === "unavailable") {
@@ -373,7 +370,7 @@ export class EventDelivery {
       }
       return owed.requeue ? failed : 0
     } finally {
-      if (!sent) await Promise.all(claimed.map((seq) => provider.release(seq)))
+      if (!sent) await provider.release(claimed)
     }
   }
 

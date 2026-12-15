@@ -11,7 +11,7 @@
 // gateway (hold an answer until it is clearly passing; rests kept on disk,
 // escalating for spent quotas; when everything rests, ask the one whose rest
 // ends soonest).
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Failure } from "./anthropic.ts"
 
 export const Triggers = [
@@ -81,8 +81,8 @@ const keys = {
   stay: "fallback_stay",
 } as const
 
-const read = <T>(db: Database, key: string, fallback: T): T => {
-  const row = db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key)
+const read = async <T>(db: Db, key: string, fallback: T): Promise<T> => {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
   if (!row) return fallback
   try {
     return JSON.parse(row.value) as T
@@ -91,10 +91,12 @@ const read = <T>(db: Database, key: string, fallback: T): T => {
   }
 }
 
-const write = (db: Database, key: string, value: unknown): void => {
-  db.query(
+const write = async (db: Db, key: string, value: unknown): Promise<void> => {
+  await db.run(
     "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(key, JSON.stringify(value))
+    key,
+    JSON.stringify(value),
+  )
 }
 
 export class FallbackError extends Error {}
@@ -102,8 +104,8 @@ export class FallbackError extends Error {}
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[^\s/][^\s]{0,199}$/
 
 /** The settings as stored, with anything malformed read as the default. */
-export function readFallbacks(db: Database): FallbackSettings {
-  const raw = read<Record<string, unknown>>(db, keys.settings, {})
+export async function readFallbacks(db: Db): Promise<FallbackSettings> {
+  const raw = await read<Record<string, unknown>>(db, keys.settings, {})
   const policy = { ...defaultPolicy, ...(typeof raw.policy === "object" ? raw.policy : {}) }
   const triggers = { ...defaultPolicy.triggers, ...policy.triggers }
   const chains: Record<string, Array<string>> = {}
@@ -129,7 +131,10 @@ export function readFallbacks(db: Database): FallbackSettings {
 }
 
 /** Saves the settings whole, refusing a chain that names a model twice or itself. */
-export function writeFallbacks(db: Database, settings: FallbackSettings): FallbackSettings {
+export async function writeFallbacks(
+  db: Db,
+  settings: FallbackSettings,
+): Promise<FallbackSettings> {
   for (const [from, to] of Object.entries(settings.chains)) {
     if (!modelId.test(from))
       throw new FallbackError(`${from} is not a model id (<provider>/<model>)`)
@@ -151,9 +156,11 @@ export function writeFallbacks(db: Database, settings: FallbackSettings): Fallba
   const chains = Object.fromEntries(
     Object.entries(settings.chains).filter(([, to]) => to.length > 0),
   )
-  write(db, keys.settings, { policy: p, chains })
-  // A new set of chains starts afresh: no model stays on a fallback from the old one.
-  write(db, keys.stay, {})
+  await db.tx(async () => {
+    await write(db, keys.settings, { policy: p, chains })
+    // A new set of chains starts afresh: no model stays on a fallback from the old one.
+    await write(db, keys.stay, {})
+  })
   return readFallbacks(db)
 }
 
@@ -200,74 +207,86 @@ const afterMs = (value: string | undefined, now: number): number | undefined => 
 
 export class FallbackState {
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly now: () => number = Date.now,
   ) {}
 
-  settings(): FallbackSettings {
+  settings(): Promise<FallbackSettings> {
     return readFallbacks(this.db)
   }
 
   /** When a model's rest ends, or undefined when it is not resting. */
-  restingUntil(model: string): number | undefined {
-    const rest = read<Record<string, Rest>>(this.db, keys.rests, {})[model]
+  async restingUntil(model: string): Promise<number | undefined> {
+    return this.until(await read<Record<string, Rest>>(this.db, keys.rests, {}), model)
+  }
+
+  private until(rests: Record<string, Rest>, model: string): number | undefined {
+    const rest = rests[model]
     return rest && rest.until > this.now() ? rest.until : undefined
   }
 
   /** A failed model rests: as long as the failure said, else the policy's rest, longer for a spent quota. */
-  rest(model: string, reason: Trigger, failure: Failure, policy: FallbackPolicy): void {
-    const now = this.now()
-    const rests = read<Record<string, Rest>>(this.db, keys.rests, {})
-    const before = rests[model]
-    const strikes = reason === "usageLimit" ? (before?.strikes ?? 0) + 1 : 0
-    const told = afterMs(failure.retryAfter, now)
-    const ms =
-      told ??
-      (reason === "usageLimit"
-        ? (quotaLadderMs[Math.min(strikes, quotaLadderMs.length) - 1] ?? quotaLadderMs[0]!)
-        : policy.restMinutes * 60_000)
-    rests[model] = { until: now + Math.max(1000, ms), reason, strikes }
-    for (const [name, one] of Object.entries(rests)) {
-      if (one.until < now - 7 * 86_400_000) delete rests[name]
-    }
-    write(this.db, keys.rests, rests)
+  rest(model: string, reason: Trigger, failure: Failure, policy: FallbackPolicy): Promise<void> {
+    return this.db.tx(async () => {
+      const now = this.now()
+      const rests = await read<Record<string, Rest>>(this.db, keys.rests, {})
+      const before = rests[model]
+      const strikes = reason === "usageLimit" ? (before?.strikes ?? 0) + 1 : 0
+      const told = afterMs(failure.retryAfter, now)
+      const ms =
+        told ??
+        (reason === "usageLimit"
+          ? (quotaLadderMs[Math.min(strikes, quotaLadderMs.length) - 1] ?? quotaLadderMs[0]!)
+          : policy.restMinutes * 60_000)
+      rests[model] = { until: now + Math.max(1000, ms), reason, strikes }
+      for (const [name, one] of Object.entries(rests)) {
+        if (one.until < now - 7 * 86_400_000) delete rests[name]
+      }
+      await write(this.db, keys.rests, rests)
+    })
   }
 
   /** A model that answered rests no more, and its spent-quota count starts over. */
-  answered(model: string): void {
-    const rests = read<Record<string, Rest>>(this.db, keys.rests, {})
-    if (rests[model] === undefined) return
-    delete rests[model]
-    write(this.db, keys.rests, rests)
+  answered(model: string): Promise<void> {
+    return this.db.tx(async () => {
+      const rests = await read<Record<string, Rest>>(this.db, keys.rests, {})
+      if (rests[model] === undefined) return
+      delete rests[model]
+      await write(this.db, keys.rests, rests)
+    })
   }
 
   /** The model a session's requests for `requested` go to while the policy says stay. */
-  stayingOn(requested: string): string | undefined {
-    return read<Record<string, string>>(this.db, keys.stay, {})[requested]
+  async stayingOn(requested: string): Promise<string | undefined> {
+    return (await read<Record<string, string>>(this.db, keys.stay, {}))[requested]
   }
 
-  stay(requested: string, on: string): void {
-    const stay = read<Record<string, string>>(this.db, keys.stay, {})
-    if (stay[requested] === on) return
-    stay[requested] = on
-    write(this.db, keys.stay, stay)
+  stay(requested: string, on: string): Promise<void> {
+    return this.db.tx(async () => {
+      const stay = await read<Record<string, string>>(this.db, keys.stay, {})
+      if (stay[requested] === on) return
+      stay[requested] = on
+      await write(this.db, keys.stay, stay)
+    })
   }
 
-  record(event: Omit<FallbackEvent, "at">): void {
-    const recent = read<Array<FallbackEvent>>(this.db, keys.recent, [])
-    recent.unshift({ at: this.now(), ...event })
-    write(this.db, keys.recent, recent.slice(0, 100))
+  record(event: Omit<FallbackEvent, "at">): Promise<void> {
+    return this.db.tx(async () => {
+      const recent = await read<Array<FallbackEvent>>(this.db, keys.recent, [])
+      recent.unshift({ at: this.now(), ...event })
+      await write(this.db, keys.recent, recent.slice(0, 100))
+    })
   }
 
-  recent(): ReadonlyArray<FallbackEvent> {
+  recent(): Promise<ReadonlyArray<FallbackEvent>> {
     return read<Array<FallbackEvent>>(this.db, keys.recent, [])
   }
 
   /** Every model resting now, with when it ends and why. */
-  rests(): Readonly<Record<string, { until: number; reason: Trigger }>> {
+  async rests(): Promise<Readonly<Record<string, { until: number; reason: Trigger }>>> {
     const now = this.now()
     return Object.fromEntries(
-      Object.entries(read<Record<string, Rest>>(this.db, keys.rests, {}))
+      Object.entries(await read<Record<string, Rest>>(this.db, keys.rests, {}))
         .filter(([, one]) => one.until > now)
         .map(([name, one]) => [name, { until: one.until, reason: one.reason }]),
     )
@@ -278,19 +297,20 @@ export class FallbackState {
    * fallback it stays on), then its chain, those resting left out. When every
    * one rests, the one whose rest ends soonest is tried alone.
    */
-  plan(requested: string): ReadonlyArray<string> {
-    const { chains, policy } = this.settings()
+  async plan(requested: string): Promise<ReadonlyArray<string>> {
+    const { chains, policy } = await this.settings()
     const chain = chains[requested] ?? []
     // Staying on a fallback leaves the primary out until the chains are saved again.
-    const staying = policy.afterwards === "stay" ? this.stayingOn(requested) : undefined
+    const staying = policy.afterwards === "stay" ? await this.stayingOn(requested) : undefined
     const order =
       staying !== undefined && chain.includes(staying)
         ? chain.slice(chain.indexOf(staying))
         : [requested, ...chain]
-    const awake = order.filter((one) => this.restingUntil(one) === undefined)
+    const rests = await read<Record<string, Rest>>(this.db, keys.rests, {})
+    const awake = order.filter((one) => this.until(rests, one) === undefined)
     if (awake.length > 0) return awake
     const soonest = [...order].sort(
-      (a, b) => (this.restingUntil(a) ?? 0) - (this.restingUntil(b) ?? 0),
+      (a, b) => (this.until(rests, a) ?? 0) - (this.until(rests, b) ?? 0),
     )[0]
     return soonest === undefined ? [requested] : [soonest]
   }

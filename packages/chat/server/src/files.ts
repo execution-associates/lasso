@@ -106,7 +106,7 @@ export class Files {
   constructor(
     private readonly store: Store,
     dataDir: string,
-    options: StoreOptions = {},
+    options: StoreOptions,
   ) {
     this.dir = join(dataDir, "attachments")
     this.maxBytes = options.attachmentMaxBytes ?? 10 * 1024 * 1024
@@ -124,11 +124,11 @@ export class Files {
     return join(this.dir, id)
   }
 
-  private save(
+  private async save(
     bytes: Uint8Array,
     rawName: string | undefined,
     owner: { personId: string; role: "person" | "bot"; botId?: string; conversation?: string },
-  ): Attachment {
+  ): Promise<Attachment> {
     if (bytes.byteLength === 0) throw invalid("An attachment cannot be empty.")
     if (bytes.byteLength > this.maxBytes) throw tooLarge(this.maxBytes)
     const found = sniff(bytes)
@@ -140,12 +140,30 @@ export class Files {
       size: bytes.byteLength,
       kind: found.kind,
     }
-    this.store.tx(() => {
-      const used = this.db
-        .query<{ n: number; bytes: number }, [string]>(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM chat_attachments WHERE person_id = ?",
-        )
-        .get(owner.personId) ?? { n: 0, bytes: 0 }
+    // Written before its row, and taken away again should the row not be
+    // made: the transaction may run more than once (pg.ts), the file must not.
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" })
+    try {
+      await this.insertRow(id, row, owner)
+    } catch (err) {
+      rmSync(this.path(id), { force: true })
+      throw err
+    }
+    return row
+  }
+
+  /** The row of an attachment whose file is written, within the person's quota. */
+  private async insertRow(
+    id: string,
+    row: Attachment,
+    owner: { personId: string; role: "person" | "bot"; botId?: string; conversation?: string },
+  ): Promise<void> {
+    await this.store.tx(async () => {
+      const used = (await this.db.get<{ n: number; bytes: number }>(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM chat_attachments WHERE person_id = ?",
+        owner.personId,
+      )) ?? { n: 0, bytes: 0 }
       if (used.n + 1 > this.quotaFiles || used.bytes + row.size > this.quotaBytes) {
         throw new ApiError(
           413,
@@ -153,100 +171,108 @@ export class Files {
           "This person's attachment storage is full: delete some files first.",
         )
       }
-      this.db
-        .query(
-          `INSERT INTO chat_attachments (id, person_id, role, bot_id, thread_id, name, type, kind, size, created_ms, created_at)
+      await this.db.run(
+        `INSERT INTO chat_attachments (id, person_id, role, bot_id, thread_id, name, type, kind, size, created_ms, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          owner.personId,
-          owner.role,
-          owner.botId ?? null,
-          owner.conversation ?? null,
-          row.name,
-          row.type,
-          row.kind,
-          row.size,
-          this.store.clock(),
-          this.store.iso(),
-        )
-      mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-      writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" })
+        id,
+        owner.personId,
+        owner.role,
+        owner.botId ?? null,
+        owner.conversation ?? null,
+        row.name,
+        row.type,
+        row.kind,
+        row.size,
+        this.store.clock(),
+        this.store.iso(),
+      )
     })
-    return row
   }
 
   /** A person's upload. It is theirs alone until a message of theirs takes it. */
-  upload(auth: DeviceAuth, bytes: Uint8Array, name?: string): Attachment {
-    return this.save(bytes, name, { personId: auth.personId, role: "person" })
+  async upload(auth: DeviceAuth, bytes: Uint8Array, name?: string): Promise<Attachment> {
+    return await this.save(bytes, name, { personId: auth.personId, role: "person" })
   }
 
   /**
    * A bot's upload, for the conversation an open reply token of its opens. It
    * reaches the person only on the bot's reply there.
    */
-  botUpload(botId: string, replyToken: string, bytes: Uint8Array, name?: string): Attachment {
-    const t = this.store.conversationForKey(botId, replyToken)
-    return this.save(bytes, name, { personId: t.person_id, role: "bot", botId, conversation: t.id })
+  async botUpload(
+    botId: string,
+    replyToken: string,
+    bytes: Uint8Array,
+    name?: string,
+  ): Promise<Attachment> {
+    const t = await this.store.conversationForKey(botId, replyToken)
+    return await this.save(bytes, name, {
+      personId: t.person_id,
+      role: "bot",
+      botId,
+      conversation: t.id,
+    })
   }
 
   /** Puts a person's own unattached uploads on their message; any other id is the one 404. */
-  attachToPersonMessage(
+  async attachToPersonMessage(
     personId: string,
     thread: ConversationRow,
     messageId: string,
     ids: readonly string[],
-  ): void {
+  ): Promise<void> {
     for (const id of ids) {
-      const r = this.db
-        .query(
-          `UPDATE chat_attachments SET message_id = ?, thread_id = ?, bot_id = ?
+      const r = await this.db.run(
+        `UPDATE chat_attachments SET message_id = ?, thread_id = ?, bot_id = ?
            WHERE id = ? AND person_id = ? AND role = 'person' AND message_id IS NULL`,
-        )
-        .run(messageId, thread.id, thread.bot_id, id, personId)
+        messageId,
+        thread.id,
+        thread.bot_id,
+        id,
+        personId,
+      )
       if (r.changes === 0) throw notFound()
     }
   }
 
   /** Puts a bot's own uploads for this conversation on its reply. */
-  attachToBotMessage(
+  async attachToBotMessage(
     botId: string,
     thread: ConversationRow,
     messageId: string,
     ids: readonly string[],
-  ): void {
+  ): Promise<void> {
     for (const id of ids) {
-      const r = this.db
-        .query(
-          `UPDATE chat_attachments SET message_id = ?
+      const r = await this.db.run(
+        `UPDATE chat_attachments SET message_id = ?
            WHERE id = ? AND bot_id = ? AND thread_id = ? AND role = 'bot' AND message_id IS NULL`,
-        )
-        .run(messageId, id, botId, thread.id)
+        messageId,
+        id,
+        botId,
+        thread.id,
+      )
       if (r.changes === 0) throw notFound()
     }
   }
 
-  // Files read in upload order: two uploads in the same millisecond fall back to rowid, which
+  // Files read in upload order: two uploads in the same millisecond fall back to seq, which
   // only grows, where the random id would shuffle them.
-  ofMessage(messageId: string): Attachment[] {
-    return this.db
-      .query<FileRow, [string]>(
-        `SELECT ${COLS} FROM chat_attachments a WHERE a.message_id = ? ORDER BY a.created_ms, a.rowid`,
+  async ofMessage(messageId: string): Promise<Attachment[]> {
+    return (
+      await this.db.all<FileRow>(
+        `SELECT ${COLS} FROM chat_attachments a WHERE a.message_id = ? ORDER BY a.created_ms, a.seq`,
+        messageId,
       )
-      .all(messageId)
-      .map(toAttachment)
+    ).map(toAttachment)
   }
 
   /** Adds each message's files to it. */
-  onMessages(messages: Message[]): Message[] {
+  async onMessages(messages: Message[]): Promise<Message[]> {
     if (messages.length === 0) return messages
-    const rows = this.db
-      .query<FileRow, string[]>(
-        `SELECT ${COLS} FROM chat_attachments a WHERE a.message_id IN (${messages.map(() => "?").join(", ")})
-         ORDER BY a.created_ms, a.rowid`,
-      )
-      .all(...messages.map((m) => m.id))
+    const rows = await this.db.all<FileRow>(
+      `SELECT ${COLS} FROM chat_attachments a WHERE a.message_id IN (${messages.map(() => "?").join(", ")})
+         ORDER BY a.created_ms, a.seq`,
+      ...messages.map((m) => m.id),
+    )
     if (rows.length === 0) return messages
     const by = new Map<string, Attachment[]>()
     for (const r of rows) {
@@ -264,30 +290,30 @@ export class Files {
    * A file this person may read, or the one 404: their own upload, or a file
    * on a message in their conversation with a bot they still hold.
    */
-  private forPerson(personId: string, id: string): FileRow {
-    const row = this.db
-      .query<FileRow, [string, string]>(
-        `SELECT ${COLS} FROM chat_attachments a
+  private async forPerson(personId: string, id: string): Promise<FileRow> {
+    const row = await this.db.get<FileRow>(
+      `SELECT ${COLS} FROM chat_attachments a
          WHERE a.id = ? AND a.person_id = ? AND (
            (a.role = 'person' AND a.message_id IS NULL)
            OR (a.message_id IS NOT NULL AND EXISTS
              (SELECT 1 FROM chat_grants g WHERE g.person_id = a.person_id AND g.bot_id = a.bot_id)))`,
-      )
-      .get(id, personId)
+      id,
+      personId,
+    )
     if (!row) throw notFound()
     return row
   }
 
   /** A file a person put on a message to this bot, while they still hold it. */
-  private forBot(botId: string, id: string): FileRow {
-    const row = this.db
-      .query<FileRow, [string, string]>(
-        `SELECT ${COLS} FROM chat_attachments a
+  private async forBot(botId: string, id: string): Promise<FileRow> {
+    const row = await this.db.get<FileRow>(
+      `SELECT ${COLS} FROM chat_attachments a
          JOIN chat_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
          JOIN chat_people p ON p.id = a.person_id AND p.disabled = 0
          WHERE a.id = ? AND a.bot_id = ? AND a.role = 'person' AND a.message_id IS NOT NULL`,
-      )
-      .get(id, botId)
+      id,
+      botId,
+    )
     if (!row) throw notFound()
     return row
   }
@@ -300,22 +326,28 @@ export class Files {
     }
   }
 
-  readForPerson(personId: string, id: string): { attachment: Attachment; bytes: Uint8Array } {
-    return this.read(this.forPerson(personId, id))
+  async readForPerson(
+    personId: string,
+    id: string,
+  ): Promise<{ attachment: Attachment; bytes: Uint8Array }> {
+    return this.read(await this.forPerson(personId, id))
   }
 
-  readForBot(botId: string, id: string): { attachment: Attachment; bytes: Uint8Array } {
-    return this.read(this.forBot(botId, id))
+  async readForBot(
+    botId: string,
+    id: string,
+  ): Promise<{ attachment: Attachment; bytes: Uint8Array }> {
+    return this.read(await this.forBot(botId, id))
   }
 
   /** Deletes a file the person may read: the bytes go, and the message no longer lists it. */
-  delete(personId: string, id: string): void {
-    const row = this.store.tx(() => {
-      const r = this.forPerson(personId, id)
-      this.db.query("DELETE FROM chat_attachments WHERE id = ?").run(r.id)
-      this.store.emit(personId, r.message_id ? (r.bot_id ?? "") : "", "attachment_removed", {
+  async delete(personId: string, id: string): Promise<void> {
+    const row = await this.store.tx(async () => {
+      const r = await this.forPerson(personId, id)
+      await this.db.run("DELETE FROM chat_attachments WHERE id = ?", r.id)
+      await this.store.emit(personId, r.message_id ? (r.bot_id ?? "") : "", "attachment_removed", {
         attachment_id: r.id,
-        ...(r.bot_id ? { bot: this.store.botConfig(r.bot_id).bot } : {}),
+        ...(r.bot_id ? { bot: (await this.store.botConfig(r.bot_id)).bot } : {}),
         ...(r.message_id ? { message_id: r.message_id } : {}),
       })
       return r
@@ -325,20 +357,20 @@ export class Files {
   }
 
   /** Removes every file that belongs to a bot's conversations: the bot is being deleted. */
-  deleteOfBot(botId: string): void {
-    const rows = this.db
-      .query<{ id: string }, [string]>("DELETE FROM chat_attachments WHERE bot_id = ? RETURNING id")
-      .all(botId)
+  async deleteOfBot(botId: string): Promise<void> {
+    const rows = await this.db.all<{ id: string }>(
+      "DELETE FROM chat_attachments WHERE bot_id = ? RETURNING id",
+      botId,
+    )
     for (const r of rows) rmSync(this.path(r.id), { force: true })
   }
 
   /** Removes uploads no message took within a day. */
-  sweep(): number {
-    const stale = this.db
-      .query<{ id: string }, [number]>(
-        "DELETE FROM chat_attachments WHERE message_id IS NULL AND created_ms < ? RETURNING id",
-      )
-      .all(this.store.clock() - 24 * 60 * 60 * 1000)
+  async sweep(): Promise<number> {
+    const stale = await this.db.all<{ id: string }>(
+      "DELETE FROM chat_attachments WHERE message_id IS NULL AND created_ms < ? RETURNING id",
+      this.store.clock() - 24 * 60 * 60 * 1000,
+    )
     for (const r of stale) rmSync(this.path(r.id), { force: true })
     return stale.length
   }

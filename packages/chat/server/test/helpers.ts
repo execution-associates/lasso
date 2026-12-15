@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BotEvent } from "@lasso/chat-protocol"
-import { type Running, type ServeOptions, serve } from "../src/index.ts"
+import { migrateChat, type Running, type ServeOptions, scratchDb, serve } from "../src/index.ts"
 
 export interface Harness extends Running {
   dir: string
-  dbPath: string
+  /** Where the database is (a socket's folder, or a Postgres URL): another Db connects there (`connectDb`). */
+  address: string
   /** The test's clock: add milliseconds to move time forward. */
   clock: { offset: number }
   call(
@@ -25,19 +26,22 @@ export interface Harness extends Running {
   ack(botToken: string, ids: number[]): Promise<void>
   /** Stops the server, as a crash or a deploy would; `up` brings it back on the same port and database. */
   down(): Promise<void>
-  up(): void
+  up(): Promise<void>
   close(): Promise<void>
 }
 
-export function harness(options: Partial<ServeOptions> = {}): Harness {
+export async function harness(options: Partial<ServeOptions> = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "chat-test-"))
-  const dbPath = join(dir, "chat.db")
+  // A copy of one database with chat's tables (scratchDb). It outlives the
+  // server: `down` and `up` restart the server on it.
+  const { db, address } = await scratchDb(migrateChat)
   const clock = { offset: 0 }
   const pushes: Harness["pushes"] = []
   const pushStatus = { code: 201 }
   const start = (port: number) =>
     serve({
-      dbPath,
+      db,
+      dataDir: join(dir, "chat-data"),
       port,
       streamTickMs: 50,
       // No timer: a test runs the runner's pass itself, with `h.runner.tick()`.
@@ -55,7 +59,7 @@ export function harness(options: Partial<ServeOptions> = {}): Harness {
       }) as unknown as typeof fetch,
       ...options,
     })
-  let running = start(0)
+  let running = await start(0)
   const call: Harness["call"] = async (token, method, path, body, headers) => {
     const res = await fetch(running.url + path, {
       method,
@@ -76,7 +80,7 @@ export function harness(options: Partial<ServeOptions> = {}): Harness {
   const h: Harness = {
     ...running,
     dir,
-    dbPath,
+    address,
     clock,
     pushes,
     pushStatus,
@@ -93,13 +97,14 @@ export function harness(options: Partial<ServeOptions> = {}): Harness {
     async down() {
       await running.stop()
     },
-    up() {
+    async up() {
       // The same database and the same address: to everyone outside, the same server.
-      running = start(running.port)
+      running = await start(running.port)
       Object.assign(h, running)
     },
     async close() {
       await running.stop().catch(() => {})
+      await db.close()
       rmSync(dir, { recursive: true, force: true })
     },
   }
@@ -107,19 +112,19 @@ export function harness(options: Partial<ServeOptions> = {}): Harness {
 }
 
 /** Ann owns `jess`; Bob is granted it without owning it; Cy has no grant. `other` is a second bot only Bob holds. */
-export function world(h: Harness) {
+export async function world(h: Harness) {
   const s = h.store
-  const jess = s.addBot("jess")
-  const other = s.addBot("other")
-  const ann = s.addPerson("Ann")
-  const bob = s.addPerson("Bob")
-  const cy = s.addPerson("Cy")
-  s.grant(ann.id, "jess", true)
-  s.grant(bob.id, "jess", false)
-  s.grant(bob.id, "other", true)
-  const annDevice = s.addDevice(ann.id, "ann-phone")
-  const bobDevice = s.addDevice(bob.id, "bob-phone")
-  const cyDevice = s.addDevice(cy.id, "cy-phone")
+  const jess = await s.addBot("jess")
+  const other = await s.addBot("other")
+  const ann = await s.addPerson("Ann")
+  const bob = await s.addPerson("Bob")
+  const cy = await s.addPerson("Cy")
+  await s.grant(ann.id, "jess", true)
+  await s.grant(bob.id, "jess", false)
+  await s.grant(bob.id, "other", true)
+  const annDevice = await s.addDevice(ann.id, "ann-phone")
+  const bobDevice = await s.addDevice(bob.id, "bob-phone")
+  const cyDevice = await s.addDevice(cy.id, "cy-phone")
   const send = async (token: string, bot: string, text: string) => {
     const r = await h.call(token, "POST", `/v1/bots/${bot}/messages`, { text })
     if (r.status !== 202) throw new Error(`send answered ${r.status}`)

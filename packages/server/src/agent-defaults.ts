@@ -1,10 +1,10 @@
-// What the new-agent dialog starts on, kept in lasso.db so every browser and
+// What the new-agent dialog starts on, kept in the database so every browser and
 // every agent sees the same answers. The dialog writes each pick (never the model or effort) as it is
 // made, whether or not it creates; anyone (the admin over MCP included) may set them by hand,
 // such as "start this project's worktrees from origin/main". A project's own
 // defaults are keyed by its repository path. A model profile is never one:
 // the dialog always opens with none, and a profile once stored is dropped.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 
 export type AgentKindDefault = "git" | "scratch" | "terminal"
 
@@ -78,12 +78,10 @@ const apply = <T extends Record<string, unknown>>(
 }
 
 export class AgentDefaultsStore {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Db) {}
 
-  read(): AgentDefaults {
-    const row = this.db
-      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get(key)
+  async read(): Promise<AgentDefaults> {
+    const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
     let raw: Record<string, unknown> = {}
     try {
       const parsed: unknown = row ? JSON.parse(row.value) : {}
@@ -121,32 +119,34 @@ export class AgentDefaultsStore {
   }
 
   /** A project's own defaults; none when it has none. */
-  forProject(path: string): ProjectDefaults {
-    return this.read().projects[path] ?? {}
+  async forProject(path: string): Promise<ProjectDefaults> {
+    return (await this.read()).projects[path] ?? {}
   }
 
-  set(
+  async set(
     change: DefaultsChange,
     project?: { readonly path: string; readonly change: ProjectChange },
-  ): AgentDefaults {
-    const current = this.read()
+  ): Promise<AgentDefaults> {
     if (change.kind != null && !kinds.includes(change.kind))
       throw new Error(`no kind ${change.kind}`)
-    const { projects, ...rest } = current
-    const { profile: _profile, ...kept } = change as DefaultsChange & { profile?: unknown }
-    const top = apply(rest as Record<string, unknown>, { ...kept })
-    const nextProjects: Record<string, ProjectDefaults> = { ...projects }
-    if (project !== undefined) {
-      const merged = apply({ ...projects[project.path] }, { ...project.change })
-      if (Object.keys(merged).length > 0) nextProjects[project.path] = merged
-      else delete nextProjects[project.path]
-    }
-    const next = { ...top, projects: nextProjects } as AgentDefaults
-    this.db
-      .query(
+    await this.db.tx(async () => {
+      const current = await this.read()
+      const { projects, ...rest } = current
+      const { profile: _profile, ...kept } = change as DefaultsChange & { profile?: unknown }
+      const top = apply(rest as Record<string, unknown>, { ...kept })
+      const nextProjects: Record<string, ProjectDefaults> = { ...projects }
+      if (project !== undefined) {
+        const merged = apply({ ...projects[project.path] }, { ...project.change })
+        if (Object.keys(merged).length > 0) nextProjects[project.path] = merged
+        else delete nextProjects[project.path]
+      }
+      const next = { ...top, projects: nextProjects } as AgentDefaults
+      await this.db.run(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        key,
+        JSON.stringify(next),
       )
-      .run(key, JSON.stringify(next))
+    })
     return this.read()
   }
 }

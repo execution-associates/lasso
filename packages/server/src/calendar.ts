@@ -1,5 +1,5 @@
 // The next meeting on Now, read from a CalDAV calendar. Settings › Calendar
-// keeps it in lasso.db: the collection's URL and the login name with the
+// keeps it in the database: the collection's URL and the login name with the
 // settings, the password in the `secrets` table (secrets.ts), never served.
 // A password given as a reference (`op://…`, `env:NAME`) is resolved when it
 // is used. With none set, Now counts what needs the person.
@@ -7,7 +7,7 @@
 // Repeating events come back expanded by the server (one event per date), so
 // this reads each event as it is and does not expand RRULEs itself.
 
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Meeting } from "@lasso/protocol"
 import { readSecret, resolveRef, writeSecret } from "./secrets.ts"
 
@@ -30,26 +30,31 @@ const passwordName = "calendar_password"
 const textOf = (value: unknown) => (typeof value === "string" ? value : "")
 const none: CalendarSettings = { url: "", user: "", password: "" }
 
-export function readCalendar(db: Database): CalendarSettings {
-  const row = db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(kvKey)
+export async function readCalendar(db: Db): Promise<CalendarSettings> {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", kvKey)
   if (!row) return none
+  let raw: Partial<CalendarSettings>
   try {
-    const raw = JSON.parse(row.value) as Partial<CalendarSettings>
-    return {
-      url: textOf(raw.url),
-      user: textOf(raw.user),
-      password: readSecret(db, passwordName) ?? "",
-    }
+    raw = JSON.parse(row.value) as Partial<CalendarSettings>
   } catch {
     return none
   }
+  return {
+    url: textOf(raw.url),
+    user: textOf(raw.user),
+    password: (await readSecret(db, passwordName)) ?? "",
+  }
 }
 
-export function writeCalendar(db: Database, settings: CalendarSettings): CalendarSettings {
-  db.query(
-    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(kvKey, JSON.stringify({ url: settings.url, user: settings.user }))
-  writeSecret(db, passwordName, settings.password)
+export async function writeCalendar(db: Db, settings: CalendarSettings): Promise<CalendarSettings> {
+  await db.tx(async () => {
+    await db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      kvKey,
+      JSON.stringify({ url: settings.url, user: settings.user }),
+    )
+    await writeSecret(db, passwordName, settings.password)
+  })
   return readCalendar(db)
 }
 

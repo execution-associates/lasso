@@ -2,11 +2,11 @@
 // (its folder, its machine, how to launch it) and, while it runs, a terminal
 // carrying its name as a label. herdr-core never reruns a program, so lasso
 // is what brings a bot back: after a crash, a reboot, or its own restart.
-import type { Database } from "bun:sqlite"
 import { isAbsolute } from "node:path"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
-import { claudeCodeOf } from "./claude-updates.ts"
+import { claudeCodes } from "./claude-updates.ts"
 import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
 import { InvalidMcpFile } from "./provision.ts"
@@ -171,25 +171,37 @@ export class Bots {
   /** The session a restart asked the next launch to resume, used once. */
   private readonly resumeWith = new Map<string, string>()
   private ticking = false
+  /** Every bot's name as last read here: for callers that cannot wait (pins, nesting). */
+  private known: ReadonlyArray<string> = []
 
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly core: Core,
     private readonly now: () => number = Date.now,
     private readonly settle = 8000,
   ) {}
 
-  /** Every bot's name, by name. */
+  /**
+   * Every bot's name, by name, as this process last read or wrote them:
+   * `load` at start, then every list, save, removal and supervisor pass.
+   */
   names(): ReadonlyArray<string> {
-    return this.db
-      .query<{ name: string }, []>("SELECT name FROM bots ORDER BY name")
-      .all()
-      .map((row) => row.name)
+    return this.known
+  }
+
+  /** Reads every bot's name, for `names`. */
+  async load(): Promise<ReadonlyArray<string>> {
+    const rows = await this.db.all<{ name: string }>("SELECT name FROM bots ORDER BY name")
+    this.known = rows.map((row) => row.name)
+    return this.known
   }
 
   /** Every bot, by name. */
-  list(): ReadonlyArray<Bot> {
-    const rows = this.db.query<Row, []>("SELECT * FROM bots ORDER BY name").all()
+  async list(): Promise<ReadonlyArray<Bot>> {
+    const rows = await this.db.all<Row>("SELECT * FROM bots ORDER BY name")
+    this.known = rows.map((row) => row.name)
+    const health = await this.health()
+    const codes = await claudeCodes(this.db)
     const fleet = this.core.fleet()
     return rows.map((row) => {
       const terminal = this.terminalOf(row.name, row.machine, fleet)
@@ -211,16 +223,16 @@ export class Bots {
               reason: row.hold_reason ?? null,
             }
           : null,
-        health: this.health(row.name),
+        health: health.get(row.name) ?? null,
         // Its Claude Code as the daily update check last read it (claude-updates.ts).
-        claudeCode: claudeCodeOf(this.db, row.name),
+        claudeCode: codes.get(row.name) ?? null,
       }
     })
   }
 
   /** One bot, as `list` shows it. */
-  get(name: string): Bot {
-    const found = this.list().find((one) => one.name === name)
+  async get(name: string): Promise<Bot> {
+    const found = (await this.list()).find((one) => one.name === name)
     if (!found) throw new BotError("no such bot", 404)
     return found
   }
@@ -246,8 +258,8 @@ export class Bots {
   }
 
   /** A bot's settings. */
-  spec(name: string): BotSpec {
-    return specOf(this.row(name))
+  async spec(name: string): Promise<BotSpec> {
+    return specOf(await this.row(name))
   }
 
   /** Saved settings can change before a running bot reloads its channels. */
@@ -265,8 +277,8 @@ export class Bots {
   }
 
   /** A bot's environment, or a refusal saying why lasso does not keep it. */
-  environment(name: string): Environment {
-    const spec = this.spec(name)
+  async environment(name: string): Promise<Environment> {
+    const spec = await this.spec(name)
     const env = this.core.environment(spec)
     if (!env) {
       throw new BotError(
@@ -278,7 +290,7 @@ export class Bots {
   }
 
   /** Creates a bot, or replaces the settings of the one with that name. */
-  save(input: Partial<BotSpec>): BotSpec {
+  async save(input: Partial<BotSpec>): Promise<BotSpec> {
     const name = String(input.name ?? "")
     const folder = String(input.folder ?? "").trim()
     if (!nameRule.test(name)) {
@@ -304,35 +316,34 @@ export class Bots {
     // A bot's environment is its fnox store, set through its own routes: a
     // settings save never touches it, nor the references a bot from before
     // still has waiting to be moved into its store.
-    this.db
-      .query(
-        `INSERT INTO bots (name, folder, machine, model, channel, args, autostart,
-           own_mcp_only, profile, channels, created_ms)
-         VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart,
-           $ownMcpOnly, $profile, $channels, $now)
-         ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
-           channel = $channel, args = $args, autostart = $autostart,
-           own_mcp_only = $ownMcpOnly, profile = $profile, channels = $channels`,
-      )
-      .run({
-        name,
-        folder,
-        machine: input.machine ? String(input.machine) : null,
-        model: input.model ? String(input.model) : null,
-        channel,
-        args: JSON.stringify(args),
-        autostart: input.autostart === false ? 0 : 1,
-        ownMcpOnly: input.ownMcpOnly === false ? 0 : 1,
-        profile,
-        channels: JSON.stringify(channels),
-        now: this.now(),
-      })
-    return specOf(this.row(name))
+    await this.db.run(
+      `INSERT INTO bots (name, folder, machine, model, channel, args, autostart,
+         own_mcp_only, profile, channels, created_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET folder = excluded.folder, machine = excluded.machine,
+         model = excluded.model, channel = excluded.channel, args = excluded.args,
+         autostart = excluded.autostart, own_mcp_only = excluded.own_mcp_only,
+         profile = excluded.profile, channels = excluded.channels`,
+      name,
+      folder,
+      input.machine ? String(input.machine) : null,
+      input.model ? String(input.model) : null,
+      channel,
+      JSON.stringify(args),
+      input.autostart === false ? 0 : 1,
+      input.ownMcpOnly === false ? 0 : 1,
+      profile,
+      JSON.stringify(channels),
+      this.now(),
+    )
+    if (!this.known.includes(name)) this.known = [...this.known, name].toSorted()
+    return specOf(await this.row(name))
   }
 
   async remove(name: string): Promise<void> {
     await this.stop(name)
-    this.db.query("DELETE FROM bots WHERE name = $name").run({ name })
+    await this.db.run("DELETE FROM bots WHERE name = ?", name)
+    this.known = this.known.filter((one) => one !== name)
     this.attempts.delete(name)
     this.errors.delete(name)
     this.gatewayProblems.delete(name)
@@ -344,10 +355,10 @@ export class Bots {
    * bot is started again, since a restart is asking for it to run.
    */
   async restart(name: string, session?: string): Promise<string | null> {
-    const row = this.row(name)
+    const row = await this.row(name)
     this.asked.set(name, this.now())
     if (session && /^[A-Za-z0-9_-]{1,128}$/.test(session)) this.resumeWith.set(name, session)
-    this.db.query("UPDATE bots SET held = 1 WHERE name = $name").run({ name })
+    await this.db.run("UPDATE bots SET held = 1 WHERE name = ?", name)
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
     return this.start(name)
@@ -355,14 +366,15 @@ export class Bots {
 
   /** Starts a bot now and lets the supervisor keep it running again. */
   async start(name: string): Promise<string | null> {
-    const row = this.row(name)
+    const row = await this.row(name)
     this.asked.set(name, this.now())
-    this.db.query("UPDATE bots SET held = 0 WHERE name = $name").run({ name })
+    await this.db.run("UPDATE bots SET held = 0 WHERE name = ?", name)
     const inFlight = this.launching.get(name)
     if (inFlight) return inFlight
     this.attempts.delete(name)
     const address = await this.launch(row)
-    if (this.attempts.get(name)?.resumed) void this.startFresh(name)
+    // In the background; one that fails is the supervisor's, or the person's, to retry.
+    if (this.attempts.get(name)?.resumed) void this.startFresh(name).catch(() => undefined)
     return address
   }
 
@@ -371,7 +383,7 @@ export class Bots {
   // once and starts fresh.
   private async startFresh(name: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, this.settle))
-    const row = this.db.query<Row, [string]>("SELECT * FROM bots WHERE name = ?").get(name)
+    const row = await this.db.get<Row>("SELECT * FROM bots WHERE name = ?", name)
     if (!row || row.held === 1) return
     if (this.terminalOf(name, row.machine, this.core.fleet())) return
     await this.launch(row).catch(() => null)
@@ -379,8 +391,8 @@ export class Bots {
 
   /** Stops a bot and holds it: the supervisor leaves a held bot alone. */
   async stop(name: string): Promise<void> {
-    const row = this.row(name)
-    this.db.query("UPDATE bots SET held = 1 WHERE name = $name").run({ name })
+    const row = await this.row(name)
+    await this.db.run("UPDATE bots SET held = 1 WHERE name = ?", name)
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
   }
@@ -396,15 +408,14 @@ export class Bots {
     try {
       const fleet = this.core.fleet()
       // A held bot seen running was launched while it was being stopped.
-      for (const row of this.db.query<Row, []>("SELECT * FROM bots WHERE held = 1").all()) {
+      await this.load()
+      for (const row of await this.db.all<Row>("SELECT * FROM bots WHERE held = 1")) {
         const terminal = this.terminalOf(row.name, row.machine, fleet)
         if (terminal && !this.launching.has(row.name)) {
           await this.core.kill(terminal.address).catch(() => undefined)
         }
       }
-      const rows = this.db
-        .query<Row, []>("SELECT * FROM bots WHERE autostart = 1 AND held = 0")
-        .all()
+      const rows = (await this.db.all<Row>("SELECT * FROM bots WHERE autostart = 1 AND held = 0"))
         // A held bot (hold_bot) is down on purpose: it is not brought back.
         .filter((row) => !holding(row, this.now()))
       for (const row of rows) {
@@ -425,30 +436,31 @@ export class Bots {
   }
 
   // The liveness the runner last saw (alerts.ts), for every lasso's views.
-  private health(name: string): Bot["health"] {
-    try {
-      const st = this.db
-        .query<{ state: string; reason: string; since: string; down: number }, [string]>(
-          "SELECT state, reason, since, down FROM bot_alert_state WHERE bot = ?",
-        )
-        .get(name)
-      return st?.state
-        ? {
+  private async health(): Promise<ReadonlyMap<string, NonNullable<Bot["health"]>>> {
+    const rows = await this.db.all<{
+      bot: string
+      state: string
+      reason: string
+      since: string
+      down: number
+    }>("SELECT bot, state, reason, since, down FROM bot_alert_state")
+    return new Map(
+      rows
+        .filter((st) => st.state)
+        .map((st) => [
+          st.bot,
+          {
             state: st.state,
             reason: st.reason || null,
             since: st.since || null,
             down: st.down === 1,
-          }
-        : null
-    } catch {
-      return null
-    }
+          },
+        ]),
+    )
   }
 
-  private row(name: string): Row {
-    const row = this.db.query<Row, { name: string }>("SELECT * FROM bots WHERE name = $name").get({
-      name,
-    })
+  private async row(name: string): Promise<Row> {
+    const row = await this.db.get<Row>("SELECT * FROM bots WHERE name = ?", name)
     if (!row) throw new BotError("no such bot", 404)
     return row
   }
@@ -585,9 +597,9 @@ export class Bots {
     }
     params.env = env
     const ran = await this.core.run(params)
-    this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
+    await this.db.run("UPDATE bots SET started = 1 WHERE name = ?", row.name)
     // Stopped while this launch was on its way: it does not stay up.
-    const now = this.db.query<Row, [string]>("SELECT * FROM bots WHERE name = ?").get(row.name)
+    const now = await this.db.get<Row>("SELECT * FROM bots WHERE name = ?", row.name)
     if (ran.address && (!now || now.held === 1)) {
       await this.core.kill(ran.address).catch(() => undefined)
       return null
@@ -616,9 +628,7 @@ export class Bots {
       )
     }
     const keep = (left: Record<string, string>) =>
-      this.db
-        .query("UPDATE bots SET env = $env WHERE name = $name")
-        .run({ name: row.name, env: JSON.stringify(left) })
+      this.db.run("UPDATE bots SET env = ? WHERE name = ?", JSON.stringify(left), row.name)
     for (const [name, reference] of Object.entries(pending)) {
       if (reference.startsWith("fnox:") && reference.slice(5) !== name) {
         await env.set(name, await env.get(reference.slice(5)), true)
@@ -628,7 +638,7 @@ export class Bots {
         await env.set(name, reference, false)
       }
       delete pending[name]
-      keep(pending)
+      await keep(pending)
     }
     row.env = "{}"
   }

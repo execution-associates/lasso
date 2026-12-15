@@ -20,7 +20,7 @@ import {
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
 import { boundedBody, modernParams, mirrors } from "./protocol.ts"
 import { ActionError } from "../actions.ts"
-import { readSecret, resolveRef, writeSecret } from "../secrets.ts"
+import { resolveRef } from "../secrets.ts"
 import { clientKey, keyOf, metadataPath, NeedsAuth, secureURL, type Registry } from "./registry.ts"
 
 interface Registration {
@@ -111,7 +111,7 @@ export class Credentials {
     return promise
   }
   private async client(id: string, info: OAuthClientInformationMixed) {
-    const secret = readSecret(this.registry.db, clientKey(id))
+    const secret = await this.registry.secret(clientKey(id))
     return secret
       ? { client_id: info.client_id, client_secret: await this.resolve(id, secret) }
       : info
@@ -185,7 +185,7 @@ export class Credentials {
     }
     const key = `gateway:${s.id}:registration`
     const fingerprint = JSON.stringify({ issuer, metadata, redirectUri, scope, resource })
-    const saved = readSecret(this.registry.db, key)
+    const saved = await this.registry.secret(key)
     if (saved) {
       const prior = JSON.parse(saved) as {
         fingerprint: string
@@ -227,7 +227,7 @@ export class Credentials {
       )
     })
     signal.throwIfAborted()
-    writeSecret(this.registry.db, key, JSON.stringify({ fingerprint, client }))
+    await this.registry.storeSecret(key, JSON.stringify({ fingerprint, client }))
     return client
   }
   async start(s: GatewayServer, user: string) {
@@ -348,15 +348,14 @@ export class Credentials {
       throw failure
     }
   }
-  private store(
+  private async store(
     key: string,
     { issuer, metadata, clientInformation, resource }: Registration,
     tokens: OAuthTokens,
-  ) {
+  ): Promise<void> {
     const expires = tokens.expires_in === undefined ? null : Date.now() + tokens.expires_in * 1000
     const { home } = this.registry.options
-    writeSecret(
-      this.registry.db,
+    await this.registry.storeSecret(
       key,
       JSON.stringify({ issuer, metadata, clientInformation, resource, tokens, expires, home }),
     )
@@ -367,9 +366,15 @@ export class Credentials {
   // Ending a sign-in never deletes it: the refresh token stays stored, so a retry from Settings
   // can still use it, and only a new sign-in replaces it. The reason is stored with it, so a
   // restart neither asks the server again nor logs it again.
-  private end(s: GatewayServer, key: string, data: Stored, message: string, client = false): never {
-    if (client) writeSecret(this.registry.db, `gateway:${s.id}:registration`, "")
-    writeSecret(this.registry.db, key, JSON.stringify({ ...data, ended: message }))
+  private async end(
+    s: GatewayServer,
+    key: string,
+    data: Stored,
+    message: string,
+    client = false,
+  ): Promise<never> {
+    if (client) await this.registry.storeSecret(`gateway:${s.id}:registration`, "")
+    await this.registry.storeSecret(key, JSON.stringify({ ...data, ended: message }))
     this.refusals.delete(key)
     this.problems.set(key, message)
     console.warn(`gateway: ${s.id}: sign-in ended, credential kept: ${message}`)
@@ -382,14 +387,14 @@ export class Credentials {
     this.problems.delete(key)
   }
   /** A retry from Settings: try an ended sign-in's refresh token again. */
-  retry(s: GatewayServer, user: string) {
+  async retry(s: GatewayServer, user: string): Promise<void> {
     const key = keyOf(s, user)
     this.refusals.delete(key)
     this.problems.delete(key)
-    const raw = s.auth === "oauth" ? readSecret(this.registry.db, key) : null
+    const raw = s.auth === "oauth" ? await this.registry.secret(key) : undefined
     if (!raw) return
     const { ended, ...data } = JSON.parse(raw) as Stored
-    if (ended !== undefined) writeSecret(this.registry.db, key, JSON.stringify(data))
+    if (ended !== undefined) await this.registry.storeSecret(key, JSON.stringify(data))
   }
   async callback(query: URLSearchParams, email?: string) {
     const state = query.get("state") ?? ""
@@ -413,7 +418,7 @@ export class Credentials {
         fetchFn: this.fetchFn,
       })
       p.signal.throwIfAborted()
-      this.store(p.key, p, tokens)
+      await this.store(p.key, p, tokens)
       this.invalidate(p.id, p.key)
       this.changed(p.id, p.key)
       return true
@@ -450,7 +455,7 @@ export class Credentials {
       }
       const refreshToken = data.tokens.refresh_token
       if (!refreshToken)
-        this.end(
+        return await this.end(
           s,
           key,
           data,
@@ -476,7 +481,7 @@ export class Credentials {
         })
         signal.throwIfAborted()
         if (s.clientId) data.clientInformation = { client_id: s.clientId }
-        this.store(key, data, { refresh_token: refreshToken, ...tokens })
+        await this.store(key, data, { refresh_token: refreshToken, ...tokens })
         this.ok(s, user)
         return tokens.access_token
       } catch (error) {
@@ -486,7 +491,7 @@ export class Credentials {
         if (!(client || error instanceof InvalidGrantError) || signal.aborted)
           throw new TransientAuthError(retryAfter)
         // Another lasso process on this database may have refreshed first: use what it stored.
-        const stored = readSecret(this.registry.db, key)
+        const stored = await this.registry.secret(key)
         if (stored && stored !== raw) {
           const fresh = JSON.parse(stored) as Stored
           if (
@@ -509,7 +514,7 @@ export class Credentials {
             console.warn(`gateway: ${s.id}: the sign-in server refused a refresh; retrying`)
           throw new RefreshRefused()
         }
-        return this.end(
+        return await this.end(
           s,
           key,
           data,
@@ -530,9 +535,9 @@ export class Credentials {
   }
   // A token the server still refuses right after a refresh ends the call, never the sign-in:
   // the row shows needs_auth until a retry, and the next upstream success clears the message.
-  reject(s: GatewayServer, user: string, token: string | null) {
+  async reject(s: GatewayServer, user: string, token: string | null): Promise<void> {
     const key = keyOf(s, user)
-    const raw = readSecret(this.registry.db, key)
+    const raw = await this.registry.secret(key)
     if (raw && `Bearer ${(JSON.parse(raw) as Stored).tokens.access_token}` === token)
       this.problems.set(key, "The server refused a freshly refreshed token. Sign in again.")
   }
@@ -541,7 +546,7 @@ export class Credentials {
     const headers = new Headers()
     if (s.auth === "none") return headers
     const key = keyOf(s, user),
-      raw = readSecret(this.registry.db, key)
+      raw = await this.registry.secret(key)
     if (!raw) throw new NeedsAuth()
     try {
       if (s.auth === "headers") {

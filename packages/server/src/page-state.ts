@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { ActionError } from "./actions.ts"
 
 // Both lasso listeners admit the same owner. Guests at the edge have their
@@ -28,40 +28,15 @@ function checkKey(key: string) {
 /** State belongs to the page even while its tab is closed. All its viewers
  * share a quota, so checking the total and writing must be one transaction. */
 export class PageState {
-  constructor(private readonly db: Database) {
-    db.exec(`CREATE TABLE IF NOT EXISTS page_state (
-      page TEXT NOT NULL, page_id TEXT NOT NULL, scope TEXT NOT NULL, viewer TEXT NOT NULL,
-      key TEXT NOT NULL, value TEXT NOT NULL, rev BIGINT NOT NULL, at BIGINT NOT NULL, "by" TEXT NOT NULL,
-      PRIMARY KEY (page,page_id,scope,viewer,key)
-    );
-    CREATE TABLE IF NOT EXISTS page_state_revisions (
-      page TEXT NOT NULL, page_id TEXT NOT NULL, rev BIGINT NOT NULL,
-      PRIMARY KEY (page,page_id)
-    );
-    INSERT INTO page_state_revisions (page,page_id,rev)
-      SELECT page,page_id,MAX(rev) FROM page_state GROUP BY page,page_id
-      ON CONFLICT (page,page_id) DO NOTHING`)
-  }
-
-  // Keep the counter when the last key goes away. A recreated key must be
-  // newer than the deletion a different shell may still be processing.
-  private next(at: StateAddress) {
-    return this.db
-      .query<
-        { rev: number },
-        [string, string]
-      >(`INSERT INTO page_state_revisions (page,page_id,rev) VALUES (?,?,1)
-      ON CONFLICT (page,page_id) DO UPDATE SET rev=page_state_revisions.rev+1 RETURNING rev`)
-      .get(at.page, at.id)!.rev
-  }
+  constructor(private readonly db: Db) {}
 
   async get(at: StateAddress, key: string) {
     checkKey(key)
-    const row = this.db
-      .query<{ value: string; rev: number }, string[]>(
-        `SELECT value, rev FROM page_state WHERE ${where} AND key = ?`,
-      )
-      .get(...address(at), key)
+    const row = await this.db.get<{ value: string; rev: number }>(
+      `SELECT value, rev FROM page_state WHERE ${where} AND key = ?`,
+      ...address(at),
+      key,
+    )
     return row ? { value: JSON.parse(row.value) as unknown, rev: row.rev } : { rev: 0 }
   }
 
@@ -72,63 +47,76 @@ export class PageState {
     const bytes = Buffer.byteLength(text)
     if (bytes > 256 * 1024) throw new ActionError("A state value can use at most 256 KiB.", 413)
     const args = address(at)
-    return this.db
-      .transaction(() => {
-        const previous = this.db
-          .query<{ rev: number; bytes: number }, string[]>(
-            `SELECT rev, octet_length(value) AS bytes FROM page_state WHERE ${where} AND key = ?`,
-          )
-          .get(...args, key)
-        const totals = this.db
-          .query<{ page_id: string; n: number; bytes: number }, [string]>(
-            `SELECT page_id, COUNT(*) AS n, SUM(octet_length(value)) AS bytes FROM page_state WHERE page = ? GROUP BY page_id`,
-          )
-          .all(at.page)
-        const current = totals.find((row) => row.page_id === at.id)
-        const delta = bytes - (previous?.bytes ?? 0)
-        if (!previous && (current?.n ?? 0) >= 5000)
-          throw new ActionError("A page can keep at most 5,000 state keys.", 413)
-        if ((current?.bytes ?? 0) + delta > 10 * 1024 * 1024)
-          throw new ActionError("A page can keep at most 10 MiB of state.", 413)
-        if (totals.reduce((sum, row) => sum + row.bytes, delta) > 50 * 1024 * 1024)
-          throw new ActionError("A pane can keep at most 50 MiB across its pages.", 413)
-        if (at.scope === "mine" && key.startsWith("ls:")) {
-          const used = this.db
-            .query<{ bytes: number }, string[]>(
-              `SELECT COALESCE(SUM(octet_length(value)),0) AS bytes FROM page_state WHERE ${where} AND substr(key,1,3)='ls:'`,
-            )
-            .get(...args)!.bytes
-          if (used + delta > storageLimit)
-            throw new ActionError("localStorage can keep at most 2 MiB per viewer.", 413)
-        }
-        const rev = this.next(at)
-        this.db
-          .query(`INSERT INTO page_state (page,page_id,scope,viewer,key,value,rev,at,"by") VALUES (?,?,?,?,?,?,?,?,?)
-        ON CONFLICT (page,page_id,scope,viewer,key) DO UPDATE SET value=excluded.value, rev=excluded.rev, at=excluded.at, "by"=excluded."by"`)
-          .run(...args, key, text, rev, Date.now(), by)
-        return rev
-      })
-      .immediate()
+    return this.db.tx(async () => {
+      const totals = (await this.db.get<{
+        previous: number | null
+        n: number
+        used: number
+        pane: number
+        storage: number
+      }>(
+        `SELECT max(octet_length(value)) FILTER (WHERE ${where} AND key = ?) AS previous,
+          count(*) FILTER (WHERE page_id = ?) AS n,
+          coalesce(sum(octet_length(value)) FILTER (WHERE page_id = ?),0) AS used,
+          coalesce(sum(octet_length(value)),0) AS pane,
+          coalesce(sum(octet_length(value)) FILTER (WHERE ${where} AND starts_with(key,'ls:')),0) AS storage
+         FROM page_state WHERE page = ?`,
+        ...args,
+        key,
+        at.id,
+        at.id,
+        ...args,
+        at.page,
+      ))!
+      const delta = bytes - (totals.previous ?? 0)
+      if (totals.previous === null && totals.n >= 5000)
+        throw new ActionError("A page can keep at most 5,000 state keys.", 413)
+      if (totals.used + delta > 10 * 1024 * 1024)
+        throw new ActionError("A page can keep at most 10 MiB of state.", 413)
+      if (totals.pane + delta > 50 * 1024 * 1024)
+        throw new ActionError("A pane can keep at most 50 MiB across its pages.", 413)
+      if (at.scope === "mine" && key.startsWith("ls:") && totals.storage + delta > storageLimit)
+        throw new ActionError("localStorage can keep at most 2 MiB per viewer.", 413)
+      const row = await this.db.get<{ rev: number }>(
+        `WITH next AS (
+        INSERT INTO page_state_revisions (page,page_id,rev) VALUES (?,?,1)
+        ON CONFLICT (page,page_id) DO UPDATE SET rev=page_state_revisions.rev+1 RETURNING rev)
+        INSERT INTO page_state (page,page_id,scope,viewer,key,value,rev,at,"by")
+        VALUES (?,?,?,?,?,?,(SELECT rev FROM next),?,?)
+        ON CONFLICT (page,page_id,scope,viewer,key) DO UPDATE SET value=excluded.value, rev=excluded.rev, at=excluded.at, "by"=excluded."by" RETURNING rev`,
+        at.page,
+        at.id,
+        ...args,
+        key,
+        text,
+        Date.now(),
+        by,
+      )
+      return row!.rev
+    })
   }
 
+  // Keep the counter even when the last key goes away.
   async delete(at: StateAddress, key: string) {
     checkKey(key)
-    return this.db
-      .transaction(() => {
-        const removed = this.db
-          .query(`DELETE FROM page_state WHERE ${where} AND key = ?`)
-          .run(...address(at), key)
-        return removed.changes ? this.next(at) : 0
-      })
-      .immediate()
+    const row = await this.db.get<{ rev: number }>(
+      `WITH removed AS (
+      DELETE FROM page_state WHERE ${where} AND key = ? RETURNING page,page_id)
+      UPDATE page_state_revisions r SET rev=r.rev+1 FROM removed d
+      WHERE r.page=d.page AND r.page_id=d.page_id RETURNING r.rev`,
+      ...address(at),
+      key,
+    )
+    return row?.rev ?? 0
   }
 
   async keys(at: StateAddress, prefix = "") {
-    return this.db
-      .query<{ key: string }, string[]>(`SELECT key FROM page_state WHERE ${where} ORDER BY key`)
-      .all(...address(at))
-      .map((row) => row.key)
-      .filter((key) => key.startsWith(prefix))
+    const rows = await this.db.all<{ key: string }>(
+      `SELECT key FROM page_state WHERE ${where} AND starts_with(key,?) ORDER BY key COLLATE "C"`,
+      ...address(at),
+      prefix,
+    )
+    return rows.map((row) => row.key)
   }
 
   /** Count the stored JSON bytes, independent of HTML escaping. For an
@@ -137,12 +125,12 @@ export class PageState {
     const entries: Array<[string, unknown, number]> = []
     const omitted: Array<[string, number, number]> = []
     let bytes = 0
-    for (const row of this.db
-      .query<
-        { key: string; value: string; rev: number },
-        [...ReturnType<typeof address>, number, string]
-      >(`SELECT key,value,rev FROM page_state WHERE ${where} AND substr(key,1,?) = ? ORDER BY key`)
-      .iterate(...address(at), Array.from(prefix).length, prefix)) {
+    const rows = await this.db.all<{ key: string; value: string; rev: number }>(
+      `SELECT key,value,rev FROM page_state WHERE ${where} AND starts_with(key,?) ORDER BY key COLLATE "C"`,
+      ...address(at),
+      prefix,
+    )
+    for (const row of rows) {
       const size = Buffer.byteLength(row.value)
       if (bytes + size > maxBytes) omitted.push([row.key, size, row.rev])
       else {
@@ -154,13 +142,15 @@ export class PageState {
   }
 
   async forget(page: string, id?: string) {
-    this.db
-      .transaction(() => {
-        for (const table of ["page_state", "page_state_revisions"]) {
-          if (id === undefined) this.db.query(`DELETE FROM ${table} WHERE page = ?`).run(page)
-          else this.db.query(`DELETE FROM ${table} WHERE page = ? AND page_id = ?`).run(page, id)
-        }
-      })
-      .immediate()
+    await this.db.run(
+      `WITH removed AS (DELETE FROM page_state WHERE page = ? AND (?::text IS NULL OR page_id = ?))
+      DELETE FROM page_state_revisions WHERE page = ? AND (?::text IS NULL OR page_id = ?)`,
+      page,
+      id,
+      id,
+      page,
+      id,
+      id,
+    )
   }
 }

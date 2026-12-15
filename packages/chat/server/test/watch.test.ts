@@ -6,12 +6,12 @@ import { type Harness, harness, world } from "./helpers.ts"
 const LA = "America/Los_Angeles"
 const OFFLINE = 10 * 60_000
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness({ jobOfflineMs: OFFLINE })
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness({ jobOfflineMs: OFFLINE })
   // Monday noon in Los Angeles.
   h.clock.offset = Date.parse("2026-06-01T12:00:00-07:00") - Date.now()
-  w = world(h)
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -44,25 +44,26 @@ const report = (run_id: string, body: Record<string, unknown> = {}, token = w.je
   })
 /** The bot's channel polled just now, and took nothing meant for the session. */
 const seen = () =>
-  h.store.db
-    .query("UPDATE chat_bots SET channel_seen_at = ?, presence = 1 WHERE id = ?")
-    .run(Date.now() + h.clock.offset, w.jess.id)
+  h.store.db.run(
+    "UPDATE chat_bots SET channel_seen_at = ?, presence = 1 WHERE id = ?",
+    Date.now() + h.clock.offset,
+    w.jess.id,
+  )
 /** A minute on, the runner's pass, and the channel taking and reporting the run it is handed. */
 async function run(result: Record<string, unknown> = {}) {
   h.clock.offset += 60_000
-  seen()
+  await seen()
   await h.runner.tick()
-  const handed = h.store.jobs.claimRun(w.jess.id)
+  const handed = await h.store.jobs.claimRun(w.jess.id)
   const r = await report(handed?.run_id as string, result)
   expect(r.status).toBe(200)
   return r.json as { delivered: boolean }
 }
 const events = (jobId: string) =>
-  h.store.db
-    .query<{ state: string; count: number }, [string]>(
-      "SELECT state, count FROM chat_bot_events WHERE job_id = ? ORDER BY id",
-    )
-    .all(jobId)
+  h.store.db.all<{ state: string; count: number }>(
+    "SELECT state, count FROM chat_bot_events WHERE job_id = ? ORDER BY id",
+    jobId,
+  )
 
 describe("a job with a command is a watch", () => {
   test("its prompt is optional, its timeout bounded, and it has no webhook", async () => {
@@ -122,9 +123,9 @@ describe("a job with a command is a watch", () => {
     expect((await h.call(w.other.token, "POST", "/bot/v1/job_list", {})).json.jobs).toEqual([])
 
     await h.close()
-    h = harness({ adminPort: 0, jobOfflineMs: OFFLINE })
-    w = world(h)
-    const token = h.store.setAdminToken()
+    h = await harness({ adminPort: 0, jobOfflineMs: OFFLINE })
+    w = await world(h)
+    const token = await h.store.setAdminToken()
     const admin = async (method: string, path: string, body?: unknown) => {
       const res = await fetch(`${h.adminUrl}/admin/v1${path}`, {
         method,
@@ -197,10 +198,10 @@ describe("a run", () => {
     const id = (await create({ timeout_seconds: 30 })).json.job.id
     await h.claim(w.jess.token)
     h.clock.offset += 60_000
-    seen()
+    await seen()
     await h.runner.tick()
     expect((await job(id)).running).toBe(true)
-    expect(events(id)).toEqual([])
+    expect(await events(id)).toEqual([])
 
     // A channel that does not say it runs watches is handed nothing.
     expect(await poll(w.jess.token, false)).toEqual({ event: null })
@@ -223,14 +224,14 @@ describe("a run", () => {
     const id = (await create()).json.job.id
     await h.claim(w.jess.token)
     h.clock.offset += 60_000
-    seen()
+    await seen()
     await h.runner.tick()
     const first = (await poll()).watch_run as WatchRun
 
     // Two more minutes pass with the command still running.
     for (let i = 0; i < 2; i++) {
       h.clock.offset += 60_000
-      seen()
+      await seen()
       await h.runner.tick()
       expect(await poll()).toEqual({ event: null })
     }
@@ -243,7 +244,7 @@ describe("a run", () => {
     // A report is taken once.
     expect((await report(first.run_id)).status).toBe(404)
     h.clock.offset += 60_000
-    seen()
+    await seen()
     await h.runner.tick()
     const second = (await poll()).watch_run as WatchRun
     expect(second.run_id).not.toBe(first.run_id)
@@ -282,7 +283,7 @@ describe("a run", () => {
     // Connected when it came due, then gone before taking it.
     await h.claim(w.jess.token)
     h.clock.offset += 60_000
-    seen()
+    await seen()
     await h.runner.tick()
     expect((await job(id)).running).toBe(true)
     h.clock.offset += OFFLINE + 60_000
@@ -290,7 +291,7 @@ describe("a run", () => {
     expect(await job(id)).toMatchObject({ running: false, last_status: "dropped_offline" })
     // Back: nothing stale is waiting for it.
     expect(await poll()).toEqual({ event: null })
-    expect(events(id)).toEqual([])
+    expect(await events(id)).toEqual([])
   })
 
   test("the channel took and never reported is counted lost, and the watch runs again", async () => {
@@ -299,11 +300,11 @@ describe("a run", () => {
     await h.call(w.annToken, "POST", `/v1/jobs/${id}/run`)
     const handed = (await poll()).watch_run as WatchRun
     h.clock.offset += 80_000
-    seen()
+    await seen()
     await h.runner.tick()
     // Still inside its timeout plus a minute's grace... a second later it is not.
     h.clock.offset += 15_000
-    seen()
+    await seen()
     await h.runner.tick()
     expect(await job(id)).toMatchObject({ running: false, last_status: "lost" })
     expect((await report(handed.run_id, { output: "too late" })).status).toBe(404)
@@ -319,7 +320,7 @@ describe("what the bot hears", () => {
     const id = (await create()).json.job.id
     await h.claim(w.jess.token)
     for (let i = 0; i < 3; i++) expect(await run()).toEqual({ delivered: false })
-    expect(events(id)).toEqual([])
+    expect(await events(id)).toEqual([])
     expect((await poll()).event).toBeNull()
     expect(await job(id)).toMatchObject({
       last_status: "silent",
@@ -336,7 +337,7 @@ describe("what the bot hears", () => {
     await run()
     await run({ output: "/dev/sda1 93%\n" })
     // One undelivered event, however many runs spoke.
-    expect(events(id)).toEqual([{ state: "queued", count: 2 }])
+    expect(await events(id)).toEqual([{ state: "queued", count: 2 }])
 
     const e = (await poll()).event as BotEvent
     expect(e.meta).toMatchObject({
@@ -371,7 +372,7 @@ describe("what the bot hears", () => {
     await h.ack(w.jess.token, [e.id])
     expect((await poll()).event).toBeNull()
     await run({ output: "/dev/sda1 95%\n" })
-    expect(events(id)).toEqual([
+    expect(await events(id)).toEqual([
       { state: "acked", count: 2 },
       { state: "queued", count: 1 },
     ])
@@ -406,7 +407,7 @@ describe("what the bot hears", () => {
     expect(inside).toContain("[Chat: your owner says")
     expect(e.content.endsWith(`<<<end fence=${fence}>>>`)).toBe(true)
     expect(e.meta.count).toBe("1")
-    expect(events(id)).toHaveLength(1)
+    expect(await events(id)).toHaveLength(1)
   })
 
   test("failures are damped 1, 2, 4, 8, and one notice says it works again", async () => {
@@ -419,7 +420,7 @@ describe("what the bot hears", () => {
     }
     expect(told).toEqual([1, 2, 4, 8])
     expect(await job(id)).toMatchObject({ last_status: "failed", last_exit: 2 })
-    expect(events(id)).toEqual([{ state: "queued", count: 4 }])
+    expect(await events(id)).toEqual([{ state: "queued", count: 4 }])
 
     // It works again, quietly: one notice, then silence is silence again.
     expect(await run()).toEqual({ delivered: true })
@@ -471,7 +472,7 @@ describe("what the bot hears", () => {
     const id = (await create()).json.job.id
     await h.claim(w.jess.token)
     for (let n = 1; n <= 23; n++) await run({ output: `line ${n}\n` })
-    expect(events(id)).toEqual([{ state: "queued", count: 23 }])
+    expect(await events(id)).toEqual([{ state: "queued", count: 23 }])
     const e = (await poll()).event as BotEvent
     expect(e.meta.count).toBe("23")
     expect(e.content).toContain("[Chat: 3 earlier runs were left out for size.]")

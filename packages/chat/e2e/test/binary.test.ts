@@ -23,12 +23,12 @@ import { relayBinary, spawnChannel } from "./spawn.ts"
 beforeAll(() => void relayBinary(), 180_000)
 
 let h: Harness
-let w: ReturnType<typeof world>
+let w: Awaited<ReturnType<typeof world>>
 let botDir: string
 const channels: { close(): Promise<void> }[] = []
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
   botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
 })
 afterEach(async () => {

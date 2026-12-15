@@ -5,7 +5,7 @@
 // send_agent, read_agent, wait_agent, list_projects) keep their names and
 // arguments.
 import { type TapReader, tapEnv } from "./tap-client.ts"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import {
@@ -163,7 +163,7 @@ export interface ApiDeps {
   readonly bots: Bots
   readonly parked: ParkedAgents
   readonly seen: Seen
-  readonly store: Database
+  readonly store: Db
   /** What connecting a bot needs, read when it is asked for. */
   readonly provision: () => Promise<ProvisionSettings>
   readonly projects: () => Promise<ReadonlyArray<Project>>
@@ -238,7 +238,7 @@ type PickedModel =
  * than quietly sent elsewhere. A typed id whose provider is not configured
  * is Claude Code's, e.g. one an endpoint of its own knows.
  */
-async function pickedModel(db: Database, id: string): Promise<PickedModel | undefined> {
+async function pickedModel(db: Db, id: string): Promise<PickedModel | undefined> {
   const slash = id.indexOf("/")
   if (slash <= 0 || slash === id.length - 1) return undefined
   const name = id.slice(0, slash)
@@ -249,10 +249,10 @@ async function pickedModel(db: Database, id: string): Promise<PickedModel | unde
       : undefined
   }
   // A model switched off is served to no one, wherever it is asked for.
-  if (unavailableModels(db).has(id)) {
+  if ((await unavailableModels(db)).has(id)) {
     throw new ActionError(`${id} is switched off; switch it on in Settings › Models`)
   }
-  let provider = listProviders(db).find((one) => one.name === name)
+  let provider = (await listProviders(db)).find((one) => one.name === name)
   // Codex is found on this machine, never saved: read only for its own ids.
   if (!provider && name === codexName) provider = await codexProvider().catch(() => undefined)
   if (!provider) {
@@ -482,14 +482,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }
   }
   const profiles = new Profiles(deps.store)
-  const profileChoices = () =>
+  const profileChoices = async () =>
     Object.fromEntries(
-      profiles
-        .list()
-        .map(({ name, baseUrl }) => [
-          name,
-          { gateway: baseUrl === gatewayEndpoint, session: [], subagent: [], fast: [] },
-        ]),
+      (await profiles.list()).map(({ name, baseUrl }) => [
+        name,
+        { gateway: baseUrl === gatewayEndpoint, session: [], subagent: [], fast: [] },
+      ]),
     )
   const agentDefaults = new AgentDefaultsStore(deps.store)
 
@@ -620,12 +618,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     deps.browsers?.localBase() ?? lassoUrlFor(null).LASSO_URL ?? "http://127.0.0.1:8290"
   const projects = new OmpProjects(deps.store, agentBase, deps.ompHome)
   const capture = (address: string) => JSON.stringify(snapshot(gateway, address) ?? null)
-  deps.parked.captureGateway(capture)
+  void deps.parked.captureGateway(capture).catch(() => {})
   // A returned address can precede the fleet event. Keep its restriction until
   // the terminal has actually appeared in a connected snapshot.
   const awaitingFleet = new Map<string, number>()
-  const bind = (address: string, selected?: ReturnType<typeof selection>) => {
-    bindGrants(gateway, address, selected)
+  const bind = async (address: string, selected?: ReturnType<typeof selection>) => {
+    await bindGrants(gateway, address, selected)
     if (selected && !fleet().terminals.some((t) => t.address === address))
       awaitingFleet.set(address, Date.now())
   }
@@ -633,20 +631,30 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     if (!current.connected) return
     const present = new Set(current.terminals.map((t) => t.address))
     for (const address of present) awaitingFleet.delete(address)
-    projects.reconcile(new Set(current.terminals.filter((t) => t.live).map((t) => t.address)))
+    // The fleet's listener does not wait: what fails is tried again on the next update.
+    void projects
+      .reconcile(new Set(current.terminals.filter((t) => t.live).map((t) => t.address)))
+      .catch(() => {})
     const missing = gateway.registry
       .custom()
       .filter((p) => p.startsWith("agent:"))
       .map((p) => p.slice(6))
       .filter((address) => !present.has(address) && !awaitingFleet.has(address))
     if (!missing.length) return
-    const parked = new Set(deps.parked.list().map((p) => p.address))
-    for (const address of missing) if (!parked.has(address)) forgetGrants(gateway, address)
+    // The fleet's listener does not wait: a grant left by a failure is forgotten on the next update.
+    void deps.parked
+      .list()
+      .then((list) => {
+        const parked = new Set(list.map((p) => p.address))
+        for (const address of missing)
+          if (!parked.has(address)) void forgetGrants(gateway, address).catch(() => {})
+      })
+      .catch(() => {})
   })
 
   /** One handoff for create, resume and Done. A null browser only opts out of CDP.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
-  const handAgent = (
+  const handAgent = async (
     machine: string | null,
     preferred: string | null | undefined,
     harness: string | undefined,
@@ -665,10 +673,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const granted =
       preferred === null
         ? []
-        : (browsers?.store.list().filter((one) => one.grants.includes("agents")) ?? [])
+        : ((await browsers?.store.list())?.filter((one) => one.grants.includes("agents")) ?? [])
     const fallback =
       granted.find((one) => one.id === preferred) ??
-      (preferred !== null ? browsers?.store.defaultForAgents() : undefined) ??
+      (preferred !== null ? await browsers?.store.defaultForAgents() : undefined) ??
       granted[0]
     const holder = BrowserTokens.agentHolder()
     const handed =
@@ -827,7 +835,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     await call("terminal.rm", { terminal: found.address }).catch((error: unknown) => {
       if (!found.live && (error as { kind?: string }).kind !== "not_found") throw error
     })
-    deps.asks?.withdrawTerminal(found.address)
+    await deps.asks?.withdrawTerminal(found.address)
     // Its worktree goes with it only when nothing would be lost (or, forced, at
     // all); otherwise it stays and the answer says what it still holds.
     const path = found.labels["lasso.checkout"]
@@ -845,8 +853,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   /** A bot's folder, on whichever machine it runs: there through herdr-core. */
-  const folderOf = (name: string): BotFolder => {
-    const spec = bots.spec(name)
+  const folderOf = async (name: string): Promise<BotFolder> => {
+    const spec = await bots.spec(name)
     return spec.machine === null
       ? localFolder(spec.folder)
       : remoteFolder(call, spec.machine, spec.folder)
@@ -855,12 +863,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   /** Grants, the actual file and the last launch can differ until a restart. */
   const botServers = async (name: string) => {
     let problem = bots.gatewayProblems.get(name)
-    const file = await listServers(folderOf(name)).catch((error) => {
+    const file = await listServers(await folderOf(name)).catch((error) => {
       if (!(error instanceof InvalidMcpFile)) throw error
       problem = error.message
       return []
     })
-    const address = bots.get(name).terminal
+    const address = (await bots.get(name)).terminal
     const running = new Set(
       ((address && terminal(address)?.labels["lasso.gatewayServers"]) || "")
         .split(",")
@@ -915,17 +923,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /** Connects a bot and records what that changed in its settings. */
   const connect = async (name: string, settings?: ProvisionSettings) => {
-    const bot = bots.get(name)
+    const bot = await bots.get(name)
     const connected = await connectBot(
       bot,
       settings ?? (await deps.provision()),
-      folderOf(name),
+      await folderOf(name),
       gateway,
     )
     bots.gatewayProblems.delete(name)
     // Its channel is now lasso's own.
-    const spec = bots.spec(name)
-    const saved = bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
+    const spec = await bots.spec(name)
+    const saved = await bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
     return { bot: saved, connected }
   }
 
@@ -951,8 +959,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   type BotInput = Partial<BotSpec> & { name: string }
 
   /** Saves settings over what is stored. */
-  const saveBot = (input: BotInput, merge: boolean): BotSpec => {
-    const known = bots.list().find((one) => one.name === input.name)
+  const saveBot = async (input: BotInput, merge: boolean): Promise<BotSpec> => {
+    const known = (await bots.list()).find((one) => one.name === input.name)
     const defined = Object.fromEntries(
       Object.entries(input).filter(([, value]) => value !== undefined),
     ) as BotInput
@@ -960,7 +968,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const { held: _h, terminal: _t, status: _s, error: _e, ...listed } = known ?? ({} as Bot)
     // A listed bot's channels include its main one; merge over the stored
     // others, so a channel set to null is no longer launched.
-    const stored = known ? { ...listed, channels: bots.spec(input.name).channels ?? [] } : listed
+    const stored = known
+      ? { ...listed, channels: (await bots.spec(input.name)).channels ?? [] }
+      : listed
     return bots.save(merge ? { ...stored, ...defined } : defined)
   }
 
@@ -979,8 +989,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       call,
       runProgram: deps.runProgram,
       shellEnv: async (machine) =>
-        claudeTheme?.choice() === "launch"
-          ? claudeTheme.shellEnv(await themeArgs(claudeTheme.scheme(), machine))
+        claudeTheme && (await claudeTheme.choice()) === "launch"
+          ? claudeTheme.shellEnv(await themeArgs(await claudeTheme.scheme(), machine))
           : {},
       naming: {
         settings: () => naming.settings(),
@@ -1383,7 +1393,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // Its key, resolved now and handed over in a file only it reads.
         let sdkKey = ""
         if (sdk) {
-          const reference = claudeApiKey(deps.store)
+          const reference = await claudeApiKey(deps.store)
           if (!reference) {
             throw new ActionError(
               "set the Claude API key first (Settings › Models: Claude API, monthly credits)",
@@ -1433,7 +1443,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
         const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
         if (args.profile) {
-          const profile = profiles.get(args.profile)
+          const profile = await profiles.get(args.profile)
           if (!profile) {
             throw new ActionError(`no profile ${args.profile}; list_profiles shows them`)
           }
@@ -1466,9 +1476,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // Its browsers: every one granted to agents, the one asked for (else the
         // one marked for new agents) as its default. Only on this machine.
         const asked = args.browser
-        if (asked && deps.browsers && !deps.browsers.store.get(asked))
+        const askedSpec = asked && deps.browsers ? await deps.browsers.store.get(asked) : undefined
+        if (asked && deps.browsers && !askedSpec)
           throw new ActionError(`no browser ${asked}; list_browsers shows them`)
-        if (asked && deps.browsers && !deps.browsers.store.get(asked)!.grants.includes("agents")) {
+        if (asked && deps.browsers && !askedSpec!.grants.includes("agents")) {
           throw new ActionError(`${asked} is not granted to agents (update_browser grants)`)
         }
         if (asked && machine !== null) {
@@ -1487,12 +1498,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             if (!access.all) selected = access
           }
         }
-        const handed = handAgent(machine, asked, harness, undefined, selected)
+        const handed = await handAgent(machine, asked, harness, undefined, selected)
         const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
         if (!sdk && args.scheme) await claudeTheme?.report(args.scheme)
         const themed = !omp && !sdk ? await themeArgs(args.scheme, machine) : []
         // In launch mode, a `claude` typed in its shell later starts on the same theme.
-        Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
+        Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
         const claude = [
           "claude",
           ...(mod ? ["--plugin-dir", mod] : []),
@@ -1513,7 +1524,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
-          const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+          const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl, {
             modeChosen: args.planMode === true,
           })
           claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
@@ -1625,9 +1636,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (!source || omp) return []
           const bot = terminalKind(source) === "bot" ? source.labels[botLabel] : botParentOf(source)
           if (bot === undefined || !bots.names().includes(bot)) return []
-          const spec = bots.spec(bot)
+          const spec = await bots.spec(bot)
           if (spec.folder !== cwd || spec.machine !== machine) return []
-          const file = await readMcpFile(folderOf(bot)).catch(() => undefined)
+          const file = await readMcpFile(await folderOf(bot)).catch(() => undefined)
           return Object.keys(file?.mcpServers ?? {})
         }
         const launch = async (cwd: string) => {
@@ -1658,10 +1669,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...(Object.keys(env).length > 0 ? { env } : {}),
           })
           const address = ran.address ?? null
-          if (address) bind(address, selected)
+          if (address) await bind(address, selected)
           if (address && devChannels.length > 0) confirmChannels(address)
           // Named from its prompt in the background; the start never waits.
-          const titling = args.autoTitle ?? naming.settings().agents
+          const titling = args.autoTitle ?? (await naming.settings()).agents
           if (address && title === "" && prompt !== "" && titling) {
             void naming.later(`agent ${address}`, () => naming.nameAgent(prompt), nameAs(address))
           }
@@ -1715,7 +1726,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         try {
           // What is not given comes from the project's saved defaults (set_agent_defaults).
-          const saved = agentDefaults.forProject(cwd)
+          const saved = await agentDefaults.forProject(cwd)
           const prefix = (saved.prefix ?? "").replace(/\/+$/, "")
           const made = checkoutName(title || prompt)
           const name = args.branch?.trim() || (prefix ? `${prefix}/${made}` : made)
@@ -1874,7 +1885,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "GET",
       path: "agents/defaults",
       // With Settings' auto-titling, which the dialog's switch starts at.
-      run: () => ({ ...agentDefaults.read(), autoTitle: naming.settings().agents }),
+      run: async () => ({
+        ...(await agentDefaults.read()),
+        autoTitle: (await naming.settings()).agents,
+      }),
     }),
     action({
       name: "set_agent_defaults",
@@ -1989,7 +2003,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                     : { prefix: prefix === null ? null : prefix.trim().replace(/\/+$/, "") }),
                 },
               }
-        return agentDefaults.set(change, forProject)
+        return await agentDefaults.set(change, forProject)
       },
     }),
     action({
@@ -2022,7 +2036,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const header = from?.trim() ? `Message from ${from.trim()}:\n` : ""
         const opened =
           expect_reply !== false && deps.replies
-            ? deps.replies.open({
+            ? await deps.replies.open({
                 machine: machineOfAddress(found.address),
                 terminal: found.address,
                 title: entry.title,
@@ -2158,9 +2172,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ agent, machine, folder }) => {
         const found = find(agent, machine)
         const closed = await close(found, folder === "delete")
-        projects.release(found.address)
+        await projects.release(found.address)
         await forgetOwner(found.name ?? found.address.replaceAll("/", "~"))
-        forgetGrants(gateway, found.address)
+        await forgetGrants(gateway, found.address)
         return { ...closed, closed: found.address, title: agentEntry(found).title }
       },
     }),
@@ -2245,7 +2259,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       description: "The turn of each terminal the person has looked at, shared by every browser.",
       method: "GET",
       path: "seen",
-      run: () => ({ seen: deps.seen.all() }),
+      run: async () => ({ seen: await deps.seen.all() }),
     }),
     action({
       name: "mark_seen",
@@ -2253,10 +2267,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "seen",
       input: S.Struct({ terminal: S.String, turn: S.Number }),
-      run: ({ terminal: address, turn }) => {
+      run: async ({ terminal: address, turn }) => {
         if (!Number.isInteger(turn)) throw new ActionError("expected {terminal, turn}")
         const live = new Set(fleet().terminals.map((one) => one.address))
-        return { seen: deps.seen.mark(address, turn, live) }
+        return { seen: await deps.seen.mark(address, turn, live) }
       },
     }),
     action({
@@ -2265,7 +2279,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "What is pinned to the sidebar, above Agents, in the person's order: agents and terminals by address, bots as bot:<name>. Shared by every device.",
       method: "GET",
       path: "pins",
-      run: () => ({ pins: pins.all() }),
+      run: async () => ({ pins: await pins.all() }),
     }),
     action({
       name: "pin_agent",
@@ -2277,12 +2291,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         terminal: S.String.annotate({ description: "Its address: t7, or macmini/t2." }),
         pinned: S.Boolean,
       }),
-      run: ({ terminal: address, pinned }) => {
+      run: async ({ terminal: address, pinned }) => {
         if (botOfPin(address) !== undefined) throw new ActionError("no such terminal", 404)
         if (pinned && !fleet().terminals.some((one) => one.live && one.address === address)) {
           throw new ActionError("no such terminal", 404)
         }
-        return { pins: pins.set(address, pinned, unpinnable()) }
+        return { pins: await pins.set(address, pinned, unpinnable()) }
       },
     }),
     action({
@@ -2292,9 +2306,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "pins/bot",
       input: S.Struct({ name: S.String, pinned: S.Boolean }),
-      run: ({ name, pinned }) => {
+      run: async ({ name, pinned }) => {
         if (pinned && !bots.names().includes(name)) throw new ActionError("no such bot", 404)
-        return { pins: pins.set(botPin(name), pinned, unpinnable()) }
+        return { pins: await pins.set(botPin(name), pinned, unpinnable()) }
       },
     }),
     action({
@@ -2306,9 +2320,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       input: S.Struct({
         pins: S.Array(S.String).annotate({ description: "Pin keys, as list_pins gives them." }),
       }),
-      run: ({ pins: keys }) => {
+      run: async ({ pins: keys }) => {
         if (keys.length > 500) throw new ActionError("at most 500 pins")
-        return { pins: pins.reorder(keys, unpinnable()) }
+        return { pins: await pins.reorder(keys, unpinnable()) }
       },
     }),
 
@@ -2353,16 +2367,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const session = await deps.terminals.transcripts
           .session(found.address)
           .catch(() => undefined)
-        const parked = deps.parked.park(found, session, capture(found.address))
+        const parked = await deps.parked.park(found, session, capture(found.address))
         if (!parked) throw new ActionError("only an agent lasso started can be archived")
         try {
           await call("terminal.kill", { terminal: found.address })
           await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
-          deps.asks?.withdrawTerminal(found.address)
-          projects.release(found.address)
+          await deps.asks?.withdrawTerminal(found.address)
+          await projects.release(found.address)
           return { parked }
         } catch (error) {
-          deps.parked.forget(parked.id)
+          await deps.parked.forget(parked.id)
           throw error
         }
       },
@@ -2393,7 +2407,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
         const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
         const named = found.labels["lasso.profile"]
-        const profile = named ? profiles.get(named) : undefined
+        const profile = named ? await profiles.get(named) : undefined
         if (profile) {
           try {
             Object.assign(
@@ -2415,7 +2429,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
         const labels = { ...resumedLabels(found.labels, found.createdMs) }
-        const handed = handAgent(
+        const handed = await handAgent(
           machine,
           labels["lasso.browser"],
           labels["lasso.harness"],
@@ -2442,7 +2456,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             scheme === "light" || scheme === "dark" ? scheme : undefined,
             machine,
           )
-          Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
+          Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
           const claude = [
             "claude",
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
@@ -2453,7 +2467,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...channelArgs(channels.entries, channels.mcpConfig),
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          argv = withGatewayArgs(claude, gatewayModeFor(deps.store, env, deps.gatewayUrl))
+          argv = withGatewayArgs(claude, await gatewayModeFor(deps.store, env, deps.gatewayUrl))
         }
         const ran = await handed.run({
           argv,
@@ -2467,12 +2481,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (labels["lasso.harness"] !== "omp" && channels.entries.length > 0)
           confirmChannels(ran.address)
         if (ran.address !== found.address) {
-          bind(ran.address, selected)
-          projects.release(found.address)
+          await bind(ran.address, selected)
+          await projects.release(found.address)
           // If removal fails, the finished terminal is still resumable.
           await call("terminal.rm", { terminal: found.address }).then(
-            () => {
-              if (!awaitingFleet.has(found.address)) forgetGrants(gateway, found.address)
+            async () => {
+              if (!awaitingFleet.has(found.address)) await forgetGrants(gateway, found.address)
             },
             () => undefined,
           )
@@ -2485,7 +2499,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       description: "The archived agents (Done in lasso's sidebar), newest first.",
       method: "GET",
       path: "parked",
-      run: () => ({ parked: deps.parked.list() }),
+      run: async () => ({ parked: await deps.parked.list() }),
     }),
     action({
       name: "resume_archived",
@@ -2495,7 +2509,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       path: "parked/:id/resume",
       input: S.Struct({ id: S.String, message: optional(S.String) }),
       run: async ({ id, message }) => {
-        const taken = deps.parked.take(Number(id), message?.trim() || undefined)
+        const taken = await deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
           const selected =
@@ -2509,7 +2523,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             taken.parked.parkedMs,
           )
           const machine = taken.parked.machine
-          const handed = handAgent(
+          const handed = await handAgent(
             machine,
             labels["lasso.browser"],
             labels["lasso.harness"],
@@ -2546,7 +2560,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             taken.params.env = { ...(taken.params.env as Record<string, string>), ...handed.env }
           if (labels["lasso.harness"] !== "omp" && taken.params.env) {
             const env = taken.params.env as Record<string, string>
-            const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl)
+            const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl)
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
           const ran = await handed.run({ ...taken.params, labels })
@@ -2555,16 +2569,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           // seconds, it goes back on the parked list.
           if (!ran.address) throw new ActionError("No terminal address returned")
           const address = ran.address
-          bind(address, selected ?? undefined)
+          await bind(address, selected ?? undefined)
           if (channels.entries.length > 0) confirmChannels(address)
           setTimeout(() => {
             if (!fleet().terminals.some((one) => one.address === address && one.live)) {
-              deps.parked.restore(taken.row)
+              void deps.parked.restore(taken.row).catch(() => {})
             }
           }, 8000)
           return { address }
         } catch (error) {
-          deps.parked.restore(taken.row)
+          await deps.parked.restore(taken.row)
           throw error
         }
       },
@@ -2581,8 +2595,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         tail: optional(S.String),
         before: optional(S.String),
       }),
-      run: ({ id, after, tail, before }) => {
-        const session = deps.parked.sessionOf(Number(id))
+      run: async ({ id, after, tail, before }) => {
+        const session = await deps.parked.sessionOf(Number(id))
         if (!session) throw new ActionError("lasso did not keep this agent's session", 409)
         if (before) return deps.terminals.transcripts.before(session, before)
         if (tail === "1" || tail === "true") return deps.terminals.transcripts.tail(session)
@@ -2595,11 +2609,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "parked/:id/rename",
       input: S.Struct({ id: S.String, title: S.String }),
-      run: ({ id, title }) => {
+      run: async ({ id, title }) => {
         const plain = title.replace(/\s+/g, " ").trim()
         if (plain === "" || plain.length > 80)
           throw new ActionError("a title is 1 to 80 characters")
-        const parked = deps.parked.rename(Number(id), plain)
+        const parked = await deps.parked.rename(Number(id), plain)
         if (!parked) throw new ActionError("not found", 404)
         return { parked }
       },
@@ -2612,9 +2626,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       path: "parked/:id/name",
       input: S.Struct({ id: S.String }),
       run: async ({ id }) => {
-        const session = deps.parked.sessionOf(Number(id))
+        const session = await deps.parked.sessionOf(Number(id))
         if (!session) throw new ActionError("lasso did not keep this agent's session", 409)
-        const parked = deps.parked.rename(Number(id), await nameFrom(session, null))
+        const parked = await deps.parked.rename(Number(id), await nameFrom(session, null))
         if (!parked) throw new ActionError("not found", 404)
         return { parked }
       },
@@ -2627,8 +2641,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       path: "parked/:id",
       input: S.Struct({ id: S.String }),
       run: async ({ id }) => {
-        const parked = deps.parked.list().find((one) => one.id === Number(id))
-        if (!deps.parked.forget(Number(id))) throw new ActionError("not found", 404)
+        const parked = (await deps.parked.list()).find((one) => one.id === Number(id))
+        if (!(await deps.parked.forget(Number(id)))) throw new ActionError("not found", 404)
         if (parked?.name && !parked.address) await forgetOwner(parked.name)
         if (
           parked?.address &&
@@ -2637,7 +2651,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ) {
           await forgetOwner(parked.name ?? parked.address.replaceAll("/", "~"))
           awaitingFleet.delete(parked.address)
-          forgetGrants(gateway, parked.address)
+          await forgetGrants(gateway, parked.address)
         }
         return { ok: true }
       },
@@ -2650,7 +2664,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "Every bot: its settings, whether it is held (stopped by hand), its terminal and status while it runs, and why its last launch failed.",
       method: "GET",
       path: "bots",
-      run: () => ({ bots: bots.list() }),
+      run: async () => ({ bots: await bots.list() }),
     }),
     action({
       name: "get_bot",
@@ -2659,7 +2673,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "GET",
       path: "bots/:name",
       input: S.Struct({ name: S.String }),
-      run: ({ name }) => ({ bot: bots.get(name) }),
+      run: async ({ name }) => ({ bot: await bots.get(name) }),
     }),
     action({
       name: "create_bot",
@@ -2668,7 +2682,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "bots",
       input: S.Struct({ ...botFields, name: S.String, folder: S.String }),
-      run: (args) => ({ bot: saveBot(args as BotInput, false) }),
+      run: async (args) => ({ bot: await saveBot(args as BotInput, false) }),
     }),
     action({
       name: "update_bot",
@@ -2677,7 +2691,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "PATCH",
       path: "bots/:name",
       input: S.Struct({ ...botFields, name: S.String }),
-      run: (args) => ({ bot: saveBot(args as BotInput, true) }),
+      run: async (args) => ({ bot: await saveBot(args as BotInput, true) }),
     }),
     action({
       name: "delete_bot",
@@ -2689,7 +2703,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ name }) => {
         await bots.remove(name)
         await forgetOwner(`bot:${name}`)
-        gateway.registry.setPrincipal(`bot:${name}`, "default")
+        await gateway.registry.setPrincipal(`bot:${name}`, "default")
         return { ok: true }
       },
     }),
@@ -2738,7 +2752,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "GET",
       path: "bots/:name/env",
       input: S.Struct({ name: S.String }),
-      run: async ({ name }) => ({ env: await bots.environment(name).list() }),
+      run: async ({ name }) => ({ env: await (await bots.environment(name)).list() }),
     }),
     action({
       name: "set_bot_env",
@@ -2753,7 +2767,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         secret: optional(S.Boolean),
       }),
       run: async ({ name, key, value, secret }) => ({
-        entry: await bots.environment(name).set(key, value, secret ?? true),
+        entry: await (await bots.environment(name)).set(key, value, secret ?? true),
       }),
     }),
     action({
@@ -2763,7 +2777,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "GET",
       path: "bots/:name/env/:key",
       input: S.Struct({ name: S.String, key: S.String }),
-      run: async ({ name, key }) => ({ name: key, value: await bots.environment(name).get(key) }),
+      run: async ({ name, key }) => ({
+        name: key,
+        value: await (await bots.environment(name)).get(key),
+      }),
     }),
     action({
       name: "remove_bot_env",
@@ -2773,7 +2790,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       path: "bots/:name/env/:key",
       input: S.Struct({ name: S.String, key: S.String }),
       run: async ({ name, key }) => {
-        await bots.environment(name).remove(key)
+        await (await bots.environment(name)).remove(key)
         return { ok: true }
       },
     }),
@@ -2796,17 +2813,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       path: "bots/:name/connections",
       input: S.Struct({ name: S.String }),
       run: async ({ name }) => {
-        const bot = bots.get(name)
-        const folder = folderOf(name)
+        const bot = await bots.get(name)
+        const folder = await folderOf(name)
         const servers = await listServers(folder)
         const looked = await probe(folder, servers.flatMap(sourcesOf))
         let chatAge: number | null = null
         try {
-          const seen = deps.store
-            .query<{ channel_seen_at: number | null }, [string]>(
+          const seen = (
+            await deps.store.get<{ channel_seen_at: number | null }>(
               "SELECT channel_seen_at FROM chat_bots WHERE name = ?",
+              name,
             )
-            .get(name)?.channel_seen_at
+          )?.channel_seen_at
           if (typeof seen === "number") chatAge = Math.max(0, Date.now() - seen)
         } catch {}
         return {
@@ -2833,11 +2851,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         headers: optional(S.Record(S.String, S.String)),
       }),
       run: async ({ name, ...input }) => {
-        const folder = folderOf(name)
+        const folder = await folderOf(name)
         if (input.gateway) {
           admin()
-          gateway.registry.own(`bot:${name}`)
-          gateway.registry.set({ ...botTarget(name, input.server), tools: input.tools ?? null })
+          await gateway.registry.own(`bot:${name}`)
+          await gateway.registry.set({
+            ...botTarget(name, input.server),
+            tools: input.tools ?? null,
+          })
           return {
             server: (await botServers(name)).servers.find(
               (s) => s.gateway && s.name === input.server,
@@ -2851,7 +2872,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           input.url ?? "",
         ].flatMap(referencesIn)
         if (named.length > 0) {
-          const have = new Set((await bots.environment(name).list()).map((one) => one.name))
+          const have = new Set((await (await bots.environment(name)).list()).map((one) => one.name))
           const missing = [...new Set(named.filter((one) => !have.has(one)))]
           if (missing.length > 0) {
             throw new ActionError(
@@ -2873,12 +2894,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ name, server, gateway: grant }) => {
         if (grant) {
           admin()
-          folderOf(name)
-          gateway.registry.own(`bot:${name}`)
-          gateway.registry.revoke(botTarget(name, server))
+          await folderOf(name)
+          await gateway.registry.own(`bot:${name}`)
+          await gateway.registry.revoke(botTarget(name, server))
           return { ok: true }
         }
-        await removeServer(folderOf(name), server)
+        await removeServer(await folderOf(name), server)
         return { ok: true }
       },
     }),
@@ -2890,7 +2911,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "GET",
       path: "bots/:name/skills",
       input: S.Struct({ name: S.String }),
-      run: async ({ name }) => ({ skills: await listSkills(folderOf(name)) }),
+      run: async ({ name }) => ({ skills: await listSkills(await folderOf(name)) }),
     }),
 
     // ---- machines -------------------------------------------------------------------
@@ -2951,7 +2972,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "The model profiles: each a named set of environment variables an agent or bot that names it starts with (ANTHROPIC_BASE_URL from its endpoint, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL, CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_AUTH_TOKEN from a reference or a value kept in lasso, and more). A profile's authToken is \"\" when its token was typed in: authTokenSet true says lasso keeps one, and its value is never returned. An agent or bot on no profile is plain claude on the person's own subscription; there is no default profile.",
       method: "GET",
       path: "profiles",
-      run: () => ({ profiles: profiles.list() }),
+      run: async () => ({ profiles: await profiles.list() }),
     }),
     action({
       name: "set_profile",
@@ -2971,9 +2992,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         authTokenValue: optional(S.String),
         env: optional(S.Record(S.String, S.String)),
       }),
-      run: (input) => {
+      run: async (input) => {
         try {
-          return profiles.set(input)
+          return await profiles.set(input)
         } catch (error) {
           if (error instanceof ProfileError) throw new ActionError(error.message)
           throw error
@@ -2987,8 +3008,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "DELETE",
       path: "profiles/:name",
       input: S.Struct({ name: S.String }),
-      run: ({ name }) => {
-        if (!profiles.delete(name)) throw new ActionError(`no profile ${name}`, 404)
+      run: async ({ name }) => {
+        if (!(await profiles.delete(name))) throw new ActionError(`no profile ${name}`, 404)
         return { ok: true }
       },
     }),
@@ -3001,7 +3022,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async () => {
         try {
           return {
-            profiles: profileChoices(),
+            profiles: await profileChoices(),
             active: null,
             agents: validateAgents(await readModels()),
           }
@@ -3022,7 +3043,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         try {
           const agents = await writeAgents(settings)
           return {
-            profiles: profileChoices(),
+            profiles: await profileChoices(),
             active: null,
             agents,
           }
@@ -3047,9 +3068,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "providers/available",
       input: S.Struct({ model: S.String, available: S.Boolean }),
-      run: ({ model, available }) => {
+      run: async ({ model, available }) => {
         try {
-          return { unavailable: [...setModelAvailable(deps.store, model, available)] }
+          return { unavailable: [...(await setModelAvailable(deps.store, model, available))] }
         } catch (error) {
           throw new ActionError(error instanceof Error ? error.message : "could not save")
         }
@@ -3102,9 +3123,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "Each model's fallbacks and the policy they follow: which failures walk a chain (rateLimit, usageLimit, overloaded, stalled, authRefused, refusal), how often the same model is tried first (retries), whether a session returns to its model once it has rested or stays on the fallback (afterwards), and how long a failed model rests (restMinutes). Also the models resting now and the recent times a model was left.",
       method: "GET",
       path: "fallbacks",
-      run: () => {
+      run: async () => {
         const state = new FallbackState(deps.store)
-        return { ...state.settings(), rests: state.rests(), recent: state.recent().slice(0, 30) }
+        return {
+          ...(await state.settings()),
+          rests: await state.rests(),
+          recent: (await state.recent()).slice(0, 30),
+        }
       },
     }),
     action({
@@ -3129,9 +3154,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           restMinutes: S.Number,
         }),
       }),
-      run: (settings) => {
+      run: async (settings) => {
         try {
-          return writeFallbacks(deps.store, settings)
+          return await writeFallbacks(deps.store, settings)
         } catch (error) {
           if (error instanceof FallbackError) throw new ActionError(error.message)
           throw error
@@ -3199,10 +3224,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "PUT",
       path: "providers",
       input: S.Struct({ providers: S.Array(Provider) }),
-      run: ({ providers }) => {
+      run: async ({ providers }) => {
         try {
-          const before = new Map(listProviders(deps.store).map((one) => [one.name, one]))
-          const saved = saveProviders(deps.store, providers)
+          const { before, saved } = await deps.store.tx(async () => ({
+            before: new Map((await listProviders(deps.store)).map((one) => [one.name, one])),
+            saved: await saveProviders(deps.store, providers),
+          }))
           // A new provider, or one whose endpoint or key changed, has its list read again.
           for (const one of saved) {
             const was = before.get(one.name)

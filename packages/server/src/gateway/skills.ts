@@ -230,14 +230,14 @@ export class Skills {
   private index = newIndex()
   private pending: Promise<GatewaySkills> | undefined
   constructor(private registry: Registry) {}
-  setRoots(input: readonly string[]) {
+  async setRoots(input: readonly string[]) {
     const roots = input.map((value) => {
       const path = value.startsWith("~/") ? join(homedir(), value.slice(2)) : value
       if (!isAbsolute(path) || path.includes("\0"))
         throw new ActionError("Expected an absolute skill root or ~/ path")
       return resolve(path)
     })
-    this.registry.storeSetting("roots", [...new Set(roots)])
+    await this.registry.storeSetting("roots", [...new Set(roots)])
     delete this.cache
     this.pending = undefined
     this.index = newIndex()

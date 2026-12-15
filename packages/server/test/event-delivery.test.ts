@@ -1,8 +1,19 @@
-import { Database } from "bun:sqlite"
+import { memoryStore } from "../src/store.ts"
+import type { Db } from "@lasso/chat-server/pg"
 import { HumanInput } from "../src/human-input.ts"
 import { PageEvents, pageEventProvider, pageEventLine } from "../src/page-events.ts"
 import { afterEach, expect, test } from "bun:test"
 import { EventDelivery, type EventDeliveryDeps, type EventItem } from "../src/event-delivery.ts"
+
+const stores: Db[] = []
+async function database() {
+  const db = await memoryStore()
+  stores.push(db)
+  return db
+}
+afterEach(async () => {
+  await Promise.all(stores.splice(0).map((db) => db.close()))
+})
 
 const engines: EventDelivery[] = []
 afterEach(async () => {
@@ -36,24 +47,26 @@ function setup() {
         for (const id of ids) queue.push(delivered.get(id)!)
         queue.sort((a, b) => a.seq - b.seq)
       },
-      hold: async (id) => {
-        if (held.has(id) || !queue.some((item) => item.seq === id)) return false
-        held.add(id)
+      hold: async (ids) => {
+        if (ids.some((id) => held.has(id) || !queue.some((item) => item.seq === id))) return false
+        for (const id of ids) held.add(id)
         return true
       },
-      release: async (id) => {
-        held.delete(id)
+      release: async (ids) => {
+        for (const id of ids) held.delete(id)
       },
-      delivered: async (id) => {
-        held.delete(id)
-        delivered.set(
-          id,
-          queue.find((item) => item.seq === id)!,
-        )
-        queue.splice(
-          queue.findIndex((item) => item.seq === id),
-          1,
-        )
+      delivered: async (ids) => {
+        for (const id of ids) {
+          held.delete(id)
+          delivered.set(
+            id,
+            queue.find((item) => item.seq === id)!,
+          )
+          queue.splice(
+            queue.findIndex((item) => item.seq === id),
+            1,
+          )
+        }
       },
     },
     terminal: () => terminal,
@@ -562,13 +575,13 @@ test("after ten minutes of possible typing a missing bridge holds events and the
   const input = new HumanInput(() => clock.now)
   deps.human = (address) => input.read(address)
   const events = new PageEvents({
-    db: new Database(":memory:"),
+    db: await database(),
     config: () => ({ deliver: { pick: "now" } }),
     title: () => "Board",
     now: () => clock.now,
   })
   const target = "remote/t9"
-  deps.provider = pageEventProvider(events, () => target)
+  deps.provider = pageEventProvider(events, async () => () => ({ address: target, title: "Board" }))
   editor.available = false
   const add = (data: unknown) =>
     events.accept({ page: "board", id: "a", name: "pick", who: "owner", data })
@@ -677,12 +690,12 @@ test("a suffix typed after an unconsumed Enter is never submitted by a retry", a
 test("a notice uses the same byte budget and survives a failed send", async () => {
   const { deps, clock, pass, sent } = setup()
   const events = new PageEvents({
-    db: new Database(":memory:"),
+    db: await database(),
     config: () => ({ fields: { pick: { text: 4000 } } }),
     title: () => "Board",
     now: () => clock.now,
   })
-  deps.provider = pageEventProvider(events, () => "t1")
+  deps.provider = pageEventProvider(events, async () => () => ({ address: "t1", title: "Board" }))
   const event = {
     page: "board",
     id: "a",

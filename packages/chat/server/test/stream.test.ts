@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { type Harness, harness, openStream, world } from "./helpers.ts"
 
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -62,12 +62,12 @@ describe("GET /v1/stream", () => {
 
   test("an event goes out at once, not on the stream's next tick", async () => {
     await h.close()
-    h = harness({ streamTickMs: 60_000 })
-    w = world(h)
+    h = await harness({ streamTickMs: 60_000 })
+    w = await world(h)
     const s = await openStream(h.url, w.annToken)
     await s.next()
     // Lasso's own asks reach the stream this way, with no bot behind them.
-    h.store.emit(w.ann.id, "", "ask", { ask: { id: "a1" } })
+    await h.store.emit(w.ann.id, "", "ask", { ask: { id: "a1" } })
     const e = await s.next(1000)
     expect(e.event).toBe("ask")
     expect(e.data.ask.id).toBe("a1")
@@ -77,7 +77,7 @@ describe("GET /v1/stream", () => {
   test("a revoked device's stream is closed", async () => {
     const s = await openStream(h.url, w.annToken)
     await s.next()
-    h.store.revokeDevice(w.annDevice.id)
+    await h.store.revokeDevice(w.annDevice.id)
     const closed = await s.next()
     expect(closed.event).toBe("closed")
     expect(closed.data.reason).toBe("access_revoked")
@@ -87,7 +87,7 @@ describe("GET /v1/stream", () => {
   test("events of a bot the person lost are not replayed", async () => {
     await w.send(w.bobToken, "jess", "to jess")
     const kept = await w.send(w.bobToken, "other", "to other")
-    h.store.revokeGrant(w.bob.id, "jess")
+    await h.store.revokeGrant(w.bob.id, "jess")
     const s = await openStream(h.url, w.bobToken, "0")
     await s.next()
     const e = await s.next()

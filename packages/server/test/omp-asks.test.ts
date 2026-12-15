@@ -2,11 +2,14 @@ import { afterEach, expect, test } from "bun:test"
 import { AgentAsks } from "../src/agent-asks.ts"
 import { serveAgentAsks } from "../src/agent-asks-http.ts"
 import { registerOmpAsks } from "../src/omp-asks.js"
-import { openStore } from "../src/store.ts"
+import type { Db } from "@lasso/chat-server/pg"
+import { memoryStore } from "../src/store.ts"
 
 const servers: Array<{ stop: (force?: boolean) => void }> = []
-afterEach(() => {
+const dbs: Db[] = []
+afterEach(async () => {
   for (const server of servers.splice(0)) server.stop(true)
+  await Promise.all(dbs.splice(0).map((db) => db.close()))
 })
 
 const nativeResult = {
@@ -15,8 +18,10 @@ const nativeResult = {
 }
 
 /** Lasso for real: the ask routes over HTTP, with no undo window to wait out. */
-const serve = () => {
-  const asks = new AgentAsks(openStore(":memory:"), { undoMs: 0 })
+const serve = async () => {
+  const db = await memoryStore()
+  dbs.push(db)
+  const asks = new AgentAsks(db, { undoMs: 0 })
   const filed: string[] = []
   const paths: string[] = []
   const arrival = Promise.withResolvers<string[]>()
@@ -117,25 +122,26 @@ const form = `<p>Ignore me</p>
 </form>`
 
 test("a form's fields become hook asks, and lasso's answers come back as omp's form data", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   const run = register(lasso.url, openNative)
   lasso.expect(3)
   const running = run(form)
   for (const id of await lasso.arrival.promise) {
-    const ask = lasso.asks.get(id)
-    if (ask.question === "Which database?") lasso.asks.answer(id, { choice: ask.options[1]?.id })
-    else if (ask.question === "Region") lasso.asks.answer(id, { choice: ask.options[0]?.id })
-    else lasso.asks.answer(id, { other: "ship it" })
+    const ask = await lasso.asks.get(id)
+    if (ask.question === "Which database?")
+      await lasso.asks.answer(id, { choice: ask.options[1]?.id })
+    else if (ask.question === "Region") await lasso.asks.answer(id, { choice: ask.options[0]?.id })
+    else await lasso.asks.answer(id, { other: "ship it" })
   }
   const result = (await running) as { content: Array<{ text: string }>; details: unknown }
 
-  const filed = lasso.filed.map((id) => lasso.asks.get(id))
+  const filed = await Promise.all(lasso.filed.map((id) => lasso.asks.get(id)))
   expect(filed.map((ask) => ask.question)).toEqual(["Which database?", "Region", "Notes"])
   expect(filed.map((ask) => ask.agent.source)).toEqual(["hook", "hook", "hook"])
   expect(filed[0]?.options.map((one) => one.label)).toEqual(["Postgres", "SQLite"])
   expect(filed[1]?.options.map((one) => one.label)).toEqual(["Europe", "United States & Canada"])
   expect(filed.map((ask) => ask.allow_other)).toEqual([true, false, true])
-  expect(lasso.asks.listOpen()).toEqual([])
+  expect(await lasso.asks.listOpen()).toEqual([])
   expect(lasso.paths.some((path) => path.endsWith("/wait"))).toBe(false)
 
   expect(result.content[0]?.text).toBe(
@@ -151,7 +157,7 @@ test("a form's fields become hook asks, and lasso's answers come back as omp's f
 })
 
 test("a bare omp fieldset keeps the question, explanation and release choices in the Inbox", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   lasso.expect(1)
   const running = register(
     lasso.url,
@@ -163,7 +169,7 @@ test("a bare omp fieldset keeps the question, explanation and release choices in
     <label><input type="radio" name="release" value="stop">Stop before merge</label>
   </fieldset>`)
   const [id] = await lasso.arrival.promise
-  const ask = lasso.asks.get(id!)
+  const ask = await lasso.asks.get(id!)
   expect(ask.question).toBe("Approve merging, publishing, and deploying Lasso v9.37.3?")
   expect(ask.why).toBe("Fresh review found no blockers. All ten verification jobs passed.")
   expect(ask.options.map((option) => option.label)).toEqual([
@@ -171,14 +177,14 @@ test("a bare omp fieldset keeps the question, explanation and release choices in
     "Stop before merge",
   ])
   expect(ask.allow_other).toBe(true)
-  lasso.asks.answer(ask.id, { choice: ask.options[1]!.id })
+  await lasso.asks.answer(ask.id, { choice: ask.options[1]!.id })
   expect(await running).toMatchObject({
     content: [{ type: "text", text: 'User answers:\n{\n  "release": "stop"\n}' }],
   })
 })
 
 test("a native answer wins and withdraws every ask filed for the form", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   const answer = Promise.withResolvers<unknown>()
   const run = register(lasso.url, () => answer.promise)
   const running = run(form)
@@ -188,11 +194,11 @@ test("a native answer wins and withdraws every ask filed for the form", async ()
   answer.resolve(nativeResult)
   expect(await running).toBe(nativeResult as never)
   expect(lasso.filed).toHaveLength(3)
-  expect(lasso.asks.listOpen()).toEqual([])
+  expect(await lasso.asks.listOpen()).toEqual([])
 })
 
 test("a dismissal answers as a cancelled dialog and withdraws the other fields", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   const run = register(lasso.url, openNative)
   lasso.expect(2)
   const running = run(`<form>
@@ -206,17 +212,19 @@ test("a dismissal answers as a cancelled dialog and withdraws the other fields",
     </fieldset>
   </form>`)
   const ids = await lasso.arrival.promise
-  lasso.asks.answer(ids[0] as string, { choice: lasso.asks.get(ids[0] as string).options[0]?.id })
-  lasso.asks.drop(ids[1] as string)
+  await lasso.asks.answer(ids[0] as string, {
+    choice: (await lasso.asks.get(ids[0] as string)).options[0]?.id,
+  })
+  await lasso.asks.drop(ids[1] as string)
 
   const result = (await running) as { content: Array<{ text: string }>; isError?: boolean }
   expect(result.isError).toBe(true)
   expect(result.content[0]?.text).toBe("Prompt cancelled by user before any answer was given")
-  expect(lasso.asks.listOpen()).toEqual([])
+  expect(await lasso.asks.listOpen()).toEqual([])
 })
 
 test("a form with controls this cannot ask about is left to omp", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   const run = register(lasso.url, async () => nativeResult)
   const forms = [
     `<form><label><input type="checkbox" name="a" value="x"> X</label></form>`,
@@ -232,7 +240,7 @@ test("a form with controls this cannot ask about is left to omp", async () => {
 })
 
 test("subagents and sessions without a terminal dialog never reach lasso", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   const run = register(lasso.url, async () => nativeResult)
 
   expect(await run(form, { agent: { kind: "sub" } })).toBe(nativeResult as never)
@@ -242,7 +250,7 @@ test("subagents and sessions without a terminal dialog never reach lasso", async
 })
 
 test("lasso going away leaves omp's own dialog in charge", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   const run = register(lasso.url, async () => nativeResult)
   lasso.stop()
 
@@ -250,7 +258,7 @@ test("lasso going away leaves omp's own dialog in charge", async () => {
 })
 
 test("an aborted tool call withdraws what it filed and fails as omp would", async () => {
-  const lasso = serve()
+  const lasso = await serve()
   const run = register(lasso.url, openNative)
   const control = new AbortController()
   const running = run(form, {}, control.signal)
@@ -259,5 +267,5 @@ test("an aborted tool call withdraws what it filed and fails as omp would", asyn
   control.abort()
 
   await expect(running).rejects.toThrow("Ask input was cancelled")
-  expect(lasso.asks.listOpen()).toEqual([])
+  expect(await lasso.asks.listOpen()).toEqual([])
 })

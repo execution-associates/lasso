@@ -180,7 +180,7 @@ export class AskDelivery {
     if (this.deps.active && !this.deps.active()) return
     let owed: PushableAsk[]
     try {
-      owed = this.deps.asks.pushable(this.maxAgeMs)
+      owed = await this.deps.asks.pushable(this.maxAgeMs)
     } catch {
       return
     }
@@ -188,7 +188,8 @@ export class AskDelivery {
     const ids = new Set(owed.map((one) => one.ask_id))
     for (const map of [this.waiting, this.looks, this.seen])
       for (const id of map.keys()) if (!ids.has(id)) map.delete(id)
-    // Nothing below waits, so two passes never take the same session.
+    // Nothing below waits until each chain has marked its session busy, so two
+    // passes never take the same session.
     const chains = new Map<string, PushableAsk[]>()
     const deferred = new Set<string>()
     for (const ask of owed) {
@@ -247,18 +248,18 @@ export class AskDelivery {
     if (!live || this.deps.active?.() === false) return "no-terminal"
     if (live.status?.state === "blocked") return "blocked"
     // From here the ask is this push's alone: a pull does not hand it out too.
-    if (!this.deps.asks.hold(ask.ask_id, this.sendMs)) return "held"
+    if (!(await this.deps.asks.hold(ask.ask_id, this.sendMs))) return "held"
     try {
       await this.deps.send(target.address, pushLine(ask.status))
     } catch (error) {
-      this.deps.asks.release(ask.ask_id)
+      await this.deps.asks.release(ask.ask_id)
       if ((error as { kind?: unknown })?.kind === "blocked") return "blocked"
       this.deps.log?.(
         `ask ${ask.ask_id}: not typed into ${target.address}: ${error instanceof Error ? error.message : String(error)}`,
       )
       return "failed"
     }
-    this.deps.asks.delivered(ask.ask_id, "push")
+    await this.deps.asks.delivered(ask.ask_id, "push")
     this.deps.log?.(`ask ${ask.ask_id}: ${ask.status.state}, typed into ${target.address}`)
     return "sent"
   }

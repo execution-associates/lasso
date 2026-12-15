@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { eventBatchBytes, type EventItem, type EventProvider } from "./event-delivery.ts"
 import {
   declaredNames,
@@ -9,13 +9,21 @@ import {
   type PageEventSink,
 } from "./page-event-types.ts"
 
+type Snapshot = () => Promise<
+  (page: string, id: string) => { title: string | undefined; address: string | undefined }
+>
+
+// Db takes scalar parameters. Bind each batch as a single Postgres array literal.
+const sequences = (seq: number | readonly number[]) =>
+  `{${typeof seq === "number" ? seq : seq.join(",")}}`
+
 interface Deps {
-  db: Database
+  db: Db
   config: (
     page: string,
     id: string,
   ) => PageEventsConfig | undefined | Promise<PageEventsConfig | undefined>
-  title: (page: string, id: string) => string | undefined
+  title: (page: string, id: string) => string | undefined | Promise<string | undefined>
   now?: () => number
   changed?: () => void
   push?: boolean
@@ -81,29 +89,12 @@ export function pageEventLine(title: string, event: PageEvent & { count?: number
 }
 
 export class PageEvents implements PageEventSink {
-  private readonly db: Database
+  private readonly db: Db
   private readonly now: () => number
 
   constructor(private readonly deps: Deps) {
     this.db = deps.db
     this.now = deps.now ?? Date.now
-    // A forgotten pane must not give its sequence numbers to events arriving during a send.
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS page_event_sequence (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
-      INSERT INTO page_event_sequence (id, seq) SELECT 1, 0 WHERE NOT EXISTS (SELECT 1 FROM page_event_sequence);
-      CREATE TABLE IF NOT EXISTS page_events (
-        seq INTEGER PRIMARY KEY, page TEXT NOT NULL, page_id TEXT NOT NULL, name TEXT NOT NULL,
-        data TEXT NOT NULL, who TEXT NOT NULL, at BIGINT NOT NULL, delivery TEXT NOT NULL,
-        state TEXT NOT NULL, count INTEGER, via TEXT, until BIGINT NOT NULL DEFAULT 0,
-        burst_end BIGINT NOT NULL DEFAULT 0
-      );
-      CREATE TABLE IF NOT EXISTS page_event_notices (
-        seq INTEGER PRIMARY KEY REFERENCES page_events(seq) ON DELETE CASCADE,
-        address TEXT NOT NULL, announced_by INTEGER
-      );
-      CREATE INDEX IF NOT EXISTS page_events_page ON page_events(page, page_id, at);
-      CREATE INDEX IF NOT EXISTS page_events_queue ON page_events(state, seq);
-    `)
   }
 
   async accept(event: PageEvent): ReturnType<PageEventSink["accept"]> {
@@ -112,7 +103,7 @@ export class PageEvents implements PageEventSink {
     if (!config)
       return {
         accepted: false,
-        reason: this.deps.title(page, id) === undefined ? "no-page" : "undeclared",
+        reason: (await this.deps.title(page, id)) === undefined ? "no-page" : "undeclared",
       }
     const { names, any } = declaredNames(config)
     if (!any && !names.has(name)) return { accepted: false, reason: "undeclared" }
@@ -127,215 +118,223 @@ export class PageEvents implements PageEventSink {
     const state = delivery === "hold" ? "held" : "queued"
     const data = JSON.stringify(trim(event.data ?? null, config.fields?.[name]))
     const at = this.now()
-    const inserted = this.db.transaction(() => {
+    const inserted = await this.db.tx(async () => {
       // Wait out the window before typing its count. A mixed burst takes the most
       // restrictive delivery so a held event can never cause a push.
-      const merged = this.db
-        .query(`UPDATE page_events SET count = count + 1,
+      const merged = await this.db.run(
+        `UPDATE page_events SET count = count + 1,
         name = CASE WHEN name = ? THEN name ELSE 'events' END,
         who = CASE WHEN who = ? THEN who ELSE 'multiple' END,
         delivery = CASE WHEN delivery = 'hold' OR ? = 'hold' THEN 'hold' WHEN delivery = 'idle' OR ? = 'idle' THEN 'idle' ELSE 'now' END,
         state = CASE WHEN state = 'held' THEN 'held' ELSE ? END
-        WHERE page = ? AND page_id = ? AND burst_end > ? AND state IN ('held','queued')`)
-        .run(name, who, delivery, delivery, state, page, id, at)
+        WHERE page = ? AND page_id = ? AND burst_end > ? AND state IN ('held','queued')`,
+        name,
+        who,
+        delivery,
+        delivery,
+        state,
+        page,
+        id,
+        at,
+      )
       if (merged.changes) return false
-      const recent = this.db
-        .query<{ n: number; oldest: number }, [string, string, number]>(
-          `SELECT COUNT(*) AS n, MIN(at) AS oldest FROM page_events WHERE page = ? AND page_id = ? AND at > ? AND count IS NULL`,
-        )
-        .get(page, id, at - 60_000)!
+      const recent = (await this.db.get<{ n: number; oldest: number }>(
+        `SELECT count(*) AS n, min(at) AS oldest FROM page_events WHERE page = ? AND page_id = ? AND at > ? AND count IS NULL`,
+        page,
+        id,
+        at - 60_000,
+      ))!
       const end = recent.n >= 60 ? recent.oldest + 60_000 : 0
-      this.db.run("UPDATE page_event_sequence SET seq = seq + 1 WHERE id = 1")
-      this.db
-        .query(`INSERT INTO page_events (seq,page,page_id,name,data,who,at,delivery,state,count,until,burst_end)
-        SELECT seq,?,?,?,?,?,?,?,?,?,?,? FROM page_event_sequence WHERE id = 1`)
-        .run(
-          page,
-          id,
-          name,
-          end ? "null" : data,
-          who,
-          at,
-          delivery,
-          state,
-          end ? 1 : null,
-          end,
-          end,
-        )
-      const size = this.db
-        .query<{ n: number }, [string, string]>(
-          "SELECT COUNT(*) AS n FROM page_events WHERE page = ? AND page_id = ?",
-        )
-        .get(page, id)!.n
-      if (size > 1000)
-        this.db
-          .query(`DELETE FROM page_events WHERE seq IN (
+      // Keep the sequence across forgets and serialize inserts in cursor order.
+      await this.db.run(
+        `WITH next AS (UPDATE page_event_sequence SET seq=seq+1 WHERE id=1 RETURNING seq)
+        INSERT INTO page_events (seq,page,page_id,name,data,who,at,delivery,state,count,until,burst_end)
+        VALUES ((SELECT seq FROM next),?,?,?,?,?,?,?,?,?,?,?)`,
+        page,
+        id,
+        name,
+        end ? "null" : data,
+        who,
+        at,
+        delivery,
+        state,
+        end ? 1 : null,
+        end,
+        end,
+      )
+      await this.db.run(
+        `DELETE FROM page_events WHERE seq IN (
         SELECT seq FROM page_events WHERE page = ? AND page_id = ?
-        ORDER BY CASE WHEN state IN ('delivered','dropped') THEN 0 ELSE 1 END, seq LIMIT ?)`)
-          .run(page, id, size - 1000)
+        ORDER BY CASE WHEN state IN ('delivered','dropped') THEN 0 ELSE 1 END DESC, seq DESC OFFSET 1000)`,
+        page,
+        id,
+      )
       return true
-    })()
-    if (inserted && state === "queued") this.deps.changed?.()
+    })
+    if (inserted && state === "queued" && this.deps.changed) this.db.afterCommit(this.deps.changed)
     return { accepted: true }
   }
 
   async owed(page?: string, includeWaiting = false): Promise<StoredEvent[]> {
     const now = this.now()
-    this.db
-      .query(
-        "UPDATE page_events SET state = 'dropped', until = 0 WHERE state = 'queued' AND at <= ? AND until <= ?",
-      )
-      .run(now - maxQueuedAge, now)
-    return this.db
-      .query<StoredEvent, [string | null, string | null, number, number]>(
-        `SELECT ${columns} FROM page_events WHERE state = 'queued' AND (? IS NULL OR page = ?) AND (? = 1 OR until <= ?) ORDER BY seq`,
-      )
-      .all(page ?? null, page ?? null, Number(includeWaiting), now)
-      .map(decode)
-  }
-
-  async hold(seq: number, ms: number): Promise<boolean> {
-    const now = this.now()
-    return (
-      this.db
-        .query(
-          "UPDATE page_events SET until = ? WHERE seq = ? AND state = 'queued' AND until <= ? AND at > ?",
-        )
-        .run(now + ms, seq, now, now - maxQueuedAge).changes > 0
+    const rows = await this.db.all<StoredEvent>(
+      `WITH expired AS (
+      UPDATE page_events SET state='dropped', until=0 WHERE state='queued' AND at <= ? AND until <= ?)
+      SELECT ${columns} FROM page_events WHERE state='queued' AND (at > ? OR until > ?)
+      AND (?::text IS NULL OR page = ?) AND (?::int = 1 OR until <= ?) ORDER BY seq`,
+      now - maxQueuedAge,
+      now,
+      now - maxQueuedAge,
+      now,
+      page,
+      page,
+      includeWaiting,
+      now,
     )
+    return rows.map(decode)
   }
 
-  async release(seq: number): Promise<void> {
-    this.db
-      .query("UPDATE page_events SET until = burst_end WHERE seq = ? AND state = 'queued'")
-      .run(seq)
+  async hold(seq: number | readonly number[], ms: number): Promise<boolean> {
+    const now = this.now()
+    const ids = typeof seq === "number" ? [seq] : seq
+    return this.db.tx(async () => {
+      // Claim the whole batch or none. A partial claim must never release another sender's lease.
+      const result = await this.db.run(
+        `WITH ready AS (
+        SELECT seq FROM page_events WHERE seq = ANY(?::bigint[]) AND state='queued' AND until <= ? AND at > ? FOR UPDATE)
+        UPDATE page_events SET until = ? WHERE seq IN (SELECT seq FROM ready) AND (SELECT count(*) FROM ready) = ?`,
+        sequences(ids),
+        now,
+        now - maxQueuedAge,
+        now + ms,
+        ids.length,
+      )
+      return result.changes === ids.length
+    })
+  }
+
+  async release(seq: number | readonly number[]): Promise<void> {
+    await this.db.run(
+      "UPDATE page_events SET until = burst_end WHERE seq = ANY(?::bigint[]) AND state = 'queued'",
+      sequences(seq),
+    )
   }
 
   // Only holds caused by a possible draft need announcing. A pull or a forgotten
   // page removes them from the count before the next push.
   async holdForPull(address: string, seqs: readonly number[]): Promise<void> {
-    this.db.transaction(() => {
-      for (const seq of seqs) {
-        const changed = this.db
-          .query("UPDATE page_events SET state='held', until=0 WHERE seq=? AND state='queued'")
-          .run(seq)
-        if (changed.changes)
-          this.db
-            .query("INSERT INTO page_event_notices (seq,address) VALUES (?,?)")
-            .run(seq, address)
-      }
-    })()
+    await this.db.run(
+      `WITH held AS (
+      UPDATE page_events SET state='held', until=0 WHERE seq=ANY(?::bigint[]) AND state='queued' RETURNING seq)
+      INSERT INTO page_event_notices (seq,address) SELECT seq,? FROM held`,
+      sequences(seqs),
+      address,
+    )
   }
 
   async notice(page: string, address: string) {
-    const row = this.db
-      .query<
-        { n: number; through: number },
-        [string, string]
-      >(`SELECT SUM(COALESCE(e.count,1)) AS n, MAX(e.seq) AS through
+    const row = await this.db.get<{ n: number; through: number }>(
+      `SELECT SUM(COALESCE(e.count,1)) AS n, MAX(e.seq) AS through
       FROM page_events e JOIN page_event_notices n ON e.seq=n.seq
-      WHERE e.page=? AND n.address=? AND e.state='held' AND n.announced_by IS NULL`)
-      .get(page, address)
+      WHERE e.page=? AND n.address=? AND e.state='held' AND n.announced_by IS NULL`,
+      page,
+      address,
+    )
     if (!row?.n) return undefined
     const line = `[lasso page] ${row.n} earlier ${row.n === 1 ? "event is" : "events are"} held. Read ${row.n === 1 ? "it" : "them"} with page_events.`
     return { line, through: row.through }
   }
 
   async announced(page: string, address: string, through: number, by: number): Promise<void> {
-    this.db
-      .query(`UPDATE page_event_notices SET announced_by=? WHERE address=? AND announced_by IS NULL
-      AND seq<=? AND seq IN (SELECT seq FROM page_events WHERE page=? AND state='held')`)
-      .run(by, address, through, page)
+    await this.db.run(
+      `UPDATE page_event_notices SET announced_by=? WHERE address=? AND announced_by IS NULL
+      AND seq<=? AND seq IN (SELECT seq FROM page_events WHERE page=? AND state='held')`,
+      by,
+      address,
+      through,
+      page,
+    )
   }
 
   async requeue(seqs: readonly number[]): Promise<void> {
-    this.db.transaction(() => {
-      for (const seq of seqs) {
-        this.db
-          .query(
-            "UPDATE page_events SET state='queued',via=NULL,until=0 WHERE seq=? AND state='delivered' AND via='push'",
-          )
-          .run(seq)
-        this.db
-          .query("UPDATE page_event_notices SET announced_by=NULL WHERE announced_by=?")
-          .run(seq)
-      }
-    })()
+    await this.db.run(
+      `WITH restored AS (
+      UPDATE page_events SET state='queued',via=NULL,until=0 WHERE seq=ANY(?::bigint[]) AND state='delivered' AND via='push')
+      UPDATE page_event_notices SET announced_by=NULL WHERE announced_by=ANY(?::bigint[])`,
+      sequences(seqs),
+      sequences(seqs),
+    )
   }
 
-  async delivered(seq: number, via: "push" | "pull" = "push"): Promise<boolean> {
-    return (
-      this.db
-        .query(
-          "UPDATE page_events SET state = 'delivered', via = ?, until = 0 WHERE seq = ? AND state = ?",
-        )
-        .run(via, seq, via === "pull" ? "held" : "queued").changes > 0
+  async delivered(
+    seq: number | readonly number[],
+    via: "push" | "pull" = "push",
+  ): Promise<boolean> {
+    const result = await this.db.run(
+      "UPDATE page_events SET state = 'delivered', via = ?, until = 0 WHERE seq = ANY(?::bigint[]) AND state = ?",
+      via,
+      sequences(seq),
+      via === "pull" ? "held" : "queued",
     )
+    return result.changes > 0
   }
 
   async read({ page, id, since, state, limit = 100 }: EventRead): Promise<StoredEvent[]> {
-    return this.db.transaction(() => {
-      const rows = this.db
-        .query<
-          StoredEvent,
-          (string | number | null)[]
-        >(`SELECT ${columns} FROM page_events WHERE page = ? AND (? IS NULL OR page_id = ?) AND seq > ? AND (? IS NULL OR state = ?)
-        ORDER BY ${since === undefined ? "CASE WHEN state = 'held' THEN 0 ELSE 1 END, seq DESC" : "seq"} LIMIT ?`)
-        .all(
-          page,
-          id ?? null,
-          id ?? null,
-          since ?? 0,
-          state ?? null,
-          state ?? null,
-          Math.min(1000, Math.max(0, Math.floor(limit))),
-        )
-        .map(decode)
-      for (const row of rows)
-        if (row.state === "held" || (this.deps.push === false && row.state === "queued"))
-          this.db
-            .query(
-              "UPDATE page_events SET state = 'delivered', via = 'pull', until = 0 WHERE seq = ?",
-            )
-            .run(row.seq)
-      return rows.toSorted((a, b) => a.seq - b.seq)
-    })()
+    // A data-changing CTE shares the SELECT's snapshot: callers see the pre-pull state.
+    const rows = await this.db.tx(() =>
+      this.db.all<StoredEvent>(
+        `WITH picked AS (
+      SELECT ${columns} FROM page_events WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND seq > ? AND (?::text IS NULL OR state = ?)
+      ORDER BY ${since === undefined ? "CASE WHEN state = 'held' THEN 0 ELSE 1 END, seq DESC" : "seq"} LIMIT ?),
+      pulled AS (UPDATE page_events SET state='delivered',via='pull',until=0 WHERE seq IN (
+        SELECT seq FROM picked WHERE state='held' OR (?::int = 1 AND state='queued')))
+      SELECT * FROM picked ORDER BY seq`,
+        page,
+        id,
+        id,
+        since ?? 0,
+        state,
+        state,
+        Math.min(1000, Math.max(0, Math.floor(limit))),
+        this.deps.push === false,
+      ),
+    )
+    return rows.map(decode)
   }
 
   async forget(page: string, id?: string): Promise<void> {
-    this.db
-      .query("DELETE FROM page_events WHERE page = ? AND (? IS NULL OR page_id = ?)")
-      .run(page, id ?? null, id ?? null)
+    await this.db.run(
+      "DELETE FROM page_events WHERE page = ? AND (?::text IS NULL OR page_id = ?)",
+      page,
+      id,
+      id,
+    )
   }
 
-  async items(
-    address: (page: string, id: string) => string | undefined | Promise<string | undefined>,
-  ): Promise<EventItem[]> {
+  async items(snapshot: Snapshot): Promise<EventItem[]> {
     const rows = await this.owed(undefined, true)
-    const targets = new Map<string, Promise<string | undefined>>()
-    const titles = new Map<string, string>()
-    return Promise.all(
-      rows.map(async (row): Promise<EventItem> => {
-        const key = JSON.stringify([row.page, row.id])
-        const title = titles.get(key) ?? this.deps.title(row.page, row.id) ?? row.id
-        titles.set(key, title)
-        const target = targets.get(key) ?? Promise.resolve(address(row.page, row.id))
-        targets.set(key, target)
-        const line = pageEventLine(title, row)
-        // Escaping mentions can expand a valid payload past one send. Point to
-        // the complete event rather than cutting through a JSON escape.
-        const shortLine = pageEventLine(title, { ...row, data: { truncated: true, seq: row.seq } })
-        return {
-          seq: row.seq,
-          key: row.page,
-          address: await target,
-          line: Buffer.byteLength(line) > eventBatchBytes ? shortLine : line,
-          shortLine,
-          mode: row.delivery === "now" ? "now" : "idle",
-          until: row.until,
-        }
-      }),
-    )
+    if (!rows.length) return []
+    const lookup = await snapshot()
+    const targets = new Map<string, ReturnType<typeof lookup>>()
+    return rows.map((row): EventItem => {
+      const key = JSON.stringify([row.page, row.id])
+      const target = targets.get(key) ?? lookup(row.page, row.id)
+      targets.set(key, target)
+      const title = target.title ?? row.id
+      const line = pageEventLine(title, row)
+      // Escaping mentions can expand a valid payload past one send. Point to
+      // the complete event rather than cutting through a JSON escape.
+      const shortLine = pageEventLine(title, { ...row, data: { truncated: true, seq: row.seq } })
+      return {
+        seq: row.seq,
+        key: row.page,
+        address: target.address,
+        line: Buffer.byteLength(line) > eventBatchBytes ? shortLine : line,
+        shortLine,
+        mode: row.delivery === "now" ? "now" : "idle",
+        until: row.until,
+      }
+    })
   }
 }
 

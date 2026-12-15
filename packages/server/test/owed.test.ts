@@ -15,14 +15,17 @@ import { ParkedAgents, Seen } from "../src/parked.ts"
 import { localFolder } from "../src/folder.ts"
 import { Projects } from "../src/projects.ts"
 import { frontmatter, listSkills } from "../src/skills.ts"
-import { openStore } from "../src/store.ts"
+import type { Db } from "@lasso/chat-server/pg"
+import { memoryStore } from "../src/store.ts"
 import { ThemeStore } from "../src/themes.ts"
 import { Transcripts } from "../src/transcript.ts"
 import { claudeLimits, Usage } from "../src/usage.ts"
 
 const dirs: Array<string> = []
-afterEach(() => {
+const dbs: Array<Db> = []
+afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  await Promise.all(dbs.splice(0).map((db) => db.close()))
 })
 const temp = () => {
   const dir = mkdtempSync(join(tmpdir(), "lasso-owed-"))
@@ -47,14 +50,15 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   ...more,
 })
 
-function world(
+async function world(
   options: {
     usage?: Usage
     drafts?: Drafts
     scan?: (roots: ReadonlyArray<string>) => Promise<Array<{ name: string; path: string }>>
   } = {},
 ) {
-  const db = openStore(":memory:")
+  const db = await memoryStore()
+  dbs.push(db)
   const terminals: Array<Terminal> = [terminal("t1"), terminal("box/t2", { cwd: "/r" })]
   const calls: Array<{ method: string; params: Record<string, unknown> }> = []
   const runs: Array<Record<string, unknown>> = []
@@ -143,7 +147,7 @@ function world(
 }
 
 test("a plain terminal: a login shell or a command, labelled as lasso's", async () => {
-  const w = world()
+  const w = await world()
   const shell = await w.http("POST", "terminals", {
     cwd: "/p/lasso",
     command: "",
@@ -179,7 +183,7 @@ test("a plain terminal: a login shell or a command, labelled as lasso's", async 
 })
 
 test("a split runs beside its parent, on its machine, ends with it, and types no notes into it", async () => {
-  const w = world()
+  const w = await world()
   await w.http("POST", "terminals", {
     cwd: "/r",
     command: "",
@@ -202,7 +206,7 @@ test("a split runs beside its parent, on its machine, ends with it, and types no
 
 test("Chat submits a transferred draft once without waiting on herdr's stale draft or entering over new text", async () => {
   const drafts = new Drafts()
-  const w = world({ drafts })
+  const w = await world({ drafts })
   const post = (path: string, body = {}) =>
     drafts.serve(
       new Request("http://localhost", {
@@ -236,7 +240,7 @@ test("Chat submits a transferred draft once without waiting on herdr's stale dra
 })
 
 test("send pastes and submits; refused while a dialog is up. Interrupt only while it works", async () => {
-  const w = world()
+  const w = await world()
   expect(await w.http("POST", "terminals/t1/send", { text: "hello" })).toMatchObject({
     status: 200,
     json: { ok: true },
@@ -267,14 +271,14 @@ test("send pastes and submits; refused while a dialog is up. Interrupt only whil
 })
 
 test("the transcript route pages the session's records", async () => {
-  const w = world()
+  const w = await world()
   // No Claude Code record for its process, and no newest log: no session.
   expect((await w.http("GET", "terminals/t1/transcript")).status).toBe(409)
   expect((await w.http("GET", "terminals/t404/transcript")).status).toBe(404)
 })
 
 test("Enter or Esc goes to a dialog lasso cannot read, only while it is still up", async () => {
-  const w = world()
+  const w = await world()
   const body = { terminal: "t1", key: "enter", expect: "dialog open" }
   // Not blocked: nothing is pressed.
   expect((await w.http("POST", "dialog-key", body)).status).toBe(409)
@@ -298,7 +302,7 @@ test("Enter or Esc goes to a dialog lasso cannot read, only while it is still up
 })
 
 test("a permission is allowed or denied only while that very dialog is on screen", async () => {
-  const w = world()
+  const w = await world()
   const msg = "approve Bash: echo hi > out.txt"
   expect(
     (await w.http("POST", "permission", { terminal: "t1", allow: true, expect: msg })).status,
@@ -333,7 +337,7 @@ test("a permission is allowed or denied only while that very dialog is on screen
 })
 
 test("a question by its number, in the person's own words, or every question at once", async () => {
-  const w = world()
+  const w = await world()
   const msg = "answer: Which color? (Red · Green · Blue)"
   w.terminals[0] = terminal("t1", { status: { state: "blocked", kind: "question", msg } })
   expect((await w.http("POST", "answer", { terminal: "t1", choice: 2, expect: msg })).status).toBe(
@@ -388,7 +392,7 @@ test("a question by its number, in the person's own words, or every question at 
 })
 
 test("an agent starts with its title, machine, profile, branch, base, in a scratch folder, or with no prompt", async () => {
-  const w = world()
+  const w = await world()
   expect(
     (await w.http("PUT", "profiles/cheap", { name: "cheap", model: "deepseek/v4-flash" })).status,
   ).toBe(200)
@@ -475,7 +479,7 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
 })
 
 test("the appearance is kept for every browser, and checked", async () => {
-  const w = world()
+  const w = await world()
   expect((await w.http("GET", "appearance")).json).toEqual({
     appearance: { mode: "system", light: "ocai", dark: "execution-associates", prefs: {} },
     themes: [],
@@ -513,7 +517,7 @@ test("the appearance is kept for every browser, and checked", async () => {
 })
 
 test("chat and terminal text ride with the appearance, within their ranges", async () => {
-  const w = world()
+  const w = await world()
   const base = { mode: "system", light: "ocai", dark: "execution-associates", prefs: {} }
   const text = {
     chat: {
@@ -578,7 +582,7 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
       ],
     }),
   )
-  const w = world({ usage })
+  const w = await world({ usage })
   const first = (await w.http("GET", "usage")).json
   expect(first.providers[0]).toMatchObject({ name: "Claude Code" })
   expect(
@@ -608,14 +612,14 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
   expect((await w.http("GET", "usage")).json).toEqual(first)
   expect(seen.length).toBe(2)
   // Not signed in: no provider at all.
-  expect((await world().http("GET", "usage")).json).toEqual({ providers: [] })
+  expect((await (await world()).http("GET", "usage")).json).toEqual({ providers: [] })
   expect(claudeLimits({}, now)).toEqual([])
 })
 
 test("projects: the folders looked in are the whole setting, and the repositories come from them", async () => {
   const dir = temp()
   const scanned: Array<ReadonlyArray<string>> = []
-  const w = world({
+  const w = await world({
     scan: async (roots) => {
       scanned.push(roots)
       return roots.map((root) => ({ name: root.split("/").at(-1) ?? root, path: `${root}/repo` }))
@@ -633,7 +637,7 @@ test("projects: the folders looked in are the whole setting, and the repositorie
 })
 
 test("a machine is an ssh target, never an option or a command", async () => {
-  const w = world()
+  const w = await world()
   expect((await w.http("POST", "machines", { target: "-oProxyCommand=x" })).status).toBe(400)
   expect((await w.http("POST", "machines", { target: "a b" })).status).toBe(400)
   expect((await w.http("POST", "machines", { sandbox: "scratch-1" })).status).toBe(400)
@@ -655,14 +659,14 @@ test("a bot's skills from its folder's SKILL.md frontmatter", async () => {
     { name: "long-one", description: "Folded over two lines." },
   ])
   expect(frontmatter("---\ndescription: |\n  a\n  b\n---")).toEqual({ description: "a\nb" })
-  const w = world()
-  w.bots.save({ name: "jess", folder, autostart: false })
+  const w = await world()
+  await w.bots.save({ name: "jess", folder, autostart: false })
   expect((await w.http("GET", "bots/jess/skills")).json.skills.length).toBe(3)
   expect((await w.http("GET", "bots/nobody/skills")).status).toBe(404)
 })
 
 test("the UI's state is kept per field: folded sections merge, the order replaces", async () => {
-  const w = world()
+  const w = await world()
   expect((await w.http("GET", "ui-state")).json).toEqual({ folded: {} })
   await w.http("PATCH", "ui-state", { folded: { bots: true, agents: true } })
   const after = await w.http("PATCH", "ui-state", {
@@ -678,7 +682,7 @@ test("the UI's state is kept per field: folded sections merge, the order replace
 })
 
 test("each agent's Chat or Terminal is kept by its id, merged per agent, null forgets, the newest 500 kept", async () => {
-  const w = world()
+  const w = await world()
   await w.http("PATCH", "ui-state", { agentView: { a1: "chat", a2: "terminal" } })
   const after = await w.http("PATCH", "ui-state", { agentView: { a2: null, a3: "chat" } })
   expect(after.json.agentView).toEqual({ a1: "chat", a3: "chat" })
@@ -695,7 +699,7 @@ test("each agent's Chat or Terminal is kept by its id, merged per agent, null fo
 })
 
 test("what an agent opens on is kept until changed, and other fields leave it alone", async () => {
-  const w = world()
+  const w = await world()
   expect((await w.http("GET", "ui-state")).json.newAgentView).toBeUndefined()
   expect((await w.http("PATCH", "ui-state", { newAgentView: "chat" })).json.newAgentView).toBe(
     "chat",
@@ -706,9 +710,11 @@ test("what an agent opens on is kept until changed, and other fields leave it al
 })
 
 test("the new-agent dialog's draft prompt is kept until cleared, and other fields leave it alone", async () => {
-  const w = world()
+  const w = await world()
   await w.http("PATCH", "ui-state", { draft: "Fix the flaky test\nin chat" })
   await w.http("PATCH", "ui-state", { folded: { bots: true } })
+  const persisted = await w.db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'ui_state'")
+  expect(JSON.parse(persisted!.value)).not.toHaveProperty("draft")
   expect((await w.http("GET", "ui-state")).json.draft).toBe("Fix the flaky test\nin chat")
   expect((await w.http("PATCH", "ui-state", { draft: "" })).json.draft).toBeUndefined()
   await w.http("PATCH", "ui-state", { draft: "again" })
@@ -718,7 +724,7 @@ test("the new-agent dialog's draft prompt is kept until cleared, and other field
 })
 
 test("each page's pane is its own: fields merged per page, its share clamped, a null field or entry forgets", async () => {
-  const w = world()
+  const w = await world()
   await w.http("PATCH", "ui-state", {
     panes: {
       a1: {
@@ -769,8 +775,9 @@ test("each page's pane is its own: fields merged per page, its share clamped, a 
 })
 
 test("right sidebars kept by an older lasso are read as panes (Changes as the Files on what changed), and the next change keeps them so", async () => {
-  const w = world()
-  w.db.query("INSERT INTO kv (key, value) VALUES (?, ?)").run(
+  const w = await world()
+  await w.db.run(
+    "INSERT INTO kv (key, value) VALUES (?, ?)",
     "ui_state",
     JSON.stringify({
       folded: {},
@@ -793,8 +800,7 @@ test("right sidebars kept by an older lasso are read as panes (Changes as the Fi
   })
   await w.http("PATCH", "ui-state", { folded: { bots: true } })
   const kept = JSON.parse(
-    w.db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get("ui_state")!
-      .value,
+    (await w.db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", "ui_state"))!.value,
   )
   expect(kept.sidebars).toBeUndefined()
   expect(kept.panes.a1).toEqual({ tabs: ["files"], selected: "files", filesView: "changes" })

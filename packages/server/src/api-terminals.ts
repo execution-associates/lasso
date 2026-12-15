@@ -51,7 +51,7 @@ export interface TerminalDeps {
   readonly modPanes?: ModPanes
   /** Names a terminal started with a command and no title (`naming.ts`). */
   readonly naming?: {
-    readonly settings: () => { readonly terminals: boolean }
+    readonly settings: () => Promise<{ readonly terminals: boolean }>
     readonly later: (address: string, command: string, cwd: string) => Promise<void>
   }
   /** What agents' chats hold while they work (chat-queue.ts). */
@@ -315,7 +315,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         if (title !== "") labels["lasso.title"] = title
         // No title: a trivial command is its own name, any other is named in
         // the background once it runs.
-        const naming = title === "" && deps.naming?.settings().terminals ? deps.naming : undefined
+        const naming =
+          title === "" && (await deps.naming?.settings())?.terminals ? deps.naming : undefined
         const plain = naming ? trivialCommand(command) : undefined
         if (plain) labels["lasso.title"] = plain
         const params: Record<string, unknown> = { labels }
@@ -522,7 +523,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         // idle would take it: send_terminal, which its own queue takes mid-turn.
         if (address.includes("/"))
           throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
-        return { ok: true, queued: deps.queue.add(address, text) }
+        return { ok: true, queued: await deps.queue.add(address, text) }
       },
     }),
     action({
@@ -534,7 +535,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       input: S.Struct({ address: S.String, id: S.String }),
       run: async ({ address, id }) => {
         if (!deps.queue) throw new ActionError("this lasso holds no chat queue", 409)
-        const gone = deps.queue.remove(address, id)
+        const gone = await deps.queue.remove(address, id)
         if (!gone) throw new ActionError("the agent already has it", 409)
         return { ok: true, text: gone.text }
       },
