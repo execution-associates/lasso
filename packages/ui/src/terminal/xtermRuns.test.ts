@@ -14,15 +14,20 @@ describe("splitGlyphRuns", () => {
     expect(split).toContain("else if(this._lassoWasFill===this._lassoIsFill&&")
   })
 
-  test("a span ends where a fill glyph meets text", () => {
-    const code =
-      'if(q=1,!I)I=this._document.createElement("span");else if(w&&(F&&u||!F&&!u&&x.bg===t)&&x.fg===T){}' +
-      "_applyMinimumContrast(i,e,t,r){if(this._optionsService.rawOptions.minimumContrastRatio===1||Xs(r.getCode()))return!1}"
-    expect(splitGlyphRuns(code)).toContain(
-      "if(q=1,this._lassoWasFill=this._lassoIsFill,this._lassoIsFill=Xs(x.getCode()),!I)" +
-        'I=this._document.createElement("span");' +
-        "else if(this._lassoWasFill===this._lassoIsFill&&w&&(F&&u||!F&&!u&&x.bg===t)&&x.fg===T){}",
-    )
+  test("the installed renderer anchors mixed-width spans to the same grid", () => {
+    const code = splitGlyphRuns(readFileSync(path, "utf8"))
+    const helper = code.match(/let lassoEdge=0;const lassoSize=col=>\{.*?\};/)?.[0]
+    expect(helper).toBeDefined()
+    const width = helper!.match(/col\*([\w$]+)\*64/)![1]!
+    const spans = helper!.match(/([\w$]+)\[.*?\.length-1\]/)![1]!
+    const size = new Function(width, spans, `${helper}return lassoSize`)
+    const runs: { style: { width?: string } }[] = []
+    const finish = size(1000 / 119, runs)
+    for (const end of [3, 7, 81, 83, 116, 119]) {
+      runs.push({ style: {} })
+      finish(end)
+    }
+    expect(runs.reduce((sum, run) => sum + parseFloat(run.style.width!), 0)).toBe(1000)
   })
 
   test("throws when xterm's renderer is not the one it knows", () => {
