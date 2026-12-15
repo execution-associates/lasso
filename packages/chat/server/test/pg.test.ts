@@ -1,8 +1,18 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { connectDb, type Db, memoryDb, ownDb, placeholders } from "../src/pg.ts"
+import {
+  connectDb,
+  type Db,
+  memoryDb,
+  ownDb,
+  ownUrlDb,
+  pgpassFor,
+  placeholders,
+  shownUrl,
+  withPassword,
+} from "../src/pg.ts"
 
 const schema = async (db: Db) => {
   await db.exec(`
@@ -134,4 +144,68 @@ test("one process at a time owns a data folder: a second is refused, not let ove
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("a password comes from ~/.pgpass, matched as libpq matches it, and is never shown", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pgpass-"))
+  const file = join(dir, "pgpass")
+  const before = process.env.PGPASSFILE
+  process.env.PGPASSFILE = file
+  try {
+    writeFileSync(
+      file,
+      [
+        "# comment",
+        "127.0.0.1:5432:other:lasso:wrong",
+        "127.0.0.1:5432:lasso:lasso:a\\:b\\\\c:d",
+        "*:*:*:anyone:star",
+      ].join("\n"),
+    )
+    chmodSync(file, 0o600)
+    expect(pgpassFor("postgresql://lasso@127.0.0.1:5432/lasso")).toBe("a:b\\c:d")
+    expect(pgpassFor("postgresql://anyone@db.example:6000/x")).toBe("star")
+    expect(pgpassFor("postgresql://nobody@127.0.0.1/lasso")).toBeUndefined()
+    const url = withPassword("postgresql://lasso@127.0.0.1:5432/lasso")
+    expect(decodeURIComponent(new URL(url).password)).toBe("a:b\\c:d")
+    expect(shownUrl(url)).toBe("postgresql://lasso@127.0.0.1:5432/lasso")
+    // One in the URL is kept.
+    expect(withPassword("postgresql://lasso:given@127.0.0.1:5432/lasso")).toContain(":given@")
+    // A file others may read is not one to trust, as libpq does not.
+    chmodSync(file, 0o644)
+    expect(pgpassFor("postgresql://lasso@127.0.0.1:5432/lasso")).toBeUndefined()
+  } finally {
+    if (before === undefined) delete process.env.PGPASSFILE
+    else process.env.PGPASSFILE = before
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+const server = process.env.LASSO_TEST_DATABASE_URL
+
+test.skipIf(!server)("on a Postgres server, one lasso at a time owns the database", async () => {
+  const url = server as string
+  const first = await ownUrlDb(url, () => {})
+  try {
+    await expect(ownUrlDb(url, () => {}, 0)).rejects.toThrow("another lasso runs the loops")
+  } finally {
+    await first.close()
+  }
+  const second = await ownUrlDb(url, () => {})
+  await second.close()
+})
+
+test("transactions that read and write the same row lose no write", async () => {
+  const db = await fresh()
+  // Each reads the counter, then writes it one higher. PGlite runs them one
+  // at a time; on a Postgres server SERIALIZABLE and the re-runs see to it.
+  await Promise.all(
+    Array.from({ length: 12 }, () =>
+      db.tx(async () => {
+        const row = await db.get<{ n: number }>("SELECT n FROM counter WHERE id = 1")
+        await Bun.sleep(5)
+        await db.run("UPDATE counter SET n = ? WHERE id = 1", (row?.n ?? 0) + 1)
+      }),
+    ),
+  )
+  expect(await db.get("SELECT n FROM counter WHERE id = 1")).toEqual({ n: 12 })
 })

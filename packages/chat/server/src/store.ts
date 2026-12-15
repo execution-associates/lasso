@@ -23,7 +23,7 @@ import { ApiError, invalid, notFound } from "./errors.ts"
 import { Files } from "./files.ts"
 import { cleanAttr, cleanText, hashToken, neutralizeBody, newId, newToken, oneLine } from "./ids.ts"
 import { Jobs } from "./jobs.ts"
-import type { Db } from "./pg.ts"
+import { type Db, isConflict } from "./pg.ts"
 import { isZone, minuteOfDay, nextClockTime } from "./tz.ts"
 
 export interface StoreOptions {
@@ -1128,6 +1128,8 @@ export class Store {
   async sweepPresence(): Promise<number> {
     const wake: string[] = []
     const gone = await this.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      wake.length = 0
       const rows = await this.db.all<{ id: string }>(
         "UPDATE chat_bots SET presence = 0 WHERE presence = 1 AND (channel_seen_at IS NULL OR channel_seen_at <= ?) RETURNING id",
         this.now() - CONNECTED_MS,
@@ -1181,6 +1183,8 @@ export class Store {
   async claim(botId: string, session: string): Promise<BotEvent | null> {
     const dropped: string[] = []
     const event = await this.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      dropped.length = 0
       dropped.push(...(await this.markSeen(botId)))
       await this.db.run(
         `UPDATE chat_bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
@@ -1374,6 +1378,8 @@ export class Store {
   async ack(botId: string, ids: readonly number[]): Promise<number> {
     const people = new Set<string>()
     const n = await this.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      people.clear()
       let acked = 0
       for (const id of ids) {
         const e = await this.db.get<BotEventRow>(
@@ -2062,7 +2068,8 @@ export class Store {
             this.now(),
           )
         ).changes
-      } catch {
+      } catch (err) {
+        if (isConflict(err)) throw err
         // The bot has since asked again under the same dedupe_key.
         throw new ApiError(
           409,

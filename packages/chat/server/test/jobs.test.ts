@@ -262,7 +262,7 @@ describe("the runner", () => {
     const job = (await create({ cron: "* * * * *" })).json.job
     await h.claim(w.jess.token)
     // A second Chat process on the same database.
-    const db = await connectDb(h.socketFolder)
+    const db = await connectDb(h.address)
     const clock = () => Date.now() + h.clock.offset
     const otherStore = new Store(db, { now: clock, jobOfflineMs: OFFLINE, dataDir: h.dir })
     const other = new Runner(otherStore, new Notifier(otherStore), 5000)
@@ -570,7 +570,7 @@ describe("a one-off (once_at)", () => {
     await fireAt("2026-06-03T09:00:02-07:00")
     expect(await jobEvents(job.id)).toHaveLength(1)
     await h.runner.stop()
-    const db = await connectDb(h.socketFolder)
+    const db = await connectDb(h.address)
     const clock = () => Date.now() + h.clock.offset
     const store = new Store(db, { now: clock, jobOfflineMs: OFFLINE, dataDir: h.dir })
     const runner = new Runner(store, new Notifier(store), 5000)

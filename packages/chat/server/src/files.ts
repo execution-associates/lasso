@@ -140,6 +140,25 @@ export class Files {
       size: bytes.byteLength,
       kind: found.kind,
     }
+    // Written before its row, and taken away again should the row not be
+    // made: the transaction may run more than once (pg.ts), the file must not.
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" })
+    try {
+      await this.insertRow(id, row, owner)
+    } catch (err) {
+      rmSync(this.path(id), { force: true })
+      throw err
+    }
+    return row
+  }
+
+  /** The row of an attachment whose file is written, within the person's quota. */
+  private async insertRow(
+    id: string,
+    row: Attachment,
+    owner: { personId: string; role: "person" | "bot"; botId?: string; conversation?: string },
+  ): Promise<void> {
     await this.store.tx(async () => {
       const used = (await this.db.get<{ n: number; bytes: number }>(
         "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM chat_attachments WHERE person_id = ?",
@@ -167,10 +186,7 @@ export class Files {
         this.store.clock(),
         this.store.iso(),
       )
-      mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-      writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" })
     })
-    return row
   }
 
   /** A person's upload. It is theirs alone until a message of theirs takes it. */

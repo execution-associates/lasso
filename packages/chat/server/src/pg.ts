@@ -1,18 +1,29 @@
-// Lasso's database: PGlite (Postgres in WebAssembly), which one process owns
-// and serves on a Unix socket; every caller, the owner included, talks to it
-// over that socket with node-postgres. docs/spikes/pglite.md says why: a query
-// made on the PGlite instance directly would run inside whichever socket
-// client's transaction is open.
+// Lasso's database, through node-postgres: a Postgres server at a URL
+// (LASSO_DATABASE_URL), or else PGlite (Postgres in WebAssembly), which one
+// process owns and serves on a Unix socket that every caller, the owner
+// included, talks to. docs/spikes/pglite.md says why: a query made on the
+// PGlite instance directly would run inside whichever socket client's
+// transaction is open.
 //
-// The socket runs one client's transaction to its end before any other
-// client's statements, so a transaction here is serializable, and a query on
-// another connection while one is open waits for it. `tx` therefore carries
-// its connection in AsyncLocalStorage: every query made inside it, through
-// any `Db`, joins it.
+// The PGlite socket runs one client's transaction to its end before any other
+// client's statements, so a transaction there is serializable. On a Postgres
+// server a transaction is SERIALIZABLE too, and is run again when Postgres
+// refuses it for a conflict: the code reads as if transactions ran one at a
+// time on either. `tx` carries its connection in AsyncLocalStorage: every
+// query made inside it, through any `Db`, joins it.
 import { AsyncLocalStorage } from "node:async_hooks"
 import { dlopen, FFIType } from "bun:ffi"
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { PGlite } from "@electric-sql/pglite"
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket"
@@ -106,18 +117,66 @@ interface Open {
 /** The transaction open in this async context, across every Db. */
 const current = new AsyncLocalStorage<Open>()
 
-/** A Db on a pool of connections to a PGlite socket (or any Postgres). */
-export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () => {}): Db {
+/** Postgres's codes for a transaction worth running again: a serialization failure, a deadlock. */
+const CONFLICT = new Set(["40001", "40P01"])
+/**
+ * Whether `err` is Postgres refusing a transaction for a conflict, which `tx`
+ * runs again: a catch inside a transaction throws it on rather than turning
+ * it into another error.
+ */
+export const isConflict = (err: unknown): boolean => {
+  const code = (err as { code?: unknown } | null)?.code
+  return typeof code === "string" && CONFLICT.has(code)
+}
+
+/** How many times a transaction Postgres refused is run, in all. */
+const ATTEMPTS = 8
+
+/**
+ * A Db on a pool of connections: to a PGlite socket (`server` false), or to a
+ * Postgres server, where transactions are SERIALIZABLE and run again on a
+ * conflict, so `fn` may run more than once.
+ */
+export function poolDb(
+  pool: pg.Pool,
+  onClose: () => Promise<void> = async () => {},
+  options: { server?: boolean } = {},
+): Db {
+  const server = options.server === true
+  // A connection Postgres closes while idle (a restart) is replaced; unheard,
+  // its error would end the process.
+  pool.on("error", (error) => console.log(`database: ${error.message}`))
   // pglite-socket keeps one connection's messages together only inside a
   // transaction: outside one, two connections' Parse/Bind/Execute interleave
   // ("bind message supplies 2 parameters, but prepared statement requires 1").
-  // So a query on its own runs in a transaction of its own.
+  // So there a query on its own runs in a transaction of its own.
   const query = (sql: string, params: Param[]) => {
-    const run = (client: pg.PoolClient) => client.query(placeholders(sql), params.map(value))
+    const text = placeholders(sql)
+    const values = params.map(value)
     const open = current.getStore()
-    return open?.live
-      ? run(open.client)
-      : db.tx(async () => run((current.getStore() as Open).client))
+    if (open?.live) return open.client.query(text, values)
+    if (server) return pool.query(text, values)
+    return db.tx(async () => (current.getStore() as Open).client.query(text, values))
+  }
+  const attempt = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const client = await pool.connect()
+    const open: Open = { client, live: true, committed: [] }
+    let result: T
+    try {
+      await client.query(server ? "BEGIN ISOLATION LEVEL SERIALIZABLE" : "BEGIN")
+      result = await current.run(open, fn)
+      await client.query("COMMIT")
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {})
+      throw err
+    } finally {
+      // Work the transaction started and did not wait for (a `void` call)
+      // goes on outside it, on the pool.
+      open.live = false
+      client.release()
+    }
+    for (const after of open.committed) after()
+    return result
   }
   const db: Db = {
     async get<T>(sql: string, ...params: Param[]) {
@@ -136,24 +195,15 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
     },
     async tx<T>(fn: () => Promise<T>) {
       if (current.getStore()?.live) return fn()
-      const client = await pool.connect()
-      const open: Open = { client, live: true, committed: [] }
-      let result: T
-      try {
-        await client.query("BEGIN")
-        result = await current.run(open, fn)
-        await client.query("COMMIT")
-      } catch (err) {
-        await client.query("ROLLBACK").catch(() => {})
-        throw err
-      } finally {
-        // Work the transaction started and did not wait for (a `void` call)
-        // goes on outside it, on the pool.
-        open.live = false
-        client.release()
+      for (let n = 1; ; n++) {
+        try {
+          return await attempt(fn)
+        } catch (err) {
+          if (!server || n >= ATTEMPTS || !isConflict(err)) throw err
+          // A little apart, so the transactions that met do not meet again.
+          await Bun.sleep(Math.random() * 10 * n)
+        }
       }
-      for (const after of open.committed) after()
-      return result
     },
     afterCommit(fn: () => void) {
       const open = current.getStore()
@@ -166,6 +216,144 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
     },
   }
   return db
+}
+
+/** Whether `where` is a Postgres URL rather than a socket's folder. */
+export const isUrl = (where: string): boolean => /^postgres(ql)?:\/\//.test(where)
+
+/** The URL to show: no password. */
+export function shownUrl(url: string): string {
+  try {
+    const u = new URL(url)
+    u.password = ""
+    return u.toString()
+  } catch {
+    return "the database URL"
+  }
+}
+
+/**
+ * The password `~/.pgpass` (or `$PGPASSFILE`) holds for `url`'s host, port,
+ * database and user, matched as libpq matches them; a file others may read
+ * is ignored, as libpq ignores it.
+ */
+export function pgpassFor(url: string): string | undefined {
+  const file = process.env.PGPASSFILE || join(homedir(), ".pgpass")
+  let text: string
+  try {
+    if ((statSync(file).mode & 0o077) !== 0) return undefined
+    text = readFileSync(file, "utf8")
+  } catch {
+    return undefined
+  }
+  const u = new URL(url)
+  const user = decodeURIComponent(u.username)
+  const want = [
+    u.hostname || "localhost",
+    u.port || "5432",
+    decodeURIComponent(u.pathname.slice(1)) || user,
+    user,
+  ]
+  for (const line of text.split("\n")) {
+    if (line.trim() === "" || line.startsWith("#")) continue
+    const fields: string[] = []
+    let field = ""
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i] as string
+      if (c === "\\" && i + 1 < line.length) field += line[++i]
+      else if (c === ":" && fields.length < 4) {
+        fields.push(field)
+        field = ""
+      } else field += c
+    }
+    fields.push(field)
+    if (fields.length < 5) continue
+    if (want.every((v, i) => fields[i] === "*" || fields[i] === v)) return fields[4]
+  }
+  return undefined
+}
+
+/**
+ * `url` with its password from `~/.pgpass` when it names none: what node-
+ * postgres and DBOS connect with, so neither reads the file (node-postgres's
+ * own reading of it is going away). Never shown: `shownUrl` is.
+ */
+export function withPassword(url: string): string {
+  const u = new URL(url)
+  if (u.password) return url
+  const password = pgpassFor(url)
+  if (password === undefined) return url
+  u.password = password
+  return u.toString()
+}
+
+/** A pool on the Postgres server at `url`. */
+export function urlPool(url: string, max = 10): pg.Pool {
+  return new pg.Pool({
+    connectionString: withPassword(url),
+    max,
+    connectionTimeoutMillis: 10_000,
+    types,
+  })
+}
+
+/** A Db on the Postgres server at `url`. */
+export const urlDb = (url: string, max = 10, onClose?: () => Promise<void>): Db =>
+  poolDb(urlPool(url, max), onClose, { server: true })
+
+/** Every lasso's key for the lock its database's owner holds (`ownUrlDb`). */
+const OWNER_LOCK = 0x6c6173736f
+
+/**
+ * The Postgres server at `url`, for the lasso that runs the loops: it holds
+ * a lock in the database for as long as it runs, so a second owner is
+ * refused, as PGlite's folder lock refuses one. `lost` is called should the
+ * lock's connection end under it (Postgres restarted): the lock went with it.
+ */
+export async function ownUrlDb(
+  url: string,
+  lost: (why: string) => void,
+  waitMs = 60_000,
+): Promise<Db> {
+  // At boot the server may start after lasso: it is waited for, a while,
+  // rather than failed at once (and restarted until systemd gives up).
+  const until = Date.now() + waitMs
+  let holder: pg.Client
+  for (;;) {
+    holder = new pg.Client({ connectionString: withPassword(url), connectionTimeoutMillis: 10_000 })
+    try {
+      await holder.connect()
+      break
+    } catch (error) {
+      await holder.end().catch(() => {})
+      const why = error instanceof Error ? error.message : String(error)
+      // A refused password or a missing database is not a server starting up.
+      const code = (error as { code?: unknown }).code
+      const fatal = typeof code === "string" && /^(28|3D)/.test(code)
+      if (fatal || Date.now() >= until) {
+        throw new Error(`cannot reach the database at ${shownUrl(url)}: ${why}`)
+      }
+      await Bun.sleep(2000)
+    }
+  }
+  const got = await holder.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [
+    OWNER_LOCK,
+  ])
+  if (!got.rows[0]?.ok) {
+    await holder.end()
+    throw new Error(`another lasso runs the loops on the database at ${shownUrl(url)}`)
+  }
+  let closing = false
+  holder.on("error", (error) => {
+    if (!closing) lost(error.message)
+  })
+  holder.on("end", () => {
+    if (!closing) lost("its connection closed")
+  })
+  return urlDb(url, 10, async () => {
+    closing = true
+    await holder.end().catch(() => {})
+  })
 }
 
 /** A pool on the socket in `folder`. */
@@ -271,11 +459,66 @@ export async function ownDb(options: {
 
 const templates = new Map<(db: Db) => Promise<void>, Promise<Blob>>()
 
+const serverTemplates = new Map<(db: Db) => Promise<void>, Promise<string>>()
+
 /**
- * A database in memory, for tests: a copy of one `setup` made once per
- * process (its schema), served on a socket of its own.
+ * A database of its own on the Postgres server at `base` (tests): a copy of
+ * one made by `setup` once per process, dropped when the Db closes.
  */
-export async function memoryDb(setup: (db: Db) => Promise<void>): Promise<Db> {
+async function serverScratch(
+  base: string,
+  setup: (db: Db) => Promise<void>,
+): Promise<{ db: Db; address: string }> {
+  const named = (name: string) => {
+    const u = new URL(base)
+    u.pathname = `/${name}`
+    return u.toString()
+  }
+  const admin = async <T>(fn: (client: pg.Client) => Promise<T>): Promise<T> => {
+    const client = new pg.Client({ connectionString: base })
+    await client.connect()
+    try {
+      return await fn(client)
+    } finally {
+      await client.end()
+    }
+  }
+  let template = serverTemplates.get(setup)
+  if (!template) {
+    template = (async () => {
+      const name = `lasso_tpl_${process.pid}_${serverTemplates.size}`
+      await admin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`))
+      await admin((c) => c.query(`CREATE DATABASE ${name}`))
+      const db = urlDb(named(name), 2)
+      await setup(db)
+      await db.close()
+      return name
+    })()
+    serverTemplates.set(setup, template)
+  }
+  const tpl = await template
+  const name = `lasso_t_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
+  // One copy of a template at a time: Postgres refuses a second while the first is made.
+  copying = copying.then(() => admin((c) => c.query(`CREATE DATABASE ${name} TEMPLATE ${tpl}`)))
+  await copying
+  const address = named(name)
+  const db = urlDb(address, 10, async () => {
+    await admin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)).catch(() => {})
+  })
+  return { db, address }
+}
+let copying: Promise<unknown> = Promise.resolve()
+
+/**
+ * A database for a test, made by `setup` (its schema): on the Postgres server
+ * at `LASSO_TEST_DATABASE_URL` when that is set, else PGlite in memory on a
+ * socket of its own. `address` is where another Db connects (`connectDb`).
+ */
+export async function scratchDb(
+  setup: (db: Db) => Promise<void>,
+): Promise<{ db: Db; address: string }> {
+  const base = process.env.LASSO_TEST_DATABASE_URL
+  if (base) return serverScratch(base, setup)
   let template = templates.get(setup)
   if (!template) {
     template = (async () => {
@@ -290,11 +533,27 @@ export async function memoryDb(setup: (db: Db) => Promise<void>): Promise<Db> {
     templates.set(setup, template)
   }
   const folder = join(tmpdir(), `lasso-db-${process.pid}-${crypto.randomUUID().slice(0, 8)}`)
-  return (await ownDb({ socketFolder: folder, load: await template })).db
+  return { db: (await ownDb({ socketFolder: folder, load: await template })).db, address: folder }
 }
 
-/** A Db on the socket another process serves in `socketFolder`. */
-export async function connectDb(socketFolder: string, max = 4): Promise<Db> {
+/** A database for a test, made by `setup` (scratchDb). */
+export const memoryDb = async (setup: (db: Db) => Promise<void>): Promise<Db> =>
+  (await scratchDb(setup)).db
+
+/**
+ * A Db on the database at `where`: a Postgres URL, or the folder of the
+ * socket another process serves PGlite on.
+ */
+export async function connectDb(where: string, max = 4): Promise<Db> {
+  if (isUrl(where)) {
+    const db = urlDb(where, max)
+    await db.get("SELECT 1").catch(async (error: Error) => {
+      await db.close()
+      throw new Error(`cannot reach the database at ${shownUrl(where)}: ${error.message}`)
+    })
+    return db
+  }
+  const socketFolder = where
   if (!existsSync(join(socketFolder, SOCKET))) {
     throw new Error(`no database is served at ${socketFolder}: is lasso running?`)
   }

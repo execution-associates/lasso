@@ -264,6 +264,8 @@ export class Jobs {
   dispatch: Dispatch = (_key, firing) => this.carryOut(firing)
   /** When set, each run's end is the watcher's to see, not `sweepRuns`'s. */
   watcher: RunWatcher | undefined
+  /** Told, once the change commits, that a run ended before its watcher gave it up. */
+  runEnded: RunWatcher | undefined
   private readonly offlineMs: number
   private readonly graceMs: number
   private readonly onceGraceMs: number
@@ -455,6 +457,7 @@ export class Jobs {
       )
       if (command === null && row.command !== null) {
         // No longer a watch: whatever run it had is nobody's, and its failures are forgotten.
+        this.ended(row)
         await this.db.run(
           "UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL, fail_streak = 0 WHERE id = ?",
           row.id,
@@ -467,6 +470,7 @@ export class Jobs {
   async delete(botId: string, ref: string): Promise<void> {
     await this.store.tx(async () => {
       const row = await this.row(botId, ref)
+      this.ended(row)
       await this.db.run("DELETE FROM chat_jobs WHERE id = ?", row.id)
       // What it had queued goes with it.
       await this.db.run(
@@ -791,6 +795,13 @@ export class Jobs {
 
   // ---- watches -----------------------------------------------------------
 
+  /** Tells `runEnded` of the run `row` had, if any, after the open transaction commits. */
+  private ended(row: { id: string; run_id: string | null }): void {
+    const told = this.runEnded
+    const run = row.run_id
+    if (told && run !== null) this.db.afterCommit(() => void told({ job: row.id, run }))
+  }
+
   private async clearRun(jobId: string): Promise<void> {
     await this.db.run(
       "UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL WHERE id = ?",
@@ -915,6 +926,7 @@ export class Jobs {
   ): Promise<boolean> {
     const at = this.store.iso()
     const trigger = row.run_trigger ?? "schedule"
+    this.ended(row)
     let entry: WatchEntry | undefined
     let streak = 0
     let status: string
@@ -1001,6 +1013,8 @@ export class Jobs {
     const now = this.store.clock()
     const bots = new Set<string>()
     const n = await this.store.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      bots.clear()
       const dropped = (
         await this.db.run(
           `UPDATE chat_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
@@ -1071,6 +1085,8 @@ export class Jobs {
     if (deadline.state === "gone" || now < deadline.until) return false
     let woke: string | undefined
     const ended = await this.store.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      woke = undefined
       if (deadline.state === "queued") {
         return (
           (

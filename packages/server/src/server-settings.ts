@@ -322,6 +322,9 @@ export async function startSettings(
   const imported: Array<string> = []
   const unused: Array<string> = []
   const values = await db.tx(async () => {
+    // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+    imported.length = 0
+    unused.length = 0
     const seen = await readJson(db, importedKey)
     const values = new Map<string, string>()
     for (const setting of serverSettings) {

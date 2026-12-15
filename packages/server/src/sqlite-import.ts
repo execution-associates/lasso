@@ -59,7 +59,7 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
     } else if (seen.value !== stamp(path)) {
       throw new Error(
         `${path} changed after it was copied into this database on ${done.value}: a lasso before 10 ran on it, and what it wrote is not here. ` +
-          `To keep what that lasso wrote, move the pg folder beside it aside and start again: lasso.db is copied anew. ` +
+          `To keep what that lasso wrote, start again on an empty database (move the pg folder beside it aside, or on a Postgres server, a new database): lasso.db is copied anew. ` +
           `To keep this database instead, move lasso.db aside.`,
       )
     }
@@ -89,6 +89,8 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
        ORDER BY c.oid`,
     )
     await db.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      copied = 0
       for (const { table_name: table } of tables) {
         if (!has(table)) continue
         const theirs = new Set(

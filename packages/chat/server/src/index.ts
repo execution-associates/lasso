@@ -4,13 +4,20 @@ export { migrateChat } from "./db.ts"
 export {
   connectDb,
   type Db,
+  isConflict,
+  isUrl,
   memoryDb,
   migrate,
   type Owned,
   ownDb,
+  ownUrlDb,
   type Param,
   placeholders,
   SOCKET,
+  scratchDb,
+  shownUrl,
+  urlDb,
+  withPassword,
 } from "./pg.ts"
 export { CronError, nextFire, nextFires, parseCron } from "./cron.ts"
 export { ApiError } from "./errors.ts"

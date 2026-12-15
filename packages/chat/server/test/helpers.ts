@@ -2,12 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BotEvent } from "@lasso/chat-protocol"
-import { migrateChat, ownDb, type Running, type ServeOptions, serve } from "../src/index.ts"
+import { migrateChat, type Running, type ServeOptions, scratchDb, serve } from "../src/index.ts"
 
 export interface Harness extends Running {
   dir: string
-  /** Where the database's socket is: another process connects there (`connectDb`). */
-  socketFolder: string
+  /** Where the database is (a socket's folder, or a Postgres URL): another Db connects there (`connectDb`). */
+  address: string
   /** The test's clock: add milliseconds to move time forward. */
   clock: { offset: number }
   call(
@@ -30,24 +30,11 @@ export interface Harness extends Running {
   close(): Promise<void>
 }
 
-let schema: Promise<Blob> | undefined
-/** A database with chat's tables, made once per test process; each harness loads a copy. */
-function chatSchema(): Promise<Blob> {
-  schema ??= (async () => {
-    const made = await ownDb({ socketFolder: join(tmpdir(), `chat-schema-${process.pid}`) })
-    await migrateChat(made.db)
-    const dump = await made.pglite.dumpDataDir("none")
-    await made.db.close()
-    return dump
-  })()
-  return schema
-}
-
 export async function harness(options: Partial<ServeOptions> = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "chat-test-"))
-  const socketFolder = join(dir, "pg-socket")
-  // The database outlives the server: `down` and `up` restart the server on it.
-  const { db } = await ownDb({ socketFolder, load: await chatSchema() })
+  // A copy of one database with chat's tables (scratchDb). It outlives the
+  // server: `down` and `up` restart the server on it.
+  const { db, address } = await scratchDb(migrateChat)
   const clock = { offset: 0 }
   const pushes: Harness["pushes"] = []
   const pushStatus = { code: 201 }
@@ -93,7 +80,7 @@ export async function harness(options: Partial<ServeOptions> = {}): Promise<Harn
   const h: Harness = {
     ...running,
     dir,
-    socketFolder,
+    address,
     clock,
     pushes,
     pushStatus,

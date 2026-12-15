@@ -84,6 +84,14 @@ trap cleanup EXIT INT TERM
 if [ -n "$with_server" ]; then
   command -v bun >/dev/null || { echo "dev: --server needs bun on this machine" >&2; exit 1; }
   sport=$(free_port 8291 8389) || { echo "dev: no free loopback port in 8291-8389" >&2; exit 1; }
+  # Production's database: its Postgres server, when /etc/lasso.env names one
+  # (the password is in ~/.pgpass, not the URL); else its PGlite socket.
+  if [ -z "${LASSO_DATABASE_URL:-}" ] && [ -r /etc/lasso.env ]; then
+    url=$(sed -n 's/^LASSO_DATABASE_URL=//p' /etc/lasso.env | tail -n 1)
+    url=${url#\"}
+    url=${url%\"}
+    [ -n "$url" ] && export LASSO_DATABASE_URL="$url"
+  fi
   # bun --watch restarts it on every server edit. LASSO_RUNNER=0: production
   # keeps the bot supervisor, notifications and chat's loops (lease.ts), and
   # alone brings settings into the database; this one reads production's settings

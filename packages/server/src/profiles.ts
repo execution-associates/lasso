@@ -11,7 +11,7 @@
 // straight in. A value is kept in the database's `secrets` table under a name of
 // its own, never in the profiles' kv entry and never in an API answer: the
 // profile only says one is there (`authTokenSet`).
-import type { Db } from "@lasso/chat-server/pg"
+import { type Db, isConflict } from "@lasso/chat-server/pg"
 import type { Profile } from "@lasso/protocol"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { findModel, listProviders } from "./llm/providers.ts"
@@ -317,7 +317,8 @@ async function migrateProfilesNow(
         haiku,
       })
       made.push(name)
-    } catch {
+    } catch (err) {
+      if (isConflict(err)) throw err
       // A profile that cannot be said this way is left behind.
     }
   }

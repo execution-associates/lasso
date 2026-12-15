@@ -2,10 +2,12 @@
 // each job firing is a workflow named for it, so one begun before a crash is
 // finished after it, once; each watch run is a workflow that sees it to its
 // end; and Claude Code updates are a daily schedule. When to fire stays in
-// SQL (chat's `fireDue`). DBOS keeps its own PGlite in `state/dbos`, beside
-// lasso's, under the same lock (only the owner opens either).
+// SQL (chat's `fireDue`). On Postgres (LASSO_DATABASE_URL) DBOS keeps its
+// tables in lasso's database, in the schema `dbos`, and wakes on Postgres's
+// notifications; on PGlite it has a PGlite of its own in `state/dbos`, beside
+// lasso's, under the same lock (only the owner opens either), and polls.
 import type { Dispatch, Fired, Firing, Jobs, RunWatcher } from "@lasso/chat-server"
-import { pgliteAssets } from "@lasso/chat-server/pg"
+import { pgliteAssets, withPassword } from "@lasso/chat-server/pg"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
 import { pglite } from "effect-dbos/pglite"
@@ -51,6 +53,9 @@ const DeadlineSchema = Schema.Union([
 /** A step's database work is tried again, a few times, before the workflow fails. */
 const retry = { maxAttempts: 4, intervalSeconds: 1, backoffRate: 2 }
 
+/** What a watch run's workflow hears when the run ends before its deadline (Jobs' `runEnded`). */
+const ENDED = "ended"
+
 /** Sees a watch run to its end: gives it up at its deadline unless it ended before. */
 const watchRun = Durable.workflow("watch-run", {
   input: RunSchema,
@@ -67,7 +72,9 @@ const watchRun = Durable.workflow("watch-run", {
         if (seen.state === "gone") return
         const now = yield* Durable.now
         if (now < seen.until) {
-          yield* Durable.sleep(seen.until - now)
+          // Woken early when the run ends (or its deadline may have moved);
+          // either way it looks again.
+          yield* Durable.receive(Schema.Null, { topic: ENDED, timeout: seen.until - now })
           continue
         }
         yield* Durable.step(
@@ -129,30 +136,49 @@ export interface DurableWork {
   readonly dispatch: Dispatch
   /** Starts the workflow that sees a run to its end, unless it is running: Jobs' `watcher`. */
   readonly watch: RunWatcher
+  /** Tells a run's workflow that the run ended: Jobs' `runEnded`. */
+  readonly ended: RunWatcher
   /** Moves the daily schedule to the chosen time and zone, when they changed. */
   readonly schedule: (time: string, timezone: string) => Promise<void>
   /** Lets running steps finish, within a few seconds, and closes DBOS's database. */
   readonly close: () => Promise<void>
 }
 
-/** Launches DBOS on its PGlite in `dataDir`. */
+/**
+ * Launches DBOS: in lasso's Postgres at `url` when there is one, else on a
+ * PGlite of its own in `dataDir`.
+ */
 export async function startDurable(options: {
-  readonly dataDir: string
+  readonly database: { readonly url: string } | { readonly dataDir: string }
   readonly jobs: Jobs
   readonly updates: ClaudeUpdates
   readonly log: (line: string) => void
 }): Promise<DurableWork> {
   const { jobs, log } = options
-  const worker = pglite(
-    {
-      dataDir: options.dataDir,
-      name: "lasso",
-      applicationVersion: APPLICATION_VERSION,
-      // A release binary has no PGlite files on disk: it carries them (pg.ts).
-      pglite: await pgliteAssets(),
-    },
-    [jobFire, watchRun, claudeUpdates],
-    { shutdownTimeout: "5 seconds" },
+  const workflows = [jobFire, watchRun, claudeUpdates]
+  const worker = (
+    "url" in options.database
+      ? Durable.layer(
+          {
+            name: "lasso",
+            applicationVersion: APPLICATION_VERSION,
+            // The password from ~/.pgpass, as lasso's own pools take it (pg.ts).
+            systemDatabaseUrl: withPassword(options.database.url),
+          },
+          workflows,
+          { shutdownTimeout: "5 seconds" },
+        )
+      : pglite(
+          {
+            dataDir: options.database.dataDir,
+            name: "lasso",
+            applicationVersion: APPLICATION_VERSION,
+            // A release binary has no PGlite files on disk: it carries them (pg.ts).
+            pglite: await pgliteAssets(),
+          },
+          workflows,
+          { shutdownTimeout: "5 seconds" },
+        )
   ).pipe(Layer.provide(Layer.succeed(Work, { jobs, updates: options.updates })))
   const runtime = ManagedRuntime.make(worker)
   await runtime.runPromise(Effect.void)
@@ -184,6 +210,13 @@ export async function startDurable(options: {
       .catch((error: unknown) => log(`durable: watch-${run} not started: ${error}`))
   }
 
+  const ended: RunWatcher = async ({ run }) => {
+    // A run whose workflow is already done (or was never started) has no one to tell.
+    await runtime
+      .runPromise(Durable.send(`watch-${run}`, Schema.Null, null, { topic: ENDED }))
+      .catch(() => {})
+  }
+
   let scheduled = ""
   const schedule = async (time: string, timezone: string): Promise<void> => {
     const want = `${time} ${timezone}`
@@ -203,6 +236,7 @@ export async function startDurable(options: {
   return {
     dispatch,
     watch,
+    ended,
     schedule,
     close: () => runtime.dispose(),
   }

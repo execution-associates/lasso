@@ -12,7 +12,7 @@
 //
 // A subscription's endpoint is a bearer capability to push to that device:
 // it is never returned to a client and never logged.
-import type { Db } from "@lasso/chat-server/pg"
+import { type Db, isConflict } from "@lasso/chat-server/pg"
 import type { Fleet, InboxItem, Terminal } from "@lasso/protocol"
 import { inboxTag, lassoAnswersTrust, parseQuestion } from "@lasso/protocol"
 import type { Chat } from "./chat.ts"
@@ -167,6 +167,7 @@ export class AdminPush {
       try {
         await this.chat.notifier.subscribe({ personId: person, deviceId: id }, input)
       } catch (error) {
+        if (isConflict(error)) throw error
         if (!same) await this.chat.store.revokeDevice(id)
         throw new PushError(error instanceof Error ? error.message : "not a push subscription")
       }

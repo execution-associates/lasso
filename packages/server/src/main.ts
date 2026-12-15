@@ -73,7 +73,7 @@ import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
-import { backUpDatabase, openStore, stateDir } from "./store.ts"
+import { backUpDatabase, databaseUrl, openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files, type OpenRequest } from "./files.ts"
 import { pageActions, servePage } from "./pages.ts"
@@ -257,15 +257,20 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
   })
 }
 
-// The lasso that runs the loops owns the database and serves it; a dev
-// server beside it (LASSO_RUNNER=0) connects to production's.
-const store = await openStore({ owner: process.env.LASSO_RUNNER !== "0" }).catch(
-  (error: unknown) => {
-    // Said plainly: it says what to do about it.
-    console.error(`lasso: ${error instanceof Error ? error.message : error}`)
+// The lasso that runs the loops owns the database (and on PGlite serves it);
+// a dev server beside it (LASSO_RUNNER=0) connects to production's.
+const store = await openStore({
+  owner: process.env.LASSO_RUNNER !== "0",
+  // The owner's lock went with its connection: the next start takes it again.
+  lost: (why) => {
+    console.error(`lasso: lost the database's owner lock (${why}); exiting to start again`)
     process.exit(1)
   },
-)
+}).catch((error: unknown) => {
+  // Said plainly: it says what to do about it.
+  console.error(`lasso: ${error instanceof Error ? error.message : error}`)
+  process.exit(1)
+})
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const drafts = new Drafts()
@@ -637,7 +642,9 @@ const claudeUpdates = new ClaudeUpdates({
 let durable: DurableWork | undefined
 const durableStarting = runsLoops
   ? startDurable({
-      dataDir: join(stateDir(), "dbos"),
+      database: databaseUrl()
+        ? { url: databaseUrl() as string }
+        : { dataDir: join(stateDir(), "dbos") },
       jobs: chat.store.jobs,
       updates: claudeUpdates,
       log: (line) => console.log(line),
@@ -646,6 +653,7 @@ const durableStarting = runsLoops
         durable = work
         chat.store.jobs.dispatch = work.dispatch
         chat.store.jobs.watcher = work.watch
+        chat.store.jobs.runEnded = work.ended
         return work
       })
       .catch((error: unknown) => {

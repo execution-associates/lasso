@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 /**
- * `chat`: the admin CLI. It connects to the socket lasso serves its database
- * on (`LASSO_CHAT_SOCKET`, default lasso's own `pg-socket`; chat's tables
- * live in that database), so whoever can reach that socket, which only
+ * `chat`: the admin CLI. It connects to lasso's database (chat's tables live
+ * there): the Postgres server at `LASSO_DATABASE_URL`, as lasso does, else
+ * the socket lasso serves its PGlite on (`LASSO_CHAT_SOCKET`, default
+ * lasso's own `pg-socket`). Whoever can reach the database, which only
  * lasso's user can, is the administrator; there is no admin route to guard.
  * A running lasso sees every change on its next request.
  *
@@ -14,15 +15,14 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { ApiError, connectDb, type Db, Store } from "@lasso/chat-server"
 
-/** The folder of the socket lasso serves its database on: the same default lasso uses. */
-const DEFAULT_SOCKET = (() => {
-  if (process.env.LASSO_STATE_DIR) return join(process.env.LASSO_STATE_DIR, "pg-socket")
+/** Lasso's state folder: the same default lasso uses. */
+const STATE = (() => {
+  if (process.env.LASSO_STATE_DIR) return process.env.LASSO_STATE_DIR
   const state = join(homedir(), ".lasso", "state")
   // An install whose state is still in ~/.lasso/next (store.ts in lasso's server).
   const earlier = join(homedir(), ".lasso", "next")
   const holds = (d: string) => existsSync(join(d, "pg")) || existsSync(join(d, "lasso.db"))
-  const dir = !holds(state) && holds(earlier) ? earlier : state
-  return join(dir, "pg-socket")
+  return !holds(state) && holds(earlier) ? earlier : state
 })()
 
 const USAGE = `usage: chat <command>
@@ -49,9 +49,10 @@ const USAGE = `usage: chat <command>
   list                                  people, bots, grants and devices (never tokens)
 
 <person> is a person's id, or their name when it is unique.
-The database is the one a running lasso serves on the socket in $LASSO_CHAT_SOCKET (default:
-lasso's, $LASSO_STATE_DIR/pg-socket, ~/.lasso/state/pg-socket); attachments are in
-$LASSO_CHAT_DATA (default: the folder that holds the socket's, as lasso keeps them).`
+The database is lasso's: the Postgres server at $LASSO_DATABASE_URL, else the one a running
+lasso serves on the socket in $LASSO_CHAT_SOCKET (default: lasso's, $LASSO_STATE_DIR/pg-socket,
+~/.lasso/state/pg-socket). Attachments are in $LASSO_CHAT_DATA (default: lasso's state folder,
+or the folder that holds $LASSO_CHAT_SOCKET).`
 
 async function main(argv: string[]): Promise<number> {
   // These take the next argument; every other flag stands alone.
@@ -79,15 +80,18 @@ async function main(argv: string[]): Promise<number> {
     if (!value) throw new UsageError()
     return value
   }
-  const socket = process.env.LASSO_CHAT_SOCKET || DEFAULT_SOCKET
+  const url = process.env.LASSO_DATABASE_URL?.trim()
+  const socket = process.env.LASSO_CHAT_SOCKET || join(STATE, "pg-socket")
   let db: Db
   try {
-    db = await connectDb(socket, 1)
+    db = await connectDb(url || socket, 1)
   } catch (err) {
     console.error(`chat: ${err instanceof Error ? err.message : String(err)}`)
     return 1
   }
-  const store = new Store(db, { dataDir: process.env.LASSO_CHAT_DATA || dirname(socket) })
+  const store = new Store(db, {
+    dataDir: process.env.LASSO_CHAT_DATA || (url ? STATE : dirname(socket)),
+  })
   try {
     switch (`${a} ${ONE_WORD.has(a) ? "" : (b ?? "")}`.trim()) {
       case "person add": {

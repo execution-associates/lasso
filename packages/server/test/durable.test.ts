@@ -1,7 +1,10 @@
-// Job firings and watch runs on DBOS (durable.ts), with a real DBOS on PGlite.
-// DBOS is one per process, so the file launches it once.
+// Job firings and watch runs on DBOS (durable.ts), with a real DBOS: on
+// PGlite, or in the test's Postgres database when LASSO_TEST_DATABASE_URL is
+// set. DBOS is one per process, so the file launches it once.
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
+import { DBOS } from "@dbos-inc/dbos-sdk"
+import { isUrl } from "@lasso/chat-server/pg"
 import { join } from "node:path"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
@@ -18,13 +21,14 @@ beforeAll(async () => {
   w = await world(h)
   const updates = { passAt: async () => false } as unknown as ClaudeUpdates
   work = await startDurable({
-    dataDir: join(h.dir, "dbos"),
+    database: isUrl(h.address) ? { url: h.address } : { dataDir: join(h.dir, "dbos") },
     jobs: h.store.jobs,
     updates,
     log: (line) => lines.push(line),
   })
   h.store.jobs.dispatch = work.dispatch
   h.store.jobs.watcher = work.watch
+  h.store.jobs.runEnded = work.ended
 }, 60_000)
 
 afterAll(async () => {
@@ -113,6 +117,32 @@ test("a watch run its channel never takes is dropped at its deadline by its work
     run_id: null,
     run_state: null,
   })
+}, 30_000)
+
+test("a run that reports ends its workflow then, not at its deadline", async () => {
+  const made = await h.call(w.annToken, "POST", "/v1/bots/jess/jobs", {
+    name: "reported",
+    cron: "0 0 1 1 *",
+    time_zone: "UTC",
+    command: "true",
+    timeout_seconds: 600,
+  })
+  const id = made.json.job.id as string
+  await seen()
+  const ran = await h.call(w.annToken, "POST", `/v1/jobs/${id}/run`)
+  const run = ran.json.run_id as string
+  const claimed = await h.store.jobs.claimRun(w.jess.id)
+  expect(claimed?.run_id).toBe(run)
+  // Running: its deadline is ten minutes off.
+  await eventually(async () => (await DBOS.getWorkflowStatus(`watch-${run}`)) !== null)
+  await h.store.jobs.report(w.jess.id, {
+    run_id: run,
+    exit_code: 0,
+    timed_out: false,
+    output: "",
+    ms: 5,
+  })
+  await eventually(async () => (await DBOS.getWorkflowStatus(`watch-${run}`))?.status === "SUCCESS")
 }, 30_000)
 
 test("the runner hands a run queued elsewhere to its workflow", async () => {

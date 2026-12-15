@@ -249,7 +249,19 @@ granted to each caller.
     restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
     environment starts agents without it.
   - `store.ts`, `schema.ts`, chat's `pg.ts` and `db.ts`: lasso's database,
-    Postgres as PGlite (`@electric-sql/pglite`, embedded in the binary). The
+    Postgres. With `LASSO_DATABASE_URL` set it is that Postgres server (its
+    password in `~/.pgpass`, which node-postgres reads, not in the URL): the
+    lasso that runs the loops holds an advisory lock there for as long as it
+    runs, so a second one is refused, and exits should the lock's connection
+    end (a Postgres restart) to take it again on its next start; a dev server
+    and `lasso-chat` connect to the same URL. Transactions there are
+    SERIALIZABLE, and one Postgres refuses for a conflict (40001, 40P01) is
+    run again from its start, so a transaction body holds database work
+    only: what tells others of a write goes in `Db.afterCommit`, which runs
+    once, after the commit. Backups are the server's own. A state folder
+    that holds a PGlite database (`<state>/pg`) is not copied to the server:
+    the owner refuses to start until one of the two goes. Without the URL it
+    is PGlite (`@electric-sql/pglite`, embedded in the binary). The
     lasso that runs the loops owns it: PGlite in `<state>/pg`, held under
     `flock` on `<state>/pg.lock` (PGlite does not lock its folder, and a
     second process would overwrite the first's writes), and served on a Unix
@@ -276,11 +288,14 @@ granted to each caller.
     modification times are recorded too: when they change (that release ran
     on it again), the owner refuses to start and says which folder to move
     aside, rather than go on without what was written there.
-  - `durable.ts`: durable work on DBOS (`effect-dbos`), in the owner only,
-    on a PGlite of its own in `<state>/dbos`. Each job firing is a workflow
+  - `durable.ts`: durable work on DBOS (`effect-dbos`), in the owner only:
+    on a Postgres server, in lasso's database (schema `dbos`), woken by
+    Postgres's notifications; on PGlite, on a PGlite of its own in
+    `<state>/dbos`, which polls. Each job firing is a workflow
     named for it (chat's `Jobs.dispatch`), so one begun before a crash is
     finished after it, once; each watch run is a workflow that gives it up
-    at its deadline (`Jobs.watcher`); the daily Claude Code updates are a
+    at its deadline (`Jobs.watcher`), or ends when it is told the run ended
+    (`Jobs.runEnded`, a DBOS message); the daily Claude Code updates are a
     DBOS schedule in the setting's zone. When a job is due stays chat's
     (`fireDue`, in SQL). DBOS's application version is fixed, not lasso's
     release, so a deploy recovers the runs the last one left. Should DBOS
@@ -749,9 +764,10 @@ server on the host with `bun --watch`, on the first free loopback port from
 8291, and points Vite at it, so a server edit is live in about a second with
 no deploy. It is the run's child and ends with it, even when the run is killed.
 It shares production's database and herdr-core, so it starts with
-`LASSO_RUNNER=0`: it connects to the database production serves on
-`~/.lasso/state/pg-socket` (and fails to start when production is not
-running), and the once-only work stays with production, which holds the
+`LASSO_RUNNER=0`: it connects to production's `LASSO_DATABASE_URL` (from
+`/etc/lasso.env` when its own environment has none), else to the database
+production serves on `~/.lasso/state/pg-socket` (and fails to start when
+production is not running), and the once-only work stays with production, which holds the
 runner lease (`packages/server/src/lease.ts`, a row in the database renewed
 every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
 the admin's agent notifications and the trust dialog's answer — and chat's
@@ -972,6 +988,7 @@ What it covers and what it does not:
 | `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
 | `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                              |
 | `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                   |
+| `LASSO_DATABASE_URL`  | the Postgres server lasso keeps its database on, such as `postgresql://lasso@127.0.0.1:5432/lasso`, its password in `~/.pgpass` (unset: PGlite in the state folder)                                            |
 | `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                             |
 | `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                      |
 | `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |

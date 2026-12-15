@@ -41,6 +41,19 @@ job check lint 'bunx oxlint && bunx oxfmt --check && test -z "$(gofmt -l relay)"
 # jobs here run at once: bun's 5 s per test is too short for that one.
 job test test-server 'bun test --timeout 20000 packages/server'
 job test test-chat 'bun test --timeout 20000 packages/chat'
+# The same on a Postgres server (scripts/sandbox-postgres.sh), where
+# transactions overlap and conflicts are run again; PGlite runs them one at a time.
+if [ "$what" != check ]; then
+  pg_url=$(scripts/sandbox-postgres.sh) || pg_url=
+  if [ -n "$pg_url" ]; then
+    job test test-server-pg "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/server"
+    job test test-chat-pg "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/chat"
+  else
+    names+=(postgres)
+    echo "FAILED 0" >"$logs/postgres.result"
+    echo "scripts/sandbox-postgres.sh could not start Postgres" >"$logs/postgres.log"
+  fi
+fi
 job test test-panes 'bun test mod/skills/panes'
 job test test-relay '(cd relay && go vet ./... && go test ./...)'
 job test test-ui '(cd packages/ui && bun run test)'

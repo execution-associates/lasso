@@ -1,7 +1,7 @@
 /** The admin CLI as a process: jobs and the admin token. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { join } from "node:path"
-import { hashToken } from "../src/index.ts"
+import { hashToken, isUrl } from "../src/index.ts"
 import { type Harness, harness } from "./helpers.ts"
 
 const root = join(import.meta.dir, "..", "..")
@@ -14,7 +14,11 @@ afterEach(() => h.close())
 async function cli(...args: string[]) {
   const p = Bun.spawn([process.execPath, "cli/src/main.ts", ...args], {
     cwd: root,
-    env: { PATH: process.env.PATH ?? "", LASSO_CHAT_SOCKET: h.socketFolder },
+    env: {
+      PATH: process.env.PATH ?? "",
+      ...(isUrl(h.address) ? { LASSO_DATABASE_URL: h.address } : { LASSO_CHAT_SOCKET: h.address }),
+      LASSO_CHAT_DATA: join(h.dir, "chat-data"),
+    },
     stdout: "pipe",
     stderr: "pipe",
   })
