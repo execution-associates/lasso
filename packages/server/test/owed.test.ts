@@ -713,8 +713,6 @@ test("the new-agent dialog's draft prompt is kept until cleared, and other field
   const w = await world()
   await w.http("PATCH", "ui-state", { draft: "Fix the flaky test\nin chat" })
   await w.http("PATCH", "ui-state", { folded: { bots: true } })
-  const persisted = await w.db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'ui_state'")
-  expect(JSON.parse(persisted!.value)).not.toHaveProperty("draft")
   expect((await w.http("GET", "ui-state")).json.draft).toBe("Fix the flaky test\nin chat")
   expect((await w.http("PATCH", "ui-state", { draft: "" })).json.draft).toBeUndefined()
   await w.http("PATCH", "ui-state", { draft: "again" })

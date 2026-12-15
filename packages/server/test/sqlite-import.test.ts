@@ -157,7 +157,7 @@ test("incompatible page tables are skipped alongside unknown tables", async () =
   legacy.close()
   expect(await importSqlite(db, path)).toBe(7008)
   expect(await db.get("SELECT value FROM kv WHERE key='ui_state'")).toEqual({
-    value: '{"folded":{}}',
+    value: '{"draft":"unsent","folded":{}}',
   })
   expect(await db.all("SELECT * FROM page_events")).toEqual([])
   expect(await db.all("SELECT * FROM page_state")).toEqual([])

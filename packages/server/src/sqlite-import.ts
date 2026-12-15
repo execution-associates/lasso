@@ -1,5 +1,5 @@
 // Lasso kept its state in SQLite (`lasso.db`) before Postgres. On the first
-// start with Postgres the lasso that owns the database copies supported rows of
+// start with Postgres the lasso that owns the database copies every row of
 // lasso.db into it, once, in one transaction, and records that in `kv`.
 // lasso.db itself is left as it was: a lasso from before still runs on it.
 // Should one run on it after the copy, its rows are not in Postgres, so the
@@ -171,20 +171,6 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
             `SELECT ${columns.map((c) => `"${c}"`).join(", ")} FROM "${table}"`,
           )
           .all()
-        // A prompt in an old UI record must not enter the database, even briefly.
-        if (table === "kv")
-          for (const row of rows) {
-            if (row.key !== "ui_state" || typeof row.value !== "string") continue
-            try {
-              const state = JSON.parse(row.value)
-              if (state && Object.hasOwn(state, "draft")) {
-                delete state.draft
-                row.value = JSON.stringify(state)
-              }
-            } catch {
-              row.value = "{}"
-            }
-          }
         const per = Math.max(1, Math.floor(MAX_PARAMS / columns.length))
         for (let i = 0; i < rows.length; i += per) {
           const batch = rows.slice(i, i + per)

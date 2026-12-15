@@ -319,14 +319,11 @@ export const draftLimit = 64 * 1024
 export const agentViewLimit = 500
 
 const uiStateKey = "ui_state"
-// Unsent prompts belong to this process. Opening a page also rewrites ui_state.
-const prompts = new WeakMap<Db, string>()
 
 export const readUiState = async (store: Db): Promise<UiState> => {
   const row = await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", uiStateKey)
   if (!row) return { folded: {} }
   try {
-    const draft = prompts.get(store)
     const parsed = JSON.parse(row.value) as Partial<UiState> & { readonly sidebars?: unknown }
     // Kept by an older lasso as right sidebars: read as panes until the next change writes them.
     const panes =
@@ -351,16 +348,15 @@ export const readUiState = async (store: Db): Promise<UiState> => {
         ? { newAgentView: parsed.newAgentView }
         : {}),
       ...(panes.length > 0 ? { panes: Object.fromEntries(panes) } : {}),
-      ...(draft ? { draft } : {}),
+      ...(typeof parsed.draft === "string" && parsed.draft !== "" ? { draft: parsed.draft } : {}),
     }
   } catch {
     return { folded: {} }
   }
 }
 const writeUiState = async (store: Db, next: UiState): Promise<void> => {
-  const { draft: _, ...kept } = next
-  const value = JSON.stringify(kept)
-  if (JSON.stringify(next).length > 64 * 1024 + draftLimit * 2)
+  const value = JSON.stringify(next)
+  if (value.length > 64 * 1024 + draftLimit * 2)
     throw new ActionError("the UI's state is too large to keep")
   await store.run(
     "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -752,7 +748,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_ui_state",
       description:
-        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), what an agent opens on until it is switched (newAgentView: chat or terminal, the Chat when absent; Settings › Agents), each page's pane (panes, by agent id or bot:<name>: orientation beside or below, absent as the window's width decides; size, the agent's share 0.3-0.8; tabs, the side area's tabs in order, files, t:<terminal address> or p:<page id>; selected, the tab shown; hidden, the side area put away (true, its tabs kept) or shown (false) as last chosen, absent shown while it holds more than its Files; filesView, changes when its Files show what changed; pages, the pages its agent opened (open_page) by id; file, the one its Files show; a page that kept nothing shows the agent alone), and, until the server restarts, the new-agent dialog's unsent prompt (draft).",
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), what an agent opens on until it is switched (newAgentView: chat or terminal, the Chat when absent; Settings › Agents), each page's pane (panes, by agent id or bot:<name>: orientation beside or below, absent as the window's width decides; size, the agent's share 0.3-0.8; tabs, the side area's tabs in order, files, t:<terminal address> or p:<page id>; selected, the tab shown; hidden, the side area put away (true, its tabs kept) or shown (false) as last chosen, absent shown while it holds more than its Files; filesView, changes when its Files show what changed; pages, the pages its agent opened (open_page) by id; file, the one its Files show; a page that kept nothing shows the agent alone), and the new-agent dialog's prompt typed but not yet sent (draft).",
       method: "GET",
       path: "ui-state",
       run: () => readUiState(store),
@@ -788,7 +784,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         ),
         draft: optional(S.NullOr(S.String)),
       }),
-      run: async ({ folded, agentOrder, agentView, newAgentView, panes, draft }) => {
+      run: ({ folded, agentOrder, agentView, newAgentView, panes, draft }) => {
         if (typeof draft === "string" && draft.length > draftLimit)
           throw new ActionError("the draft prompt is too long to keep")
         return store.tx(async () => {
@@ -834,11 +830,6 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           }
           await writeUiState(store, next)
           await forgetClosed(store, now, next, deps.forgetPage)
-          if (draft !== undefined)
-            store.afterCommit(() => {
-              if (draft) prompts.set(store, draft)
-              else prompts.delete(store)
-            })
           return next
         })
       },
