@@ -1,25 +1,42 @@
 // The editor calls out to its own Lasso. Never persist a draft or put it on the fleet.
 type Job = { id: string; expected?: string; text?: string; cursor?: number }
-type Reply = { status: "ok" | "conflict" | "unavailable"; text: string; cursor: number }
+type Reply = {
+  status: "ok" | "conflict" | "unavailable"
+  text: string
+  cursor: number
+  noBridge?: boolean
+}
 const unavailable: Reply = { status: "unavailable", text: "", cursor: 0 }
+// After a restart a polling mod can be backing off for 15 seconds. Give it
+// several chances to reconnect before treating a local editor as absent.
+const reconnectMs = 60_000
+const absent: Reply = { ...unavailable, noBridge: true }
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } })
 
 export class Drafts {
-  constructor(private readonly composer?: (address: string, typing: boolean) => void) {}
+  private readonly seen = new Set<string>()
+  private readonly readyAt: number
+  constructor(
+    private readonly composer?: (address: string, typing: boolean) => void,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.readyAt = now() + reconnectMs
+  }
   // The native editor clears without sending keystrokes. For the duration of
   // herdr-core's draft hold, paste through that editor instead of terminal.send.
   private readonly cleared = new Map<string, NodeJS.Timeout>()
 
-  read(terminal: string): Promise<Reply> {
-    return this.exchange(terminal, { id: crypto.randomUUID() })
+  read(terminal: string, options?: { delivery?: boolean }): Promise<Reply> {
+    return this.exchange(terminal, { id: crypto.randomUUID() }, options?.delivery)
   }
 
   write(
     terminal: string,
     change: { expected: string; text: string; cursor: number },
+    options?: { delivery?: boolean },
   ): Promise<Reply> {
-    return this.exchange(terminal, { ...change, id: crypto.randomUUID() })
+    return this.exchange(terminal, { ...change, id: crypto.randomUUID() }, options?.delivery)
   }
 
   async fillForSend(terminal: string, text: string): Promise<Reply | undefined> {
@@ -34,10 +51,11 @@ export class Drafts {
   private readonly listeners = new Map<string, (job?: Job) => void>()
   private readonly pending = new Map<
     string,
-    { job: Job; delivered: boolean; finish: (reply: Reply) => void }
+    { job: Job; delivery: boolean; delivered: boolean; finish: (reply: Reply) => void }
   >()
 
   private listen(terminal: string, signal: AbortSignal): Promise<Response> {
+    this.seen.add(terminal)
     // Two copies (e.g. during plugin reload) must not wake each other's poll in a loop.
     if (this.listeners.has(terminal)) return Promise.resolve(json({}, 409))
     const pending = this.pending.get(terminal)
@@ -60,7 +78,12 @@ export class Drafts {
     return promise
   }
 
-  private exchange(terminal: string, job: Job): Promise<Reply> {
+  private exchange(terminal: string, job: Job, delivery = false): Promise<Reply> {
+    // Only a local editor can poll this bridge.
+    if (delivery && terminal.includes("/")) return Promise.resolve(absent)
+    // Chat takes priority. A late answer for a cancelled job cannot match the new id.
+    const previous = this.pending.get(terminal)
+    if (!delivery && previous?.delivery) previous.finish(unavailable)
     const listener = this.listeners.get(terminal)
     if (this.pending.has(terminal)) return Promise.resolve({ ...unavailable, status: "conflict" })
     const { promise, resolve } = Promise.withResolvers<Reply>()
@@ -71,9 +94,15 @@ export class Drafts {
     }
     // Claude can throttle the next poll between read, clear and an immediate
     // Send. Only a first contact with no known editor needs a short cutoff.
-    const connected = listener || job.text === "" || this.cleared.has(terminal)
-    const timer = setTimeout(() => finish(unavailable), connected ? 5000 : 400)
-    this.pending.set(terminal, { job, delivered: !!listener, finish })
+    const connected = delivery || listener || job.text === "" || this.cleared.has(terminal)
+    const timer = setTimeout(
+      () => {
+        const missing = delivery && !this.seen.has(terminal) && this.now() >= this.readyAt
+        finish(missing ? absent : unavailable)
+      },
+      connected ? 5000 : 400,
+    )
+    this.pending.set(terminal, { job, delivery, delivered: !!listener, finish })
     listener?.(job)
     return promise
   }

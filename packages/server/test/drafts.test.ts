@@ -69,3 +69,61 @@ test("only a clear through Chat prepares fillForSend", async () => {
   expect(await fill).toMatchObject({ status: "ok", text: "chat" })
   expect(activity).toEqual([false])
 })
+
+test("delivery waits for a late editor poll without arming Chat", async () => {
+  const drafts = new Drafts()
+  const call = bridge(drafts)
+  for (const text of ["", "fill", "saved"]) {
+    const job = text
+      ? drafts.write("t1", { expected: "", text, cursor: text.length }, { delivery: true })
+      : drafts.read("t1", { delivery: true })
+    await Bun.sleep(480)
+    const poll = (await (await call("mine")).json()) as { id: string }
+    await call("mine/result", { id: poll.id, text, cursor: text.length, status: "ok" })
+    expect(await job).toMatchObject({ status: "ok", text })
+  }
+  expect(await drafts.fillForSend("t1", "chat")).toBeUndefined()
+})
+
+test("Chat takes a pending delivery slot without inheriting a conflict", async () => {
+  const drafts = new Drafts()
+  const call = bridge(drafts)
+  const delivery = drafts.read("t1", { delivery: true })
+  const chat = call("t1")
+  expect(await delivery).toEqual({ status: "unavailable", text: "", cursor: 0 })
+  expect(await (await chat).json()).toEqual({ status: "unavailable", text: "", cursor: 0 })
+  const pending = drafts.write("t1", { expected: "", text: "fill", cursor: 4 }, { delivery: true })
+  const previous = (await (await call("mine")).json()) as { id: string }
+  const write = call("t1", { expected: "", text: "chat", cursor: 4 })
+  expect(await pending).toEqual({ status: "unavailable", text: "", cursor: 0 })
+  expect(
+    (await call("mine/result", { id: previous.id, status: "ok", text: "fill", cursor: 4 })).status,
+  ).toBe(409)
+  const next = (await (await call("mine")).json()) as { id: string }
+  expect(next).toMatchObject({ text: "chat" })
+  await call("mine/result", { id: next.id, status: "ok", text: "chat", cursor: 4 })
+  expect(await (await write).json()).toMatchObject({ status: "ok", text: "chat" })
+})
+
+test("only a remote terminal or an unseen local bridge after the reconnect grace can fall back", async () => {
+  let now = 0
+  const fresh = new Drafts(undefined, () => now)
+  const old = new Drafts(undefined, () => now)
+  const call = bridge(old)
+  const local = { delivery: true }
+  expect((await fresh.read("host/t1", local)).noBridge).toBe(true)
+  const read = old.read("t1", local)
+  const job = (await (await call("mine")).json()) as { id: string }
+  await call("mine/result", { id: job.id, status: "unavailable", text: "", cursor: 0 })
+  expect((await read).noBridge).toBeUndefined()
+  now = 60000
+  const recentlyStarted = new Drafts(undefined, () => now)
+  const [unseen, known, grace] = await Promise.all([
+    old.read("t2", local),
+    old.read("t1", local),
+    recentlyStarted.read("t1", local),
+  ])
+  expect(unseen.noBridge).toBe(true)
+  expect(known.noBridge).toBeUndefined()
+  expect(grace.noBridge).toBeUndefined()
+}, 10000)

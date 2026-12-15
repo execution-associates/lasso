@@ -164,6 +164,24 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChangeInFiles: { path: Schema.String },
   /** The person opened a file in a page's Files (or went back to its tree: null). */
   ShowedPaneFile: { page: Schema.String, path: Schema.NullOr(Schema.String) },
+  RequestedPageState: {
+    page: Schema.String,
+    id: Schema.String,
+    frame: Schema.String,
+    requestId: Schema.Union([Schema.Number, Schema.String]),
+    body: Schema.String,
+  },
+  ReceivedPageChange: {
+    load: Schema.optionalKey(Schema.Boolean),
+    page: Schema.String,
+    id: Schema.String,
+    scope: Schema.String,
+    key: Schema.String,
+    value: Schema.optionalKey(Schema.Unknown),
+    rev: Schema.Number,
+    by: Schema.String,
+    origin: Schema.optionalKey(Schema.String),
+  },
   EmittedPageEvent: { page: Schema.String, id: Schema.String, body: Schema.String },
   ReceivedPageMessage: {
     page: Schema.String,

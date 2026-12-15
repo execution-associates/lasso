@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import type { EventItem, EventProvider } from "./event-delivery.ts"
+import { eventBatchBytes, type EventItem, type EventProvider } from "./event-delivery.ts"
 import {
   declaredNames,
   defaultDelivery,
@@ -40,6 +40,9 @@ export interface EventRead {
   state?: State
 }
 
+// A terminal can exit without closing its pane. Do not push stale events to a later owner.
+const maxQueuedAge = 24 * 60 * 60 * 1000
+
 const columns = `seq, page, page_id AS id, name, data, who, at, delivery, state, count, via, until`
 const decode = (row: StoredEvent): StoredEvent => ({ ...row, data: JSON.parse(row.data as string) })
 
@@ -64,14 +67,17 @@ function trim(
 
 const clean = (text: string) => text.replace(/[\p{Cc}\u2028\u2029]/gu, " ").trim()
 
+// Both editors interpret raw @paths as file mentions. Keep the JSON value intact.
+const promptJson = (json: string) => json.replaceAll("@", "\\u0040")
+
 export function pageEventLine(title: string, event: PageEvent & { count?: number | null }): string {
-  const prefix = `[lasso page] ${JSON.stringify(clean(title))} (${clean(event.id)}) ${clean(event.name)}`
+  const prefix = `[lasso page] ${promptJson(JSON.stringify(clean(title)))} (${clean(event.id)}) ${clean(event.name)}`
   const who = `by ${clean(event.who)}`
   if (event.count) return `${prefix} ×${event.count} ${who}`
   const data = JSON.stringify(event.data ?? null, (_, value) =>
     typeof value === "string" ? clean(value) : value,
   )
-  return `${prefix} ${who}: ${clean(data)}`
+  return `${prefix} ${who}: ${promptJson(clean(data))}`
 }
 
 export class PageEvents implements PageEventSink {
@@ -90,6 +96,10 @@ export class PageEvents implements PageEventSink {
         data TEXT NOT NULL, who TEXT NOT NULL, at BIGINT NOT NULL, delivery TEXT NOT NULL,
         state TEXT NOT NULL, count INTEGER, via TEXT, until BIGINT NOT NULL DEFAULT 0,
         burst_end BIGINT NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS page_event_notices (
+        seq INTEGER PRIMARY KEY REFERENCES page_events(seq) ON DELETE CASCADE,
+        address TEXT NOT NULL, announced_by INTEGER
       );
       CREATE INDEX IF NOT EXISTS page_events_page ON page_events(page, page_id, at);
       CREATE INDEX IF NOT EXISTS page_events_queue ON page_events(state, seq);
@@ -170,11 +180,17 @@ export class PageEvents implements PageEventSink {
   }
 
   async owed(page?: string, includeWaiting = false): Promise<StoredEvent[]> {
+    const now = this.now()
+    this.db
+      .query(
+        "UPDATE page_events SET state = 'dropped', until = 0 WHERE state = 'queued' AND at <= ? AND until <= ?",
+      )
+      .run(now - maxQueuedAge, now)
     return this.db
       .query<StoredEvent, [string | null, string | null, number, number]>(
         `SELECT ${columns} FROM page_events WHERE state = 'queued' AND (? IS NULL OR page = ?) AND (? = 1 OR until <= ?) ORDER BY seq`,
       )
-      .all(page ?? null, page ?? null, Number(includeWaiting), this.now())
+      .all(page ?? null, page ?? null, Number(includeWaiting), now)
       .map(decode)
   }
 
@@ -182,8 +198,10 @@ export class PageEvents implements PageEventSink {
     const now = this.now()
     return (
       this.db
-        .query("UPDATE page_events SET until = ? WHERE seq = ? AND state = 'queued' AND until <= ?")
-        .run(now + ms, seq, now).changes > 0
+        .query(
+          "UPDATE page_events SET until = ? WHERE seq = ? AND state = 'queued' AND until <= ? AND at > ?",
+        )
+        .run(now + ms, seq, now, now - maxQueuedAge).changes > 0
     )
   }
 
@@ -191,6 +209,58 @@ export class PageEvents implements PageEventSink {
     this.db
       .query("UPDATE page_events SET until = burst_end WHERE seq = ? AND state = 'queued'")
       .run(seq)
+  }
+
+  // Only holds caused by a possible draft need announcing. A pull or a forgotten
+  // page removes them from the count before the next push.
+  async holdForPull(address: string, seqs: readonly number[]): Promise<void> {
+    this.db.transaction(() => {
+      for (const seq of seqs) {
+        const changed = this.db
+          .query("UPDATE page_events SET state='held', until=0 WHERE seq=? AND state='queued'")
+          .run(seq)
+        if (changed.changes)
+          this.db
+            .query("INSERT INTO page_event_notices (seq,address) VALUES (?,?)")
+            .run(seq, address)
+      }
+    })()
+  }
+
+  async notice(page: string, address: string) {
+    const row = this.db
+      .query<
+        { n: number; through: number },
+        [string, string]
+      >(`SELECT SUM(COALESCE(e.count,1)) AS n, MAX(e.seq) AS through
+      FROM page_events e JOIN page_event_notices n ON e.seq=n.seq
+      WHERE e.page=? AND n.address=? AND e.state='held' AND n.announced_by IS NULL`)
+      .get(page, address)
+    if (!row?.n) return undefined
+    const line = `[lasso page] ${row.n} earlier ${row.n === 1 ? "event is" : "events are"} held. Read ${row.n === 1 ? "it" : "them"} with page_events.`
+    return { line, through: row.through }
+  }
+
+  async announced(page: string, address: string, through: number, by: number): Promise<void> {
+    this.db
+      .query(`UPDATE page_event_notices SET announced_by=? WHERE address=? AND announced_by IS NULL
+      AND seq<=? AND seq IN (SELECT seq FROM page_events WHERE page=? AND state='held')`)
+      .run(by, address, through, page)
+  }
+
+  async requeue(seqs: readonly number[]): Promise<void> {
+    this.db.transaction(() => {
+      for (const seq of seqs) {
+        this.db
+          .query(
+            "UPDATE page_events SET state='queued',via=NULL,until=0 WHERE seq=? AND state='delivered' AND via='push'",
+          )
+          .run(seq)
+        this.db
+          .query("UPDATE page_event_notices SET announced_by=NULL WHERE announced_by=?")
+          .run(seq)
+      }
+    })()
   }
 
   async delivered(seq: number, via: "push" | "pull" = "push"): Promise<boolean> {
@@ -251,11 +321,16 @@ export class PageEvents implements PageEventSink {
         titles.set(key, title)
         const target = targets.get(key) ?? Promise.resolve(address(row.page, row.id))
         targets.set(key, target)
+        const line = pageEventLine(title, row)
+        // Escaping mentions can expand a valid payload past one send. Point to
+        // the complete event rather than cutting through a JSON escape.
+        const shortLine = pageEventLine(title, { ...row, data: { truncated: true, seq: row.seq } })
         return {
           seq: row.seq,
           key: row.page,
           address: await target,
-          line: pageEventLine(title, row),
+          line: Buffer.byteLength(line) > eventBatchBytes ? shortLine : line,
+          shortLine,
           mode: row.delivery === "now" ? "now" : "idle",
           until: row.until,
         }
@@ -270,6 +345,10 @@ export function pageEventProvider(
 ): EventProvider {
   return {
     items: () => events.items(address),
+    holdForPull: (target, seqs) => events.holdForPull(target, seqs),
+    notice: (key, target) => events.notice(key, target),
+    announced: (key, target, through, by) => events.announced(key, target, through, by),
+    requeue: (seqs) => events.requeue(seqs),
     hold: (seq, ms) => events.hold(seq, ms),
     release: (seq) => events.release(seq),
     delivered: (seq) => events.delivered(seq),

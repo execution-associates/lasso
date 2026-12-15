@@ -146,3 +146,63 @@ test("push disabled keeps declared events available only for pull", async () => 
   expect(await events.read({ page: "a" })).toMatchObject([{ state: "held" }])
   expect(await events.read({ page: "a" })).toMatchObject([{ state: "delivered", via: "pull" }])
 })
+
+test("JSON titles, keys and nested values escape file mentions while preserving the viewer", () => {
+  const title = "@/path"
+  const data = { "@key": ["@file", "mail@example.com", { value: "\\@test" }] }
+  const line = pageEventLine(title, { ...event, who: "me@example.org", data })
+  expect(line).toStartWith('[lasso page] "\\u0040/path" (board) pick by me@example.org: ')
+  const json = line.split(": ")[1]!
+  expect(json).not.toContain("@")
+  expect(JSON.parse(json)).toEqual(data)
+  expect(pageEventLine(title, { ...event, count: 3 })).not.toContain("@")
+})
+
+test("an event not delivered in a day expires before a pane can receive it, held rows remain readable", async () => {
+  const { clock, events } = setup({ deliver: { pick: "now", later: "hold" } })
+  await events.accept(event)
+  await events.accept({ ...event, name: "later" })
+  const provider = pageEventProvider(events, () => "t1")
+  clock.now = 86400000 - 1
+  expect(await provider.items()).toHaveLength(1)
+  clock.now++
+  expect(await events.hold(1, 1000)).toBe(false)
+  expect(await provider.items()).toEqual([])
+  expect(await events.read({ page: "a" })).toMatchObject([{ state: "dropped" }, { state: "held" }])
+})
+
+test("a single event larger than a batch after escaping still sends valid JSON and remains readable", async () => {
+  const { events } = setup({ fields: { pick: { label: 4000 } } })
+  const data = { label: "@".repeat(1500) }
+  await events.accept({ ...event, data })
+  const [item] = await events.items(() => "t1")
+  expect(JSON.parse(item!.line.split(": ")[1]!)).toEqual({ truncated: true, seq: 1 })
+  expect(Buffer.byteLength(item!.line)).toBeLessThanOrEqual(6144)
+  expect((await events.read({ page: "a" }))[0]?.data).toEqual(data)
+})
+
+test("typing holds survive restart, exclude pulls and configured holds, and undo notice delivery on requeue", async () => {
+  const { events, open } = setup({ deliver: { pick: "now", manual: "hold" } })
+  await events.accept(event)
+  await events.accept(event)
+  await events.accept({ ...event, name: "manual" })
+  await events.holdForPull("host/t1", [1, 2])
+  const restarted = open()
+  expect(await restarted.notice("a", "host/t1")).toMatchObject({
+    through: 2,
+    line: "[lasso page] 2 earlier events are held. Read them with page_events.",
+  })
+  expect(await restarted.notice("a", "host/t2")).toBeUndefined()
+  expect(await restarted.notice("other", "host/t1")).toBeUndefined()
+  await restarted.read({ page: "a", limit: 1, since: 0 })
+  expect((await restarted.notice("a", "host/t1"))?.line).toContain("1 earlier event is held")
+  await restarted.accept(event)
+  await restarted.delivered(4)
+  await restarted.announced("a", "host/t1", 2, 4)
+  expect(await restarted.notice("a", "host/t1")).toBeUndefined()
+  await restarted.requeue([1, 4])
+  expect(await restarted.owed()).toMatchObject([{ seq: 4, via: null }])
+  expect(await restarted.notice("a", "host/t1")).toMatchObject({ through: 2 })
+  await restarted.read({ page: "a", state: "held" })
+  expect(await restarted.notice("a", "host/t1")).toBeUndefined()
+})

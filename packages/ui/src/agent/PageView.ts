@@ -56,7 +56,9 @@ const PageFrame = Mount.makeStream(
   "PageFrame",
   { args: frameArgs },
   (node: HTMLElement, _args, changes) =>
-    Stream.callback<ReturnType<typeof AppMessage.EmittedPageEvent>>(
+    Stream.callback<
+      ReturnType<typeof AppMessage.EmittedPageEvent | typeof AppMessage.RequestedPageState>
+    >(
       Effect.fnUntraced(function* (queue) {
         const frame = document.createElement("iframe")
         frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
@@ -101,14 +103,18 @@ const PageFrame = Mount.makeStream(
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
             stop?.()
-            stop = listenToPage(frame, args, (body) =>
-              Queue.offerUnsafe(
-                queue,
-                AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
-              ),
+            stop = listenToPage(
+              frame,
+              args,
+              (body) =>
+                Queue.offerUnsafe(
+                  queue,
+                  AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                ),
+              (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
             )
+            if (url !== args.url) shown = null
             url = args.url
-            shown = null
             check()
           }),
         ).pipe(Effect.forkScoped)
@@ -161,7 +167,9 @@ export const AddressFrame = Mount.makeStream(
   "AddressFrame",
   { args: frameArgs },
   (node: HTMLElement, _args, changes) =>
-    Stream.callback<ReturnType<typeof AppMessage.EmittedPageEvent>>(
+    Stream.callback<
+      ReturnType<typeof AppMessage.EmittedPageEvent | typeof AppMessage.RequestedPageState>
+    >(
       Effect.fnUntraced(function* (queue) {
         const frame = addressFrame()
         const refused = document.createElement("p")
@@ -222,11 +230,15 @@ export const AddressFrame = Mount.makeStream(
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
             stop?.()
-            stop = listenToPage(frame, args, (body) =>
-              Queue.offerUnsafe(
-                queue,
-                AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
-              ),
+            stop = listenToPage(
+              frame,
+              args,
+              (body) =>
+                Queue.offerUnsafe(
+                  queue,
+                  AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                ),
+              (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
             )
             const own = (() => {
               try {

@@ -164,6 +164,7 @@ export type PaneKeptPage = { readonly address?: string; readonly events?: PageEv
   | {
       readonly path: string
       readonly folder?: boolean
+      readonly nonce?: string
       /** The machine the file is on; absent: this one. */
       readonly host?: string
       readonly title: string
@@ -217,7 +218,16 @@ const keptPages = (
         return []
       const host = typeof o.host === "string" && o.host !== "" ? { host: o.host } : {}
       return [
-        [id, { path: o.path, ...host, ...details, ...(o.folder === true ? { folder: true } : {}) }],
+        [
+          id,
+          {
+            path: o.path,
+            ...host,
+            ...details,
+            ...(o.folder === true ? { folder: true } : {}),
+            ...(typeof o.nonce === "string" ? { nonce: o.nonce } : {}),
+          },
+        ],
       ]
     }),
   )

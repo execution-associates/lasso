@@ -153,6 +153,7 @@ function world(
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
+    if (path === "/api/page-state") return answer({ rev: 1 })
     if (path === "/api/page-events") return answer({ events: [] })
     if (path === "/api/subagents") return answer({ subagents: [] })
     if (path === "/api/agent-asks/mine" && method === "GET") return answer({ asks: [] })
@@ -315,6 +316,17 @@ describe("finding lasso", () => {
       session: SESSION,
     })
   })
+  test("page_state reads full shared data as this session", async ($, on) => {
+    const w = world(on)
+    await start($)
+    await settle()
+    const args = { id: "abc", op: "get", key: "score", full: true }
+    await $.tool.run({ tool: "mcp__lasso__page_state", ...args })
+    expect(w.sent.find((one) => one.url.endsWith("/api/page-state"))?.body).toEqual({
+      ...args,
+      session: SESSION,
+    })
+  })
   test("nothing set: one question to the loopback at session start, and a lasso there gives the session open_file, open_page and the asks' note", async ($, on) => {
     const w = world(on)
     await start($)
@@ -326,7 +338,13 @@ describe("finding lasso", () => {
       `GET ${LOOPBACK}/api/agent-asks/mine/open`,
     ])
     expect(w.connects).toEqual([])
-    expect(w.registered).toEqual(["open_file", "open_page", "send_page", "page_events"])
+    expect(w.registered).toEqual([
+      "open_file",
+      "open_page",
+      "send_page",
+      "page_events",
+      "page_state",
+    ])
     const composed = await $.prompt.compose({
       model: "claude-haiku-5-5",
       promptModel: "claude-haiku-5-5",

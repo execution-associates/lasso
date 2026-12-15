@@ -272,6 +272,7 @@ test("the shipped omp extension registers all page tools and binds requests to t
   const cases = [
     ["open_page", { path: "board.html", events: { deliver: { pick: "now" } } }],
     ["send_page", { id: "abc", data: { n: 3 } }],
+    ["page_state", { id: "abc", op: "get", key: "count", full: true }],
     ["page_events", { id: "abc", since: 2, limit: 10, deliver: { pick: "hold" } }],
   ] as const
   for (const [name, params] of cases) {

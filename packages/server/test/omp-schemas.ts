@@ -4,6 +4,7 @@ export const ompSchemas = {
   object: schema,
   string: schema,
   number: schema,
+  boolean: schema,
   array: schema,
   record: schema,
   enum: schema,

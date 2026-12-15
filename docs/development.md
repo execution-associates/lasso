@@ -273,27 +273,58 @@ granted to each caller.
     back in its input, which a Chat never shows), and answering its dialogs
     with keys
     (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
-  - `pages.ts`: `open_page`, `send_page` and `page_events`. A `p:<id>` tab
-    keeps its source, title, opening terminal and event rules in the pane's UI
-    state. `/api/pages/<page>/<id>` serves an HTML file or a folder's
-    `index.html` from the agent's machine under a CSP sandbox without
+  - `pages.ts`: `open_page`, `send_page`, `page_events` and `page_state`.
+    A `p:<id>` tab keeps its source, title, opening terminal and event rules
+    in the pane's UI state. `/api/pages/<page>/<id>` serves an HTML file or
+    a folder's `index.html` from the agent's machine under a CSP sandbox without
     `allow-same-origin`. An https address loads in the person's browser with
     its own origin. The UI (`PageView.ts`) never frames lasso's origin that way.
   - `page-assets.ts`: the folder's version and the capability in its asset
-    URLs (`/~<token>/index.html` and its siblings). The tab's HEAD poll and
-    asset reads renew it for 30 minutes. Reopening the page revokes it.
-  - `page-bridge.js`: `window.lasso` (`emit`, `on`, `forward`), injected into
-    HTML served with `events` and available at `/api/pages/bridge.js`. The UI's
-    `agent/page-bridge.ts` matches `postMessage` to a frame and the shell posts
-    events to `/api/pages/<page>/<id>/events`. `page-messages.ts` sends data
-    the other way over the Files stream and counts frames from UI receipts.
-  - `page-event-types.ts`, `page-events.ts`: the names a page may send, when
-    to deliver them and how much to keep. `page_events` in `lasso.db` holds
-    the queue and recent history. Closing a page drops both.
+    URLs (`/~<token>/index.html` and its siblings). The token derives from a
+    stored HMAC key, pane and page ids and a nonce kept while the tab is open.
+    Closing and reopening the tab rotates it. After a restart the shell's
+    first HEAD poll activates the same URL. Polls and asset reads renew it
+    for 30 minutes.
+  - `page-bridge.js`: `window.lasso` (`state`, `emit`, `on`, `forward`),
+    injected into file and folder documents and served at `/api/pages/bridge.js`.
+    The UI's `agent/page-bridge.ts` matches `postMessage` to a frame, orders
+    state requests per frame and posts to `/api/pages/<page>/<id>/state` or
+    `/api/pages/<page>/<id>/events`.
+  - `page-messages.ts`: messages and state changes on the Files stream.
+    For a value over 16 KiB, the stream announces the key and revision.
+    Shells showing the page fetch the value and skip a mismatched revision.
+    If the next write won't fit in the 256 KiB queue, the server closes the
+    stream and EventSource reconnects.
+  - `page-state.ts`: JSON in `page_state` in `lasso.db`, keyed by pane, page,
+    scope, viewer and key. The page and agent both use `shared`. `mine`
+    uses `owner` locally and through Access. Changes name `owner` or `agent`
+    in `by`. Each set or successful deletion advances one counter per page in
+    `page_state_revisions`. Closing the tab or archiving the agent keeps both
+    scopes. Deleting the agent or bot or forgetting the archived agent clears
+    them. Keys take 1 to 200 characters without NUL. Each JSON value gets
+    256 KiB. All scopes and viewers share 5000 keys and 10 MiB per page,
+    with 50 MiB across a pane's pages.
+  - `page-event-types.ts`, `page-events.ts`: declared names, delivery and
+    limits. `page_events` in `lasso.db` holds the queue and recent history.
+    Queued events expire after 24 hours. Closing the tab clears both. In a
+    terminal line, `@` in the title and JSON becomes `\u0040` to avoid file
+    mentions. An oversized line carries `truncated: true` and the `seq` to read.
   - `page-owner.ts`, `event-delivery.ts`: find the pane's live Claude Code or
     omp terminal and type `[lasso page]` lines in order. `human-input.ts`
-    tracks recent typing without keeping the keys. Delivery waits for quiet
-    and uses `drafts.ts` to clear and restore an unsent draft while idle.
+    tracks typing without keeping the prompt. Delivery waits for quiet and
+    retries an unreadable editor. Chat reads and writes take priority in
+    `drafts.ts`. While the agent works, herdr-core guards the send. Between
+    turns (`idle` or `done`), the editor can save and clear a draft, submit
+    the batch and put the draft back. If the batch still fills the prompt
+    after 10 seconds, lasso retries Enter once only if the text is unchanged
+    and the same terminal is quiet and between turns. If the batch remains,
+    lasso removes it, restores the draft and requeues the events. A failed
+    restore stays in memory for retry and pauses delivery to that terminal.
+    Remote terminals use the typed fallback with herdr-core's draft hold.
+    A local terminal qualifies only if its bridge has never polled and the
+    server has been up for at least 60 seconds. On either, a possible draft
+    after 10 minutes without a key moves waiting events to `held`. The next
+    batch reports how many still need reading with `page_events`.
   - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access
@@ -324,7 +355,8 @@ granted to each caller.
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
   answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
-  `open_file`, `open_page`, `send_page` and `page_events`. It needs nothing set:
+  `open_file`, `open_page`, `send_page`, `page_events` and `page_state`.
+  It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a
   dialog's asks through the person's lasso connector.
@@ -1036,15 +1068,28 @@ the page of the agent that asked (`/api/files/opened` streams the requests); a
 page showing something else offers it in a notice, and unsaved edits are never
 replaced (the person is asked first).
 
-`open_page` announces a tab on the same stream. A file or folder reloads on
-changes. An https site handles its own reload and supplies its own bridge.
-With `events`, the agent declares which clicks, form submissions or events
-from the page's script it wants. Each line names the page, event and viewer.
-By default it reaches the agent when idle. `now` allows delivery while working
-and `hold` leaves it for `page_events`, which also reads recent events and can
-change delivery. `send_page` sends JSON to the open frames. Page events are
-data. A page never asks. Anything the agent needs from the person goes through
-`ask_user`. See `mod/skills/panes/SKILL.md` for examples.
+`open_page` announces a tab on the same stream. Opening the same folder in
+an existing tab keeps its URL. Source or forwarding rule changes reload the
+frame. HTML fetched as a resource stays untouched. For documents the server
+inlines the viewer's `mine` entries under `ls:` before page scripts run.
+The sandbox reads `localStorage` synchronously and saves it asynchronously,
+up to 2 MiB per viewer per page. Changes from another tab fire `storage`.
+`sessionStorage` stays in the tab's `window.name` across frame reloads and
+never goes to the server. Save as you go because writes in `pagehide`,
+`beforeunload` or `unload` handlers can be lost. Nested frames keep both
+stores in memory and reject state requests. An https site keeps its own
+storage and handles its own reload. It supplies the bridge if it needs one.
+
+`page_state` reads and writes shared JSON. For values over 32 KiB, `get`
+returns the byte size, revision and `truncated: true` unless the agent gives
+`full: true`. State changes reach other open frames without a reload and
+are never typed into a session. `send_page` sends a one-time message.
+With `events`, the agent declares which actions to receive as lines naming
+the page, event and viewer. The default is between turns.
+`now` allows delivery while working and `hold` leaves events for `page_events`,
+which also reads recent events and can change delivery. Treat state and events
+as data. A page never asks. Anything the agent needs from the person goes
+through `ask_user`. See `mod/skills/panes/SKILL.md` for examples.
 
 ### Themes
 

@@ -80,8 +80,9 @@ import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.
 import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
-import { fileActions, Files, type OpenRequest } from "./files.ts"
-import { PageMessages } from "./page-messages.ts"
+import { fileActions, Files } from "./files.ts"
+import { PageState } from "./page-state.ts"
+import { PageMessages, openFileStream } from "./page-messages.ts"
 import { readUiState } from "./api-settings.ts"
 import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
@@ -165,35 +166,6 @@ function themeStream(request: Request): Response {
       const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 15000)
       stop = () => {
         unwatch()
-        clearInterval(beat)
-      }
-      request.signal.addEventListener("abort", stop)
-    },
-    cancel() {
-      stop()
-    },
-  })
-  return new Response(body, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
-  })
-}
-
-/** Open requests (open_file) for a page, as they come, while it listens. */
-function openFileStream(request: Request): Response {
-  const encoder = new TextEncoder()
-  let stop = () => {}
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const unwatch = files.watch((one: OpenRequest) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(one)}\n\n`))
-      })
-      const unwatchPages = pageMessages.watch((payload) => {
-        controller.enqueue(encoder.encode(`event: page-message\ndata: ${payload}\n\n`))
-      })
-      const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 15000)
-      stop = () => {
-        unwatch()
-        unwatchPages()
         clearInterval(beat)
       }
       request.signal.addEventListener("abort", stop)
@@ -731,6 +703,18 @@ fleet.watch((current) => {
   )
   queueDelivery.fleetChanged(current.terminals)
 })
+const dialogTerminals = new Set<string>()
+fleet.watch((current) => {
+  if (!current.connected) return
+  dialogTerminals.clear()
+  const live = new Set<string>()
+  for (const terminal of current.terminals) {
+    if (!terminal.live) continue
+    live.add(terminal.address)
+    if (terminal.status?.state === "blocked") dialogTerminals.add(terminal.address)
+  }
+  humanInput.prune(live)
+})
 const pagePush = process.env.LASSO_PAGE_PUSH !== "0"
 const openedPage = (page: string, id: string) => readUiState(store).panes?.[page]?.pages?.[id]
 const pageEvents = new PageEvents({
@@ -777,7 +761,6 @@ if (pagePush && runsLoops) {
       return
     }
     const live = current.terminals.filter((t) => t.live)
-    humanInput.prune(new Set(live.map((t) => t.address)))
     const mark = JSON.stringify(
       live.map((t) => [
         t.address,
@@ -890,6 +873,7 @@ const deps: ApiDeps = {
     tap,
   },
   forgetPage: (page, id) => pageEvents.forget(page, id),
+  forgetPageState: (page) => pageState.forget(page),
   settings: {
     themes: themeStore,
     usage: new Usage({
@@ -949,6 +933,7 @@ const changeSettings = (change: Readonly<Record<string, string>>) => {
   return names
 }
 const files = new Files(call)
+const pageState = new PageState(store)
 const pageMessages = new PageMessages()
 const placeOf = (address: string) => {
   const found = fleet.snapshot().terminals.find((one) => one.address === address)
@@ -1008,6 +993,7 @@ const actions: ReadonlyArray<LassoAction> = [
     },
   }),
   ...pageActions({
+    state: pageState,
     messages: pageMessages,
     store,
     files,
@@ -1245,7 +1231,7 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
   if (typeof message !== "string") {
     // The focus frame carries focus; these bytes would read as a key (hc.ts).
     if (!viewer.observe && !isFocusReport(message)) {
-      humanInput.keys(viewer.terminal, message)
+      humanInput.keys(viewer.terminal, message, channel, dialogTerminals.has(viewer.terminal))
       hc.send(channel, 0, message)
     }
     return
@@ -1351,7 +1337,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname.startsWith("/api/pages/"))
         return pageRoute(
           request,
-          { store, call, messages: pageMessages, sink: pageEvents },
+          { store, call, messages: pageMessages, sink: pageEvents, state: pageState },
           caller?.email || "owner",
         )
       // One image of a chat, by the ref its transcript page carries (transcript-image.ts).
@@ -1443,7 +1429,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       ) {
         return fleetStream(request)
       }
-      if (url.pathname === "/api/files/opened") return openFileStream(request)
+      if (url.pathname === "/api/files/opened") return openFileStream(request, files, pageMessages)
       if (url.pathname === "/api/themes/stream") return themeStream(request)
       // The model gateway: a session's requests for a model that is not
       // Anthropic's. Over HTTP it is local only; a session elsewhere reaches

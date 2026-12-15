@@ -4,7 +4,13 @@
 import { Command, Component } from "@effect/ui"
 import { Fleet } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { pageUrl, sendToPage } from "./agent/page-bridge.ts"
+import {
+  pageUrl,
+  sendToPage,
+  pageStateResult,
+  pageStateChange,
+  queuePageState,
+} from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
@@ -983,6 +989,64 @@ export const SavePane = Command.make(
     }),
 )
 
+export const AccessPageState = Command.make(
+  "app/AccessPageState",
+  {
+    args: {
+      page: Schema.String,
+      id: Schema.String,
+      frame: Schema.String,
+      requestId: Schema.Union([Schema.Number, Schema.String]),
+      body: Schema.String,
+    },
+  },
+  (input) =>
+    Effect.promise(async () => {
+      await queuePageState(input.frame, async () => {
+        const answer = await request(
+          "POST",
+          `${pageUrl(input.page, input.id)}/state`,
+          JSON.parse(input.body),
+        )
+        pageStateResult(
+          input,
+          answer.ok
+            ? { ...(answer.body as object), ok: true }
+            : { ok: false, error: answer.reason },
+        )
+      })
+      return Component.noop
+    }),
+)
+const changeFields = {
+  load: Schema.optionalKey(Schema.Boolean),
+  page: Schema.String,
+  id: Schema.String,
+  scope: Schema.String,
+  key: Schema.String,
+  value: Schema.optionalKey(Schema.Unknown),
+  rev: Schema.Number,
+  by: Schema.String,
+  origin: Schema.optionalKey(Schema.String),
+}
+const decodeChange = Schema.decodeUnknownSync(Schema.Struct(changeFields))
+export const DeliverPageChange = Command.make(
+  "app/DeliverPageChange",
+  { args: changeFields },
+  (change) =>
+    Effect.promise(async () => {
+      await pageStateChange(change, async () => {
+        const answer = await request("POST", `${pageUrl(change.page, change.id)}/state`, {
+          op: "get",
+          scope: change.scope,
+          key: change.key,
+        })
+        return answer.ok ? (answer.body as { rev: number; value?: unknown }) : undefined
+      })
+      return Component.noop
+    }),
+)
+
 export const PostPageEvent = Command.make(
   "app/PostPageEvent",
   { args: { page: Schema.String, id: Schema.String, body: Schema.String } },
@@ -1029,7 +1093,11 @@ const decodeOpenAsk = Schema.decodeUnknownSync(OpenAskWire)
 
 /** Files agents ask to show (open_file), as they come, for as long as the page listens. */
 export const openFileAsks: Stream.Stream<
-  ReturnType<typeof AppMessage.AskedOpenFile | typeof AppMessage.ReceivedPageMessage>
+  ReturnType<
+    | typeof AppMessage.AskedOpenFile
+    | typeof AppMessage.ReceivedPageMessage
+    | typeof AppMessage.ReceivedPageChange
+  >
 > = Stream.callback(
   Effect.fnUntraced(function* (asks) {
     yield* Effect.acquireRelease(
@@ -1037,9 +1105,12 @@ export const openFileAsks: Stream.Stream<
         const source = new EventSource("/api/files/opened")
         source.addEventListener("page-message", (event) => {
           try {
+            const payload = JSON.parse(event.data)
             Queue.offerUnsafe(
               asks,
-              AppMessage.ReceivedPageMessage(decodePageMessage(JSON.parse(event.data))),
+              payload.type === "state.change"
+                ? AppMessage.ReceivedPageChange(decodeChange(payload))
+                : AppMessage.ReceivedPageMessage(decodePageMessage(payload)),
             )
           } catch {
             // Ignore an invalid message without interrupting the stream.

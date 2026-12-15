@@ -94,6 +94,8 @@ import {
   SavePane,
   openFileAsks,
   DeliverPageMessage,
+  AccessPageState,
+  DeliverPageChange,
   PostPageEvent,
   themeChanges,
   CopyText,
@@ -2863,6 +2865,10 @@ export const App = Html.component({
         }
         return $.set(withPane(model, message.page, change)).run(savePane(message.page, change))
       }
+      case "RequestedPageState":
+        return $.set(model).run(AccessPageState.make(message))
+      case "ReceivedPageChange":
+        return $.set(model).run(DeliverPageChange.make(message))
       case "EmittedPageEvent":
         return $.set(model).run(PostPageEvent.make(message))
       case "ReceivedPageMessage":

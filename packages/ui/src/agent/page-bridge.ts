@@ -9,8 +9,75 @@ export interface FramePage {
 export const pageUrl = (page: string, id: string): string =>
   `/api/pages/${encodeURIComponent(page)}/${encodeURIComponent(id)}`
 
+// Also available on an HTTP development origin.
+const frameToken = () => crypto.getRandomValues(new Uint32Array(4)).join("-")
 const encoder = new TextEncoder()
-const frames = new Map<HTMLIFrameElement, FramePage>()
+const frameIds = new WeakMap<HTMLIFrameElement, string>()
+const stateQueues = new Map<string, Promise<void>>()
+// The frame's document can unload immediately after posting a batch of
+// writes. Keep its ordered queue here until the last reply arrives.
+export async function queuePageState(frame: string, run: () => Promise<void>) {
+  const next = (stateQueues.get(frame) ?? Promise.resolve()).then(run, run)
+  stateQueues.set(frame, next)
+  try {
+    await next
+  } finally {
+    if (stateQueues.get(frame) === next) stateQueues.delete(frame)
+  }
+}
+const frames = new Map<HTMLIFrameElement, FramePage & { token: string }>()
+export interface StateRequest {
+  page: string
+  id: string
+  frame: string
+  requestId: string | number
+  body: string
+}
+export interface StateChange {
+  page: string
+  id: string
+  origin?: string
+  load?: boolean
+  scope: string
+  key: string
+  value?: unknown
+  rev: number
+  by: string
+}
+export function pageStateResult(request: StateRequest, result: object) {
+  for (const [frame, args] of frames) {
+    if (args.token === request.frame && args.page === request.page && args.id === request.id)
+      frame.contentWindow?.postMessage(
+        { ...result, lasso: 1, type: "state.result", id: request.requestId },
+        target(args),
+      )
+  }
+}
+export async function pageStateChange(
+  change: StateChange,
+  load?: () => Promise<{ rev: number; value?: unknown } | undefined>,
+) {
+  const { page, id, scope, key, rev, by, origin } = change
+  const interested = () =>
+    Array.from(frames).filter(
+      ([frame, args]) =>
+        args.page === page && args.id === id && args.token !== origin && !frame.hidden,
+    )
+  let value = change.value
+  if (change.load) {
+    if (!interested().length) return
+    const result = await load?.()
+    // A newer set or delete has its own notification.
+    if (!result || result.rev !== rev) return
+    value = result.value
+  }
+  for (const [frame, args] of interested()) {
+    frame.contentWindow?.postMessage(
+      { lasso: 1, type: "state.change", scope, key, value, rev, by },
+      target(args),
+    )
+  }
+}
 
 // An address keeps its own origin. A file's sandbox has an opaque origin,
 // so the browser only accepts "*" as a target for that particular window.
@@ -20,15 +87,46 @@ export function listenToPage(
   frame: HTMLIFrameElement,
   args: FramePage,
   emit: (body: string) => void,
+  state?: (input: StateRequest) => void,
 ) {
-  frames.set(frame, args)
+  const mounted = { ...args, token: frameIds.get(frame) ?? frameToken() }
+  frameIds.set(frame, mounted.token)
+  frames.set(frame, mounted)
   const receive = (event: MessageEvent) => {
     const source = frame.contentWindow
     if (!source || event.source !== source || event.data?.lasso !== 1) return
     const origin = target(args)
     if (origin !== "*" && origin !== event.origin) return
     const { type, name, data } = event.data
-    if (type === "ready") {
+    if (type === "state" && state) {
+      const { id: requestId, op, scope, key, value, prefix } = event.data
+      if (typeof requestId !== "number" && typeof requestId !== "string") return
+      try {
+        // The page controls neither its pane address nor the source stamp.
+        const body = JSON.stringify({
+          op,
+          scope: scope ?? "shared",
+          key,
+          value,
+          prefix,
+          origin: mounted.token,
+        })
+        if (body.length > 300 * 1024 || encoder.encode(body).length > 300 * 1024)
+          throw new Error("too large")
+        state({ page: args.page, id: args.id, frame: mounted.token, requestId, body })
+      } catch {
+        source.postMessage(
+          {
+            lasso: 1,
+            type: "state.result",
+            id: requestId,
+            ok: false,
+            error: "State requests must be JSON up to 300 KiB.",
+          },
+          origin,
+        )
+      }
+    } else if (type === "ready") {
       source.postMessage(
         {
           lasso: 1,

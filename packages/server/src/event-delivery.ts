@@ -6,6 +6,7 @@ export interface EventItem {
   key: string
   address: string | undefined
   line: string
+  shortLine?: string
   mode: "now" | "idle"
   until?: number
 }
@@ -16,6 +17,10 @@ export interface EventProvider {
   hold(seq: number, ms: number): Promise<boolean>
   release(seq: number): Promise<void>
   delivered(seq: number): Promise<unknown>
+  holdForPull(address: string, seqs: readonly number[]): Promise<void>
+  notice(key: string, address: string): Promise<{ line: string; through: number } | undefined>
+  announced(key: string, address: string, through: number, by: number): Promise<void>
+  requeue(seqs: readonly number[]): Promise<void>
 }
 
 export interface EventDeliveryDeps {
@@ -41,25 +46,51 @@ export interface EventDeliveryDeps {
   log?: (line: string) => void
 }
 
-const maxBytes = 6144
+export const eventBatchBytes = 6144
 // A single event can be larger than a send. Leave the complete data for a read.
-function fit(line: string): string {
-  if (Buffer.byteLength(line) <= maxBytes) return line
+function fit(line: string, limit: number): string {
+  if (Buffer.byteLength(line) <= limit) return line
   let bytes = 3
   let result = ""
   for (const char of line) {
     bytes += Buffer.byteLength(char)
-    if (bytes > maxBytes) break
+    if (bytes > limit) break
     result += char
   }
   return result + "…"
 }
 
+const delivery = { delivery: true }
+type Restore = {
+  saved: string
+  cursor: number
+  createdMs: number | undefined
+  submitted?: {
+    text: string
+    seqs: number[]
+    key: string
+    program: string
+    deadline: number
+    retried: boolean
+  }
+  requeue?: number[]
+  fill?: string
+  altered?: string
+  due: number
+  delay: number
+}
+
+// A fallback cannot verify an old draft. Leave it to the agent to pull these events.
+const typingLimit = 10 * 60_000
+// Allow the editor to consume Enter before trying one more time.
+const enterWait = 10_000
 const failed = 15_000
 const blocked = 30_000
 
 export class EventDelivery {
   private readonly now: () => number
+  // These belong only to this process and terminal lifetime. Never serialize them.
+  readonly #restores = new Map<string, Restore>()
   private readonly busy = new Set<string>()
   private readonly again = new Set<string>()
   private readonly retry = new Map<string, { at: number; gone?: number; fleet: boolean }>()
@@ -78,6 +109,9 @@ export class EventDelivery {
     clearTimeout(this.timer)
     // Let a cleared prompt reach its restore before shutdown.
     await Promise.allSettled(this.pending)
+    await Promise.allSettled(
+      [...this.#restores].map(([address, owed]) => this.restore(address, owed)),
+    )
   }
 
   poke(): void {
@@ -85,6 +119,7 @@ export class EventDelivery {
   }
 
   fleetChanged(): void {
+    for (const owed of this.#restores.values()) owed.due = 0
     for (const [key, wait] of this.retry) if (wait.fleet) this.retry.delete(key)
     this.poke()
   }
@@ -106,7 +141,12 @@ export class EventDelivery {
 
   async pass(): Promise<void> {
     if (!this.active()) return
-    const items = await this.deps.provider.items()
+    // An unavailable event store must not prevent an editor recovery.
+    const items = await this.deps.provider.items().catch(() => {
+      this.schedule(failed)
+      return []
+    })
+    if (!this.active()) return
     const keys = new Set(items.map((item) => item.key))
     for (const key of this.retry.keys()) if (!keys.has(key)) this.retry.delete(key)
     const groups = new Map<string, EventItem[]>()
@@ -116,9 +156,10 @@ export class EventDelivery {
       if (chain) chain.push(item)
       else groups.set(group, [item])
     }
+    for (const address of this.#restores.keys()) if (!groups.has(address)) groups.set(address, [])
     await Promise.all(
-      [...groups.values()].map(async (group) => {
-        const task = this.chain(group)
+      [...groups].map(async ([key, group]) => {
+        const task = this.chain(group, group.length ? group[0]!.address : key)
         this.pending.add(task)
         try {
           await task
@@ -129,10 +170,9 @@ export class EventDelivery {
     )
   }
 
-  private async chain(items: EventItem[]): Promise<void> {
+  private async chain(items: EventItem[], address: string | undefined): Promise<void> {
     // A resumed session can change address, and two queues can share one terminal.
     const locks = new Set(items.map((item) => `key:${item.key}`))
-    const address = items[0]!.address
     if (address) locks.add(`terminal:${address}`)
     for (const lock of locks)
       if (this.busy.has(lock)) {
@@ -141,7 +181,14 @@ export class EventDelivery {
       }
     for (const lock of locks) this.busy.add(lock)
     try {
+      const owed = address ? this.#restores.get(address) : undefined
+      if (address && owed) {
+        if (owed.due > this.now()) return this.schedule(owed.due - this.now())
+        await this.restore(address, owed)
+        if (owed.requeue) return
+      }
       while (items.length && this.active()) {
+        if (address && this.#restores.has(address)) return
         const first = items[0]!
         const wait = this.retry.get(first.key)
         const delay = Math.max(wait?.at ?? 0, first.until ?? 0) - this.now()
@@ -156,17 +203,22 @@ export class EventDelivery {
         // Between turns a program reports idle, or done once it has finished one.
         const idle = idleStates.has(terminal.state ?? "")
         const batch: EventItem[] = []
-        let text = ""
+        const notice = await this.deps.provider.notice(first.key, address)
+        let text = notice?.line ?? ""
         for (const item of items) {
           if (
-            batch.length === 20 ||
+            batch.length === (notice ? 19 : 20) ||
             (!idle && item.mode === "idle") ||
             (item.until ?? 0) > this.now() ||
             (this.retry.get(item.key)?.at ?? 0) > this.now()
           )
             break
-          const next = text ? `${text}\n${item.line}` : fit(item.line)
-          if (Buffer.byteLength(next) > maxBytes) break
+          const room = eventBatchBytes - Buffer.byteLength(text) - (text ? 1 : 0)
+          let line = item.line
+          if (!batch.length && Buffer.byteLength(line) > room)
+            line = fit(item.shortLine ?? line, room)
+          const next = text ? `${text}\n${line}` : line
+          if (Buffer.byteLength(next) > eventBatchBytes) break
           text = next
           batch.push(item)
         }
@@ -176,7 +228,7 @@ export class EventDelivery {
         }
         if (!batch.length || (!idle && terminal.state !== "working")) return defer(blocked, true)
         try {
-          const pause = await this.push(address, batch, text)
+          const pause = await this.push(address, batch, text, notice?.through)
           if (pause) return defer(pause, pause === blocked)
         } catch (error) {
           const dialog = (error as { kind?: string })?.kind === "blocked"
@@ -199,123 +251,226 @@ export class EventDelivery {
       : Math.max(0, lastKeyAt + (this.deps.quietMs ?? 20_000) - this.now())
   }
 
-  private async push(address: string, batch: EventItem[], text: string): Promise<number> {
+  private async push(
+    address: string,
+    batch: EventItem[],
+    text: string,
+    noticeThrough?: number,
+  ): Promise<number> {
     const { provider, drafts } = this.deps
     const quiet = this.quiet(address)
     if (quiet) return quiet
     const original = { ...this.deps.terminal(address) }
     const claimed: number[] = []
     let sent = false
+    const first = batch[0]!
+    const acknowledge = async () => {
+      await Promise.all(claimed.map((seq) => provider.delivered(seq)))
+      if (noticeThrough !== undefined)
+        await provider.announced(first.key, address, noticeThrough, first.seq)
+    }
     try {
       for (const item of batch) {
         if (!(await provider.hold(item.seq, 120_000))) return failed
         claimed.push(item.seq)
       }
-      const draft = await drafts.read(address)
+      const draft = await drafts.read(address, delivery)
       if (draft.status === "conflict") return failed
-      if (draft.status === "unavailable" && (draft.text || this.deps.human(address).typing))
-        return failed
+      if (draft.status === "unavailable") {
+        if (!draft.noBridge || draft.text) return failed
+        const { typing, lastKeyAt } = this.deps.human(address)
+        if (typing) {
+          if (lastKeyAt === null || this.now() - lastKeyAt < typingLimit) return failed
+          await provider.holdForPull(address, claimed)
+          return 0
+        }
+      }
       const saved = draft.status === "ok" && draft.text !== ""
       const ifIdle = saved || batch.some((one) => one.mode === "idle")
-      const check = () => {
+      const check = (editor = false) => {
         const current = this.deps.terminal(address)
         if (
           !this.active() ||
           !current?.live ||
-          current.program !== original?.program ||
-          current.createdMs !== original?.createdMs ||
+          current.program !== original.program ||
+          current.createdMs !== original.createdMs ||
           (current.owner !== undefined && batch.some((item) => item.key !== current.owner)) ||
           !["claude", "omp"].includes(current.program ?? "")
         )
           return failed
-        if (!idleStates.has(current.state ?? "") && (ifIdle || current.state !== "working"))
+        if (
+          !idleStates.has(current.state ?? "") &&
+          (editor || ifIdle || current.state !== "working")
+        )
           return blocked
         return this.quiet(address)
       }
       const pause = check()
       if (pause) return pause
+      const state = this.deps.terminal(address)?.state
+      if (draft.status === "unavailable" || state === "working") {
+        // As with [lasso inbox], herdr-core's hold is the only guard for keys
+        // typed outside lasso's viewer sockets when there is no editor bridge.
+        await this.deps.send(
+          address,
+          text,
+          (ifIdle || state === "working") && state ? { ifState: state } : {},
+        )
+        sent = true
+        await acknowledge()
+        return 0
+      }
+      const owed: Restore = {
+        saved: draft.text,
+        cursor: draft.cursor,
+        createdMs: original.createdMs,
+        due: 0,
+        delay: 0,
+      }
       if (saved) {
         const clear = await drafts
-          .write(address, { expected: draft.text, text: "", cursor: 0 })
+          .write(address, { expected: draft.text, text: "", cursor: 0 }, delivery)
           .catch(() => undefined)
         if (clear?.status === "conflict") return failed
         if (clear?.status !== "ok" || clear.text !== "") {
           // A lost reply does not tell us whether the editor applied the clear.
-          await this.restore(address, draft.text, draft.cursor, true)
+          await this.restore(address, owed)
           return failed
         }
       }
       try {
-        const recheck = check()
+        const recheck = check(true)
         if (recheck) return recheck
-        if (draft.status === "unavailable") {
-          const state = this.deps.terminal(address)?.state
-          await this.deps.send(address, text, ifIdle && state ? { ifState: state } : {})
-        } else {
-          // An editor clear leaves herdr-core's draft counter set. Fill the whole
-          // batch in the editor and submit just one key, as Chat does.
-          let cleanup = true
-          try {
-            const filled = await drafts.write(address, { expected: "", text, cursor: text.length })
-            if (filled.status === "conflict") cleanup = false
-            if (filled.status !== "ok" || filled.text !== text) return failed
-            const beforeEnter = check()
-            if (beforeEnter) return beforeEnter
-            await this.deps.enter(address)
-            cleanup = false
-          } finally {
-            // Remove only our exact fill on a failed or cancelled submission.
-            if (cleanup) await drafts.write(address, { expected: text, text: "", cursor: 0 })
-          }
+        // A timed-out fill can still have reached the editor.
+        owed.fill = text
+        const filled = await drafts.write(
+          address,
+          { expected: "", text, cursor: text.length },
+          delivery,
+        )
+        if (filled.status === "conflict") delete owed.fill
+        if (filled.status !== "ok") return failed
+        if (filled.text !== text) {
+          if (filled.text && !filled.text.startsWith(text)) owed.altered = filled.text
+          return failed
         }
+        const beforeEnter = check(true)
+        if (beforeEnter) return beforeEnter
+        await this.deps.enter(address)
         sent = true
-        await Promise.all(claimed.map((seq) => provider.delivered(seq)))
+        delete owed.fill
+        owed.submitted = {
+          text,
+          seqs: claimed,
+          key: first.key,
+          program: original.program!,
+          deadline: this.now() + enterWait,
+          retried: false,
+        }
+        await acknowledge()
       } finally {
-        if (saved)
-          await this.restore(address, draft.text, draft.cursor, false, sent ? text : undefined)
+        if (saved || owed.fill || owed.submitted) await this.restore(address, owed)
       }
-      return 0
+      return owed.requeue ? failed : 0
     } finally {
       if (!sent) await Promise.all(claimed.map((seq) => provider.release(seq)))
     }
   }
 
-  private async restore(
-    address: string,
-    saved: string,
-    cursor: number,
-    checkFirst = false,
-    submitted?: string,
-  ): Promise<void> {
+  private async restore(address: string, owed: Restore): Promise<void> {
     const { drafts } = this.deps
-    let expected = ""
-    let uncertain = checkFirst ? saved : undefined
-    for (let attempt = 0; attempt < 5; attempt++) {
+    const finish = async () => {
+      if (owed.requeue) {
+        await this.deps.provider.requeue(owed.requeue)
+        this.schedule(failed)
+      }
+      this.#restores.delete(address)
+    }
+    const sameTerminal = () => {
+      const terminal = this.deps.terminal(address)
+      return terminal?.live && terminal.createdMs === owed.createdMs
+    }
+    // On later passes retry once. A slow editor can take seconds for each poll.
+    const attempts = owed.delay ? 1 : 5
+    for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        if (attempt || checkFirst) {
-          await (this.deps.sleep ?? Bun.sleep)(100 * attempt)
-          const current = await drafts.read(address)
-          if (current.status !== "ok") continue
-          // terminal.keys can return before the editor consumes Enter.
-          if (submitted && current.text === submitted) continue
-          expected = current.text
-          // The editor may have applied a write whose reply timed out.
-          if (uncertain && expected.startsWith(uncertain)) return
+        if (attempt) await (this.deps.sleep ?? Bun.sleep)(100 * attempt)
+        if (!sameTerminal()) {
+          if (this.deps.active?.() === false) break
+          return await finish()
         }
-        const text = saved + expected
-        uncertain = text
-        const reply = await drafts.write(address, {
-          expected,
-          text,
-          cursor: expected ? text.length : cursor,
-        })
-        if (reply.status === "ok" && reply.text === text) return
-        if (reply.status === "conflict") uncertain = undefined
+        const current = await drafts.read(address, delivery)
+        if (current.status !== "ok") continue
+        const expected = current.text
+        const submission = owed.submitted
+        if (submission && expected.startsWith(submission.text)) {
+          if (this.now() < submission.deadline) continue
+          const terminal = this.deps.terminal(address)
+          if (
+            !sameTerminal() ||
+            !terminal ||
+            terminal.program !== submission.program ||
+            (terminal.owner !== undefined && terminal.owner !== submission.key) ||
+            !this.active()
+          )
+            continue
+          // A changed suffix belongs to the person. Never submit it for them.
+          if (
+            !submission.retried &&
+            expected === submission.text &&
+            idleStates.has(terminal.state ?? "") &&
+            !this.quiet(address)
+          ) {
+            submission.retried = true
+            submission.deadline = this.now() + enterWait
+            // Check promptly for consumption so the saved draft can go straight back.
+            owed.delay = 100
+            await this.deps.enter(address)
+            continue
+          }
+          // Roll back an unconsumed fill before letting the queue send it again.
+          owed.requeue = submission.seqs
+          owed.fill = submission.text
+          delete owed.submitted
+        }
+        let rest = expected
+        if (owed.fill && expected.startsWith(owed.fill)) rest = expected.slice(owed.fill.length)
+        else if (owed.altered && expected.startsWith(owed.altered))
+          rest = expected.slice(owed.altered.length)
+        else if (!owed.saved || expected.startsWith(owed.saved)) return await finish()
+        const text = owed.saved + rest
+        if (!sameTerminal()) {
+          if (this.deps.active?.() === false) break
+          return await finish()
+        }
+        const reply = await drafts.write(
+          address,
+          { expected, text, cursor: rest ? text.length : owed.cursor },
+          delivery,
+        )
+        if (reply.status === "ok" && reply.text === text) return await finish()
+        if (reply.status === "conflict" && submission && owed.requeue) {
+          // Enter may have landed just before our rollback. Re-read before
+          // deciding whether the event is still there and needs requeueing.
+          delete owed.requeue
+          delete owed.fill
+          owed.submitted = submission
+        }
       } catch {
-        // Errors from the bridge may contain the prompt. Never log them.
+        // Bridge errors can include the prompt. Never log the exception.
       }
     }
-    const log = this.deps.log ?? console.error
-    log(`ERROR: could not restore the unsent draft in ${address} after five attempts`)
+    if (!owed.delay) {
+      const log = this.deps.log ?? console.error
+      log(
+        `ERROR: could not restore the unsent draft in ${address}. Delivery paused until recovery.`,
+      )
+    }
+    owed.delay = Math.min(30_000, owed.delay ? owed.delay * 2 : 1000)
+    const now = this.now()
+    const deadline = owed.submitted?.deadline
+    owed.due = deadline && deadline > now ? Math.min(deadline, now + owed.delay) : now + owed.delay
+    this.#restores.set(address, owed)
+    this.schedule(owed.due - now)
   }
 }

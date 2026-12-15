@@ -13,7 +13,7 @@ const secretName = "page_assets_hmac"
 // makes a URL live, even when the same database serves more than one lasso.
 export class PageTokens {
   readonly #secret: Buffer
-  private readonly live = new Map<string, { token: Buffer; until: number }>()
+  private readonly live = new Map<string, { token: Buffer; until: number; nonce: string }>()
 
   constructor(db: Database) {
     this.#secret = db
@@ -31,12 +31,13 @@ export class PageTokens {
     this.live.delete(keyOf(page, id))
   }
 
-  mint(page: string, id: string, now = Date.now()) {
+  mint(page: string, id: string, nonce = "", now = Date.now()) {
     for (const [key, entry] of this.live) if (entry.until <= now) this.live.delete(key)
     const key = keyOf(page, id)
-    const token =
-      this.live.get(key)?.token ?? createHmac("sha256", this.#secret).update(key).digest()
-    this.live.set(key, { token, until: now + lifetime })
+    const token = createHmac("sha256", this.#secret)
+      .update(JSON.stringify([page, id, nonce]))
+      .digest()
+    this.live.set(key, { token, nonce, until: now + lifetime })
     return token.toString("hex")
   }
 
@@ -65,7 +66,7 @@ export class PageTokens {
         return
       }
       entry.until = now + lifetime
-      return { page, id, relative }
+      return { page, id, relative, nonce: entry.nonce }
     } catch {
       return
     }
@@ -92,16 +93,22 @@ export async function folderVersion(call: Call, host: string | null, root: strin
     let left = 2000
     while (pending.length && left > 0) {
       const dir = pending.pop()!
-      for await (const entry of await opendir(dir)) {
-        if (--left < 0) break
-        const file = join(dir, entry.name)
-        if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith("."))
-          pending.push(file)
-        if (!entry.isFile()) continue
-        const stat = await lstat(file).catch(() => undefined)
-        if (!stat?.isFile()) continue
-        size += stat.size
-        newest = Math.max(newest, stat.mtimeMs)
+      // Some runtimes open lazily, so an unreadable folder may fail on
+      // the iterator's first read as well as on opendir itself.
+      try {
+        for await (const entry of await opendir(dir)) {
+          if (--left < 0) break
+          const file = join(dir, entry.name)
+          if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith("."))
+            pending.push(file)
+          if (!entry.isFile()) continue
+          const stat = await lstat(file).catch(() => undefined)
+          if (!stat?.isFile()) continue
+          size += stat.size
+          newest = Math.max(newest, stat.mtimeMs)
+        }
+      } catch {
+        continue
       }
     }
   } else {

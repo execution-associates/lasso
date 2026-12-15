@@ -200,9 +200,12 @@ export const openBytes = async (
           String(offset + 1),
           String(length),
         ])
-        if (ran.code !== 0) throw new Error("could not read file")
+        if (root && ran.code !== 0) throw new Error("could not read file")
         const bytes = Buffer.from(ran.stdout, "base64")
-        if (bytes.length !== length) throw new Error("short read")
+        if (bytes.length !== length) {
+          if (root) throw new Error("short read")
+          return Buffer.concat([body.subarray(0, offset - start), bytes])
+        }
         body.set(bytes, offset - start)
       }
       return body

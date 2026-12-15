@@ -2290,7 +2290,12 @@ test("the marked default browser is handed to every local harness even when its 
 })
 
 test("bot listings report invalid files, inherited entries and running defaults, and deletion clears custom access", async () => {
-  const { tool, cwd, registry, terminals } = await grantedWorld()
+  const forgotten: string[] = []
+  const { tool, cwd, registry, terminals } = await grantedWorld({
+    forgetPageState: async (page) => {
+      forgotten.push(page)
+    },
+  })
   const name = "jess"
   await tool("create_bot", { name, folder: cwd, autostart: false })
   const list = async () => (await tool("list_bot_mcp_servers", { name })).json()
@@ -2328,6 +2333,7 @@ test("bot listings report invalid files, inherited entries and running defaults,
   registry.set({ principal: "bot:jess", kind: "server", target: "docs", tools: null })
   terminals.pop()
   expect((await tool("delete_bot", { name })).error).toBe(false)
+  expect(forgotten).toEqual(["bot:jess"])
   expect(registry.custom()).not.toContain("bot:jess")
   expect(registry.grants().some((g) => g.principal === "bot:jess")).toBe(false)
 })
@@ -2641,9 +2647,13 @@ test("an agent without channels gets no key pressed, and a bad channel or config
   ).toContain("claude's")
 })
 
-test("deleting an agent and forgetting a parked agent retire their page queues", async () => {
+test("deleting an agent and forgetting a parked agent retire their page queues and state", async () => {
+  const forgotten: string[] = []
   const removed: string[] = []
   const { terminals, tool, deps } = world({
+    forgetPageState: async (page) => {
+      forgotten.push(page)
+    },
     forgetPage: async (page) => {
       removed.push(page)
     },
@@ -2653,4 +2663,5 @@ test("deleting an agent and forgetting a parked agent retire their page queues",
   const parked = deps.parked.park(terminal("t7", { name: "other", cwd: "/work" }))!
   expect((await tool("forget_archived", { id: String(parked.id) })).error).toBe(false)
   expect(removed).toEqual(["board", "other"])
+  expect(forgotten).toEqual(["board", "other"])
 })

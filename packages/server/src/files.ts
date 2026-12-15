@@ -114,8 +114,10 @@ export class Files {
   }
 
   async isFolder(host: string | null, path: string) {
-    if (host === null) return (await stat(path).catch(() => undefined))?.isDirectory() ?? false
-    return (await this.find(host, path, null)).kind === "dir"
+    if (host === null) return (await stat(path).catch(() => undefined))?.isDirectory()
+    // A file tab can be kept even while its machine is unreachable.
+    const found = await this.find(host, path, null).catch(() => undefined)
+    return found ? found.kind === "dir" : undefined
   }
 
   /** A folder's entries, folders first, then by name. */
