@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { describe, expect, test } from "vitest"
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes"
+import type * as Xterm from "@xterm/xterm"
+import { describe, expect, test, vi } from "vitest"
 import { isXtermModule, splitGlyphRuns } from "./xtermRuns"
 
 const path = createRequire(import.meta.url).resolve("@xterm/xterm/lib/xterm.mjs")
@@ -14,15 +16,65 @@ describe("splitGlyphRuns", () => {
     expect(split).toContain("else if(this._lassoWasFill===this._lassoIsFill&&")
   })
 
-  test("a span ends where a fill glyph meets text", () => {
-    const code =
-      'if(q=1,!I)I=this._document.createElement("span");else if(w&&(F&&u||!F&&!u&&x.bg===t)&&x.fg===T){}' +
-      "_applyMinimumContrast(i,e,t,r){if(this._optionsService.rawOptions.minimumContrastRatio===1||Xs(r.getCode()))return!1}"
-    expect(splitGlyphRuns(code)).toContain(
-      "if(q=1,this._lassoWasFill=this._lassoIsFill,this._lassoIsFill=Xs(x.getCode()),!I)" +
-        'I=this._document.createElement("span");' +
-        "else if(this._lassoWasFill===this._lassoIsFill&&w&&(F&&u||!F&&!u&&x.bg===t)&&x.fg===T){}",
+  test.skipIf(typeof document === "undefined")("mixed-width spans stay on the grid", async () => {
+    const code = splitGlyphRuns(readFileSync(path, "utf8"))
+    const url = `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
+    // Load the transformed module, not Vitest's externalized original.
+    const { Terminal } = (await import(/* @vite-ignore */ url)) as typeof Xterm
+    const term = new Terminal({ cols: 119, rows: 2, allowProposedApi: true })
+    const host = document.body.appendChild(document.createElement("div"))
+    // happy-dom has no font metrics. Give every glyph the same advance so
+    // border/text separation can't pass just because their fonts differ.
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return { measureText: () => ({ width: 8 }) }
+        }
+      },
     )
+    try {
+      term.loadAddon(new UnicodeGraphemesAddon())
+      term.open(host)
+      const { promise, resolve } = Promise.withResolvers<void>()
+      term.write("╭──text📁" + " ".repeat(109) + "╮\r\n", resolve)
+      await promise
+      // Force a fractional cell size in the pinned renderer without a layout engine.
+      const internal = term as unknown as {
+        _core: {
+          _renderService: {
+            _renderer: {
+              value: {
+                dimensions: { css: { cell: { width: number } } }
+                renderRows(start: number, end: number): void
+              }
+            }
+          }
+        }
+      }
+      const renderer = internal._core._renderService._renderer.value
+      renderer.dimensions.css.cell.width = 1000 / 119
+      renderer.renderRows(0, 0)
+      let edge = 0
+      const runs = Array.from(
+        host.querySelectorAll<HTMLElement>(".xterm-rows > div:first-child > span"),
+        (span) => {
+          edge += parseFloat(span.style.width)
+          return [span.textContent.trim(), edge]
+        },
+      )
+      expect(runs).toEqual([
+        ["╭──", 25.203125],
+        ["text", 58.828125],
+        ["📁", 75.625],
+        ["", 991.59375],
+        ["╮", 1000],
+      ])
+    } finally {
+      term.dispose()
+      host.remove()
+      vi.unstubAllGlobals()
+    }
   })
 
   test("throws when xterm's renderer is not the one it knows", () => {
