@@ -1,4 +1,0 @@
-[test]
-# The first test to open a database builds the in-memory template (initdb and
-# every migration, about 3 s): headroom for a busy sandbox.
-timeout = 20000

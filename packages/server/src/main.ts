@@ -72,7 +72,7 @@ import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
-import { openStore, stateDir } from "./store.ts"
+import { backUpDatabase, openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files, type OpenRequest } from "./files.ts"
 import { pageActions, servePage } from "./pages.ts"
@@ -301,6 +301,15 @@ const commands = new Commands(store, {
     return true
   },
 })
+// A copy of the database a day in <state>/backups, for the state folder's backup.
+if (runsLoops)
+  setInterval(
+    () =>
+      void backUpDatabase()
+        .then((file) => file && console.log(`database: copied to ${file}`))
+        .catch((error: unknown) => console.error(`database copy: ${error}`)),
+    60 * 60 * 1000,
+  )
 if (runsLoops)
   setInterval(() => {
     try {

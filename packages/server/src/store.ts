@@ -7,7 +7,8 @@ import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { migrateChat } from "@lasso/chat-server/db"
-import { connectDb, type Db, memoryDb, ownDb } from "@lasso/chat-server/pg"
+import { connectDb, type Db, memoryDb, type Owned, ownDb } from "@lasso/chat-server/pg"
+import { backUp } from "./backups.ts"
 import { migrateLasso } from "./schema.ts"
 import { importSqlite } from "./sqlite-import.ts"
 
@@ -27,6 +28,13 @@ export const stateDir = (home: string = homedir()): string => {
 /** The folder of the socket the owner serves the database on. */
 export const socketFolder = (state: string = stateDir()): string => join(state, "pg-socket")
 
+let owned: Owned | undefined
+let backups: string | undefined
+
+/** In the lasso that owns the database: a copy in `<state>/backups` once a day (backups.ts). */
+export const backUpDatabase = (now?: number): Promise<string | undefined> =>
+  owned && backups ? backUp(owned.pglite, backups, 7, now) : Promise.resolve(undefined)
+
 /** Applies lasso's and chat's migrations. */
 export async function migrateAll(db: Db): Promise<void> {
   await migrateLasso(db)
@@ -41,7 +49,9 @@ export async function migrateAll(db: Db): Promise<void> {
 export async function openStore(options: { state?: string; owner?: boolean } = {}): Promise<Db> {
   const state = options.state ?? stateDir()
   if (options.owner === false) return connectDb(socketFolder(state))
-  const { db } = await ownDb({ dataDir: join(state, "pg"), socketFolder: socketFolder(state) })
+  owned = await ownDb({ dataDir: join(state, "pg"), socketFolder: socketFolder(state) })
+  backups = join(state, "backups")
+  const { db } = owned
   await migrateAll(db)
   const sqlite = join(state, "lasso.db")
   if (existsSync(sqlite)) await importSqlite(db, sqlite)
