@@ -1181,7 +1181,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         channels: optional(
           S.Array(S.String).annotate({
             description:
-              "claude only: development channels to load, each server:<name> (an MCP server of its folder's config or of mcpConfig) or plugin:<name>@<marketplace>. A channel pushes events into the session, so it wakes and answers them. Each is passed as its own --dangerously-load-development-channels=<entry>, and lasso answers the warning Claude Code opens for them. Kept on the agent: list_agents and get_agent show them, and a resume loads them again.",
+              "claude only: development channels to load, each server:<name> (an MCP server of its folder's config or of mcpConfig) or plugin:<name>@<marketplace>. A channel pushes events into the session, so it wakes and answers them. Each is passed as its own --dangerously-load-development-channels=<entry>, and lasso answers the warning Claude Code opens for them. Kept on the agent: list_agents and get_agent show them, and a resume loads them again. A fork does not inherit its source's channels, so one channel never wakes two sessions; give them here to load them in the fork.",
           }),
         ),
         mcpConfig: optional(
