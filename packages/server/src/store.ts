@@ -52,9 +52,15 @@ export async function openStore(options: { state?: string; owner?: boolean } = {
   owned = await ownDb({ dataDir: join(state, "pg"), socketFolder: socketFolder(state) })
   backups = join(state, "backups")
   const { db } = owned
-  await migrateAll(db)
-  const sqlite = join(state, "lasso.db")
-  if (existsSync(sqlite)) await importSqlite(db, sqlite)
+  try {
+    await migrateAll(db)
+    const sqlite = join(state, "lasso.db")
+    if (existsSync(sqlite)) await importSqlite(db, sqlite)
+  } catch (error) {
+    await db.close()
+    owned = undefined
+    throw error
+  }
   return db
 }
 

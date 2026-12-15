@@ -2,11 +2,21 @@
 // start with Postgres the lasso that owns the database copies every row of
 // lasso.db into it, once, in one transaction, and records that in `kv`.
 // lasso.db itself is left as it was: a lasso from before still runs on it.
+// Should one run on it after the copy, its rows are not in Postgres, so the
+// next start refuses rather than go on without them.
 import { Database } from "bun:sqlite"
+import { existsSync, statSync } from "node:fs"
 import type { Db, Param } from "@lasso/chat-server/pg"
 
 /** `kv`'s key that says lasso.db was brought in, and when. */
 export const IMPORTED = "imported_from_sqlite"
+
+/** `kv`'s key for lasso.db's modification times when it was brought in. */
+export const IMPORTED_STAMP = "imported_from_sqlite_stamp"
+
+/** lasso.db's and its write-ahead log's modification times: a write changes one. */
+const stamp = (path: string): string =>
+  [path, `${path}-wal`].map((p) => (existsSync(p) ? statSync(p).mtimeMs : 0)).join(" ")
 
 /**
  * The SQLite chat schema this reads: lasso 9.42's, the last on SQLite. An
@@ -28,9 +38,27 @@ const text = (value: Param): Param =>
       ? "lasso:absent"
       : value.replaceAll("\0", "")
 
-/** Copies lasso.db at `path` into `db` unless that was done. Returns the rows copied. */
+/**
+ * Copies lasso.db at `path` into `db` unless that was done. Returns the rows
+ * copied. Throws when lasso.db changed after it was copied.
+ */
 export async function importSqlite(db: Db, path: string): Promise<number> {
-  if (await db.get("SELECT 1 FROM kv WHERE key = ?", IMPORTED)) return 0
+  const done = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", IMPORTED)
+  if (done) {
+    const seen = await db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key = ?",
+      IMPORTED_STAMP,
+    )
+    if (seen && seen.value !== stamp(path)) {
+      throw new Error(
+        `${path} changed after it was copied into this database on ${done.value}: a lasso before 10 ran on it, and what it wrote is not here. ` +
+          `To keep what that lasso wrote, move the pg folder beside it aside and start again: lasso.db is copied anew. ` +
+          `To keep this database instead, move lasso.db aside.`,
+      )
+    }
+    return 0
+  }
+  const before = stamp(path)
   const sqlite = new Database(path, { readonly: true })
   try {
     const has = (table: string) =>
@@ -96,6 +124,7 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
         }
       }
       await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", IMPORTED, new Date().toISOString())
+      await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", IMPORTED_STAMP, before)
     })
     return copied
   } finally {

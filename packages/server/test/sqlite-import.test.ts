@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Db } from "@lasso/chat-server/pg"
-import { IMPORTED, importSqlite } from "../src/sqlite-import.ts"
+import { IMPORTED, IMPORTED_STAMP, importSqlite } from "../src/sqlite-import.ts"
 import { memoryStore } from "../src/store.ts"
 
 const dirs: string[] = []
@@ -101,4 +101,21 @@ test("a lasso.db from before 9.42 is refused, and nothing comes in", async () =>
   const db = await store()
   await expect(importSqlite(db, sqliteFile(8))).rejects.toThrow("run lasso 9.42 on it once")
   expect(await db.get("SELECT COUNT(*) AS n FROM bots")).toEqual({ n: 0 })
+})
+
+test("a lasso.db written to after the copy is refused, and the copy is left as it was", async () => {
+  const db = await store()
+  const path = sqliteFile()
+  await importSqlite(db, path)
+  expect(await db.get("SELECT 1 AS n FROM kv WHERE key = ?", IMPORTED_STAMP)).toEqual({ n: 1 })
+  // A lasso from before runs on lasso.db again and writes to it.
+  const sqlite = new Database(path)
+  sqlite.exec(
+    "INSERT INTO bots (name, folder, autostart, created_ms) VALUES ('late', '/bots/late', 0, 2)",
+  )
+  sqlite.close()
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(path, later, later)
+  await expect(importSqlite(db, path)).rejects.toThrow("changed after it was copied")
+  expect(await db.get("SELECT COUNT(*) AS n FROM bots")).toEqual({ n: 1 })
 })
