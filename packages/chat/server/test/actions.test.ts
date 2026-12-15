@@ -34,16 +34,23 @@ describe("the action tables", () => {
   test("a caller who proved who they are another way is served as that person", async () => {
     const auth = h.store.authDevice(w.annToken)
     if (!auth) throw new Error("no auth")
-    const threads = await h.app.person(new Request("http://lasso.internal/threads"), auth, [
-      "threads",
+    await w.send(w.annToken, "jess", "hi")
+    const listed = await h.app.person(
+      new Request("http://lasso.internal/bots/jess/messages"),
+      auth,
+      ["bots", "jess", "messages"],
+    )
+    expect(listed.status).toBe(200)
+    const body = (await listed.json()) as { bot: string; messages: { text: string }[] }
+    expect(body.bot).toBe("jess")
+    expect(body.messages.map((m) => m.text)).toEqual(["hi"])
+    // The same one 404 as over HTTP, for a bot that is not theirs.
+    const refused = await h.app.person(new Request("http://x/"), auth, [
+      "bots",
+      "other",
+      "messages",
     ])
-    expect(threads.status).toBe(200)
-    const listed = (await threads.json()) as { threads: { bot: string }[] }
-    expect(listed.threads.map((t) => t.bot).toSorted()).toEqual(["jess"])
-    // The same one 404 as over HTTP, for a thread that is not theirs.
-    const other = await w.mainThread(w.bobToken, "other")
-    const refused = await h.app.person(new Request("http://x/"), auth, ["threads", other])
-    const viaHttp = await h.call(w.annToken, "GET", `/v1/threads/${other}`)
+    const viaHttp = await h.call(w.annToken, "GET", "/v1/bots/other/messages")
     expect(refused.status).toBe(404)
     expect(await refused.text()).toBe(viaHttp.text)
   })

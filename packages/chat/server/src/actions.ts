@@ -19,7 +19,6 @@ import {
   AdminUpdateBot,
   AnswerAskRequest,
   CreateJobRequest,
-  CreateThreadRequest,
   ImportWebhookRequest,
   Limits,
   PreviewRequest,
@@ -28,7 +27,6 @@ import {
   UpdateBotRequest,
   UpdateJobRequest,
   UpdateSettingsRequest,
-  UpdateThreadRequest,
 } from "@lasso/chat-protocol"
 import type { Schema } from "effect"
 import { invalid } from "./errors.ts"
@@ -330,51 +328,11 @@ export const personActions: readonly Action<PersonContext>[] = [
     },
   }),
   person({
-    name: "thread_list",
-    description: "The caller's threads; archived ones only when asked.",
-    method: "GET",
-    path: "threads",
-    query: ["archived"],
-    run: ({ store, auth }, call) => {
-      const archived = call.query.get("archived")
-      if (archived !== null && archived !== "true" && archived !== "false") throw invalid()
-      return { threads: store.listThreads(auth.personId, archived === "true") }
-    },
-  }),
-  person({
-    name: "thread_create",
-    description: "Open another thread with a bot.",
-    method: "POST",
-    path: "threads",
-    input: CreateThreadRequest,
-    status: 201,
-    run: ({ store, auth }, call) => {
-      const r = as(CreateThreadRequest, call)
-      return { thread: store.createThread(auth.personId, r.bot, r.title) }
-    },
-  }),
-  person({
-    name: "thread_get",
-    description: "One of the caller's threads.",
-    method: "GET",
-    path: "threads/:thread",
-    run: ({ store, auth }, call) => ({ thread: store.getThread(auth.personId, p(call, "thread")) }),
-  }),
-  person({
-    name: "thread_update",
-    description: "Rename a thread, or archive or bring back one that is not the main thread.",
-    method: "PATCH",
-    path: "threads/:thread",
-    input: UpdateThreadRequest,
-    run: ({ store, auth }, call) => ({
-      thread: store.updateThread(auth.personId, p(call, "thread"), as(UpdateThreadRequest, call)),
-    }),
-  }),
-  person({
     name: "message_list",
-    description: "A thread's messages, oldest first, paged by cursor with before or after.",
+    description:
+      "The caller's conversation with a bot, oldest first, paged by cursor with before or after.",
     method: "GET",
-    path: "threads/:thread/messages",
+    path: "bots/:bot/messages",
     query: ["limit", "before", "after"],
     run: ({ store, auth }, call) => {
       const q: { limit?: number; before?: string; after?: string } = {}
@@ -385,21 +343,21 @@ export const personActions: readonly Action<PersonContext>[] = [
       if (before !== null && after !== null) throw invalid()
       if (before !== null) q.before = before
       if (after !== null) q.after = after
-      return store.listMessages(auth.personId, p(call, "thread"), q)
+      return store.listMessages(auth.personId, p(call, "bot"), q)
     },
   }),
   person({
     name: "message_send",
-    description: "Send a message in a thread; client_id makes a retry idempotent.",
+    description: "Send a bot a message; client_id makes a retry idempotent.",
     method: "POST",
-    path: "threads/:thread/messages",
+    path: "bots/:bot/messages",
     input: SendMessageRequest,
     status: (out) => ((out as { replayed?: boolean }).replayed ? 200 : 202),
     run: ({ store, auth }, call) => {
       // Only `text`, `client_id` and `attachments` are read. Anything else
       // in the body, a claimed identity included, is gone by now.
       const r = as(SendMessageRequest, call)
-      return store.sendMessage(auth, p(call, "thread"), r.text, r.client_id, r.attachments)
+      return store.sendMessage(auth, p(call, "bot"), r.text, r.client_id, r.attachments)
     },
   }),
   person({
@@ -437,14 +395,6 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "POST",
     path: "asks/:ask/drop",
     run: ({ store, auth }, call) => ({ ask: store.dropAsk(auth, p(call, "ask")) }),
-  }),
-  person({
-    name: "ask_thread",
-    description:
-      "The ask's own thread to talk it over in: made the first time, titled from the question and started with the ask, the same one after.",
-    method: "POST",
-    path: "asks/:ask/thread",
-    run: ({ store, auth }, call) => ({ thread: store.askThread(auth.personId, p(call, "ask")) }),
   }),
   person({
     name: "ask_reopen",

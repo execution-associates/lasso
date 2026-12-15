@@ -227,8 +227,7 @@ describe("dropping an ask", () => {
   })
 
   test("a drop by someone who then lost the bot is never told", async () => {
-    const thread = await w.mainThread(w.bobToken, "jess")
-    await w.send(w.bobToken, thread, "hi")
+    await w.send(w.bobToken, "jess", "hi")
     const key = (await h.claim(w.jess.token))?.meta.reply_token
     const id = (await ask({ to: w.bob.id, reply_token: key })).json.ask_id
     await act(id, "drop", undefined, w.bobToken)
@@ -240,7 +239,7 @@ describe("dropping an ask", () => {
 })
 
 describe("ask_resolve", () => {
-  test("posts its note as the bot's message in the thread the ask was filed on", async () => {
+  test("posts its note as the bot's message in the person's conversation", async () => {
     const id = (await ask()).json.ask_id
     await act(id, "answer", { choice: "send" })
     const s = await openStream(h.url, w.annToken)
@@ -256,14 +255,13 @@ describe("ask_resolve", () => {
       role: "bot",
       text: "Sent at 9:02. Curtis confirmed.",
       ask_id: id,
-      thread_id: resolved.json.ask.thread_id,
+      bot: "jess",
       done: true,
     })
     s.close()
 
-    const main = await w.mainThread(w.annToken, "jess")
-    expect(resolved.json.ask.thread_id).toBe(main)
-    const history = await h.call(w.annToken, "GET", `/v1/threads/${main}/messages`)
+    expect(resolved.json.ask.thread_id).toBeUndefined()
+    const history = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     expect(history.json.messages.map((m: any) => [m.role, m.text, m.ask_id])).toEqual([
       ["bot", "Sent at 9:02. Curtis confirmed.", id],
     ])
@@ -273,9 +271,9 @@ describe("ask_resolve", () => {
       note: "And again.",
     })
     expect(again.status).toBe(409)
-    expect(
-      (await h.call(w.annToken, "GET", `/v1/threads/${main}/messages`)).json.messages,
-    ).toHaveLength(1)
+    expect((await h.call(w.annToken, "GET", "/v1/bots/jess/messages")).json.messages).toHaveLength(
+      1,
+    )
   })
 
   test("another bot cannot resolve it, and a resolved drop is not told again", async () => {
@@ -292,35 +290,5 @@ describe("ask_resolve", () => {
     await h.runner.tick()
     expect(botEvents(id)).toEqual([])
     expect((await act(id, "reopen")).status).toBe(409)
-  })
-})
-
-describe("an ask's own thread", () => {
-  test("is made the first time, titled from the question and started with the ask, and the same after", async () => {
-    const id = (await ask({ why: "Curtis is waiting" })).json.ask_id
-    const first = await h.call(w.annToken, "POST", `/v1/asks/${id}/thread`)
-    expect(first.status).toBe(200)
-    const thread = first.json.thread
-    expect(thread).toMatchObject({ bot: "jess", kind: "thread", title: "Send the reply?" })
-    expect(thread.id).not.toBe((await get(id)).thread_id)
-    expect((await get(id)).discussion_thread_id).toBe(thread.id)
-    const again = await h.call(w.annToken, "POST", `/v1/asks/${id}/thread`)
-    expect(again.json.thread.id).toBe(thread.id)
-    const messages = (await h.call(w.annToken, "GET", `/v1/threads/${thread.id}/messages`)).json
-      .messages
-    expect(messages.length).toBe(1)
-    expect(messages[0]).toMatchObject({
-      role: "bot",
-      text: "Send the reply?\n\nCurtis is waiting",
-      ask_id: id,
-    })
-    // The ask is still answerable from its card.
-    expect((await act(id, "answer", { choice: "send" })).json.ask.state).toBe("answered")
-  })
-
-  test("someone else's ask is the one 404", async () => {
-    const id = (await ask()).json.ask_id
-    expect((await h.call(w.bobToken, "POST", `/v1/asks/${id}/thread`)).status).toBe(404)
-    expect((await h.call(w.annToken, "POST", `/v1/asks/nope/thread`)).status).toBe(404)
   })
 })

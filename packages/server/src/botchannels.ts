@@ -51,7 +51,7 @@ export const runsIn = (server: BotMcpServer, children: ReadonlyArray<string>): b
 
 /** What a channel carries, guessed from its name and what it runs. */
 export const carriesOf = (name: string, server: BotMcpServer | null): string | null => {
-  if (name === chatServer) return "lasso's chat: people, threads, asks and jobs"
+  if (name === chatServer) return "lasso's chat: people, conversations, asks and jobs"
   const said =
     `${name} ${server ? [server.command ?? "", ...server.args, server.url ?? ""].join(" ") : ""}`.toLowerCase()
   const known: ReadonlyArray<[RegExp, string]> = [

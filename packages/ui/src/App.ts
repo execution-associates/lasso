@@ -8,7 +8,6 @@ import type { View } from "@effect/ui"
 import {
   inboxTag,
   lassoThemeFonts,
-  onlyBackgroundShells,
   type Parked,
   type Terminal,
   themeJsonSchema,
@@ -22,8 +21,7 @@ import { doneItems } from "./domain/done.ts"
 import { AgentView } from "./agent/Agent.ts"
 import { paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
 import { Screen } from "./agent/Screen.ts"
-import { BotPage } from "./bot/Bot.ts"
-import { ThreadsFace } from "./chat/ThreadsFace.ts"
+import { BotChat, BotPage } from "./bot/Bot.ts"
 import {
   AnswerAsk,
   OpenOptionLink,
@@ -52,7 +50,6 @@ import {
   LoadProjects,
   LoadProviders,
   LoadSeen,
-  LoadThreads,
   LoadOlderTranscript,
   LoadTranscript,
   ScrollChatToLatest,
@@ -69,8 +66,6 @@ import {
   NameParked,
   NameTerminal,
   RenameParked,
-  ChangeThread,
-  NewThread,
   RenameTerminal,
   ParkTerminal,
   ReadThemeFile,
@@ -92,7 +87,6 @@ import {
   LoadRemotes,
   LoadSdkStream,
   LoadUiState,
-  OpenAskThread,
   SaveUiState,
   SaveAgentDefaults,
   SaveAgentView,
@@ -164,9 +158,7 @@ import {
   type Ask,
   askerOf,
   closedMs,
-  nowThreads,
   openAsks,
-  titleOfThread,
   withAsk,
   withClosedAsk,
   withOpenAsks,
@@ -243,8 +235,7 @@ import {
   type SettingsSection,
   settingsRoute,
   askRoute,
-  threadRoute,
-  href,
+  chatLinkOf,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
@@ -253,23 +244,13 @@ import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./ag
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import {
-  botThreadsKey,
-  doneAskRoute,
-  pinLink,
-  doneSection,
-  Rail,
-  RailStrip,
-  TabBar,
-} from "./shell/Rail.ts"
+import { doneAskRoute, pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { arrivalOf, freshAsks, Toasts, toastFor } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { Modal } from "./ui/Modal.ts"
-import { ThreadActivity } from "./chat/ThreadActivity.ts"
-import { threadActivity } from "./domain/botActivity.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
 import { NameWithAi } from "./ui/Field.ts"
@@ -360,73 +341,12 @@ const chatCommand = (
     : QueueToTerminal.make(args)
 }
 
-/** The bot whose session is on screen: its Chat tab with no thread picked. */
+/** The bot whose session is on screen: its Chat tab. */
 const botSessionOnScreen = (model: AppModel): Terminal | undefined => {
   const place = placeOf(model.route)
-  return place.kind === "bot" && place.tab === "threads" && place.thread === null
+  return place.kind === "bot" && place.tab === "chat"
     ? terminalOfBot(model.world.terminals, place.name)
     : undefined
-}
-
-/**
- * A bot's thread on screen while the bot works or waits on a dialog: its
- * terminal, whose session is read while so, for the thread's activity row.
- */
-const busyBotThreadOnScreen = (model: AppModel): Terminal | undefined => {
-  const place = placeOf(model.route)
-  if (place.kind !== "bot" || place.tab !== "threads" || place.thread === null) return undefined
-  const terminal = terminalOfBot(model.world.terminals, place.name)
-  const state = terminal?.status?.state
-  if (terminal === undefined || onlyBackgroundShells(terminal)) return undefined
-  return state === "working" || state === "blocked" ? terminal : undefined
-}
-
-/**
- * The bot's live activity at the foot of the thread on screen: herdr-core's
- * status says whether it works, the session's transcript what at.
- */
-const BotThreadActivity = (
-  h: Html.H<AppMessage>,
-  model: AppModel,
-  name: string,
-  thread: string | null,
-): View.Input<AppMessage, never> => {
-  if (thread === null) return false
-  const terminal = terminalOfBot(model.world.terminals, name)
-  if (!terminal) return false
-  const transcript = model.world.transcripts[terminal.address]
-  const activity = threadActivity({
-    terminal,
-    records: transcript?.records ?? [],
-    cwd: terminal.cwd,
-    thread,
-    now: model.now,
-  })
-  if (activity === null) return false
-  return h.li
-    .key("activity")
-    .class("msg msg-activity flex")
-    .children(
-      ThreadActivity(h, {
-        key: `${terminal.address}:${thread}`,
-        props: {
-          bot: name,
-          state: activity.state,
-          since: activity.state === "elsewhere" ? 0 : activity.since,
-          quietSince:
-            activity.state === "working" || activity.state === "stalled" ? activity.quietSince : 0,
-          now: model.now,
-          work: activity.state === "working" || activity.state === "stalled" ? activity.work : [],
-          status:
-            activity.state === "working" || activity.state === "stalled" ? activity.status : null,
-          waiting: activity.state === "blocked" ? activity.waiting : null,
-          busyWith: activity.state === "elsewhere" ? activity.busyWith : null,
-          sessionHref: href(botRoute(name, "threads")),
-          terminalHref: href(botRoute(name, "terminal")),
-        },
-        onEmit: { Interrupted: () => AppMessage.InterruptedAgent({ id: idOf(terminal) }) },
-      }),
-    )
 }
 
 /** The bot whose page is on screen, any tab: its terminal. */
@@ -577,12 +497,12 @@ const fileFor = (model: AppModel, page: string, path: string, line: number | nul
 })
 
 /** Where a waiting thing is answered: its agent, its bot's chat, or the bot that is down. */
-const waitingRoute = (one: Waiting, world: World): AppRoute =>
+const waitingRoute = (one: Waiting): AppRoute =>
   one.kind === "agent"
     ? agentRoute(idOf(one.terminal))
     : one.kind === "bot"
       ? botRoute(one.bot.name)
-      : askRoute(one.ask, world.threads)
+      : askRoute(one.ask)
 
 /** Every agent, bot and section the palette can reach, and its actions. */
 export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
@@ -618,24 +538,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       })
     }
   }
-  // The open threads with the bots, newest first; then the agents, then the bots.
-  const asked = new Set(
-    openAsks(world.asks).flatMap((ask) => [ask.thread_id, ask.discussion_thread_id ?? ""]),
-  )
-  for (const thread of nowThreads(
-    world.threads,
-    world.bots.map((bot) => bot.name),
-    true,
-  ).threads) {
-    items.push({
-      id: `thread:${thread.id}`,
-      label: titleOfThread(thread),
-      hint: `Thread with ${thread.bot}`,
-      meta: thread.bot,
-      ...(asked.has(thread.id) ? { mark: "needs-you" } : {}),
-      group: "Threads",
-    })
-  }
+  // Then the agents, then the bots.
   const asking = new Set(
     waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
   )
@@ -904,19 +807,6 @@ const menuItemsOf = (
         : [],
     }
   }
-  if (kind === "thread") {
-    // A thread's row, in the rail or Now.
-    const thread = model.world.threads.find((one) => one.id === id)
-    if (!thread) return { label: id, items: [] }
-    return {
-      label: titleOfThread(thread),
-      items: [
-        { id: "open", label: "Open", danger: false },
-        { id: "rename", label: "Rename…", danger: false },
-        { id: "archive", label: "Archive", danger: false, apart: true },
-      ],
-    }
-  }
   if (kind === "parked") {
     const parked = model.world.parked.find((one) => String(one.id) === id)
     if (!parked) return { label: id, items: [] }
@@ -934,9 +824,8 @@ const menuItemsOf = (
   }
   const bot = model.world.bots.find((one) => one.name === id)
   if (!bot) return { label: id, items: [] }
-  const running =
-    !bot.held &&
-    (bot.terminal !== null || terminalOfBot(model.world.terminals, bot.name) !== undefined)
+  const botTerminal = terminalOfBot(model.world.terminals, bot.name)
+  const running = !bot.held && (bot.terminal !== null || botTerminal !== undefined)
   // The header's ⋯ (botf) holds what its group could not fit; a row's right click
   // (bot) always gets the row's menu, even for the bot on screen.
   const onPage = folded
@@ -958,6 +847,7 @@ const menuItemsOf = (
             return claudeLink(terminal ? model.remote[terminal.address] : undefined)
           if (one === "settings")
             return [{ id: "nav:setup", label: "Settings", danger: false, icon: "gear" }]
+          if (one === "fork") return [{ id: "fork", label: "Fork", danger: false, icon: "fork" }]
           const action = actions.find((item) => (item.id === "restart" ? "restart" : "run") === one)
           return action
             ? [
@@ -970,8 +860,11 @@ const menuItemsOf = (
             : []
         })
       : [
-          { id: "nav:threads", label: "Open", danger: false },
-          { id: "new-thread", label: "New thread", danger: false },
+          { id: "nav:chat", label: "Open", danger: false },
+          // A new agent that goes on from its conversation so far, nested under it.
+          ...(botTerminal !== undefined && forkable(botTerminal)
+            ? [{ id: "fork", label: "Fork", danger: false }]
+            : []),
           model.pins.includes(botPin(bot.name))
             ? { id: "unpin", label: "Unpin", danger: false }
             : { id: "pin", label: "Pin", danger: false },
@@ -1026,7 +919,6 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   lastDrop: null,
   quietOpen: true,
   doneAll: false,
-  threadsAll: false,
   notice: null,
   toasts: [],
   held: {},
@@ -1128,6 +1020,8 @@ export const App = Html.component({
       return start.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
     if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
+    const chatLink = chatLinkOf($.props.route)
+    if (chatLink) return start.run(replace(chatLink))
     return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
   },
   update: ($, message) => {
@@ -1566,6 +1460,14 @@ export const App = Html.component({
     const bot = (name: string, action: "start" | "stop" | "restart") =>
       $.set(model).run(BotAction.make({ name, action }))
 
+    /** Forks a running bot's session into a new agent nested under the bot. */
+    const forkBot = (from: AppModel, name: string) => {
+      const terminal = terminalOfBot(world.terminals, name)
+      return terminal && forkable(terminal)
+        ? $.set(from).run(ForkAgent.make({ address: terminal.address, title: name }))
+        : $.set(from)
+    }
+
     /** The delete dialog, for a bot that is there; one already deleting keeps its dialog. */
     const askDelete = (name: string) =>
       model.deletingBot?.busy === true || !world.bots.some((one) => one.name === name)
@@ -1621,6 +1523,8 @@ export const App = Html.component({
         if (isOldAlerts(route)) {
           return $.set({ ...model, route }).run(replace(settingsRoute("notifications")))
         }
+        const chatLink = chatLinkOf(route)
+        if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
           return $.set({ ...model, route }).run(
@@ -1686,7 +1590,7 @@ export const App = Html.component({
         // A bot's Chat or Terminal, once picked, is kept by lasso for every visit, reload and device.
         if (
           route._tag === "BotTab" &&
-          (route.params.tab === "threads" || route.params.tab === "terminal") &&
+          (route.params.tab === "chat" || route.params.tab === "terminal") &&
           !model.narrow
         ) {
           const id = botViewKey(route.params.name)
@@ -1766,11 +1670,7 @@ export const App = Html.component({
             return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
           case "ask": {
             const ask = world.asks.find((one) => one.id === rest)
-            return ask ? land(askRoute(ask, world.threads)) : $.set(closed)
-          }
-          case "thread": {
-            const thread = world.threads.find((one) => one.id === rest)
-            return thread ? land(threadRoute(thread.bot, thread.id)) : $.set(closed)
+            return ask ? land(askRoute(ask)) : $.set(closed)
           }
           case "new":
             return openCreator(closed, "git", rest)
@@ -1788,15 +1688,16 @@ export const App = Html.component({
         const all = waiting(shownWorld(model))
         if (all.length === 0) return $.run(go(nowRoute))
         const place = placeOf(model.route)
-        const at = all.findIndex((one) =>
+        // The last one this page answers, so the next is somewhere else: a bot's asks share its page.
+        const at = all.findLastIndex((one) =>
           one.kind === "agent"
             ? place.kind === "agent" && place.id === idOf(one.terminal)
             : one.kind === "bot"
               ? place.kind === "bot" && place.name === one.bot.name
-              : place.kind === "bot" && place.thread === one.ask.thread_id,
+              : one.ask.agent === undefined && place.kind === "bot" && place.name === one.ask.bot,
         )
         const next = all[(at + 1) % all.length]!
-        return $.run(go(waitingRoute(next, shownWorld(model))))
+        return $.run(go(waitingRoute(next)))
       }
       case "OpenedMenu":
         return $.set({
@@ -1881,23 +1782,6 @@ export const App = Html.component({
             })
           return $.set({ ...model, menu: null })
         }
-        if (kind === "thread") {
-          const thread = world.threads.find((one) => one.id === id)
-          if (!thread) return $.set(model)
-          if (message.id === "open") return $.set(model).run(go(threadRoute(thread.bot, thread.id)))
-          if (message.id === "rename")
-            return $.set({ ...model, renaming: { id: `thread:${thread.id}`, draft: thread.title } })
-          // Archived at once: it leaves the rail and Now.
-          if (message.id === "archive")
-            return $.set(
-              withWorld({
-                threads: world.threads.map((one) =>
-                  one.id === thread.id ? { ...one, archived: true } : one,
-                ),
-              }),
-            ).run(ChangeThread.make({ id: thread.id, change: "archive", title: "" }))
-          return $.set(model)
-        }
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
           if (!parked) return $.set(model)
@@ -1931,8 +1815,8 @@ export const App = Html.component({
             return bot(id, "start")
           case "restart":
             return bot(id, "restart")
-          case "new-thread":
-            return $.set(model).run(NewThread.make({ bot: id }))
+          case "fork":
+            return forkBot(model, id)
           case "delete":
             return askDelete(id)
           default:
@@ -1966,14 +1850,6 @@ export const App = Html.component({
         const renaming = model.renaming
         if (!renaming) return model
         const closed = $.set({ ...model, renaming: null })
-        if (renaming.id.startsWith("thread:"))
-          return closed.run(
-            ChangeThread.make({
-              id: renaming.id.slice("thread:".length),
-              change: "name",
-              title: "",
-            }),
-          )
         if (renaming.id.startsWith("parked:"))
           return closed.run(NameParked.make({ id: Number(renaming.id.slice("parked:".length)) }))
         const terminal = renameTarget(world, renaming.id)
@@ -1981,15 +1857,6 @@ export const App = Html.component({
       }
       case "SubmittedRename": {
         const renaming = model.renaming
-        if (renaming?.id.startsWith("thread:")) {
-          return $.set({ ...model, renaming: null }).run(
-            ChangeThread.make({
-              id: renaming.id.slice("thread:".length),
-              change: "rename",
-              title: renaming.draft.trim(),
-            }),
-          )
-        }
         if (renaming?.id.startsWith("parked:")) {
           const title = renaming.draft.trim()
           if (title === "") return $.set({ ...model, renaming: null })
@@ -2266,15 +2133,13 @@ export const App = Html.component({
         // A read after the first (a stream that opened again) may bring asks missed meanwhile.
         return world.chat === "present"
           ? arrive(read, freshAsks(world.asks, read.world.asks))
-          : $.set(read).run(LoadThreads.make())
+          : $.set(read)
       }
       // No chat, no asks, and nothing to say about it.
       case "LostAsks":
         return message.absent && world.chat === "unknown"
           ? $.set(withWorld({ chat: "absent", asks: [] }))
           : model
-      case "LoadedThreads":
-        return $.set(withWorld({ threads: message.threads }))
       // A stream that opened again may have missed an ask.
       case "OpenedChatStream":
         return $.run(LoadAsks.make())
@@ -2282,30 +2147,6 @@ export const App = Html.component({
         const next = withWorld(asksWith(message.ask, message.now))
         return arrive(next, freshAsks(world.asks, next.world.asks))
       }
-      case "OpenedThread": {
-        // Its bot's threads unfold in the rail, so the new one shows where it opens.
-        const key = botThreadsKey(message.thread.bot)
-        return $.set({
-          ...withWorld({
-            threads: [
-              ...world.threads.filter((one) => one.id !== message.thread.id),
-              message.thread,
-            ],
-          }),
-          folded: { ...model.folded, [key]: true },
-        })
-          .run(SaveUiState.make({ folded: { [key]: true } }))
-          .run(go(threadRoute(message.thread.bot, message.thread.id)))
-      }
-      case "ChangedThread":
-        return $.set(
-          withWorld({
-            threads: [
-              ...world.threads.filter((one) => one.id !== message.thread.id),
-              message.thread,
-            ],
-          }),
-        )
       case "LoadedAppearance": {
         const next: AppModel = {
           ...model,
@@ -2384,7 +2225,7 @@ export const App = Html.component({
       case "PressedOpenFocused": {
         const one = waiting(shownWorld(model))[model.focusCard]
         if (!one) return model
-        return $.run(go(waitingRoute(one, shownWorld(model))))
+        return $.run(go(waitingRoute(one)))
       }
       case "OpenedHelp":
         return $.set({
@@ -2585,10 +2426,6 @@ export const App = Html.component({
             [message.bot]: (model.pictureRev[message.bot] ?? 0) + 1,
           },
         })
-      case "OpenedAskThread":
-        return $.run(OpenAskThread.make({ ask: message.ask }))
-      case "GotAskThread":
-        return $.set({ ...model, inbox: false }).run(go(threadRoute(message.bot, message.thread)))
       case "TickedRemotes":
         return $.run(LoadRemotes.make())
       case "LoadedRemotes": {
@@ -2967,7 +2804,7 @@ export const App = Html.component({
         // On a bot's page it switches between the bot's Chat and its Terminal.
         if (place.kind === "bot") {
           return $.set(model).run(
-            go(botRoute(place.name, place.tab === "terminal" ? "threads" : "terminal")),
+            go(botRoute(place.name, place.tab === "terminal" ? "chat" : "terminal")),
           )
         }
         const terminal = agentOnScreen(model)
@@ -3265,7 +3102,7 @@ export const App = Html.component({
             LoadTranscript.make({ address: beside.address, after: transcript?.cursor ?? "" }),
           )
         }
-        const session = botSessionOnScreen(model) ?? busyBotThreadOnScreen(model)
+        const session = botSessionOnScreen(model)
         const terminal = session ?? agentOnScreen(model)
         if (
           !terminal ||
@@ -3630,8 +3467,6 @@ export const App = Html.component({
         return $.set({ ...model, quietOpen: !model.quietOpen })
       case "ToggledDoneAll":
         return $.set({ ...model, doneAll: !model.doneAll })
-      case "ToggledThreadsAll":
-        return $.set({ ...model, threadsAll: !model.threadsAll })
       case "ClickedReopenAsk":
         return reopenAsk(model, message.id)
 
@@ -3690,6 +3525,8 @@ export const App = Html.component({
         return bot(message.name, "restart")
       case "ChangedBot":
         return $.run(LoadBots.make())
+      case "PressedForkBot":
+        return forkBot(model, message.name)
       case "AskedDeleteBot":
         return askDelete(message.name)
       case "CancelledDeleteBot":
@@ -4389,11 +4226,9 @@ export const App = Html.component({
           Stream.map((event) =>
             event.type === "ask"
               ? AppMessage.ChangedAsk({ ask: event.ask, now: Date.now() })
-              : event.type === "thread"
-                ? AppMessage.ChangedThread({ thread: event.thread })
-                : event.type === "hello"
-                  ? AppMessage.OpenedChatStream()
-                  : null,
+              : event.type === "hello"
+                ? AppMessage.OpenedChatStream()
+                : null,
           ),
           Stream.filter((one) => one !== null),
         ),
@@ -4648,13 +4483,11 @@ export const App = Html.component({
     // The session on screen, read as its chat first shows (a page opened on
     // it has no terminal to read until the fleet answers) and again every two
     // seconds while it does.
-    // A bot's thread while the bot works, too: its activity row reads the same session.
     // A done agent's kept session as well, so a read that failed is tried again.
     (placeOf(model.route).kind === "agent" ||
       placeOf(model.route).kind === "parked" ||
       themeAgentOf(model) !== undefined ||
-      botSessionOnScreen(model) !== undefined ||
-      busyBotThreadOnScreen(model) !== undefined) &&
+      botSessionOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>
         Stream.tick(every).pipe(Stream.map(() => AppMessage.TickedTranscript())),
       ),
@@ -4711,16 +4544,7 @@ export const App = Html.component({
               return parked ? parkedTerminal(parked) : undefined
             })()
           : renameTarget(world, model.renaming.id)
-    // A thread renamed from Now's row menu: the same dialog, named by its title.
-    const renamingThread = model.renaming?.id.startsWith("thread:")
-      ? world.threads.find((one) => `thread:${one.id}` === model.renaming?.id)
-      : undefined
-    const renamingTitle =
-      renamingThread !== undefined
-        ? titleOfThread(renamingThread)
-        : renaming === undefined
-          ? undefined
-          : titleOf(renaming)
+    const renamingTitle = renaming === undefined ? undefined : titleOf(renaming)
     const deleting =
       model.deletingBot === null
         ? undefined
@@ -4799,7 +4623,7 @@ export const App = Html.component({
           const onTerminal = place.tab === "terminal" && !model.narrow
           // Its pane: its chat or its terminal, and its tabs beside (its shells, its Files).
           const work =
-            place.tab === "threads" || place.tab === "terminal"
+            place.tab === "chat" || place.tab === "terminal"
               ? PaneWork(h, model, {
                   page,
                   host: botTerminal,
@@ -4807,28 +4631,7 @@ export const App = Html.component({
                   main:
                     onTerminal && botTerminal
                       ? Screen(h, model, botTerminal)
-                      : ThreadsFace(h, {
-                          key: `threads-${bot.name}`,
-                          props: {
-                            bot: bot.name,
-                            thread: place.thread,
-                            // The settled ones too: a thread draws each where it was, closed.
-                            asks: [
-                              ...world.asks,
-                              ...world.closedAsks.filter(
-                                (ask) =>
-                                  ask.bot === bot.name &&
-                                  !world.asks.some((one) => one.id === ask.id),
-                              ),
-                            ],
-                            running: state !== "stopped" && state !== "starting",
-                          },
-                          slots: {
-                            session,
-                            activity: BotThreadActivity(h, model, bot.name, place.thread),
-                          },
-                          onEmit: { SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }) },
-                        }),
+                      : BotChat(h, bot.name, session),
                   files: { host: bot.machine ?? null, root: bot.folder },
                 })
               : false
@@ -4837,7 +4640,6 @@ export const App = Html.component({
             props: {
               bot,
               tab: place.tab,
-              thread: place.thread,
               terminal: terminalOfBot(world.terminals, bot.name) ?? null,
               state,
               where: whereOf(bot, world.core),
@@ -4867,6 +4669,7 @@ export const App = Html.component({
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),
               RequestedDelete: () => AppMessage.AskedDeleteBot({ name: bot.name }),
+              RequestedFork: () => AppMessage.PressedForkBot({ name: bot.name }),
             },
           })
         }
@@ -4966,7 +4769,7 @@ export const App = Html.component({
                                 AppRoute.print(
                                   botOf(openTerminal) === null
                                     ? agentRoute(idOf(openTerminal))
-                                    : botRoute(botOf(openTerminal) ?? "", "threads"),
+                                    : botRoute(botOf(openTerminal) ?? "", "chat"),
                                 ),
                               )
                               .children("Open"),
@@ -5093,7 +4896,7 @@ export const App = Html.component({
                     )
                     .attr("type", "text")
                     .attr("aria-label", "Title")
-                    .attr("maxlength", renamingThread !== undefined ? "120" : "80")
+                    .attr("maxlength", "80")
                     .attr("value", model.renaming?.draft ?? "")
                     // A shell's starts empty: its name now, faint, as the hint.
                     .attr("placeholder", renamingTitle ?? "")
@@ -5102,11 +4905,7 @@ export const App = Html.component({
                 ),
                 h.p
                   .class("text-12 text-muted")
-                  .children(
-                    renamingThread !== undefined
-                      ? "Leave it empty to leave it untitled."
-                      : "Leave it empty to show the title its program sets.",
-                  ),
+                  .children("Leave it empty to show the title its program sets."),
                 h.div
                   .class("flex flex-wrap gap-2")
                   .children(
@@ -5233,7 +5032,7 @@ export const App = Html.component({
                           .children("It is running: deleting stops it first. "),
                       "lasso forgets it. Its folder ",
                       h.span.class("mono font-mono text-12").children(deleting.folder),
-                      ` on ${whereOf(deleting, world.core)} stays as it is, with its instructions, skills and fnox secrets; its chat inbox and threads stay in lasso's chat, and its sessions in Claude Code's history.`,
+                      ` on ${whereOf(deleting, world.core)} stays as it is, with its instructions, skills and fnox secrets; its chat inbox and conversation stay in lasso's chat, and its sessions in Claude Code's history.`,
                     ),
                   model.deletingBot.error !== null &&
                     h.p

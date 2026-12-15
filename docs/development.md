@@ -2,7 +2,7 @@
 
 How the repository is laid out, how to work on it, how it deploys and every setting.
 
-**Chat**, the bot inbox (people, threads, asks, jobs and watches, the Claude
+**Chat**, the bot inbox (people, conversations, asks, jobs and watches, the Claude
 Code channel), is part of lasso: it runs in lasso's process, on lasso's
 database (`packages/chat/README.md`). The **MCP gateway** runs in the
 same process and uses lasso's listeners and database. It serves the upstreams
@@ -122,7 +122,7 @@ granted to each caller.
     An omp agent
     lasso starts on its own machine is told of the command in its system
     prompt (`harness.ts` `askCommandNote`). A bot may use it too: the ask is
-    then its terminal's, in the Inbox, not one on a chat thread.
+    then its terminal's, in the Inbox, not one in its chat.
     An asker
     with no terminal (claude.ai, a session outside herdr-core), a hook's mirror
     of a dialog and a settlement older than a week are left to a pull. What is

@@ -4,8 +4,11 @@ import { Schema } from "effect"
 export const AgentTab = Schema.Literals(["terminal", "changes"])
 export type AgentTab = typeof AgentTab.Type
 
-export const BotTab = Schema.Literals(["threads", "jobs", "terminal", "setup"])
+export const BotTab = Schema.Literals(["chat", "jobs", "terminal", "setup"])
 export type BotTab = typeof BotTab.Type
+
+/** A bot tab as a URL names it: `threads` is the chat's other name, kept so its links still parse. */
+const BotTabParam = Schema.Literals(["chat", "threads", "jobs", "terminal", "setup"])
 
 /** "alerts" is Notifications' old name, kept so its links still parse; App.ts redirects it. */
 export const SettingsSection = Schema.Literals([
@@ -36,10 +39,11 @@ export const AppRoute = Route.union({
   Parked: Route.make("/parked/:id", { params: { id: Schema.String } }),
   Bots: Route.make("/bots"),
   Bot: Route.make("/bot/:name", { params: { name: Schema.String } }),
-  BotThread: Route.make("/bot/:name/threads/:thread", {
+  /** A link into a bot's chat by conversation: it opens the bot's chat. */
+  BotChatLink: Route.make("/bot/:name/threads/:thread", {
     params: { name: Schema.String, thread: Schema.String },
   }),
-  BotTab: Route.make("/bot/:name/:tab", { params: { name: Schema.String, tab: BotTab } }),
+  BotTab: Route.make("/bot/:name/:tab", { params: { name: Schema.String, tab: BotTabParam } }),
   Settings: Route.make("/settings"),
   SettingsAt: Route.make("/settings/:section", { params: { section: SettingsSection } }),
   NotFound: Route.make("/*"),
@@ -64,30 +68,31 @@ export const botRoute = (name: string, tab?: BotTab): AppRoute =>
     ? AppRoute.Bot({ params: { name } })
     : AppRoute.BotTab({ params: { name, tab } })
 
-export const threadRoute = (name: string, thread: string): AppRoute =>
-  AppRoute.BotThread({ params: { name, thread } })
+/**
+ * The bot's chat a link under its `threads` name means (`/bot/:name/threads`
+ * and `/bot/:name/threads/:id`), which the app puts in its place; undefined
+ * for any other route.
+ */
+export const chatLinkOf = (route: AppRoute): AppRoute | undefined =>
+  route._tag === "BotChatLink" || (route._tag === "BotTab" && route.params.tab === "threads")
+    ? botRoute(route.params.name, "chat")
+    : undefined
 
 /**
- * Where an ask is answered: the named thread a bot filed it in, where its card
- * is drawn; else its bot, in the view picked for it (Chat or Terminal), which
- * the link leaves as picked; an agent's ask goes to that agent.
+ * Where an ask is answered: its bot, in the view picked for it (Chat or
+ * Terminal), which the link leaves as picked; an agent's ask goes to that agent.
  */
-export const askRoute = (
-  ask: {
-    readonly bot: string
-    readonly thread_id?: string | undefined
-    readonly agent?: { readonly page?: string | undefined } | undefined
-  },
-  threads: ReadonlyArray<{ readonly id: string; readonly kind: string }> = [],
-): AppRoute => {
+export const askRoute = (ask: {
+  readonly bot: string
+  readonly agent?: { readonly page?: string | undefined } | undefined
+}): AppRoute => {
   const page = ask.agent?.page
   if (ask.agent) {
     if (page?.startsWith("/bot/")) return botRoute(decodeURIComponent(page.slice("/bot/".length)))
     const id = page?.startsWith("/agent/") ? decodeURIComponent(page.slice("/agent/".length)) : ""
     return id === "" ? AppRoute.Agents() : agentRoute(id)
   }
-  const named = threads.find((one) => one.id === ask.thread_id && one.kind !== "main")
-  return named ? threadRoute(ask.bot, named.id) : botRoute(ask.bot)
+  return botRoute(ask.bot)
 }
 
 export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
@@ -103,12 +108,7 @@ export type Place =
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
   | { readonly kind: "parked"; readonly id: number }
   | { readonly kind: "bots" }
-  | {
-      readonly kind: "bot"
-      readonly name: string
-      readonly tab: BotTab
-      readonly thread: string | null
-    }
+  | { readonly kind: "bot"; readonly name: string; readonly tab: BotTab }
   | { readonly kind: "settings"; readonly section: SettingsSection }
 
 export const placeOf = (route: AppRoute): Place => {
@@ -124,11 +124,12 @@ export const placeOf = (route: AppRoute): Place => {
     case "Bots":
       return { kind: "bots" }
     case "Bot":
-      return { kind: "bot", name: route.params.name, tab: "threads", thread: null }
-    case "BotThread":
-      return { kind: "bot", name: route.params.name, tab: "threads", thread: route.params.thread }
-    case "BotTab":
-      return { kind: "bot", name: route.params.name, tab: route.params.tab, thread: null }
+    case "BotChatLink":
+      return { kind: "bot", name: route.params.name, tab: "chat" }
+    case "BotTab": {
+      const tab = route.params.tab
+      return { kind: "bot", name: route.params.name, tab: tab === "threads" ? "chat" : tab }
+    }
     case "Settings":
       return { kind: "settings", section: "models" }
     case "SettingsAt":

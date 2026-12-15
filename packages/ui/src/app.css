@@ -146,12 +146,9 @@
 
 /* A rail child's inset: its tint starts 8px before its title, which sits where
    its parent's does (the row's 8px padding, 16px gutter, 8px mark and two 8px
-   gaps); a bot's thread a further 24px in, past the bot's picture and its gap. */
+   gaps). */
 @utility ml-row-child {
   margin-left: calc(min(var(--r-control, 0px), 6px) + 40px);
-}
-@utility ml-row-deep {
-  margin-left: calc(min(var(--r-control, 0px), 6px) + 64px);
 }
 /* A rail row's left inset: its tint starts 8px before its mark, past the
    16px gutter (and the fold in it) and its 8px gap, where the mark always sat. */
@@ -961,29 +958,29 @@ select.field {
   padding-bottom: calc(env(safe-area-inset-bottom) * 0.4);
 }
 
-/* A chat is never wider than its column (agents, a bot's session, its
-   threads): prose wraps even a long token or URL, and code, pre, tables and
-   tool output scroll sideways inside their own block, so the page never pans. */
-:is(.chat-scroll, .msgs-scroll, .chat-session) {
+/* A chat is never wider than its column (an agent's, a bot's session): prose
+   wraps even a long token or URL, and code, pre, tables and tool output scroll
+   sideways inside their own block, so the page never pans. */
+:is(.chat-scroll, .chat-session) {
   overflow-x: hidden;
 }
-:is(.chat-stream, .msgs) {
+.chat-stream {
   min-width: 0;
   max-width: 100%;
 }
-:is(.chat-stream, .msgs) :is(div, li, p, span, a, blockquote, h1, h2, h3, h4, h5, h6) {
+.chat-stream :is(div, li, p, span, a, blockquote, h1, h2, h3, h4, h5, h6) {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-:is(.chat-stream, .msgs) :is(pre, table) {
+.chat-stream :is(pre, table) {
   max-width: 100%;
   overflow-x: auto;
 }
-:is(.chat-stream, .msgs) table {
+.chat-stream table {
   display: block;
 }
-:is(.chat-stream, .msgs) img {
+.chat-stream img {
   max-width: 100%;
   height: auto;
 }
@@ -1044,22 +1041,6 @@ select.field {
     opacity: 0;
     filter: blur(2px);
   }
-}
-
-/* A compact ask (the Threads panel's foot): tight, small chips, secondary to the list. */
-.ask-compact {
-  gap: 0.375rem;
-  padding: 0.5rem 0.625rem;
-}
-.ask-compact .card-choices {
-  gap: 0.375rem;
-}
-.ask-compact :is(.chip, button.chip) {
-  min-height: 1.5rem;
-  height: auto;
-  padding-block: 0.125rem;
-  padding-inline: 0.5rem;
-  font-size: 12px;
 }
 
 /* Keep the sender and category legible when the actions need a second line. */
@@ -1154,7 +1135,7 @@ select.field {
   }
 }
 
-/* A bot's session is one scrolling column (ThreadsFace): its chat is not a
+/* A bot's session is one scrolling column (bot/Bot.ts BotChat): its chat is not a
    scroller of its own there, and the composer stays docked at the foot. */
 .chat-session .chat-view,
 .chat-session .chat-scroll {
@@ -1273,8 +1254,8 @@ select.field {
 
 /* Chat text as the person tuned it (Settings › Appearance › Text; App.ts
    sets the --chat-* properties on .app from domain/text.ts): an agent's or a
-   bot's conversation and a thread's messages. Code keeps the mono face. */
-:is(.chat-text, .chat-user, .msg-body) {
+   bot's conversation. Code keeps the mono face. */
+:is(.chat-text, .chat-user) {
   font-family: var(--chat-font, var(--sans));
   font-size: var(--chat-size, 14px);
   font-weight: var(--chat-weight, 480);
@@ -1282,15 +1263,11 @@ select.field {
   letter-spacing: var(--chat-tracking, 0);
 }
 
-:is(.chat-text, .msg-body) :is(code, pre, kbd) {
+.chat-text :is(code, pre, kbd) {
   font-family: var(--mono);
 }
 
 :is(.chat-text, .chat-thinking) {
-  max-width: var(--chat-measure, 72ch);
-}
-
-:is(.chat-stream, .msgs) .msg:not(.msg-ask) {
   max-width: var(--chat-measure, 72ch);
 }
 
@@ -1327,7 +1304,7 @@ select.field {
    the default 14): a phone is held further from the eye than its type size
    allows for, and 14px there is hard for many readers. */
 @media (width < 860px) {
-  :is(.chat-text, .chat-user, .msg-body),
+  :is(.chat-text, .chat-user),
   .chat-column {
     font-size: calc(var(--chat-size, 14px) + 2px);
   }
@@ -1584,24 +1561,24 @@ select.field {
   }
 }
 
-/* A card's answers on a phone (Now's and the Inbox's cards, not a compact
-   one): each choice a full-width row of one height, and the own-words field
-   and its Send that same height, so the field's 16px text no longer towers
-   over 13px chips of every width. */
+/* A card's answers on a phone (Now's and the Inbox's cards): each choice a
+   full-width row of one height, and the own-words field and its Send that
+   same height, so the field's 16px text no longer towers over 13px chips of
+   every width. */
 @media (pointer: coarse) {
-  .card:not(.ask-compact) .card-choices > .chip {
+  .card .card-choices > .chip {
     flex: 1 1 100%;
     justify-content: flex-start;
     min-height: 2.5rem;
     padding-inline: 0.75rem;
     font-size: 15px;
   }
-  .card:not(.ask-compact) .own-field {
+  .card .own-field {
     min-height: 2.5rem;
     padding: 0.4375rem 0.625rem;
     line-height: 1.5rem;
   }
-  .card:not(.ask-compact) .own > button {
+  .card .own > button {
     height: 2.5rem;
     font-size: 15px;
   }

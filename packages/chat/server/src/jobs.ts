@@ -960,7 +960,7 @@ export class Jobs {
   /**
    * A job's event as the bot reads it. The prompt is the job's message as it
    * stands now. When the bot has one owner, the event carries a reply_token
-   * that opens that owner's main thread for this run's report. A webhook's
+   * that opens that owner's conversation for this run's report. A webhook's
    * bodies follow the prompt, fenced and labelled as data from outside.
    */
   buildEvent(e: BotEventRow): BotEvent | null {
@@ -985,7 +985,7 @@ export class Jobs {
     }
     const owner = this.store.soleOwner(e.bot_id)
     if (owner) {
-      const threadId = this.store.ensureMainThread(owner.id, e.bot_id)
+      const conversation = this.store.conversationOf(owner.id, e.bot_id)
       const token = newToken("prt")
       // One open key per delivery: a redelivered run gets a new one.
       this.db.query("DELETE FROM chat_event_tokens WHERE event_id = ?").run(e.id)
@@ -994,10 +994,9 @@ export class Jobs {
           `INSERT INTO chat_event_tokens (token_hash, event_id, bot_id, person_id, thread_id, job_id, opened_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(hashToken(token), e.id, e.bot_id, owner.id, threadId, row.id, this.store.clock())
+        .run(hashToken(token), e.id, e.bot_id, owner.id, conversation, row.id, this.store.clock())
       meta.owner_id = owner.id
       meta.owner = cleanAttr(owner.name)
-      meta.thread_id = threadId
       meta.reply_token = token
     }
     let content = neutralizeBody(row.message)

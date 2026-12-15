@@ -55,7 +55,6 @@ import { refusedRoute, serverSettingActions, toolsFor } from "./api-server-setti
 import { serverSettings, setSettings, settingsView, startSettings } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
-import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
 import { serveClientMetadata } from "./gateway/metadata.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
@@ -365,7 +364,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   })
 }
 // The chat between people and bots lives in lasso's database.
-// Names new agents, terminals and chat threads (the Naming settings).
+// Names new agents and terminals (the Naming settings).
 const namer = new Namer({ store, log: (line) => console.log(line) })
 // Set once the fleet, chat and the bots it reads are made (below).
 let pushGate: PushGate | undefined
@@ -842,13 +841,6 @@ const deps: ApiDeps = {
     ? [process.execPath, "sdk-run"]
     : [process.execPath, process.argv[1] ?? "", "sdk-run"],
 }
-// A chat thread named from its first message, as agents are from their prompt.
-const threadNamer = new ThreadNamer({
-  namer,
-  threads: chat.store,
-  log: (line) => console.log(line),
-})
-chat.store.onPersonMessage = (_person, thread) => void threadNamer.afterMessage(thread)
 // The Files tab's reads and saves, and open_file, by which an agent shows a file.
 const settingsWithListener = () => ({
   ...settingsView(store, process.env),
@@ -954,7 +946,6 @@ const actions: ReadonlyArray<LassoAction> = [
       return undefined
     },
   }),
-  ...threadNamingActions(threadNamer, () => chat.adminPersonId()),
   // What claude.ai's voice workflow uses, by today's lasso's names (voice.ts).
   ...voiceActions({
     fleet: () => fleet.snapshot(),

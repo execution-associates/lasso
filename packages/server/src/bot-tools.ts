@@ -198,7 +198,6 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   stop_bot: "admin",
   stop_browser: "admin",
   test_naming: "admin",
-  name_thread: "admin",
   test_push_device: "admin",
   trust_folder: "admin",
   update_access: "admin",

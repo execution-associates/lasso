@@ -3,7 +3,7 @@
 import { Effect, Queue, Stream } from "effect"
 import { type StreamEvent, streamEventOf } from "../domain/chat.ts"
 
-const names = ["hello", "message", "message_state", "ask", "bot_presence", "thread"] as const
+const names = ["hello", "ask", "bot_presence"] as const
 
 const listeners = new Set<(event: StreamEvent) => void>()
 let source: EventSource | undefined

@@ -16,7 +16,6 @@ import {
   LoadProjects,
   LoadProviders,
   LoadSeen,
-  LoadThreads,
   LoadUiState,
   LoadUsage,
   LoadMeeting,
@@ -48,8 +47,6 @@ const parked = (id: number, title: string, ms: number): Parked => ({
 const closed: ReadonlyArray<Ask> = [
   ask("ask_w", 1, {
     bot: "jessica",
-    thread_id: "t_main",
-    discussion_thread_id: "t_disc",
     question: "Send JT the schema takeaways?",
     state: "withdrawn",
     resolution: "Superseded: you asked for the fuller draft.",
@@ -63,7 +60,6 @@ const closed: ReadonlyArray<Ask> = [
   }),
   ask("aask_a", 1, {
     bot: "",
-    thread_id: "",
     question: "Archive the old agent?",
     agent: { address: "t7", title: "Sweep old agents", page: "/agent/t7", source: "tool" },
     state: "answered",
@@ -90,9 +86,8 @@ const scene = () =>
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
-    for (const command of [RenderTexture, LoadThreads])
-      if (s.pending.some((run) => run.command.name === command.name))
-        s.resolve(command, Component.noop)
+    if (s.pending.some((run) => run.command.name === RenderTexture.name))
+      s.resolve(RenderTexture, Component.noop)
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     s.expectMount(pageMotion(nowRoute))
@@ -114,9 +109,9 @@ describe("Done", () => {
           .toHaveText(
             /Done.*4.*Rotate the key tonight\?.*Dismissed.*Release notes.*Shipped the release notes.*Send JT the schema takeaways\?.*jessica.*Withdrawn by jessica · Superseded: you asked for the fuller draft\..*Archive the old agent\?.*Answered · Archive it/s,
           )
-          // A jessica ask goes back to its thread, an agent's to the agent.
-          .expect(onNow(HtmlLocator.role("link", { name: "Open the thread with jessica" })))
-          .toHaveAttribute("href", "/bot/jessica/threads/t_disc")
+          // A jessica ask goes back to jessica, an agent's to the agent.
+          .expect(onNow(HtmlLocator.role("link", { name: "Open jessica's chat" })))
+          .toHaveAttribute("href", "/bot/jessica")
           .expect(onNow(HtmlLocator.role("link", { name: "Open Sweep old agents" })))
           .toHaveAttribute("href", "/agent/t7")
           // Nothing is called parked any more.

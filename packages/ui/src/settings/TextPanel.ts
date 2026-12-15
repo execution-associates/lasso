@@ -116,7 +116,7 @@ export const TextPanel = (h: Html.H<AppMessage>, model: AppModel) => {
           .children(
             "Pinned to commit 77391ee. Reading usage for the remaining components from the repo's own examples.",
           ),
-        Hint(h, "Agents' and bots' chats, and threads."),
+        Hint(h, "Agents' and bots' chats."),
       ),
       FormRow(
         h,

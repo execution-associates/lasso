@@ -40,7 +40,6 @@ import {
   LoadUiState,
   LoadSeen,
   LoadSdkStream,
-  LoadThreads,
   LoadTranscript,
   QueueToTerminal,
   RenameTerminal,
@@ -55,9 +54,9 @@ import {
   SavePin,
   SavePane,
   DeleteBot,
-  NewThread,
+  ForkAgent,
 } from "./commands.ts"
-import { ask, thread } from "./domain/chat.fixtures.ts"
+import { ask } from "./domain/chat.fixtures.ts"
 import type { Ask } from "./domain/chat.ts"
 import {
   blocked,
@@ -79,7 +78,6 @@ import {
   href,
   nowRoute,
   settingsRoute,
-  threadRoute,
 } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
@@ -983,7 +981,6 @@ const openAgentChat = (agent: Terminal, asks?: ReadonlyArray<Ask>) =>
     const s = yield* scene(agentRoute("t1"), [], [], undefined, undefined, asks)
     const settle = () => {
       const has = (name: string) => s.pending.some((run) => run.command.name === name)
-      if (has(LoadThreads.name)) s.resolve(LoadThreads, Component.noop)
       if (has(MarkSeen.name))
         s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
       if (has(LoadChanges.name)) s.resolve(LoadChanges, Component.noop)
@@ -1625,7 +1622,7 @@ describe("a chat's attachments", () => {
   )
 })
 
-describe("a bot's threads in the rail", () => {
+describe("forking a bot", () => {
   const stub: Bot = {
     name: "stub",
     folder: "/home/you/bots/stub",
@@ -1637,70 +1634,60 @@ describe("a bot's threads in the rail", () => {
     args: [],
     ownMcpOnly: true,
     autostart: false,
-    held: true,
-    terminal: null,
+    held: false,
+    terminal: "t9",
     status: null,
   }
+  const running = AppMessage.ChangedFleet({ fleet: fleetOf(botTerminal("stub", "t9")) })
   const rows = HtmlLocator.role("list", { name: "Bots" })
-  const threads = AppMessage.LoadedThreads({
-    threads: [
-      thread("t_main", { kind: "main", title: "Main" }),
-      thread("t_bills", { title: "Cloudflare invoice" }),
-      thread("t_old", { title: "Old one", archived: true }),
-    ],
+  const row = Locator.inside(rows, Locator.attr("title", "stub"))
+  const menuItem = (label: string): Locator.Locator => ({
+    description: `menu item ${label}`,
+    all: (root) =>
+      Locator.elements(root).filter(
+        (one) =>
+          (one.attrs?.class ?? "").split(" ").includes("menu-item") &&
+          Locator.textOf(one).trim() === label,
+      ),
   })
+  const forked = (s: Effect.Success<ReturnType<typeof scene>>) => {
+    const run = s.pending.find((one) => one.command.name === ForkAgent.name)
+    assert.ok(run, "a fork is pending")
+    assert.deepStrictEqual(run.command.args, { address: "t9", title: "stub" })
+    s.resolve(ForkAgent, AppMessage.Answered({ text: "Forked stub.", error: false }))
+  }
 
-  it.effect("a bot with threads folds them beneath it, folded at first and kept by lasso", () =>
+  it.effect("a running bot's row menu has Fork, which forks its session", () =>
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, [stub])
-      // Chat's threads arrive (as the asks' first read brings them).
-      s.subscription('fleet:"live"', threads)
-      const fold = button("Show the threads of stub")
-      s.expect(fold).toExist()
-      s.expect(Locator.inside(rows, Locator.attr("title", "Cloudflare invoice"))).toBeAbsent()
-      s.click(fold).expectHas(SaveUiState)
-      assert.deepStrictEqual(
-        s.pending.find((run) => run.command.name === SaveUiState.name)?.command.args,
-        { folded: { "bot-threads:stub": true } },
-      )
-      s.resolve(SaveUiState, Component.noop)
-      // Only its open threads: never its main conversation, never an archived one.
-      s.expect(Locator.inside(rows, Locator.attr("title", "Cloudflare invoice")))
-        .toHaveAttribute("href", href(threadRoute("stub", "t_bills")))
-        .expect(Locator.inside(rows, Locator.attr("title", "Main")))
-        .toBeAbsent()
-        .expect(Locator.inside(rows, Locator.attr("title", "Old one")))
-        .toBeAbsent()
-      s.click(button("Hide the threads of stub")).resolve(SaveUiState, Component.noop)
-      s.expect(Locator.inside(rows, Locator.attr("title", "Cloudflare invoice"))).toBeAbsent()
+      s.subscription('fleet:"live"', running)
+      s.fire(row, "contextmenu", { clientX: 40, clientY: 80 })
+      s.expect(menuItem("Fork")).toExist()
+      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "fork" }))
+      forked(s)
     }),
   )
 
-  it.effect("a bot's row menu opens a new thread, unfolds its threads and goes to it", () =>
+  it.effect("a stopped bot's row menu has no Fork", () =>
     Effect.gen(function* () {
-      const s = yield* scene(nowRoute, [stub])
-      s.fire(Locator.inside(rows, Locator.attr("title", "stub")), "contextmenu", {
-        clientX: 40,
-        clientY: 80,
-      })
-      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "new-thread" })).expectExact(NewThread)
-      assert.deepStrictEqual(s.pending[0]!.command.args, { bot: "stub" })
-      s.resolve(NewThread, AppMessage.OpenedThread({ thread: thread("t_new", { title: "" }) }))
-      // It goes to the new thread, and its bot's threads unfold (kept by lasso) to show it.
-      const go = s.pending.find(
-        (run) => (run.command.args as { route?: unknown } | undefined)?.route !== undefined,
-      )!
-      assert.strictEqual(
-        AppRoute.print((go.command.args as { route: AppRoute }).route),
-        "/bot/stub/threads/t_new",
-      )
-      assert.deepStrictEqual(
-        s.pending.find((run) => run.command.name === SaveUiState.name)?.command.args,
-        { folded: { "bot-threads:stub": true } },
-      )
-      s.resolve(SaveUiState, Component.noop).resolve(Router.Push, "navigated")
-      s.expect(Locator.inside(rows, Locator.attr("title", "Untitled"))).toExist()
-      s.expect(Locator.inside(rows, Locator.attr("title", "Untitled"))).toExist()
+      const s = yield* scene(nowRoute, [{ ...stub, held: true, terminal: null }])
+      s.fire(row, "contextmenu", { clientX: 40, clientY: 80 })
+      s.expect(menuItem("Open")).toExist()
+      s.expect(menuItem("Fork")).toBeAbsent()
+    }),
+  )
+
+  it.effect("its page's Fork forks it into a new agent nested under it", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(botRoute("stub", "setup"), [stub])
+      s.subscription('fleet:"live"', running)
+      // The bot's own session, which its page holds for its Chat.
+      s.expectMount(NearTop())
+        .expectMount(AwayFromLatest({ address: "t9" }))
+        .expectMount(LastPromptSeen())
+        .expectMount(ChatAttach({ machine: "" }))
+      s.childEmit(BotPage, "stub", BotPageEvents.RequestedFork())
+      forked(s)
     }),
   )
 })
@@ -1797,8 +1784,6 @@ describe("an ask in an agent's Chat", () => {
         const s = yield* scene(agentRoute("t1"), [], [], undefined, undefined, [
           ask("a1", 0, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } }),
         ])
-        if (s.pending.some((run) => run.command.name === LoadThreads.name))
-          s.resolve(LoadThreads, Component.noop)
         s.subscription(
           'fleet:"live"',
           AppMessage.ChangedFleet({
@@ -1814,7 +1799,6 @@ describe("an ask in an agent's Chat", () => {
           if (has(LoadChanges.name)) s.resolve(LoadChanges, Component.noop)
           if (has(LoadTranscript.name))
             s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-          if (has(LoadThreads.name)) s.resolve(LoadThreads, Component.noop)
         }
         settle()
         s.subscription(

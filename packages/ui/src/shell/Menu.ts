@@ -16,7 +16,6 @@ const MenuIcon = Schema.Literals([
   "system",
   "check",
   "settings",
-  "threads",
   "chevron",
   "prompt",
   "beside",
@@ -35,6 +34,7 @@ const MenuIcon = Schema.Literals([
   "stop",
   "restart",
   "gear",
+  "fork",
 ])
 
 /** One item of a row's menu. `danger` items are set apart. */

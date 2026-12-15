@@ -423,7 +423,7 @@ export const askMinimizedKey = (id: string) => `ask-min:${id}`
 
 /**
  * A bot's ask from chat: its options, and its own words where the bot
- * takes them. `linked` names the bot and its thread, as Now does; inside the
+ * takes them. `linked` names the bot and links to its chat, as Now does; inside the
  * conversation it would only repeat what is around it.
  */
 export const AskCard = (
@@ -437,27 +437,18 @@ export const AskCard = (
   minimizable = false,
 ) => {
   const minimized = minimizable && model.expanded[askMinimizedKey(ask.id)] === true
-  const thread = model.world.threads.find((one) => one.id === ask.thread_id)
   const who = askerOf(ask)
   const agent = ask.agent
   // A hook's ask for a dialog outside lasso's terminals: shown, answered there.
   const terminalOnly = agent?.terminal_only === true
   const keys = (index: number) =>
     ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined
-  const where = agent
-    ? agent.source === "hook"
-      ? "Dialog"
-      : "Agent"
-    : thread && thread.kind !== "main"
-      ? thread.title
-      : "Chat"
-  const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask, model.world.threads))
+  const where = agent ? (agent.source === "hook" ? "Dialog" : "Agent") : "Chat"
+  const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask))
   return CardShell(
     h,
     index,
-    linked && (!agent || agent.page)
-      ? AppMessage.ClickedGo({ route: askRoute(ask, model.world.threads) })
-      : null,
+    linked && (!agent || agent.page) ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
   )
     .key(ask.id)
     .class(cardClass(focused, !linked), "focus:outline-none")
@@ -486,16 +477,6 @@ export const AskCard = (
             })
               .attr("aria-expanded", minimized ? "false" : "true")
               .on("click", AppMessage.ToggledExpand({ key: askMinimizedKey(ask.id) }))
-              .on("keydown", stay),
-          // Talk it over in its own thread, made the first time; an agent has no threads.
-          !agent &&
-            Button(h, {
-              kind: "link",
-              label: "Open thread",
-              hook: "ask-thread text-12",
-              ariaLabel: `Open the thread for ${who}'s question`,
-            })
-              .on("click", AppMessage.OpenedAskThread({ ask: ask.id }))
               .on("keydown", stay),
           // Dismissed without an answer: the bot is told only once the Undo has run out.
           Button(h, {

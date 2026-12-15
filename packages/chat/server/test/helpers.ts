@@ -120,18 +120,8 @@ export function world(h: Harness) {
   const annDevice = s.addDevice(ann.id, "ann-phone")
   const bobDevice = s.addDevice(bob.id, "bob-phone")
   const cyDevice = s.addDevice(cy.id, "cy-phone")
-  const mainThread = async (token: string, bot: string): Promise<string> => {
-    const r = await h.call(token, "GET", "/v1/threads")
-    const t = (r.json.threads as { id: string; bot: string; kind: string }[]).find(
-      (x) => x.bot === bot && x.kind === "main",
-    )
-    if (!t) throw new Error(`no main thread with ${bot}`)
-    return t.id
-  }
-  const send = async (token: string, threadId: string, text: string) => {
-    const r = await h.call(token, "POST", `/v1/threads/${threadId}/messages`, {
-      text,
-    })
+  const send = async (token: string, bot: string, text: string) => {
+    const r = await h.call(token, "POST", `/v1/bots/${bot}/messages`, { text })
     if (r.status !== 202) throw new Error(`send answered ${r.status}`)
     return r.json.message as { id: string; state: string }
   }
@@ -146,7 +136,6 @@ export function world(h: Harness) {
     cyToken: cyDevice.token,
     annDevice,
     bobDevice,
-    mainThread,
     send,
   }
 }

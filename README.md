@@ -44,13 +44,13 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   mod or Oh My Pi extension supports it. Attachments stay in their original
   view. If both have different drafts, Lasso keeps both instead of overwriting
   either. Files and changes sit beside the conversation.
-- **Threads keep the context straight.** A long chat buries the thing you were
-  asked. So a bot has threads, one topic each, and every ask can open a thread
-  of its own: you talk the decision over there, and the main chat stays where
-  you left it.
+- **Forks keep the context straight.** A bot has one conversation with you.
+  To take a topic aside, **Fork** the bot from its chat: a new agent starts
+  from everything the bot knows so far, nested under it, and the bot's own
+  chat stays where you left it.
 - **Bots are teammates, not tasks.** An agent has one job and is done when it
   is merged. A bot stays: a long-lived Claude Code session with its own folder,
-  instructions, chat threads and scheduled jobs. Lasso keeps it running, and
+  instructions, chat and scheduled jobs. Lasso keeps it running, and
   tells you when it stops answering.
 - **Any model.** Open **Model** when starting Claude Code and type to filter.
   On lasso's machine you can pick a gateway model, including models from your
@@ -100,25 +100,19 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/assets/readme/thread.jpg"><img src="docs/assets/readme/thread.jpg" alt="An ask's own thread: the bot's question about streaming subscriptions with its options, the discussion about it below, and the bot's other threads listed beside it"></a><br>
-      <b>Threads</b>: an ask talked over in a thread of its own
-    </td>
-    <td width="50%" valign="top">
       <a href="docs/assets/readme/providers.jpg"><img src="docs/assets/readme/providers.jpg" alt="Settings, Models: the Claude Code subscription and an added provider with its model list, above the profiles agents and bots can start on"></a><br>
       <b>Models</b>: providers you add, profiles you start on
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/readme/jobs.jpg"><img src="docs/assets/readme/jobs.jpg" alt="A bot's Jobs: a check every morning and a list every Friday, each with its schedule, time zone and next run"></a><br>
       <b>Jobs</b>: work a bot does on a schedule
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/readme/terminal.jpg"><img src="docs/assets/readme/terminal.jpg" alt="A plain terminal running a loop that asks a printer for its status and times out, listed under Terminals"></a><br>
       <b>Terminals</b>: the shells your agents work beside
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/readme/lead.jpg"><img src="docs/assets/readme/lead.jpg" alt="An agent's chat: asked to lead an investigation, it started two more agents through lasso's tools, which appear in the agent list, and reports on what each did"></a><br>
       <b>Agents that run agents</b>: one leads, two do the work

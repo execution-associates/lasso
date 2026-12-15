@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { ask, thread } from "../domain/chat.fixtures.ts"
+import { ask } from "../domain/chat.fixtures.ts"
 import { terminal } from "../domain/fleet.fixtures.ts"
 import { emptyWorld } from "../domain/world.ts"
 import type { AppModel } from "../model.ts"
-import { agentRoute, botRoute, nowRoute, threadRoute } from "../routes.ts"
+import { agentRoute, botRoute, nowRoute } from "../routes.ts"
 import { arrivalOf, freshAsks } from "./toasts.ts"
 
 const agentAsk = (id: string, address: string, source: "tool" | "hook" = "tool") =>
@@ -47,19 +47,9 @@ describe("a new ask", () => {
     ).toBe("shown")
   })
 
-  it("shows inline in its bot's thread that draws it; anywhere else on its page, a toast", () => {
-    const world = {
-      ...emptyWorld,
-      threads: [thread("side", { bot: "kit" }), thread("main", { bot: "kit", kind: "main" })],
-    }
-    const onMain = ask("m", 1, { bot: "kit", thread_id: "main" })
-    const inSide = ask("s", 1, { bot: "kit", thread_id: "side" })
-    const chat = model({ world, route: botRoute("kit", "threads") })
-    // The session draws no asks: they wait in the Inbox, as an agent's do.
-    expect(arrivalOf(chat, onMain)).toBe("toast")
-    expect(arrivalOf(chat, inSide)).toBe("toast")
-    expect(arrivalOf(model({ world, route: threadRoute("kit", "side") }), inSide)).toBe("shown")
-    expect(arrivalOf(model({ world, route: botRoute("kit", "terminal") }), onMain)).toBe("toast")
-    expect(arrivalOf(chat, ask("o", 1, { bot: "other" }))).toBe("toast")
+  it("raises a toast on its bot's page too: the bot's chat draws no asks, they wait in the Inbox", () => {
+    const asked = ask("m", 1, { bot: "kit" })
+    expect(arrivalOf(model({ route: botRoute("kit", "chat") }), asked)).toBe("toast")
+    expect(arrivalOf(model({ route: botRoute("kit", "terminal") }), asked)).toBe("toast")
   })
 })

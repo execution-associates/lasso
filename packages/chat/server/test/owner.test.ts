@@ -1,6 +1,6 @@
 /** What an owner's client does with nothing but a device token. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { type Harness, harness, openStream, world } from "./helpers.ts"
+import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
 let w: ReturnType<typeof world>
@@ -93,70 +93,6 @@ describe("who am I, and which bots do I hold", () => {
     expect((await put({ time_zone: null })).json.error.code).toBe("time_zone_required")
     expect((await put({ quiet_hours: null, time_zone: null })).json.settings).toEqual({})
     expect((await h.call(w.annToken, "GET", "/v1/me")).json.settings).toEqual({})
-  })
-})
-
-describe("threads", () => {
-  test("open, rename, archive and bring back", async () => {
-    const made = await h.call(w.annToken, "POST", "/v1/threads", { bot: "jess", title: "Taxes" })
-    const id = made.json.thread.id
-    expect(made.json.thread.archived).toBe(false)
-
-    const renamed = await h.call(w.annToken, "PATCH", `/v1/threads/${id}`, { title: "Taxes 2026" })
-    expect(renamed.json.thread.title).toBe("Taxes 2026")
-    expect((await h.call(w.annToken, "GET", `/v1/threads/${id}`)).json.thread.title).toBe(
-      "Taxes 2026",
-    )
-
-    const archived = await h.call(w.annToken, "PATCH", `/v1/threads/${id}`, { archived: true })
-    expect(archived.json.thread.archived).toBe(true)
-    const listed = async (query = "") =>
-      (await h.call(w.annToken, "GET", `/v1/threads${query}`)).json.threads.map((t: any) => t.id)
-    expect(await listed()).not.toContain(id)
-    expect(await listed("?archived=true")).toContain(id)
-
-    // Writing in an archived thread brings it back.
-    await w.send(w.annToken, id, "one more thing")
-    expect(await listed()).toContain(id)
-  })
-
-  test("the main thread keeps its place and its name", async () => {
-    const main = await w.mainThread(w.annToken, "jess")
-    for (const patch of [{ title: "x" }, { archived: true }]) {
-      const r = await h.call(w.annToken, "PATCH", `/v1/threads/${main}`, patch)
-      expect(r.status).toBe(409)
-      expect(r.json.error.code).toBe("main_thread")
-    }
-  })
-
-  test("someone else's thread is the one 404, to read, rename or archive", async () => {
-    const annThread = (await h.call(w.annToken, "POST", "/v1/threads", { bot: "jess" })).json.thread
-      .id
-    for (const [method, body] of [
-      ["GET", undefined],
-      ["PATCH", { title: "mine now" }],
-      ["PATCH", { archived: true }],
-    ] as const) {
-      for (const id of [annThread, "t_nope"]) {
-        const r = await h.call(w.bobToken, method, `/v1/threads/${id}`, body)
-        expect(r.status).toBe(404)
-        expect(r.text).toBe(NOT_FOUND)
-      }
-    }
-    // And the owner's own, once the grant is gone.
-    h.store.revokeGrant(w.ann.id, "jess")
-    const gone = await h.call(w.annToken, "PATCH", `/v1/threads/${annThread}`, { title: "x" })
-    expect(gone.text).toBe(NOT_FOUND)
-  })
-
-  test("a rename reaches the person's other devices on the stream", async () => {
-    const id = (await h.call(w.annToken, "POST", "/v1/threads", { bot: "jess" })).json.thread.id
-    const s = await openStream(h.url, w.annToken)
-    await s.next()
-    await h.call(w.annToken, "PATCH", `/v1/threads/${id}`, { title: "Renamed" })
-    const e = await s.until((x) => x.event === "thread")
-    expect(e.data.thread).toMatchObject({ id, title: "Renamed", archived: false })
-    s.close()
   })
 })
 

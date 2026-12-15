@@ -150,7 +150,7 @@ describe("the owner's API", () => {
 })
 
 describe("the runner", () => {
-  test("fires a due job as an event the bot reads as event=job, with a key to its owner's thread", async () => {
+  test("fires a due job as an event the bot reads as event=job, with a key to its owner's conversation", async () => {
     const job = (await create()).json.job
     await h.claim(w.jess.token) // the bot's channel is here
     await fireAt("2026-06-02T08:29:00-07:00")
@@ -175,11 +175,9 @@ describe("the runner", () => {
     expect(after.next_run).toBe("2026-06-03T15:30:00.000Z")
     expect(after.last_status).toBe("queued")
 
-    // The run's report lands in the owner's main thread, and the key works once.
-    const main = await w.mainThread(w.annToken, "jess")
-    expect(e?.meta.thread_id).toBe(main)
+    // The run's report lands in the owner's conversation, and the key works once.
+    expect(e?.meta.thread_id).toBeUndefined()
     const reply = await tool("reply", {
-      thread_id: main,
       reply_token: e?.meta.reply_token,
       text: "Three things today.",
     })
@@ -187,17 +185,14 @@ describe("the runner", () => {
     expect(reply.json.message).toMatchObject({ role: "bot", job_id: job.id })
     expect(reply.json.message.in_reply_to).toBeUndefined()
     const again = await tool("reply", {
-      thread_id: main,
       reply_token: e?.meta.reply_token,
       text: "And a fourth.",
     })
     expect(again.status).toBe(403)
-    // It opens that thread and no other.
-    const bobs = await w.mainThread(w.bobToken, "jess")
-    expect(
-      (await tool("reply", { thread_id: bobs, reply_token: e?.meta.reply_token, text: "x" }))
-        .status,
-    ).toBe(403)
+    const owners = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
+    expect(owners.json.messages.map((m: any) => m.text)).toEqual(["Three things today."])
+    // Bob shares the bot and sees nothing of the run.
+    expect((await h.call(w.bobToken, "GET", "/v1/bots/jess/messages")).json.messages).toEqual([])
   })
 
   test("firings merge into one undelivered event with a count", async () => {

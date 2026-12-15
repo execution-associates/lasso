@@ -35,7 +35,7 @@ const flaco: ReadonlyArray<BotConnection> = [
     role: "channel",
     launched: true,
     capability: "declared",
-    carries: "lasso's chat: people, threads, asks and jobs",
+    carries: "lasso's chat: people, messages, asks and jobs",
     live: "up",
     note: "its relay polled lasso 4 s ago",
     server: server("lasso-chat", "/x/lasso-chat-relay", [], ["LASSO_CHAT_URL", "LASSO_CHAT_TOKEN"]),

@@ -22,7 +22,6 @@ import {
   LoadProjects,
   LoadUiState,
   LoadSeen,
-  LoadThreads,
   LoadOlderTranscript,
   LoadTranscript,
   LoadUsage,
@@ -60,7 +59,6 @@ import {
   nowRoute,
   parkedRoute,
   settingsRoute,
-  threadRoute,
 } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
@@ -121,9 +119,8 @@ describe("the app", () => {
         [agentRoute("fix-login"), "/agent/fix-login"],
         [agentRoute("laptop~t7", "changes"), "/agent/laptop~t7/changes"],
         [botRoute("stub"), "/bot/stub"],
-        [botRoute("stub", "threads"), "/bot/stub/threads"],
+        [botRoute("stub", "chat"), "/bot/stub/chat"],
         [botRoute("stub", "jobs"), "/bot/stub/jobs"],
-        [threadRoute("stub", "t_9"), "/bot/stub/threads/t_9"],
         [settingsRoute("appearance"), "/settings/appearance"],
       ] as const
       for (const [route, url] of urls) {
@@ -151,6 +148,18 @@ describe("the app", () => {
     }),
   )
 
+  it.effect(
+    "a bot's chat under its threads name, one of its conversations included, opens its Chat",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* story(parse("/bot/stub/threads/t_9"))
+        assert.strictEqual(follow(opened, Router.Replace), "/bot/stub/chat")
+        const s = yield* story()
+        s.send(AppMessage.ChangedRoute({ route: parse("/bot/stub/threads") }))
+        assert.strictEqual(follow(s, Router.Replace), "/bot/stub/chat")
+      }),
+  )
+
   it.effect("counts what needs the person from the fleet and chat together", () =>
     Effect.gen(function* () {
       const s = yield* story()
@@ -159,8 +168,6 @@ describe("the app", () => {
       )
       s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
       assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
-      // Chat answered, so its threads are read too.
-      s.resolve(LoadThreads, Component.noop)
       s.expectNone()
     }),
   )
@@ -171,7 +178,6 @@ describe("the app", () => {
       const of = (id: string, title: string) =>
         ask(id, 0, { bot: "", agent: { address: title, title, source: "tool" } })
       s.send(AppMessage.LoadedAsks({ asks: [ask("b1", 0), of("t1a", "t1")], now: 0 }))
-      s.resolve(LoadThreads, Component.noop)
       s.send(AppMessage.ChangedAsk({ ask: of("t1b", "t1"), now: 0 }))
       const toast = s.model.toasts.at(-1)!
       s.send(AppMessage.OpenedToast({ n: toast.n, ask: "t1b" }))
@@ -203,7 +209,6 @@ describe("the app", () => {
               now: 0,
             }),
           )
-          s.resolve(LoadThreads, Component.noop)
           s.send(AppMessage.OpenedInbox())
           return s
         }
@@ -220,7 +225,7 @@ describe("the app", () => {
 
   it.effect("the Inbox opened on a bot's page starts at that bot's ask", () =>
     Effect.gen(function* () {
-      const s = yield* story(botRoute("kit", "threads"))
+      const s = yield* story(botRoute("kit", "chat"))
       s.send(
         AppMessage.LoadedAsks({
           asks: [
@@ -231,7 +236,6 @@ describe("the app", () => {
           now: 0,
         }),
       )
-      s.resolve(LoadThreads, Component.noop)
       s.send(AppMessage.OpenedInbox())
       const ids = waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : ""))
       assert.strictEqual(ids.length, 3)
@@ -241,7 +245,7 @@ describe("the app", () => {
 
   it.effect("⌘U goes to Now from another page, closing the Inbox", () =>
     Effect.gen(function* () {
-      const s = yield* story(botRoute("kit", "threads"))
+      const s = yield* story(botRoute("kit", "chat"))
       s.send(AppMessage.OpenedInbox())
       assert.strictEqual(s.model.inbox, true)
       s.send(AppMessage.PressedNowKey())
@@ -254,7 +258,6 @@ describe("the app", () => {
     Effect.gen(function* () {
       const s = yield* story()
       s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
-      s.resolve(LoadThreads, Component.noop)
       s.send(AppMessage.PressedDrop())
       assert.deepStrictEqual(
         s.pending.find((run) => run.command.name === DropAskNow.name)?.command.args,
@@ -732,7 +735,7 @@ describe("the app", () => {
 
   it.effect("a file a bot asks to show opens on its own page's Files", () =>
     Effect.gen(function* () {
-      const s = yield* story(botRoute("stub", "threads"))
+      const s = yield* story(botRoute("stub", "chat"))
       s.send(
         AppMessage.ChangedFleet({
           fleet: fleetOf(bot("stub", "t5", terminal("t5", { program: "claude" }))),
@@ -1164,7 +1167,6 @@ describe("the app", () => {
       const of = (id: string, address: string) =>
         ask(id, 0, { bot: "", agent: { address, title: address, source: "tool" } })
       s.send(AppMessage.LoadedAsks({ asks: [of("a1", "t1"), of("a2", "t2")], now: 0 }))
-      s.resolve(LoadThreads, Component.noop)
       assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
       s.send(AppMessage.ClickedPark({ id: "t1" }))
       assert.deepStrictEqual(
@@ -1551,7 +1553,7 @@ describe("the app", () => {
         // ⌘⇧J on a bot's page goes to its Chat, and that is kept in turn.
         s.send(AppMessage.PressedAgentView())
         s.resolve(Router.Push, "navigated")
-        s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "threads") })).keepPending(
+        s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "chat") })).keepPending(
           SaveAgentView,
         )
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, { id: "bot:jessica", view: "chat" })
@@ -1565,7 +1567,7 @@ describe("the app", () => {
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "claude" })) }))
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
       s.send(AppMessage.ToggledAgentView({ id: "t1", view: "chat" }))
-      s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "threads") }))
+      s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "chat") }))
       s.expectNone()
       assert.deepStrictEqual(s.model.agentView, { t1: "terminal", "bot:jessica": "terminal" })
     }),
@@ -1794,23 +1796,21 @@ describe("the app", () => {
       }),
   )
 
-  it.effect(
-    "a bot's Chat with no thread picked reads its own session, as an agent's Chat does",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* story(botRoute("stub", "threads"))
-        s.send(
-          AppMessage.ChangedFleet({
-            fleet: fleetOf(bot("stub", "t5", terminal("t5", { program: "claude" }))),
-          }),
-        )
-        s.send(AppMessage.TickedTranscript())
-        assert.deepInclude(
-          s.pending.find((one) => one.command.name === LoadTranscript.name)?.command.args as object,
-          { address: "t5" },
-        )
-        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t5", absent: true }))
-      }),
+  it.effect("a bot's Chat reads its own session, as an agent's Chat does", () =>
+    Effect.gen(function* () {
+      const s = yield* story(botRoute("stub", "chat"))
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(bot("stub", "t5", terminal("t5", { program: "claude" }))),
+        }),
+      )
+      s.send(AppMessage.TickedTranscript())
+      assert.deepInclude(
+        s.pending.find((one) => one.command.name === LoadTranscript.name)?.command.args as object,
+        { address: "t5" },
+      )
+      s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t5", absent: true }))
+    }),
   )
 
   it.effect(
@@ -1886,7 +1886,6 @@ describe("the app", () => {
     Effect.gen(function* () {
       const s = yield* story()
       s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
-      s.resolve(LoadThreads, Component.noop)
       s.send(AppMessage.AnsweredAsk({ ask: "a1", option: "yes" }))
       assert.strictEqual(shownWorld(s.model).asks.length, 0)
       s.resolve(

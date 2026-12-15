@@ -15,7 +15,7 @@ import {
   Terminal,
 } from "@lasso/protocol"
 import { Schema } from "effect"
-import { Ask, Thread } from "./chat.ts"
+import { Ask } from "./chat.ts"
 import { ChatEvent } from "./transcript.ts"
 
 /** One quota window, as `GET /api/usage` reports it */
@@ -106,13 +106,9 @@ export const World = Schema.Struct({
   /** Whether lasso has answered for its providers and its projects: until then an empty list means not read yet. */
   providersLoaded: Schema.optionalKey(Schema.Boolean),
   projectsLoaded: Schema.optionalKey(Schema.Boolean),
-  /** Every bot's threads, for the asks' titles and the palette; a bot's page reads its own. */
-  threads: Schema.Array(Thread),
-  /** Unread messages per thread. Chat keeps no read marks yet, so this stays empty. */
-  unread: Schema.Record(Schema.String, Schema.Number),
   /** The bots' asks chat holds for the person: open, or dropped a moment ago. */
   asks: Schema.Array(Ask),
-  /** Asks settled lately, bots' and agents', newest first: Done's, and a thread's closed cards. */
+  /** Asks settled lately, bots' and agents', newest first: Done's. */
   closedAsks: Schema.Array(Ask),
   chat: Availability,
   parked: Schema.Array(Parked),
@@ -145,8 +141,6 @@ export const emptyWorld: World = {
   terminals: [],
   bots: [],
   botsLoaded: false,
-  threads: [],
-  unread: {},
   asks: [],
   closedAsks: [],
   chat: "unknown",

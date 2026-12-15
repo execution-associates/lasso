@@ -98,11 +98,6 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     return parsed as T
   }
 
-  interface Thread {
-    readonly id: string
-    readonly bot: string
-    readonly kind: string
-  }
   interface Ask {
     readonly id: string
     readonly bot: string
@@ -112,15 +107,9 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     readonly allow_other: boolean
     readonly state: string
   }
-  /** The admin's main thread with a bot, made the first time. */
-  const mainThread = async (bot: string): Promise<Thread> => {
-    const { threads } = await chat<{ threads: Array<Thread> }>("GET", "threads")
-    const found = threads.find(
-      (one) => one.kind === "main" && one.bot.toLowerCase() === bot.toLowerCase(),
-    )
-    if (found) return found
-    return (await chat<{ thread: Thread }>("POST", "threads", { bot })).thread
-  }
+  /** The admin's conversation with a bot: its messages' path. Bot names are lowercase. */
+  const messagesOf = (bot: string): string =>
+    `bots/${encodeURIComponent(bot.toLowerCase())}/messages`
   const openAsks = async (bot: string): Promise<ReadonlyArray<Ask>> =>
     (await chat<{ asks: Array<Ask> }>("GET", "asks?state=open")).asks.filter(
       (one) => one.bot.toLowerCase() === bot.toLowerCase(),
@@ -347,13 +336,9 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
       aliases: { message: "text" },
       run: async ({ name, text }) => {
         if (text.trim() === "") throw new ActionError("text is required")
-        const thread = await mainThread(name)
-        const sent = await chat<Record<string, unknown>>(
-          "POST",
-          `threads/${encodeURIComponent(thread.id)}/messages`,
-          { text },
-        )
-        return { sent: true, bot: thread.bot, thread: thread.id, message: sent.message ?? sent }
+        const sent = await chat<Record<string, unknown>>("POST", messagesOf(name), { text })
+        const bot = name.toLowerCase()
+        return { sent: true, bot, message: sent.message ?? sent }
       },
     }),
     action({
@@ -368,23 +353,30 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
         limit: optional(S.Number.annotate({ description: "How many messages (default 20)." })),
       }),
       run: async ({ name, before, limit }) => {
-        const thread = await mainThread(name)
+        const bot = name.toLowerCase()
         const count = Math.min(Math.max(Math.trunc(limit ?? 20) || 20, 1), 100)
         const page = await chat<{
-          messages: Array<{ role: string; text: string; created_at: string; done?: boolean }>
+          messages: Array<{
+            role: string
+            text: string
+            created_at: string
+            done?: boolean
+            moved_from?: string
+          }>
           older_cursor: string | null
         }>(
           "GET",
-          `threads/${encodeURIComponent(thread.id)}/messages?limit=${count}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+          `${messagesOf(bot)}?limit=${count}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
         )
-        const asks = await openAsks(thread.bot)
+        const asks = await openAsks(bot)
         return {
-          bot: thread.bot,
+          bot,
           messages: page.messages.map((one) => ({
-            from: one.role === "bot" ? thread.bot : one.role,
+            from: one.role === "bot" ? bot : one.role,
             text: one.text,
             at: one.created_at,
             ...(one.done === false ? { writing: true } : {}),
+            ...(one.moved_from ? { moved_from: one.moved_from } : {}),
           })),
           older_cursor: page.older_cursor,
           pending: asks.map((one) => ({

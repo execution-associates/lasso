@@ -12,7 +12,7 @@ import {
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
-import { Ask, Thread } from "./domain/chat.ts"
+import { Ask } from "./domain/chat.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
@@ -110,12 +110,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     now: Schema.Number,
   },
   LostAsks: { absent: Schema.Boolean },
-  LoadedThreads: { threads: Schema.Array(Thread) },
   OpenedChatStream: {},
   ChangedAsk: { ask: Ask, now: Schema.Number },
-  ChangedThread: { thread: Thread },
-  /** A thread the person just opened with a bot: it shows in the rail and opens. */
-  OpenedThread: { thread: Thread },
   LoadedAppearance: {
     appearance: Appearance,
     themes: Schema.Array(ThemeDef),
@@ -206,11 +202,9 @@ export const AppMessage = UiSchema.TaggedEnum({
     setting: Schema.Literals(["model", "effort"]),
     value: Schema.String,
   },
-  OpenedAskThread: { ask: Schema.String },
   ChangedPicture: { bot: Schema.String },
   ClickedResumeExited: { address: Schema.String },
   ClickedShellHere: { address: Schema.String },
-  GotAskThread: { bot: Schema.String, thread: Schema.String },
   LoadedRemote: { address: Schema.String, url: Schema.NullOr(Schema.String) },
   OpenedTip: { id: Schema.String },
   ClosedTip: { id: Schema.String },
@@ -419,8 +413,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   SetDiffsOpen: { id: Schema.String, paths: Schema.Array(Schema.String) },
   ToggledQuiet: {},
   ToggledDoneAll: {},
-  /** Now's Threads: every open thread, or the newest few again. */
-  ToggledThreadsAll: {},
   /** Done's Undo on a dismissed ask, while the dismissal can be taken back. */
   ClickedReopenAsk: { id: Schema.String },
 
@@ -443,6 +435,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedBot: {},
   /** Delete… on a bot's row menu, or Delete bot… in its Settings: the one dialog asks. */
   AskedDeleteBot: { name: Schema.String },
+  /** A bot page's Fork: its session forked into a new agent nested under it. */
+  PressedForkBot: { name: Schema.String },
   ConfirmedDeleteBot: { name: Schema.String },
   CancelledDeleteBot: {},
   DeletedBot: { name: Schema.String, reason: Schema.NullOr(Schema.String) },

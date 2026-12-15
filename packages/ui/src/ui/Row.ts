@@ -29,8 +29,6 @@ export interface RowOptions<M> {
   /** The gutter: a fold control (placed over it), or true for an empty one. Absent: no gutter. */
   readonly gutter?: true | { readonly fold: View.Input<M, never> }
   readonly child?: boolean
-  /** A child a step further in: a bot's thread, under the bot's name past its picture. */
-  readonly deep?: boolean
   readonly here?: boolean
   readonly inset?: "rail" | "page"
   /** Names for tests and hooks; no style. */
@@ -85,12 +83,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
     // A rail's row lights like a control, so its tint takes the theme's corners; a page's runs edge to edge.
     !page && "rounded-control",
-    !page &&
-      (nested
-        ? cx(o.deep ? "ml-row-deep" : "ml-row-child", "mr-row")
-        : grouped
-          ? "ml-row-grouped mr-row"
-          : "mx-row"),
+    !page && (nested ? "ml-row-child mr-row" : grouped ? "ml-row-grouped mr-row" : "mx-row"),
   )
   const cells: ReadonlyArray<View.Input<M, never>> = [
     gutter && !nested && !grouped
@@ -104,7 +97,6 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     h.span
       .class(
         "row-title truncate-1",
-        page && o.deep && "pl-6",
         o.mono === true || (o.child && o.mono !== false)
           ? "font-mono text-12"
           : o.child

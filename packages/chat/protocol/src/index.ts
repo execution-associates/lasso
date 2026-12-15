@@ -52,19 +52,6 @@ const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80))
 
 // ---- shared objects -------------------------------------------------------
 
-export const ThreadKind = Schema.Literals(["main", "thread"])
-
-export const Thread = Schema.Struct({
-  id: Schema.String,
-  bot: Schema.String,
-  kind: ThreadKind,
-  title: Schema.String,
-  is_owner: Schema.Boolean,
-  archived: Schema.Boolean,
-  created_at: Schema.String,
-})
-export type Thread = typeof Thread.Type
-
 export const MessageRole = Schema.Literals(["person", "bot"])
 export const MessageState = Schema.Literals(["queued", "delivered", "failed"])
 
@@ -81,8 +68,9 @@ export type Attachment = typeof Attachment.Type
 
 export const Message = Schema.Struct({
   id: Schema.String,
-  thread_id: Schema.String,
-  /** The message's position in its thread's history: pass as `before`/`after`. */
+  /** The bot whose conversation with the person it is in. */
+  bot: Schema.String,
+  /** The message's position in that conversation: pass as `before`/`after`. */
   cursor: Schema.String,
   role: MessageRole,
   text: Schema.String,
@@ -99,6 +87,8 @@ export const Message = Schema.Struct({
   /** A bot's message only: the job whose run it reports. */
   job_id: Schema.optionalKey(Schema.String),
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  /** The title of the side conversation this message was moved from into the bot's one conversation. */
+  moved_from: Schema.optionalKey(Schema.String),
 })
 export type Message = typeof Message.Type
 
@@ -141,7 +131,6 @@ export const AskAnswer = Schema.Struct({
 export const Ask = Schema.Struct({
   id: Schema.String,
   bot: Schema.String,
-  thread_id: Schema.String,
   question: Schema.String,
   why: Schema.optionalKey(Schema.String),
   category: AskCategory,
@@ -161,8 +150,6 @@ export const Ask = Schema.Struct({
   created_at: Schema.String,
   updated_at: Schema.String,
   closed_at: Schema.optionalKey(Schema.String),
-  /** The ask's own thread, once someone opened it (`POST asks/:ask/thread`). */
-  discussion_thread_id: Schema.optionalKey(Schema.String),
 })
 export type Ask = typeof Ask.Type
 
@@ -173,21 +160,10 @@ export type ErrorBody = typeof ErrorBody.Type
 
 // ---- People API (/v1) -----------------------------------------------------
 
-export const CreateThreadRequest = Schema.Struct({
-  bot: text(Limits.name),
-  title: Schema.optionalKey(text(Limits.title)),
-})
-
-export const UpdateThreadRequest = Schema.Struct({
-  /** A new title; `""` clears it. */
-  title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(Limits.title))),
-  archived: Schema.optionalKey(Schema.Boolean),
-})
-
 export const SendMessageRequest = Schema.Struct({
   /** May be empty only when the message has attachments. */
   text: Schema.String.check(Schema.isMaxLength(Limits.messageText)),
-  /** Makes a send idempotent within the thread. */
+  /** Makes a send idempotent within the conversation. */
   client_id: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,64}$/u))),
   /** Ids from `POST /v1/attachments`, the sender's own and not yet on a message. */
   attachments: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(Limits.attachments))),
@@ -407,7 +383,6 @@ export const PushPayload = Schema.Struct({
   bot: Schema.String,
   title: Schema.String,
   body: Schema.String,
-  thread_id: Schema.String,
   ask_id: Schema.optionalKey(Schema.String),
   category: Schema.optionalKey(AskCategory),
   message_id: Schema.optionalKey(Schema.String),
@@ -416,10 +391,8 @@ export const PushPayload = Schema.Struct({
 })
 export type PushPayload = typeof PushPayload.Type
 
-export const ThreadsResponse = Schema.Struct({ threads: Schema.Array(Thread) })
-export const ThreadResponse = Schema.Struct({ thread: Thread })
 export const MessagesResponse = Schema.Struct({
-  thread_id: Schema.String,
+  bot: Schema.String,
   messages: Schema.Array(Message),
   older_cursor: Schema.NullOr(Schema.String),
   events_cursor: Schema.String,
@@ -437,7 +410,7 @@ export const StreamEvents = {
   hello: Schema.Struct({ events_cursor: Schema.String }),
   message: Message,
   message_state: Schema.Struct({
-    thread_id: Schema.String,
+    bot: Schema.String,
     message_id: Schema.String,
     state: MessageState,
     reason: Schema.optionalKey(Schema.String),
@@ -450,10 +423,9 @@ export const StreamEvents = {
     connected: Schema.Boolean,
     last_seen_at: Schema.optionalKey(Schema.String),
   }),
-  thread: Schema.Struct({ thread: Thread }),
   attachment_removed: Schema.Struct({
     attachment_id: Schema.String,
-    thread_id: Schema.optionalKey(Schema.String),
+    bot: Schema.optionalKey(Schema.String),
     message_id: Schema.optionalKey(Schema.String),
   }),
   closed: Schema.Struct({
@@ -520,7 +492,6 @@ export const AckRequest = Schema.Struct({
 })
 
 const replyFields = {
-  thread_id: Id.annotate({ description: "The tag's thread_id." }),
   reply_token: Id.annotate({
     description: "The tag's reply_token: the key to answer that one message.",
   }),
@@ -557,10 +528,6 @@ export type ReplyToolInput = typeof ReplyToolInput.Type
 export const AskRequest = Schema.Struct({
   to: Schema.optionalKey(Id).annotate({
     description: "A person_id. Omit it to ask your owner. Anyone else needs reply_token.",
-  }),
-  thread_id: Schema.optionalKey(Id).annotate({
-    description:
-      "A thread_id of that person's, from a tag: the ask's card shows in that thread, and ask_resolve's note goes there. Omit it for their main thread.",
   }),
   reply_token: Schema.optionalKey(Id).annotate({
     description:
@@ -615,15 +582,14 @@ export const AskResolveRequest = Schema.Struct({
   ask_id: Id.annotate({ description: "The ask you have finished with." }),
   note: text(Limits.note).annotate({
     description:
-      "What happened, for the person to read. It is posted as your message in their thread.",
+      "What happened, for the person to read. It is posted as your message in your conversation with them.",
   }),
 })
 export type AskResolveRequest = typeof AskResolveRequest.Type
 
-export const ThreadReadRequest = Schema.Struct({
-  thread_id: Id.annotate({ description: "The tag's thread_id." }),
+export const HistoryReadRequest = Schema.Struct({
   reply_token: Id.annotate({
-    description: "The open reply_token of a message in that thread.",
+    description: "The open reply_token of a message from that person.",
   }),
   limit: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Limits.pageMax })),
@@ -632,7 +598,7 @@ export const ThreadReadRequest = Schema.Struct({
     description: "A message's cursor: read the page before it.",
   }),
 })
-export type ThreadReadRequest = typeof ThreadReadRequest.Type
+export type HistoryReadRequest = typeof HistoryReadRequest.Type
 
 // The bot's own jobs. A bot never names itself: its token does.
 
@@ -681,8 +647,8 @@ export const AskCreatedResponse = Schema.Struct({
 })
 export const AskWithdrawResponse = Schema.Struct({ withdrawn: Schema.Number })
 export const AskResolveResponse = Schema.Struct({ ask: Ask })
-export const ThreadReadResponse = Schema.Struct({
-  thread_id: Schema.String,
+export const HistoryReadResponse = Schema.Struct({
+  bot: Schema.String,
   messages: Schema.Array(Message),
   older_cursor: Schema.NullOr(Schema.String),
 })
@@ -693,7 +659,7 @@ export const BotTools = {
   ask: { path: "/bot/v1/ask", input: AskRequest },
   ask_withdraw: { path: "/bot/v1/ask_withdraw", input: AskWithdrawRequest },
   ask_resolve: { path: "/bot/v1/ask_resolve", input: AskResolveRequest },
-  thread_read: { path: "/bot/v1/thread_read", input: ThreadReadRequest },
+  history_read: { path: "/bot/v1/history_read", input: HistoryReadRequest },
   job_list: { path: "/bot/v1/job_list", input: JobListRequest },
   job_create: { path: "/bot/v1/job_create", input: JobCreateRequest },
   job_update: { path: "/bot/v1/job_update", input: JobUpdateRequest },

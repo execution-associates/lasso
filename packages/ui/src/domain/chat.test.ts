@@ -1,23 +1,16 @@
 import { describe, expect, it } from "vitest"
 import { blocked } from "./fleet.fixtures.ts"
 import { type Terminal, waiting } from "./fleet.ts"
-import { ask, at, epoch, message, thread } from "./chat.fixtures.ts"
+import { ask, at, epoch } from "./chat.fixtures.ts"
 import {
   closedWords,
   doneAsk,
-  nowThreads,
   presenceOf,
-  stateOfMessage,
   streamEventOf,
-  threadItems,
-  threadsOf,
-  type Thread,
   undoable,
   withAsk,
   withClosedAsk,
-  withMessage,
   withOpenAsks,
-  withoutPending,
 } from "./chat.ts"
 
 const names = (terminals: ReadonlyArray<Terminal>, asks: Parameters<typeof waiting>[0]["asks"]) =>
@@ -93,10 +86,6 @@ describe("the asks lasso holds", () => {
 
 describe("the stream", () => {
   it("reads each event lasso uses by its name", () => {
-    expect(streamEventOf("message", JSON.stringify(message("m1", 1)))).toEqual({
-      type: "message",
-      message: message("m1", 1),
-    })
     expect(streamEventOf("ask", JSON.stringify({ ask: ask("a", 1) }))?.type).toBe("ask")
     expect(streamEventOf("hello", JSON.stringify({ events_cursor: "7" }))).toEqual({
       type: "hello",
@@ -106,55 +95,15 @@ describe("the stream", () => {
     ).toEqual({ type: "bot_presence", bot: "stub", connected: true })
   })
 
-  it("skips what makes no sense", () => {
-    expect(streamEventOf("message", "{")).toBeUndefined()
+  it("skips what makes no sense, and what lasso does not read", () => {
+    expect(streamEventOf("ask", "{")).toBeUndefined()
+    expect(streamEventOf("message", JSON.stringify({ id: "m1", bot: "stub" }))).toBeUndefined()
     expect(streamEventOf("ask", JSON.stringify({ ask: { id: 1 } }))).toBeUndefined()
     expect(streamEventOf("attachment_removed", "{}")).toBeUndefined()
   })
 })
 
-describe("threads and messages", () => {
-  it("lists a bot's threads, the one last written in first; its main thread is its session, not one of them", () => {
-    const threads = [
-      thread("old", { created_at: at(10) }),
-      thread("new", { created_at: at(20) }),
-      thread("main", { kind: "main", created_at: at(0) }),
-      thread("other-bot", { bot: "clem" }),
-      thread("archived", { archived: true }),
-    ]
-    expect(threadsOf(threads, "stub", {}).map((one) => one.id)).toEqual(["new", "old"])
-    expect(threadsOf(threads, "stub", { old: epoch + 99_000 }).map((one) => one.id)).toEqual([
-      "old",
-      "new",
-    ])
-  })
-
-  it("says what became of a message the person sent", () => {
-    const sent = message("m1", 1, { role: "person", state: "delivered" })
-    expect(stateOfMessage(sent, [sent])).toBe("delivered")
-    expect(stateOfMessage(sent, [sent, message("m2", 2, { in_reply_to: "m1", done: false })])).toBe(
-      "delivered",
-    )
-    expect(stateOfMessage(sent, [sent, message("m2", 2, { in_reply_to: "m1" })])).toBe("answered")
-    expect(stateOfMessage(message("m3", 3), [])).toBeNull()
-  })
-
-  it("never holds a message twice, and drops what was on its way once it arrives", () => {
-    const first = message("m1", 1, { role: "person", client_id: "c1", state: "queued" })
-    const again = { ...first, state: "delivered" as const }
-    expect(withMessage([first], again)).toEqual([again])
-    expect(withMessage([first], message("m2", 2)).map((one) => one.id)).toEqual(["m1", "m2"])
-    expect(
-      withoutPending(
-        [
-          { clientId: "c1", text: "a" },
-          { clientId: "c2", text: "b" },
-        ],
-        first,
-      ),
-    ).toEqual([{ clientId: "c2", text: "b" }])
-  })
-
+describe("bots in chat", () => {
   it("says whether a bot's channel is there", () => {
     expect(presenceOf({ name: "stub", connected: true }, epoch)).toBe("connected")
     expect(
@@ -207,80 +156,5 @@ describe("settled asks", () => {
     ).toBe(false)
     expect(doneAsk(ask("a2", 1, { state: "expired" }))).toBe(true)
     expect(doneAsk(open)).toBe(false)
-  })
-
-  it("sit in their thread: in their message's place, else where they ended; an open one last", () => {
-    const order = (
-      complete: boolean,
-      messages = [
-        message("m1", 10),
-        message("m2", 20, { ask_id: "carried" }),
-        message("m3", 30, { ask_id: "carried" }),
-        message("m4", 40),
-      ],
-    ) => {
-      const { items, trailing } = threadItems(
-        messages,
-        [
-          ask("carried", 15, { state: "withdrawn", closed_at: at(50) }),
-          ask("early", 1, { state: "expired", closed_at: at(5) }),
-          ask("between", 1, { state: "answered", closed_at: at(35) }),
-          ask("late", 1, { state: "dropped", closed_at: at(60) }),
-          ask("open", 1),
-        ],
-        complete,
-      )
-      return [
-        ...items.map((one) => (one.kind === "ask" ? `ask:${one.ask.id}` : one.message.id)),
-        ...trailing.map((one) => `open:${one.id}`),
-      ]
-    }
-    expect(order(true)).toEqual([
-      "ask:early",
-      "m1",
-      "ask:carried",
-      // A later message carrying it is the bot's own words.
-      "m3",
-      "ask:between",
-      "m4",
-      "ask:late",
-      "open:open",
-    ])
-    // With older pages unread, one that ended before the first loaded message waits for its page.
-    expect(order(false)).not.toContain("ask:early")
-  })
-})
-
-describe("nowThreads", () => {
-  const opened = (id: string, at: string, more: Partial<Thread> = {}): Thread => ({
-    id,
-    bot: "exa",
-    kind: "thread",
-    title: id,
-    archived: false,
-    created_at: at,
-    ...more,
-  })
-  const threads = [
-    opened("old", "2026-11-01T00:00:00Z"),
-    opened("main", "2026-11-29T00:00:00Z", { kind: "main" }),
-    opened("gone", "2026-11-29T00:00:00Z", { archived: true }),
-    opened("new", "2026-11-28T00:00:00Z", { bot: "stub" }),
-    opened("mid", "2026-11-15T00:00:00Z"),
-    opened("deleted", "2026-11-30T00:00:00Z", { bot: "slowpoke" }),
-  ]
-  const bots = ["exa", "stub"]
-
-  it("lists every bot's open threads, newest first, without main, archived or gone bots' ones", () => {
-    const { threads: open, shown, more } = nowThreads(threads, bots, false)
-    expect(open.map((one) => one.id)).toEqual(["new", "mid", "old"])
-    expect(shown).toEqual(open)
-    expect(more).toBe(0)
-  })
-
-  it("shows the newest few until all are asked for", () => {
-    expect(nowThreads(threads, bots, false, 2)).toMatchObject({ more: 1 })
-    expect(nowThreads(threads, bots, false, 2).shown.map((one) => one.id)).toEqual(["new", "mid"])
-    expect(nowThreads(threads, bots, true, 2)).toMatchObject({ more: 0 })
   })
 })

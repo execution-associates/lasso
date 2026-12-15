@@ -96,7 +96,6 @@ describe("lasso-chat-relay, the shipped binary", () => {
     expect(e.content).not.toContain("</channel")
 
     const sent = await c.tool("reply", {
-      thread_id: e.meta.thread_id,
       reply_token: e.meta.reply_token,
       text: "Build 4512 is red.",
     })
@@ -113,7 +112,6 @@ describe("lasso-chat-relay, the shipped binary", () => {
 
   test("attachments: a person's file is saved in the bot's folder, and the bot's goes back from its outbox", async () => {
     const c = await channel()
-    const thread = await w.mainThread(w.annToken, "jess")
     const pdf = new TextEncoder().encode("%PDF-1.7 the contract")
     const up = await fetch(`${h.url}/v1/attachments`, {
       method: "POST",
@@ -121,7 +119,7 @@ describe("lasso-chat-relay, the shipped binary", () => {
       body: pdf,
     })
     const id = ((await up.json()) as any).attachment.id
-    const sent = await h.call(w.annToken, "POST", `/v1/threads/${thread}/messages`, {
+    const sent = await h.call(w.annToken, "POST", `/v1/bots/jess/messages`, {
       text: "Please countersign",
       attachments: [id],
     })
@@ -140,7 +138,7 @@ describe("lasso-chat-relay, the shipped binary", () => {
     mkdirSync(join(botDir, ".lasso-chat", "outbox"), { recursive: true })
     writeFileSync(join(botDir, ".lasso-chat", "outbox", "signed.pdf"), "%PDF-1.7 signed")
     writeFileSync(join(botDir, "private.txt"), "not for sending")
-    const key = { thread_id: e.meta.thread_id, reply_token: e.meta.reply_token }
+    const key = { reply_token: e.meta.reply_token }
     const refused = await c.tool("reply", { ...key, text: "x", attachments: ["../../private.txt"] })
     expect(refused.isError).toBe(true)
     expect(refused.text).toContain("only files inside .lasso-chat/outbox/")

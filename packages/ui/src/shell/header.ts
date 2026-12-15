@@ -3,7 +3,7 @@
 // menu. The buttons drawn and the menu's items are cut from one list, so
 // nothing shows twice.
 import type { Terminal } from "@lasso/protocol"
-import { archivable, terminalOfBot } from "../domain/fleet.ts"
+import { archivable, forkable, terminalOfBot } from "../domain/fleet.ts"
 import type { AppModel } from "../model.ts"
 
 /** An agent header's actions in its menu, in the menu's order. */
@@ -23,6 +23,8 @@ export const botOverflow = (model: AppModel, name: string): ReadonlyArray<string
     ...(terminal !== undefined && typeof model.remote[terminal.address] === "string"
       ? ["remote"]
       : []),
+    // Fork, while it runs: a new agent that goes on from its conversation, nested under it.
+    ...(running && terminal !== undefined && forkable(terminal) ? ["fork"] : []),
     "settings",
     "run",
     ...(running ? ["restart"] : []),

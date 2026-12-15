@@ -16,7 +16,7 @@ import {
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { type Answer, reasonOf, request } from "./api.ts"
-import { Ask, AsksAnswer, askPath, Thread, ThreadsAnswer } from "./domain/chat.ts"
+import { Ask, AsksAnswer, askPath } from "./domain/chat.ts"
 import { TranscriptPage } from "./domain/transcript.ts"
 import { UsageProvider } from "./domain/world.ts"
 
@@ -235,9 +235,6 @@ export const loadAsks = async (): Promise<
       }
     : { ok: true, value: { open } }
 }
-
-const threadsOf = Schema.decodeUnknownSync(ThreadsAnswer)
-export const loadThreads = () => read((body) => threadsOf(body).threads)("GET", "/api/chat/threads")
 
 /**
  * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`. The footer shows Claude Code's windows
@@ -482,14 +479,6 @@ export const dropAsk = (id: string) =>
   read((body) => askOf(body).ask)("POST", `${askPath(id)}/drop`)
 export const reopenAsk = (id: string) =>
   read((body) => askOf(body).ask)("POST", `${askPath(id)}/reopen`)
-
-const threadOf = Schema.decodeUnknownSync(Schema.Struct({ thread: Thread }))
-export const newThread = (bot: string, title: string) =>
-  read((body) => threadOf(body).thread)(
-    "POST",
-    "/api/chat/threads",
-    title === "" ? { bot } : { bot, title },
-  )
 
 // ---------------------------------------------------------------- settings
 

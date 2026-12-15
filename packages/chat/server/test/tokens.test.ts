@@ -34,8 +34,7 @@ describe("tokens are stored only as hashes and never shown again", () => {
   })
 
   test("the database holds no token, only SHA-256 hashes", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "hello")
+    await w.send(w.annToken, "jess", "hello")
     const event = await h.claim(w.jess.token)
     const replyToken = event?.meta.reply_token as string
     expect(replyToken.startsWith("prt_")).toBe(true)
@@ -50,25 +49,22 @@ describe("tokens are stored only as hashes and never shown again", () => {
   })
 
   test("no response and no admin listing returns one after creation", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "hello")
+    await w.send(w.annToken, "jess", "hello")
     const event = await h.claim(w.jess.token)
     const replyToken = event?.meta.reply_token as string
     const reply = await h.call(w.jess.token, "POST", "/bot/v1/reply", {
-      thread_id: thread,
       reply_token: replyToken,
       text: "hi",
     })
     const seen = [
       JSON.stringify(h.store.overview()),
-      (await h.call(w.annToken, "GET", "/v1/threads")).text,
-      (await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)).text,
+      (await h.call(w.annToken, "GET", "/v1/me")).text,
+      (await h.call(w.annToken, "GET", "/v1/bots/jess/messages")).text,
       (await h.call(w.annToken, "GET", "/v1/asks")).text,
       reply.text,
-      (await h.call("pd_wrong", "GET", "/v1/threads")).text,
+      (await h.call("pd_wrong", "GET", "/v1/bots/jess/messages")).text,
       (
         await h.call(w.jess.token, "POST", "/bot/v1/reply", {
-          thread_id: thread,
           reply_token: "prt_wrong",
           text: "x",
         })
@@ -161,19 +157,16 @@ describe("the server and the CLI as processes", () => {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).then((r) => r.json() as Promise<any>)
-    const threads = await call(deviceToken, "GET", "/v1/threads")
-    const thread = threads.threads[0].id
-    await call(deviceToken, "POST", `/v1/threads/${thread}/messages`, {
+    await call(deviceToken, "POST", "/v1/bots/jess/messages", {
       text: "secret words",
     })
     const claimed = await call(botToken, "GET", "/bot/v1/events/next?wait=0&session=abcdefgh")
     const replyToken = claimed.event.meta.reply_token as string
     await call(botToken, "POST", "/bot/v1/reply", {
-      thread_id: thread,
       reply_token: replyToken,
       text: "secret answer",
     })
-    await call("pd_bad", "GET", "/v1/threads")
+    await call("pd_bad", "GET", "/v1/bots/jess/messages")
     server.kill("SIGTERM")
     await server.exited
     for (;;) {

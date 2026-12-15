@@ -1,7 +1,7 @@
 // Done: what the person finished with, both kinds in one place, newest
 // first. An agent marked done (lasso keeps its session: "parked" in the code
 // and the API) comes back with Resume; a settled ask with Undo while its
-// dismissal can be taken back, else through its thread or its agent.
+// dismissal can be taken back, else through its bot or its agent.
 import type { Parked } from "@lasso/protocol"
 import { type Ask, closedMs, doneAsk } from "./chat.ts"
 

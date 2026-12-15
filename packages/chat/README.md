@@ -1,7 +1,7 @@
 # chat, inside lasso
 
-Chat gives a long-running Claude Code agent (a bot) an inbox and threads
-with people: people, grants, devices, threads, messages, asks, jobs and
+Chat gives a long-running Claude Code agent (a bot) an inbox and one
+conversation with each person: people, grants, devices, conversations, messages, asks, jobs and
 watches, attachments, Web Push, and the channel a bot's session is reached
 through. It runs inside lasso's server (`packages/server/src/chat.ts`): one
 process, lasso's own database, lasso's own listeners. This file is its
@@ -61,7 +61,7 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   - `db.ts`: the schema, as ordered migrations, every name `chat_…`.
   - `actions.ts`: the person's and the administrator's actions.
   - `ids.ts`: ids, tokens, hashing, text cleaning.
-  - `store.ts` (`Store`): people, bots, grants, devices, threads, messages,
+  - `store.ts` (`Store`): people, bots, grants, devices, conversations, messages,
     delivery to the bot, asks, the permission relay, the push outbox, locks.
   - `jobs.ts` (`Jobs`, `store.jobs`), `cron.ts` (the five-field parser and next
     fire), `tz.ts` (wall clocks in IANA zones, from `Intl`).
@@ -95,16 +95,20 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   and a `permission_relay` flag, off unless the administrator turns it on.
 - A **grant** lets one person talk to one bot; `owner` marks the person as that
   bot's owner. Without a grant the bot does not exist for the person.
-- A **thread** (`t_…`) is one person's with one bot: exactly one `main` thread
-  per person and bot (a partial unique index; made when the grant is), plus any
-  number of `thread`s the person opens, renames and archives. A message in an
-  archived thread brings it back.
+- A **conversation** is one person's with one bot, exactly one per person and
+  bot: a `chat_threads` row of kind `main` (a partial unique index; made when
+  the grant is). Its id (`t_…`) is Chat's own key and is never on the wire: the
+  People API names a conversation by its bot, and the Bot API by a reply token.
+  To take a topic aside, the person forks the bot into an agent in lasso
+  (`create_agent` with `fork`), not a second conversation.
 - A **message** (`m_…`) is the person's or the bot's. A person's message has a
   `state`: `queued`, `delivered`, `failed`. A bot's has `done` (false for an
   interim note) and one of `in_reply_to` (the message it answers), `ask_id`
   (it is an ask's resolution note) or `job_id` (it reports a job's run).
-- An **ask** (`ask_…`) is a bot's question in one person's inbox, filed on
-  their main thread: `open`, then `answered`, `dropped`, `expired` or
+  `moved_from`, on an older message, is the title of the side conversation it
+  was folded in from.
+- An **ask** (`ask_…`) is a bot's question in one person's inbox, filed in
+  their conversation with the bot: `open`, then `answered`, `dropped`, `expired` or
   `withdrawn`. It has options (`id`, `label`, and an optional `url`: sms:, tel:,
   mailto: or https:, which the option opens as it answers), `allow_other`, `why`, a
   `category` (`money`, `people`, `other`, and Chat's own `permission`), an
@@ -116,7 +120,7 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   (`run_id`, `run_state` `queued` or `running`), `fail_streak`, and what its
   last run did (`last_status`, `last_exit`, `last_ms`).
 - An **attachment** (`att_…`) is a file: a person's upload until a message of
-  theirs takes it, or a bot's for one thread until its reply takes it. Its
+  theirs takes it, or a bot's for one conversation until its reply takes it. Its
   bytes are in `<data dir>/attachments/<id>`.
 - A bot is **connected** while its channel polled within the last minute
   (`channel_seen_at`, stamped by every claim).
@@ -136,7 +140,7 @@ applied steps included.
 
 ## Request flow
 
-1. `POST /v1/threads/:id/messages` stores the message (`queued`), a
+1. `POST /v1/bots/:bot/messages` stores the message (`queued`), a
    `bot_events` row and a `message` stream event in one transaction, then wakes
    the bot's session.
 2. The session's pump (`relay.ts`) **claims** the event. `Store.claim`
@@ -214,25 +218,26 @@ them when changing the code they name.
   sees it. Authentication runs before routing; every failure is the same `401`.
 - **One 404.** An id that is unknown, someone else's, or of a bot the caller no
   longer holds is `notFound()` from `errors.ts`, byte for byte the same. The
-  scoping lives in the lookups (`personThread`, `botThread`, `personAsk`,
+  scoping lives in the lookups (`personConversation`, `botConversation`, `personAsk`,
   `ownedBot`, `Jobs.owned`, `Files.forPerson`, `Files.forBot`), which join
   `grants`; do not add a lookup by id alone. The owner's side of a bot (its
   jobs, its settings) is that same 404 for a person who holds the bot without
   owning it.
-- **A reply needs a reply token.** `reply` and `thread_read` name a thread of
-  the calling bot and present a reply token (`prt_…`) that opens it: the token
-  of an **open** incoming message of that thread (handed to the bot within six
-  hours and not closed by a final reply, `openMessage`), or the token a job's
-  delivery carried, which opens the main thread of the bot's one owner
-  (`openRun`, `event_tokens`). So a bot cannot write into another person's
-  thread or to a person who never wrote. Interim replies (`done: false`) leave
+- **A reply needs a reply token.** `reply` and `history_read` present a reply
+  token (`prt_…`), and the token alone says whose conversation it opens: the
+  token of an **open** incoming message to the calling bot (handed to it within
+  six hours and not closed by a final reply, `openMessage`), or the token a
+  job's delivery carried, which opens the conversation with the bot's one owner
+  (`openRun`, `event_tokens`). So a bot cannot write to a person who never
+  wrote. A `thread_id` an older session still passes is ignored, and
+  `thread_read` is taken as `history_read`. Interim replies (`done: false`) leave
   the token open; the first `done: true` reply closes it with one conditional
   `UPDATE`. A redelivered event gets a new token and the old one stops working.
 - **The exceptions are an ask to the owner and an ask's resolution.** `ask`
   with no `to` goes to the bot's single owner at any time. Anyone else must be
   granted the bot and the bot must present the open reply token of a message
-  that person sent it. `ask_resolve` posts its note in the thread of an ask the
-  bot itself filed. A person the bot is not granted to is the 404.
+  that person sent it. `ask_resolve` posts its note in the conversation of an
+  ask the bot itself filed. A person the bot is not granted to is the 404.
 - **Identity facts are read at claim time.** `person`, `person_id` and
   `is_owner` in `meta` come from the server's records when the bot takes the
   event, not when it was queued. If the person is disabled, the grant is gone
@@ -409,7 +414,7 @@ them when changing the code they name.
   a queued or claimed event, a pending push or a message. An undelivered
   outcome whose ask was pruned is dropped at claim, not delivered without it.
 - **Deleting a bot deletes what was its.** `deleteBot` removes its files from
-  disk and its row; tokens, grants, threads, messages, asks, jobs and events
+  disk and its row; tokens, grants, conversations, messages, asks, jobs and events
   follow by `ON DELETE CASCADE`.
 - **Loopback only.** `serve` refuses a hostname that is not loopback, as lasso's listeners do.
 
