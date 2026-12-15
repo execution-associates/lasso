@@ -33,7 +33,7 @@ export class Guests {
   ) {
     sql.exec(`CREATE TABLE IF NOT EXISTS access(id INTEGER PRIMARY KEY,config TEXT);
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,email TEXT,expires INTEGER);
- CREATE TABLE IF NOT EXISTS links(id TEXT PRIMARY KEY,email TEXT,expires INTEGER,invite INTEGER);
+ CREATE TABLE IF NOT EXISTS links(id TEXT PRIMARY KEY,email TEXT,expires INTEGER);
  CREATE TABLE IF NOT EXISTS invited(email TEXT PRIMARY KEY,id TEXT);
  CREATE TABLE IF NOT EXISTS requests(bucket TEXT,at INTEGER);CREATE INDEX IF NOT EXISTS bucket_at ON requests(bucket,at)`)
   }
@@ -57,7 +57,7 @@ export class Guests {
         !["view", "edit"].includes(role) ||
         normalize(email) !== email ||
         email.length > 254 ||
-        !/^\S+@[^@\s]+$/.test(email) ||
+        !/^[^@\s]+@[^@\s]+$/.test(email) ||
         /[<>,;"\p{Cc}]/u.test(email)
       )
         throw new Error()
@@ -94,10 +94,19 @@ export class Guests {
       ? { id, who: "anonymous", role: "anonymous" }
       : { id: String(row.email), who: String(row.email), role: "guest" }
   }
-  private issue(c: Config, email: string | null) {
+  private create(email: string | null) {
     const id = crypto.randomUUID()
     this.sql.exec("DELETE FROM sessions WHERE expires<=?", Date.now())
     this.sql.exec("INSERT INTO sessions VALUES(?,?,?)", id, email, Date.now() + 30 * day)
+    return id
+  }
+  socketId(request: Request, c: Config) {
+    const id = this.session(request)
+    if (c.visibility === "public" && !this.viewer(id ?? "")) return this.create(null)
+    return id
+  }
+  private issue(c: Config, email: string | null) {
+    const id = this.create(email)
     return `${cookie}=${id}; Path=${new URL(c.base).pathname}; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000`
   }
   device(request: Request, c: Config) {
@@ -114,7 +123,7 @@ export class Guests {
     )
       return
     this.sql.exec("DELETE FROM links WHERE expires<=?", Date.now())
-    this.sql.exec("INSERT INTO links VALUES(?,?,?,?)", id, email, expires, +invite)
+    this.sql.exec("INSERT INTO links VALUES(?,?,?)", id, email, expires)
     try {
       const token = await this.signer.sign(JSON.stringify(["link", c.base, id, email, expires]))
       const link = `${c.base}_auth?t=${id}.${token}`

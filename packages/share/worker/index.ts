@@ -111,7 +111,7 @@ export class Share extends DurableObject<Env> {
     if (req.method !== "GET") return fail(405)
     if (path === "_auth") return this.guests.exchange(url, c)
     if (path === "_ws" && ws && req.headers.get("origin") === url.origin)
-      return this.socket("guest", this.guests.session(req))
+      return this.socket("guest", this.guests.socketId(req, c))
     if (path.startsWith("_p/")) return this.files.serve(req, path, c, this.guests, this.store)
     if (path === "_shell.js")
       return new Response(SHELL_JS, {

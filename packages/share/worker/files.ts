@@ -138,7 +138,8 @@ export class Files {
       ? this.sql.exec("SELECT session FROM capabilities WHERE token=?", cap).toArray()[0]
       : undefined
     const session = row ? String(row.session) : undefined
-    if ((!pub && !session) || (session && cookie && session !== cookie)) return fail()
+    if (((!pub || device !== null) && !session) || (session && cookie && session !== cookie))
+      return fail()
     if (
       !(await this.signer.verify(
         JSON.stringify(["asset", c.base, live.version, pub ? "" : session]),
@@ -155,7 +156,7 @@ export class Files {
       .toArray()[0]
     if (!file) return fail()
     const object = await this.bucket.get(String(file.sha))
-    const viewer = guests.viewer(session ?? cookie ?? "")
+    const viewer = guests.viewer(session ?? "")
     if (
       !object ||
       this.live()?.version !== live.version ||

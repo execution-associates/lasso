@@ -194,7 +194,7 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
     return x.guest(base, r.headers.get("set-cookie").split(";")[0])
   }
   const a = await open(),
-    b = await open(),
+    b = await x.guest(base, ""),
     hello = await a.next("hello")
   assert.ok(hello.token === (await b.next("hello")).token)
   assert.equal((await x.fetch(base + "_p/" + hello.token + "/index.html")).status, 200)
@@ -219,4 +219,21 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
   await state(link, { op: "get" })
   const next = await x.link("solo")
   assert.equal((await next.next("event")).seq, 61)
+})
+test("the 1000-event backlog counts dropped rows and replays the retained range", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("overflow", { visibility: "public", people: {} })
+  await x.publish("overflow")
+  for (let n = 0; n < 17; n++) {
+    const viewer = await x.guest(base, "")
+    await viewer.next("hello")
+    for (let i = 0; i < 60; i++) viewer.send({ type: "event", name: "pick", data: n * 60 + i })
+    await state(viewer, { op: "get" })
+    viewer.close()
+  }
+  const link = await x.link("overflow")
+  assert.equal((await link.next("presence")).dropped, 20)
+  const events = link.queue.filter((m) => m.type === "event")
+  assert.equal(events.length, 1000)
+  assert.ok(events.every((event, index) => event.data === 20 + index))
 })
