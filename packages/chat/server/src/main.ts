@@ -16,8 +16,18 @@ const set = <K extends string, V>(key: K, value: V | undefined): { [P in K]?: V 
   value === undefined ? {} : ({ [key]: value } as { [P in K]: V })
 
 // Chat on its own: its database the Postgres server at LASSO_DATABASE_URL,
-// attachments in LASSO_CHAT_DATA (default `chat-data`).
+// attachments in LASSO_CHAT_DATA (default `chat-data` in its state folder,
+// LASSO_CHAT_STATE).
 const url = env.LASSO_DATABASE_URL?.trim()
+const state = env.LASSO_CHAT_STATE || "chat-state"
+// Chat 10.0 kept PGlite in `<state>/pg`, which nothing copies to a server:
+// starting beside it would look like losing it all.
+if (existsSync(join(state, "pg"))) {
+  console.error(
+    `chat: ${join(state, "pg")} holds a PGlite database from chat 10.0, which this chat does not read. Move it aside to start on the Postgres server.`,
+  )
+  process.exit(1)
+}
 // Chat on its own once kept SQLite in LASSO_CHAT_DB (default chat.db), which
 // nothing here copies: starting beside one would look like losing it all.
 const sqlite = env.LASSO_CHAT_DB || "chat.db"
@@ -31,7 +41,7 @@ if (env.LASSO_CHAT_DB || existsSync(sqlite) || !url) {
 }
 const running = await serve({
   url,
-  dataDir: env.LASSO_CHAT_DATA || "chat-data",
+  dataDir: env.LASSO_CHAT_DATA || join(state, "chat-data"),
   port: Number(env.LASSO_CHAT_PORT ?? "8787"),
   hostname: env.LASSO_CHAT_HOST ?? "127.0.0.1",
   ...set("vapidSubject", env.LASSO_CHAT_VAPID_SUBJECT || undefined),

@@ -129,8 +129,13 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/execution-associates/lasso/main/install.sh | sh
+export LASSO_DATABASE_URL=postgresql://lasso@127.0.0.1:5432/lasso   # your Postgres
 lasso                        # then open http://127.0.0.1:8290
 ```
+
+Lasso keeps its state in a Postgres server (16 or later) that you give it in
+`LASSO_DATABASE_URL`; put the password in `~/.pgpass` (mode 600) rather than in
+the URL. It makes its own tables on first start.
 
 It installs the newest release for Linux (x64, arm64) or macOS (Apple
 silicon): `lasso`, `lasso-chat-relay`, `lasso-ask`, `lasso-ask-wait` and the

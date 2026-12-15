@@ -312,11 +312,12 @@ apply_database() {
   pw=${pw//:/\\:}
   prefix="127.0.0.1:$port:$database:$user:"
   line="$prefix$pw"
-  # ~/.pgpass with every other line kept and this one replaced, mode 600.
+  # ~/.pgpass with this line first, where it wins over any wildcard line, and
+  # every other line kept; mode 600.
   printf '%s\n' "$line" | as_user sh -c '
     umask 077
     f=$2/.pgpass tmp=$2/.pgpass.tmp
-    { [ -f "$f" ] && awk -v p="$1" "index(\$0, p) != 1" "$f"; cat; } >"$tmp"
+    { cat; [ -f "$f" ] && awk -v p="$1" "index(\$0, p) != 1" "$f"; } >"$tmp"
     chmod 600 "$tmp" && mv "$tmp" "$f"' _ "$prefix" "$home"
   log "database: its password is in $home/.pgpass"
 }

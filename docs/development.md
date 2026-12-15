@@ -810,9 +810,10 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   `<drop>/status.json` and fails if the install failed. Removing the resource
   removes nothing.
 - **The database**: lasso's Postgres, an isb database on the host published on
-  loopback, declared in the stack (`DatabaseSpec`; defaults: org `default`,
-  project `lasso`, `lasso-db`, database and user `lasso`, `127.0.0.1:5432`,
-  each overridable in deploy.env as `LASSO_DB_…`) and carried in the release
+  loopback, declared in the stack when deploy.env names it (`LASSO_DB_NAME`;
+  `DatabaseSpec`, the rest defaulting to org `default`, project `lasso`,
+  database and user `lasso`, `127.0.0.1:5432`, each overridable as `LASSO_DB_…`;
+  unset, the deploy leaves `LASSO_DATABASE_URL` as it is) and carried in the release
   as `database.json`, so a change to it is a new release. Before the restart
   the host's installer, as the service user's isb, adopts the database when
   it exists, refusing one whose settings differ without changing it, or

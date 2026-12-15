@@ -68,3 +68,11 @@ test("LASSO_STATE_DIR wins", () => {
   process.env.LASSO_STATE_DIR = "/somewhere/else"
   expect(stateDir(h)).toBe("/somewhere/else")
 })
+
+test("a stray file in ~/.lasso/state does not move an install off ~/.lasso/next", () => {
+  const h = home()
+  used(join(h, ".lasso/next"))
+  mkdirSync(join(h, ".lasso/state"), { recursive: true })
+  writeFileSync(join(h, ".lasso/state/stray.lock"), "")
+  expect(stateDir(h)).toBe(join(h, ".lasso/next"))
+})

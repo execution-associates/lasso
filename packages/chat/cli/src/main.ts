@@ -10,7 +10,7 @@
  * A token is printed once, on stdout, when it is made. Nothing else ever
  * shows one.
  */
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { ApiError, connectDb, type Db, Store } from "@lasso/chat-server"
@@ -21,13 +21,11 @@ const STATE = (() => {
   const state = join(homedir(), ".lasso", "state")
   // An install whose state is still in ~/.lasso/next (store.ts in lasso's server).
   const earlier = join(homedir(), ".lasso", "next")
-  const holds = (d: string) => {
-    try {
-      return readdirSync(d).length > 0
-    } catch {
-      return false
-    }
-  }
+  // What lasso keeps there, whichever database it is on (store.ts in lasso's server).
+  const holds = (d: string) =>
+    ["lasso.db", "pg", "bot-keys", "attachments", "alert-secrets.key"].some((name) =>
+      existsSync(join(d, name)),
+    )
   return !holds(state) && holds(earlier) ? earlier : state
 })()
 

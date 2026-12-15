@@ -49,19 +49,24 @@ const dropDir = (): string => {
 const withToken = process.env.LASSO_INFRA_TOKEN !== "0"
 
 /**
- * Lasso's database: an isb Postgres on the host (Release.ts, DatabaseSpec).
- * The defaults are the one titan runs, `lasso-db`; deploy.env may name another.
+ * Lasso's database: an isb Postgres on the host (Release.ts, DatabaseSpec),
+ * declared only when deploy.env names one (LASSO_DB_NAME): a host whose
+ * LASSO_DATABASE_URL points elsewhere keeps it. The other settings default
+ * to the ones titan's `lasso-db` has.
  */
-const DATABASE: DatabaseSpec = {
-  org: process.env.LASSO_DB_ORG?.trim() || "default",
-  project: process.env.LASSO_DB_PROJECT?.trim() || "lasso",
-  name: process.env.LASSO_DB_NAME?.trim() || "lasso-db",
-  database: process.env.LASSO_DB_DATABASE?.trim() || "lasso",
-  user: process.env.LASSO_DB_USER?.trim() || "lasso",
-  port: Number(process.env.LASSO_DB_PORT?.trim() || "5432"),
-  memory: process.env.LASSO_DB_MEMORY?.trim() || "2g",
-  cpus: Number(process.env.LASSO_DB_CPUS?.trim() || "2"),
-}
+const DATABASE: DatabaseSpec | undefined =
+  optionalEnv("LASSO_DB_NAME") === undefined
+    ? undefined
+    : {
+        org: process.env.LASSO_DB_ORG?.trim() || "default",
+        project: process.env.LASSO_DB_PROJECT?.trim() || "lasso",
+        name: optionalEnv("LASSO_DB_NAME") as string,
+        database: process.env.LASSO_DB_DATABASE?.trim() || "lasso",
+        user: process.env.LASSO_DB_USER?.trim() || "lasso",
+        port: Number(process.env.LASSO_DB_PORT?.trim() || "5432"),
+        memory: process.env.LASSO_DB_MEMORY?.trim() || "2g",
+        cpus: Number(process.env.LASSO_DB_CPUS?.trim() || "2"),
+      }
 
 const required = (name: string): string => {
   const value = process.env[name]?.trim()
@@ -165,13 +170,17 @@ export default Alchemy.Stack(
             LASSO_CLOUDFLARE_ACCOUNT_ID: cf.accountId,
           }
         : undefined,
-      database: DATABASE,
+      ...(DATABASE ? { database: DATABASE } : {}),
       awaitInstallSeconds: Number(process.env.LASSO_AWAIT_INSTALL ?? 90),
     })
 
     return {
       version: release.version,
-      database: `postgresql://${DATABASE.user}@127.0.0.1:${DATABASE.port}/${DATABASE.database} (isb ${DATABASE.org}/${DATABASE.project}/${DATABASE.name})`,
+      ...(DATABASE
+        ? {
+            database: `postgresql://${DATABASE.user}@127.0.0.1:${DATABASE.port}/${DATABASE.database} (isb ${DATABASE.org}/${DATABASE.project}/${DATABASE.name})`,
+          }
+        : {}),
       install: release.install,
       hostname: cf.hostname.name,
       tunnel: cf.tunnel.tunnelId,

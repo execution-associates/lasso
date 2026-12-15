@@ -3,7 +3,7 @@
 // lasso beside it (a dev server, LASSO_RUNNER=0) and the `lasso-chat` CLI
 // connect to the same URL. Chat's tables are in the same database, named
 // chat_…, with migrations of their own (chat.ts).
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { migrateChat } from "@lasso/chat-server/db"
@@ -11,22 +11,19 @@ import { connectDb, type Db, memoryDb, ownUrlDb } from "@lasso/chat-server/pg"
 import { migrateLasso } from "./schema.ts"
 import { importSqlite } from "./sqlite-import.ts"
 
+/** What lasso keeps in its state folder, whichever database it is on: what says a folder is lasso's. */
+const STATE_MARKERS = ["lasso.db", "pg", "bot-keys", "attachments", "alert-secrets.key"] as const
+
 /**
  * Where lasso keeps its state: `LASSO_STATE_DIR`, else `~/.lasso/state`. An
- * install whose state is still in `~/.lasso/next` (it holds anything and
- * `~/.lasso/state` holds nothing) keeps running on it, untouched.
+ * install whose state is still in `~/.lasso/next` (it holds lasso's files and
+ * `~/.lasso/state` does not) keeps running on it, untouched.
  */
 export const stateDir = (home: string = homedir()): string => {
   if (process.env.LASSO_STATE_DIR) return process.env.LASSO_STATE_DIR
   const dir = join(home, ".lasso", "state")
   const earlier = join(home, ".lasso", "next")
-  const holds = (d: string) => {
-    try {
-      return readdirSync(d).length > 0
-    } catch {
-      return false
-    }
-  }
+  const holds = (d: string) => STATE_MARKERS.some((name) => existsSync(join(d, name)))
   return !holds(dir) && holds(earlier) ? earlier : dir
 }
 
