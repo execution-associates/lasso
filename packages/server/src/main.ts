@@ -1,6 +1,6 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
@@ -741,6 +741,17 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
 const gateway = new Gateway(store, {
+  home: realpathSync(stateDir()),
+  signInLost: (server, user, message) => {
+    void adminPush
+      .send("agent_notify", {
+        title: `Gateway sign-in ended: ${server.name || server.id}`,
+        body: `${message}${user === "local-owner" ? "" : ` (${user})`}`,
+        tag: `gateway-signin-${server.id}`,
+        url: "/settings/gateway",
+      })
+      .catch(() => {})
+  },
   origins: () => {
     const hostname = publicHostname(process.env)
     const extra = process.env.LASSO_LISTEN_BOTS

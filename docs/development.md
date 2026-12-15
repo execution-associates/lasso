@@ -480,9 +480,17 @@ The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
 to `http://127.0.0.1:<LASSO_PORT>`. A pending state is valid once for five
 minutes in this process. Refreshes run once per credential on use within
 30 seconds of expiry or after a 401. Network and server failures
-preserve the tokens for retry. Missing refresh tokens, `invalid_grant`,
-`invalid_client`, `unauthorized_client` and a 401 after refreshing a rejected
-access token require reconnecting.
+preserve the tokens for retry. An `invalid_grant`, `invalid_client` or
+`unauthorized_client` refusal first rereads the stored credential, in case
+another process on the database refreshed it, and is retried on the catalog's
+backoff; the third refusal in a row ends the sign-in. A missing refresh token,
+or a 401 after refreshing a rejected access token, ends it at once. Ending a
+sign-in never deletes the stored credential: the row shows `needs_auth` with
+the reason, lasso logs it and pushes an `agent_notify` notification, and only
+a new sign-in replaces it. Each stored sign-in names the state directory of
+the lasso that made it (`home`); a lasso started on a copy of that database
+never refreshes it, because the server rotates the refresh token on use and
+the copy would end the original's sign-in.
 
 ### Agent Skills
 
