@@ -21,6 +21,8 @@ export interface GatewayOptions {
   resolve?: (ref: string) => Promise<string>
   syncMs?: number
   ttlMs?: number
+  /** Names this lasso's state, so a copy of its database never refreshes its OAuth grants. */
+  home?: string
 }
 export type Caller = { user: string; principal?: string; access?: boolean; signal?: AbortSignal }
 export const owner: Caller = { user: "local-owner" }

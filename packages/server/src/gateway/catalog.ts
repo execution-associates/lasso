@@ -6,6 +6,7 @@ import {
   Credentials,
   RetryError,
   SecretResolutionError,
+  RefreshRefused,
   TransientAuthError,
 } from "./credentials.ts"
 import { type Fields, type Progress, object, RpcError, toolHeaders } from "./protocol.ts"
@@ -216,7 +217,7 @@ export class Gateway {
     const message =
       status === "error"
         ? e?.error instanceof TransientAuthError
-          ? `${e.error instanceof SecretResolutionError ? "Secret unavailable" : "Sign-in server unavailable"}, retrying at ${new Date(e.expires).toISOString()}`
+          ? `${e.error instanceof SecretResolutionError ? "Secret unavailable" : e.error instanceof RefreshRefused ? "Sign-in server refused a refresh" : "Sign-in server unavailable"}, retrying at ${new Date(e.expires).toISOString()}`
           : "Upstream unavailable"
         : status === "needs_auth"
           ? "Credentials required"
@@ -245,6 +246,7 @@ export class Gateway {
     }
     if (force) {
       e.failures = 0
+      this.credentials.retry(s, user)
       this.credentials.forgetRefs(s.id)
       e.client.rediscover()
     }
@@ -254,6 +256,7 @@ export class Gateway {
     )
     e.pending = Promise.race([sync(e.client, signal), timeout])
       .then((data) => {
+        if (s.auth !== "none") this.credentials.ok(s, user)
         e.data = data
         delete e.error
         e.failures = 0

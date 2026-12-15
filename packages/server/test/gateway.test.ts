@@ -15,7 +15,8 @@ import { gatewayActions } from "../src/gateway/actions.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "../src/gateway/http.ts"
 import { type Fields, modern, modernParams, mirrors, prefix } from "../src/gateway/protocol.ts"
-import { owner, type Caller } from "../src/gateway/registry.ts"
+import { keyOf, owner, type Caller } from "../src/gateway/registry.ts"
+import { readSecret, writeSecret } from "../src/secrets.ts"
 import { serveMcp } from "../src/mcp.ts"
 import { openStore } from "../src/store.ts"
 import { output, tool, upstream, uri as fixtureUri } from "./gateway-fixture.ts"
@@ -38,6 +39,7 @@ function world(codeTimeoutMs = 60000) {
     syncMs: 500,
     codeTimeoutMs,
     stateDir: temporary(),
+    home: "/state/signed-in",
   })
   const registry = gateway.registry
   // Bots start restricted here, so each test says what one is given.
@@ -72,7 +74,16 @@ function world(codeTimeoutMs = 60000) {
     caller: Caller = owner,
     headers: HeadersInit = {},
   ) => (await gatewayRoute(request(method, params, path, headers), gateway, caller)).json()
-  return { db, fake, gateway, registry, config, save, rpc, request }
+  return {
+    db,
+    fake,
+    gateway,
+    registry,
+    config,
+    save,
+    rpc,
+    request,
+  }
 }
 test("transparent JSON and SSE preserve the catalog and tool output, including pagination and session recovery", async () => {
   const { rpc, save, fake } = world()
@@ -297,7 +308,9 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
 })
 for (const manual of [false, true])
   test(`OAuth ${manual ? "manual" : "DCR"}, PKCE, callback state, concurrent refresh and needs-auth`, async () => {
-    const { gateway, fake, save, registry } = world()
+    const { gateway, fake, save, registry, db } = world()
+    let clock = Date.now()
+    registry.options.now = () => clock
     fake.state.expire = !manual
     const s = save("oauth", {
       auth: "oauth",
@@ -349,8 +362,37 @@ for (const manual of [false, true])
     expect((await gateway.refresh(s, user)).status).toBe("connected")
     fake.state.reject = true
     fake.state.fail = true
-    expect((await gateway.refresh(s, user)).status).toBe("needs_auth")
-    expect(gateway.view(s, user).secretSet).toBe(false)
+    // A refusal is retried before the sign-in ends, and ending it keeps the credential.
+    const key = keyOf(s, user)
+    const tries = fake.state.refreshes
+    const refused = await gateway.refresh(s, user)
+    expect(refused.status).toBe("error")
+    expect(refused.message).toContain("Sign-in server refused a refresh, retrying at")
+    // Inside the wait a call does not ask the server again.
+    await gateway.callTool({ user }, s.id, tool.name, {}).catch(() => {})
+    expect(fake.state.refreshes).toBe(tries + 1)
+    clock += 6000
+    await gateway.callTool({ user }, s.id, tool.name, {}).catch(() => {})
+    expect(fake.state.refreshes).toBe(tries + 2)
+    clock += 12000
+    await gateway.callTool({ user }, s.id, tool.name, {}).catch(() => {})
+    expect(fake.state.refreshes).toBe(tries + 3)
+    const ended = gateway.view(s, user)
+    expect(ended.status).toBe("needs_auth")
+    expect(ended.message).toContain("invalid_grant")
+    expect(ended.secretSet).toBe(true)
+    expect(JSON.parse(readSecret(db, key)!).ended).toBe(ended.message)
+    // An ended sign-in is not refreshed again, even by a new lasso on the same database.
+    registry.invalidate(s.id)
+    clock += 60000
+    await gateway.callTool({ user }, s.id, tool.name, {}).catch(() => {})
+    expect(fake.state.refreshes).toBe(tries + 3)
+    expect(gateway.view(s, user).message).toContain("invalid_grant")
+    // Refresh in Settings retries it.
+    fake.state.fail = false
+    expect((await gateway.refresh(s, user)).status).toBe("connected")
+    expect(gateway.view(s, user).message).toBe("connected")
+    expect(JSON.parse(readSecret(db, key)!).ended).toBeUndefined()
     const cancelled = await start()
     registry.disconnect(s, user)
     expect((await callback(cancelled)).status).toBe(400)
@@ -1403,7 +1445,7 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
       expect(fake.state.requests - before).toBe(oauth ? 2 : 1)
       expect(fake.state.refreshes).toBe(oauth ? 1 : 0)
       expect(reads).toBe(oauth ? 0 : 1)
-      if (oauth) expect(first.secretSet).toBe(false)
+      if (oauth) expect(first.secretSet).toBe(true)
     } else {
       expect(first.status).toBe("error")
       const attempts = oauth ? fake.state.refreshes : reads
@@ -1416,3 +1458,65 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
       expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
     }
   })
+
+test("a copy of the database never refreshes the sign-in it holds", async () => {
+  const { gateway, fake, save, registry, db } = world()
+  fake.state.expire = true
+  const s = save("oauth", { auth: "oauth" })
+  const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    .searchParams
+  fake.state.challenge = query.get("code_challenge")!
+  expect(
+    await gateway.credentials.callback(
+      new URLSearchParams({ state: query.get("state")!, code: "good" }),
+    ),
+  ).toBe(true)
+  const key = keyOf(s, owner.user)
+  const stored = JSON.parse(readSecret(db, key)!)
+  expect(stored.home).toBe("/state/signed-in")
+  registry.options.home = "/elsewhere/copy"
+  await Bun.sleep(1100)
+  const copy = await gateway.refresh(s, owner.user)
+  expect(copy.status).toBe("needs_auth")
+  expect(copy.message).toContain("another lasso")
+  expect(fake.state.refreshes).toBe(0)
+  expect(readSecret(db, key)).toBe(JSON.stringify(stored))
+  registry.options.home = "/state/signed-in"
+  gateway.credentials.invalidate(s.id, key)
+  expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
+  expect(fake.state.refreshes).toBe(1)
+})
+
+test("a refusal after another process refreshed uses the token it stored", async () => {
+  const { gateway, fake, save, db } = world()
+  fake.state.expire = true
+  const s = save("oauth", { auth: "oauth" })
+  const key = keyOf(s, owner.user)
+  fake.state.fail = true
+  fake.state.onRefuse = () => {
+    const before = JSON.parse(readSecret(db, key)!)
+    fake.state.refreshes = 7
+    writeSecret(
+      db,
+      key,
+      JSON.stringify({
+        ...before,
+        tokens: {
+          ...before.tokens,
+          access_token: "private-token-7",
+          refresh_token: "private-next",
+        },
+        expires: Date.now() + 3600000,
+      }),
+    )
+  }
+  const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    .searchParams
+  fake.state.challenge = query.get("code_challenge")!
+  await gateway.credentials.callback(
+    new URLSearchParams({ state: query.get("state")!, code: "good" }),
+  )
+  expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
+  expect(fake.state.auth).toBe("Bearer private-token-7")
+  expect(gateway.view(s, owner.user).message).toBe("connected")
+})

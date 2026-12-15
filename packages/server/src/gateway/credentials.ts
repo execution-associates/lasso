@@ -32,6 +32,10 @@ interface Registration {
 interface Stored extends Registration {
   tokens: OAuthTokens
   expires: number | null
+  /** The lasso that signed in (GatewayOptions.home); missing on a sign-in stored before it was kept. */
+  home?: string
+  /** Why the sign-in ended: lasso no longer refreshes it until a sign-in or a retry from Settings. */
+  ended?: string
 }
 interface Pending extends Registration {
   redirectUri: string
@@ -76,6 +80,13 @@ export class RetryError extends Error {
 }
 export class TransientAuthError extends RetryError {}
 export class SecretResolutionError extends TransientAuthError {}
+/** The sign-in server refused a refresh, and lasso will try again before it gives the sign-in up. */
+export class RefreshRefused extends TransientAuthError {}
+// A refusal can be a race (another lasso on this database rotated the token first) or a
+// blip, so it takes this many refusals of one refresh token, each after a growing wait, to end
+// a sign-in. Calls inside the wait are refused without asking the server again.
+const refusalsToEnd = 3
+const refusalWaitMs = 5000
 export class Credentials {
   private problems = new Map<string, string>()
   problem(s: GatewayServer, user: string) {
@@ -107,6 +118,7 @@ export class Credentials {
   }
   private pending = new Map<string, Pending>()
   private refreshing = new Map<string, Promise<string>>()
+  private refusals = new Map<string, { count: number; token: string; until: number }>()
   private generations = new Map<string, AbortController>()
   constructor(
     private registry: Registry,
@@ -117,6 +129,7 @@ export class Credentials {
     const matches = (key: string) =>
       credential ? key === credential : key.startsWith(`gateway:${id}:`)
     for (const key of this.problems.keys()) if (matches(key)) this.problems.delete(key)
+    for (const key of this.refusals.keys()) if (matches(key)) this.refusals.delete(key)
     for (const [key, controller] of this.generations)
       if (matches(key)) {
         controller.abort()
@@ -341,11 +354,42 @@ export class Credentials {
     tokens: OAuthTokens,
   ) {
     const expires = tokens.expires_in === undefined ? null : Date.now() + tokens.expires_in * 1000
+    const { home } = this.registry.options
     writeSecret(
       this.registry.db,
       key,
-      JSON.stringify({ issuer, metadata, clientInformation, resource, tokens, expires }),
+      JSON.stringify({ issuer, metadata, clientInformation, resource, tokens, expires, home }),
     )
+  }
+  private now() {
+    return this.registry.options.now?.() ?? Date.now()
+  }
+  // Ending a sign-in never deletes it: the refresh token stays stored, so a retry from Settings
+  // can still use it, and only a new sign-in replaces it. The reason is stored with it, so a
+  // restart neither asks the server again nor logs it again.
+  private end(s: GatewayServer, key: string, data: Stored, message: string, client = false): never {
+    if (client) writeSecret(this.registry.db, `gateway:${s.id}:registration`, "")
+    writeSecret(this.registry.db, key, JSON.stringify({ ...data, ended: message }))
+    this.refusals.delete(key)
+    this.problems.set(key, message)
+    console.warn(`gateway: ${s.id}: sign-in ended, credential kept: ${message}`)
+    throw new NeedsAuth()
+  }
+  /** An upstream request with this credential worked: earlier refusals were a blip. */
+  ok(s: GatewayServer, user: string) {
+    const key = keyOf(s, user)
+    this.refusals.delete(key)
+    this.problems.delete(key)
+  }
+  /** A retry from Settings: try an ended sign-in's refresh token again. */
+  retry(s: GatewayServer, user: string) {
+    const key = keyOf(s, user)
+    this.refusals.delete(key)
+    this.problems.delete(key)
+    const raw = s.auth === "oauth" ? readSecret(this.registry.db, key) : null
+    if (!raw) return
+    const { ended, ...data } = JSON.parse(raw) as Stored
+    if (ended !== undefined) writeSecret(this.registry.db, key, JSON.stringify(data))
   }
   async callback(query: URLSearchParams, email?: string) {
     const state = query.get("state") ?? ""
@@ -378,7 +422,7 @@ export class Credentials {
       return false
     }
   }
-  private async oauth(s: GatewayServer, key: string, raw: string, rejected?: string) {
+  private async oauth(s: GatewayServer, user: string, key: string, raw: string, rejected?: string) {
     const data: Stored = JSON.parse(raw)
     const token = data.tokens.access_token
     if (
@@ -391,10 +435,31 @@ export class Credentials {
     if (running) return running
     const signal = this.generation(key)
     const refresh = async () => {
+      if (data.ended !== undefined) {
+        this.problems.set(key, data.ended)
+        throw new NeedsAuth()
+      }
+      const { home } = this.registry.options
+      // A copy of lasso.db (a dev server, a migration trial) holds the same refresh tokens.
+      // Refreshing there rotates them out from under the lasso that signed in, whose next
+      // refresh is then refused: only the lasso that signed in refreshes. The copy stores
+      // nothing, so the original is untouched.
+      if (home && data.home && data.home !== home) {
+        this.problems.set(key, "Signed in from another lasso's state. Sign in again here.")
+        throw new NeedsAuth()
+      }
+      const refreshToken = data.tokens.refresh_token
+      if (!refreshToken)
+        this.end(
+          s,
+          key,
+          data,
+          "The sign-in expired and the server gave no refresh token. Sign in again.",
+        )
+      const prior = this.refusals.get(key)
+      if (prior?.token === refreshToken && this.now() < prior.until) throw new RefreshRefused()
       let retryAfter: string | null = null
       try {
-        const refreshToken = data.tokens.refresh_token
-        if (!refreshToken) throw new NeedsAuth()
         const tokens = await refreshAuthorization(data.issuer, {
           ...data,
           clientInformation: await this.client(s.id, data.clientInformation),
@@ -412,25 +477,47 @@ export class Credentials {
         signal.throwIfAborted()
         if (s.clientId) data.clientInformation = { client_id: s.clientId }
         this.store(key, data, { refresh_token: refreshToken, ...tokens })
+        this.ok(s, user)
         return tokens.access_token
       } catch (error) {
         this.forgetRefs(s.id)
-        if (
-          !(
-            error instanceof NeedsAuth ||
-            error instanceof InvalidGrantError ||
-            error instanceof InvalidClientError ||
-            error instanceof UnauthorizedClientError
-          )
-        )
+        const client =
+          error instanceof InvalidClientError || error instanceof UnauthorizedClientError
+        if (!(client || error instanceof InvalidGrantError) || signal.aborted)
           throw new TransientAuthError(retryAfter)
-        if (
-          !signal.aborted &&
-          (error instanceof InvalidClientError || error instanceof UnauthorizedClientError)
+        // Another lasso process on this database may have refreshed first: use what it stored.
+        const stored = readSecret(this.registry.db, key)
+        if (stored && stored !== raw) {
+          const fresh = JSON.parse(stored) as Stored
+          if (
+            fresh.ended === undefined &&
+            fresh.tokens.refresh_token !== refreshToken &&
+            (fresh.expires === null || fresh.expires > Date.now() + 30000)
+          ) {
+            this.ok(s, user)
+            return fresh.tokens.access_token
+          }
+        }
+        const count = (prior?.token === refreshToken ? prior.count : 0) + 1
+        if (count < refusalsToEnd) {
+          this.refusals.set(key, {
+            count,
+            token: refreshToken,
+            until: this.now() + refusalWaitMs * 2 ** (count - 1),
+          })
+          if (count === 1)
+            console.warn(`gateway: ${s.id}: the sign-in server refused a refresh; retrying`)
+          throw new RefreshRefused()
+        }
+        return this.end(
+          s,
+          key,
+          data,
+          client
+            ? "The sign-in server no longer accepts lasso's client registration. Sign in again."
+            : "The sign-in server refused the refresh token (invalid_grant). Sign in again.",
+          client,
         )
-          writeSecret(this.registry.db, `gateway:${s.id}:registration`, "")
-        if (!signal.aborted) writeSecret(this.registry.db, key, "")
-        throw new NeedsAuth()
       }
     }
     const promise = refresh()
@@ -441,12 +528,13 @@ export class Credentials {
       if (this.refreshing.get(key) === promise) this.refreshing.delete(key)
     }
   }
+  // A token the server still refuses right after a refresh ends the call, never the sign-in:
+  // the row shows needs_auth until a retry, and the next upstream success clears the message.
   reject(s: GatewayServer, user: string, token: string | null) {
     const key = keyOf(s, user)
     const raw = readSecret(this.registry.db, key)
-    // Never invalidate a newer credential after a late response.
     if (raw && `Bearer ${(JSON.parse(raw) as Stored).tokens.access_token}` === token)
-      writeSecret(this.registry.db, key, "")
+      this.problems.set(key, "The server refused a freshly refreshed token. Sign in again.")
   }
   async headers(s: GatewayServer, user: string, rejected?: string) {
     this.registry.upstream(s.url)
@@ -462,7 +550,7 @@ export class Credentials {
       } else
         headers.set(
           "authorization",
-          `Bearer ${s.auth === "oauth" ? await this.oauth(s, key, raw, rejected) : await this.resolve(s.id, raw)}`,
+          `Bearer ${s.auth === "oauth" ? await this.oauth(s, user, key, raw, rejected) : await this.resolve(s.id, raw)}`,
         )
       return headers
     } catch (e) {
