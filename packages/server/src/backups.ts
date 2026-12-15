@@ -26,7 +26,10 @@ export async function backUp(
       .sort()
   const newest = kept().at(-1)
   if (newest && now - statSync(join(folder, newest)).mtimeMs < DAY) return undefined
-  const file = join(folder, `lasso-${new Date(now).toISOString().slice(0, 19).replaceAll(":", "-")}Z.tar.gz`)
+  const file = join(
+    folder,
+    `lasso-${new Date(now).toISOString().slice(0, 19).replaceAll(":", "-")}Z.tar.gz`,
+  )
   await Bun.write(file, await pglite.dumpDataDir("gzip"))
   // It holds the secrets table: lasso's user alone reads it.
   chmodSync(file, 0o600)
