@@ -48,6 +48,18 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     }
     const frame = await frameWith("Save")
     assert.equal(await frame.evaluate(() => self.origin), "null")
+    await page.evaluate(() =>
+      window.postMessage(
+        { lasso: 1, type: "event", name: "pick", data: { label: "wrong frame" } },
+        "*",
+      ),
+    )
+    await frame.evaluate(() =>
+      parent.postMessage(
+        { lasso: 2, type: "event", name: "pick", data: { label: "wrong version" } },
+        "*",
+      ),
+    )
     await frame.click("button")
     const event = await link.next("event")
     assert.equal(event.who, email)

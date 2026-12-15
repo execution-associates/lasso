@@ -12,6 +12,8 @@ test("publish, sign in and load the capability document", async (t) => {
   assert.equal(doc.status, 200)
   assert.ok((await doc.text()).includes("__lassoStorage"))
 })
+const emit = (ws, n) =>
+  ws.send({ type: "event", name: "pick", who: email, data: { n, label: "hello" } })
 const other = "other@example.test"
 const state = async (ws, m) => {
   ws.send({ type: "state", id: 1, scope: "shared", key: "a", ...m })
@@ -31,7 +33,7 @@ test("signature binds method, path, timestamp and bytes, survives delete and rej
   assert.equal((await x.fetch("/_lasso/api/b/delete", request)).status, 401)
   assert.deepEqual(
     await Promise.all([1, 2].map(async () => (await x.fetch(url, request)).status)).then((v) =>
-      v.sort(),
+      v.toSorted(),
     ),
     [204, 401],
   )
@@ -198,8 +200,7 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
     hello = await a.next("hello")
   assert.ok(hello.token === (await b.next("hello")).token)
   assert.equal((await x.fetch(base + "_p/" + hello.token + "/index.html")).status, 200)
-  const emit = (ws, n) =>
-    ws.send({ type: "event", name: "pick", who: email, data: { n, label: "hello" } })
+
   a.send({ type: "event", name: "undeclared" })
   a.send({ type: "event", name: "pick", data: "x".repeat(8192) })
   a.send({ lasso: 2, type: "event", name: "pick" })
