@@ -96,8 +96,8 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
-    path: "pages/:page/:id",
-    why: "a page an agent opened (open_page): its HTML, a document for its frame, never JSON (pages.ts)",
+    path: "pages",
+    why: "sandboxed pages, assets and the bridge between a frame and its viewer (pages.ts)",
   },
   {
     path: "terminals/:address/transcript/image",

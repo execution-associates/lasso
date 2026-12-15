@@ -355,7 +355,14 @@ describe("the app on screen", () => {
       )
       s.resolve(SavePane, Component.noop)
       // The address is framed as it is, not through lasso.
-      s.expectMount(AddressFrame({ url: "https://box.example.ts.net:8530/" }))
+      s.expectMount(
+        AddressFrame({
+          page: "t1",
+          id: "8aec1881c53d",
+          title: "Vite app",
+          url: "https://box.example.ts.net:8530/",
+        }),
+      )
       s.expect(HtmlLocator.role("tab", { name: /Vite app/ })).toExist()
       s.expect(Locator.text("https://box.example.ts.net:8530/")).toExist()
     }),

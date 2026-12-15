@@ -2640,3 +2640,17 @@ test("an agent without channels gets no key pressed, and a bad channel or config
     (await tool("create_agent", { ...plain, harness: "omp", channels: ["server:a"] })).text,
   ).toContain("claude's")
 })
+
+test("deleting an agent and forgetting a parked agent retire their page queues", async () => {
+  const removed: string[] = []
+  const { terminals, tool, deps } = world({
+    forgetPage: async (page) => {
+      removed.push(page)
+    },
+  })
+  terminals.push(terminal("t2", { name: "board" }))
+  expect((await tool("delete_agent", { agent: "t2" })).error).toBe(false)
+  const parked = deps.parked.park(terminal("t7", { name: "other", cwd: "/work" }))!
+  expect((await tool("forget_archived", { id: String(parked.id) })).error).toBe(false)
+  expect(removed).toEqual(["board", "other"])
+})

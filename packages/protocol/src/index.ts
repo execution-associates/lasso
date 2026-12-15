@@ -28,6 +28,9 @@ export const TerminalStatus = Schema.Struct({
 })
 export type TerminalStatus = typeof TerminalStatus.Type
 
+/** herdr-core reports idle before the first turn, or done after a turn ends. */
+export const idleStates: ReadonlySet<string> = new Set(["idle", "done"])
+
 /**
  * What one Claude Code record says about taking chat input. Read newest first:
  * side chains, background notifications and bookkeeping say nothing about the

@@ -1,3 +1,4 @@
+import { ompSchemas } from "./omp-schemas.ts"
 import { expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
@@ -34,7 +35,7 @@ test("a local omp Chat can join before JSONL exists, follow a reply once, and sw
       on: on.set.bind(on),
       getThinkingLevel: () => effort,
       registerTool() {},
-      zod: { object: Object, string: String },
+      zod: ompSchemas,
     })
     emit("session_start")
     const sessions = new Transcripts(
@@ -135,7 +136,7 @@ test("a local omp agent takes the chat's queue between steps and says when its t
       on: on.set.bind(on),
       getThinkingLevel: () => "medium",
       registerTool() {},
-      zod: { object: Object, string: String },
+      zod: ompSchemas,
       sendUserMessage: async (text: string) => {
         sent.push(text)
       },

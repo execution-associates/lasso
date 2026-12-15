@@ -93,6 +93,8 @@ import {
   ExchangeDraft,
   SavePane,
   openFileAsks,
+  DeliverPageMessage,
+  PostPageEvent,
   themeChanges,
   CopyText,
 } from "./commands.ts"
@@ -2861,6 +2863,10 @@ export const App = Html.component({
         }
         return $.set(withPane(model, message.page, change)).run(savePane(message.page, change))
       }
+      case "EmittedPageEvent":
+        return $.set(model).run(PostPageEvent.make(message))
+      case "ReceivedPageMessage":
+        return $.set(model).run(DeliverPageMessage.make(message))
       // An agent's or a bot's open_file: its own pane shows Files with the file,
       // whatever page is on screen; no other page's pane moves. Away from its
       // page a notice offers to go there (the page is never taken away).

@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test"
 import { Drafts } from "../src/drafts.ts"
 
-const bridge = () => {
-  const drafts = new Drafts()
+const bridge = (drafts = new Drafts()) => {
   return (path: string, body = {}, terminal = "t1", local = true, ready = true) => {
     const request = new Request(`http://localhost/api/draft/${path}`, {
       method: "POST",
@@ -44,4 +43,29 @@ test("a conditional clear can wait for the next poll, never overriding a concurr
   expect(await (await call("t1", change, "t1", true, false)).json()).toMatchObject({
     status: "unavailable",
   })
+})
+
+test("only a clear through Chat prepares fillForSend", async () => {
+  const activity: boolean[] = []
+  const drafts = new Drafts((_, typing) => activity.push(typing))
+  const call = bridge(drafts)
+  const answer = async (text: string) => {
+    const job = (await (await call("mine")).json()) as { id: string }
+    await call("mine/result", { id: job.id, status: "ok", text, cursor: text.length })
+  }
+  const read = drafts.read("t1")
+  await answer("draft")
+  expect(await read).toMatchObject({ text: "draft" })
+  const change = { expected: "draft", text: "", cursor: 0 }
+  const clear = drafts.write("t1", change)
+  await answer("")
+  expect(await clear).toMatchObject({ status: "ok" })
+  expect(await drafts.fillForSend("t1", "chat")).toBeUndefined()
+  const chat = call("t1", change)
+  await answer("")
+  await chat
+  const fill = drafts.fillForSend("t1", "chat")
+  await answer("chat")
+  expect(await fill).toMatchObject({ status: "ok", text: "chat" })
+  expect(activity).toEqual([false])
 })

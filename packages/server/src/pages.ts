@@ -15,25 +15,28 @@
 // a sandbox without allow-same-origin: an opaque origin that reads no cookie
 // of lasso's and whose requests to /api are cross-site, which guard.ts
 // refuses. The header holds even when the page is opened on its own, outside
-// the frame. A page only shows: anything an agent needs from the person goes
-// through ask_user, never through the page.
+// the frame. Only the shell relays declared events to the agent.
 //
 // The tab polls the file's version to redraw it, and reads it from a header of
 // lasso's own, Lasso-Page-Version: behind Cloudflare an ETag can't carry it,
 // as the zone's Email Obfuscation turns a strong ETag weak or drops it, and a
 // tab that waited for one never loaded the page at all. no-transform asks
 // proxies to hand the agent's HTML over as it wrote it.
+import bridge from "./page-bridge.js" with { type: "text" }
+import { folderVersion, pageTokens } from "./page-assets.ts"
+import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
+import type { PageEvents } from "./page-events.ts"
+import type { PageMessages } from "./page-messages.ts"
 import { createHash } from "node:crypto"
 import { basename, extname, isAbsolute, normalize, posix } from "node:path"
 import type { Database } from "bun:sqlite"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
-import { keepOpenedPage, pageUrlOk, readUiState } from "./api-settings.ts"
+import { keepOpenedPage, pageUrlOk, readUiState, setPageDelivery } from "./api-settings.ts"
 import { openBytes } from "./file-media.ts"
 import type { Call, Files } from "./files.ts"
 
-/** The largest page served: an artifact or a report, not a site. */
-const pageLimit = 8 * 1024 * 1024
+const pageLimit = 25 * 1024 * 1024
 
 const pageHeaders = {
   "Content-Type": "text/html; charset=utf-8",
@@ -65,93 +68,204 @@ export interface PageOwner {
 export interface PageActionDeps {
   readonly store: Database
   readonly files: Files
+  readonly messages?: PageMessages
+  readonly events?: PageEvents
   /** The agent a terminal belongs to (itself, or the agent it is a tab of). */
   readonly ownerAt: (address: string) => PageOwner | undefined
   /** The terminal running a Claude Code session, by its id (sent by lasso's mod). */
   readonly sessionTerminal: (session: string) => Promise<{ address: string } | undefined>
 }
 
+const eventName = /^[a-z][a-z0-9_.-]{0,63}$/
+const Rule = Schema.Struct({
+  on: Schema.Literals(["click", "submit", "change", "input"]),
+  selector: Schema.String.check(Schema.isMaxLength(256)),
+  name: Schema.String.check(Schema.isPattern(eventName)),
+  pick: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+// Validate the keys on the whole record. A filtered key schema can silently
+// discard a misspelled event, leaving the agent waiting for it.
+const Deliver = Schema.Record(Schema.String, Schema.Literals(["now", "idle", "hold"])).check(
+  Schema.makeFilter((map) =>
+    Object.keys(map).every((name) => name === "*" || eventName.test(name)),
+  ),
+)
+const Events = Schema.Struct({
+  forward: Schema.optionalKey(Schema.Array(Rule).check(Schema.isMaxLength(32))),
+  deliver: Schema.optionalKey(Deliver),
+  fields: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Record(
+        Schema.String,
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4000 })),
+      ),
+    ).check(Schema.makeFilter((map) => Object.keys(map).every((name) => eventName.test(name)))),
+  ),
+})
+
+export function pageEventsConfig(
+  store: Database,
+  page: string,
+  id: string,
+): PageEventsConfig | undefined {
+  return readUiState(store).panes?.[page]?.pages?.[id]?.events
+}
+
+const target = {
+  path: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  session: Schema.optionalKey(Schema.String),
+  terminal: Schema.optionalKey(Schema.String),
+}
+
+function fullPath(owner: PageOwner, file: string) {
+  if (!isAbsolute(file) && !owner.cwd)
+    throw new ActionError("a relative path needs the agent's folder; give an absolute path")
+  return (
+    (isAbsolute(file) ? normalize(file) : posix.join(owner.cwd!, file)).replace(/\/$/, "") || "/"
+  )
+}
+
 export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
+  const ownerOf = async (session?: string, terminal?: string) => {
+    const address =
+      terminal ?? (session ? (await deps.sessionTerminal(session))?.address : undefined)
+    const owner = address === undefined ? undefined : deps.ownerAt(address)
+    if (!owner)
+      throw new ActionError(
+        "a page opens beside an agent: call it from an agent lasso runs, or give its terminal",
+      )
+    return owner
+  }
   return [
     action({
       name: "open_page",
       description:
-        "Show the person a page in a tab beside your agent on its lasso page. Either path: one self-contained .html file (styles, script and pictures inline, or from the web; a relative path is from the agent's folder), drawn again each time the file changes, in a sandbox that can't reach lasso: a report, a mockup, a chart, a Claude artifact. Or url: an https address the person's browser loads as it is, such as a dev server, which its own hot reload keeps current; a tailnet or LAN address shows only on a device that reaches it, after the browser asks the person once to let lasso reach their local network, and a site that refuses to be framed shows blank (the tab opens it in a new tab). The same file or address again is the same tab, shown. The person's clicks don't reach you, so ask with ask_user. Kept in the agent's pane, so it is there when they look.",
+        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. A page never asks. Use ask_user for questions.",
       method: "POST",
       path: "open-page",
       input: Schema.Struct({
-        /** An HTML file; or give url. */
-        path: Schema.optionalKey(Schema.String),
-        /** An https address; or give path. */
-        url: Schema.optionalKey(Schema.String),
-        /** The tab's name; absent: the file's. */
+        ...target,
         title: Schema.optionalKey(Schema.NullOr(Schema.String)),
-        /** Sent by lasso's mod: the Claude Code session asking. */
-        session: Schema.optionalKey(Schema.String),
-        /** The agent's terminal, by address, when the session is not known. */
-        terminal: Schema.optionalKey(Schema.String),
+        events: Schema.optionalKey(Events),
       }),
-      run: async ({ path, url, title, session, terminal }) => {
-        const link = (url ?? "").trim()
-        const file = (path ?? "").trim()
+      run: async ({ path, url, title, session, terminal, events }) => {
+        const link = url?.trim() ?? ""
+        const file = path?.trim() ?? ""
         if ((link === "") === (file === ""))
           throw new ActionError("give a page's path, or its url: one of the two")
-        if (link !== "" && !pageUrlOk(link))
-          throw new ActionError("a page's url must be an https address")
-        const address =
-          terminal !== undefined
-            ? terminal
-            : session !== undefined
-              ? (await deps.sessionTerminal(session))?.address
-              : undefined
-        const owner = address === undefined ? undefined : deps.ownerAt(address)
-        if (!owner)
-          throw new ActionError(
-            "a page opens beside an agent: call it from an agent lasso runs, or give its terminal",
-          )
-        if (link !== "") {
-          const id = pageIdOf(null, `url\n${link}`)
-          const name = (title ?? "").trim() || new URL(link).host
-          keepOpenedPage(deps.store, owner.page, id, { url: link, title: name })
-          const shown = deps.files.open({
-            path: link,
-            host: null,
-            line: null,
-            terminal: owner.address,
-            page: { id, title: name, url: link },
-          })
-          return { url: link, page: owner.page, tab: `p:${id}`, shown }
-        }
-        const full = isAbsolute(file)
-          ? normalize(file)
-          : owner.cwd !== null
-            ? posix.join(owner.cwd, file)
-            : (() => {
-                throw new ActionError(
-                  "a relative path needs the agent's folder; give an absolute path",
-                )
-              })()
-        const id = pageIdOf(owner.machine, full)
-        const name = (title ?? "").trim() || basename(full, extname(full)) || "Page"
-        keepOpenedPage(deps.store, owner.page, id, {
-          path: full,
-          ...(owner.machine === null ? {} : { host: owner.machine }),
-          title: name,
-        })
+        if (link && !pageUrlOk(link)) throw new ActionError("a page's url must be an https address")
+        const owner = await ownerOf(session, terminal)
+        const host = link ? null : owner.machine
+        const full = link || fullPath(owner, file)
+        const id = pageIdOf(host, link ? `url\n${link}` : full)
+        const name =
+          title?.trim() || (link ? new URL(link).host : basename(full, extname(full))) || "Page"
+        const folder = !link && (await deps.files.isFolder(host, full))
+        if (folder && !(await deps.files.hasEntry(host, full)))
+          throw new ActionError("a folder page needs an index.html")
+        const source = link ? { url: link } : { path: full }
+        await keepOpenedPage(
+          deps.store,
+          owner.page,
+          id,
+          {
+            ...source,
+            ...(host === null ? {} : { host }),
+            ...(folder ? { folder: true } : {}),
+            title: name,
+            address: owner.address,
+            ...(events ? { events } : {}),
+          },
+          deps.events?.forget.bind(deps.events),
+        )
+        pageTokens(deps.store).revoke(owner.page, id)
         const shown = deps.files.open({
           path: full,
-          host: owner.machine,
+          host,
           line: null,
           terminal: owner.address,
-          page: { id, title: name },
+          page: { id, title: name, ...(link ? { url: link } : {}) },
         })
-        return { path: full, page: owner.page, tab: `p:${id}`, shown }
+        return { ...source, page: owner.page, tab: `p:${id}`, shown }
+      },
+    }),
+    action({
+      name: "send_page",
+      description:
+        "Send up to 8 KB of JSON data to lasso.on('message', fn) in an open page. Give its id, path or url. Returns the number of frames that received the message.",
+      method: "POST",
+      path: "send-page",
+      input: Schema.Struct({
+        ...target,
+        id: Schema.optionalKey(Schema.String),
+        data: Schema.Unknown,
+      }),
+      run: async ({ id, path, url, data, session, terminal }) => {
+        if ([id, path, url].filter((x) => x?.trim()).length !== 1)
+          throw new ActionError("give one page id, path or url")
+        if (data === undefined || Buffer.byteLength(JSON.stringify(data)) > 8192)
+          throw new ActionError("give up to 8 KB of JSON data")
+        const owner = await ownerOf(session, terminal)
+        const key = id?.trim()
+          ? id.trim().replace(/^p:/, "")
+          : url?.trim()
+            ? pageIdOf(null, `url\n${url.trim()}`)
+            : pageIdOf(owner.machine, fullPath(owner, path!.trim()))
+        const pages = readUiState(deps.store).panes?.[owner.page]?.pages
+        if (!pages || !Object.hasOwn(pages, key)) throw new ActionError("no such page", 404)
+        return { frames: (await deps.messages?.send(owner.page, key, data)) ?? 0 }
+      },
+    }),
+    action({
+      name: "page_events",
+      description:
+        "Read held and recent page events in your pane. Reading consumes held events. Give an optional page id, exclusive sequence cursor since and limit (default 100). With id, deliver replaces the map for future events.",
+      method: "POST",
+      path: "page-events",
+      input: Schema.Struct({
+        session: target.session,
+        terminal: target.terminal,
+        id: Schema.optionalKey(Schema.String),
+        since: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+        limit: Schema.optionalKey(
+          Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
+        ),
+        deliver: Schema.optionalKey(Deliver),
+      }),
+      run: async ({ session, terminal, id, since, limit, deliver }) => {
+        const { page } = await ownerOf(session, terminal)
+        if (!deps.events) throw new ActionError("page events are unavailable", 503)
+        const key = id?.trim().replace(/^p:/, "")
+        if (id !== undefined && !key) throw new ActionError("give a page id")
+        if (deliver) {
+          if (!key) throw new ActionError("give the page id to change delivery")
+          setPageDelivery(deps.store, page, key, deliver)
+        }
+        const events = await deps.events.read({
+          page,
+          ...(key ? { id: key } : {}),
+          ...(since === undefined ? {} : { since }),
+          ...(limit === undefined ? {} : { limit }),
+        })
+        return { events, ...(deliver ? { deliver } : {}) }
       },
     }),
   ]
 }
 
-/** GET (or HEAD) /api/pages/:page/:id: an opened page's HTML, with an ETag to poll. */
+function inject(bytes: Uint8Array, events: PageEventsConfig) {
+  const rules = JSON.stringify(events.forward ?? []).replaceAll("<", "\\u003c")
+  const script = `<script>${bridge}\nwindow.lasso.forward(${rules})</script>`
+  const html = new TextDecoder().decode(bytes)
+  // Keep the doctype first so the browser stays in standards mode.
+  const start = /^(?:\s*<!doctype[^>]*>)?(?:\s*<html\b[^>]*>)?(?:\s*<head\b[^>]*>)?/i.exec(html)![0]
+  return start + script + html.slice(start.length)
+}
+
+const missing = () => new Response("no such page", { status: 404 })
+
 export async function servePage(
   request: Request,
   store: Database,
@@ -159,21 +273,124 @@ export async function servePage(
   page: string,
   id: string,
 ): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "HEAD") {
+  if (request.method !== "GET" && request.method !== "HEAD")
     return new Response("not allowed", { status: 405 })
-  }
   const opened = readUiState(store).panes?.[page]?.pages?.[id]
-  // An address is loaded from where it is, never through lasso.
-  if (!opened || !("path" in opened)) return new Response("no such page", { status: 404 })
-  const file = await openBytes(call, opened.host ?? null, opened.path).catch(() => undefined)
-  if (!file) return new Response("the page's file is missing", { status: 404 })
+  if (!opened || !("path" in opened)) return missing()
+  const asset = pageTokens(store).asset(request)
+  if (asset && (!opened.folder || asset.page !== page || asset.id !== id)) return missing()
+  if (!asset && new URL(request.url).pathname.split("/").length !== 5) return missing()
+  const host = opened.host ?? null
+  const path = opened.folder
+    ? posix.join(opened.path, asset?.relative ?? "index.html")
+    : opened.path
+  const file = await openBytes(call, host, path, opened.folder ? opened.path : undefined).catch(
+    () => undefined,
+  )
+  if (!file) return missing()
   if (file.size > pageLimit) return new Response("the page is too large", { status: 413 })
-  const version = `${file.size}-${Math.floor(file.mtime)}`
-  const headers = { ...pageHeaders, ETag: `"${version}"`, [pageVersionHeader]: version }
-  if (request.headers.get("if-none-match") === headers.ETag) {
-    return new Response(null, { status: 304, headers })
+  const html = !asset || /\.html?$/i.test(path)
+  const stamp =
+    file.root && !asset
+      ? await folderVersion(call, host, file.root).catch(() => undefined)
+      : `${file.size}-${file.mtime}`
+  if (!stamp) return missing()
+  const config =
+    html && opened.events
+      ? createHash("sha256")
+          .update(JSON.stringify(opened.events.forward ?? []))
+          .digest("hex")
+          .slice(0, 12)
+      : ""
+  const version = config ? `${stamp}-${config}` : stamp
+  const headers = new Headers({
+    ...pageHeaders,
+    ETag: `"${version}"`,
+    [pageVersionHeader]: version,
+  })
+  if (asset) {
+    headers.set("Access-Control-Allow-Origin", "*")
+    headers.set("Cross-Origin-Resource-Policy", "cross-origin")
+    if (!html) headers.set("Content-Type", Bun.file(path).type || "application/octet-stream")
+  } else if (opened.folder && request.method === "HEAD") {
+    headers.set("Lasso-Page-Token", pageTokens(store).mint(page, id))
+    headers.set("Cache-Control", "no-store, no-transform")
   }
+  if (request.headers.get("if-none-match") === headers.get("etag"))
+    return new Response(null, { status: 304, headers })
   if (request.method === "HEAD") return new Response(null, { headers })
-  const body = file.size > 0 ? await file.read(0, file.size - 1) : new Uint8Array()
-  return new Response(body as BodyInit, { headers })
+  const body = file.size
+    ? await file.read(0, file.size - 1).catch(() => undefined)
+    : new Uint8Array()
+  if (!body || body.length !== file.size) return missing()
+  return new Response(html && opened.events ? inject(body, opened.events) : (body as BodyInit), {
+    headers,
+  })
+}
+
+export interface PageRouteDeps {
+  readonly store: Database
+  readonly call: Call
+  readonly messages: PageMessages
+  readonly sink?: PageEventSink
+}
+
+export async function pageRoute(
+  request: Request,
+  deps: PageRouteDeps,
+  who: string,
+): Promise<Response> {
+  const path = new URL(request.url).pathname
+  if (path === "/api/pages/bridge.js" && request.method === "GET")
+    return new Response(bridge, {
+      headers: {
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Cache-Control": "private, max-age=3600",
+      },
+    })
+  const match = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)(?:\/(events|receipt|~.*))?$/.exec(path)
+  if (!match) return missing()
+  let page: string
+  try {
+    page = decodeURIComponent(match[1]!)
+  } catch {
+    return missing()
+  }
+  const id = match[2]!
+  const op = match[3]
+  if (!op || op.startsWith("~")) return servePage(request, deps.store, deps.call, page, id)
+  if (request.method !== "POST") return new Response("not allowed", { status: 405 })
+  const body = await request.text()
+  // The sink limits data to 8 KiB. Leave room for the event name and JSON.
+  if (Buffer.byteLength(body) > 9 * 1024)
+    return Response.json({ accepted: false, reason: "too-large" }, { status: 413 })
+  let input
+  try {
+    input = JSON.parse(body)
+  } catch {
+    return new Response("invalid JSON", { status: 400 })
+  }
+  if (op === "receipt") {
+    if (
+      typeof input?.receipt !== "string" ||
+      !Number.isSafeInteger(input.frames) ||
+      input.frames < 0
+    )
+      return new Response("invalid receipt", { status: 400 })
+    deps.messages.acknowledge(input.receipt, input.frames)
+    return new Response(null, { status: 204 })
+  }
+  if (typeof input?.name !== "string" || !eventName.test(input.name))
+    return Response.json({ accepted: false, reason: "undeclared" }, { status: 400 })
+  if (!deps.sink) return new Response(null, { status: 202 })
+  const result = await deps.sink.accept({ page, id, name: input.name, data: input.data, who })
+  return Response.json(result, {
+    status: result.accepted
+      ? 200
+      : result.reason === "no-page"
+        ? 404
+        : result.reason === "too-large"
+          ? 413
+          : 400,
+  })
 }

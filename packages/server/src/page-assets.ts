@@ -1,0 +1,123 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import type { Database } from "bun:sqlite"
+import { readSecret, writeSecret } from "./secrets.ts"
+import { opendir, lstat } from "node:fs/promises"
+import { join } from "node:path"
+import type { Call } from "./files.ts"
+
+const lifetime = 30 * 60 * 1000
+const keyOf = (page: string, id: string) => `${page}/${id}`
+const secretName = "page_assets_hmac"
+
+// A restart preserves the frame URL. Only a shell that has polled this process
+// makes a URL live, even when the same database serves more than one lasso.
+export class PageTokens {
+  readonly #secret: Buffer
+  private readonly live = new Map<string, { token: Buffer; until: number }>()
+
+  constructor(db: Database) {
+    this.#secret = db
+      .transaction(() => {
+        const saved = readSecret(db, secretName)
+        if (saved) return Buffer.from(saved, "hex")
+        const key = randomBytes(32)
+        writeSecret(db, secretName, key.toString("hex"))
+        return key
+      })
+      .immediate()
+  }
+
+  revoke(page: string, id: string) {
+    this.live.delete(keyOf(page, id))
+  }
+
+  mint(page: string, id: string, now = Date.now()) {
+    for (const [key, entry] of this.live) if (entry.until <= now) this.live.delete(key)
+    const key = keyOf(page, id)
+    const token =
+      this.live.get(key)?.token ?? createHmac("sha256", this.#secret).update(key).digest()
+    this.live.set(key, { token, until: now + lifetime })
+    return token.toString("hex")
+  }
+
+  asset(request: Request, now = Date.now()) {
+    if ((request.method !== "GET" && request.method !== "HEAD") || request.headers.has("upgrade"))
+      return
+    const match = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)\/~([a-f0-9]{64})\/(.*)$/.exec(
+      new URL(request.url).pathname,
+    )
+    if (!match) return
+    try {
+      const page = decodeURIComponent(match[1]!)
+      const id = match[2]!
+      const relative = decodeURIComponent(match[4]!)
+      if (
+        relative.includes("\\") ||
+        relative.includes("\0") ||
+        relative.split("/").some((part) => !part || part === "." || part === "..")
+      )
+        return
+      const key = keyOf(page, id)
+      const entry = this.live.get(key)
+      if (!entry || !timingSafeEqual(entry.token, Buffer.from(match[3]!, "hex"))) return
+      if (entry.until <= now) {
+        this.live.delete(key)
+        return
+      }
+      entry.until = now + lifetime
+      return { page, id, relative }
+    } catch {
+      return
+    }
+  }
+}
+
+const byStore = new WeakMap<Database, PageTokens>()
+export function pageTokens(store: Database): PageTokens {
+  let tokens = byStore.get(store)
+  if (!tokens) {
+    tokens = new PageTokens(store)
+    byStore.set(store, tokens)
+  }
+  return tokens
+}
+
+/** Walk the resolved site root. Each contained target already lives in this
+ * tree, so skip aliases to avoid loops, double counting and external files. */
+export async function folderVersion(call: Call, host: string | null, root: string) {
+  let size = 0
+  let newest = 0
+  if (host === null) {
+    const pending = [root]
+    let left = 2000
+    while (pending.length && left > 0) {
+      const dir = pending.pop()!
+      for await (const entry of await opendir(dir)) {
+        if (--left < 0) break
+        const file = join(dir, entry.name)
+        if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith("."))
+          pending.push(file)
+        if (!entry.isFile()) continue
+        const stat = await lstat(file).catch(() => undefined)
+        if (!stat?.isFile()) continue
+        size += stat.size
+        newest = Math.max(newest, stat.mtimeMs)
+      }
+    }
+  } else {
+    // One machine round trip. Only numbers cross the wire, never filenames.
+    const script = `cd -- "$1" && find . -mindepth 1 \\( -type d \\( -name '.*' -o -name node_modules \\) -prune \\) -o -type f -printf '%s %T@\\n' | head -n 2000`
+    const result = await call<{ stdout: string }>("machine.exec", {
+      on: host,
+      argv: ["sh", "-c", script, "sh", root],
+      timeout: 15,
+    })
+    for (const line of Buffer.from(result.stdout, "base64").toString().trim().split("\n")) {
+      const [bytes, time] = line.split(" ")
+      if (!time) continue
+      size += Number(bytes)
+      newest = Math.max(newest, Number(time) * 1000)
+    }
+  }
+  return `${size}-${newest}`
+}

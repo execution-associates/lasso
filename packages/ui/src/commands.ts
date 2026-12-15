@@ -4,6 +4,7 @@
 import { Command, Component } from "@effect/ui"
 import { Fleet } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { pageUrl, sendToPage } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
@@ -982,6 +983,34 @@ export const SavePane = Command.make(
     }),
 )
 
+export const PostPageEvent = Command.make(
+  "app/PostPageEvent",
+  { args: { page: Schema.String, id: Schema.String, body: Schema.String } },
+  ({ page, id, body }) =>
+    Effect.promise(async () => {
+      await request("POST", `${pageUrl(page, id)}/events`, JSON.parse(body))
+      return Component.noop
+    }),
+)
+
+const pageMessage = {
+  page: Schema.String,
+  id: Schema.String,
+  data: Schema.Unknown,
+  receipt: Schema.String,
+}
+const decodePageMessage = Schema.decodeUnknownSync(Schema.Struct(pageMessage))
+export const DeliverPageMessage = Command.make(
+  "app/DeliverPageMessage",
+  { args: pageMessage },
+  ({ page, id, data, receipt }) =>
+    Effect.promise(async () => {
+      const frames = sendToPage(page, id, data)
+      await request("POST", `${pageUrl(page, id)}/receipt`, { receipt, frames })
+      return Component.noop
+    }),
+)
+
 const OpenAskWire = Schema.Struct({
   seq: Schema.Number,
   path: Schema.String,
@@ -999,28 +1028,36 @@ const OpenAskWire = Schema.Struct({
 const decodeOpenAsk = Schema.decodeUnknownSync(OpenAskWire)
 
 /** Files agents ask to show (open_file), as they come, for as long as the page listens. */
-export const openFileAsks: Stream.Stream<ReturnType<typeof AppMessage.AskedOpenFile>> =
-  Stream.callback(
-    Effect.fnUntraced(function* (asks) {
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const source = new EventSource("/api/files/opened")
-          source.onmessage = (event) => {
-            try {
-              Queue.offerUnsafe(
-                asks,
-                AppMessage.AskedOpenFile(decodeOpenAsk(JSON.parse(event.data))),
-              )
-            } catch {
-              // One that does not decode is skipped.
-            }
+export const openFileAsks: Stream.Stream<
+  ReturnType<typeof AppMessage.AskedOpenFile | typeof AppMessage.ReceivedPageMessage>
+> = Stream.callback(
+  Effect.fnUntraced(function* (asks) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const source = new EventSource("/api/files/opened")
+        source.addEventListener("page-message", (event) => {
+          try {
+            Queue.offerUnsafe(
+              asks,
+              AppMessage.ReceivedPageMessage(decodePageMessage(JSON.parse(event.data))),
+            )
+          } catch {
+            // Ignore an invalid message without interrupting the stream.
           }
-          return () => source.close()
-        }),
-        (close) => Effect.sync(close),
-      )
-    }),
-  )
+        })
+        source.onmessage = (event) => {
+          try {
+            Queue.offerUnsafe(asks, AppMessage.AskedOpenFile(decodeOpenAsk(JSON.parse(event.data))))
+          } catch {
+            // One that does not decode is skipped.
+          }
+        }
+        return () => source.close()
+      }),
+      (close) => Effect.sync(close),
+    )
+  }),
+)
 
 export const ExchangeDraft = Command.make(
   "app/ExchangeDraft",

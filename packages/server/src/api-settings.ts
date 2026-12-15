@@ -9,6 +9,7 @@ import { shownDir, ThemeStore } from "./themes.ts"
 import { themeJsonSchema } from "@lasso/protocol"
 import type { Database } from "bun:sqlite"
 import { Schema } from "effect"
+import type { PageEventsConfig } from "./page-event-types.ts"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { type Access, AccessError } from "./cloudflare.ts"
 import { ProjectError, type Projects } from "./projects.ts"
@@ -20,6 +21,7 @@ import { type Credits, readCredits } from "./sdk/credits.ts"
 import { readClaudeApi, writeClaudeApi } from "./sdk/settings.ts"
 
 export interface SettingsDeps {
+  readonly forgetPage?: ForgetPage
   readonly store: Database
   readonly usage: Usage
   readonly projectList: Projects
@@ -158,14 +160,16 @@ export interface PaneKept {
  * A page an agent opened beside itself, and its tab's title: an HTML file on a
  * machine, or an https address (a dev server, say) the person's browser loads.
  */
-export type PaneKeptPage =
+export type PaneKeptPage = { readonly address?: string; readonly events?: PageEventsConfig } & (
   | {
       readonly path: string
+      readonly folder?: boolean
       /** The machine the file is on; absent: this one. */
       readonly host?: string
       readonly title: string
     }
   | { readonly url: string; readonly title: string }
+)
 
 /** An address a page may show: https only, as lasso's own page is. */
 export const pageUrlOk = (url: string): boolean => {
@@ -199,11 +203,22 @@ const keptPages = (
       if (typeof one !== "object" || one === null) return []
       const o = one as Record<string, unknown>
       const title = typeof o.title === "string" && o.title !== "" ? o.title.slice(0, 120) : "Page"
-      if (typeof o.url === "string") return pageUrlOk(o.url) ? [[id, { url: o.url, title }]] : []
+      // Only open_page writes these fields. UI patches change the tab list.
+      const details = {
+        title,
+        ...(typeof o.address === "string" ? { address: o.address } : {}),
+        ...(o.events && typeof o.events === "object"
+          ? { events: o.events as PageEventsConfig }
+          : {}),
+      }
+      if (typeof o.url === "string")
+        return pageUrlOk(o.url) ? [[id, { url: o.url, ...details }]] : []
       if (typeof o.path !== "string" || !o.path.startsWith("/") || o.path.length > pathLimit)
         return []
       const host = typeof o.host === "string" && o.host !== "" ? { host: o.host } : {}
-      return [[id, { path: o.path, ...host, title }]]
+      return [
+        [id, { path: o.path, ...host, ...details, ...(o.folder === true ? { folder: true } : {}) }],
+      ]
     }),
   )
 }
@@ -338,17 +353,49 @@ const writeUiState = (store: Database, next: UiState): void => {
     .run(uiStateKey, value)
 }
 
+type ForgetPage = (page: string, id?: string) => Promise<void>
+
+// Closing a tab and evicting one at the pane limit both retire its event queue.
+async function forgetClosed(before: UiState, after: UiState, forget?: ForgetPage) {
+  if (!forget) return
+  const work: Promise<void>[] = []
+  for (const [page, pane] of Object.entries(before.panes ?? {})) {
+    if (!pane.pages) continue
+    const left = after.panes?.[page]?.pages
+    if (!left) work.push(forget(page))
+    else
+      for (const id of Object.keys(pane.pages))
+        if (!Object.hasOwn(left, id)) work.push(forget(page, id))
+  }
+  await Promise.all(work)
+}
+
+export function setPageDelivery(
+  store: Database,
+  page: string,
+  id: string,
+  deliver: NonNullable<PageEventsConfig["deliver"]>,
+) {
+  const now = readUiState(store)
+  const pane = now.panes?.[page]
+  const opened = pane?.pages?.[id]
+  if (!opened || !Object.hasOwn(pane!.pages!, id)) throw new ActionError("no such page", 404)
+  const pages = { ...pane?.pages, [id]: { ...opened, events: { ...opened.events, deliver } } }
+  writeUiState(store, { ...now, panes: { ...now.panes, [page]: { ...pane, pages } } })
+}
+
 /**
  * A page an agent opened (open_page), kept in its page's pane: its tab added
  * (or the same file's again), shown, and the side area brought back if it was
  * put away. Kept whether or not anyone is looking, so it is there when they do.
  */
-export const keepOpenedPage = (
+export const keepOpenedPage = async (
   store: Database,
   page: string,
   id: string,
   opened: PaneKeptPage,
-): void => {
+  forget?: ForgetPage,
+): Promise<void> => {
   const now = readUiState(store)
   const panes = new Map(Object.entries(now.panes ?? {}))
   const had = panes.get(page) ?? {}
@@ -363,7 +410,9 @@ export const keepOpenedPage = (
     pages: { ...had.pages, [id]: opened },
   })
   if (merged) panes.set(page, merged)
-  writeUiState(store, { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) })
+  const next = { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) }
+  writeUiState(store, next)
+  await forgetClosed(now, next, forget)
 }
 
 const themesLimit = 64
@@ -717,7 +766,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         ),
         draft: optional(S.NullOr(S.String)),
       }),
-      run: ({ folded, agentOrder, agentView, newAgentView, panes, draft }) => {
+      run: async ({ folded, agentOrder, agentView, newAgentView, panes, draft }) => {
         if (typeof draft === "string" && draft.length > draftLimit)
           throw new ActionError("the draft prompt is too long to keep")
         const now = readUiState(store)
@@ -761,6 +810,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
               : {}),
         }
         writeUiState(store, next)
+        await forgetClosed(now, next, deps.forgetPage)
         return next
       },
     }),

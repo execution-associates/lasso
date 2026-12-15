@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { refusedRoute, serverSettingActions, toolsFor } from "../src/api-server-settings.ts"
-import { setSettings, settingValue, settingsView, startSettings } from "../src/server-settings.ts"
+import {
+  pageQuietMs,
+  setSettings,
+  settingValue,
+  settingsView,
+  startSettings,
+} from "../src/server-settings.ts"
 import { openStore } from "../src/store.ts"
 
 const production = {
@@ -149,4 +155,21 @@ describe("who may change them", () => {
     ])
     expect(toolsFor("access", tools).map((one) => one.name)).toEqual(["set_server_settings"])
   })
+})
+
+test("page delivery defaults to on with twenty seconds of quiet and settings apply on restart", () => {
+  const db = openStore(":memory:")
+  const env: Record<string, string | undefined> = {}
+  startSettings(db, env)
+  expect(pageQuietMs(env.LASSO_PAGE_QUIET_SECONDS)).toBe(20000)
+  expect(
+    settingsView(db, env).settings.find((one) => one.name === "LASSO_PAGE_PUSH"),
+  ).toMatchObject({ section: "notifications", live: false, kind: "switch", value: "" })
+  expect(() => setSettings(db, env, { LASSO_PAGE_PUSH: "no" })).toThrow()
+  expect(() => setSettings(db, env, { LASSO_PAGE_QUIET_SECONDS: "-1" })).toThrow()
+  setSettings(db, env, { LASSO_PAGE_PUSH: "0", LASSO_PAGE_QUIET_SECONDS: "7" })
+  startSettings(db, env)
+  expect(env.LASSO_PAGE_PUSH).toBe("0")
+  expect(pageQuietMs(env.LASSO_PAGE_QUIET_SECONDS)).toBe(7000)
+  expect(pageQuietMs("0")).toBe(0)
 })

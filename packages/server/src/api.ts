@@ -168,7 +168,8 @@ export interface ApiDeps {
   readonly provision: () => Promise<ProvisionSettings>
   readonly projects: () => Promise<ReadonlyArray<Project>>
   readonly terminals: Omit<TerminalDeps, "fleet" | "call" | "runProgram">
-  readonly settings: Omit<SettingsDeps, "store">
+  readonly settings: Omit<SettingsDeps, "store" | "forgetPage">
+  readonly forgetPage?: SettingsDeps["forgetPage"]
   /** Names new agents and terminals; without one, only a gateway model can (no `claude -p`). */
   readonly naming?: Namer
   /** The browsers lasso keeps for agents and bots; none in tests that need none. */
@@ -983,7 +984,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ),
       },
     }),
-    ...settingsActions({ ...deps.settings, store: deps.store, claudeTheme }),
+    ...settingsActions({
+      ...deps.settings,
+      store: deps.store,
+      claudeTheme,
+      ...(deps.forgetPage ? { forgetPage: deps.forgetPage } : {}),
+    }),
     ...(deps.browsers ? browserActions(deps.browsers) : []),
     ...namingActions(naming),
     // ---- agents and terminals ------------------------------------------------
@@ -2145,6 +2151,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const found = find(agent, machine)
         const closed = await close(found, folder === "delete")
         projects.release(found.address)
+        await deps.forgetPage?.(found.name ?? found.address.replaceAll("/", "~"))
         forgetGrants(gateway, found.address)
         return { ...closed, closed: found.address, title: agentEntry(found).title }
       },
@@ -2611,14 +2618,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "DELETE",
       path: "parked/:id",
       input: S.Struct({ id: S.String }),
-      run: ({ id }) => {
+      run: async ({ id }) => {
         const parked = deps.parked.list().find((one) => one.id === Number(id))
         if (!deps.parked.forget(Number(id))) throw new ActionError("not found", 404)
+        if (parked?.name && !parked.address) await deps.forgetPage?.(parked.name)
         if (
           parked?.address &&
           !terminal(parked.address) &&
           (awaitingFleet.get(parked.address) ?? 0) <= parked.parkedMs
         ) {
+          await deps.forgetPage?.(parked.name ?? parked.address.replaceAll("/", "~"))
           awaitingFleet.delete(parked.address)
           forgetGrants(gateway, parked.address)
         }
@@ -2671,6 +2680,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       input: S.Struct({ name: S.String }),
       run: async ({ name }) => {
         await bots.remove(name)
+        await deps.forgetPage?.(`bot:${name}`)
         gateway.registry.setPrincipal(`bot:${name}`, "default")
         return { ok: true }
       },

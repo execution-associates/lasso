@@ -131,6 +131,75 @@ function registerDrafts(pi, url, terminal) {
   })
 }
 
+// Bind the tools to the extension's terminal. The server resolves its owning pane.
+function registerPages(pi, url, terminal, sessionId) {
+  const z = pi.zod
+  const string = z.string().optional()
+  const deliver = z.record(z.string(), z.enum(["now", "idle", "hold"])).optional()
+  const target = { path: string, url: string }
+  const register = (name, label, description, shape) =>
+    pi.registerTool({
+      name,
+      label,
+      description,
+      parameters: z.object(shape),
+      loadMode: "essential",
+      approval: "read",
+      async execute(_id, params, signal, _update, ctx) {
+        const timeout = AbortSignal.timeout(15000)
+        const response = await fetch(`${url.replace(/\/+$/, "")}/api/${name.replace("_", "-")}`, {
+          method: "POST",
+          redirect: "error",
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          headers: {
+            "content-type": "application/json",
+            "x-lasso-terminal": terminal,
+            "x-lasso-session": sessionId(ctx) ?? "",
+          },
+          body: JSON.stringify({ ...params, terminal }),
+        })
+        return { content: [{ type: "text", text: await response.text() }], isError: !response.ok }
+      },
+    })
+  register(
+    "open_page",
+    "Open page",
+    "Show a sandboxed HTML file or folder with index.html beside you, or give an HTTPS url. The entire folder is available to the page. Declare events from lasso.emit or forward DOM events to receive [lasso page] lines. Use ask for questions.",
+    {
+      ...target,
+      title: string,
+      events: z
+        .object({
+          forward: z
+            .array(
+              z.object({
+                on: z.enum(["click", "submit", "change", "input"]),
+                selector: z.string(),
+                name: z.string(),
+                pick: z.array(z.string()).optional(),
+              }),
+            )
+            .optional(),
+          deliver,
+          fields: z.record(z.string(), z.record(z.string(), z.number())).optional(),
+        })
+        .optional(),
+    },
+  )
+  register(
+    "send_page",
+    "Send to page",
+    "Send up to 8 KB of JSON to a page by id, path or url. Returns the number of receiving frames.",
+    { ...target, id: string, data: z.unknown() },
+  )
+  register(
+    "page_events",
+    "Page events",
+    "Read held and recent events in your pane. Reading consumes held events. Use since as an exclusive sequence cursor. Give id and deliver to replace a page's delivery map for future events.",
+    { id: string, since: z.number().optional(), limit: z.number().optional(), deliver },
+  )
+}
+
 export default function lasso(pi) {
   const terminal = process.env.HC_TERMINAL_ID
   const url = process.env.LASSO_URL
@@ -142,6 +211,7 @@ export default function lasso(pi) {
       .pop()
       .replace(/\.jsonl$/, "")
   registerOmpAsks(pi, url, terminal, sessionId)
+  registerPages(pi, url, terminal, sessionId)
   registerDrafts(pi, url, terminal)
 
   let server

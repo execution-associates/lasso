@@ -273,15 +273,27 @@ granted to each caller.
     back in its input, which a Chat never shows), and answering its dialogs
     with keys
     (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
-  - `pages.ts`: `open_page`, an agent's page in a tab of its pane: an HTML
-    file, or an https address such as a dev server. The page (its file and
-    machine, or its address, and its title) is kept in that pane's UI state
-    as a `p:<id>` tab, so it is there when the person looks later.
-    `/api/pages/<page>/<id>` serves only a file, from its machine, under a
-    CSP sandbox without allow-same-origin; an address is never fetched by
-    lasso: the person's browser frames it as its own origin, never lasso's
-    (the UI's frames are `PageView.ts`). A page only shows; what an agent
-    needs from the person goes through `ask_user`.
+  - `pages.ts`: `open_page`, `send_page` and `page_events`. A `p:<id>` tab
+    keeps its source, title, opening terminal and event rules in the pane's UI
+    state. `/api/pages/<page>/<id>` serves an HTML file or a folder's
+    `index.html` from the agent's machine under a CSP sandbox without
+    `allow-same-origin`. An https address loads in the person's browser with
+    its own origin. The UI (`PageView.ts`) never frames lasso's origin that way.
+  - `page-assets.ts`: the folder's version and the capability in its asset
+    URLs (`/~<token>/index.html` and its siblings). The tab's HEAD poll and
+    asset reads renew it for 30 minutes. Reopening the page revokes it.
+  - `page-bridge.js`: `window.lasso` (`emit`, `on`, `forward`), injected into
+    HTML served with `events` and available at `/api/pages/bridge.js`. The UI's
+    `agent/page-bridge.ts` matches `postMessage` to a frame and the shell posts
+    events to `/api/pages/<page>/<id>/events`. `page-messages.ts` sends data
+    the other way over the Files stream and counts frames from UI receipts.
+  - `page-event-types.ts`, `page-events.ts`: the names a page may send, when
+    to deliver them and how much to keep. `page_events` in `lasso.db` holds
+    the queue and recent history. Closing a page drops both.
+  - `page-owner.ts`, `event-delivery.ts`: find the pane's live Claude Code or
+    omp terminal and type `[lasso page]` lines in order. `human-input.ts`
+    tracks recent typing without keeping the keys. Delivery waits for quiet
+    and uses `drafts.ts` to clear and restore an unsent draft while idle.
   - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access
@@ -311,8 +323,8 @@ granted to each caller.
 - `mod`: the lasso mod for Claude Code: Claude Code's questions and
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
-  answered there), and an agent's own `ask_user`, `archive_self`, `delete_self` and `open_file`
-  (`mcp__lasso__open_file`). It needs nothing set:
+  answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
+  `open_file`, `open_page`, `send_page` and `page_events`. It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a
   dialog's asks through the person's lasso connector.
@@ -856,6 +868,8 @@ are never changed.
 | `LASSO_CLOUDFLARE_ACCOUNT_ID`            | Access        | at once | the Cloudflare account those apps are in                                                                                              |
 | `LASSO_VAPID_SUBJECT`                    | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                  |
 | `LASSO_ASK_PUSH`                         | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                     |
+| `LASSO_PAGE_PUSH`                        | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                     |
+| `LASSO_PAGE_QUIET_SECONDS`               | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                           |
 | `LASSO_CHROME`                           | Browsers      | restart | the Chromium lasso launches (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
 | `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | Browsers      | restart | the CPUQuota and MemoryHigh of each launched browser's systemd user scope (default `200%`, `2G`)                                      |
 | `LASSO_LAUNCH_SHELL`                     | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                      |
@@ -1020,8 +1034,17 @@ copy on disk changed meanwhile, or when the file or its folder is reached
 through a symlink. `open_file` opens and shows the Files tab with that file on
 the page of the agent that asked (`/api/files/opened` streams the requests); a
 page showing something else offers it in a notice, and unsaved edits are never
-replaced (the person is asked first). `open_page` likewise shows a page an
-agent opened, on the same stream.
+replaced (the person is asked first).
+
+`open_page` announces a tab on the same stream. A file or folder reloads on
+changes. An https site handles its own reload and supplies its own bridge.
+With `events`, the agent declares which clicks, form submissions or events
+from the page's script it wants. Each line names the page, event and viewer.
+By default it reaches the agent when idle. `now` allows delivery while working
+and `hold` leaves it for `page_events`, which also reads recent events and can
+change delivery. `send_page` sends JSON to the open frames. Page events are
+data. A page never asks. Anything the agent needs from the person goes through
+`ask_user`. See `mod/skills/panes/SKILL.md` for examples.
 
 ### Themes
 

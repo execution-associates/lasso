@@ -6,9 +6,21 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } })
 
 export class Drafts {
+  constructor(private readonly composer?: (address: string, typing: boolean) => void) {}
   // The native editor clears without sending keystrokes. For the duration of
   // herdr-core's draft hold, paste through that editor instead of terminal.send.
   private readonly cleared = new Map<string, NodeJS.Timeout>()
+
+  read(terminal: string): Promise<Reply> {
+    return this.exchange(terminal, { id: crypto.randomUUID() })
+  }
+
+  write(
+    terminal: string,
+    change: { expected: string; text: string; cursor: number },
+  ): Promise<Reply> {
+    return this.exchange(terminal, { ...change, id: crypto.randomUUID() })
+  }
 
   async fillForSend(terminal: string, text: string): Promise<Reply | undefined> {
     if (!this.cleared.has(terminal)) return undefined
@@ -87,15 +99,6 @@ export class Drafts {
         !["ok", "conflict", "unavailable"].includes(body.status)
       )
         return json({}, 400)
-      if (
-        pending.job.expected &&
-        pending.job.text === "" &&
-        body.status === "ok" &&
-        body.text === ""
-      ) {
-        clearTimeout(this.cleared.get(terminal))
-        this.cleared.set(terminal, setTimeout(() => this.cleared.delete(terminal), 60_000).unref())
-      }
       pending.finish({ status: body.status, text: body.text, cursor: body.cursor })
       return json({})
     }
@@ -115,7 +118,14 @@ export class Drafts {
       job.expected = body.expected
       job.text = body.text
       job.cursor = body.cursor!
+      this.composer?.(terminal, job.text !== "")
     }
-    return json(await this.exchange(terminal, job))
+    const reply = await this.exchange(terminal, job)
+    // Only a clear from Chat prepares a later Chat send. Delivery restores its own draft.
+    if (job.expected && job.text === "" && reply.status === "ok" && reply.text === "") {
+      clearTimeout(this.cleared.get(terminal))
+      this.cleared.set(terminal, setTimeout(() => this.cleared.delete(terminal), 60_000).unref())
+    }
+    return json(reply)
   }
 }
