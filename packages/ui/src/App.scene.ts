@@ -1776,6 +1776,30 @@ describe("an agent's Changes", () => {
   )
 })
 
+describe("an agent's Asks tab", () => {
+  it.effect("is there while it has an ask open, answers it, and goes once none are", () =>
+    Effect.gen(function* () {
+      const asked = ask("a1", 0, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } })
+      const { s } = yield* openAgentChat(
+        terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+        [asked],
+      )
+      const tab = button(/^Asks/)
+      const card = Locator.attr("data-pane-ask", "a1")
+      s.expect(tab).toExist().expect(card).toExist()
+      s.click(tab)
+      s.resolve(SavePane, Component.noop)
+      s.click(Locator.inside(card, button("Yes"))).expectHas(AnswerAsk)
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === AnswerAsk.name)?.command.args,
+        { id: "a1", choice: "yes", other: null },
+      )
+      s.resolve(AnswerAsk, AppMessage.SettledAsk({ ask: { ...asked, state: "answered" } }))
+      s.expect(card).toBeAbsent().expect(tab).toBeAbsent()
+    }),
+  )
+})
+
 describe("an ask in an agent's Chat", () => {
   it.effect(
     "Minimize puts it down to its question in one line, still open, and Expand brings it back",

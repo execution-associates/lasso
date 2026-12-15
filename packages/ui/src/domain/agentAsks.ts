@@ -15,16 +15,26 @@ export interface AgentAsks {
   readonly closed: ReadonlyArray<Ask>
 }
 
+/** Whether an ask is this terminal's: asked from its address since it started. */
+const askedBy = (ask: Ask, terminal: Pick<Terminal, "address" | "createdMs">) =>
+  ask.agent?.address === terminal.address &&
+  (Date.parse(ask.created_at) || 0) >= terminal.createdMs - slackMs
+
+/** A terminal's open asks, oldest first: `agentAsks(...).open` without the settled ones. */
+export const openAsksOf = (
+  asks: ReadonlyArray<Ask>,
+  terminal: Pick<Terminal, "address" | "createdMs">,
+): ReadonlyArray<Ask> =>
+  asks
+    .filter((ask) => ask.state === "open" && askedBy(ask, terminal))
+    .toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+
 export const agentAsks = (
   world: { readonly asks: ReadonlyArray<Ask>; readonly closedAsks: ReadonlyArray<Ask> },
   terminal: Pick<Terminal, "address" | "createdMs">,
 ): AgentAsks => {
-  const mine = (ask: Ask) =>
-    ask.agent?.address === terminal.address &&
-    (Date.parse(ask.created_at) || 0) >= terminal.createdMs - slackMs
-  const open = world.asks
-    .filter((ask) => ask.state === "open" && mine(ask))
-    .toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const mine = (ask: Ask) => askedBy(ask, terminal)
+  const open = openAsksOf(world.asks, terminal)
   // A dismissal still inside its undo is held open by lasso: its copy there wins.
   const held = new Map(world.asks.map((ask) => [ask.id, ask]))
   const closed = [
