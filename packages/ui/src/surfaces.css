@@ -56,6 +56,41 @@
   box-shadow: 0 0 0 3px var(--peach-tint);
 }
 
+/* The box is the one surface: attach and a resting Send sit in it flat, not
+   as bordered controls of their own, and take a fill only under the pointer. */
+.app .compose-box > .control:not(.control-primary) {
+  border-color: transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: var(--muted);
+}
+.app .compose-box > .control:not(.control-primary):enabled:hover {
+  background-color: var(--hover);
+  color: var(--text);
+}
+
+/* On paper an inset bevel reads as a dark seam and a tinted ring as a smudge,
+   and a theme's panel can be darker than its page, sinking the box. A light
+   composer is the lightest sheet on the page, the page's colour toward white,
+   lifted by a soft shadow; focus darkens its edge with a ring barely there. */
+.app[data-scheme="light"] .compose-box {
+  background-image: none;
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--fx-ink) 6%, transparent),
+    0 8px 24px -12px color-mix(in srgb, var(--fx-ink) 22%, transparent);
+}
+.app[data-scheme="light"] .chat-session .chat-compose .compose-box {
+  background-color: color-mix(in srgb, var(--ink) 55%, white);
+}
+.app[data-scheme="light"] .compose-box:focus-within {
+  border-color: color-mix(in srgb, var(--peach) 55%, var(--input));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--peach) 8%, transparent),
+    0 1px 2px color-mix(in srgb, var(--fx-ink) 6%, transparent),
+    0 8px 24px -12px color-mix(in srgb, var(--fx-ink) 22%, transparent);
+}
+
 .control-raised {
   background-image: linear-gradient(var(--fill), transparent);
   box-shadow: inset 0 1px var(--fill);
