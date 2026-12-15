@@ -809,6 +809,16 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   waits up to 90 s (`LASSO_AWAIT_INSTALL`) for the host's report in
   `<drop>/status.json` and fails if the install failed. Removing the resource
   removes nothing.
+- **The database**: lasso's Postgres, an isb database on the host published on
+  loopback, declared in the stack (`DatabaseSpec`; defaults: org `default`,
+  project `lasso`, `lasso-db`, database and user `lasso`, `127.0.0.1:5432`,
+  each overridable in deploy.env as `LASSO_DB_…`) and carried in the release
+  as `database.json`, so a change to it is a new release. Before the restart
+  the host's installer, as the service user's isb, adopts the database when
+  it exists, refusing one whose settings differ without changing it, or
+  creates it; then writes its password into that user's `~/.pgpass` (never
+  printed) and `LASSO_DATABASE_URL` into `/etc/lasso.env`. Its backups are
+  the host's: titan's nightly database dump covers isb databases.
 - **Cloudflare**: the `LASSO_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
   and the Access application in front of it, adopted when they exist
   (`LASSO_ACCESS_APP_ID`) and made otherwise, admitting `LASSO_ADMIN_EMAILS`. Only
