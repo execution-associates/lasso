@@ -48,6 +48,14 @@ const dropDir = (): string => {
 }
 const withToken = process.env.LASSO_INFRA_TOKEN !== "0"
 
+const required = (name: string): string => {
+  const value = process.env[name]?.trim()
+  if (!value)
+    throw new Error(`${name} is not set: copy deploy.env.example to deploy.env and fill it in`)
+  return value
+}
+const optionalEnv = (name: string): string | undefined => process.env[name]?.trim() || undefined
+
 /**
  * Lasso's database: an isb Postgres on the host (Release.ts, DatabaseSpec),
  * declared only when deploy.env names one (LASSO_DB_NAME): a host whose
@@ -67,14 +75,6 @@ const DATABASE: DatabaseSpec | undefined =
         memory: process.env.LASSO_DB_MEMORY?.trim() || "2g",
         cpus: Number(process.env.LASSO_DB_CPUS?.trim() || "2"),
       }
-
-const required = (name: string): string => {
-  const value = process.env[name]?.trim()
-  if (!value)
-    throw new Error(`${name} is not set: copy deploy.env.example to deploy.env and fill it in`)
-  return value
-}
-const optionalEnv = (name: string): string | undefined => process.env[name]?.trim() || undefined
 
 /** The hostname lasso is served on, such as lasso.example.com. */
 const DOMAIN = required("LASSO_DOMAIN")
