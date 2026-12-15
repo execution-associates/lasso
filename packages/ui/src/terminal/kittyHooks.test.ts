@@ -7,8 +7,9 @@
 // a REAL Terminal and ImageAddon, so a version bump that moves the internals
 // fails here instead. Run it after bumping either package.
 import { ImageAddon } from "@xterm/addon-image"
-import { Terminal } from "@xterm/xterm"
+import type { Terminal } from "@xterm/xterm"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { createTerminal } from "./createTerminal.ts"
 import { DIACRITICS, installKittyPlaceholders, PLACEHOLDER } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 
@@ -48,7 +49,7 @@ const is = (v: unknown, kind: string) =>
       : typeof v === kind
 
 function make() {
-  const term = new Terminal({ cols: 20, rows: 6, allowProposedApi: true })
+  const term = createTerminal({ cols: 20, rows: 6 })
   const addon = new ImageAddon({ kittySupport: true })
   term.loadAddon(addon)
   return { term, addon }
