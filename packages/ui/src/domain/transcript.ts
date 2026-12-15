@@ -300,8 +300,14 @@ export const chatOfRecords = (
     const job = taskTag(whole, "task-id")
     const status = taskTag(whole, "status")
     if (status === "running" || status === "in_progress") return
-    finish(jobs.get(job) ?? calls.get(taskTag(whole, "tool-use-id")), notice)
-    jobs.delete(job)
+    // A resumed subagent keeps its agent id: a notice naming an earlier call
+    // ends that call's row, never the run going on now.
+    const use = taskTag(whole, "tool-use-id")
+    const at = jobs.get(job)
+    if (at !== undefined && (use === "" || events[at]?.id === use)) {
+      finish(at, notice)
+      jobs.delete(job)
+    } else finish(calls.get(use), notice)
   }
   for (const record of records) {
     if (!isObject(record) || record.isSidechain === true) continue
@@ -452,6 +458,8 @@ export const chatOfRecords = (
           }
           const resumed = failed ? undefined : resumedAgent(result, block.content)
           if (resumed !== undefined) {
+            // A result read again must not reopen the run its notice ended.
+            if (at !== undefined && events[at]?.kind === "task") continue
             const known = agents.get(resumed)
             const call = at === undefined ? undefined : events[at]
             const task: ChatEvent = {

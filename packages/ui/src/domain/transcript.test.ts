@@ -257,6 +257,14 @@ describe("a session's transcript as a chat", () => {
     expect(running(chatOfRecords(records))).toEqual([["lasso:astra", "Rerun the smoke test"]])
     expect(chatOfRecords(records).find((e) => e.id === "three")?.kind).toBe("tool")
     expect(running(chatOfRecords([...records, notice("two", "completed")]))).toEqual([])
+    // The earlier run's notice, recorded late, leaves the resumed run running.
+    expect(running(chatOfRecords([...records, notice("one", "completed")]))).toEqual([
+      ["lasso:astra", "Rerun the smoke test"],
+    ])
+    // The resume's result read again after its notice does not reopen it.
+    expect(running(chatOfRecords([...records, notice("two", "completed"), records[4]]))).toEqual(
+      [],
+    )
     // A tail page without the launch still shows the resumed agent, from the result's text.
     const tail = [
       records[3],
