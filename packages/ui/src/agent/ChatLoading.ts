@@ -66,7 +66,4 @@ export const ChatOrLoading = (
   /** Drawn inside its page's pane (ChatView's `inPane`). */
   inPane: boolean = false,
 ): View.Content<AppMessage, never> =>
-  ChatView(h, model, terminal, name, terminalAt, status, inPane) as View.Content<
-    AppMessage,
-    never
-  >
+  ChatView(h, model, terminal, name, terminalAt, status, inPane) as View.Content<AppMessage, never>
