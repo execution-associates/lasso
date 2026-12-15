@@ -1288,14 +1288,27 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   terminals.push(
     terminal("t7", { cwd: folder, labels: { "lasso.kind": "bot", "lasso.bot": "stub" } }),
   )
+  writeFileSync(
+    join(folder, ".mcp.json"),
+    JSON.stringify({ mcpServers: { "lasso-chat": { type: "http", url: "http://x" }, mail: {} } }),
+  )
   await tool("create_agent", { fork: true, caller: "t7", prompt: "x" })
   const run = runs.at(-1)!
   expect(run.cwd).toBe(folder)
   expect(run.argv).toContain("s-bot")
+  // In the bot's folder its own servers are off for the fork: it is an agent, not the bot.
+  const argv = run.argv as string[]
+  const settings = JSON.parse(argv[argv.indexOf("--settings") + 1]!)
+  expect(settings.disabledMcpjsonServers).toEqual(
+    Object.keys(JSON.parse(readFileSync(join(folder, ".mcp.json"), "utf8")).mcpServers),
+  )
   expect(run.labels).toMatchObject({ "lasso.parent": "bot:stub", "lasso.forkFrom": "t7" })
   // Named by the bot's name, as parent, a child (fork or not) goes under it too.
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", parent: "stub" })
   expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "bot:stub" })
+  // Elsewhere nothing is turned off.
+  await tool("create_agent", { fork: true, caller: "t7", cwd: "/srv/x", prompt: "x" })
+  expect(runs.at(-1)?.argv).not.toContain("--settings")
   // A bot calling create_agent without fork starts one at the top, as before.
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t7" })
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()

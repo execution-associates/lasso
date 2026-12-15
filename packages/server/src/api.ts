@@ -105,7 +105,13 @@ import { gatewayEndpoint, ProfileError, profileEnv, Profiles } from "./profiles.
 import { resolveRef } from "./secrets.ts"
 import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
 import { claudeApiKey } from "./sdk/settings.ts"
-import { InvalidMcpFile, chatServer, connectBot, type ProvisionSettings } from "./provision.ts"
+import {
+  InvalidMcpFile,
+  chatServer,
+  connectBot,
+  readMcpFile,
+  type ProvisionSettings,
+} from "./provision.ts"
 import { listSkills } from "./skills.ts"
 import type { AgentAsks } from "./agent-asks.ts"
 
@@ -255,6 +261,26 @@ async function pickedModel(db: Database, id: string): Promise<PickedModel | unde
     throw new ActionError(`${id} is one ${provider.name} no longer offers`)
   }
   return { kind: "gateway", id }
+}
+
+/**
+ * Adds keys to the one --settings JSON a Claude Code argv has (a second flag
+ * would replace the first), or adds the flag.
+ */
+export function withClaudeSettings(argv: Array<string>, keys: Record<string, unknown>): void {
+  const at = argv.indexOf("--settings")
+  if (at >= 0 && at + 1 < argv.length) {
+    try {
+      const given: unknown = JSON.parse(argv[at + 1]!)
+      if (typeof given === "object" && given !== null && !Array.isArray(given)) {
+        argv[at + 1] = JSON.stringify({ ...given, ...keys })
+        return
+      }
+    } catch {
+      // Not JSON: left as it is, and the keys go in a flag of their own.
+    }
+  }
+  argv.push("--settings", JSON.stringify(keys))
 }
 
 export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
@@ -1516,7 +1542,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             : told === ""
               ? [...claude, ...extra]
               : [...claude, ...extra, told]
+        /**
+         * A bot's folder holds the bot's own MCP servers (its chat, its tokens).
+         * A fork there is an agent, not the bot: they are off for it, so no
+         * approval dialog for them holds it either.
+         */
+        const botServersOff = async (cwd: string): Promise<ReadonlyArray<string>> => {
+          if (!source || omp) return []
+          const bot = terminalKind(source) === "bot" ? source.labels[botLabel] : botParentOf(source)
+          if (bot === undefined || !bots.names().includes(bot)) return []
+          const spec = bots.spec(bot)
+          if (spec.folder !== cwd || spec.machine !== machine) return []
+          const file = await readMcpFile(folderOf(bot)).catch(() => undefined)
+          return Object.keys(file?.mcpServers ?? {})
+        }
         const launch = async (cwd: string) => {
+          const off = await botServersOff(cwd)
+          if (off.length > 0) withClaudeSettings(claude, { disabledMcpjsonServers: off })
           const argv = sdk
             ? [
                 ...(deps.sdkRunner ?? [process.execPath, "sdk-run"]),
