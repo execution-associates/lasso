@@ -1,7 +1,7 @@
 import { createAdmin } from "./admin.ts"
 import { type App, type AppOptions, createApp } from "./app.ts"
 import { migrateChat } from "./db.ts"
-import { type Db, ownDb } from "./pg.ts"
+import { connectDb, type Db } from "./pg.ts"
 import { Notifier, type PushOptions } from "./push.ts"
 import { Runner } from "./runner.ts"
 import { Store, type StoreOptions } from "./store.ts"
@@ -9,11 +9,11 @@ import { Store, type StoreOptions } from "./store.ts"
 export interface ServeOptions extends StoreOptions, AppOptions, PushOptions {
   /**
    * The database, which stays its holder's: `stop` leaves it open. Without
-   * one, PGlite is opened in `pg` and served on its socket, and `stop` closes
-   * it. Either way chat's tables are brought up to date at start.
+   * one, the Postgres server at `url` is opened, and `stop` closes it.
+   * Either way chat's tables are brought up to date at start.
    */
   db?: Db
-  pg?: { dataDir: string; socketFolder: string }
+  url?: string
   /** 0 picks a free port. */
   port?: number
   /** A loopback address. Anything else is refused. */
@@ -54,8 +54,8 @@ export async function serve(options: ServeOptions): Promise<Running> {
       `chat listens on loopback only, not ${hostname}: put a tunnel or a reverse proxy in front of it`,
     )
   }
-  if (!options.db && !options.pg) throw new Error("chat needs a database: db, or pg to open one")
-  const db = options.db ?? (await ownDb(options.pg as { dataDir: string; socketFolder: string })).db
+  if (!options.db && !options.url) throw new Error("chat needs a database: db, or url to open one")
+  const db = options.db ?? (await connectDb(options.url as string))
   const close = options.db ? async () => {} : () => db.close()
   await migrateChat(db)
   const store = new Store(db, options)
