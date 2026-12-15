@@ -1,0 +1,86 @@
+// Lasso kept its state in SQLite (`lasso.db`) before Postgres. On the first
+// start with Postgres the lasso that owns the database copies every row of
+// lasso.db into it, once, in one transaction, and records that in `kv`.
+// lasso.db itself is left as it was: a lasso from before still runs on it.
+import { Database } from "bun:sqlite"
+import type { Db, Param } from "@lasso/chat-server/pg"
+
+/** `kv`'s key that says lasso.db was brought in, and when. */
+export const IMPORTED = "imported_from_sqlite"
+
+/**
+ * The SQLite chat schema this reads: lasso 9.42's, the last on SQLite. An
+ * older lasso.db is brought up to it by running that lasso once.
+ */
+const CHAT_VERSION = 9
+
+// Postgres caps one statement's parameters at 65535.
+const MAX_PARAMS = 30_000
+
+/** Copies lasso.db at `path` into `db` unless that was done. Returns the rows copied. */
+export async function importSqlite(db: Db, path: string): Promise<number> {
+  if (await db.get("SELECT 1 FROM kv WHERE key = ?", IMPORTED)) return 0
+  const sqlite = new Database(path, { readonly: true })
+  try {
+    const has = (table: string) =>
+      sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== null
+    if (has("chat_schema_migrations")) {
+      const v = sqlite.query<{ v: number }, []>("SELECT MAX(version) AS v FROM chat_schema_migrations").get()?.v
+      if (v !== CHAT_VERSION) {
+        throw new Error(
+          `${path} is from lasso before 9.42 (chat schema ${v}, wants ${CHAT_VERSION}): run lasso 9.42 on it once, then this one`,
+        )
+      }
+    }
+    // Postgres's tables in the order they were made, which is an order their
+    // references allow: a referenced table comes first.
+    const tables = await db.all<{ table_name: string }>(
+      `SELECT c.relname AS table_name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname NOT LIKE '%schema_migrations'
+       ORDER BY c.oid`,
+    )
+    let copied = 0
+    await db.tx(async () => {
+      for (const { table_name: table } of tables) {
+        if (!has(table)) continue
+        const theirs = new Set(
+          sqlite
+            .query<{ name: string }, []>(`PRAGMA table_info("${table}")`)
+            .all()
+            .map((c) => c.name),
+        )
+        const ours = await db.all<{ column_name: string; is_identity: string }>(
+          `SELECT column_name, is_identity FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = ? ORDER BY ordinal_position`,
+          table,
+        )
+        const columns = ours.map((c) => c.column_name).filter((c) => theirs.has(c))
+        if (columns.length === 0) continue
+        const rows = sqlite
+          .query<Record<string, Param>, []>(`SELECT ${columns.map((c) => `"${c}"`).join(", ")} FROM "${table}"`)
+          .all()
+        const per = Math.max(1, Math.floor(MAX_PARAMS / columns.length))
+        for (let i = 0; i < rows.length; i += per) {
+          const batch = rows.slice(i, i + per)
+          const tuple = `(${columns.map(() => "?").join(", ")})`
+          await db.run(
+            `INSERT INTO ${table} (${columns.join(", ")}) VALUES ${batch.map(() => tuple).join(", ")}`,
+            ...batch.flatMap((row) => columns.map((c) => row[c])),
+          )
+        }
+        copied += rows.length
+        // An identity column goes on from the largest id brought in.
+        for (const c of ours.filter((one) => one.is_identity === "YES" && theirs.has(one.column_name))) {
+          await db.get(
+            `SELECT setval(pg_get_serial_sequence('${table}', '${c.column_name}'), m) FROM
+             (SELECT MAX(${c.column_name}) AS m FROM ${table}) s WHERE m IS NOT NULL`,
+          )
+        }
+      }
+      await db.run("INSERT INTO kv (key, value) VALUES (?, ?)", IMPORTED, new Date().toISOString())
+    })
+    return copied
+  } finally {
+    sqlite.close()
+  }
+}

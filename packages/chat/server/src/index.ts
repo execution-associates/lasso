@@ -1,6 +1,17 @@
 export { createAdmin } from "./admin.ts"
 export { type App, type AppOptions, createApp } from "./app.ts"
-export { migrate, openDatabase, SCHEMA_VERSION } from "./db.ts"
+export { migrateChat } from "./db.ts"
+export {
+  connectDb,
+  type Db,
+  memoryDb,
+  migrate,
+  type Owned,
+  ownDb,
+  type Param,
+  placeholders,
+  SOCKET,
+} from "./pg.ts"
 export { CronError, nextFire, nextFires, parseCron } from "./cron.ts"
 export { ApiError } from "./errors.ts"
 export { safeName, sniff } from "./files.ts"
