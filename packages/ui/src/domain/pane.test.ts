@@ -6,6 +6,7 @@ import {
   movedTab,
   newcomersOf,
   selectedOf,
+  shownTab,
   sideOpen,
   tabsOf,
   terminalTab,
@@ -49,6 +50,14 @@ describe("a pane's side area", () => {
     ])
     expect(tabsOf(["a"], ["asks", "files", "t:a"], ["files"])).toEqual(["files", "t:a"])
     expect(sideOpen(undefined, tabsOf([], undefined, ["files", "asks"]))).toBe(true)
+  })
+
+  it("shows its Asks while they are open, then the tab shown before an ask brought them forward", () => {
+    const pane = { selected: "asks", back: "files" }
+    expect(shownTab(["files", "t:a", "asks"], pane)).toBe("asks")
+    expect(shownTab(["files", "t:a"], pane)).toBe("files")
+    expect(shownTab(["files", "t:a"], { selected: "asks" })).toBe("t:a")
+    expect(shownTab(["files", "t:a"], { selected: "files", back: "t:a" })).toBe("files")
   })
 
   it("shows the side area as last chosen, else while it holds more than its Files", () => {

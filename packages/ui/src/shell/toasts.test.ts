@@ -71,6 +71,13 @@ describe("a new ask", () => {
         asked,
       ),
     ).toBe("shown")
+    // On its Jobs, where no pane is drawn, nor its Asks tab.
+    expect(
+      arrivalOf(
+        model({ route: botRoute("kit", "jobs"), panes: onAsks("bot:kit"), world: world([asked]) }),
+        asked,
+      ),
+    ).toBe("toast")
     // Put away, the tab is not on screen.
     expect(
       arrivalOf(

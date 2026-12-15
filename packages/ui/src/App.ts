@@ -148,6 +148,7 @@ import {
   pageOf,
   paneShare,
   selectedOf,
+  shownTab,
   isView,
   sideOpen,
   terminalTab,
@@ -469,7 +470,7 @@ const closeTab = (
   const tabs = paneTabs(model, page)
   if (isView(tab) || !tabs.includes(tab)) return { next: model, kept: {} }
   const pane = model.panes[page]
-  const after = withoutTab(tabs, tab, selectedOf(tabs, pane?.selected))
+  const after = withoutTab(tabs, tab, shownTab(tabs, pane))
   const bare = after.tabs.every((one) => one === "files")
   const kept: PaneChange = {
     tabs: after.tabs,
@@ -482,6 +483,17 @@ const closeTab = (
     ...(bare ? { expanded: undefined } : {}),
   })
   return { next, kept }
+}
+
+/** Whether the keys were last in one of a page's terminals beside its agent. */
+const typingBeside = (model: AppModel, page: string): boolean => {
+  const host = hostOf(model.world, page)
+  const focused = model.focusedPane
+  return (
+    host !== undefined &&
+    focused !== null &&
+    childrenOf(model.world, host.address).some((kid) => kid.address === focused)
+  )
 }
 
 /** A file for a page's Files to show: a sequence number newer than the page's last. */
@@ -1071,8 +1083,13 @@ export const App = Html.component({
       let out: AppModel = next
       for (const ask of fresh) {
         const page = askPage(out, ask)
-        // This device's only: the tab the person last picked is what lasso keeps.
-        if (page !== undefined) out = withPane(out, page, { selected: "asks" })
+        // This device's only, and given back once none are open: lasso keeps the tab
+        // the person picked. Not while they type in a terminal beside the agent.
+        if (page !== undefined && !typingBeside(out, page)) {
+          const pane = out.panes[page]
+          if (pane?.selected !== "asks")
+            out = withPane(out, page, { selected: "asks", back: pane?.selected ?? null })
+        }
         if (arrivalOf(out, ask) === "shown") continue
         out = {
           ...out,
@@ -3276,6 +3293,7 @@ export const App = Html.component({
         const picked = $.set(
           withPane(model, message.page, {
             ...change,
+            back: undefined,
             ...(model.narrow ? { phone: "side" as const } : {}),
           }),
         ).run(savePane(message.page, change))

@@ -7,7 +7,7 @@ import type { Html } from "@effect/ui/html"
 import { type Ask, askerOf } from "../domain/chat.ts"
 import { askPage, paneShown } from "../agent/Pane.ts"
 import { agentById } from "../domain/fleet.ts"
-import { botPage } from "../domain/pane.ts"
+import { botPage, pageOf } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type Toast, viewOf } from "../model.ts"
@@ -38,14 +38,25 @@ export const freshAsks = (
 export const arrivalOf = (model: AppModel, ask: Ask): "shown" | "toast" => {
   if (model.inbox) return "shown"
   const place = placeOf(model.route)
+  // The page on screen whose pane is drawn: an agent's, or a bot's on its chat or terminal.
+  const here =
+    place.kind === "agent"
+      ? (() => {
+          const terminal = agentById(model.world, place.id)
+          return terminal ? pageOf(terminal) : undefined
+        })()
+      : place.kind === "bot" && (place.tab === "chat" || place.tab === "terminal")
+        ? botPage(place.name)
+        : undefined
   const page = askPage(model, ask)
-  const onScreen =
-    page !== undefined &&
-    (place.kind === "agent"
-      ? place.id === page
-      : place.kind === "bot" && botPage(place.name) === page)
   // Its Asks tab is on screen, and shows it (arrive brings the tab forward).
-  if (onScreen && paneShown(model, page) && model.panes[page]?.selected === "asks") return "shown"
+  if (
+    page !== undefined &&
+    page === here &&
+    paneShown(model, page) &&
+    model.panes[page]?.selected === "asks"
+  )
+    return "shown"
   if (place.kind === "agent" && ask.agent !== undefined) {
     const terminal = agentById(model.world, place.id)
     if (terminal === undefined || terminal.address !== ask.agent.address) return "toast"

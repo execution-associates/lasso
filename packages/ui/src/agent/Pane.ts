@@ -10,11 +10,11 @@ import {
   pageIdOf,
   pageOf,
   paneShare,
-  selectedOf,
+  shownTab,
   sideOpen,
   tabsOf,
 } from "../domain/pane.ts"
-import { agentAsks } from "../domain/agentAsks.ts"
+import { openAsksOf } from "../domain/agentAsks.ts"
 import type { Ask } from "../domain/chat.ts"
 import { agentById, childrenOf, machineOf, starterOf, titleOf } from "../domain/fleet.ts"
 import { FilesFace } from "../files/FilesFace.ts"
@@ -84,16 +84,21 @@ export const paneHasChanges = (
 export const paneAsks = (model: AppModel, page: string): ReadonlyArray<Ask> => {
   const shown = shownWorld(model)
   if (page.startsWith("bot:")) {
+    // Its chat's asks, and those its session asked from its terminal (ask_user, a hook's dialog).
     const name = page.slice(4)
-    return shown.asks
-      .filter((ask) => ask.state === "open" && ask.agent === undefined && ask.bot === name)
-      .toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    const terminal = hostOf(model.world, page)
+    return [
+      ...shown.asks.filter(
+        (ask) => ask.state === "open" && ask.agent === undefined && ask.bot === name,
+      ),
+      ...(terminal ? openAsksOf(shown.asks, terminal) : []),
+    ].toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
   }
   const terminal = agentById(model.world, page)
-  return terminal ? agentAsks(shown, terminal).open : []
+  return terminal ? openAsksOf(shown.asks, terminal) : []
 }
 
-/** The page whose Asks tab holds an ask: its agent's or its bot's; none for a child's. */
+/** The page whose Asks tab holds an ask: its asker's own, an agent's or a bot's. */
 export const askPage = (model: AppModel, ask: Ask): string | undefined => {
   if (ask.agent === undefined) return botPage(ask.bot)
   const terminal = model.world.terminals.find(
@@ -211,7 +216,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
     Object.keys(pages),
   )
   const filesView = o.changes !== undefined ? (pane?.filesView ?? "tree") : "tree"
-  const selected = selectedOf(tabs, pane?.selected)
+  const selected = shownTab(tabs, pane)
   const phone = model.narrow
   const horizontal = !phone && horizontalOf(pane, model.atLeast1024)
   // On a phone one side shows: the agent until a tab is picked. Put away, the agent alone.

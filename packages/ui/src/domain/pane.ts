@@ -63,6 +63,11 @@ export const Pane = Schema.Struct({
   expanded: Schema.optionalKey(Schema.Literals(["side"])),
   /** This page's only: what a phone shows, the agent or the side area. */
   phone: Schema.optionalKey(Schema.Literals(["agent", "side"])),
+  /**
+   * This page's only: the tab shown before a new ask brought its Asks forward,
+   * shown again once none are open.
+   */
+  back: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type Pane = typeof Pane.Type
 
@@ -167,6 +172,16 @@ export const selectedOf = (
   selected !== null && selected !== undefined && tabs.includes(selected)
     ? selected
     : (tabs.at(-1) ?? null)
+
+/**
+ * The tab a pane shows: as `selectedOf`, except that while its Asks were
+ * brought forward by an ask and none are open now, the one shown before.
+ */
+export const shownTab = (
+  tabs: ReadonlyArray<string>,
+  pane: Pick<Pane, "selected" | "back"> | undefined,
+): string | null =>
+  selectedOf(tabs, pane?.selected === "asks" && !tabs.includes("asks") ? pane.back : pane?.selected)
 
 /** The tabs with `tab` among them, at the end when it is new. */
 export const withTab = (tabs: ReadonlyArray<string>, tab: string): ReadonlyArray<string> =>
