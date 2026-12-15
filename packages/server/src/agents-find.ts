@@ -29,8 +29,8 @@ export const forkFromLabel = "lasso.forkFrom"
 export const forkSessionLabel = "lasso.forkSession"
 
 /** What a fork is told before its prompt, in its first turn. */
-export const forkNote = (source: Terminal): string =>
-  `[lasso] You are a fork. Lasso started you as a new agent in a terminal of your own from a copy of ${source.title ? `"${source.title}" (${source.address})` : source.address}'s session: the conversation above is that agent's, up to the moment it forked you, and it goes on separately. Any tool call left unfinished above was its own. Your task follows.`
+export const forkNote = (source: Terminal, task = true): string =>
+  `[lasso] You are a fork. Lasso started you as a new agent in a terminal of your own from a copy of ${source.title ? `"${source.title}" (${source.address})` : source.address}'s session: the conversation above is that agent's, up to the moment it forked you, and it goes on separately. Any tool call left unfinished above was its own. ${task ? "Your task follows." : "Do nothing yet: say in one line that you are a fork and wait for your task."}`
 
 /** Where an agent was forked from, when it was. */
 const forkOf = (terminal: Terminal) => {

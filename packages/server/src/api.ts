@@ -370,6 +370,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     if (found.labels["lasso.sdk"] !== undefined) {
       throw new ActionError("fork: an API-credits agent's session cannot be forked")
     }
+    // A bot forks only its own session or its own agents': another's holds what it may not read.
+    const bot = principal?.startsWith("bot:") ? principal.slice(4) : undefined
+    if (bot !== undefined) {
+      const own =
+        terminalKind(found) === "bot" ? found.labels[botLabel] === bot : botParentOf(found) === bot
+      if (!own) throw new ActionError("fork: a bot forks only itself or its own agents", 403)
+    }
     return found
   }
 
@@ -1524,8 +1531,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // A fork's first turn says what it is: the conversation so far is its
         // parent's, which goes on without it. In the turn, not the system prompt,
         // so the forked history stays cached.
-        const told =
-          source && handedPrompt !== "" ? `${forkNote(source)}\n\n${handedPrompt}` : handedPrompt
+        // Always a first turn for a fork, prompt or not: until one, Claude Code has
+        // written no session of the fork's own, and a resume would find the parent's.
+        const told = source
+          ? [forkNote(source, handedPrompt !== ""), handedPrompt].filter(Boolean).join("\n\n")
+          : handedPrompt
         const argvFor = async (overlay: string | undefined): Promise<ReadonlyArray<string>> =>
           omp
             ? ompArgv({

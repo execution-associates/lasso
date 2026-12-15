@@ -1193,8 +1193,8 @@ test("a Claude Code fork resumes its parent's session under a new id, nested und
   expect(runs.at(-1)?.cwd).toBe("/srv/x")
   const given = runs.at(-1)!.argv as string[]
   expect(given.slice(0, 3)).toEqual(["claude", "--model", "sonnet"])
-  // No prompt: it starts waiting for one, with nothing added.
-  expect(given.at(-1)).toMatch(/^[0-9a-f-]{36}$/)
+  // No prompt: its first turn is the note alone, so the fork has a session of its own at once.
+  expect(given.at(-1)).toContain("wait for your task")
   // parent: null forks the caller and nests nowhere.
   await tool("create_agent", { fork: true, caller: "t1", parent: null, prompt: "x" })
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
@@ -1309,6 +1309,23 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   // Elsewhere nothing is turned off.
   await tool("create_agent", { fork: true, caller: "t7", cwd: "/srv/x", prompt: "x" })
   expect(runs.at(-1)?.argv).not.toContain("--settings")
+  // A bot forks only itself and its own agents, never another bot or anyone's agent.
+  await tool("create_bot", { name: "other", folder, autostart: false })
+  terminals.push(
+    terminal("t9", { cwd: folder, labels: { "lasso.kind": "bot", "lasso.bot": "other" } }),
+  )
+  const before = runs.length
+  for (const parent of ["other", "t1"]) {
+    const refused = await gatewayContext.run({ user: "local-owner", principal: "bot:stub" }, () =>
+      tool("create_agent", { fork: true, parent, prompt: "x" }),
+    )
+    expect(refused.text).toContain("forks only itself")
+  }
+  expect(runs.length).toBe(before)
+  await gatewayContext.run({ user: "local-owner", principal: "bot:stub" }, () =>
+    tool("create_agent", { fork: true, parent: "stub", prompt: "x" }),
+  )
+  expect(runs.length).toBe(before + 1)
   // A bot calling create_agent without fork starts one at the top, as before.
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t7" })
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
