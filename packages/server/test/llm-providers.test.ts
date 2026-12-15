@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import {
   findModel,
   forgetKeys,
@@ -9,7 +10,17 @@ import {
   saveProviders,
 } from "../src/llm/providers.ts"
 import { parseSse, sseFrame } from "../src/llm/sse.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
+
+const opened: Array<Db> = []
+const fresh = async (): Promise<Db> => {
+  const db = await memoryStore()
+  opened.push(db)
+  return db
+}
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
 
 const good = {
   name: "refuseless",
@@ -29,10 +40,10 @@ const good = {
   ],
 }
 
-test("providers are saved whole, listed as saved, and found by <provider>/<model>", () => {
-  const db = openStore(":memory:")
-  expect(listProviders(db)).toEqual([])
-  const saved = saveProviders(db, [
+test("providers are saved whole, listed as saved, and found by <provider>/<model>", async () => {
+  const db = await fresh()
+  expect(await listProviders(db)).toEqual([])
+  const saved = await saveProviders(db, [
     good,
     {
       ...good,
@@ -44,9 +55,9 @@ test("providers are saved whole, listed as saved, and found by <provider>/<model
   ])
   expect(saved[0]).toEqual({ ...good, baseUrl: "https://api.refuseless.com/v1" })
   expect(saved[1]).not.toHaveProperty("headers")
-  expect(listProviders(db)).toEqual(saved)
+  expect(await listProviders(db)).toEqual(saved)
   // Only the reference is stored.
-  const row = db.query<{ value: string }, []>("SELECT value FROM kv WHERE key = 'providers'").get()
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'providers'")
   expect(JSON.parse(row?.value ?? "[]")).toEqual(saved)
 
   expect(findModel(saved, "refuseless/glm-5")?.model.id).toBe("glm-5")
@@ -55,37 +66,43 @@ test("providers are saved whole, listed as saved, and found by <provider>/<model
   expect(findModel(saved, "glm-5")).toBeUndefined()
   expect(findModel(saved, "/glm-5")).toBeUndefined()
 
-  saveProviders(db, [])
-  expect(listProviders(db)).toEqual([])
+  await saveProviders(db, [])
+  expect(await listProviders(db)).toEqual([])
   // A row this version cannot read serves nothing.
-  db.query("UPDATE kv SET value = '{\"not\":\"a list\"}' WHERE key = 'providers'").run()
-  expect(listProviders(db)).toEqual([])
+  await db.run("UPDATE kv SET value = '{\"not\":\"a list\"}' WHERE key = 'providers'")
+  expect(await listProviders(db)).toEqual([])
 })
 
-test("what saveProviders refuses, in plain words", () => {
-  const db = openStore(":memory:")
-  const refuses = (input: unknown, message: RegExp) => {
+test("what saveProviders refuses, in plain words", async () => {
+  const db = await fresh()
+  const refuses = async (input: unknown, message: RegExp) => {
     let thrown: unknown
     try {
-      saveProviders(db, input)
+      await saveProviders(db, input)
     } catch (error) {
       thrown = error
     }
     expect(thrown).toBeInstanceOf(ProviderError)
     expect((thrown as Error).message).toMatch(message)
   }
-  refuses({}, /the providers are a list/)
-  refuses([null], /a provider is an object/)
+  await refuses({}, /the providers are a list/)
+  await refuses([null], /a provider is an object/)
   for (const name of ["", "Refuseless", "-x", "a b", "a/b", "x".repeat(32), 7]) {
-    refuses([{ ...good, name }], /not a provider name/)
+    await refuses([{ ...good, name }], /not a provider name/)
   }
-  refuses([good, good], /two providers share a name/)
-  refuses([{ ...good, baseUrl: "not a url" }], /refuseless's base URL is not a URL/)
-  refuses([{ ...good, baseUrl: "http://api.refuseless.com/v1" }], /https, or http on loopback/)
-  refuses([{ ...good, baseUrl: "ftp://127.0.0.1/v1" }], /https, or http on loopback/)
-  refuses([{ ...good, baseUrl: "https://user:pass@api.example.com/v1" }], /no credentials/)
-  refuses([{ ...good, baseUrl: "https://api.example.com/v1?key=abc" }], /no credentials, query/)
-  refuses([{ ...good, api: "openai-responses" }], /"openai-chat" or "anthropic"/)
+  await refuses([good, good], /two providers share a name/)
+  await refuses([{ ...good, baseUrl: "not a url" }], /refuseless's base URL is not a URL/)
+  await refuses(
+    [{ ...good, baseUrl: "http://api.refuseless.com/v1" }],
+    /https, or http on loopback/,
+  )
+  await refuses([{ ...good, baseUrl: "ftp://127.0.0.1/v1" }], /https, or http on loopback/)
+  await refuses([{ ...good, baseUrl: "https://user:pass@api.example.com/v1" }], /no credentials/)
+  await refuses(
+    [{ ...good, baseUrl: "https://api.example.com/v1?key=abc" }],
+    /no credentials, query/,
+  )
+  await refuses([{ ...good, api: "openai-responses" }], /"openai-chat" or "anthropic"/)
   // A key is a reference. A literal would be stored, so it is refused.
   for (const key of [
     "sk-live-abcdef",
@@ -95,39 +112,42 @@ test("what saveProviders refuses, in plain words", () => {
     "fnox:KEY",
     undefined,
   ]) {
-    refuses([{ ...good, key }], /key is a reference/)
+    await refuses([{ ...good, key }], /key is a reference/)
   }
-  refuses([{ ...good, headers: ["x"] }], /headers are names and values/)
-  refuses([{ ...good, headers: { "X Bad": "1" } }], /is not a header/)
-  refuses([{ ...good, headers: { "X-Ok": "a\r\nInjected: 1" } }], /is not a header/)
+  await refuses([{ ...good, headers: ["x"] }], /headers are names and values/)
+  await refuses([{ ...good, headers: { "X Bad": "1" } }], /is not a header/)
+  await refuses([{ ...good, headers: { "X-Ok": "a\r\nInjected: 1" } }], /is not a header/)
   for (const header of ["Authorization", "x-api-key", "Cookie", "Host"]) {
-    refuses([{ ...good, headers: { [header]: "1" } }], /one lasso sets itself/)
+    await refuses([{ ...good, headers: { [header]: "1" } }], /one lasso sets itself/)
   }
-  refuses([{ ...good, models: {} }], /models are a list/)
-  refuses([{ ...good, models: [{ id: "" }] }], /model whose id/)
-  refuses([{ ...good, models: [{ id: "has space" }] }], /model whose id/)
-  refuses([{ ...good, models: [{ id: "a" }, { id: "a" }] }], /lists a model twice/)
-  refuses(
+  await refuses([{ ...good, models: {} }], /models are a list/)
+  await refuses([{ ...good, models: [{ id: "" }] }], /model whose id/)
+  await refuses([{ ...good, models: [{ id: "has space" }] }], /model whose id/)
+  await refuses([{ ...good, models: [{ id: "a" }, { id: "a" }] }], /lists a model twice/)
+  await refuses(
     [{ ...good, models: [{ id: "a", contextWindow: -1 }] }],
     /context window is a whole number/,
   )
-  refuses(
+  await refuses(
     [{ ...good, models: [{ id: "a", maxOutputTokens: 1.5 }] }],
     /output limit is a whole number/,
   )
-  refuses([{ ...good, models: [{ id: "a", reasoning: "yes" }] }], /reasoning is true or false/)
-  refuses(
+  await refuses(
+    [{ ...good, models: [{ id: "a", reasoning: "yes" }] }],
+    /reasoning is true or false/,
+  )
+  await refuses(
     [{ ...good, models: [{ id: "a", reasoningEfforts: "high" }] }],
     /reasoning efforts are a list/,
   )
-  refuses(
+  await refuses(
     [{ ...good, models: [{ id: "a", reasoningEfforts: ["HIGH!"] }] }],
     /reasoning efforts are a list/,
   )
   // Nothing was saved along the way, and an error never quotes a key someone typed in.
-  expect(listProviders(db)).toEqual([])
+  expect(await listProviders(db)).toEqual([])
   try {
-    saveProviders(db, [{ ...good, key: "sk-live-abcdef" }])
+    await saveProviders(db, [{ ...good, key: "sk-live-abcdef" }])
   } catch (error) {
     expect((error as Error).message).not.toContain("sk-live-abcdef")
   }
@@ -135,7 +155,7 @@ test("what saveProviders refuses, in plain words", () => {
 
 test("a key is resolved through its reference and held for ten minutes at most", async () => {
   forgetKeys()
-  const [provider] = saveProviders(openStore(":memory:"), [
+  const [provider] = await saveProviders(await fresh(), [
     { ...good, key: "env:PROVIDERS_TEST_KEY" },
   ])
   if (!provider) throw new Error("no provider")

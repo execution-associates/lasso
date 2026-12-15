@@ -3,11 +3,10 @@
 // `<provider>/<model>`, asks that provider with lasso's own key for it, and
 // answers in Anthropic's format, streaming. It is mounted on the local
 // listener only, and a caller's own credentials never leave lasso.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Provider, ProviderModel } from "@lasso/protocol"
-import { openStore } from "../store.ts"
 import {
   errorBody,
   errorResponse,
@@ -54,10 +53,8 @@ import {
 import { codexFailure, gatherMessage, ResponsesStream, toResponsesRequest } from "./responses.ts"
 import { parseSse, type SseEvent, sseFrame, sseHeaders } from "./sse.ts"
 
-/** Everything here has a default; `main.ts` passes its store, tests pass the rest. */
+/** Everything here has a default; tests pass them. */
 export interface LlmOptions {
-  /** Where the providers are kept. Lasso's own store when not given. */
-  readonly db?: Database
   readonly fetch?: typeof fetch
   /** Reads a secret reference. `resolveRef` when not given. */
   readonly resolve?: (ref: string) => Promise<string>
@@ -75,7 +72,10 @@ export interface LlmOptions {
   readonly codex?: CodexOptions
 }
 
-let ownStore: Database | undefined
+/** What `serveLlm` takes: the options, and the database the providers are kept in (main.ts's). */
+export interface ServeOptions extends LlmOptions {
+  readonly db: Db
+}
 
 const refusal = (status: number, type: string, message: string): Response =>
   errorResponse({ status, type, message })
@@ -677,11 +677,8 @@ export const claudeModelOf = (id: string): string | undefined =>
  * when this machine has a ChatGPT login for Codex. A saved provider of that
  * name is never made, so the name is the detected one's.
  */
-export async function gatewayProviders(
-  db: Database,
-  options: LlmOptions = {},
-): Promise<Array<Provider>> {
-  const off = unavailableModels(db)
+export async function gatewayProviders(db: Db, options: LlmOptions = {}): Promise<Array<Provider>> {
+  const off = await unavailableModels(db)
   return (await everyProvider(db, options)).map((provider) => ({
     ...provider,
     // A model its provider stopped offering is served to no one.
@@ -691,8 +688,8 @@ export async function gatewayProviders(
   }))
 }
 
-async function everyProvider(db: Database, options: LlmOptions): Promise<Array<Provider>> {
-  const saved = listProviders(db)
+async function everyProvider(db: Db, options: LlmOptions): Promise<Array<Provider>> {
+  const saved = await listProviders(db)
   const codex = await codexProvider(options.codex).catch(() => undefined)
   return codex ? [...saved.filter((one) => one.name !== codex.name), codex] : saved
 }
@@ -712,14 +709,11 @@ export const subscriptionProvider: Provider = {
  * the providers saved, and the Codex login's, each model marked available or
  * not. The gateway serves the available ones of all but the subscription's.
  */
-export async function listedProviders(
-  db: Database,
-  options: LlmOptions = {},
-): Promise<Array<Provider>> {
-  const off = unavailableModels(db)
+export async function listedProviders(db: Db, options: LlmOptions = {}): Promise<Array<Provider>> {
+  const off = await unavailableModels(db)
   // Lists older than an hour are read again, in the background, while lasso is in use.
-  if (options.fetch === undefined) refreshStale(db)
-  const status = refreshStatus(db)
+  if (options.fetch === undefined) await refreshStale(db)
+  const status = await refreshStatus(db)
   return [subscriptionProvider, ...(await everyProvider(db, options))].map((provider) => ({
     ...provider,
     ...(provider.detected !== true && status[provider.name]
@@ -741,25 +735,20 @@ export async function listedProviders(
 export async function serveLlm(
   request: Request,
   path: string,
-  options: LlmOptions = {},
+  options: ServeOptions,
 ): Promise<Response> {
   // A browser has no business here, whatever page it is on.
   if (request.headers.has("origin")) {
     return refusal(403, "permission_error", "the model gateway does not answer browsers")
   }
   const route = (path.split("?")[0] ?? "").replace(/\/+$/, "")
-  let db: Database
-  try {
-    db = options.db ?? (ownStore ??= openStore())
-  } catch {
-    return refusal(500, "api_error", "lasso could not open its store")
-  }
+  const { db } = options
 
   if (route === "/v1/fallbacks") {
     if (request.method !== "GET")
       return refusal(405, "invalid_request_error", "fallbacks are read with GET")
     // What a session with the lasso mod needs to leave a subscription model it was refused on.
-    const { chains, policy } = readFallbacks(db)
+    const { chains, policy } = await readFallbacks(db)
     return Response.json({ chains, triggers: policy.triggers, models: claudeModels })
   }
   if (route === "/v1/models" || route.startsWith("/v1/models/")) {
@@ -1021,11 +1010,11 @@ async function answerWithFallbacks(
   body: Json,
   requested: string,
   providers: ReadonlyArray<Provider>,
-  db: Database,
+  db: Db,
   options: LlmOptions,
 ): Promise<Response> {
   const state = new FallbackState(db)
-  const { policy } = state.settings()
+  const { policy, chains } = await state.settings()
   const canHandOff = request.headers.get("x-lasso-can-hand-off") === "1"
   let first: { failed: string; reason: Trigger } | undefined
   let last: Failure | undefined
@@ -1040,26 +1029,30 @@ async function answerWithFallbacks(
       message: `${requested} failed`,
     }
     const retryAfter = request.headers.get("x-lasso-retry-after")
-    state.rest(requested, reason, retryAfter ? { ...failure, retryAfter } : failure, policy)
+    await state.rest(requested, reason, retryAfter ? { ...failure, retryAfter } : failure, policy)
     first = { failed: requested, reason }
     last = failure
   }
-  const plan = state.plan(requested).filter((one) => !(first && one === first.failed))
+  const plan = (await state.plan(requested)).filter((one) => !(first && one === first.failed))
   // A model with nowhere to fall back to is asked as it always was: once, its
   // answer streamed as it comes, and Claude Code's own retries left to work.
-  const chained = (state.settings().chains[requested]?.length ?? 0) > 0
-  const done = (answered: string | null): void => {
-    if (first) state.record({ requested, failed: first.failed, reason: first.reason, answered })
+  const chained = (chains[requested]?.length ?? 0) > 0
+  const done = async (answered: string | null): Promise<void> => {
+    if (first) {
+      await state.record({ requested, failed: first.failed, reason: first.reason, answered })
+    }
     if (answered !== null) {
-      state.answered(answered)
-      if (answered !== requested && policy.afterwards === "stay") state.stay(requested, answered)
+      await state.answered(answered)
+      if (answered !== requested && policy.afterwards === "stay") {
+        await state.stay(requested, answered)
+      }
     }
   }
   for (const candidate of plan) {
     const anthropicId = claudeModelOf(candidate)
     if (anthropicId !== undefined) {
       if (!canHandOff) continue
-      done(candidate)
+      await done(candidate)
       return handOff(candidate, anthropicId)
     }
     const found = findModel(providers, candidate)
@@ -1067,7 +1060,7 @@ async function answerWithFallbacks(
     for (let attempt = 0; ; attempt += 1) {
       const tried = await tryModel(request, body, found, options, chained)
       if ("ok" in tried) {
-        done(candidate)
+        await done(candidate)
         return tried.ok
       }
       last = tried.failure
@@ -1085,15 +1078,15 @@ async function answerWithFallbacks(
       }
       if (reason === null || !policy.triggers[reason]) {
         // Not a failure the policy walks the chain for: the caller reads it as it is.
-        if (first) done(null)
+        if (first) await done(null)
         return failedResponse(tried.failure)
       }
-      state.rest(candidate, reason, tried.failure, policy)
+      await state.rest(candidate, reason, tried.failure, policy)
       first ??= { failed: candidate, reason }
       break
     }
   }
-  done(null)
+  await done(null)
   return failedResponse(
     last ?? {
       status: 529,

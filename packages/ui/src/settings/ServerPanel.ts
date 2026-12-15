@@ -133,7 +133,7 @@ const changesOf = (
   )
 
 /**
- * Settings › Server: lasso's own settings, kept in lasso.db, a panel a part:
+ * Settings › Server: lasso's own settings, kept in lasso's database, a panel a part:
  * Access (who reaches lasso: changed only from this machine), Notifications,
  * Browsers, Machines and Agents, each with its Save. A secret is typed into a
  * masked field and never shown again. A setting that is not read live says it

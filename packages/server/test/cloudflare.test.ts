@@ -1,10 +1,11 @@
 // Access against a fake Cloudflare API: nothing here reaches Cloudflare.
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { serveAction } from "../src/actions.ts"
 import { settingsActions } from "../src/api-settings.ts"
 import { Access, publicHostname } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
 
 interface App {
@@ -67,13 +68,19 @@ function fakeCloudflare(token = "cf-token") {
   return { apps, requests, fetch: fetcher as unknown as typeof fetch }
 }
 
-function world(
+const opened: Array<Db> = []
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
+
+async function world(
   options: { token?: string; account?: string; hostname?: string; envAdmins?: Array<string> } = {},
 ) {
   const cf = fakeCloudflare()
-  const db = openStore(":memory:")
+  const db = await memoryStore()
+  opened.push(db)
   const bots = ["jess", "fitty"]
-  const access = new Access(
+  const access = await Access.open(
     db,
     {
       token: options.token,
@@ -105,7 +112,7 @@ function world(
 }
 
 test("without a token: not connected, nothing is asked of Cloudflare, and Cloudflare's writes are refused", async () => {
-  const w = world()
+  const w = await world()
   const state = await w.http("GET", "access")
   expect(state.json).toMatchObject({
     connected: false,
@@ -133,7 +140,7 @@ test("without a token: not connected, nothing is asked of Cloudflare, and Cloudf
 })
 
 test("with a token: an invite makes the bot's app with one policy, and drift is reported until fixed", async () => {
-  const w = world({ token: "cf-token", account: "acct-1" })
+  const w = await world({ token: "cf-token", account: "acct-1" })
   const state = (await w.http("GET", "access")).json
   expect(state).toMatchObject({
     connected: true,
@@ -186,7 +193,7 @@ test("with a token: an invite makes the bot's app with one policy, and drift is 
 })
 
 test("the session length, two weeks unless set, reaches every bot's app", async () => {
-  const w = world({ token: "cf-token", account: "acct-1" })
+  const w = await world({ token: "cf-token", account: "acct-1" })
   await w.http("POST", "access/bots/jess/fix")
   expect(w.cf.apps[0]?.session_duration).toBe("336h")
   expect((await w.http("PUT", "access", { sessionHours: 8 })).json).toEqual({ sessionHours: 8 })
@@ -195,7 +202,7 @@ test("the session length, two weeks unless set, reaches every bot's app", async 
 })
 
 test("a refused token says why, and reconnect checks again", async () => {
-  const w = world({ token: "wrong", account: "acct-1" })
+  const w = await world({ token: "wrong", account: "acct-1" })
   const state = (await w.http("POST", "access/reconnect")).json
   expect(state).toMatchObject({ connected: false })
   expect(state.reason).toContain("Authentication error")
@@ -210,7 +217,7 @@ test("the public hostname", () => {
 
 test("lasso's own application: made at the public hostname, admitting the admins, and kept in step", async () => {
   const admins = ["me@example.com"]
-  const w = world({ token: "cf-token", account: "acct-1", envAdmins: admins })
+  const w = await world({ token: "cf-token", account: "acct-1", envAdmins: admins })
   const door = await w.access.connectFrontDoor()
   expect(door).toEqual({ team: "team", aud: "aud-1", app: "lasso", made: true })
   const app = w.cf.apps.find((one) => one.domain === "lasso.example.com")
@@ -231,7 +238,7 @@ test("lasso's own application: made at the public hostname, admitting the admins
 })
 
 test("an application already at the public hostname is adopted, its policies left alone", async () => {
-  const w = world({ token: "cf-token", account: "acct-1" })
+  const w = await world({ token: "cf-token", account: "acct-1" })
   w.cf.apps.push({
     id: "theirs",
     name: "my lasso",
@@ -261,11 +268,13 @@ test("an application already at the public hostname is adopted, its policies lef
 })
 
 test("lasso's own application needs a token, a hostname and admins", async () => {
-  await expect(world().access.connectFrontDoor()).rejects.toThrow("API token")
+  await expect((await world()).access.connectFrontDoor()).rejects.toThrow("API token")
   await expect(
-    world({ token: "cf-token", account: "acct-1", hostname: "" }).access.connectFrontDoor(),
+    (await world({ token: "cf-token", account: "acct-1", hostname: "" })).access.connectFrontDoor(),
   ).rejects.toThrow("public hostname")
   await expect(
-    world({ token: "cf-token", account: "acct-1", envAdmins: [] }).access.connectFrontDoor(),
+    (
+      await world({ token: "cf-token", account: "acct-1", envAdmins: [] })
+    ).access.connectFrontDoor(),
   ).rejects.toThrow("no admins")
 })

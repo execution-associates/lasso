@@ -181,7 +181,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
 
   async function people(req: Request, url: URL, path: string[]): Promise<Response> {
     // Authentication runs before routing: without a token, no route exists.
-    const auth = store.authDevice(bearer(req))
+    const auth = await store.authDevice(bearer(req))
     if (!auth) throw unauthorized()
     return personRoute(req, url, path, auth)
   }
@@ -199,12 +199,12 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     // A file's bytes and the stream are routes, not actions.
     if (a === "attachments" && b === undefined && method === "POST") {
       const data = await bytes(req, store.files.maxBytes)
-      return json(201, { attachment: store.files.upload(auth, data, fileName(req)) })
+      return json(201, { attachment: await store.files.upload(auth, data, fileName(req)) })
     }
     if (a === "attachments" && b !== undefined && c === undefined && method === "GET") {
-      return download(store.files.readForPerson(auth.personId, b))
+      return download(await store.files.readForPerson(auth.personId, b))
     }
-    if (a === "stream" && b === undefined && method === "GET") return stream(req, url, auth)
+    if (a === "stream" && b === undefined && method === "GET") return await stream(req, url, auth)
     const found = match(personActions, method, path)
     if (!found) throw notFound()
     const { action, params } = found
@@ -216,10 +216,10 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     return json(statusOf(action, out), out)
   }
 
-  function stream(req: Request, url: URL, auth: DeviceAuth): Response {
+  async function stream(req: Request, url: URL, auth: DeviceAuth): Promise<Response> {
     const resume = req.headers.get("last-event-id") ?? url.searchParams.get("last_event_id")
     if (resume !== null && !/^\d{1,15}$/.test(resume)) throw invalid()
-    let cursor = Number(resume ?? store.eventsCursor())
+    let cursor = Number(resume ?? (await store.eventsCursor()))
     const signal = AbortSignal.any([req.signal, shutdown.signal])
     const enc = new TextEncoder()
     const started = Date.now()
@@ -239,7 +239,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
           send("hello", { events_cursor: String(cursor) })
           while (!signal.aborted) {
             // Revocation is read on every pass, never cached.
-            if (!store.deviceStands(auth)) {
+            if (!(await store.deviceStands(auth))) {
               send("closed", { reason: "access_revoked" })
               break
             }
@@ -247,7 +247,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
               send("closed", { reason: "reconnect" })
               break
             }
-            const events = store.eventsAfter(auth.personId, cursor, 200)
+            const events = await store.eventsAfter(auth.personId, cursor, 200)
             for (const e of events) {
               cursor = e.id
               if (e.visible) send(e.type, JSON.parse(e.data), e.id)
@@ -283,14 +283,14 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
   // ---- Bot API -------------------------------------------------------------
 
   async function bot(req: Request, url: URL, path: string[]): Promise<Response> {
-    const auth = store.authBot(bearer(req))
+    const auth = await store.authBot(bearer(req))
     if (!auth) throw unauthorized()
     const route = path.join("/")
     if (req.method === "GET") {
       if (route === "events/next") return claim(req, url, auth)
-      if (route === "config") return json(200, store.botConfig(auth.botId))
+      if (route === "config") return json(200, await store.botConfig(auth.botId))
       if (path[0] === "attachments" && path[1] !== undefined && path.length === 2) {
-        return download(store.files.readForBot(auth.botId, path[1]))
+        return download(await store.files.readForBot(auth.botId, path[1]))
       }
       throw notFound()
     }
@@ -298,12 +298,15 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     switch (route) {
       case "events/ack": {
         const r = await body(req, AckRequest)
-        return json(200, { acked: store.ack(auth.botId, r.ids) })
+        return json(200, { acked: await store.ack(auth.botId, r.ids) })
       }
       case "watch_report":
-        return json(200, store.jobs.report(auth.botId, await body(req, WatchReport)))
+        return json(200, await store.jobs.report(auth.botId, await body(req, WatchReport)))
       case "permission_request":
-        return json(200, store.permissionRequest(auth.botId, await body(req, PermissionRequest)))
+        return json(
+          200,
+          await store.permissionRequest(auth.botId, await body(req, PermissionRequest)),
+        )
       case "attachments": {
         // A reply's file, sent ahead of it. Its key rides in a header so
         // that the body is the file and nothing else.
@@ -311,48 +314,48 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         if (!key) throw invalid()
         const data = await bytes(req, store.files.maxBytes)
         return json(201, {
-          attachment: store.files.botUpload(auth.botId, key, data, fileName(req)),
+          attachment: await store.files.botUpload(auth.botId, key, data, fileName(req)),
         })
       }
     }
     // A tool call means the session moved on: an approval still waiting in
     // the owner's inbox was answered in the terminal.
-    store.expirePermissionAsks(auth.botId)
+    await store.expirePermissionAsks(auth.botId)
     switch (route) {
       case "job_list":
         await body(req, JobListRequest)
-        return json(200, { jobs: store.jobs.list(auth.botId) })
+        return json(200, { jobs: await store.jobs.list(auth.botId) })
       case "job_create":
         return json(200, {
-          job: store.jobs.create(auth.botId, await body(req, CreateJobRequest), "bot"),
+          job: await store.jobs.create(auth.botId, await body(req, CreateJobRequest), "bot"),
         })
       case "job_update": {
         const { job, ...patch } = await body(req, JobUpdateRequest)
-        return json(200, { job: store.jobs.update(auth.botId, job, patch) })
+        return json(200, { job: await store.jobs.update(auth.botId, job, patch) })
       }
       case "job_delete": {
         const r = await body(req, JobDeleteRequest)
-        store.jobs.delete(auth.botId, r.job)
+        await store.jobs.delete(auth.botId, r.job)
         return json(200, { deleted: true })
       }
       case "reply":
         return json(200, {
-          message: store.reply(auth.botId, await body(req, ReplyRequest)),
+          message: await store.reply(auth.botId, await body(req, ReplyRequest)),
         })
       case "ask":
-        return json(200, store.ask(auth.botId, await body(req, AskRequest)))
+        return json(200, await store.ask(auth.botId, await body(req, AskRequest)))
       case "ask_withdraw":
         return json(200, {
-          withdrawn: store.askWithdraw(auth.botId, await body(req, AskWithdrawRequest)),
+          withdrawn: await store.askWithdraw(auth.botId, await body(req, AskWithdrawRequest)),
         })
       case "ask_resolve":
         return json(200, {
-          ask: store.askResolve(auth.botId, await body(req, AskResolveRequest)),
+          ask: await store.askResolve(auth.botId, await body(req, AskResolveRequest)),
         })
       case "history_read":
       // A session started before history_read calls it by its former name.
       case "thread_read":
-        return json(200, store.historyRead(auth.botId, await body(req, HistoryReadRequest)))
+        return json(200, await store.historyRead(auth.botId, await body(req, HistoryReadRequest)))
     }
     throw notFound()
   }
@@ -369,11 +372,11 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     for (;;) {
       // Nothing is claimed for a caller that has already gone.
       if (signal.aborted) return json(200, { event: null })
-      const event = store.claim(auth.botId, session)
+      const event = await store.claim(auth.botId, session)
       // A watch's run is the channel's to carry out, and only a channel that
       // says it can (`watch=1`) is handed one. It rides beside the event,
       // never in it: nothing of it is shown to the session.
-      const run = watch ? store.jobs.claimRun(auth.botId) : null
+      const run = watch ? await store.jobs.claimRun(auth.botId) : null
       const left = deadline - Date.now()
       if (event || run || left <= 0) {
         return json(200, { event, ...(run ? { watch_run: run } : {}) })
@@ -402,8 +405,8 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     } catch {
       text = `(binary, ${raw.byteLength} bytes, not shown)`
     }
-    if (legacy) return json(202, store.jobs.legacyWebhook(`${path[1]}/${path[2]}`, key, text))
-    return json(202, store.jobs.webhook(path[1]!, key, text))
+    if (legacy) return json(202, await store.jobs.legacyWebhook(`${path[1]}/${path[2]}`, key, text))
+    return json(202, await store.jobs.webhook(path[1]!, key, text))
   }
 
   const answer = (err: unknown): Response => {

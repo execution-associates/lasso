@@ -84,8 +84,8 @@ const defined = <T extends Record<string, unknown>>(value: T): Partial<T> =>
 export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
   const { store, manager } = deps
   const view = (spec: BrowserSpec) => ({ ...spec, ...manager.state(spec.id) })
-  const found = (id: string): BrowserSpec => {
-    const spec = store.get(id)
+  const found = async (id: string): Promise<BrowserSpec> => {
+    const spec = await store.get(id)
     if (!spec) throw new ActionError("no such browser", 404)
     return spec
   }
@@ -99,13 +99,11 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
       path: "browsers",
       run: async () => ({
         browsers: await Promise.all(
-          store
-            .list()
-            .map(async (spec) =>
-              spec.kind === "remote"
-                ? { ...view(spec), reachable: await reachable(spec.cdpUrl) }
-                : view(spec),
-            ),
+          (await store.list()).map(async (spec) =>
+            spec.kind === "remote"
+              ? { ...view(spec), reachable: await reachable(spec.cdpUrl) }
+              : view(spec),
+          ),
         ),
       }),
     }),
@@ -117,9 +115,9 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
       path: "browsers",
       input: S.Struct({ ...fields, id: optional(S.String), name: S.String }),
       run: (input) =>
-        refusing(() =>
+        refusing(async () =>
           view(
-            store.create({
+            await store.create({
               ...(input.id ? { id: input.id } : {}),
               name: input.name,
               kind: input.kind ?? "launch",
@@ -143,9 +141,9 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
       path: "browsers/:id",
       input: S.Struct({ ...fields, id: S.String }),
       run: ({ id, ...change }) =>
-        refusing(() => {
-          found(id)
-          return view(store.update(id, defined(change)))
+        refusing(async () => {
+          await found(id)
+          return view(await store.update(id, defined(change)))
         }),
     }),
     action({
@@ -157,9 +155,9 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
       input: S.Struct({ id: S.String }),
       run: ({ id }) =>
         refusing(async () => {
-          found(id)
+          await found(id)
           await manager.stop(id)
-          store.remove(id)
+          await store.remove(id)
           return { ok: true }
         }),
     }),
@@ -171,8 +169,8 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
       input: S.Struct({ id: S.String }),
       run: ({ id }) =>
         refusing(async () => {
-          await manager.start(found(id))
-          return view(found(id))
+          await manager.start(await found(id))
+          return view(await found(id))
         }),
     }),
     action({
@@ -184,7 +182,7 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
       input: S.Struct({ id: S.String }),
       run: ({ id }) =>
         refusing(async () => {
-          found(id)
+          await found(id)
           return { stopped: await manager.stop(id) }
         }),
     }),
@@ -195,8 +193,8 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "browsers/:id/address",
       input: S.Struct({ id: S.String }),
-      run: ({ id }) => {
-        found(id)
+      run: async ({ id }) => {
+        await found(id)
         return { url: cdpAddress(deps.localBase(), id, deps.tokens.token(id, "admin")) }
       },
     }),

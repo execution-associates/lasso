@@ -40,7 +40,7 @@ The session that wrote the change is the worst one to judge it, so a reviewer th
 
 - **Docs, copy, release notes, comments only:** no review; go on to verify.
 - **Ordinary changes:** one fresh-context review. Run the `code-review` skill at `medium` on the branch, or start a subagent that gets only the diff and this repo's CLAUDE.md, never this conversation's reasoning. Fix what it confirms, commit, and note what you dismissed and why.
-- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, `lasso.db` migrations, `deploy.sh` or `install.sh`. Review at `high`, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
+- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, database migrations (`schema.ts`, chat's `db.ts`), `deploy.sh` or `install.sh`. Review at `high`, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
 
 ## 3. Verify
 

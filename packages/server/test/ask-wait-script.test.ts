@@ -5,13 +5,14 @@ import { afterAll, expect, test } from "bun:test"
 import { join } from "node:path"
 import { AgentAsks, type Asker } from "../src/agent-asks.ts"
 import { serveAgentAsks } from "../src/agent-asks-http.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 
 const script = join(import.meta.dir, "../../../scripts/lasso-ask-wait")
 const askScript = join(import.meta.dir, "../../../scripts/lasso-ask")
 const OMP_SESSION = "2026-11-29T20-00-00-000Z_0123456789abcdef"
 // A short hold, so the test need not wait long for a line a dead client took with it.
-const asks = new AgentAsks(openStore(":memory:"), { undoMs: 60_000, ackMs: 600 })
+const db = await memoryStore()
+const asks = new AgentAsks(db, { undoMs: 60_000, ackMs: 600 })
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
@@ -24,11 +25,14 @@ const server = Bun.serve({
       pushes: () => true,
     })) ?? new Response("not found", { status: 404 }),
 })
-afterAll(() => server.stop(true))
+afterAll(async () => {
+  server.stop(true)
+  await db.close()
+})
 
 const agent: Asker = { address: "t7", title: "Sweep", session: "aaaaaaaa-1111-2222" }
-const ask = (question: string) =>
-  asks.create(agent, { question, options: [{ label: "Yes" }, { label: "No" }] }).ask.id
+const ask = async (question: string) =>
+  (await asks.create(agent, { question, options: [{ label: "Yes" }, { label: "No" }] })).ask.id
 
 /** The script, running: what it has printed so far, and a wait for a line count. */
 const run = (...args: string[]) => {
@@ -72,16 +76,16 @@ const run = (...args: string[]) => {
 /** Waits until lasso has the acknowledgement the script sends after it prints. */
 const delivered = async (id: string) => {
   const end = Date.now() + 5000
-  while (asks.deliveryOf(id) === null && Date.now() < end) await Bun.sleep(25)
-  return asks.deliveryOf(id)?.via
+  while ((await asks.deliveryOf(id)) === null && Date.now() < end) await Bun.sleep(25)
+  return (await asks.deliveryOf(id))?.via
 }
 
 test("lasso-ask-wait <id> prints the ask's line once it is settled, acknowledges it and exits", async () => {
-  const id = ask("Merge?")
+  const id = await ask("Merge?")
   const waiting = run(id)
   await Bun.sleep(150)
   expect(waiting.lines()).toEqual([])
-  asks.answer(id, { choice: "yes" })
+  await asks.answer(id, { choice: "yes" })
   expect(await waiting.child.exited).toBe(0)
   await waiting.done
   expect(waiting.lines()).toEqual([`${id} answered yes Yes`])
@@ -94,21 +98,21 @@ test("lasso-ask-wait <id> prints the ask's line once it is settled, acknowledges
 })
 
 test("lasso-ask-wait --mine, stopped and started again: the answer that landed in between is printed, none twice, --new or not", async () => {
-  const [a, b, c] = [ask("A?"), ask("B?"), ask("C?")] as [string, string, string]
+  const [a, b, c] = [await ask("A?"), await ask("B?"), await ask("C?")] as [string, string, string]
   const first = run("--mine")
   await Bun.sleep(150)
-  asks.answer(a, { choice: "yes" })
+  await asks.answer(a, { choice: "yes" })
   expect(await first.until(1)).toEqual([`${a} answered yes Yes`])
   expect(await delivered(a)).toBe("pull")
   // The Monitor's time ran out. The person answers while nothing waits, or
   // worse: while the dead script's request is still open and takes the line
   // with it. Unacknowledged, lasso hands it out again.
   await first.stop()
-  asks.answer(b, { other: "not  yet" })
+  await asks.answer(b, { other: "not  yet" })
   // Started again with --new, which once skipped everything settled so far.
   const second = run("--mine", "--new")
   expect(await second.until(1, 15_000)).toEqual([`${b} answered - not yet`])
-  asks.answer(c, { choice: "no" })
+  await asks.answer(c, { choice: "no" })
   expect(await second.until(2)).toEqual([`${b} answered - not yet`, `${c} answered no No`])
   expect(await delivered(c)).toBe("pull")
   await second.stop()
@@ -165,7 +169,7 @@ test("lasso-ask files an ask as its terminal, whatever the question holds, and l
   expect(filed.code).toBe(0)
   expect(filed.json).toMatchObject({ state: "open", delivery: "push" })
   const id = filed.json.ask_id as string
-  const view = asks.get(id)
+  const view = await asks.get(id)
   expect(view).toMatchObject({
     question,
     why: "It's ready: a=b&c=d",
@@ -178,8 +182,8 @@ test("lasso-ask files an ask as its terminal, whatever the question holds, and l
     agent: { address: "t5", source: "tool" },
   })
   expect(view.deadline).toBeDefined()
-  expect(asks.quiet(id)).toBe(true)
-  expect(asks.sessionOf(id)).toBe(OMP_SESSION)
+  expect(await asks.quiet(id)).toBe(true)
+  expect(await asks.sessionOf(id)).toBe(OMP_SESSION)
   // The same key while it is open: the same ask.
   expect((await lassoAsk("t5", "Again?", "--key", "ship")).json.ask_id).toBe(id)
   // get, list and withdraw are the agent's own.

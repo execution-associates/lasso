@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Bot } from "@lasso/protocol"
 import {
   ClaudeUpdates,
@@ -13,7 +14,12 @@ import {
   versionIn,
 } from "../src/claude-updates.ts"
 import { botArgv } from "../src/bots.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
+
+const dbs: Db[] = []
+afterEach(async () => {
+  await Promise.all(dbs.splice(0).map((db) => db.close()))
+})
 
 const bot = (name: string, change: Partial<Bot> = {}): Bot => ({
   name,
@@ -36,8 +42,9 @@ const bot = (name: string, change: Partial<Bot> = {}): Bot => ({
 
 // What each machine answers, as herdr-core's machine.exec would: the script
 // run on it and its output.
-function world(options: { bots: Array<Bot>; now: number; enabled?: boolean }) {
-  const db = openStore(":memory:")
+async function world(options: { bots: Array<Bot>; now: number; enabled?: boolean }) {
+  const db = await memoryStore()
+  dbs.push(db)
   const restarts: Array<{ name: string; session: string | undefined }> = []
   const execs: Array<{ machine: string | null; argv: ReadonlyArray<string> }> = []
   // pid -> what its claude reports.
@@ -46,7 +53,7 @@ function world(options: { bots: Array<Bot>; now: number; enabled?: boolean }) {
   let clock = options.now
   const updates = new ClaudeUpdates({
     db,
-    bots: () => options.bots,
+    bots: async () => options.bots,
     restart: async (name, session) => {
       restarts.push({ name, session })
     },
@@ -76,7 +83,7 @@ function world(options: { bots: Array<Bot>; now: number; enabled?: boolean }) {
     now: () => clock,
   })
   if (options.enabled !== false) {
-    updates.update({ enabled: true, time: "04:00", timezone: "America/Los_Angeles" })
+    await updates.update({ enabled: true, time: "04:00", timezone: "America/Los_Angeles" })
   }
   return {
     db,
@@ -180,16 +187,16 @@ test("the window opens at the chosen time in the chosen zone and lasts three hou
   expect(nextRun(s, inWindow)).toBe(Date.UTC(2026, 10, 30, 12, 0))
 })
 
-test("settings: off by default, validated, merged", () => {
-  const { updates } = world({ bots: [], now: inWindow, enabled: false })
-  expect(updates.settings().enabled).toBe(false)
-  expect(updates.settings().time).toBe("04:00")
-  expect(() => updates.update({ time: "4am" })).toThrow("HH:MM")
-  expect(() => updates.update({ timezone: "Mars/Olympus" })).toThrow("IANA")
-  updates.update({ timezone: "Europe/Berlin" })
-  expect(updates.settings()).toMatchObject({ enabled: false, timezone: "Europe/Berlin" })
-  updates.update({ enabled: true })
-  expect(updates.settings()).toMatchObject({
+test("settings: off by default, validated, merged", async () => {
+  const { updates } = await world({ bots: [], now: inWindow, enabled: false })
+  expect((await updates.settings()).enabled).toBe(false)
+  expect((await updates.settings()).time).toBe("04:00")
+  await expect(updates.update({ time: "4am" })).rejects.toThrow("HH:MM")
+  await expect(updates.update({ timezone: "Mars/Olympus" })).rejects.toThrow("IANA")
+  await updates.update({ timezone: "Europe/Berlin" })
+  expect(await updates.settings()).toMatchObject({ enabled: false, timezone: "Europe/Berlin" })
+  await updates.update({ enabled: true })
+  expect(await updates.settings()).toMatchObject({
     enabled: true,
     time: "04:00",
     timezone: "Europe/Berlin",
@@ -198,7 +205,7 @@ test("settings: off by default, validated, merged", () => {
 
 test("the daily run restarts one idle bot a pass onto its own session, and records it", async () => {
   const bots = [bot("a"), bot("b")]
-  const w = world({ bots, now: inWindow })
+  const w = await world({ bots, now: inWindow })
   w.running.set("a", "2.1.326")
   w.running.set("b", "2.1.326")
   w.installed.set("", "2.1.332")
@@ -209,14 +216,14 @@ test("the daily run restarts one idle bot a pass onto its own session, and recor
     { name: "a", session: "s-a" },
     { name: "b", session: "s-b" },
   ])
-  const record = claudeCodeOf(w.db, "a")
+  const record = await claudeCodeOf(w.db, "a")
   expect(record).toMatchObject({ running: "2.1.326", installed: "2.1.332", latest: "2.1.340" })
   expect(record?.updated).toMatchObject({ from: "2.1.326", to: "2.1.332" })
   // Back on the new version: the next pass reads it for its page, and restarts nothing again.
   w.running.set("a", "2.1.332")
   await w.pass()
   expect(w.restarts.length).toBe(2)
-  expect(claudeCodeOf(w.db, "a")).toMatchObject({ running: "2.1.332", installed: "2.1.332" })
+  expect(await claudeCodeOf(w.db, "a")).toMatchObject({ running: "2.1.332", installed: "2.1.332" })
 })
 
 test("a busy bot is tried again until it is idle; a current, stopped or held one is left alone", async () => {
@@ -227,7 +234,7 @@ test("a busy bot is tried again until it is idle; a current, stopped or held one
     bot("stopped", { held: true, terminal: null }),
     bot("held", { hold: { until: null, reason: "maintenance" } }),
   ]
-  const w = world({ bots, now: inWindow })
+  const w = await world({ bots, now: inWindow })
   w.running.set("busy", "2.1.326")
   w.running.set("current", "2.1.332")
   w.running.set("held", "2.1.326")
@@ -241,13 +248,13 @@ test("a busy bot is tried again until it is idle; a current, stopped or held one
 })
 
 test("outside the window, or with the setting off, nothing is read or restarted", async () => {
-  const w = world({ bots: [bot("a")], now: Date.UTC(2026, 10, 29, 20, 0) })
+  const w = await world({ bots: [bot("a")], now: Date.UTC(2026, 10, 29, 20, 0) })
   w.running.set("a", "2.1.326")
   w.installed.set("", "2.1.332")
   await w.pass()
   expect(w.restarts).toEqual([])
   expect(w.execs).toEqual([])
-  const off = world({ bots: [bot("a")], now: inWindow, enabled: false })
+  const off = await world({ bots: [bot("a")], now: inWindow, enabled: false })
   off.running.set("a", "2.1.326")
   off.installed.set("", "2.1.332")
   await off.pass()
@@ -256,7 +263,7 @@ test("outside the window, or with the setting off, nothing is read or restarted"
 
 test("a bot on another machine is read there, against that machine's install", async () => {
   const bots = [bot("far", { machine: "macmini", terminal: "macmini/t2" })]
-  const w = world({ bots, now: inWindow })
+  const w = await world({ bots, now: inWindow })
   w.running.set("far", "2.1.326")
   w.installed.set("macmini", "2.1.332")
   await w.pass()
@@ -266,7 +273,7 @@ test("a bot on another machine is read there, against that machine's install", a
 
 test("the view is a dry run: what each bot would do, nothing restarted", async () => {
   const bots = [bot("a"), bot("b", { status: { state: "working", kind: null, msg: null } })]
-  const w = world({ bots, now: inWindow })
+  const w = await world({ bots, now: inWindow })
   w.running.set("a", "2.1.326")
   w.running.set("b", "2.1.326")
   w.installed.set("", "2.1.332")

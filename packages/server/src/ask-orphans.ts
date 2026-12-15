@@ -60,7 +60,7 @@ export class AskOrphans {
     const grace = this.deps.graceMs ?? 30_000
     const present = new Set(terminals.map((one) => one.address))
     const machines = new Set(terminals.map((one) => machineOf(one.address)))
-    const open = this.deps.asks.openFiled()
+    const open = await this.deps.asks.openFiled()
 
     const due = open.filter((ask) => {
       if (ask.terminal === "" || present.has(ask.terminal)) return false
@@ -94,7 +94,7 @@ export class AskOrphans {
         continue
       }
       try {
-        this.deps.asks.withdraw({ address: ask.terminal, title: ask.title }, ask.id)
+        await this.deps.asks.withdraw({ address: ask.terminal, title: ask.title }, ask.id)
         withdrawn.push(ask.id)
         this.deps.log?.(`asks: withdrew ${ask.id}: its agent ${ask.terminal} is gone`)
       } catch {

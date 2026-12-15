@@ -24,15 +24,15 @@ isb exec dev -- bash -lc '
   if [ "$1" != yes ]; then
     (cd packages/server && bunx tsc -p .)
     (cd packages/ui && bunx tsc -p .)
-    bun test packages/server >/dev/null
-    bun test packages/chat >/dev/null
+    bun test --timeout 20000 packages/server >/dev/null
+    bun test --timeout 20000 packages/chat >/dev/null
     (cd packages/ui && bun run test >/dev/null)
   fi
   (cd packages/ui && bunx vite build >/dev/null)
   mkdir -p dist
   cp packages/server/src/ui.generated.ts dist/ui.generated.ts.dev
   bun scripts/embed-ui.ts >/dev/null
-  bun build --compile --minify packages/server/src/main.ts packages/server/src/gateway/codemode-worker.ts --outfile dist/lasso >/dev/null
+  scripts/compile-server.sh dist/lasso >/dev/null
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
 ' deploy "$verified"

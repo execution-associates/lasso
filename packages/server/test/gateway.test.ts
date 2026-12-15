@@ -18,22 +18,22 @@ import { type Fields, modern, modernParams, mirrors, prefix } from "../src/gatew
 import { keyOf, owner, type Caller } from "../src/gateway/registry.ts"
 import { readSecret, writeSecret } from "../src/secrets.ts"
 import { serveMcp } from "../src/mcp.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import { output, tool, upstream, uri as fixtureUri } from "./gateway-fixture.ts"
 
-const clean: Array<() => void> = []
-afterEach(() => {
-  for (const fn of clean.splice(0)) fn()
+const clean: Array<() => unknown> = []
+afterEach(async () => {
+  for (const fn of clean.splice(0)) await fn()
 })
 const local = "http://127.0.0.1:8290"
-function world(codeTimeoutMs = 60000) {
-  const db = openStore(":memory:"),
+async function world(codeTimeoutMs = 60000) {
+  const db = await memoryStore(),
     fake = upstream()
-  clean.push(() => {
+  clean.push(async () => {
     void fake.stop()
-    db.close()
+    await db.close()
   })
-  const gateway = new Gateway(db, {
+  const gateway = await Gateway.open(db, {
     allowLocalHttp: true,
     origins: () => [local, "https://self.example"],
     syncMs: 500,
@@ -43,7 +43,7 @@ function world(codeTimeoutMs = 60000) {
   })
   const registry = gateway.registry
   // Bots start restricted here, so each test says what one is given.
-  registry.settings({ botsDefault: "custom" })
+  await registry.saveSettings({ botsDefault: "custom" })
   const config = (id: string, extra: Partial<GatewayInput> = {}): GatewayInput => ({
     id,
     name: id,
@@ -86,9 +86,9 @@ function world(codeTimeoutMs = 60000) {
   }
 }
 test("transparent JSON and SSE preserve the catalog and tool output, including pagination and session recovery", async () => {
-  const { rpc, save, fake } = world()
+  const { rpc, save, fake } = await world()
   for (const id of ["json", "sse"]) {
-    save(id)
+    await save(id)
     const path = `/gw/s/${id}/mcp`
     expect((await rpc("initialize", { protocolVersion: "2025-03-26" }, path)).result).toMatchObject(
       {
@@ -112,9 +112,9 @@ test("transparent JSON and SSE preserve the catalog and tool output, including p
   expect(fake.state.deletes).toBeGreaterThan(0)
 })
 test("aggregate namespaces tools and prompts and round trips opaque URIs and templates", async () => {
-  const { rpc, save } = world()
-  save("ok")
-  save("modern")
+  const { rpc, save } = await world()
+  await save("ok")
+  await save("modern")
   expect((await rpc("tools/list")).result.tools.map((t: Fields) => t.name)).toEqual([
     "modern_look_up",
     "modern_write",
@@ -137,8 +137,8 @@ test("aggregate namespaces tools and prompts and round trips opaque URIs and tem
   expect((await rpc("resources/read", { uri: wrapped })).result.contents[0].uri).toBe(wrapped)
 })
 test("modern discovery and header validation", async () => {
-  const { rpc, save } = world()
-  save("modern")
+  const { rpc, save } = await world()
+  await save("modern")
   const result = await rpc(
     "server/discover",
     modernParams({}),
@@ -156,20 +156,20 @@ test("modern discovery and header validation", async () => {
   ).toBe(-32022)
 })
 test("bot and agent grants filter discovery and calls, with explicit grants overriding agent defaults", async () => {
-  const { rpc, save, gateway, registry, request, fake } = world()
-  registry.settings({ agentsDefault: "custom" })
-  save("one")
-  save("two")
+  const { rpc, save, gateway, registry, request, fake } = await world()
+  await registry.saveSettings({ agentsDefault: "custom" })
+  await save("one")
+  await save("two")
   const bot = { ...owner, principal: "bot:j" },
     agent = { ...owner, principal: "agent:h/t2" }
   const path = "/gw/s/one/mcp"
   expect((await gatewayRoute(request("tools/list", {}, path), gateway, bot)).status).toBe(404)
-  registry.set({ principal: "agents", kind: "server", target: "one", tools: null })
+  await registry.set({ principal: "agents", kind: "server", target: "one", tools: null })
   expect((await rpc("tools/list", {}, "/gw/mcp", bot)).result.tools).toEqual([])
   expect((await rpc("tools/list", {}, path, agent)).result.tools).toHaveLength(2)
-  registry.set({ principal: agent.principal, kind: "server", target: "two", tools: [] })
+  await registry.set({ principal: agent.principal, kind: "server", target: "two", tools: [] })
   expect((await rpc("tools/list", {}, "/gw/mcp", agent)).result.tools).toEqual([])
-  const grant = registry.set({
+  const grant = await registry.set({
     principal: bot.principal,
     kind: "server",
     target: "one",
@@ -180,16 +180,16 @@ test("bot and agent grants filter discovery and calls, with explicit grants over
   expect((await rpc("tools/call", { name: "two_look_up" }, "/gw/mcp", bot)).error).toBeDefined()
   expect(fake.state.calls).toBe(0)
   expect((await rpc("tools/list")).result.tools).toHaveLength(4)
-  registry.revoke(grant)
+  await registry.revoke(grant)
   expect((await rpc("tools/list", {}, "/gw/mcp", bot)).result.tools).toEqual([])
 })
 test("slow, failed, disabled and unauthenticated servers are omitted, healthy catalogs stay cached", async () => {
-  const { save, rpc, gateway, fake } = world()
-  save("hang")
-  save("ok")
-  save("off", { enabled: false })
-  const down = save("down"),
-    bad = save("bearer", { auth: "bearer", bearer: "private-wrong" })
+  const { save, rpc, gateway, fake } = await world()
+  await save("hang")
+  await save("ok")
+  await save("off", { enabled: false })
+  const down = await save("down"),
+    bad = await save("bearer", { auth: "bearer", bearer: "private-wrong" })
   const start = Date.now()
   expect((await rpc("tools/list")).result.tools).toHaveLength(2)
   expect(Date.now() - start).toBeLessThan(2000)
@@ -199,7 +199,7 @@ test("slow, failed, disabled and unauthenticated servers are omitted, healthy ca
   expect(fake.state.sessions).toBe(1)
 })
 test("self routes and insecure URLs are refused, credentials never migrate to another URL or principal", async () => {
-  const { save, registry, gateway, db, config } = world()
+  const { save, registry, gateway, db, config } = await world()
   for (const url of [
     local + "/mcp",
     "https://localhost:8290/gw/mcp",
@@ -209,25 +209,31 @@ test("self routes and insecure URLs are refused, credentials never migrate to an
     "https://a:b@example.org/",
     "https://example.org/?key=abc",
   ])
-    expect(() => save("bad", { url })).toThrow()
-  for (const id of ["bad_id", "skills", "_local"]) expect(() => save(id)).toThrow()
-  expect(() =>
-    new Gateway(db, { origins: () => [] }).registry.save(config("ok"), owner.user),
-  ).toThrow()
+    await expect(save("bad", { url })).rejects.toThrow()
+  for (const id of ["bad_id", "skills", "_local"]) await expect(save(id)).rejects.toThrow()
+  await expect(
+    (await Gateway.open(db, { origins: () => [] })).registry.save(config("ok"), owner.user),
+  ).rejects.toThrow()
   const input = { auth: "bearer", bearer: "private-typed", mode: "per_user" } as const
-  const s = save("bearer", input)
+  const s = await save("bearer", input)
   expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
   expect((await gateway.refresh(s, "user@example.org")).status).toBe("needs_auth")
-  const other = save("headers", { auth: "headers", headers: { "X-Key": "private-typed" } })
+  const other = await save("headers", { auth: "headers", headers: { "X-Key": "private-typed" } })
   expect((await gateway.refresh(other, owner.user)).status).toBe("connected")
   expect(JSON.stringify(registry.all())).not.toContain("private-")
-  const changed = save("bearer", { auth: "bearer", mode: "per_user", url: "https://other.example" })
+  const changed = await save("bearer", {
+    auth: "bearer",
+    mode: "per_user",
+    url: "https://other.example",
+  })
   expect(gateway.view(changed, owner.user).secretSet).toBe(false)
 })
-test("listener roles and bot token precedence", () => {
-  const { db } = world(),
-    tokens = new BotToolTokens(db),
-    token = tokens.keep("j")
+test("listener roles and bot token precedence", async () => {
+  const { db } = await world()
+  const tokens = new BotToolTokens(db)
+  const token = await tokens.keep("j")
+  // The listener reads a bot's token from the database before it decides (main.ts).
+  const named = await tokens.botOf(token)
   const who = (
     role: "access" | "local" | "bots",
     headers: HeadersInit = {},
@@ -238,7 +244,7 @@ test("listener roles and bot token precedence", () => {
       role,
       { email, commonName: "" },
       ["admin@example.org"],
-      (t) => tokens.botOf(t),
+      (t) => (t === token ? named : undefined),
     )
   const bot = { authorization: `Bearer ${token}`, "X-Lasso-Terminal": "t4" }
   expect(who("local")).toEqual(owner)
@@ -252,7 +258,7 @@ test("listener roles and bot token precedence", () => {
   expect(who("local", { authorization: "Bearer lbt_bad" })).toBeUndefined()
 })
 test("gateway actions over /api and lasso's own MCP redact credentials, refuse non-admins and preserve unrelated tools", async () => {
-  const { gateway, request, config } = world(),
+  const { gateway, request, config } = await world(),
     actions = gatewayActions(gateway)
   const put = (caller: Caller, body: unknown) =>
     gatewayContext.run(caller, async () => {
@@ -308,11 +314,11 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
 })
 for (const manual of [false, true])
   test(`OAuth ${manual ? "manual" : "DCR"}, PKCE, callback state, concurrent refresh and needs-auth`, async () => {
-    const { gateway, fake, save, registry, db } = world()
+    const { gateway, fake, save, registry, db } = await world()
     let clock = Date.now()
     registry.options.now = () => clock
     fake.state.expire = !manual
-    const s = save("oauth", {
+    const s = await save("oauth", {
       auth: "oauth",
       mode: "per_user",
       scopes: ["read"],
@@ -381,7 +387,7 @@ for (const manual of [false, true])
     expect(ended.status).toBe("needs_auth")
     expect(ended.message).toContain("invalid_grant")
     expect(ended.secretSet).toBe(true)
-    expect(JSON.parse(readSecret(db, key)!).ended).toBe(ended.message)
+    expect(JSON.parse((await readSecret(db, key))!).ended).toBe(ended.message)
     // An ended sign-in is not refreshed again, even by a new lasso on the same database.
     registry.invalidate(s.id)
     clock += 60000
@@ -392,15 +398,15 @@ for (const manual of [false, true])
     fake.state.fail = false
     expect((await gateway.refresh(s, user)).status).toBe("connected")
     expect(gateway.view(s, user).message).toBe("connected")
-    expect(JSON.parse(readSecret(db, key)!).ended).toBeUndefined()
+    expect(JSON.parse((await readSecret(db, key))!).ended).toBeUndefined()
     const cancelled = await start()
-    registry.disconnect(s, user)
+    await registry.disconnect(s, user)
     expect((await callback(cancelled)).status).toBe(400)
   })
 
 test("a legacy SSE tool call forwards matching progress before the final result", async () => {
-  const { request, gateway, save } = world()
-  save("sse")
+  const { request, gateway, save } = await world()
+  await save("sse")
   const response = await gatewayRoute(
     request("tools/call", { name: tool.name, _meta: { progressToken: 7 } }, "/gw/s/sse/mcp", {
       accept: "application/json, text/event-stream",
@@ -418,12 +424,12 @@ test("a legacy SSE tool call forwards matching progress before the final result"
 })
 
 test("header references resolve at use and server deletion clears grants and credentials", async () => {
-  const { save, gateway, registry, db } = world()
-  const s = save("headers", {
+  const { save, gateway, registry, db } = await world()
+  const s = await save("headers", {
     auth: "headers",
     headers: { "X-Key": "env:LASSO_TEST_GATEWAY_ROTATION" },
   })
-  registry.set({ principal: "agents", kind: "server", target: s.id, tools: null })
+  await registry.set({ principal: "agents", kind: "server", target: s.id, tools: null })
   try {
     process.env.LASSO_TEST_GATEWAY_ROTATION = "private-old"
     expect((await gateway.refresh(s, owner.user)).status).toBe("needs_auth")
@@ -432,19 +438,19 @@ test("header references resolve at use and server deletion clears grants and cre
     expect(JSON.stringify(gateway.view(s, owner.user))).not.toContain("LASSO_TEST_GATEWAY_ROTATION")
     process.env.LASSO_TEST_GATEWAY_ROTATION = "private-replaced"
     expect(await gateway.callTool(owner, s.id, "look_up", {})).toEqual(output)
-    const changed = save("headers", { auth: "headers" })
+    const changed = await save("headers", { auth: "headers" })
     expect((await gateway.refresh(changed, owner.user)).status).toBe("needs_auth")
-    registry.remove(s.id)
+    await registry.remove(s.id)
     expect(registry.grants()).toEqual([])
-    expect(db.query("SELECT name FROM secrets WHERE name GLOB 'gateway:*'").all()).toEqual([])
+    expect(await db.all("SELECT name FROM secrets WHERE name LIKE 'gateway:%'")).toEqual([])
   } finally {
     delete process.env.LASSO_TEST_GATEWAY_ROTATION
   }
 })
 
 test("one person's OAuth callback and disconnect leave another pending connection intact", async () => {
-  const { fake, save, gateway, registry } = world()
-  const s = save("oauth", { auth: "oauth", mode: "per_user" })
+  const { fake, save, gateway, registry } = await world()
+  const s = await save("oauth", { auth: "oauth", mode: "per_user" })
   const alice = "first@example.org",
     bob = "second@example.org"
   const connections = await Promise.all(
@@ -462,7 +468,7 @@ test("one person's OAuth callback and disconnect leave another pending connectio
     )
   }
   expect(await complete(0, alice)).toBe(true)
-  registry.disconnect(s, alice)
+  await registry.disconnect(s, alice)
   expect(await complete(1, bob)).toBe(true)
   expect(gateway.view(s, alice).secretSet).toBe(false)
   expect(gateway.view(s, bob).secretSet).toBe(true)
@@ -488,13 +494,13 @@ const skillsPath = "/gw/skills/mcp",
 const bot = { ...owner, principal: "bot:j" },
   agent = { ...owner, principal: "agent:t1" }
 test("skills discovery, direct get, byte digests, directories, traversal and grants", async () => {
-  const { gateway, registry, rpc, save } = world()
+  const { gateway, registry, rpc, save } = await world()
   const root = (await gateway.skills.list()).roots[0]!,
     dir = skill(root, "demo")
   mkdirSync(join(dir, "refs", "empty"), { recursive: true })
   writeFileSync(join(dir, "refs", "a b.txt"), "héllo\r\n")
   await gateway.skills.setRoots([root])
-  save("ok")
+  await save("ok")
   const capabilities = { resources: {}, extensions: { [extension]: { directoryRead: true } } }
   expect(
     (await rpc("initialize", { protocolVersion: "2025-11-25" }, skillsPath)).result.capabilities,
@@ -567,25 +573,25 @@ test("skills discovery, direct get, byte digests, directories, traversal and gra
     for (const method of ["skills/get", "resources/read", "resources/directory/read"])
       expect((await rpc(method, { uri: path })).error.code).toBe(-32602)
   expect((await rpc("skills/list", {}, skillsPath, bot)).result.skills).toEqual([])
-  registry.set({ principal: "agents", kind: "skill", target: "demo", tools: null })
+  await registry.set({ principal: "agents", kind: "skill", target: "demo", tools: null })
   expect(gateway.skills.granted(agent.principal)).toEqual([
     { name: "demo", description: "Example", dir },
   ])
-  registry.set({ principal: agent.principal, kind: "server", target: "ok", tools: null })
+  await registry.set({ principal: agent.principal, kind: "server", target: "ok", tools: null })
   expect((await rpc("skills/get", { uri }, skillsPath, agent)).error.code).toBe(-32602)
   expect((await rpc("resources/read", { uri }, skillsPath, bot)).error.code).toBe(-32602)
-  const grant = registry.set({
+  const grant = await registry.set({
     principal: bot.principal,
     kind: "skill",
     target: "demo",
     tools: null,
   })
   expect((await rpc("skills/get", { uri }, skillsPath, bot)).result).toEqual(got)
-  registry.revoke(grant)
+  await registry.revoke(grant)
   expect(gateway.skills.granted(bot.principal)).toEqual([])
 })
 test("local skill pages are atomic, Claude compatibility problems stay visible and links are refused", async () => {
-  const { gateway, rpc } = world(),
+  const { gateway, rpc } = await world(),
     root = temporary(),
     other = temporary()
   for (let n = 0; n < 101; n++) skill(root, `example-${n}`)
@@ -626,7 +632,7 @@ test("local skill pages are atomic, Claude compatibility problems stay visible a
   expect(seen.size).toBe(104)
 })
 test("skills upstream passes through directly and aggregate rebuilds digests with prefixes", async () => {
-  const { gateway: remote } = world(),
+  const { gateway: remote } = await world(),
     root = temporary()
   skill(root, "demo")
   await remote.skills.setRoots([root])
@@ -644,8 +650,8 @@ test("skills upstream passes through directly and aggregate rebuilds digests wit
     },
   })
   clean.push(() => void server.stop(true))
-  const { rpc, save, registry } = world()
-  save("source", { url: server.url.origin + skillsPath })
+  const { rpc, save, registry } = await world()
+  await save("source", { url: server.url.origin + skillsPath })
   const direct = "/gw/s/source/mcp",
     original = "skill://demo/SKILL.md",
     uri = "skill://source/demo/SKILL.md"
@@ -680,12 +686,12 @@ test("skills upstream passes through directly and aggregate rebuilds digests wit
   ).toBe(uri)
   expect((await rpc("skills/list", {}, skillsPath)).result.skills).toEqual([])
   expect((await rpc("skills/get", { uri }, "/gw/mcp", bot)).error.code).toBe(-32602)
-  registry.set({ principal: bot.principal, kind: "server", target: "source", tools: [] })
+  await registry.set({ principal: bot.principal, kind: "server", target: "source", tools: [] })
   expect((await rpc("skills/get", { uri }, "/gw/mcp", bot)).result.skill).toEqual(entry)
 })
 test("code mode activation and cached details, persisted OAuth origin", async () => {
-  const { gateway, db, registry, save, rpc } = world()
-  save("modern")
+  const { gateway, db, registry, save, rpc } = await world()
+  await save("modern")
   expect(registry.settings()).toEqual({
     agentsDefault: "all",
     botsDefault: "custom",
@@ -701,7 +707,7 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
     ["default_on", [true, true, false]],
     ["enforced", [true, true, true]],
   ] as const) {
-    registry.settings({ codeMode })
+    await registry.saveSettings({ codeMode })
     for (const [i, query] of ["", "?codemode=search_and_execute", "?codemode=off"].entries()) {
       const names = (await rpc("tools/list", {}, "/gw/mcp" + query)).result.tools.map(
         (t: Fields) => t.name,
@@ -724,8 +730,8 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
     ],
     prompts: [{ name: "draft_it", description: "" }],
   })
-  registry.settings({ redirectBase: "https://example.org/" })
-  expect(new Gateway(db, { origins: () => [local] }).registry.settings()).toEqual({
+  await registry.saveSettings({ redirectBase: "https://example.org/" })
+  expect((await Gateway.open(db, { origins: () => [local] })).registry.settings()).toEqual({
     agentsDefault: "all",
     botsDefault: "custom",
     codeMode: "enforced",
@@ -734,7 +740,7 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
     cimd: false,
     callbackUrl: "https://example.org/gw/oauth/callback",
   })
-  const oauth = save("oauth", { auth: "oauth" })
+  const oauth = await save("oauth", { auth: "oauth" })
   expect(
     new URL((await gateway.credentials.start(oauth, owner.user)).authorizationUrl).searchParams.get(
       "redirect_uri",
@@ -742,9 +748,14 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
   ).toBe("https://example.org/gw/oauth/callback")
 })
 test("code search and parallel calls respect grants and contain no host APIs", async () => {
-  const { save, rpc, registry, fake } = world()
-  save("1-demo")
-  registry.set({ principal: bot.principal, kind: "server", target: "1-demo", tools: ["look_up"] })
+  const { save, rpc, registry, fake } = await world()
+  await save("1-demo")
+  await registry.set({
+    principal: bot.principal,
+    kind: "server",
+    target: "1-demo",
+    tools: ["look_up"],
+  })
   const path = "/gw/mcp?codemode=search_and_execute"
   const call = async (kind: string, code: string) => {
     const result = (
@@ -842,11 +853,11 @@ test("compiled Bun executable embeds the code mode WASM runtime", async () => {
 }, 30000)
 
 test("admin actions expose settings, roots and cached server details only to administrators", async () => {
-  const { gateway, save, rpc } = world(),
+  const { gateway, save, rpc } = await world(),
     actions = gatewayActions(gateway),
     root = temporary()
   skill(root, "docs")
-  save("docs")
+  await save("docs")
   await rpc("tools/list")
   const invoke = async (method: string, path: string, input?: Fields, caller: Caller = owner) => {
     const url = new URL(`${local}/api/gateway/${path}`)
@@ -935,8 +946,8 @@ test("sandbox search caps ranked matches, execution caps calls and contexts are 
 })
 
 test("busy guest times out while an unrelated gateway request completes", async () => {
-  const { rpc, save, fake } = world(1500)
-  save("modern")
+  const { rpc, save, fake } = await world(1500)
+  await save("modern")
   const start = performance.now()
   const pending = rpc(
     "tools/call",
@@ -963,17 +974,17 @@ async function until(predicate: () => boolean) {
   expect(predicate()).toBe(true)
 }
 test("defaults for bots and agents, persisted empty overrides and reset", async () => {
-  const { registry, gateway, save, db } = world()
-  registry.settings({ botsDefault: "all" })
+  const { registry, gateway, save, db } = await world()
+  await registry.saveSettings({ botsDefault: "all" })
   const root = temporary()
   skill(root, "demo")
   await gateway.skills.setRoots([root])
-  save("modern")
-  save("disabled", { enabled: false })
+  await save("modern")
+  await save("disabled", { enabled: false })
   const all = { all: true, servers: [{ id: "modern", tools: null }], skills: ["demo"] }
   expect(gateway.access(bot.principal)).toEqual({ ...all, mode: "default" })
   expect(gateway.effective(agent.principal)).toEqual(all)
-  registry.settings({ botsDefault: "custom" })
+  await registry.saveSettings({ botsDefault: "custom" })
   expect(gateway.access(bot.principal)).toEqual({
     mode: "default",
     all: false,
@@ -981,50 +992,57 @@ test("defaults for bots and agents, persisted empty overrides and reset", async 
     skills: [],
   })
   expect(gateway.skills.granted(bot.principal)).toEqual([])
-  const every = registry.set({ principal: "bots", kind: "skill", target: "demo", tools: null })
+  const every = await registry.set({
+    principal: "bots",
+    kind: "skill",
+    target: "demo",
+    tools: null,
+  })
   expect(registry.custom()).toEqual([])
   expect(gateway.skills.granted(bot.principal).map((s) => s.name)).toEqual(["demo"])
-  registry.revoke(every)
-  const grant = registry.set({
+  await registry.revoke(every)
+  const grant = await registry.set({
     principal: bot.principal,
     kind: "server",
     target: "modern",
     tools: ["write"],
   })
   expect(gateway.effective(bot.principal).servers).toEqual([{ id: "modern", tools: ["write"] }])
-  registry.revoke(grant)
-  registry.settings({ botsDefault: "all" })
-  expect(new Gateway(db, registry.options).registry.policy(bot.principal).mode).toBe("custom")
+  await registry.revoke(grant)
+  await registry.saveSettings({ botsDefault: "all" })
+  expect((await Gateway.open(db, registry.options)).registry.policy(bot.principal).mode).toBe(
+    "custom",
+  )
   expect(gateway.effective(bot.principal).servers).toEqual([])
-  registry.setPrincipal(bot.principal, "default")
+  await registry.setPrincipal(bot.principal, "default")
   expect(gateway.effective(bot.principal)).toEqual(all)
   // Access of its own starts from what it had: taking one thing away keeps the rest.
-  registry.own(bot.principal)
-  registry.revoke({ principal: bot.principal, kind: "skill", target: "demo" })
+  await registry.own(bot.principal)
+  await registry.revoke({ principal: bot.principal, kind: "skill", target: "demo" })
   expect(gateway.effective(bot.principal)).toEqual({
     all: false,
     servers: [{ id: "modern", tools: null }],
     skills: [],
   })
-  registry.setPrincipal(bot.principal, "default")
+  await registry.setPrincipal(bot.principal, "default")
   // A row saved under the setting's earlier name keeps its value.
-  registry.storeSetting("portal", { privateBotsDefault: "custom" })
+  await registry.storeSetting("portal", { privateBotsDefault: "custom" })
   expect(registry.settings().botsDefault).toBe("custom")
-  registry.settings({ botsDefault: "all" })
-  registry.settings({ agentsDefault: "custom", botsDefault: "custom" })
-  registry.set({ ...grant, principal: "agents" })
+  await registry.saveSettings({ botsDefault: "all" })
+  await registry.saveSettings({ agentsDefault: "custom", botsDefault: "custom" })
+  await registry.set({ ...grant, principal: "agents" })
   expect(gateway.effective(bot.principal).servers).toEqual([])
   expect(gateway.effective(agent.principal).servers).toEqual([{ id: "modern", tools: ["write"] }])
-  registry.revoke({ ...grant, principal: agent.principal })
+  await registry.revoke({ ...grant, principal: agent.principal })
   expect(gateway.effective(agent.principal).servers).toEqual([])
-  registry.set({ ...grant, principal: agent.principal, tools: null })
-  registry.setPrincipal(agent.principal, "default")
+  await registry.set({ ...grant, principal: agent.principal, tools: null })
+  await registry.setPrincipal(agent.principal, "default")
   expect(registry.grants().map((g) => g.principal)).toEqual(["agents"])
 })
 test("background sync, stale lists and operation failures preserve healthy catalogs", async () => {
-  const { gateway, registry, save, rpc, fake } = world()
+  const { gateway, registry, save, rpc, fake } = await world()
   registry.options.ttlMs = 1
-  const server = save("ok"),
+  const server = await save("ok"),
     view = () => gateway.view(server, owner.user)
   expect(view().status).toBe("syncing")
   await until(() => view().status === "connected")
@@ -1044,8 +1062,8 @@ test("background sync, stale lists and operation failures preserve healthy catal
   expect(fake.state.lists).toBeGreaterThan(2)
 })
 test("legacy errors retain RPC codes and messages in JSON and SSE", async () => {
-  const { gateway, save, request, fake } = world()
-  save("ok")
+  const { gateway, save, request, fake } = await world()
+  await save("ok")
   fake.state.operationError = true
   for (const [method, params] of [
     ["tools/call", { name: "look_up" }],
@@ -1073,8 +1091,8 @@ test("legacy errors retain RPC codes and messages in JSON and SSE", async () => 
   )
 })
 test("cancellation and disconnect abort the matching upstream call", async () => {
-  const { gateway, save, request, fake } = world()
-  save("modern")
+  const { gateway, save, request, fake } = await world()
+  await save("modern")
   fake.state.blockCall = true
   for (const kind of ["cancel", "abort"]) {
     fake.state.cancelled = false
@@ -1118,11 +1136,11 @@ test("stream size limit applies to chunked JSON and SSE before parsing", async (
   }
 })
 test("OAuth skips resource without metadata and keeps client references out of token storage", async () => {
-  const { gateway, save, fake, db } = world()
+  const { gateway, save, fake, db } = await world()
   fake.state.noResource = true
   process.env.GATEWAY_FIXTURE_CLIENT = "private-manual"
   try {
-    const s = save("oauth", {
+    const s = await save("oauth", {
       auth: "oauth",
       clientId: "manual",
       clientSecret: "env:GATEWAY_FIXTURE_CLIENT",
@@ -1141,13 +1159,13 @@ test("OAuth skips resource without metadata and keeps client references out of t
       ),
     ).toBe(true)
     expect(fake.state.resource).toBe("")
-    expect(JSON.stringify(db.query("SELECT * FROM secrets").all())).not.toContain("private-manual")
+    expect(JSON.stringify(await db.all("SELECT * FROM secrets"))).not.toContain("private-manual")
   } finally {
     delete process.env.GATEWAY_FIXTURE_CLIENT
   }
 })
 test("incremental skill snapshots reuse unchanged bytes, detect edits and report linked directories", async () => {
-  const { gateway } = world(),
+  const { gateway } = await world(),
     root = temporary(),
     dir = skill(root, "demo")
   symlinkSync(dir, join(root, "alias"))
@@ -1183,8 +1201,8 @@ test("sandbox isolates prototype changes, malformed arguments and synchronous di
   const pending = Array.from({ length: 4 }, () => sandbox("while(true){}", [], undefined, 100))
   expect(await sandbox("return 1", [])).toMatchObject({ status: "error", error: "busy" })
   await Promise.all(pending)
-  const { rpc, save, fake } = world()
-  save("modern")
+  const { rpc, save, fake } = await world()
+  await save("modern")
   fake.state.toolError = true
   const result = await rpc(
     "tools/call",
@@ -1212,8 +1230,8 @@ test("code mode indexes 2,000 full definitions without a single oversized messag
 })
 
 test("updated listener origins also block existing upstreams", async () => {
-  const { registry, save, fake, gateway } = world()
-  const s = save("modern")
+  const { registry, save, fake, gateway } = await world()
+  const s = await save("modern")
   await gateway.catalog(s, owner.user)
   registry.options.origins = () => [
     local,
@@ -1221,14 +1239,14 @@ test("updated listener origins also block existing upstreams", async () => {
     "https://secondary.example",
     fake.url,
   ]
-  expect(() => save("blocked", { url: "https://secondary.example/mcp" })).toThrow()
+  await expect(save("blocked", { url: "https://secondary.example/mcp" })).rejects.toThrow()
   await expect(gateway.callTool(owner, s.id, "look_up", {})).rejects.toThrow("outside lasso")
   expect(fake.state.calls).toBe(0)
 })
 
 test("OAuth honors Cloudflare challenges, slash and segment boundaries, and registration policy", async () => {
-  const { save, gateway, fake } = world()
-  const s = save("oauth", { auth: "oauth" })
+  const { save, gateway, fake } = await world()
+  const s = await save("oauth", { auth: "oauth" })
   const start = () => gateway.credentials.start(s, owner.user)
   fake.state.cloudflare = true
   fake.state.advertised = "/oauth/"
@@ -1255,13 +1273,13 @@ test("OAuth honors Cloudflare challenges, slash and segment boundaries, and regi
   expect(new URL((await start()).authorizationUrl).searchParams.get("resource")).toBe(
     fake.url + "/",
   )
-  expect(() => save("oauth", { auth: "oauth", authParams: { state: "override" } })).toThrow(
+  await expect(save("oauth", { auth: "oauth", authParams: { state: "override" } })).rejects.toThrow(
     "reserved",
   )
 })
 test("OAuth explains unavailable registration over HTTP and on the server row", async () => {
-  const { save, gateway, fake } = world()
-  const s = save("oauth", { auth: "oauth" })
+  const { save, gateway, fake } = await world()
+  const s = await save("oauth", { auth: "oauth" })
   fake.state.registration = false
   const url = new URL(local + "/api/gateway/servers/oauth/connect")
   const response = await gatewayContext.run(owner, () =>
@@ -1283,7 +1301,7 @@ test("OAuth explains unavailable registration over HTTP and on the server row", 
   })
 })
 test("CIMD is public only at its exact GET/HEAD path and takes priority over registration", async () => {
-  const { save, registry, gateway, fake } = world()
+  const { save, registry, gateway, fake } = await world()
   const health = new Health(async () => true)
   const listener = Bun.serve({
     hostname: "127.0.0.1",
@@ -1305,7 +1323,7 @@ test("CIMD is public only at its exact GET/HEAD path and takes priority over reg
   })
   const base = listener.url.origin
   const id = base + "/gw/oauth/client-metadata.json"
-  registry.settings({ redirectBase: base, cimd: true })
+  await registry.saveSettings({ redirectBase: base, cimd: true })
   const response = await fetch(id)
   expect(response.headers.get("cache-control")).toContain("public")
   expect(await response.json()).toEqual({
@@ -1321,7 +1339,7 @@ test("CIMD is public only at its exact GET/HEAD path and takes priority over reg
   expect((await fetch(id + "/")).status).toBe(403)
   expect((await fetch(base + "/gw/oauth/callback")).status).toBe(403)
   expect(await checkClientMetadata(registry)).toEqual({ ok: true, status: 200, problem: "" })
-  const s = save("oauth", { auth: "oauth" })
+  const s = await save("oauth", { auth: "oauth" })
   fake.state.registration = false
   fake.state.cimd = true
   fake.state.documentId = id
@@ -1336,10 +1354,10 @@ test("CIMD is public only at its exact GET/HEAD path and takes priority over reg
     ),
   ).toBe(true)
   fake.state.registration = true
-  registry.settings({ clientMetadataUrl: base + "/external" })
+  await registry.saveSettings({ clientMetadataUrl: base + "/external" })
   expect(await checkClientMetadata(registry)).toMatchObject({ ok: false, status: 403 })
   expect((await start()).get("client_id")).toBe(base + "/external")
-  const manual = save("oauth", { auth: "oauth", clientId: "manual" })
+  const manual = await save("oauth", { auth: "oauth", clientId: "manual" })
   expect(
     new URL(
       (await gateway.credentials.start(manual, owner.user)).authorizationUrl,
@@ -1362,7 +1380,7 @@ test("oversized code mode definitions omit their schema and leave neighboring se
 })
 
 test("a stalled initial skill scan doesn't block startup and provisioning reads an empty snapshot", async () => {
-  const { gateway } = world()
+  const { gateway } = await world()
   const list = gateway.skills.list.bind(gateway.skills)
   const gate = Promise.withResolvers<void>()
   gateway.skills.list = async () => {
@@ -1371,7 +1389,12 @@ test("a stalled initial skill scan doesn't block startup and provisioning reads 
   }
   await gateway.skills.warm(5)
   expect(gateway.effective("agents").skills).toEqual([])
-  gateway.registry.set({ principal: "agent:t1", kind: "skill", target: "sample", tools: null })
+  await gateway.registry.set({
+    principal: "agent:t1",
+    kind: "skill",
+    target: "sample",
+    tools: null,
+  })
   expect(handoff(gateway, "agent:t1").hasSkills).toBe(false)
   gate.resolve()
   const root = temporary()
@@ -1382,8 +1405,8 @@ test("a stalled initial skill scan doesn't block startup and provisioning reads 
 })
 
 test("forced discovery drains active calls before deleting the old session", async () => {
-  const { gateway, save, fake } = world()
-  const server = save("ok")
+  const { gateway, save, fake } = await world()
+  const server = await save("ok")
   await gateway.catalog(server, owner.user)
   const gate = Promise.withResolvers<void>()
   fake.state.waitForCall = gate.promise
@@ -1399,7 +1422,7 @@ test("forced discovery drains active calls before deleting the old session", asy
 
 for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-failure"] as const)
   test(`two hours of background sync: ${scenario}`, async () => {
-    const { gateway, registry, save, fake } = world()
+    const { gateway, registry, save, fake } = await world()
     let now = Date.now(),
       reads = 0
     registry.options.now = () => now
@@ -1410,8 +1433,8 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
     }
     const oauth = scenario.startsWith("oauth")
     const s = oauth
-      ? save("oauth", { auth: "oauth" })
-      : save("bearer", { auth: "bearer", bearer: "op://demo/item/key" })
+      ? await save("oauth", { auth: "oauth" })
+      : await save("bearer", { auth: "bearer", bearer: "op://demo/item/key" })
     if (oauth) {
       const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
         .searchParams
@@ -1460,9 +1483,9 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
   })
 
 test("a copy of the database never refreshes the sign-in it holds", async () => {
-  const { gateway, fake, save, registry, db } = world()
+  const { gateway, fake, save, registry, db } = await world()
   fake.state.expire = true
-  const s = save("oauth", { auth: "oauth" })
+  const s = await save("oauth", { auth: "oauth" })
   const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
     .searchParams
   fake.state.challenge = query.get("code_challenge")!
@@ -1472,7 +1495,7 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
     ),
   ).toBe(true)
   const key = keyOf(s, owner.user)
-  const stored = JSON.parse(readSecret(db, key)!)
+  const stored = JSON.parse((await readSecret(db, key))!)
   expect(stored.home).toBe("/state/signed-in")
   registry.options.home = "/elsewhere/copy"
   await Bun.sleep(1100)
@@ -1480,7 +1503,7 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
   expect(copy.status).toBe("needs_auth")
   expect(copy.message).toContain("another lasso")
   expect(fake.state.refreshes).toBe(0)
-  expect(readSecret(db, key)).toBe(JSON.stringify(stored))
+  expect(await readSecret(db, key)).toBe(JSON.stringify(stored))
   registry.options.home = "/state/signed-in"
   gateway.credentials.invalidate(s.id, key)
   expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
@@ -1488,15 +1511,15 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
 })
 
 test("a refusal after another process refreshed uses the token it stored", async () => {
-  const { gateway, fake, save, db } = world()
+  const { gateway, fake, save, db } = await world()
   fake.state.expire = true
-  const s = save("oauth", { auth: "oauth" })
+  const s = await save("oauth", { auth: "oauth" })
   const key = keyOf(s, owner.user)
   fake.state.fail = true
-  fake.state.onRefuse = () => {
-    const before = JSON.parse(readSecret(db, key)!)
+  fake.state.onRefuse = async () => {
+    const before = JSON.parse((await readSecret(db, key))!)
     fake.state.refreshes = 7
-    writeSecret(
+    await writeSecret(
       db,
       key,
       JSON.stringify({

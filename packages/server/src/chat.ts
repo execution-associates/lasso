@@ -3,24 +3,23 @@
 // over the network between them: lasso's UI reaches chat's People API as
 // the administrator, the relay beside each bot reaches the bot API with the
 // bot's token, and provisioning calls chat's store directly.
-import type { Database } from "bun:sqlite"
 import { userInfo } from "node:os"
 import {
   type App,
   type AppOptions,
   createApp,
   type DeviceAuth,
-  migrate,
   Notifier,
   type PushOptions,
   Runner,
   Store,
   type StoreOptions,
 } from "@lasso/chat-server"
+import type { Db } from "@lasso/chat-server/pg"
 
 export interface ChatOptions extends StoreOptions, AppOptions, PushOptions {
-  /** lasso's database; chat's tables are made in it if they are not there. */
-  readonly db: Database
+  /** lasso's database, with chat's tables brought up to date (openStore). */
+  readonly db: Db
   /** Where attachments are kept: `<dataDir>/attachments`. */
   readonly dataDir: string
   /** The person the administrator is, by id or name, when lasso cannot tell. */
@@ -46,10 +45,7 @@ export class Chat {
   readonly runner: Runner
 
   constructor(private readonly options: ChatOptions) {
-    const { db } = options
-    db.exec("PRAGMA foreign_keys = ON")
-    migrate(db)
-    this.store = new Store(db, options)
+    this.store = new Store(options.db, options)
     this.notifier = new Notifier(this.store, options)
     this.app = createApp(this.store, this.notifier, options)
     this.runner = new Runner(
@@ -61,76 +57,74 @@ export class Chat {
     this.runner.start()
   }
 
-  private put(key: string, value: string): void {
-    this.store.db
-      .query(
-        "INSERT INTO chat_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(key, value)
+  private async put(key: string, value: string): Promise<void> {
+    await this.store.db.run(
+      "INSERT INTO chat_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
+    )
   }
 
   /**
    * The person lasso's administrator is in chat, recorded once: the one
    * named by `adminPerson`, else the one person who owns bots, else a new
-   * person when nobody owns any.
+   * person when nobody owns any. One transaction: two callers at once find
+   * or make the same one.
    */
-  adminPersonId(): string {
+  adminPersonId(): Promise<string> {
     const store = this.store
-    const people = store.overview().people
-    const recorded = store.setting(ADMIN_PERSON)
-    if (recorded && people.some((p) => p.id === recorded)) return recorded
-    let id: string
-    const named = this.options.adminPerson
-    if (named) {
-      const found = people.filter((p) => p.id === named || p.name === named)
-      if (found.length !== 1 || !found[0]) {
-        throw new AdminUnknown(`no one person in chat is ${named}`)
+    return store.tx(async () => {
+      const overview = await store.overview()
+      const recorded = await store.setting(ADMIN_PERSON)
+      if (recorded && overview.people.some((p) => p.id === recorded)) return recorded
+      let id: string
+      const named = this.options.adminPerson
+      if (named) {
+        const found = overview.people.filter((p) => p.id === named || p.name === named)
+        if (found.length !== 1 || !found[0]) {
+          throw new AdminUnknown(`no one person in chat is ${named}`)
+        }
+        id = found[0].id
+      } else {
+        const owners = [...new Set(overview.grants.filter((g) => g.owner).map((g) => g.person_id))]
+        if (owners.length > 1) {
+          throw new AdminUnknown(
+            "several people own bots in chat; set LASSO_ADMIN_PERSON to the one lasso's administrator is",
+          )
+        }
+        id = owners[0] ?? (await store.addPerson(userInfo().username || "admin")).id
       }
-      id = found[0].id
-    } else {
-      const owners = [
-        ...new Set(
-          store
-            .overview()
-            .grants.filter((g) => g.owner)
-            .map((g) => g.person_id),
-        ),
-      ]
-      if (owners.length > 1) {
-        throw new AdminUnknown(
-          "several people own bots in chat; set LASSO_ADMIN_PERSON to the one lasso's administrator is",
-        )
-      }
-      id = owners[0] ?? store.addPerson(userInfo().username || "admin").id
-    }
-    this.put(ADMIN_PERSON, id)
-    return id
+      await this.put(ADMIN_PERSON, id)
+      return id
+    })
   }
 
   /** The administrator as a chat caller: their person and lasso's own device for them. */
-  admin(): DeviceAuth {
-    const personId = this.adminPersonId()
-    const deviceId = this.store.setting(ADMIN_DEVICE)
-    if (deviceId) {
-      const auth = { personId, deviceId }
-      if (this.store.deviceStands(auth)) return auth
-    }
-    // A device of the administrator's that is lasso: its token is never kept,
-    // since lasso never presents one.
-    const made = this.store.addDevice(personId, "lasso")
-    this.put(ADMIN_DEVICE, made.id)
-    const auth = { personId, deviceId: made.id }
-    if (!this.store.deviceStands(auth)) {
-      throw new AdminUnknown("the administrator's chat person is disabled")
-    }
-    return auth
+  admin(): Promise<DeviceAuth> {
+    return this.store.tx(async () => {
+      const personId = await this.adminPersonId()
+      const deviceId = await this.store.setting(ADMIN_DEVICE)
+      if (deviceId) {
+        const auth = { personId, deviceId }
+        if (await this.store.deviceStands(auth)) return auth
+      }
+      // A device of the administrator's that is lasso: its token is never kept,
+      // since lasso never presents one.
+      const made = await this.store.addDevice(personId, "lasso")
+      await this.put(ADMIN_DEVICE, made.id)
+      const auth = { personId, deviceId: made.id }
+      if (!(await this.store.deviceStands(auth))) {
+        throw new AdminUnknown("the administrator's chat person is disabled")
+      }
+      return auth
+    })
   }
 
   /** `/api/chat/<rest>`: the People API as the administrator. */
   async serveAdmin(request: Request, rest: string): Promise<Response> {
     let auth: DeviceAuth
     try {
-      auth = this.admin()
+      auth = await this.admin()
     } catch (error) {
       if (error instanceof AdminUnknown) return errorJson(503, "admin_unknown", error.message)
       throw error
@@ -164,21 +158,23 @@ export class Chat {
    * its relay presents. `keep`, a token the bot already holds, is kept while
    * it is still this bot's; otherwise a new one replaces whatever it had.
    */
-  inbox(name: string, keep?: string): string {
+  inbox(name: string, keep?: string): Promise<string> {
     const store = this.store
-    const owner = this.adminPersonId()
-    let token: string
-    if (keep && store.authBot(keep)?.botName === name) token = keep
-    else {
-      const exists = store.overview().bots.some((bot) => bot.name === name)
-      token = exists ? store.rotateBotToken(name).token : store.addBot(name).token
-    }
-    store.grant(owner, name, true)
-    return token
+    return store.tx(async () => {
+      const owner = await this.adminPersonId()
+      let token: string
+      if (keep && (await store.authBot(keep))?.botName === name) token = keep
+      else {
+        const exists = (await store.overview()).bots.some((bot) => bot.name === name)
+        token = exists ? (await store.rotateBotToken(name)).token : (await store.addBot(name)).token
+      }
+      await store.grant(owner, name, true)
+      return token
+    })
   }
 
-  close(): void {
-    this.runner.stop()
+  async close(): Promise<void> {
+    await this.runner.stop()
     this.app.close()
   }
 }

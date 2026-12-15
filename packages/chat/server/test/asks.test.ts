@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -22,9 +22,8 @@ const ask = (body: Record<string, unknown> = {}) =>
 const answer = (id: string, body: Record<string, unknown>, token = w.annToken) =>
   h.call(token, "POST", `/v1/asks/${id}/answer`, body)
 const openAsks = async () => (await h.call(w.annToken, "GET", "/v1/asks")).json.asks
-const stateOf = (id: string) =>
-  h.store.db.query<{ state: string }, [string]>("SELECT state FROM chat_asks WHERE id = ?").get(id)
-    ?.state
+const stateOf = async (id: string) =>
+  (await h.store.db.get<{ state: string }>("SELECT state FROM chat_asks WHERE id = ?", id))?.state
 
 describe("one open ask per dedupe_key", () => {
   test("asking again with the key of an open ask updates it in place", async () => {
@@ -55,16 +54,15 @@ describe("one open ask per dedupe_key", () => {
     expect(second.json.ask_id).not.toBe(first)
   })
 
-  test("the database itself refuses a second open ask with the key", () => {
+  test("the database itself refuses a second open ask with the key", async () => {
     const insert = () =>
-      h.store.db
-        .query(
-          `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
+      h.store.db.run(
+        `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
            SELECT ?, person_id, bot_id, id, 'q', '[]', 1, 'dup', 'open', 'now', 'now' FROM chat_threads LIMIT 1`,
-        )
-        .run(`ask_${Math.random()}`)
-    insert()
-    expect(insert).toThrow(/UNIQUE/)
+        `ask_${Math.random()}`,
+      )
+    await insert()
+    await expect(insert()).rejects.toThrow(/unique/)
   })
 })
 
@@ -86,13 +84,13 @@ describe("an ask closes once", () => {
     expect((await answer(id, { other: "actually wait" })).status).toBe(409)
 
     // The bot hears of it exactly once.
-    const events = h.store.db.query("SELECT id FROM chat_bot_events WHERE ask_id = ?").all(id)
+    const events = await h.store.db.all("SELECT id FROM chat_bot_events WHERE ask_id = ?", id)
     expect(events).toHaveLength(1)
   })
 
   test("answers racing each other: one wins, the rest read 409", async () => {
     const id = (await ask()).json.ask_id
-    const second = h.store.addDevice(w.ann.id, "ann-laptop")
+    const second = await h.store.addDevice(w.ann.id, "ann-laptop")
     const results = await Promise.all([
       answer(id, { choice: "send" }),
       answer(id, { choice: "hold" }, second.token),
@@ -100,7 +98,7 @@ describe("an ask closes once", () => {
     ])
     expect(results.map((r) => r.status).toSorted()).toEqual([200, 409, 409])
     expect(
-      h.store.db.query("SELECT id FROM chat_bot_events WHERE ask_id = ?").all(id),
+      await h.store.db.all("SELECT id FROM chat_bot_events WHERE ask_id = ?", id),
     ).toHaveLength(1)
   })
 
@@ -111,7 +109,7 @@ describe("an ask closes once", () => {
     })
     expect(wd.json.withdrawn).toBe(1)
     expect((await answer(a, { choice: "send" })).status).toBe(409)
-    expect(stateOf(a)).toBe("withdrawn")
+    expect(await stateOf(a)).toBe("withdrawn")
 
     const b = (await ask()).json.ask_id
     await answer(b, { choice: "hold" })
@@ -119,7 +117,7 @@ describe("an ask closes once", () => {
       ask_id: b,
     })
     expect(late.json.withdrawn).toBe(0)
-    expect(stateOf(b)).toBe("answered")
+    expect(await stateOf(b)).toBe("answered")
   })
 
   test("ask_withdraw by dedupe_key, and ask_resolve once", async () => {
@@ -151,7 +149,7 @@ describe("an ask closes once", () => {
       ask_id: open,
       note: "Moot.",
     })
-    expect(stateOf(open)).toBe("withdrawn")
+    expect(await stateOf(open)).toBe("withdrawn")
     expect((await answer(open, { choice: "send" })).status).toBe(409)
   })
 })
@@ -163,7 +161,7 @@ describe("what an ask takes and gives back", () => {
     expect((await answer(id, { other: "my own words" })).status).toBe(400)
     expect((await answer(id, {})).status).toBe(400)
     expect((await answer(id, { choice: "send", other: "both" })).status).toBe(400)
-    expect(stateOf(id)).toBe("open")
+    expect(await stateOf(id)).toBe("open")
     expect((await ask({ options: [], allow_other: false })).status).toBe(400)
     expect((await ask({ options: [options[0], options[0]] })).status).toBe(400)
   })
@@ -201,7 +199,7 @@ describe("what an ask takes and gives back", () => {
     const id = (await ask({ to: w.bob.id, reply_token: key })).json.ask_id
     await h.ack(w.jess.token, [1])
     expect((await answer(id, { choice: "send" }, w.bobToken)).status).toBe(200)
-    h.store.revokeGrant(w.bob.id, "jess")
+    await h.store.revokeGrant(w.bob.id, "jess")
     expect(await h.claim(w.jess.token)).toBeNull()
   })
 })

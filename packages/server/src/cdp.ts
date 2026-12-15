@@ -84,7 +84,7 @@ export async function serveCdp(
   if (refusal) return refusal
   const [id, token, ...rest] = url.pathname.slice(cdpPrefix.length).split("/")
   if (!id || !token) return notFound()
-  const spec = deps.store.get(id)
+  const spec = await deps.store.get(id)
   const holder = spec ? deps.tokens.holderOf(id, token) : undefined
   if (!spec || !holder || !admits(spec, holder)) return notFound()
 

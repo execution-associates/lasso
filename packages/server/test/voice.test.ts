@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,9 +8,19 @@ import { action, actionTools, type LassoAction } from "../src/actions.ts"
 import { findAgent, plainScreen } from "../src/agents-find.ts"
 import { handleRpc } from "../src/mcp.ts"
 import { replyFooter, ReplyInbox } from "../src/replies.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import { voiceActions } from "../src/voice.ts"
 import { Schema } from "effect"
+
+const opened: Array<Db> = []
+const fresh = async (): Promise<Db> => {
+  const db = await memoryStore()
+  opened.push(db)
+  return db
+}
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
 
 const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   address,
@@ -70,8 +81,12 @@ const localExec =
 
 test("a reply appended to its file is read once, a stretch at a time, and the tool answers too", async () => {
   const home = mkdtempSync(join(tmpdir(), "lasso-replies-"))
-  const inbox = new ReplyInbox(openStore(":memory:"), localExec(home))
-  const { id, token } = inbox.open({ machine: "macmini", terminal: "macmini/t2", title: "hello" })
+  const inbox = new ReplyInbox(await fresh(), localExec(home))
+  const { id, token } = await inbox.open({
+    machine: "macmini",
+    terminal: "macmini/t2",
+    title: "hello",
+  })
   expect(replyFooter(token)).toContain(`~/.lasso-replies/${token}`)
   expect(await inbox.wait({ messageId: id, seconds: 0 })).toEqual([])
   mkdirSync(join(home, ".lasso-replies"))
@@ -85,8 +100,8 @@ test("a reply appended to its file is read once, a stretch at a time, and the to
   expect((await inbox.wait({ messageId: id, seconds: 0 })).map((one) => one.text)).toEqual([
     "five, line one\nline two",
   ])
-  expect(inbox.answer(token, "six")).toEqual({ message_id: id })
-  expect(() => inbox.answer("not-a-token-at-all-really", "x")).toThrow("no message")
+  expect(await inbox.answer(token, "six")).toEqual({ message_id: id })
+  await expect(inbox.answer("not-a-token-at-all-really", "x")).rejects.toThrow("no message")
   expect((await inbox.wait({ seconds: 0 })).map((one) => one.via)).toEqual(["tool"])
   expect((await inbox.wait({ messageId: id, includeRead: true, seconds: 0 })).length).toBe(3)
   expect(readFileSync(join(home, ".lasso-replies", token), "utf8")).toContain("five")
@@ -94,9 +109,9 @@ test("a reply appended to its file is read once, a stretch at a time, and the to
 
 test("get_replies waits for an answer that comes", async () => {
   const home = mkdtempSync(join(tmpdir(), "lasso-replies-"))
-  const inbox = new ReplyInbox(openStore(":memory:"), localExec(home))
-  const { id, token } = inbox.open({ machine: null, terminal: "t1", title: "" })
-  setTimeout(() => inbox.answer(token, "done"), 300)
+  const inbox = new ReplyInbox(await fresh(), localExec(home))
+  const { id, token } = await inbox.open({ machine: null, terminal: "t1", title: "" })
+  setTimeout(() => void inbox.answer(token, "done"), 300)
   const started = Date.now()
   const got = await inbox.wait({ messageId: id, seconds: 10 })
   expect(got.map((one) => one.text)).toEqual(["done"])
@@ -105,7 +120,7 @@ test("get_replies waits for an answer that comes", async () => {
 
 // ---- the voice tools ----------------------------------------------------------------
 
-function voiceWorld() {
+async function voiceWorld() {
   const terminals: Array<Terminal> = [
     terminal("t1", { title: "Hello agent" }),
     terminal("macmini/t2", { title: "On the mini" }),
@@ -169,7 +184,7 @@ function voiceWorld() {
     }),
   ]
   const home = mkdtempSync(join(tmpdir(), "lasso-voice-"))
-  const replies = new ReplyInbox(openStore(":memory:"), localExec(home))
+  const replies = new ReplyInbox(await fresh(), localExec(home))
   const voice = voiceActions({
     fleet,
     call: async <T>(method: string) =>
@@ -198,7 +213,7 @@ function voiceWorld() {
 }
 
 test("whoami maps a terminal, on its machine by name or hostname, to its agent", async () => {
-  const { tool } = voiceWorld()
+  const { tool } = await voiceWorld()
   expect((await tool("whoami", { terminal: "t1" })).json()).toMatchObject({
     found: true,
     agent: { address: "t1", title: "Hello agent" },
@@ -211,7 +226,7 @@ test("whoami maps a terminal, on its machine by name or hostname, to its agent",
 })
 
 test("list_hosts names this machine and the others; list_repos is list_projects", async () => {
-  const { tool } = voiceWorld()
+  const { tool } = await voiceWorld()
   expect((await tool("list_hosts")).json().hosts.map((one: { host: string }) => one.host)).toEqual([
     "devbox",
     "macmini",
@@ -221,7 +236,7 @@ test("list_hosts names this machine and the others; list_repos is list_projects"
 })
 
 test("notify pushes to the devices that take agents' notifications, titled by its agent", async () => {
-  const { tool, pushed } = voiceWorld()
+  const { tool, pushed } = await voiceWorld()
   expect((await tool("notify", { message: "Merge it?", pane_id: "t1" })).json()).toEqual({
     sent: true,
     devices: 1,
@@ -231,7 +246,7 @@ test("notify pushes to the devices that take agents' notifications, titled by it
 })
 
 test("a bot's chat: send_bot writes in its conversation, read_bot_chat shows it and what it asks, answer_bot answers by label", async () => {
-  const { tool, chatCalls } = voiceWorld()
+  const { tool, chatCalls } = await voiceWorld()
   expect((await tool("send_bot", { name: "Jessica", text: "hi" })).json()).toMatchObject({
     sent: true,
     bot: "jessica",
@@ -257,7 +272,7 @@ test("a bot's chat: send_bot writes in its conversation, read_bot_chat shows it 
 })
 
 test("settings are read and changed a section at a time, through the section's own action", async () => {
-  const { tool, settingsCalls } = voiceWorld()
+  const { tool, settingsCalls } = await voiceWorld()
   expect((await tool("get_settings", { section: "naming" })).json()).toEqual({
     naming: { agents: true },
   })
@@ -271,8 +286,8 @@ test("settings are read and changed a section at a time, through the section's o
 })
 
 test("get_replies and reply_message are the reply inbox's", async () => {
-  const { tool, replies } = voiceWorld()
-  const { id, token } = replies.open({ machine: null, terminal: "t1", title: "Hello agent" })
+  const { tool, replies } = await voiceWorld()
+  const { id, token } = await replies.open({ machine: null, terminal: "t1", title: "Hello agent" })
   expect((await tool("get_replies", { message_id: id })).json()).toMatchObject({ replies: [] })
   expect((await tool("reply_message", { token, text: "4" })).json()).toEqual({
     ok: true,

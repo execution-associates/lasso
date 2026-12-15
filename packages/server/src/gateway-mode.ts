@@ -14,7 +14,7 @@
 //
 // A model on an Anthropic-format provider is passed through untouched,
 // header, field and results, so its session is left as it is.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Provider } from "@lasso/protocol"
 import { codexName } from "./llm/codex.ts"
 import { listProviders } from "./llm/providers.ts"
@@ -52,16 +52,16 @@ export function gatewayMode(options: {
 }
 
 /** The mode for a session whose environment is `env`: on the gateway at `gatewayUrl`, or not. */
-export function gatewayModeFor(
-  db: Database,
+export async function gatewayModeFor(
+  db: Db,
   env: Readonly<Record<string, string>>,
   gatewayUrl: string | undefined,
   options: { readonly modeChosen?: boolean } = {},
-): GatewayMode {
+): Promise<GatewayMode> {
   const model = env.ANTHROPIC_MODEL
   if (gatewayUrl === undefined || env.ANTHROPIC_BASE_URL !== gatewayUrl || !model) return none
   return gatewayMode({
-    translated: translatedModel(listProviders(db), model),
+    translated: translatedModel(await listProviders(db), model),
     modeChosen: options.modeChosen ?? false,
   })
 }

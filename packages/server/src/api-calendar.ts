@@ -3,7 +3,7 @@
 // seconds; the calendar is read at most once a minute, a failure included, so
 // a calendar that is down or refuses the login is not asked again and again.
 // A change to the settings reads it afresh. The password is taken, kept in
-// lasso.db's secrets and used; no action ever returns it.
+// lasso's secrets and used; no action ever returns it.
 import type { Meeting } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
@@ -15,8 +15,8 @@ const optional = Schema.optionalKey
 const freshMs = 60_000
 
 export interface CalendarDeps {
-  readonly settings: () => CalendarSettings
-  readonly save: (settings: CalendarSettings) => CalendarSettings
+  readonly settings: () => Promise<CalendarSettings>
+  readonly save: (settings: CalendarSettings) => Promise<CalendarSettings>
   readonly read?: (settings: CalendarSettings, now: number) => Promise<Meeting | null>
   readonly clock?: () => number
 }
@@ -67,12 +67,12 @@ export function calendarActions(deps: CalendarDeps): ReadonlyArray<LassoAction> 
         "The calendar Now shows the next meeting from: its CalDAV collection URL, the login name, and whether a password is saved (passwordSet). The password itself is never returned.",
       method: "GET",
       path: "calendar",
-      run: () => shown(deps.settings()),
+      run: async () => shown(await deps.settings()),
     }),
     action({
       name: "set_calendar",
       description:
-        'Set up the calendar Now shows the next meeting from; what is not given stays, "" clears. url: the CalDAV calendar collection (https, e.g. https://mail.example.com/dav/cal/me@example.com/default/). user: the login name. password: the password (an app password is best), kept in lasso.db\'s secrets and never returned; an op://vault/item/field or env:NAME reference in its place is read when it is used. Answers what get_calendar does.',
+        'Set up the calendar Now shows the next meeting from; what is not given stays, "" clears. url: the CalDAV calendar collection (https, e.g. https://mail.example.com/dav/cal/me@example.com/default/). user: the login name. password: the password (an app password is best), kept in lasso\'s secrets and never returned; an op://vault/item/field or env:NAME reference in its place is read when it is used. Answers what get_calendar does.',
       method: "PUT",
       path: "calendar",
       input: S.Struct({
@@ -80,13 +80,13 @@ export function calendarActions(deps: CalendarDeps): ReadonlyArray<LassoAction> 
         user: optional(S.String),
         password: optional(S.String),
       }),
-      run: ({ url, user, password }) => {
-        const current = deps.settings()
+      run: async ({ url, user, password }) => {
+        const current = await deps.settings()
         const address = url === undefined ? current.url : url.trim() === "" ? "" : calendarUrl(url)
         if (address === null) throw new ActionError("url is the calendar's https address")
         kept = undefined
         return shown(
-          deps.save({
+          await deps.save({
             url: address,
             user: user === undefined ? current.user : user.trim(),
             // Kept as typed: a password's spaces may be its own.
@@ -103,7 +103,7 @@ export function calendarActions(deps: CalendarDeps): ReadonlyArray<LassoAction> 
       method: "GET",
       path: "calendar/next",
       run: async () => {
-        const settings = deps.settings()
+        const settings = await deps.settings()
         if (!calendarSet(settings)) throw new ActionError("no calendar is set up", 404)
         const got = await fresh(settings)
         if ("error" in got) throw new ActionError(got.error, 502)

@@ -21,7 +21,7 @@
 // migration's cutover) is a deliberate outage too, for `restartGraceMs`.
 // Only the runner lease's holder evaluates and sends; every lasso on the
 // database reads the stored result.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
@@ -963,7 +963,7 @@ export interface Notice {
 }
 
 export interface AlertDeps {
-  db: Database
+  db: Db
   /** The key file channel secrets are sealed under. */
   keyFile: string
   fleet: () => Fleet
@@ -1004,10 +1004,9 @@ export class Alerts {
     this.now = deps.now ?? Date.now
     this.log = deps.log ?? (() => undefined)
     this.sealer = new Sealer(deps.keyFile)
-    ensureAlertSchema(deps.db)
   }
 
-  get db(): Database {
+  get db(): Db {
     return this.deps.db
   }
 
@@ -1024,10 +1023,11 @@ export class Alerts {
 
   // ---- settings ----
 
-  settings(): AlertSettings {
-    const row = this.db
-      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get(SETTINGS_KEY)
+  async settings(): Promise<AlertSettings> {
+    const row = await this.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key = ?",
+      SETTINGS_KEY,
+    )
     let stored: Partial<AlertSettings> = {}
     try {
       stored = row ? (JSON.parse(row.value) as Partial<AlertSettings>) : {}
@@ -1037,20 +1037,23 @@ export class Alerts {
     return { ...alertDefaults, ...stored, channels: stored.channels ?? [] }
   }
 
-  updateSettings(patch: Partial<AlertSettings>): AlertSettings {
-    const next = validateSettings({ ...this.settings(), ...patch })
-    this.checkRouted(next.channels)
-    this.db
-      .query(
+  updateSettings(patch: Partial<AlertSettings>): Promise<AlertSettings> {
+    // Read, change, write as one step: a channel deleted meanwhile cannot come back.
+    return this.db.tx(async () => {
+      const next = validateSettings({ ...(await this.settings()), ...patch })
+      await this.checkRouted(next.channels)
+      await this.db.run(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        SETTINGS_KEY,
+        JSON.stringify(next),
       )
-      .run(SETTINGS_KEY, JSON.stringify(next))
-    return next
+      return next
+    })
   }
 
   /** Refuses ids that name no channel, a channel twice, and heartbeats (bound to a bot, never routed). */
-  private checkRouted(ids: ReadonlyArray<number>): void {
-    const all = this.stored()
+  private async checkRouted(ids: ReadonlyArray<number>): Promise<void> {
+    const all = await this.stored()
     const seen = new Set<number>()
     for (const id of ids) {
       if (seen.has(id)) throw new AlertError("a channel is listed twice")
@@ -1065,10 +1068,11 @@ export class Alerts {
     }
   }
 
-  botAlerts(bot: string): BotAlerts | null {
-    const row = this.db
-      .query<{ alerts: string | null }, [string]>("SELECT alerts FROM bots WHERE name = ?")
-      .get(bot)
+  async botAlerts(bot: string): Promise<BotAlerts | null> {
+    const row = await this.db.get<{ alerts: string | null }>(
+      "SELECT alerts FROM bots WHERE name = ?",
+      bot,
+    )
     if (!row) throw new AlertError("no such bot", 404)
     try {
       return row.alerts ? (JSON.parse(row.alerts) as BotAlerts) : null
@@ -1077,54 +1081,56 @@ export class Alerts {
     }
   }
 
-  setBotAlerts(bot: string, input: BotAlerts): BotAlerts {
-    this.botAlerts(bot)
-    const next = normalizeBotAlerts(input)
-    if (next.channels) this.checkRouted(next.channels)
-    const empty = Object.keys(next).length === 0
-    this.db
-      .query("UPDATE bots SET alerts = ? WHERE name = ?")
-      .run(empty ? null : JSON.stringify(next), bot)
-    return next
+  setBotAlerts(bot: string, input: BotAlerts): Promise<BotAlerts> {
+    return this.db.tx(async () => {
+      await this.botAlerts(bot)
+      const next = normalizeBotAlerts(input)
+      if (next.channels) await this.checkRouted(next.channels)
+      const empty = Object.keys(next).length === 0
+      await this.db.run(
+        "UPDATE bots SET alerts = ? WHERE name = ?",
+        empty ? null : JSON.stringify(next),
+        bot,
+      )
+      return next
+    })
   }
 
   // ---- hold ----
 
-  hold(bot: string, input: HoldInput): HoldInfo {
-    this.botAlerts(bot)
+  async hold(bot: string, input: HoldInput): Promise<HoldInfo> {
+    await this.botAlerts(bot)
     const { until, reason } = resolveHold(input, this.now())
-    this.db
-      .query("UPDATE bots SET hold_until = ?, hold_reason = ? WHERE name = ?")
-      .run(until, reason || null, bot)
+    await this.db.run(
+      "UPDATE bots SET hold_until = ?, hold_reason = ? WHERE name = ?",
+      until,
+      reason || null,
+      bot,
+    )
     return holdView(until, reason, this.now())
   }
 
-  release(bot: string): HoldInfo {
-    this.botAlerts(bot)
-    this.db.query("UPDATE bots SET hold_until = 0, hold_reason = NULL WHERE name = ?").run(bot)
+  async release(bot: string): Promise<HoldInfo> {
+    await this.botAlerts(bot)
+    await this.db.run("UPDATE bots SET hold_until = 0, hold_reason = NULL WHERE name = ?", bot)
     return { held: false }
   }
 
   // ---- channels ----
 
-  private stored(): Array<Stored> {
-    const rows = this.db
-      .query<
-        {
-          id: number
-          name: string
-          kind: string
-          config: string
-          secret: string
-          enabled: number
-          last_test_at: string
-          last_error: string
-          created_at: string
-          updated_at: string
-        },
-        []
-      >("SELECT * FROM alert_channels ORDER BY id")
-      .all()
+  private async stored(): Promise<Array<Stored>> {
+    const rows = await this.db.all<{
+      id: number
+      name: string
+      kind: string
+      config: string
+      secret: string
+      enabled: number
+      last_test_at: string
+      last_error: string
+      created_at: string
+      updated_at: string
+    }>("SELECT * FROM alert_channels ORDER BY id")
     return rows.map((r) => {
       let secrets: Record<string, string> = {}
       if (r.secret) {
@@ -1158,35 +1164,44 @@ export class Alerts {
     })
   }
 
-  private one(id: number): Stored {
-    const found = this.stored().find((c) => c.id === id)
+  private async one(id: number): Promise<Stored> {
+    const found = (await this.stored()).find((c) => c.id === id)
     if (!found) throw new AlertError("no such alert channel", 404)
     return found
   }
 
-  channels(): Array<AlertChannel> {
-    return this.stored().map(publicOf)
+  async channels(): Promise<Array<AlertChannel>> {
+    return (await this.stored()).map(publicOf)
   }
 
-  private save(c: Stored): AlertChannel {
+  private async save(c: Stored): Promise<AlertChannel> {
     const stamp = iso(this.now())
     const secret =
       Object.keys(c.secrets).length > 0 ? this.sealer.seal(JSON.stringify(c.secrets)) : ""
     if (c.id === 0) {
-      const made = this.db
-        .query<{ id: number }, [string, string, string, string, number, string, string]>(
-          `INSERT INTO alert_channels (name, kind, config, secret, enabled, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-        )
-        .get(c.name, c.kind, JSON.stringify(c.config), secret, c.enabled ? 1 : 0, stamp, stamp)
+      const made = await this.db.get<{ id: number }>(
+        `INSERT INTO alert_channels (name, kind, config, secret, enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        c.name,
+        c.kind,
+        JSON.stringify(c.config),
+        secret,
+        c.enabled ? 1 : 0,
+        stamp,
+        stamp,
+      )
       c.id = made?.id ?? 0
       c.created_at = stamp
     } else {
-      this.db
-        .query(
-          "UPDATE alert_channels SET name = ?, config = ?, secret = ?, enabled = ?, updated_at = ? WHERE id = ?",
-        )
-        .run(c.name, JSON.stringify(c.config), secret, c.enabled ? 1 : 0, stamp, c.id)
+      await this.db.run(
+        "UPDATE alert_channels SET name = ?, config = ?, secret = ?, enabled = ?, updated_at = ? WHERE id = ?",
+        c.name,
+        JSON.stringify(c.config),
+        secret,
+        c.enabled ? 1 : 0,
+        stamp,
+        c.id,
+      )
     }
     c.updated_at = stamp
     // A changed heartbeat asserts its pause state again.
@@ -1194,44 +1209,47 @@ export class Alerts {
     return publicOf(c)
   }
 
-  createChannel(input: ChannelInput): AlertChannel {
+  async createChannel(input: ChannelInput): Promise<AlertChannel> {
     return this.save(applyInput(input))
   }
 
-  updateChannel(id: number, input: ChannelInput): AlertChannel {
-    return this.save(applyInput(input, this.one(id)))
+  updateChannel(id: number, input: ChannelInput): Promise<AlertChannel> {
+    return this.db.tx(async () => this.save(applyInput(input, await this.one(id))))
   }
 
-  /** Deletes it and drops it from the defaults and every bot's list. */
-  deleteChannel(id: number): void {
-    this.one(id)
-    this.db.query("DELETE FROM alert_channels WHERE id = ?").run(id)
-    const g = this.settings()
-    if (g.channels.includes(id)) {
-      this.db
-        .query("UPDATE kv SET value = ? WHERE key = ?")
-        .run(
+  /** Deletes it and drops it from the defaults and every bot's list, as one step. */
+  deleteChannel(id: number): Promise<void> {
+    return this.db.tx(async () => {
+      await this.one(id)
+      await this.db.run("DELETE FROM alert_channels WHERE id = ?", id)
+      const g = await this.settings()
+      if (g.channels.includes(id)) {
+        await this.db.run(
+          "UPDATE kv SET value = ? WHERE key = ?",
           JSON.stringify({ ...g, channels: g.channels.filter((one) => one !== id) }),
           SETTINGS_KEY,
         )
-    }
-    for (const row of this.db
-      .query<{ name: string; alerts: string }, []>(
+      }
+      for (const row of await this.db.all<{ name: string; alerts: string }>(
         "SELECT name, alerts FROM bots WHERE alerts IS NOT NULL",
-      )
-      .all()) {
-      try {
-        const a = JSON.parse(row.alerts) as BotAlerts
+      )) {
+        let a: BotAlerts
+        try {
+          a = JSON.parse(row.alerts) as BotAlerts
+        } catch {
+          // An unreadable entry is left as it is.
+          continue
+        }
         if (a.channels?.includes(id)) {
           a.channels = a.channels.filter((one) => one !== id)
-          this.db
-            .query("UPDATE bots SET alerts = ? WHERE name = ?")
-            .run(JSON.stringify(a), row.name)
+          await this.db.run(
+            "UPDATE bots SET alerts = ? WHERE name = ?",
+            JSON.stringify(a),
+            row.name,
+          )
         }
-      } catch {
-        // An unreadable entry is left as it is.
       }
-    }
+    })
   }
 
   /** Sends a test through a saved channel, or a draft over it (its secrets fill what the draft leaves out). */
@@ -1239,7 +1257,7 @@ export class Alerts {
     id: number | undefined,
     draft?: ChannelInput,
   ): Promise<{ ok: boolean; error?: string }> {
-    const base = id === undefined ? undefined : this.one(id)
+    const base = id === undefined ? undefined : await this.one(id)
     const c = draft ? applyInput(draft, base) : base
     if (!c) throw new AlertError("a channel or a draft is needed")
     const k = kindOf(c.kind) as Kind
@@ -1256,129 +1274,140 @@ export class Alerts {
       error = scrub(failure, c.secrets)
     }
     if (id !== undefined && !draft) {
-      this.db
-        .query("UPDATE alert_channels SET last_test_at = ?, last_error = ? WHERE id = ?")
-        .run(iso(this.now()), error, id)
-      this.record(c, ev, error === "" ? "sent" : "failed", error, 1)
+      await this.db.run(
+        "UPDATE alert_channels SET last_test_at = ?, last_error = ? WHERE id = ?",
+        iso(this.now()),
+        error,
+        id,
+      )
+      await this.record(c, ev, error === "" ? "sent" : "failed", error, 1)
     }
     return error === "" ? { ok: true } : { ok: false, error }
   }
 
-  private record(c: Stored, ev: AlertEvent, status: string, error: string, attempts: number): void {
-    this.db
-      .query(
-        `INSERT INTO alert_deliveries (at, bot, channel_id, channel_name, channel_kind, event, status, error, attempts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(iso(this.now()), ev.bot ?? "", c.id, c.name, c.kind, ev.type, status, error, attempts)
-    this.db
-      .query(
-        "DELETE FROM alert_deliveries WHERE id <= (SELECT id FROM alert_deliveries ORDER BY id DESC LIMIT 1 OFFSET 1000)",
-      )
-      .run()
+  private async record(
+    c: Stored,
+    ev: AlertEvent,
+    status: string,
+    error: string,
+    attempts: number,
+  ): Promise<void> {
+    await this.db.run(
+      `INSERT INTO alert_deliveries (at, bot, channel_id, channel_name, channel_kind, event, status, error, attempts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      iso(this.now()),
+      ev.bot ?? "",
+      c.id,
+      c.name,
+      c.kind,
+      ev.type,
+      status,
+      error,
+      attempts,
+    )
+    await this.db.run(
+      "DELETE FROM alert_deliveries WHERE id <= (SELECT id FROM alert_deliveries ORDER BY id DESC LIMIT 1 OFFSET 1000)",
+    )
   }
 
-  deliveries(bot?: string, limit = 50): Array<Delivery> {
+  deliveries(bot?: string, limit = 50): Promise<Array<Delivery>> {
     return bot
-      ? this.db
-          .query<Delivery, [string, number]>(
-            "SELECT * FROM alert_deliveries WHERE bot = ? ORDER BY id DESC LIMIT ?",
-          )
-          .all(bot, limit)
-      : this.db
-          .query<Delivery, [number]>("SELECT * FROM alert_deliveries ORDER BY id DESC LIMIT ?")
-          .all(limit)
+      ? this.db.all<Delivery>(
+          "SELECT * FROM alert_deliveries WHERE bot = ? ORDER BY id DESC LIMIT ?",
+          bot,
+          limit,
+        )
+      : this.db.all<Delivery>("SELECT * FROM alert_deliveries ORDER BY id DESC LIMIT ?", limit)
   }
 
   // ---- state ----
 
-  stateOf(bot: string): AlertState | undefined {
-    const row = this.db
-      .query<Omit<AlertState, "down"> & { down: number }, [string]>(
-        "SELECT bot, state, reason, since, down, down_since, down_reason, last_sent_at, reminders, bad_since, good_since FROM bot_alert_state WHERE bot = ?",
-      )
-      .get(bot)
+  async stateOf(bot: string): Promise<AlertState | undefined> {
+    const row = await this.db.get<Omit<AlertState, "down"> & { down: number }>(
+      "SELECT bot, state, reason, since, down, down_since, down_reason, last_sent_at, reminders, bad_since, good_since FROM bot_alert_state WHERE bot = ?",
+      bot,
+    )
     return row ? { ...row, down: row.down === 1 } : undefined
   }
 
-  private saveState(st: AlertState): void {
-    this.db
-      .query(
-        `INSERT INTO bot_alert_state (bot, state, reason, since, down, down_since, down_reason, last_sent_at, reminders, bad_since, good_since, updated_at)
+  private async saveState(st: AlertState): Promise<void> {
+    await this.db.run(
+      `INSERT INTO bot_alert_state (bot, state, reason, since, down, down_since, down_reason, last_sent_at, reminders, bad_since, good_since, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(bot) DO UPDATE SET state = excluded.state, reason = excluded.reason, since = excluded.since,
            down = excluded.down, down_since = excluded.down_since, down_reason = excluded.down_reason,
            last_sent_at = excluded.last_sent_at, reminders = excluded.reminders, bad_since = excluded.bad_since,
            good_since = excluded.good_since, updated_at = excluded.updated_at`,
-      )
-      .run(
-        st.bot,
-        st.state,
-        st.reason,
-        st.since,
-        st.down ? 1 : 0,
-        st.down_since,
-        st.down_reason,
-        st.last_sent_at,
-        st.reminders,
-        st.bad_since,
-        st.good_since,
-        iso(this.now()),
-      )
+      st.bot,
+      st.state,
+      st.reason,
+      st.since,
+      st.down ? 1 : 0,
+      st.down_since,
+      st.down_reason,
+      st.last_sent_at,
+      st.reminders,
+      st.bad_since,
+      st.good_since,
+      iso(this.now()),
+    )
   }
 
-  private rows(): Array<BotRow> {
-    return this.db
-      .query<
-        {
-          name: string
-          machine: string | null
-          autostart: number
-          held: number
-          hold_until: number
-          hold_reason: string | null
-          channel: string | null
-          channels: string
-          alerts: string | null
-        },
-        []
-      >(
+  private async rows(): Promise<Array<BotRow>> {
+    return (
+      await this.db.all<{
+        name: string
+        machine: string | null
+        autostart: number
+        held: number
+        hold_until: number
+        hold_reason: string | null
+        channel: string | null
+        channels: string
+        alerts: string | null
+      }>(
         "SELECT name, machine, autostart, held, hold_until, hold_reason, channel, channels, alerts FROM bots ORDER BY name",
       )
-      .all()
-      .map((r) => {
-        let channels: Array<string> = []
-        let alerts: BotAlerts | null = null
-        try {
-          channels = JSON.parse(r.channels) as Array<string>
-        } catch {
-          channels = []
-        }
-        try {
-          alerts = r.alerts ? (JSON.parse(r.alerts) as BotAlerts) : null
-        } catch {
-          alerts = null
-        }
-        return {
-          name: r.name,
-          machine: r.machine,
-          autostart: r.autostart === 1,
-          held: r.held === 1,
-          hold_until: r.hold_until,
-          hold_reason: r.hold_reason,
-          chatChannel: r.channel === "lasso-chat" || channels.includes("lasso-chat"),
-          alerts,
-        }
-      })
+    ).map((r) => {
+      let channels: Array<string> = []
+      let alerts: BotAlerts | null = null
+      try {
+        channels = JSON.parse(r.channels) as Array<string>
+      } catch {
+        channels = []
+      }
+      try {
+        alerts = r.alerts ? (JSON.parse(r.alerts) as BotAlerts) : null
+      } catch {
+        alerts = null
+      }
+      return {
+        name: r.name,
+        machine: r.machine,
+        autostart: r.autostart === 1,
+        held: r.held === 1,
+        hold_until: r.hold_until,
+        hold_reason: r.hold_reason,
+        chatChannel: r.channel === "lasso-chat" || channels.includes("lasso-chat"),
+        alerts,
+      }
+    })
   }
 
   /** Every bot's health and alert state as the runner last saw it, and the newest deliveries. */
-  overview(onlyBot?: string) {
+  async overview(onlyBot?: string) {
     const now = this.now()
-    const bots = this.rows()
+    const states = new Map(
+      (
+        await this.db.all<Omit<AlertState, "down"> & { down: number }>(
+          "SELECT bot, state, reason, since, down, down_since, down_reason, last_sent_at, reminders, bad_since, good_since FROM bot_alert_state",
+        )
+      ).map((row) => [row.bot, { ...row, down: row.down === 1 }]),
+    )
+    const bots = (await this.rows())
       .filter((r) => !onlyBot || r.name === onlyBot)
       .map((r) => {
-        const st = this.stateOf(r.name)
+        const st = states.get(r.name)
         return {
           bot: r.name,
           machine: r.machine,
@@ -1399,33 +1428,33 @@ export class Alerts {
           alerts: r.alerts ?? {},
         }
       })
-    return { settings: this.settings(), bots, deliveries: this.deliveries(onlyBot) }
+    return { settings: await this.settings(), bots, deliveries: await this.deliveries(onlyBot) }
   }
 
   // ---- signals ----
 
-  private chatSeen(bot: string): number | null {
+  private async chatSeen(bot: string): Promise<number | null> {
     try {
       return (
-        this.db
-          .query<{ channel_seen_at: number | null }, [string]>(
+        (
+          await this.db.get<{ channel_seen_at: number | null }>(
             "SELECT channel_seen_at FROM chat_bots WHERE name = ?",
+            bot,
           )
-          .get(bot)?.channel_seen_at ?? null
+        )?.channel_seen_at ?? null
       )
     } catch {
       return null
     }
   }
 
-  private queued(bot: string, now: number, within: number): number {
+  private async queued(bot: string, now: number, within: number): Promise<number> {
     try {
-      const row = this.db
-        .query<{ id: number; created_at: string }, [string]>(
-          `SELECT e.id, e.created_at FROM chat_bot_events e JOIN chat_bots b ON b.id = e.bot_id
-           WHERE b.name = ? AND e.state IN ('queued', 'claimed') ORDER BY e.id LIMIT 1`,
-        )
-        .get(bot)
+      const row = await this.db.get<{ id: number; created_at: string }>(
+        `SELECT e.id, e.created_at FROM chat_bot_events e JOIN chat_bots b ON b.id = e.bot_id
+         WHERE b.name = ? AND e.state IN ('queued', 'claimed') ORDER BY e.id LIMIT 1`,
+        bot,
+      )
       if (!row) return 0
       const t = Date.parse(row.created_at)
       return Number.isNaN(t) || now - t < within ? 0 : row.id
@@ -1464,7 +1493,7 @@ export class Alerts {
     return out
   }
 
-  signals(r: BotRow, cfg: AlertConfig, fleet: Fleet, now: number): Signals {
+  async signals(r: BotRow, cfg: AlertConfig, fleet: Fleet, now: number): Promise<Signals> {
     const launched = this.deps.launchedAt(r.name)
     const s: Signals = {
       stopped: false,
@@ -1497,10 +1526,10 @@ export class Alerts {
       (s.terminal && launched !== undefined && now - launched < startGraceMs) ||
       (asked !== undefined && now - asked < restartGraceMs)
     s.reporting = terminal?.status != null
-    const seen = this.chatSeen(r.name)
+    const seen = await this.chatSeen(r.name)
     if (seen !== null) s.channelAge = Math.max(0, now - seen)
     if (s.terminal) {
-      s.queued = this.queued(r.name, now, cfg.handleWithin)
+      s.queued = await this.queued(r.name, now, cfg.handleWithin)
       s.checks = this.checkFailures(r.name, cfg.checks, now)
     }
     return s
@@ -1518,18 +1547,23 @@ export class Alerts {
     this.ticking = true
     try {
       const now = this.now()
-      const g = this.settings()
+      const g = await this.settings()
       const fleet = this.deps.fleet()
-      const channels = this.stored()
-      for (const r of this.rows()) {
+      const channels = await this.stored()
+      for (const r of await this.rows()) {
         const cfg = effectiveConfig(g, r.alerts)
-        const h = evalHealth(this.signals(r, cfg, fleet, now))
+        const h = evalHealth(await this.signals(r, cfg, fleet, now))
         const held = isHeld(r.hold_until, now)
-        const prev = this.stateOf(r.name)
-        // The first sighting is a baseline: nothing is sent about the past.
-        const base = prev ?? { ...blankState(r.name), state: h.state, since: iso(now) }
-        const { state: next, event } = stepAlert(base, h, held, cfg, now)
-        if (!prev || JSON.stringify(next) !== JSON.stringify(prev)) this.saveState(next)
+        // Read, step and save as one step, so a transition is made, and sent, once.
+        const { next, event } = await this.db.tx(async () => {
+          const prev = await this.stateOf(r.name)
+          // The first sighting is a baseline: nothing is sent about the past.
+          const base = prev ?? { ...blankState(r.name), state: h.state, since: iso(now) }
+          const stepped = stepAlert(base, h, held, cfg, now)
+          if (!prev || JSON.stringify(stepped.state) !== JSON.stringify(prev))
+            await this.saveState(stepped.state)
+          return { next: stepped.state, event: stepped.event }
+        })
         if (event) {
           this.log(`alerts: ${r.name} ${event} (${h.state}): ${h.reason ?? ""}`)
           const ev = this.eventFor(r, next, event, now, g)
@@ -1553,7 +1587,7 @@ export class Alerts {
         this.heartbeats(channels, r, next, now)
       }
       // A bot that is gone from lasso leaves no state behind.
-      this.db.query("DELETE FROM bot_alert_state WHERE bot NOT IN (SELECT name FROM bots)").run()
+      await this.db.run("DELETE FROM bot_alert_state WHERE bot NOT IN (SELECT name FROM bots)")
     } finally {
       this.ticking = false
     }
@@ -1612,8 +1646,8 @@ export class Alerts {
         }
         const msg = error === undefined ? "" : scrub(error, c.secrets)
         if (msg) this.log(`alerts: ${ev.type} to ${JSON.stringify(c.name)} failed: ${msg}`)
-        this.record(c, ev, msg ? "failed" : "sent", msg, attempts)
-        this.db.query("UPDATE alert_channels SET last_error = ? WHERE id = ?").run(msg, c.id)
+        await this.record(c, ev, msg ? "failed" : "sent", msg, attempts)
+        await this.db.run("UPDATE alert_channels SET last_error = ? WHERE id = ?", msg, c.id)
       }
       void this.track(run())
     }
@@ -1685,11 +1719,11 @@ export class Alerts {
       (error: unknown) => scrub(error, c.secrets),
     )
     void this.track(
-      p.then((msg) => {
+      p.then(async (msg) => {
         this.hbRunning.delete(c.id)
         if (this.hbFailing.get(c.id) === msg) return
         this.hbFailing.set(c.id, msg)
-        this.db.query("UPDATE alert_channels SET last_error = ? WHERE id = ?").run(msg, c.id)
+        await this.db.run("UPDATE alert_channels SET last_error = ? WHERE id = ?", msg, c.id)
         if (msg) this.log(`alerts: heartbeat ${JSON.stringify(c.name)}: ${msg}`)
       }),
     )
@@ -1737,59 +1771,4 @@ export async function runCheck(c: HealthCheck): Promise<string> {
     return "did not answer JSON"
   }
   return m[c.json_field] === true ? "" : `${c.json_field} is ${JSON.stringify(m[c.json_field])}`
-}
-
-/** The tables and bots' columns alerts keep; idempotent. */
-export function ensureAlertSchema(db: Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS bot_alert_state (
-      bot          TEXT PRIMARY KEY,
-      state        TEXT NOT NULL DEFAULT '',
-      reason       TEXT NOT NULL DEFAULT '',
-      since        TEXT NOT NULL DEFAULT '',
-      down         INTEGER NOT NULL DEFAULT 0,
-      down_since   TEXT NOT NULL DEFAULT '',
-      down_reason  TEXT NOT NULL DEFAULT '',
-      last_sent_at TEXT NOT NULL DEFAULT '',
-      reminders    INTEGER NOT NULL DEFAULT 0,
-      bad_since    TEXT NOT NULL DEFAULT '',
-      good_since   TEXT NOT NULL DEFAULT '',
-      updated_at   TEXT NOT NULL DEFAULT ''
-    );
-    CREATE TABLE IF NOT EXISTS alert_channels (
-      id           INTEGER PRIMARY KEY AUTOINCREMENT,
-      name         TEXT NOT NULL,
-      kind         TEXT NOT NULL,
-      config       TEXT NOT NULL DEFAULT '{}',
-      secret       TEXT NOT NULL DEFAULT '',
-      enabled      INTEGER NOT NULL DEFAULT 1,
-      last_test_at TEXT NOT NULL DEFAULT '',
-      last_error   TEXT NOT NULL DEFAULT '',
-      created_at   TEXT NOT NULL,
-      updated_at   TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS alert_deliveries (
-      id           INTEGER PRIMARY KEY AUTOINCREMENT,
-      at           TEXT NOT NULL,
-      bot          TEXT NOT NULL DEFAULT '',
-      channel_id   INTEGER NOT NULL DEFAULT 0,
-      channel_name TEXT NOT NULL DEFAULT '',
-      channel_kind TEXT NOT NULL DEFAULT '',
-      event        TEXT NOT NULL,
-      status       TEXT NOT NULL,
-      error        TEXT NOT NULL DEFAULT '',
-      attempts     INTEGER NOT NULL DEFAULT 0
-    );
-  `)
-  for (const column of [
-    "hold_until INTEGER NOT NULL DEFAULT 0",
-    "hold_reason TEXT",
-    "alerts TEXT",
-  ]) {
-    try {
-      db.exec(`ALTER TABLE bots ADD COLUMN ${column}`)
-    } catch {
-      // Already there.
-    }
-  }
 }

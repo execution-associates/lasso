@@ -4,10 +4,10 @@ import { type Harness, harness, openStream, world } from "./helpers.ts"
 
 const LA = "America/Los_Angeles"
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness({ vapidSubject: "mailto:ops@example.com" })
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness({ vapidSubject: "mailto:ops@example.com" })
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -100,13 +100,12 @@ const ask = (body: Record<string, unknown> = {}) =>
   h.call(w.jess.token, "POST", "/bot/v1/ask", { question: "Pay the invoice?", ...body })
 /** Sends what is due, as the runner's pass would. */
 const flush = () => h.notifier.flush()
-const outbox = () =>
-  h.store.db
-    .query<{ kind: string; state: string }, []>(
+const outbox = async () =>
+  (
+    await h.store.db.all<{ kind: string; state: string }>(
       "SELECT kind, state FROM chat_notifications ORDER BY id",
     )
-    .all()
-    .map((n) => `${n.kind}:${n.state}`)
+  ).map((n) => `${n.kind}:${n.state}`)
 /** A message from Ann, taken by the bot: returns what the bot needs to reply. */
 async function incoming(text = "hi") {
   await w.send(w.annToken, "jess", text)
@@ -118,21 +117,21 @@ const reply = (key: { reply_token: string }, text: string, done = true) =>
 
 describe("Web Push", () => {
   test("a host that says a device does not take a push keeps it from that device", async () => {
-    h.close()
+    await h.close()
     const asked: Array<string> = []
-    h = harness({
+    h = await harness({
       deviceAccepts: (deviceId, payload) => {
         asked.push(`${deviceId === "" ? "none" : "device"} ${payload.type}`)
         return false
       },
     })
-    w = world(h)
+    w = await world(h)
     await subscribe()
     await ask({ category: "money" })
     await flush()
     expect(h.pushes).toHaveLength(0)
     expect(asked).toEqual(["device ask"])
-    expect(outbox()).toEqual(["ask:skipped"])
+    expect(await outbox()).toEqual(["ask:skipped"])
   })
 
   test("a push is VAPID-signed and readable only by the device it is for", async () => {
@@ -192,8 +191,8 @@ describe("Web Push", () => {
     const first = (await h.call(w.annToken, "GET", "/v1/push/key")).json.public_key
     expect(bytes(first)).toHaveLength(65)
     expect((await h.call(w.bobToken, "GET", "/v1/push/key")).json.public_key).toBe(first)
-    const stored = h.store.setting("vapid_jwk")
-    expect(h.store.settingOnce("vapid_jwk", "something else")).toBe(stored as string)
+    const stored = await h.store.setting("vapid_jwk")
+    expect(await h.store.settingOnce("vapid_jwk", "something else")).toBe(stored as string)
   })
 
   test("an endpoint is the https URL of a public push service, and the keys a device's", async () => {
@@ -233,7 +232,7 @@ describe("Web Push", () => {
     expect((await h.call(w.annToken, "GET", "/v1/push/subscription")).json).toEqual({
       subscribed: true,
     })
-    expect(JSON.stringify(h.store.overview())).not.toContain("push.example.com")
+    expect(JSON.stringify(await h.store.overview())).not.toContain("push.example.com")
   })
 
   test("only 404 and 410 delete a subscription; any other failure keeps it and tries again", async () => {
@@ -247,7 +246,7 @@ describe("Web Push", () => {
       await flush()
       expect(await subscribed()).toBe(true)
     }
-    expect(outbox()).toEqual(["ask:pending", "ask:pending", "ask:pending", "ask:pending"])
+    expect(await outbox()).toEqual(["ask:pending", "ask:pending", "ask:pending", "ask:pending"])
     // The service comes back: what waited goes out at its next try.
     h.pushStatus.code = 201
     const before = h.pushes.length
@@ -256,7 +255,7 @@ describe("Web Push", () => {
     h.clock.offset += 60_000
     await flush()
     expect(h.pushes.length - before).toBe(4)
-    expect(outbox().every((n) => n === "ask:sent")).toBe(true)
+    expect((await outbox()).every((n) => n === "ask:sent")).toBe(true)
 
     for (const code of [410, 404]) {
       await subscribe()
@@ -266,9 +265,9 @@ describe("Web Push", () => {
       expect(await subscribed()).toBe(false)
     }
     // With nowhere to send, nothing is queued at all.
-    const queued = outbox().length
+    const queued = (await outbox()).length
     await ask({ category: "money" })
-    expect(outbox()).toHaveLength(queued)
+    expect(await outbox()).toHaveLength(queued)
   })
 
   test("a failing service is given up on after a few tries, not forever", async () => {
@@ -279,7 +278,7 @@ describe("Web Push", () => {
       await flush()
       h.clock.offset += 10 * 60_000
     }
-    expect(outbox()).toEqual(["ask:failed"])
+    expect(await outbox()).toEqual(["ask:failed"])
     expect(h.pushes).toHaveLength(4)
   })
 })
@@ -294,7 +293,7 @@ describe("what is pushed", () => {
 
     await ask({ category: "money", question: "Pay?" })
     await ask({ category: "people", question: "Send to Curtis?" })
-    h.store.setPermissionRelay("jess", true)
+    await h.store.setPermissionRelay("jess", true)
     await h.call(w.jess.token, "POST", "/bot/v1/permission_request", {
       request_id: "abcde",
       tool_name: "Bash",
@@ -347,7 +346,7 @@ describe("what is pushed", () => {
     await s.until((e) => e.event === "message" && e.data.role === "bot")
     await flush()
     expect(h.pushes).toHaveLength(0)
-    expect(outbox()).toEqual([])
+    expect(await outbox()).toEqual([])
 
     // The stream closes; the next reply is pushed.
     s.close()
@@ -359,7 +358,7 @@ describe("what is pushed", () => {
 
   test("a person is pushed only what is theirs, on each of their own devices", async () => {
     const phone = await subscribe(w.annToken, "https://push.example.com/ann-phone")
-    const laptopToken = h.store.addDevice(w.ann.id, "ann-laptop").token
+    const laptopToken = (await h.store.addDevice(w.ann.id, "ann-laptop")).token
     const laptop = await subscribe(laptopToken, "https://push.example.com/ann-laptop")
     await subscribe(w.bobToken, "https://push.example.com/bob-phone")
 
@@ -374,8 +373,10 @@ describe("what is pushed", () => {
       expect((await d.open(p.body)).type).toBe("ask")
     }
     // A revoked device is no longer pushed.
-    const laptopId = h.store.overview().people[0]?.devices.find((x) => x.label === "ann-laptop")
-    h.store.revokeDevice(laptopId?.id as string)
+    const laptopId = (await h.store.overview()).people[0]?.devices.find(
+      (x) => x.label === "ann-laptop",
+    )
+    await h.store.revokeDevice(laptopId?.id as string)
     h.pushes.length = 0
     await ask({ category: "money" })
     await flush()
@@ -401,7 +402,7 @@ describe("quiet hours", () => {
     await ask({ category: "money", question: "Pay the night invoice?" })
     await h.runner.tick()
     expect(h.pushes).toHaveLength(0)
-    expect(outbox()).toEqual(["ask:pending"])
+    expect(await outbox()).toEqual(["ask:pending"])
 
     setClock("2026-06-02T13:59:00Z") // 06:59 in Los Angeles
     await h.runner.tick()
@@ -421,7 +422,7 @@ describe("quiet hours", () => {
     setClock("2026-06-02T06:30:00Z")
     await ask({ category: "money" })
     await reply(await incoming(), "A reply in the night.")
-    h.store.revokeGrant(w.ann.id, "jess")
+    await h.store.revokeGrant(w.ann.id, "jess")
     setClock("2026-06-02T14:01:00Z")
     await h.runner.tick()
     expect(h.pushes).toHaveLength(0)

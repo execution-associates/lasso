@@ -32,7 +32,8 @@ import { saveProviders, setModelAvailable } from "../src/llm/providers.ts"
 import { handleRpc } from "../src/mcp.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { Chat } from "../src/chat.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
+import type { Db } from "@lasso/chat-server/pg"
 
 const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   address,
@@ -51,9 +52,38 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   ...more,
 })
 
+/** Every database a test opens, closed after it, and its chats before it. */
+const databases: Array<Db> = []
+const chats: Array<Chat> = []
+const dirs: Array<string> = []
+afterEach(async () => {
+  for (const one of chats.splice(0)) await one.close()
+  for (const db of databases.splice(0)) await db.close()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const database = async (): Promise<Db> => {
+  const db = await memoryStore()
+  databases.push(db)
+  return db
+}
+
+/** Retries `check` until it passes: the fleet's listener does its work without being awaited. */
+async function eventually(check: () => unknown, ms = 2000): Promise<void> {
+  const end = Date.now() + ms
+  for (;;) {
+    try {
+      return void (await check())
+    } catch (error) {
+      if (Date.now() > end) throw error
+      await Bun.sleep(5)
+    }
+  }
+}
+
 /** Lasso's actions over fakes: herdr-core's calls are recorded, a bot's store is a map. */
-function world(extra: Partial<ApiDeps> = {}) {
-  const db = openStore(":memory:")
+async function world(extra: Partial<ApiDeps> = {}) {
+  const db = await database()
   const terminals: Array<Terminal> = [terminal("t1")]
   const calls: Array<string> = []
   const runs: Array<Record<string, unknown>> = []
@@ -175,7 +205,7 @@ function world(extra: Partial<ApiDeps> = {}) {
 // ---- parity -------------------------------------------------------------------
 
 test("MCP starts, lists, reads, drives and closes a shell by address", async () => {
-  const { tool, terminals, calls, runs } = world()
+  const { tool, terminals, calls, runs } = await world()
   const { address } = (await tool("start_terminal", { parent: "t1", cwd: "/work" })).json()
   expect(runs[0]).toMatchObject({ parent: "t1", cwd: "/work", rm: true })
   terminals.push(
@@ -202,7 +232,7 @@ test("MCP starts, lists, reads, drives and closes a shell by address", async () 
 test("remote pane reads preserve layout and report incomplete history", async () => {
   const text = "  top\n\n\n────\n  bottom  "
   const address = "mini/t1"
-  const { tool, terminals } = world({
+  const { tool, terminals } = await world({
     call: async <T>(method: string, params: Record<string, unknown>) => {
       expect(method).toBe("terminal.read")
       expect(params).toEqual({ terminal: address, lines: 400 })
@@ -223,7 +253,7 @@ test("remote pane reads preserve layout and report incomplete history", async ()
 })
 
 test("MCP rejects invalid pane input, stale targets, blocked dialogs and closing agents", async () => {
-  const { tool, terminals, calls } = world()
+  const { tool, terminals, calls } = await world()
   terminals.push(
     terminal("t2", { live: false }),
     terminal("t3", { status: { state: "blocked", kind: "permission", msg: "allow?" } }),
@@ -240,7 +270,7 @@ test("MCP rejects invalid pane input, stale targets, blocked dialogs and closing
 test("terminal actions tolerate a pending fleet event and reject an agent taking over a shell", async () => {
   const address = "t9"
   let program = "bash"
-  const { tool } = world({
+  const { tool } = await world({
     call: async <T>(method: string) => {
       if (method === "terminal.get")
         return {
@@ -262,7 +292,7 @@ test("terminal actions tolerate a pending fleet event and reject an agent taking
 })
 
 test("disconnected lists and failed removal of a finished shell report errors", async () => {
-  const { tool } = world({
+  const { tool } = await world({
     fleet: () => ({ connected: false, core: "test", terminals: [terminal("t1")] }),
     call: async <T>(method: string) => {
       if (method === "terminal.get")
@@ -274,8 +304,8 @@ test("disconnected lists and failed removal of a finished shell report errors", 
   expect((await tool("close_terminal", { address: "t1" })).text).toContain("removal failed")
 })
 
-test("every action is a tool, and every name is one tool", () => {
-  const { actions, tools } = world()
+test("every action is a tool, and every name is one tool", async () => {
+  const { actions, tools } = await world()
   const chat = chatTools(async () => Response.json({}))
   const names = [...tools, ...chat].map((one) => one.name)
   expect(new Set(names).size).toBe(names.length)
@@ -301,8 +331,8 @@ test("every action is a tool, and every name is one tool", () => {
 
 // ---- a bot's own tools ----------------------------------------------------------
 
-test("every action is classified for bots, so none becomes a bot's by accident", () => {
-  const { actions } = world()
+test("every action is classified for bots, so none becomes a bot's by accident", async () => {
+  const { actions } = await world()
   const missing = actions.map((one) => one.name).filter((name) => botAccess[name] === undefined)
   expect(missing).toEqual([])
   // Nothing that changes settings, other bots or secrets is a bot's.
@@ -322,7 +352,7 @@ test("every action is classified for bots, so none becomes a bot's by accident",
 })
 
 test("a bot's tools are the agent tools, itself, and only its granted browsers", async () => {
-  const { actions, tool, deps } = world()
+  const { actions, tool, deps } = await world()
   const folder = await mkdtemp(join(tmpdir(), "lasso-bot-tools-"))
   await tool("create_bot", { name: "jess", folder, autostart: false })
   await tool("create_bot", { name: "other", folder, autostart: false })
@@ -345,7 +375,7 @@ test("a bot's tools are the agent tools, itself, and only its granted browsers",
   const tools = botTools(actions, "jess", {
     store: browsers.store,
     tokens: browsers.tokens,
-    baseFor: () => "http://127.0.0.1:8397",
+    baseFor: async () => "http://127.0.0.1:8397",
   })
   expect(tools.map((one) => one.name).toSorted()).toEqual(
     [
@@ -393,12 +423,11 @@ test("a bot's tools are the agent tools, itself, and only its granted browsers",
 })
 
 test("/bot-mcp answers only a token lasso gave, as that token's bot", async () => {
-  const { actions } = world()
-  const db = openStore(":memory:")
-  const tokens = new BotToolTokens(db)
-  const jess = tokens.keep("jess")
-  expect(tokens.keep("jess", jess)).toBe(jess)
-  const other = tokens.keep("other")
+  const { actions } = await world()
+  const tokens = new BotToolTokens(await database())
+  const jess = await tokens.keep("jess")
+  expect(await tokens.keep("jess", jess)).toBe(jess)
+  const other = await tokens.keep("other")
   const seen: Array<string> = []
   const ask = (authorization?: string) =>
     serveBotTools(
@@ -422,15 +451,15 @@ test("/bot-mcp answers only a token lasso gave, as that token's bot", async () =
   // Each token acts as its own bot only.
   expect(seen).toEqual(["jess", "other"])
   // A new token replaces the old; a deleted bot's token answers nothing.
-  const fresh = tokens.keep("jess", "lbt_not-held")
+  const fresh = await tokens.keep("jess", "lbt_not-held")
   expect((await ask(`Bearer ${jess}`)).status).toBe(401)
   expect((await ask(`Bearer ${fresh}`)).status).toBe(200)
-  const gone = tokens.keep("gone")
+  const gone = await tokens.keep("gone")
   expect((await ask(`Bearer ${gone}`)).status).toBe(401)
 })
 
-test("each route is one action, and its path parameters are its arguments", () => {
-  const { actions } = world()
+test("each route is one action, and its path parameters are its arguments", async () => {
+  const { actions } = await world()
   const routes = actions.map((one) => `${one.method} ${one.path.replace(/:[a-z]+/g, ":")}`)
   expect(new Set(routes).size).toBe(routes.length)
   for (const one of actions as ReadonlyArray<LassoAction>) {
@@ -468,7 +497,7 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
 // ---- the same action, as a route and as a tool --------------------------------
 
 test("an omp agent takes one of its machine's model presets through its run's overlay, never the config", async () => {
-  const { tool, runs } = world()
+  const { tool, runs } = await world()
   const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
   const was = process.env.HOME
   process.env.HOME = home
@@ -529,7 +558,7 @@ test("local omp agents stream on creation and resume; a remote agent never calls
   const was = process.env.HOME
   process.env.HOME = home
   try {
-    const { tool, runs, terminals, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+    const { tool, runs, terminals, deps } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
     const launch = { harness: "omp", checkout: "none", cwd: "/work", prompt: "hi" }
     await tool("create_agent", launch)
     const active = runs[0]!
@@ -549,8 +578,13 @@ test("local omp agents stream on creation and resume; a remote agent never calls
     expect(runs[2]?.argv).toContain("--extension")
     expect(runs[2]?.argv).toContain("--continue")
     const path = join(home, ".omp/agent/sessions/-scratch/first.jsonl")
-    const parked = deps.parked.park(ended, { path, machine: null, kind: "omp", id: "first" })!
-    expect(deps.parked.sessionOf(parked.id)?.kind).toBe("omp")
+    const parked = (await deps.parked.park(ended, {
+      path,
+      machine: null,
+      kind: "omp",
+      id: "first",
+    }))!
+    expect((await deps.parked.sessionOf(parked.id))?.kind).toBe("omp")
     await tool("resume_archived", { id: String(parked.id), message: "again" })
     const resumed = runs[3]?.argv as string[]
     expect(resumed[0]).toBe("omp")
@@ -563,7 +597,7 @@ test("local omp agents stream on creation and resume; a remote agent never calls
 })
 
 test("a pasted profile token reaches the session but neither HTTP nor MCP reads", async () => {
-  const { http, tool, runs } = world()
+  const { http, tool, runs } = await world()
   const profile = { baseUrl: "https://llm.example.org", model: "first" }
   const saved = await http("PUT", "profiles/office", {
     ...profile,
@@ -582,8 +616,8 @@ test("a pasted profile token reaches the session but neither HTTP nor MCP reads"
 })
 
 test("a model picked from the pool runs on lasso's gateway; aliases, custom ids and profiles stay off it", async () => {
-  const { tool, runs, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
-  saveProviders(deps.store, [
+  const { tool, runs, deps } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+  await saveProviders(deps.store, [
     {
       name: "refuseless",
       baseUrl: "http://127.0.0.1:9",
@@ -637,7 +671,7 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
   expect(custom.argv).toEqual(["claude", "--model", "openai/gpt-5", "x"])
   expect(custom.labels).not.toHaveProperty("lasso.gateway")
   // A provider's model switched off, or one it does not offer, is refused, not sent to Anthropic.
-  setModelAvailable(deps.store, "refuseless/kimi-k3", false)
+  await setModelAvailable(deps.store, "refuseless/kimi-k3", false)
   expect((await tool("create_agent", { ...launch, model: "refuseless/kimi-k3" })).text).toContain(
     "switched off",
   )
@@ -671,8 +705,8 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
 })
 
 test("a resume keeps a picked model on lasso's gateway after the pool changes, archived or not", async () => {
-  const { tool, runs, terminals, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
-  saveProviders(deps.store, [
+  const { tool, runs, terminals, deps } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+  await saveProviders(deps.store, [
     {
       name: "refuseless",
       baseUrl: "http://127.0.0.1:9",
@@ -690,7 +724,7 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
   const first = runs[0] as { labels: Record<string, string> }
   // The provider is removed afterwards. Its model is no longer in the pool, and a
   // resume neither switches it to the subscription nor forgets the gateway.
-  saveProviders(deps.store, [])
+  await saveProviders(deps.store, [])
   const ended = terminal("t5", { live: false, labels: first.labels })
   terminals.push(ended)
   expect((await tool("resume_agent", { agent: "t5" })).error).toBeFalsy()
@@ -715,7 +749,11 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
   })
   expect(resumed.labels).toMatchObject({ "lasso.gateway": "1", "lasso.model": "refuseless/glm-5" })
   // Archived is the same: its model, on the gateway, again.
-  const parked = deps.parked.park(ended, { id: "abc", path: "/tmp/abc.jsonl", machine: null })!
+  const parked = (await deps.parked.park(ended, {
+    id: "abc",
+    path: "/tmp/abc.jsonl",
+    machine: null,
+  }))!
   expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
     false,
   )
@@ -736,8 +774,8 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
 })
 
 test("a gateway session on a translated model starts in bypass permissions mode", async () => {
-  const { tool, runs, terminals, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
-  saveProviders(deps.store, [
+  const { tool, runs, terminals, deps } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+  await saveProviders(deps.store, [
     {
       name: "refuseless",
       baseUrl: "http://127.0.0.1:9",
@@ -778,7 +816,11 @@ test("a gateway session on a translated model starts in bypass permissions mode"
     "refuseless/glm-5",
     "--continue",
   ])
-  const parked = deps.parked.park(ended, { id: "abc", path: "/tmp/abc.jsonl", machine: null })!
+  const parked = (await deps.parked.park(ended, {
+    id: "abc",
+    path: "/tmp/abc.jsonl",
+    machine: null,
+  }))!
   expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
     false,
   )
@@ -806,7 +848,7 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
         ],
       }),
     )
-    const { tool, runs } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+    const { tool, runs } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
     const made = await tool("create_agent", {
       project: "lasso",
       prompt: "go",
@@ -839,7 +881,7 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
 })
 
 test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => {
-  const { tool, runs } = world()
+  const { tool, runs } = await world()
   const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
   const was = process.env.HOME
   process.env.HOME = home
@@ -1030,7 +1072,7 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
 })
 
 test("the agent tools keep their arguments and bounds", async () => {
-  const { tool, calls, runs } = world()
+  const { tool, calls, runs } = await world()
   expect(
     (await tool("create_agent", { project: "lasso", prompt: "fix it", checkout: "none" })).json(),
   ).toEqual({ address: "t9", checkout: "/p/exa/lasso" })
@@ -1055,7 +1097,7 @@ test("the agent tools keep their arguments and bounds", async () => {
 })
 
 test("list_branches names the current branch first, then local, then remote ones", async () => {
-  const { tool } = world()
+  const { tool } = await world()
   const repo = await mkdtemp(join(tmpdir(), "lasso-branches-"))
   const git = (...args: Array<string>) =>
     Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
@@ -1074,7 +1116,7 @@ test("list_branches names the current branch first, then local, then remote ones
 })
 
 test("an agent started with a parent nests under that agent by lasso's label alone, on its machine", async () => {
-  const { tool, runs, terminals } = world()
+  const { tool, runs, terminals } = await world()
   terminals.push(
     terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
     terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
@@ -1108,7 +1150,7 @@ test("an agent started with a parent nests under that agent by lasso's label alo
 })
 
 test("an agent that calls create_agent is the new one's parent unless it says otherwise", async () => {
-  const { tool, runs, terminals } = world()
+  const { tool, runs, terminals } = await world()
   terminals.push(
     terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
     terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
@@ -1153,7 +1195,7 @@ const forkWorld = (sessions: Record<string, Record<string, unknown>>) =>
   })
 
 test("a Claude Code fork resumes its parent's session under a new id, nested under it, in its folder", async () => {
-  const { tool, runs, terminals } = forkWorld({
+  const { tool, runs, terminals } = await forkWorld({
     t1: { id: "s-parent", path: "/h/.claude/projects/-p-exa-lasso/s-parent.jsonl", machine: null },
   })
   terminals[0] = terminal("t1", {
@@ -1201,7 +1243,7 @@ test("a Claude Code fork resumes its parent's session under a new id, nested und
   expect(runs.at(-1)?.labels).toMatchObject({ "lasso.forkOf": "s-parent" })
   // A child's fork is of the child's session, nested under the top-level agent.
   terminals.push(terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }))
-  const child = forkWorld({ t2: { id: "s-child", path: "/h/c.jsonl", machine: null } })
+  const child = await forkWorld({ t2: { id: "s-child", path: "/h/c.jsonl", machine: null } })
   child.terminals.push(...terminals.slice(1))
   await child.tool("create_agent", { fork: true, caller: "t2", prompt: "x" })
   expect(child.runs.at(-1)?.argv).toContain("s-child")
@@ -1219,7 +1261,7 @@ test("a Claude Code fork resumes its parent's session under a new id, nested und
 
 test("an omp fork copies its parent's session file with --fork, on the parent's machine", async () => {
   const path = "/home/u/.omp/agent/sessions/--srv-x--/2026-12-15_abc.jsonl"
-  const { tool, runs, terminals } = forkWorld({
+  const { tool, runs, terminals } = await forkWorld({
     "macmini/t4": { id: "2026-12-15_abc", path, machine: "macmini", kind: "omp" },
   })
   terminals.push(
@@ -1257,7 +1299,7 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
 })
 
 test("a fork is refused when there is no session to fork, never started fresh", async () => {
-  const { tool, runs, terminals } = forkWorld({})
+  const { tool, runs, terminals } = await forkWorld({})
   terminals.push(
     terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
     terminal("t6", {
@@ -1279,7 +1321,7 @@ test("a fork is refused when there is no session to fork, never started fresh", 
 })
 
 test("a bot's fork nests under the bot by name; a bot's plain create_agent stays at the top", async () => {
-  const { tool, runs, terminals } = forkWorld({
+  const { tool, runs, terminals } = await forkWorld({
     t7: { id: "s-bot", path: "/h/.claude/projects/-bots-stub/s-bot.jsonl", machine: null },
     t8: { id: "s-kid", path: "/h/k.jsonl", machine: null },
   })
@@ -1343,7 +1385,7 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
 })
 
 test("a Claude Code agent here starts with the lasso mod first; omp and other machines do not", async () => {
-  const { tool, runs } = world({ agentMod: async () => "/opt/lasso-mod" })
+  const { tool, runs } = await world({ agentMod: async () => "/opt/lasso-mod" })
   await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none" })
   expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/lasso-mod", "x"])
   await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", harness: "omp" })
@@ -1353,7 +1395,7 @@ test("a Claude Code agent here starts with the lasso mod first; omp and other ma
 test("with Claude Code's home given, its theme follows lasso's: agents, the reported scheme, and launch mode", async () => {
   const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
   writeFileSync(join(claudeHome, "settings.json"), JSON.stringify({ theme: "custom:mine" }))
-  const { tool, runs } = world({ claudeHome })
+  const { tool, runs } = await world({ claudeHome })
   const themeFile = () =>
     JSON.parse(readFileSync(join(claudeHome, "themes", "lasso.json"), "utf8")) as { base: string }
   const globalTheme = () =>
@@ -1369,7 +1411,8 @@ test("with Claude Code's home given, its theme follows lasso's: agents, the repo
   // Launch: the ANSI theme for the scheme, a claude function in its shell, the person's theme back.
   const appearance = { mode: "dark", light: "ocai", dark: "x", prefs: {}, claude: "launch" }
   expect((await tool("update_appearance", { appearance, themes: [] })).error).toBe(false)
-  expect(globalTheme()).toBe("custom:mine")
+  // The setting answers without waiting for Claude Code's files.
+  await eventually(() => expect(globalTheme()).toBe("custom:mine"))
   await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
   const run = runs.at(-1) as { argv: Array<string>; env?: Record<string, string> }
   expect(run.argv.slice(-2)).toEqual(['{"theme":"custom:lasso-look:dark"}', "y"])
@@ -1388,7 +1431,7 @@ test("with omp's home given, its theme follows lasso's: one file, pinned in conf
     join(ompHome, "config.yml"),
     "defaultThinkingLevel: high\ntheme:\n  dark: herdr\n  light: herdr\ntodo:\n  enabled: true\n",
   )
-  const { tool, runs } = world({ claudeHome, ompHome })
+  const { tool, runs } = await world({ claudeHome, ompHome })
   const ompFile = () =>
     JSON.parse(readFileSync(join(ompHome, "themes", "lasso.json"), "utf8")) as {
       colors: Record<string, string>
@@ -1418,7 +1461,7 @@ test("with omp's home given, its theme follows lasso's: one file, pinned in conf
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
-  const { tool, http } = world()
+  const { tool, http } = await world()
   expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {}, autoTitle: true })
   const set = await tool("set_agent_defaults", {
     kind: "git",
@@ -1450,7 +1493,7 @@ test("the new-agent defaults are one record, set field by field and per project"
 })
 
 test("browsers are kept as settings, and an agent started with one gets its address and a note", async () => {
-  const { tool, runs } = world()
+  const { tool, runs } = await world()
   const made = await tool("create_browser", {
     name: "Research",
     proxy: "socks5://127.0.0.1:1080",
@@ -1494,7 +1537,7 @@ test("browsers are kept as settings, and an agent started with one gets its addr
 })
 
 test("an agent gets every browser granted to agents, each its own server, and the default by name", async () => {
-  const { tool, runs } = world()
+  const { tool, runs } = await world()
   await tool("create_browser", {
     name: "Macmini",
     kind: "remote",
@@ -1534,7 +1577,7 @@ test("an agent gets every browser granted to agents, each its own server, and th
 })
 
 test("a model profile is never a remembered default", async () => {
-  const { tool } = world()
+  const { tool } = await world()
   await tool("set_agent_defaults", { machine: "laptop", profile: "cyber" })
   const read = (await tool("get_agent_defaults")).json()
   expect(read.machine).toBe("laptop")
@@ -1542,7 +1585,7 @@ test("a model profile is never a remembered default", async () => {
 })
 
 test("subagents, fallbacks and a model switched off, over the actions", async () => {
-  const { tool } = world()
+  const { tool } = await world()
   const dir = mkdtempSync(join(tmpdir(), "lasso-models-"))
   process.env.LASSO_MODELS_FILE = join(dir, "models.json")
   try {
@@ -1597,7 +1640,7 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
 })
 
 test("an API-credits agent needs the key set, runs lasso's runner in its folder, and is labelled so", async () => {
-  const { tool, runs, terminals } = world({
+  const { tool, runs, terminals } = await world({
     terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
   })
   process.env.LASSO_SDK_DIR = mkdtempSync(join(tmpdir(), "lasso-sdk-actions-"))
@@ -1662,7 +1705,7 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
 })
 
 test("a route takes the UI's names, and refuses what its schema does not", async () => {
-  const { http } = world()
+  const { http } = await world()
   const started = await http("POST", "agents", { cwd: "/p/exa/lasso", prompt: "go" })
   expect(started).toMatchObject({ status: 200, json: { address: "t9", checkout: "/p/exa/lasso" } })
   expect((await http("POST", "agents", { cwd: "relative", prompt: "go" })).status).toBe(400)
@@ -1673,7 +1716,7 @@ test("a route takes the UI's names, and refuses what its schema does not", async
 })
 
 test("bots, their environment and their MCP servers, the same over /api and MCP", async () => {
-  const { http, tool, stores } = world()
+  const { http, tool, stores } = await world()
   const folder = await mkdtemp(join(tmpdir(), "lasso-actions-"))
   await writeFile(
     join(folder, ".mcp.json"),
@@ -1759,7 +1802,7 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
 })
 
 test("bots list by name; pinned bots keep the person's order, the same over /api and MCP", async () => {
-  const { http, tool } = world()
+  const { http, tool } = await world()
   const folder = mkdtempSync(join(tmpdir(), "lasso-actions-pins-"))
   dirs.push(folder)
   for (const name of ["dee", "ada", "cy", "bea"]) {
@@ -1801,7 +1844,7 @@ test("bots list by name; pinned bots keep the person's order, the same over /api
 })
 
 test("a bot elsewhere has its store and .mcp.json driven there, through herdr-core", async () => {
-  const { tool, calls } = world()
+  const { tool, calls } = await world()
   const folder = mkdtempSync(join(tmpdir(), "lasso-actions-far-"))
   dirs.push(folder)
   await tool("create_bot", { name: "far", folder, machine: "box", autostart: false })
@@ -1829,19 +1872,12 @@ test("a bot elsewhere has its store and .mcp.json driven there, through herdr-co
 
 // ---- chat's actions as tools ------------------------------------------------
 
-const dirs: Array<string> = []
-const chats: Array<Chat> = []
-afterEach(() => {
-  for (const one of chats.splice(0)) one.close()
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 test("chat's tools go through /api/chat as the administrator", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lasso-actions-chat-"))
   dirs.push(dir)
-  const chat = new Chat({ db: openStore(join(dir, "lasso.db")), dataDir: dir, runnerTickMs: 0 })
+  const chat = new Chat({ db: await database(), dataDir: dir, runnerTickMs: 0 })
   chats.push(chat)
-  chat.inbox("jess")
+  await chat.inbox("jess")
   const tools = chatTools((request, rest) => chat.serveAdmin(request, rest))
   const call = async (name: string, args: Record<string, unknown>) => {
     const answer = (await handleRpc(
@@ -1863,7 +1899,7 @@ test("chat's tools go through /api/chat as the administrator", async () => {
 })
 
 test("resume_agent brings a finished agent back in its folder, staying as a shell, and drops only the record", async () => {
-  const w = world()
+  const w = await world()
   w.terminals.push(
     terminal("t3", {
       live: false,
@@ -1896,7 +1932,7 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
 // ---- the voice workflow's names ------------------------------------------------
 
 test("agents are found as a person names them, by today's lasso's argument names too", async () => {
-  const { tool, terminals, calls } = world()
+  const { tool, terminals, calls } = await world()
   terminals.push(
     terminal("t2", { title: "Hello from scratch", project: "scratch" }),
     terminal("macmini/t3", { title: "Hello on the mini", labels: {} }),
@@ -1928,7 +1964,7 @@ test("agents are found as a person names them, by today's lasso's argument names
 test("closing a shell herdr-core removes as it dies is a close, not a 502", async () => {
   let refusal = { kind: "not_found", message: "t2 was removed" }
   const killed: Array<string> = []
-  const w = world({
+  const w = await world({
     call: (async (method: string, params: Record<string, unknown>) => {
       if (method === "terminal.kill") {
         killed.push(params.terminal as string)
@@ -1947,23 +1983,23 @@ test("closing a shell herdr-core removes as it dies is a close, not a 502", asyn
 
 test("an agent marks itself done mid-turn; another agent at work waits until it stops", async () => {
   const transcripts = { session: async () => undefined }
-  const { http, calls, terminals, deps } = world({ terminals: { transcripts } as any })
+  const { http, calls, terminals, deps } = await world({ terminals: { transcripts } as any })
   terminals.push(
     terminal("t2", { title: "Stalwart upgrade", status: { state: "working", msg: null } as any }),
   )
   // The person's Archive on an agent still at work is refused, as before.
   expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(409)
-  expect(deps.parked.list()).toEqual([])
+  expect(await deps.parked.list()).toEqual([])
   // The agent itself is always mid-turn when it asks: it goes to Done.
   const done = await http("POST", "terminals/park", { agent: "t2", self: true })
   expect(done.status).toBe(200)
   expect(done.json.parked).toMatchObject({ title: "Stalwart upgrade", cwd: "/p/exa/lasso" })
-  expect(deps.parked.list().map((one) => one.title)).toEqual(["Stalwart upgrade"])
+  expect((await deps.parked.list()).map((one) => one.title)).toEqual(["Stalwart upgrade"])
   expect(calls).toContain('terminal.kill {"terminal":"t2"}')
 })
 
 test("create_agent takes host, repo and type scratch, and names a scratch folder itself", async () => {
-  const { tool, runs } = world()
+  const { tool, runs } = await world()
   const was = process.env.HOME
   process.env.HOME = mkdtempSync(join(tmpdir(), "lasso-scratch-home-"))
   try {
@@ -1989,8 +2025,8 @@ test("create_agent takes host, repo and type scratch, and names a scratch folder
   }
 })
 
-test("a tool's other argument names are in its schema, typed as the ones they stand for", () => {
-  const { tools } = world()
+test("a tool's other argument names are in its schema, typed as the ones they stand for", async () => {
+  const { tools } = await world()
   const send = tools.find((one) => one.name === "send_agent")!.inputSchema as {
     properties: Record<string, { type?: string; description?: string }>
   }
@@ -1999,7 +2035,7 @@ test("a tool's other argument names are in its schema, typed as the ones they st
 })
 
 test("a bot gateway grant shares the bot MCP actions without writing a file entry", async () => {
-  const { http, tool } = world()
+  const { http, tool } = await world()
   const folder = await mkdtemp(join(tmpdir(), "lasso-actions-"))
   await tool("create_bot", { name: "jess", folder, autostart: false })
   await gatewayContext.run({ user: "local-owner" }, async () => {
@@ -2032,14 +2068,14 @@ async function grantedWorld(extra: Partial<ApiDeps> = {}) {
     join(skill, "SKILL.md"),
     "---\nname: summarize\ndescription: Summarize this.\n---\nSummarize.",
   )
-  const gateway = new Gateway(openStore(":memory:"), {
+  const gateway = await Gateway.open(await database(), {
     origins: () => [],
     stateDir: root,
   })
   await gateway.skills.list()
   const { registry } = gateway
   for (const id of ["docs", "notion", "off"])
-    registry.save(
+    await registry.save(
       {
         id,
         name: id,
@@ -2051,11 +2087,11 @@ async function grantedWorld(extra: Partial<ApiDeps> = {}) {
       },
       "local-owner",
     )
-  registry.settings({ agentsDefault: "custom" })
-  registry.set({ principal: "agents", kind: "server", target: "docs", tools: null })
-  registry.set({ principal: "agents", kind: "server", target: "off", tools: null })
-  registry.set({ principal: "agents", kind: "skill", target: "summarize", tools: null })
-  const w = world({
+  await registry.saveSettings({ agentsDefault: "custom" })
+  await registry.set({ principal: "agents", kind: "server", target: "docs", tools: null })
+  await registry.set({ principal: "agents", kind: "server", target: "off", tools: null })
+  await registry.set({ principal: "agents", kind: "skill", target: "summarize", tools: null })
+  const w = await world({
     gateway,
     ompHome: join(root, "omp-home"),
     ...extra,
@@ -2141,14 +2177,14 @@ test("only admins can choose grants on create. Individual grants follow the agen
 
 test("resume transfers filtered grants to the new address, forget drops archived grants", async () => {
   const { tool, config, cwd, registry, terminals, deps } = await grantedWorld()
-  registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
+  await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
   terminals.push(terminal("t5", { cwd, live: false }))
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
   expect(config()).toEqual({ notion: agentEntry("s/notion") })
   expect(registry.grants().filter((g) => g.principal.startsWith("agent:"))).toEqual([
     { principal: "agent:t9", kind: "server", target: "notion", tools: ["read"] },
   ])
-  const parked = deps.parked.park(terminal("t9", { cwd }))!
+  const parked = (await deps.parked.park(terminal("t9", { cwd })))!
   expect((await tool("forget_archived", { id: String(parked.id) })).error).toBe(false)
   expect(registry.grants().every((g) => g.principal === "agents")).toBe(true)
 })
@@ -2170,7 +2206,7 @@ test("omp discovers granted servers without dirtying git and loads skill directo
   terminals.push(
     terminal("t5", { cwd, live: false, labels: { "lasso.kind": "agent", "lasso.harness": "omp" } }),
   )
-  registry.set({ principal: "agent:t5", kind: "skill", target: "summarize", tools: null })
+  await registry.set({ principal: "agent:t5", kind: "skill", target: "summarize", tools: null })
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
   expect(runs.at(-1)?.argv).toContain(`--skill=${skill}`)
   expect(existsSync(path)).toBe(false)
@@ -2204,7 +2240,7 @@ test("a bot sees grant conflicts, written entries and pending removals without r
     JSON.stringify({ mcpServers: { docs: { command: "mine" } } }),
   )
   const name = "jess"
-  registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
+  await registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
   await gatewayContext.run({ user: "local-owner" }, async () => {
     for (const server of ["docs", "notion"]) {
       const set = await tool("set_bot_mcp_server", { name, server, gateway: true })
@@ -2279,7 +2315,7 @@ test("the marked default browser is handed to every local harness even when its 
   const { tool, deps, cwd, runs } = await grantedWorld()
   await tool("create_browser", { name: "first", grants: ["agents"] })
   await tool("create_browser", { name: "marked", defaultForAgents: true })
-  deps.store.run("UPDATE browsers SET grants='[]' WHERE id='marked'")
+  await deps.store.run("UPDATE browsers SET grants='[]' WHERE id='marked'")
   for (const harness of ["claude", "omp"]) {
     expect((await tool("create_agent", { cwd, harness })).error).toBe(false)
     expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "marked" })
@@ -2321,11 +2357,11 @@ test("bot listings report invalid files, inherited entries and running defaults,
   expect(await rows()).toMatchObject(
     ["docs", "notion", "skills"].map((name) => ({ name, needsRestart: false })),
   )
-  registry.settings({ botsDefault: "custom" })
+  await registry.saveSettings({ botsDefault: "custom" })
   expect(await rows()).toMatchObject(
     ["docs", "notion", "skills"].map((name) => ({ name, granted: false, needsRestart: true })),
   )
-  registry.set({ principal: "bot:jess", kind: "server", target: "docs", tools: null })
+  await registry.set({ principal: "bot:jess", kind: "server", target: "docs", tools: null })
   terminals.pop()
   expect((await tool("delete_bot", { name })).error).toBe(false)
   expect(registry.custom()).not.toContain("bot:jess")
@@ -2339,19 +2375,24 @@ test("connected fleet refresh drops orphan grants and empty custom modes while p
       refresh = listener
     },
   })
-  deps.parked.park(terminal("t3"))
+  await deps.parked.park(terminal("t3"))
   for (const address of ["t1", "t2", "t3"])
-    registry.set({ principal: `agent:${address}`, kind: "server", target: "docs", tools: null })
-  registry.setPrincipal("agent:t4", "custom")
+    await registry.set({
+      principal: `agent:${address}`,
+      kind: "server",
+      target: "docs",
+      tools: null,
+    })
+  await registry.setPrincipal("agent:t4", "custom")
   terminals.push(terminal("t2", { live: false }))
   refresh({ ...deps.fleet(), connected: false })
   expect(registry.custom()).toHaveLength(4)
   refresh(deps.fleet())
-  expect(registry.custom()).toEqual(["agent:t1", "agent:t2", "agent:t3"])
+  await eventually(() => expect(registry.custom()).toEqual(["agent:t1", "agent:t2", "agent:t3"]))
   expect(registry.grants().some((g) => g.principal === "agent:t2")).toBe(true)
   terminals.splice(0, 2)
   lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
-  expect(registry.custom()).toEqual(["agent:t3"])
+  await eventually(() => expect(registry.custom()).toEqual(["agent:t3"]))
 })
 
 test("omp unions live launch snapshots, releases on delete and cleans up after a server restart", async () => {
@@ -2379,27 +2420,34 @@ test("omp unions live launch snapshots, releases on delete and cleans up after a
   expect((await tool("delete_agent", { agent: "t2" })).error).toBe(false)
   expect(Object.keys(read())).toEqual(["docs"])
   terminals.splice(1)
-  const reconcile = () =>
+  // Done once every launch record of a terminal no longer live is released.
+  const reconcile = async () => {
     lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
-  reconcile()
+    const live = new Set(terminals.filter((t) => t.live).map((t) => t.address))
+    await eventually(async () => {
+      const rows = await deps.store.all<{ address: string }>("SELECT address FROM omp_projects")
+      expect(rows.filter((row) => !live.has(row.address))).toEqual([])
+    })
+  }
+  await reconcile()
   expect(existsSync(path)).toBe(false)
   writeFileSync(path, JSON.stringify({ mcpServers: {} }))
   await launch("docs")
   terminals.pop()
-  reconcile()
+  await reconcile()
   expect(read()).toEqual({})
   await launch("docs")
   const file = JSON.parse(readFileSync(path, "utf8"))
   file.mcpServers.docs = { command: "mine" }
   writeFileSync(path, JSON.stringify(file))
   terminals.pop()
-  reconcile()
+  await reconcile()
   expect(read()).toEqual({ docs: { command: "mine" } })
 })
 
 test("default agents receive enabled servers and local skills, and resumes use the current port", async () => {
   const { tool, cwd, config, registry, deps, terminals } = await grantedWorld()
-  registry.settings({ agentsDefault: "all" })
+  await registry.saveSettings({ agentsDefault: "all" })
   expect((await tool("create_agent", { cwd })).error).toBe(false)
   expect(config()).toEqual({
     docs: agentEntry("s/docs"),
@@ -2438,7 +2486,7 @@ test("a failed omp launch leaves no pending project entries", async () => {
 test("/bot-mcp gives a restricted bot's agents the bot's access, even with zero grants; a bot with everything uses agent defaults", async () => {
   const { deps, actions, registry, config, cwd } = await grantedWorld()
   const tokens = new BotToolTokens(deps.store)
-  const token = tokens.keep("jess")
+  const token = await tokens.keep("jess")
   const launch = async () => {
     const response = await serveBotTools(
       new Request("http://127.0.0.1:8397/bot-mcp", {
@@ -2458,18 +2506,18 @@ test("/bot-mcp gives a restricted bot's agents the bot's access, even with zero 
     expect((await response.json()).result.isError).not.toBe(true)
     return deps.gateway!.access("agent:t9")
   }
-  registry.settings({ botsDefault: "custom" })
+  await registry.saveSettings({ botsDefault: "custom" })
   expect(await launch()).toMatchObject({ mode: "custom", servers: [], skills: [] })
-  registry.set({ principal: "bot:jess", kind: "server", target: "notion", tools: ["read"] })
-  registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
+  await registry.set({ principal: "bot:jess", kind: "server", target: "notion", tools: ["read"] })
+  await registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
   expect(await launch()).toMatchObject({
     mode: "custom",
     servers: [{ id: "notion", tools: ["read"] }],
     skills: ["summarize"],
   })
   expect(config()).toEqual({ notion: agentEntry("s/notion"), skills: agentEntry("skills") })
-  registry.settings({ botsDefault: "all" })
-  registry.setPrincipal("bot:jess", "default")
+  await registry.saveSettings({ botsDefault: "all" })
+  await registry.setPrincipal("bot:jess", "default")
   expect(await launch()).toMatchObject({ mode: "default", servers: [{ id: "docs", tools: null }] })
 })
 
@@ -2494,14 +2542,14 @@ test("custom access survives early fleet flush, finished resume and archive addr
   expect((await tool("resume_agent", { agent: "t7" })).error).toBe(false)
   flush(deps.fleet())
   expect(deps.gateway!.access("agent:t8").servers).toEqual([{ id: "notion", tools: null }])
-  registry.set({ principal: "agent:t8", kind: "server", target: "notion", tools: ["read"] })
+  await registry.set({ principal: "agent:t8", kind: "server", target: "notion", tools: ["read"] })
   terminals.push(terminal("t8", { cwd }))
   flush(deps.fleet())
   const parked = (await tool("archive_agent", { agent: "t8" })).json().parked
   terminals.pop()
   expect((await tool("create_agent", { cwd })).error).toBe(false)
   terminals.push(terminal("t8", { cwd, createdMs: parked.parkedMs + 1 }))
-  deps.parked.taken(terminals)
+  await deps.parked.taken(terminals)
   flush(deps.fleet())
   expect(deps.gateway!.access("agent:t8").mode).toBe("default")
   expect((await tool("resume_archived", { id: String(parked.id) })).error).toBe(false)
@@ -2518,18 +2566,18 @@ test("a failed removal keeps the finished terminal restricted and an archive nev
       throw new Error(method)
     },
   })
-  registry.set({ principal: "agent:t7", kind: "server", target: "docs", tools: ["read"] })
+  await registry.set({ principal: "agent:t7", kind: "server", target: "docs", tools: ["read"] })
   terminals.push(terminal("t7", { cwd, live: false }))
   expect((await tool("resume_agent", { agent: "t7" })).error).toBe(false)
   expect(deps.gateway!.access("agent:t7").mode).toBe("custom")
   expect(deps.gateway!.access("agent:t9").servers).toEqual([{ id: "docs", tools: ["read"] }])
   const w = await grantedWorld()
-  w.registry.set({ principal: "agent:t1", kind: "server", target: "docs", tools: null })
+  await w.registry.set({ principal: "agent:t1", kind: "server", target: "docs", tools: null })
   const archived = (await w.tool("archive_agent", { agent: "t1" })).json().parked
   const server = w.registry.get("docs")
-  w.registry.remove("docs")
+  await w.registry.remove("docs")
   await Bun.sleep(2)
-  w.registry.save({ ...server, url: "https://replacement.example/mcp" }, "local-owner")
+  await w.registry.save({ ...server, url: "https://replacement.example/mcp" }, "local-owner")
   expect((await w.tool("resume_archived", { id: String(archived.id) })).error).toBe(false)
   expect(w.deps.gateway!.access("agent:t9")).toMatchObject({ mode: "custom", servers: [] })
 })
@@ -2537,7 +2585,7 @@ test("a failed removal keeps the finished terminal restricted and an archive nev
 test("an agent launched with development channels loads each with =, keeps them, answers their warning, and resumes with them", async () => {
   const pressed: Array<string> = []
   let screen = "WARNING: Loading development channels\n❯ 1. I am using this for local development"
-  const { tool, runs, terminals, deps } = world({
+  const { tool, runs, terminals, deps } = await world({
     channelConfirm: { every: 1, tries: 5 },
     call: async <T>(method: string, params: Record<string, unknown>) => {
       if (method === "terminal.read") return { text: screen } as T
@@ -2592,11 +2640,11 @@ test("an agent launched with development channels loads each with =, keeps them,
   ])
   await Bun.sleep(30)
   expect(pressed).toEqual(['t9 ["enter"]', 't9 ["enter"]'])
-  const parked = deps.parked.park(terminals[0]!, {
+  const parked = (await deps.parked.park(terminals[0]!, {
     id: "abc",
     path: "/tmp/abc.jsonl",
     machine: null,
-  })!
+  }))!
   screen = "Channels (experimental) · listening"
   expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
     false,
@@ -2617,7 +2665,7 @@ test("an agent launched with development channels loads each with =, keeps them,
 
 test("an agent without channels gets no key pressed, and a bad channel or config is refused", async () => {
   const pressed: Array<string> = []
-  const { tool } = world({
+  const { tool } = await world({
     channelConfirm: { every: 1, tries: 3 },
     call: async <T>(method: string, params: Record<string, unknown>) => {
       if (method === "terminal.read") return { text: "I am using this for local development" } as T

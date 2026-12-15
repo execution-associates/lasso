@@ -288,7 +288,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
         ),
       }),
       run: async ({ message_id, include_read, timeout_seconds }) => {
-        if (message_id !== undefined && !deps.replies.known(message_id)) {
+        if (message_id !== undefined && !(await deps.replies.known(message_id))) {
           throw new ActionError("no message has that id", 404)
         }
         const seconds = Math.min(Math.max(Math.trunc(timeout_seconds ?? 0) || 0, 0), 50)
@@ -318,9 +318,9 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
         token: S.String.annotate({ description: "The reply token from the message's footer." }),
         text: S.String.annotate({ description: "Your reply." }),
       }),
-      run: ({ token, text }) => {
+      run: async ({ token, text }) => {
         try {
-          return { ok: true, ...deps.replies.answer(token, text) }
+          return { ok: true, ...(await deps.replies.answer(token, text)) }
         } catch (error) {
           throw new ActionError(error instanceof Error ? error.message : "not taken")
         }

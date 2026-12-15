@@ -9,7 +9,7 @@
 // the token naming who holds it (a bot, an agent's launch, the admin) and
 // signed with a key only lasso has, so it survives restarts with nothing
 // stored but that key, and stops working the moment its grant goes.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Subprocess } from "bun"
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -276,44 +276,30 @@ export function checkSpec(spec: BrowserSpec): BrowserSpec {
 }
 
 export class BrowserStore {
-  constructor(private readonly db: Database) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS browsers (
-        id                 TEXT PRIMARY KEY,
-        name               TEXT NOT NULL,
-        kind               TEXT NOT NULL,
-        cdp_url            TEXT,
-        proxy              TEXT,
-        proxy_bypass       TEXT,
-        headless           INTEGER NOT NULL DEFAULT 1,
-        extra_args         TEXT NOT NULL DEFAULT '[]',
-        idle_stop_minutes  INTEGER NOT NULL DEFAULT 30,
-        grants             TEXT NOT NULL DEFAULT '[]',
-        default_for_agents INTEGER NOT NULL DEFAULT 0
-      )
-    `)
+  constructor(private readonly db: Db) {}
+
+  async list(): Promise<ReadonlyArray<BrowserSpec>> {
+    const rows = await this.db.all<Row>("SELECT * FROM browsers")
+    // By name as SQLite's BINARY collation sorted it, whatever the database's locale.
+    return rows.map(specOf).toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   }
 
-  list(): ReadonlyArray<BrowserSpec> {
-    return this.db.query<Row, []>("SELECT * FROM browsers ORDER BY name").all().map(specOf)
-  }
-
-  get(id: string): BrowserSpec | undefined {
-    const row = this.db.query<Row, [string]>("SELECT * FROM browsers WHERE id = ?").get(id)
+  async get(id: string): Promise<BrowserSpec | undefined> {
+    const row = await this.db.get<Row>("SELECT * FROM browsers WHERE id = ?", id)
     return row ? specOf(row) : undefined
   }
 
   /** The browser new agents get, if one is marked. */
-  defaultForAgents(): BrowserSpec | undefined {
-    return this.list().find((one) => one.defaultForAgents)
+  async defaultForAgents(): Promise<BrowserSpec | undefined> {
+    return (await this.list()).find((one) => one.defaultForAgents)
   }
 
   /** The browsers a bot is granted. */
-  forBot(name: string): ReadonlyArray<BrowserSpec> {
-    return this.list().filter((one) => one.grants.includes(name))
+  async forBot(name: string): Promise<ReadonlyArray<BrowserSpec>> {
+    return (await this.list()).filter((one) => one.grants.includes(name))
   }
 
-  create(input: Omit<BrowserSpec, "id"> & { id?: string }): BrowserSpec {
+  create(input: Omit<BrowserSpec, "id"> & { id?: string }): Promise<BrowserSpec> {
     const id =
       input.id ??
       (input.name
@@ -322,55 +308,56 @@ export class BrowserStore {
         .replace(/^-+|-+$/g, "")
         .slice(0, 31) ||
         "browser")
-    if (this.get(id)) throw new BrowserError(`a browser named ${id} exists`, 409)
-    const spec = checkSpec({ ...input, id })
-    this.put(spec)
-    return spec
+    return this.db.tx(async () => {
+      if (await this.get(id)) throw new BrowserError(`a browser named ${id} exists`, 409)
+      const spec = checkSpec({ ...input, id })
+      await this.put(spec)
+      return spec
+    })
   }
 
-  update(id: string, change: BrowserChange): BrowserSpec {
-    const current = this.get(id)
-    if (!current) throw new BrowserError("no such browser", 404)
-    const spec = checkSpec({ ...current, ...change, id })
-    this.put(spec)
-    return spec
+  update(id: string, change: BrowserChange): Promise<BrowserSpec> {
+    return this.db.tx(async () => {
+      const current = await this.get(id)
+      if (!current) throw new BrowserError("no such browser", 404)
+      const spec = checkSpec({ ...current, ...change, id })
+      await this.put(spec)
+      return spec
+    })
   }
 
-  remove(id: string): void {
-    if (!this.get(id)) throw new BrowserError("no such browser", 404)
-    this.db.query("DELETE FROM browsers WHERE id = ?").run(id)
+  async remove(id: string): Promise<void> {
+    const { changes } = await this.db.run("DELETE FROM browsers WHERE id = ?", id)
+    if (changes === 0) throw new BrowserError("no such browser", 404)
   }
 
-  private put(spec: BrowserSpec): void {
+  /** Called inside a transaction: the one default and the row change together. */
+  private async put(spec: BrowserSpec): Promise<void> {
     // One default at a time.
     if (spec.defaultForAgents) {
-      this.db.query("UPDATE browsers SET default_for_agents = 0 WHERE id != ?").run(spec.id)
+      await this.db.run("UPDATE browsers SET default_for_agents = 0 WHERE id != ?", spec.id)
     }
-    this.db
-      .query(
-        `INSERT INTO browsers (id, name, kind, cdp_url, proxy, proxy_bypass, headless, extra_args,
-           idle_stop_minutes, grants, default_for_agents)
-         VALUES ($id, $name, $kind, $cdp_url, $proxy, $proxy_bypass, $headless, $extra_args,
-           $idle_stop_minutes, $grants, $default_for_agents)
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
-           cdp_url = excluded.cdp_url, proxy = excluded.proxy, proxy_bypass = excluded.proxy_bypass,
-           headless = excluded.headless, extra_args = excluded.extra_args,
-           idle_stop_minutes = excluded.idle_stop_minutes, grants = excluded.grants,
-           default_for_agents = excluded.default_for_agents`,
-      )
-      .run({
-        id: spec.id,
-        name: spec.name,
-        kind: spec.kind,
-        cdp_url: spec.cdpUrl,
-        proxy: spec.proxy,
-        proxy_bypass: spec.proxyBypass,
-        headless: spec.headless ? 1 : 0,
-        extra_args: JSON.stringify(spec.extraArgs),
-        idle_stop_minutes: spec.idleStopMinutes,
-        grants: JSON.stringify(spec.grants),
-        default_for_agents: spec.defaultForAgents ? 1 : 0,
-      })
+    await this.db.run(
+      `INSERT INTO browsers (id, name, kind, cdp_url, proxy, proxy_bypass, headless, extra_args,
+         idle_stop_minutes, grants, default_for_agents)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
+         cdp_url = excluded.cdp_url, proxy = excluded.proxy, proxy_bypass = excluded.proxy_bypass,
+         headless = excluded.headless, extra_args = excluded.extra_args,
+         idle_stop_minutes = excluded.idle_stop_minutes, grants = excluded.grants,
+         default_for_agents = excluded.default_for_agents`,
+      spec.id,
+      spec.name,
+      spec.kind,
+      spec.cdpUrl,
+      spec.proxy,
+      spec.proxyBypass,
+      spec.headless ? 1 : 0,
+      JSON.stringify(spec.extraArgs),
+      spec.idleStopMinutes,
+      JSON.stringify(spec.grants),
+      spec.defaultForAgents ? 1 : 0,
+    )
   }
 }
 
@@ -497,7 +484,9 @@ export class BrowserManager {
     private readonly store: BrowserStore,
     private readonly options: ManagerOptions,
   ) {
-    this.reaper = setInterval(() => this.reap(), 30_000)
+    this.reaper = setInterval(() => {
+      void this.reap().catch(() => {})
+    }, 30_000)
     this.reaper.unref?.()
   }
 
@@ -571,10 +560,10 @@ export class BrowserManager {
     await Promise.all([...this.running.keys()].map((id) => this.stop(id)))
   }
 
-  private reap(): void {
+  private async reap(): Promise<void> {
     const now = Date.now()
     for (const [id, one] of this.running) {
-      const spec = this.store.get(id)
+      const spec = await this.store.get(id)
       if (!spec) {
         void this.stop(id)
         continue

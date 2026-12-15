@@ -97,7 +97,7 @@ chmod 644 "$units/lasso-release.path"
 verify=("$units/lasso-release.path" "$units/lasso-release.service")
 if [ "$service" = 1 ]; then
   # lasso itself. Where it listens stays in /etc/lasso.env, which this never writes;
-  # its other settings live in lasso.db (Settings › Server).
+  # its other settings live in lasso's database (Settings › Server).
   uid=$(id -u "$user")
   sed -e "s|@USER@|$user|g" -e "s|@HOME@|$home|g" -e "s|@UID@|$uid|g" \
     "$here/lasso.service.in" >"$units/lasso.service.new"

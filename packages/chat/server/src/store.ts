@@ -1,6 +1,4 @@
-import type { Database } from "bun:sqlite"
 import { timingSafeEqual } from "node:crypto"
-import { dirname, join } from "node:path"
 import { askUrlOf } from "@lasso/protocol"
 import {
   type AdminOverview,
@@ -25,6 +23,7 @@ import { ApiError, invalid, notFound } from "./errors.ts"
 import { Files } from "./files.ts"
 import { cleanAttr, cleanText, hashToken, neutralizeBody, newId, newToken, oneLine } from "./ids.ts"
 import { Jobs } from "./jobs.ts"
+import { type Db, isConflict } from "./pg.ts"
 import { isZone, minuteOfDay, nextClockTime } from "./tz.ts"
 
 export interface StoreOptions {
@@ -35,8 +34,8 @@ export interface StoreOptions {
    * is handed it again. Another channel process gets it at once.
    */
   leaseMs?: number
-  /** Where attachments are kept. Default: `chat-data` beside the database. */
-  dataDir?: string
+  /** Where attachments are kept: `<dataDir>/attachments`. */
+  dataDir: string
   /** How long a dropped ask can be reopened before the bot is told (60 s). */
   askUndoMs?: number
   /** How long a relayed approval waits for its owner (2 min). */
@@ -207,7 +206,7 @@ function toAsk(r: AskRow): Ask {
 }
 
 /**
- * Everything Chat keeps, over one SQLite database. Every method that takes a
+ * Everything Chat keeps, over its tables in one Postgres database. Every method that takes a
  * person or a bot takes the id the caller's token resolved to; none reads an
  * identity from anywhere else.
  */
@@ -226,19 +225,15 @@ export class Store {
   presence: (personId: string) => boolean = () => false
 
   constructor(
-    readonly db: Database,
-    options: StoreOptions = {},
+    readonly db: Db,
+    options: StoreOptions,
   ) {
     this.now = options.now ?? Date.now
     this.leaseMs = options.leaseMs ?? 60_000
     this.askUndoMs = options.askUndoMs ?? 60_000
     this.permissionTtlMs = options.permissionTtlMs ?? 120_000
     this.jobs = new Jobs(this, options)
-    this.files = new Files(
-      this,
-      options.dataDir ?? join(dirname(db.filename || "chat.db"), "chat-data"),
-      options,
-    )
+    this.files = new Files(this, options.dataDir, options)
   }
 
   onWake(fn: Wake): () => void {
@@ -246,8 +241,11 @@ export class Store {
     return () => this.wakes.delete(fn)
   }
 
+  /** Tells the waiting of a change, once the transaction it is in commits. */
   wake(kind: "bot" | "person" | "push", id: string): void {
-    for (const fn of this.wakes) fn(kind, id)
+    this.db.afterCommit(() => {
+      for (const fn of this.wakes) fn(kind, id)
+    })
   }
 
   /** The clock, in milliseconds. */
@@ -259,8 +257,9 @@ export class Store {
     return new Date(this.now()).toISOString()
   }
 
-  tx<T>(fn: () => T): T {
-    return this.db.transaction(fn).immediate()
+  /** Runs `fn` in one transaction: only statements and computation, never a wait on anything else. */
+  tx<T>(fn: () => Promise<T>): Promise<T> {
+    return this.db.tx(fn)
   }
 
   // ---- the runner's lock -------------------------------------------------
@@ -269,83 +268,98 @@ export class Store {
    * Takes or renews a named lock for `ttlMs`. One holder at a time: another
    * process gets it only once the holder stopped renewing.
    */
-  acquireLock(name: string, holder: string, ttlMs: number): boolean {
+  async acquireLock(name: string, holder: string, ttlMs: number): Promise<boolean> {
     const now = this.now()
-    const r = this.db
-      .query(
-        `INSERT INTO chat_locks (name, holder, expires_at) VALUES (?, ?, ?)
+    const r = await this.db.run(
+      `INSERT INTO chat_locks (name, holder, expires_at) VALUES (?, ?, ?)
          ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at
          WHERE chat_locks.holder = excluded.holder OR chat_locks.expires_at <= ?`,
-      )
-      .run(name, holder, now + ttlMs, now)
+      name,
+      holder,
+      now + ttlMs,
+      now,
+    )
     return r.changes > 0
   }
 
-  releaseLock(name: string, holder: string): void {
-    this.db.query("DELETE FROM chat_locks WHERE name = ? AND holder = ?").run(name, holder)
+  async releaseLock(name: string, holder: string): Promise<void> {
+    await this.db.run("DELETE FROM chat_locks WHERE name = ? AND holder = ?", name, holder)
   }
 
-  setting(key: string): string | undefined {
+  async setting(key: string): Promise<string | undefined> {
     return (
-      this.db
-        .query<{ value: string }, [string]>("SELECT value FROM chat_settings WHERE key = ?")
-        .get(key)?.value ?? undefined
+      (await this.db.get<{ value: string }>("SELECT value FROM chat_settings WHERE key = ?", key))
+        ?.value ?? undefined
     )
   }
 
   /** Stores a setting unless it exists; returns what is stored. */
-  settingOnce(key: string, value: string): string {
-    this.db
-      .query("INSERT INTO chat_settings (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING")
-      .run(key, value)
-    return this.setting(key) as string
+  async settingOnce(key: string, value: string): Promise<string> {
+    await this.db.run(
+      "INSERT INTO chat_settings (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING",
+      key,
+      value,
+    )
+    return (await this.setting(key)) as string
   }
 
   // ---- administration ----------------------------------------------------
 
-  addPerson(name: string): { id: string; name: string } {
+  async addPerson(name: string): Promise<{ id: string; name: string }> {
     const clean = checkName(name)
     const id = newId("u")
-    this.db
-      .query("INSERT INTO chat_people (id, name, created_at) VALUES (?, ?, ?)")
-      .run(id, clean, this.iso())
+    await this.db.run(
+      "INSERT INTO chat_people (id, name, created_at) VALUES (?, ?, ?)",
+      id,
+      clean,
+      this.iso(),
+    )
     return { id, name: clean }
   }
 
   /** Makes a bot and its first token. The token is returned here and never again. */
-  addBot(name: string): { id: string; name: string; token: string } {
+  async addBot(name: string): Promise<{ id: string; name: string; token: string }> {
     if (!NAME_RE.test(name)) {
       throw invalid("A bot's name is 1-32 of a-z, 0-9, _ and -.")
     }
-    if (this.db.query("SELECT 1 FROM chat_bots WHERE name = ?").get(name)) {
-      throw new ApiError(409, "exists", "A bot with that name exists.")
-    }
     const id = newId("b")
-    const token = this.tx(() => {
-      this.db
-        .query("INSERT INTO chat_bots (id, name, created_at) VALUES (?, ?, ?)")
-        .run(id, name, this.iso())
-      return this.mintBotToken(id)
+    const token = await this.tx(async () => {
+      if (await this.db.get("SELECT 1 FROM chat_bots WHERE name = ?", name)) {
+        throw new ApiError(409, "exists", "A bot with that name exists.")
+      }
+      await this.db.run(
+        "INSERT INTO chat_bots (id, name, created_at) VALUES (?, ?, ?)",
+        id,
+        name,
+        this.iso(),
+      )
+      return await this.mintBotToken(id)
     })
     return { id, name, token }
   }
 
   /** Replaces a bot's tokens with a new one, returned once. */
-  rotateBotToken(botName: string): { token: string } {
-    const bot = this.botByName(botName)
-    return this.tx(() => {
-      this.db
-        .query("UPDATE chat_bot_tokens SET revoked_at = ? WHERE bot_id = ? AND revoked_at IS NULL")
-        .run(this.iso(), bot.id)
-      return { token: this.mintBotToken(bot.id) }
+  async rotateBotToken(botName: string): Promise<{ token: string }> {
+    const bot = await this.botByName(botName)
+    return await this.tx(async () => {
+      await this.db.run(
+        "UPDATE chat_bot_tokens SET revoked_at = ? WHERE bot_id = ? AND revoked_at IS NULL",
+        this.iso(),
+        bot.id,
+      )
+      return { token: await this.mintBotToken(bot.id) }
     })
   }
 
-  private mintBotToken(botId: string): string {
+  private async mintBotToken(botId: string): Promise<string> {
     const token = newToken("pb")
-    this.db
-      .query("INSERT INTO chat_bot_tokens (id, bot_id, token_hash, created_at) VALUES (?, ?, ?, ?)")
-      .run(newId("bt"), botId, hashToken(token), this.iso())
+    await this.db.run(
+      "INSERT INTO chat_bot_tokens (id, bot_id, token_hash, created_at) VALUES (?, ?, ?, ?)",
+      newId("bt"),
+      botId,
+      hashToken(token),
+      this.iso(),
+    )
     return token
   }
 
@@ -354,83 +368,98 @@ export class Store {
    * owner's inbox. Off unless someone turns it on: whoever can answer is
    * approving tool use. The bot's channel reads it when it starts.
    */
-  setPermissionRelay(botName: string, on: boolean): void {
-    const bot = this.botByName(botName)
-    this.db.query("UPDATE chat_bots SET permission_relay = ? WHERE id = ?").run(on ? 1 : 0, bot.id)
+  async setPermissionRelay(botName: string, on: boolean): Promise<void> {
+    const bot = await this.botByName(botName)
+    await this.db.run("UPDATE chat_bots SET permission_relay = ? WHERE id = ?", on ? 1 : 0, bot.id)
   }
 
   /** Lets a person talk to a bot, or changes the owner flag of a grant. */
-  grant(person: string, botName: string, owner: boolean): void {
-    const p = this.personByRef(person)
-    const bot = this.botByName(botName)
-    this.db
-      .query(
-        `INSERT INTO chat_grants (person_id, bot_id, owner, created_at) VALUES (?, ?, ?, ?)
+  async grant(person: string, botName: string, owner: boolean): Promise<void> {
+    const p = await this.personByRef(person)
+    const bot = await this.botByName(botName)
+    await this.db.run(
+      `INSERT INTO chat_grants (person_id, bot_id, owner, created_at) VALUES (?, ?, ?, ?)
          ON CONFLICT (person_id, bot_id) DO UPDATE SET owner = excluded.owner`,
-      )
-      .run(p.id, bot.id, owner ? 1 : 0, this.iso())
-    this.conversationOf(p.id, bot.id)
+      p.id,
+      bot.id,
+      owner ? 1 : 0,
+      this.iso(),
+    )
+    await this.conversationOf(p.id, bot.id)
   }
 
   /**
    * Takes a bot away from a person: what they had queued for it is dropped and
    * the bot's open asks of them are withdrawn. Nobody is told.
    */
-  revokeGrant(person: string, botName: string): void {
-    const p = this.personByRef(person)
-    const bot = this.botByName(botName)
-    this.tx(() => {
-      this.db.query("DELETE FROM chat_grants WHERE person_id = ? AND bot_id = ?").run(p.id, bot.id)
-      const waiting = this.db
-        .query<BotEventRow, [string, string]>(
-          "SELECT * FROM chat_bot_events WHERE bot_id = ? AND person_id = ? AND state IN ('queued', 'claimed')",
-        )
-        .all(bot.id, p.id)
-      for (const e of waiting) this.dropEvent(e, "access_changed")
-      this.db
-        .query(
-          "UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?, drop_tell_at = NULL WHERE person_id = ? AND bot_id = ? AND state = 'open'",
-        )
-        .run(this.iso(), this.iso(), p.id, bot.id)
+  async revokeGrant(person: string, botName: string): Promise<void> {
+    const p = await this.personByRef(person)
+    const bot = await this.botByName(botName)
+    await this.tx(async () => {
+      await this.db.run("DELETE FROM chat_grants WHERE person_id = ? AND bot_id = ?", p.id, bot.id)
+      const waiting = await this.db.all<BotEventRow>(
+        "SELECT * FROM chat_bot_events WHERE bot_id = ? AND person_id = ? AND state IN ('queued', 'claimed')",
+        bot.id,
+        p.id,
+      )
+      for (const e of waiting) await this.dropEvent(e, "access_changed")
+      await this.db.run(
+        "UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?, drop_tell_at = NULL WHERE person_id = ? AND bot_id = ? AND state = 'open'",
+        this.iso(),
+        this.iso(),
+        p.id,
+        bot.id,
+      )
       // A drop the bot was not told of yet stays untold.
-      this.db
-        .query("UPDATE chat_asks SET drop_tell_at = NULL WHERE person_id = ? AND bot_id = ?")
-        .run(p.id, bot.id)
-      this.db
-        .query(
-          "UPDATE chat_notifications SET state = 'skipped' WHERE person_id = ? AND bot_id = ? AND state = 'pending'",
-        )
-        .run(p.id, bot.id)
+      await this.db.run(
+        "UPDATE chat_asks SET drop_tell_at = NULL WHERE person_id = ? AND bot_id = ?",
+        p.id,
+        bot.id,
+      )
+      await this.db.run(
+        "UPDATE chat_notifications SET state = 'skipped' WHERE person_id = ? AND bot_id = ? AND state = 'pending'",
+        p.id,
+        bot.id,
+      )
     })
   }
 
   /** Pairs a device. The token is returned here and never again. */
-  addDevice(person: string, label = "device"): { id: string; person_id: string; token: string } {
-    const p = this.personByRef(person)
+  async addDevice(
+    person: string,
+    label = "device",
+  ): Promise<{ id: string; person_id: string; token: string }> {
+    const p = await this.personByRef(person)
     const id = newId("d")
     const token = newToken("pd")
-    this.db
-      .query(
-        "INSERT INTO chat_devices (id, person_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-      )
-      .run(id, p.id, checkName(label), hashToken(token), this.iso())
+    await this.db.run(
+      "INSERT INTO chat_devices (id, person_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+      id,
+      p.id,
+      checkName(label),
+      hashToken(token),
+      this.iso(),
+    )
     return { id, person_id: p.id, token }
   }
 
-  revokeDevice(deviceId: string): void {
-    const r = this.db
-      .query("UPDATE chat_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
-      .run(this.iso(), deviceId)
+  async revokeDevice(deviceId: string): Promise<void> {
+    const r = await this.db.run(
+      "UPDATE chat_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+      this.iso(),
+      deviceId,
+    )
     if (r.changes === 0) throw notFound()
-    const d = this.db
-      .query<{ person_id: string }, [string]>("SELECT person_id FROM chat_devices WHERE id = ?")
-      .get(deviceId)
+    const d = await this.db.get<{ person_id: string }>(
+      "SELECT person_id FROM chat_devices WHERE id = ?",
+      deviceId,
+    )
     if (d) this.wake("person", d.person_id)
   }
 
-  setPersonDisabled(person: string, disabled: boolean): void {
-    const p = this.personByRef(person)
-    this.db.query("UPDATE chat_people SET disabled = ? WHERE id = ?").run(disabled ? 1 : 0, p.id)
+  async setPersonDisabled(person: string, disabled: boolean): Promise<void> {
+    const p = await this.personByRef(person)
+    await this.db.run("UPDATE chat_people SET disabled = ? WHERE id = ?", disabled ? 1 : 0, p.id)
     this.wake("person", p.id)
   }
 
@@ -438,20 +467,19 @@ export class Store {
    * Makes the admin token, or replaces it: the old one stops working. It is
    * returned here and never again; only its hash is kept.
    */
-  setAdminToken(): string {
+  async setAdminToken(): Promise<string> {
     const token = newToken("pa")
-    this.db
-      .query(
-        "INSERT INTO chat_settings (key, value) VALUES ('admin_token_hash', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      )
-      .run(hashToken(token))
+    await this.db.run(
+      "INSERT INTO chat_settings (key, value) VALUES ('admin_token_hash', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      hashToken(token),
+    )
     return token
   }
 
   /** Whether this is the admin token. With none made, nothing is. */
-  authAdmin(token: string): boolean {
+  async authAdmin(token: string): Promise<boolean> {
     if (!token.startsWith("pa_")) return false
-    const stored = this.setting("admin_token_hash")
+    const stored = await this.setting("admin_token_hash")
     if (!stored) return false
     const given = Buffer.from(hashToken(token))
     const kept = Buffer.from(stored)
@@ -462,89 +490,90 @@ export class Store {
    * Deletes a bot and everything that was its: tokens, grants, threads and
    * their messages, asks, jobs, queued events and files.
    */
-  deleteBot(botName: string): void {
-    const bot = this.botByName(botName)
-    const holders = this.db
-      .query<{ person_id: string }, [string]>("SELECT person_id FROM chat_grants WHERE bot_id = ?")
-      .all(bot.id)
-    this.files.deleteOfBot(bot.id)
-    this.tx(() => {
-      this.db.query("DELETE FROM chat_notifications WHERE bot_id = ?").run(bot.id)
-      this.db.query("DELETE FROM chat_events WHERE bot_id = ?").run(bot.id)
+  async deleteBot(botName: string): Promise<void> {
+    const bot = await this.botByName(botName)
+    const holders = await this.db.all<{ person_id: string }>(
+      "SELECT person_id FROM chat_grants WHERE bot_id = ?",
+      bot.id,
+    )
+    await this.files.deleteOfBot(bot.id)
+    await this.tx(async () => {
+      await this.db.run("DELETE FROM chat_notifications WHERE bot_id = ?", bot.id)
+      await this.db.run("DELETE FROM chat_events WHERE bot_id = ?", bot.id)
       // Everything else references the bot and goes with it.
-      this.db.query("DELETE FROM chat_bots WHERE id = ?").run(bot.id)
+      await this.db.run("DELETE FROM chat_bots WHERE id = ?", bot.id)
     })
     for (const h of holders) this.wake("person", h.person_id)
   }
 
   /** People, bots, grants and devices as an admin reads them: never a token or its hash. */
-  overview(): AdminOverview {
+  async overview(): Promise<AdminOverview> {
     const now = this.now()
-    const people = this.db
-      .query<{ id: string; name: string; disabled: number }, []>(
+    // One snapshot: nothing changes between the reads.
+    const { people, grantsOf, devicesOf, bots, grants } = await this.tx(async () => ({
+      people: await this.db.all<{ id: string; name: string; disabled: number }>(
         "SELECT id, name, disabled FROM chat_people ORDER BY created_at",
-      )
-      .all()
+      ),
+      grantsOf: await this.db.all<{ person_id: string; bot: string; owner: number }>(
+        "SELECT g.person_id, b.name AS bot, g.owner FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id ORDER BY b.name",
+      ),
+      devicesOf: await this.db.all<{
+        person_id: string
+        id: string
+        label: string
+        revoked_at: string | null
+      }>("SELECT person_id, id, label, revoked_at FROM chat_devices ORDER BY created_at"),
+      bots: await this.db.all<{
+        id: string
+        name: string
+        permission_relay: number
+        channel_seen_at: number | null
+      }>("SELECT id, name, permission_relay, channel_seen_at FROM chat_bots ORDER BY name"),
+      grants: await this.db.all<{ person_id: string; person: string; bot: string; owner: number }>(
+        `SELECT g.person_id, p.name AS person, b.name AS bot, g.owner FROM chat_grants g
+         JOIN chat_people p ON p.id = g.person_id JOIN chat_bots b ON b.id = g.bot_id
+         ORDER BY b.name, p.created_at`,
+      ),
+    }))
     return {
       people: people.map((p) => ({
         id: p.id,
         name: p.name,
         disabled: p.disabled === 1,
-        grants: this.db
-          .query<{ bot: string; owner: number }, [string]>(
-            "SELECT b.name AS bot, g.owner FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id WHERE g.person_id = ? ORDER BY b.name",
-          )
-          .all(p.id)
+        grants: grantsOf
+          .filter((g) => g.person_id === p.id)
           .map((g) => ({ bot: g.bot, owner: g.owner === 1 })),
-        devices: this.db
-          .query<{ id: string; label: string; revoked_at: string | null }, [string]>(
-            "SELECT id, label, revoked_at FROM chat_devices WHERE person_id = ? ORDER BY created_at",
-          )
-          .all(p.id)
+        devices: devicesOf
+          .filter((d) => d.person_id === p.id)
           .map((d) => ({
             id: d.id,
             label: d.label,
             revoked: d.revoked_at !== null,
           })),
       })),
-      bots: this.db
-        .query<
-          { id: string; name: string; permission_relay: number; channel_seen_at: number | null },
-          []
-        >("SELECT id, name, permission_relay, channel_seen_at FROM chat_bots ORDER BY name")
-        .all()
-        .map((b) => ({
-          id: b.id,
-          name: b.name,
-          permission_relay: b.permission_relay === 1,
-          connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
-          ...(b.channel_seen_at !== null
-            ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
-            : {}),
-        })),
-      grants: this.db
-        .query<{ person_id: string; person: string; bot: string; owner: number }, []>(
-          `SELECT g.person_id, p.name AS person, b.name AS bot, g.owner FROM chat_grants g
-           JOIN chat_people p ON p.id = g.person_id JOIN chat_bots b ON b.id = g.bot_id
-           ORDER BY b.name, p.created_at`,
-        )
-        .all()
-        .map((g) => ({ ...g, owner: g.owner === 1 })),
+      bots: bots.map((b) => ({
+        id: b.id,
+        name: b.name,
+        permission_relay: b.permission_relay === 1,
+        connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
+        ...(b.channel_seen_at !== null
+          ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
+          : {}),
+      })),
+      grants: grants.map((g) => ({ ...g, owner: g.owner === 1 })),
     }
   }
 
-  private personByRef(ref: string): { id: string; name: string } {
-    const byId = this.db
-      .query<{ id: string; name: string }, [string]>(
-        "SELECT id, name FROM chat_people WHERE id = ?",
-      )
-      .get(ref)
+  private async personByRef(ref: string): Promise<{ id: string; name: string }> {
+    const byId = await this.db.get<{ id: string; name: string }>(
+      "SELECT id, name FROM chat_people WHERE id = ?",
+      ref,
+    )
     if (byId) return byId
-    const byName = this.db
-      .query<{ id: string; name: string }, [string]>(
-        "SELECT id, name FROM chat_people WHERE name = ?",
-      )
-      .all(ref)
+    const byName = await this.db.all<{ id: string; name: string }>(
+      "SELECT id, name FROM chat_people WHERE name = ?",
+      ref,
+    )
     if (byName.length === 1 && byName[0]) return byName[0]
     if (byName.length > 1) {
       throw new ApiError(409, "ambiguous", "Several people have that name: use an id.")
@@ -552,12 +581,11 @@ export class Store {
     throw notFound()
   }
 
-  botByName(name: string): { id: string; name: string } {
-    const bot = this.db
-      .query<{ id: string; name: string }, [string]>(
-        "SELECT id, name FROM chat_bots WHERE name = ?",
-      )
-      .get(name)
+  async botByName(name: string): Promise<{ id: string; name: string }> {
+    const bot = await this.db.get<{ id: string; name: string }>(
+      "SELECT id, name FROM chat_bots WHERE name = ?",
+      name,
+    )
     if (!bot) throw notFound()
     return bot
   }
@@ -565,85 +593,79 @@ export class Store {
   // ---- authentication ----------------------------------------------------
 
   /** The person and device a device token names, while both are in good standing. */
-  authDevice(token: string): DeviceAuth | undefined {
+  async authDevice(token: string): Promise<DeviceAuth | undefined> {
     if (!token.startsWith("pd_")) return undefined
-    const row = this.db
-      .query<{ id: string; person_id: string }, [string]>(
-        `SELECT d.id, d.person_id FROM chat_devices d JOIN chat_people p ON p.id = d.person_id
+    const row = await this.db.get<{ id: string; person_id: string }>(
+      `SELECT d.id, d.person_id FROM chat_devices d JOIN chat_people p ON p.id = d.person_id
          WHERE d.token_hash = ? AND d.revoked_at IS NULL AND p.disabled = 0`,
-      )
-      .get(hashToken(token))
+      hashToken(token),
+    )
     if (!row) return undefined
-    this.db.query("UPDATE chat_devices SET last_seen_at = ? WHERE id = ?").run(this.iso(), row.id)
+    await this.db.run("UPDATE chat_devices SET last_seen_at = ? WHERE id = ?", this.iso(), row.id)
     return { personId: row.person_id, deviceId: row.id }
   }
 
   /** Whether a device a stream was opened with still stands. */
-  deviceStands(auth: DeviceAuth): boolean {
+  async deviceStands(auth: DeviceAuth): Promise<boolean> {
     return (
-      this.db
-        .query(
-          `SELECT 1 FROM chat_devices d JOIN chat_people p ON p.id = d.person_id
+      (await this.db.get(
+        `SELECT 1 FROM chat_devices d JOIN chat_people p ON p.id = d.person_id
            WHERE d.id = ? AND d.person_id = ? AND d.revoked_at IS NULL AND p.disabled = 0`,
-        )
-        .get(auth.deviceId, auth.personId) !== null
+        auth.deviceId,
+        auth.personId,
+      )) !== undefined
     )
   }
 
-  authBot(token: string): BotAuth | undefined {
+  async authBot(token: string): Promise<BotAuth | undefined> {
     if (!token.startsWith("pb_")) return undefined
-    const row = this.db
-      .query<{ id: string; name: string }, [string]>(
-        `SELECT b.id, b.name FROM chat_bot_tokens t JOIN chat_bots b ON b.id = t.bot_id
+    const row = await this.db.get<{ id: string; name: string }>(
+      `SELECT b.id, b.name FROM chat_bot_tokens t JOIN chat_bots b ON b.id = t.bot_id
          WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
-      )
-      .get(hashToken(token))
+      hashToken(token),
+    )
     return row ? { botId: row.id, botName: row.name } : undefined
   }
 
   // ---- a person's own view -----------------------------------------------
 
-  private botInfos(personId: string): BotInfo[] {
+  private async botInfos(personId: string): Promise<BotInfo[]> {
     const now = this.now()
-    return this.db
-      .query<
-        {
-          id: string
-          name: string
-          owner: number
-          permission_relay: number
-          channel_seen_at: number | null
-        },
-        [string]
-      >(
+    return (
+      await this.db.all<{
+        id: string
+        name: string
+        owner: number
+        permission_relay: number
+        channel_seen_at: number | null
+      }>(
         `SELECT b.id, b.name, g.owner, b.permission_relay, b.channel_seen_at
          FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id WHERE g.person_id = ? ORDER BY b.name`,
+        personId,
       )
-      .all(personId)
-      .map((b) => ({
-        id: b.id,
-        name: b.name,
-        is_owner: b.owner === 1,
-        connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
-        ...(b.channel_seen_at !== null
-          ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
-          : {}),
-        ...(b.owner === 1 ? { permission_relay: b.permission_relay === 1 } : {}),
-      }))
+    ).map((b) => ({
+      id: b.id,
+      name: b.name,
+      is_owner: b.owner === 1,
+      connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
+      ...(b.channel_seen_at !== null
+        ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
+        : {}),
+      ...(b.owner === 1 ? { permission_relay: b.permission_relay === 1 } : {}),
+    }))
   }
 
   /** The bots a person holds now. */
-  listBots(personId: string): BotInfo[] {
-    return this.botInfos(personId)
+  async listBots(personId: string): Promise<BotInfo[]> {
+    return await this.botInfos(personId)
   }
 
-  private personSettings(personId: string): PersonSettings {
-    const p = this.db
-      .query<
-        { time_zone: string | null; quiet_start: number | null; quiet_end: number | null },
-        [string]
-      >("SELECT time_zone, quiet_start, quiet_end FROM chat_people WHERE id = ?")
-      .get(personId)
+  private async personSettings(personId: string): Promise<PersonSettings> {
+    const p = await this.db.get<{
+      time_zone: string | null
+      quiet_start: number | null
+      quiet_end: number | null
+    }>("SELECT time_zone, quiet_start, quiet_end FROM chat_people WHERE id = ?", personId)
     return {
       ...(p?.time_zone ? { time_zone: p.time_zone } : {}),
       ...(p && p.quiet_start !== null && p.quiet_end !== null
@@ -652,22 +674,20 @@ export class Store {
     }
   }
 
-  me(auth: DeviceAuth): MeResponse {
-    const person = this.db
-      .query<{ id: string; name: string }, [string]>(
-        "SELECT id, name FROM chat_people WHERE id = ?",
-      )
-      .get(auth.personId) as { id: string; name: string }
-    const device = this.db
-      .query<{ id: string; label: string }, [string]>(
-        "SELECT id, label FROM chat_devices WHERE id = ?",
-      )
-      .get(auth.deviceId) as { id: string; label: string }
+  async me(auth: DeviceAuth): Promise<MeResponse> {
+    const person = (await this.db.get<{ id: string; name: string }>(
+      "SELECT id, name FROM chat_people WHERE id = ?",
+      auth.personId,
+    )) as { id: string; name: string }
+    const device = (await this.db.get<{ id: string; label: string }>(
+      "SELECT id, label FROM chat_devices WHERE id = ?",
+      auth.deviceId,
+    )) as { id: string; label: string }
     return {
       person,
       device,
-      bots: this.botInfos(auth.personId),
-      settings: this.personSettings(auth.personId),
+      bots: await this.botInfos(auth.personId),
+      settings: await this.personSettings(auth.personId),
     }
   }
 
@@ -675,15 +695,15 @@ export class Store {
    * A person's zone and quiet hours. Quiet hours are read on the person's own
    * clock, so they need a zone: Chat never assumes one.
    */
-  updateSettings(
+  async updateSettings(
     personId: string,
     patch: {
       time_zone?: string | null
       quiet_hours?: { start: string; end: string } | null
     },
-  ): PersonSettings {
-    return this.tx(() => {
-      const now = this.personSettings(personId)
+  ): Promise<PersonSettings> {
+    return await this.tx(async () => {
+      const now = await this.personSettings(personId)
       let zone = now.time_zone
       let quiet = now.quiet_hours
       if (patch.time_zone !== undefined) {
@@ -709,14 +729,13 @@ export class Store {
           "Quiet hours are read on your own clock: set time_zone (an IANA zone such as America/Los_Angeles) with them. Chat never assumes UTC.",
         )
       }
-      this.db
-        .query("UPDATE chat_people SET time_zone = ?, quiet_start = ?, quiet_end = ? WHERE id = ?")
-        .run(
-          next.time_zone ?? null,
-          next.quiet_hours ? clockMinutes(next.quiet_hours.start) : null,
-          next.quiet_hours ? clockMinutes(next.quiet_hours.end) : null,
-          personId,
-        )
+      await this.db.run(
+        "UPDATE chat_people SET time_zone = ?, quiet_start = ?, quiet_end = ? WHERE id = ?",
+        next.time_zone ?? null,
+        next.quiet_hours ? clockMinutes(next.quiet_hours.start) : null,
+        next.quiet_hours ? clockMinutes(next.quiet_hours.end) : null,
+        personId,
+      )
       return next
     })
   }
@@ -725,13 +744,13 @@ export class Store {
    * The bot a person owns, by name, or the one 404: a bot they do not hold and
    * one they hold without owning it have no owner's side for them.
    */
-  ownedBot(personId: string, botName: string): { id: string; name: string } {
-    const bot = this.db
-      .query<{ id: string; name: string }, [string, string]>(
-        `SELECT b.id, b.name FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id
+  async ownedBot(personId: string, botName: string): Promise<{ id: string; name: string }> {
+    const bot = await this.db.get<{ id: string; name: string }>(
+      `SELECT b.id, b.name FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id
          WHERE g.person_id = ? AND b.name = ? AND g.owner = 1`,
-      )
-      .get(personId, botName)
+      personId,
+      botName,
+    )
     if (!bot) throw notFound()
     return bot
   }
@@ -742,9 +761,13 @@ export class Store {
    * person's devices able to approve the bot's tool use, and a device token
    * must not be able to grant itself that.
    */
-  updateBot(personId: string, botName: string, patch: { permission_relay?: boolean }): BotInfo {
-    const bot = this.ownedBot(personId, botName)
-    if (patch.permission_relay === true && !this.botConfig(bot.id).permission_relay) {
+  async updateBot(
+    personId: string,
+    botName: string,
+    patch: { permission_relay?: boolean },
+  ): Promise<BotInfo> {
+    const bot = await this.ownedBot(personId, botName)
+    if (patch.permission_relay === true && !(await this.botConfig(bot.id)).permission_relay) {
       throw new ApiError(
         403,
         "admin_only",
@@ -752,35 +775,33 @@ export class Store {
       )
     }
     if (patch.permission_relay === false) {
-      this.db.query("UPDATE chat_bots SET permission_relay = 0 WHERE id = ?").run(bot.id)
-      this.expirePermissionAsks(bot.id)
+      await this.db.run("UPDATE chat_bots SET permission_relay = 0 WHERE id = ?", bot.id)
+      await this.expirePermissionAsks(bot.id)
     }
-    return this.botInfos(personId).find((b) => b.id === bot.id) as BotInfo
+    return (await this.botInfos(personId)).find((b) => b.id === bot.id) as BotInfo
   }
 
   /** What a bot's channel reads when it starts. */
-  botConfig(botId: string): BotConfig {
-    const b = this.db
-      .query<{ name: string; permission_relay: number }, [string]>(
-        "SELECT name, permission_relay FROM chat_bots WHERE id = ?",
-      )
-      .get(botId) as { name: string; permission_relay: number }
+  async botConfig(botId: string): Promise<BotConfig> {
+    const b = (await this.db.get<{ name: string; permission_relay: number }>(
+      "SELECT name, permission_relay FROM chat_bots WHERE id = ?",
+      botId,
+    )) as { name: string; permission_relay: number }
     return { bot: b.name, permission_relay: b.permission_relay === 1 }
   }
 
   /** The bot's one enabled owner, if it has exactly one. */
-  soleOwner(botId: string): { id: string; name: string } | undefined {
-    const owners = this.owners(botId)
+  async soleOwner(botId: string): Promise<{ id: string; name: string } | undefined> {
+    const owners = await this.owners(botId)
     return owners.length === 1 ? owners[0] : undefined
   }
 
-  private owners(botId: string): { id: string; name: string }[] {
-    return this.db
-      .query<{ id: string; name: string }, [string]>(
-        `SELECT p.id, p.name FROM chat_grants g JOIN chat_people p ON p.id = g.person_id
+  private async owners(botId: string): Promise<{ id: string; name: string }[]> {
+    return await this.db.all<{ id: string; name: string }>(
+      `SELECT p.id, p.name FROM chat_grants g JOIN chat_people p ON p.id = g.person_id
          WHERE g.bot_id = ? AND g.owner = 1 AND p.disabled = 0 ORDER BY p.created_at`,
-      )
-      .all(botId)
+      botId,
+    )
   }
 
   // ---- conversations -----------------------------------------------------
@@ -789,18 +810,20 @@ export class Store {
    * The id of a person's one conversation with a bot, made the first time.
    * It is Chat's own key: nothing outside the store names a conversation by it.
    */
-  conversationOf(personId: string, botId: string): string {
-    this.db
-      .query(
-        `INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at)
+  async conversationOf(personId: string, botId: string): Promise<string> {
+    await this.db.run(
+      `INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at)
          VALUES (?, ?, ?, 'main', '', ?) ON CONFLICT DO NOTHING`,
-      )
-      .run(newId("t"), personId, botId, this.iso())
-    const row = this.db
-      .query<{ id: string }, [string, string]>(
-        "SELECT id FROM chat_threads WHERE person_id = ? AND bot_id = ? AND kind = 'main'",
-      )
-      .get(personId, botId)
+      newId("t"),
+      personId,
+      botId,
+      this.iso(),
+    )
+    const row = await this.db.get<{ id: string }>(
+      "SELECT id FROM chat_threads WHERE person_id = ? AND bot_id = ? AND kind = 'main'",
+      personId,
+      botId,
+    )
     return (row as { id: string }).id
   }
 
@@ -808,125 +831,135 @@ export class Store {
    * The person's conversation with a bot they hold, or the one 404: an
    * unknown bot and one they do not hold are not told apart.
    */
-  personConversation(personId: string, botName: string): ConversationRow {
-    const g = this.db
-      .query<{ bot_id: string }, [string, string]>(
-        `SELECT g.bot_id FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id
+  async personConversation(personId: string, botName: string): Promise<ConversationRow> {
+    const g = await this.db.get<{ bot_id: string }>(
+      `SELECT g.bot_id FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id
          WHERE g.person_id = ? AND b.name = ?`,
-      )
-      .get(personId, botName)
+      personId,
+      botName,
+    )
     if (!g) throw notFound()
-    return this.conversationRow(this.conversationOf(personId, g.bot_id))
+    return await this.conversationRow(await this.conversationOf(personId, g.bot_id))
   }
 
-  private conversationRow(id: string): ConversationRow {
-    const t = this.db
-      .query<ConversationRow, [string]>(
-        "SELECT t.id, t.person_id, t.bot_id, b.name AS bot FROM chat_threads t JOIN chat_bots b ON b.id = t.bot_id WHERE t.id = ?",
-      )
-      .get(id)
+  private async conversationRow(id: string): Promise<ConversationRow> {
+    const t = await this.db.get<ConversationRow>(
+      "SELECT t.id, t.person_id, t.bot_id, b.name AS bot FROM chat_threads t JOIN chat_bots b ON b.id = t.bot_id WHERE t.id = ?",
+      id,
+    )
     if (!t) throw notFound()
     return t
   }
 
   /** A bot's conversation, while its person is enabled and still holds the bot. */
-  botConversation(botId: string, id: string): ConversationRow {
-    const t = this.db
-      .query<ConversationRow, [string, string]>(
-        `SELECT t.id, t.person_id, t.bot_id, b.name AS bot FROM chat_threads t
+  async botConversation(botId: string, id: string): Promise<ConversationRow> {
+    const t = await this.db.get<ConversationRow>(
+      `SELECT t.id, t.person_id, t.bot_id, b.name AS bot FROM chat_threads t
          JOIN chat_bots b ON b.id = t.bot_id
          JOIN chat_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
          JOIN chat_people p ON p.id = t.person_id AND p.disabled = 0
          WHERE t.id = ? AND t.bot_id = ?`,
-      )
-      .get(id, botId)
+      id,
+      botId,
+    )
     if (!t) throw notFound()
     return t
   }
 
   // ---- messages ----------------------------------------------------------
 
-  private page(
+  private async page(
     threadId: string,
     q: { limit?: number; before?: string; after?: string },
-  ): { messages: Message[]; older_cursor: string | null } {
+  ): Promise<{ messages: Message[]; older_cursor: string | null }> {
     const limit = q.limit ?? Limits.pageDefault
     if (q.after !== undefined) {
-      const rows = this.db
-        .query<MessageRow, [string, number, number]>(
-          `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
-        )
-        .all(threadId, cursorOf(q.after), limit)
-      return { messages: this.files.onMessages(rows.map(toMessage)), older_cursor: null }
+      const rows = await this.db.all<MessageRow>(
+        `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+        threadId,
+        cursorOf(q.after),
+        limit,
+      )
+      return { messages: await this.files.onMessages(rows.map(toMessage)), older_cursor: null }
     }
     const before = q.before !== undefined ? cursorOf(q.before) : Number.MAX_SAFE_INTEGER
-    const rows = this.db
-      .query<MessageRow, [string, number, number]>(
-        `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
-      )
-      .all(threadId, before, limit + 1)
+    const rows = await this.db.all<MessageRow>(
+      `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
+      threadId,
+      before,
+      limit + 1,
+    )
     const more = rows.length > limit
     const pageRows = rows.slice(0, limit).toReversed()
     return {
-      messages: this.files.onMessages(pageRows.map(toMessage)),
+      messages: await this.files.onMessages(pageRows.map(toMessage)),
       older_cursor: more && pageRows[0] ? String(pageRows[0].seq) : null,
     }
   }
 
-  listMessages(
+  async listMessages(
     personId: string,
     botName: string,
     q: { limit?: number; before?: string; after?: string },
-  ): {
+  ): Promise<{
     bot: string
     messages: Message[]
     older_cursor: string | null
     events_cursor: string
-  } {
-    const t = this.personConversation(personId, botName)
+  }> {
+    const t = await this.personConversation(personId, botName)
     // Read the stream's position first: anything that lands while paging is
     // then seen twice (and deduplicated by id), never missed.
-    const events_cursor = this.eventsCursor()
-    return { bot: t.bot, ...this.page(t.id, q), events_cursor }
+    const events_cursor = await this.eventsCursor()
+    return { bot: t.bot, ...(await this.page(t.id, q)), events_cursor }
   }
 
-  sendMessage(
+  async sendMessage(
     auth: DeviceAuth,
     botName: string,
     text: string,
     clientId?: string,
     attachments: readonly string[] = [],
-  ): { message: Message; replayed: boolean } {
+  ): Promise<{ message: Message; replayed: boolean }> {
     if (!text.trim() && attachments.length === 0) {
       throw invalid("A message needs text or an attachment.")
     }
     if (new Set(attachments).size !== attachments.length) throw invalid()
-    const out = this.tx(() => {
-      const t = this.personConversation(auth.personId, botName)
+    const out = await this.tx(async () => {
+      const t = await this.personConversation(auth.personId, botName)
       if (clientId !== undefined) {
-        const prior = this.db
-          .query<MessageRow, [string, string]>(
-            `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE thread_id = ? AND client_id = ?`,
-          )
-          .get(t.id, clientId)
-        if (prior) return { message: this.message(prior.id), replayed: true, t }
+        const prior = await this.db.get<MessageRow>(
+          `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE thread_id = ? AND client_id = ?`,
+          t.id,
+          clientId,
+        )
+        if (prior) return { message: await this.message(prior.id), replayed: true, t }
       }
       const id = newId("m")
-      this.db
-        .query(
-          `INSERT INTO chat_messages (id, thread_id, role, text, done, state, client_id, created_at)
+      await this.inOrder()
+      await this.db.run(
+        `INSERT INTO chat_messages (id, thread_id, role, text, done, state, client_id, created_at)
            VALUES (?, ?, 'person', ?, 1, 'queued', ?, ?)`,
-        )
-        .run(id, t.id, text, clientId ?? null, this.iso())
-      this.files.attachToPersonMessage(auth.personId, t, id, attachments)
-      this.db
-        .query(
-          `INSERT INTO chat_bot_events (bot_id, kind, person_id, device_id, thread_id, message_id, body, state, created_at)
+        id,
+        t.id,
+        text,
+        clientId ?? null,
+        this.iso(),
+      )
+      await this.files.attachToPersonMessage(auth.personId, t, id, attachments)
+      await this.db.run(
+        `INSERT INTO chat_bot_events (bot_id, kind, person_id, device_id, thread_id, message_id, body, state, created_at)
            VALUES (?, 'message', ?, ?, ?, ?, ?, 'queued', ?)`,
-        )
-        .run(t.bot_id, auth.personId, auth.deviceId, t.id, id, text, this.iso())
-      const message = this.message(id)
-      this.emit(auth.personId, t.bot_id, "message", message)
+        t.bot_id,
+        auth.personId,
+        auth.deviceId,
+        t.id,
+        id,
+        text,
+        this.iso(),
+      )
+      const message = await this.message(id)
+      await this.emit(auth.personId, t.bot_id, "message", message)
       return { message, replayed: false, t }
     })
     if (!out.replayed) {
@@ -936,11 +969,12 @@ export class Store {
     return { message: out.message, replayed: out.replayed }
   }
 
-  message(id: string): Message {
-    const row = this.db
-      .query<MessageRow, [string]>(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE id = ?`)
-      .get(id)
-    return this.files.onMessages([toMessage(row as MessageRow)])[0] as Message
+  async message(id: string): Promise<Message> {
+    const row = await this.db.get<MessageRow>(
+      `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE id = ?`,
+      id,
+    )
+    return (await this.files.onMessages([toMessage(row as MessageRow)]))[0] as Message
   }
 
   // ---- the person stream -------------------------------------------------
@@ -950,43 +984,61 @@ export class Store {
    * goes out now rather than on the stream's next tick. Inside a transaction
    * that is still in time: a woken stream reads on a later turn, after the commit.
    */
-  emit(personId: string, botId: string, type: string, data: unknown): void {
-    this.db
-      .query(
+  async emit(personId: string, botId: string, type: string, data: unknown): Promise<void> {
+    await this.db.tx(async () => {
+      await this.inOrder()
+      await this.db.run(
         "INSERT INTO chat_events (person_id, bot_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)",
+        personId,
+        botId,
+        type,
+        JSON.stringify(data),
+        this.iso(),
       )
-      .run(personId, botId, type, JSON.stringify(data), this.iso())
+    })
     this.wake("person", personId)
   }
 
-  eventsCursor(): string {
-    const row = this.db
-      .query<{ id: number }, []>("SELECT COALESCE(MAX(id), 0) AS id FROM chat_events")
-      .get()
+  /**
+   * Holds, to the end of the open transaction, the lock every insert into
+   * `chat_messages` and `chat_events` takes first. Readers page those by
+   * their numbers (`seq > ?`, `id > ?`), which a sequence hands out as rows
+   * are inserted; on a Postgres server two transactions could commit them out
+   * of order, and a reader past the later one would never see the earlier.
+   * Inserted under this lock, they commit in the order they are numbered.
+   */
+  private async inOrder(): Promise<void> {
+    await this.db.get("SELECT pg_advisory_xact_lock(7243)")
+  }
+
+  async eventsCursor(): Promise<string> {
+    const row = await this.db.get<{ id: number }>(
+      "SELECT COALESCE(MAX(id), 0) AS id FROM chat_events",
+    )
     return String(row?.id ?? 0)
   }
 
   /** A person's events after a position. `visible` is the grant, read now. */
-  eventsAfter(personId: string, after: number, limit: number): StreamEventRow[] {
-    return this.db
-      .query<StreamEventRow, [string, number, number]>(
-        `SELECT e.id, e.type, e.data,
+  async eventsAfter(personId: string, after: number, limit: number): Promise<StreamEventRow[]> {
+    return await this.db.all<StreamEventRow>(
+      `SELECT e.id, e.type, e.data,
                 (e.bot_id = '' OR EXISTS (SELECT 1 FROM chat_grants g WHERE g.person_id = e.person_id AND g.bot_id = e.bot_id)) AS visible
          FROM chat_events e WHERE e.person_id = ? AND e.id > ? ORDER BY e.id LIMIT ?`,
-      )
-      .all(personId, after, limit)
+      personId,
+      after,
+      limit,
+    )
   }
 
   // ---- pushes ------------------------------------------------------------
 
   /** When a push to this person may go out: now, or the end of their quiet hours. */
-  quietUntil(personId: string, now: number): number {
-    const p = this.db
-      .query<
-        { time_zone: string | null; quiet_start: number | null; quiet_end: number | null },
-        [string]
-      >("SELECT time_zone, quiet_start, quiet_end FROM chat_people WHERE id = ?")
-      .get(personId)
+  async quietUntil(personId: string, now: number): Promise<number> {
+    const p = await this.db.get<{
+      time_zone: string | null
+      quiet_start: number | null
+      quiet_end: number | null
+    }>("SELECT time_zone, quiet_start, quiet_end FROM chat_people WHERE id = ?", personId)
     if (!p?.time_zone || p.quiet_start === null || p.quiet_end === null) return now
     const m = minuteOfDay(now, p.time_zone)
     const quiet =
@@ -1001,64 +1053,62 @@ export class Store {
    * Nothing is queued for a person no device of whom subscribed. Replies in
    * one conversation collapse into the newest, which carries the count.
    */
-  private notify(
+  private async notify(
     personId: string,
     botId: string,
     kind: "ask" | "message",
     ref: string,
     payload: PushPayload,
-  ): void {
-    const subscribed = this.db
-      .query(
-        `SELECT 1 FROM chat_push_subscriptions s JOIN chat_devices d ON d.id = s.device_id
+  ): Promise<void> {
+    const subscribed = await this.db.get(
+      `SELECT 1 FROM chat_push_subscriptions s JOIN chat_devices d ON d.id = s.device_id
          WHERE d.person_id = ? AND d.revoked_at IS NULL LIMIT 1`,
-      )
-      .get(personId)
+      personId,
+    )
     if (!subscribed) return
     const now = this.now()
     let count = 1
     if (kind === "message") {
-      const prior = this.db
-        .query<{ payload: string }, [number, string, string]>(
-          `UPDATE chat_notifications SET state = 'skipped', updated_ms = ?
+      const prior = await this.db.all<{ payload: string }>(
+        `UPDATE chat_notifications SET state = 'skipped', updated_ms = ?
            WHERE person_id = ? AND kind = 'message' AND ref = ? AND state = 'pending' RETURNING payload`,
-        )
-        .all(now, personId, ref)
+        now,
+        personId,
+        ref,
+      )
       for (const p of prior) count += (JSON.parse(p.payload) as PushPayload).count ?? 1
     }
-    this.db
-      .query(
-        `INSERT INTO chat_notifications (person_id, bot_id, kind, ref, payload, state, not_before, updated_ms, created_at)
+    await this.db.run(
+      `INSERT INTO chat_notifications (person_id, bot_id, kind, ref, payload, state, not_before, updated_ms, created_at)
          VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
-      )
-      .run(
-        personId,
-        botId,
-        kind,
-        ref,
-        JSON.stringify(count > 1 ? { ...payload, count } : payload),
-        this.quietUntil(personId, now),
-        now,
-        this.iso(),
-      )
+      personId,
+      botId,
+      kind,
+      ref,
+      JSON.stringify(count > 1 ? { ...payload, count } : payload),
+      await this.quietUntil(personId, now),
+      now,
+      this.iso(),
+    )
   }
 
   // ---- presence and pruning ----------------------------------------------
 
   /** Tells everyone who holds the bot that its channel came or went. Returns whom to wake. */
-  private announcePresence(botId: string, connected: boolean): string[] {
-    const bot = this.db
-      .query<{ name: string; channel_seen_at: number | null }, [string]>(
-        "SELECT name, channel_seen_at FROM chat_bots WHERE id = ?",
-      )
-      .get(botId)
+  private async announcePresence(botId: string, connected: boolean): Promise<string[]> {
+    const bot = await this.db.get<{ name: string; channel_seen_at: number | null }>(
+      "SELECT name, channel_seen_at FROM chat_bots WHERE id = ?",
+      botId,
+    )
     if (!bot) return []
-    const holders = this.db
-      .query<{ person_id: string }, [string]>("SELECT person_id FROM chat_grants WHERE bot_id = ?")
-      .all(botId)
-      .map((g) => g.person_id)
+    const holders = (
+      await this.db.all<{ person_id: string }>(
+        "SELECT person_id FROM chat_grants WHERE bot_id = ?",
+        botId,
+      )
+    ).map((g) => g.person_id)
     for (const personId of holders) {
-      this.emit(personId, botId, "bot_presence", {
+      await this.emit(personId, botId, "bot_presence", {
         bot: bot.name,
         bot_id: botId,
         connected,
@@ -1071,32 +1121,36 @@ export class Store {
   }
 
   /** Stamps the bot's channel as here now, and announces it if it was away. Returns whom to wake. */
-  private markSeen(botId: string): string[] {
-    const was = this.db
-      .query<{ presence: number }, [string]>("SELECT presence FROM chat_bots WHERE id = ?")
-      .get(botId)
-    this.db
-      .query("UPDATE chat_bots SET channel_seen_at = ?, presence = 1 WHERE id = ?")
-      .run(this.now(), botId)
-    return was?.presence !== 1 ? this.announcePresence(botId, true) : []
+  private async markSeen(botId: string): Promise<string[]> {
+    const was = await this.db.get<{ presence: number }>(
+      "SELECT presence FROM chat_bots WHERE id = ?",
+      botId,
+    )
+    await this.db.run(
+      "UPDATE chat_bots SET channel_seen_at = ?, presence = 1 WHERE id = ?",
+      this.now(),
+      botId,
+    )
+    return was?.presence !== 1 ? await this.announcePresence(botId, true) : []
   }
 
   /** The bot's channel is connected, whether or not it is being handed anything yet. */
-  touchChannel(botId: string): void {
-    const wake = this.tx(() => this.markSeen(botId))
+  async touchChannel(botId: string): Promise<void> {
+    const wake = await this.tx(async () => await this.markSeen(botId))
     for (const p of wake) this.wake("person", p)
   }
 
   /** The runner's pass: a bot whose channel has not polled for a minute is announced as away. */
-  sweepPresence(): number {
+  async sweepPresence(): Promise<number> {
     const wake: string[] = []
-    const gone = this.tx(() => {
-      const rows = this.db
-        .query<{ id: string }, [number]>(
-          "UPDATE chat_bots SET presence = 0 WHERE presence = 1 AND (channel_seen_at IS NULL OR channel_seen_at <= ?) RETURNING id",
-        )
-        .all(this.now() - CONNECTED_MS)
-      for (const r of rows) wake.push(...this.announcePresence(r.id, false))
+    const gone = await this.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      wake.length = 0
+      const rows = await this.db.all<{ id: string }>(
+        "UPDATE chat_bots SET presence = 0 WHERE presence = 1 AND (channel_seen_at IS NULL OR channel_seen_at <= ?) RETURNING id",
+        this.now() - CONNECTED_MS,
+      )
+      for (const r of rows) wake.push(...(await this.announcePresence(r.id, false)))
       return rows.length
     })
     for (const p of wake) this.wake("person", p)
@@ -1108,25 +1162,25 @@ export class Store {
    * asks, events the bot took or never will, and pushes that went out or
    * never will. Open asks, queued events and messages are never touched.
    */
-  prune(ageMs: number): { events: number; asks: number } {
+  async prune(ageMs: number): Promise<{ events: number; asks: number }> {
     const before = new Date(this.now() - ageMs).toISOString()
-    return this.tx(() => {
-      const events = this.db
-        .query("DELETE FROM chat_events WHERE created_at < ?")
-        .run(before).changes
-      const asks = this.db
-        .query(
+    return await this.tx(async () => {
+      const events = (await this.db.run("DELETE FROM chat_events WHERE created_at < ?", before))
+        .changes
+      const asks = (
+        await this.db.run(
           "DELETE FROM chat_asks WHERE state <> 'open' AND closed_at IS NOT NULL AND closed_at < ?",
+          before,
         )
-        .run(before).changes
-      this.db
-        .query("DELETE FROM chat_bot_events WHERE state IN ('acked', 'dropped') AND created_at < ?")
-        .run(before)
-      this.db
-        .query(
-          "DELETE FROM chat_notifications WHERE state IN ('sent', 'skipped', 'failed') AND created_at < ?",
-        )
-        .run(before)
+      ).changes
+      await this.db.run(
+        "DELETE FROM chat_bot_events WHERE state IN ('acked', 'dropped') AND created_at < ?",
+        before,
+      )
+      await this.db.run(
+        "DELETE FROM chat_notifications WHERE state IN ('sent', 'skipped', 'failed') AND created_at < ?",
+        before,
+      )
       return { events, asks }
     })
   }
@@ -1142,57 +1196,61 @@ export class Store {
    * a person who lost access is dropped, and the facts in `meta` are the
    * current ones. Every claim also marks the bot's channel as seen.
    */
-  claim(botId: string, session: string): BotEvent | null {
+  async claim(botId: string, session: string): Promise<BotEvent | null> {
     const dropped: string[] = []
-    const event = this.tx(() => {
-      dropped.push(...this.markSeen(botId))
-      this.db
-        .query(
-          `UPDATE chat_bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
-           WHERE bot_id = ? AND state = 'claimed' AND (claim_session IS NOT ? OR claimed_at < ?)`,
-        )
-        .run(botId, session, this.now() - this.leaseMs)
+    const event = await this.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      dropped.length = 0
+      dropped.push(...(await this.markSeen(botId)))
+      await this.db.run(
+        `UPDATE chat_bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
+           WHERE bot_id = ? AND state = 'claimed' AND (claim_session IS DISTINCT FROM ? OR claimed_at < ?)`,
+        botId,
+        session,
+        this.now() - this.leaseMs,
+      )
       for (;;) {
-        const e = this.db
-          .query<BotEventRow, [string]>(
-            "SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
-          )
-          .get(botId)
+        const e = await this.db.get<BotEventRow>(
+          "SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+          botId,
+        )
         if (!e) return null
         let built: BotEvent | null
         if (e.kind === "job") {
-          built = this.jobs.buildEvent(e)
+          built = await this.jobs.buildEvent(e)
         } else {
           const who = e.person_id
-            ? this.db
-                .query<{ name: string; owner: number }, [string, string]>(
-                  `SELECT p.name, g.owner FROM chat_people p
+            ? await this.db.get<{ name: string; owner: number }>(
+                `SELECT p.name, g.owner FROM chat_people p
                    JOIN chat_grants g ON g.person_id = p.id AND g.bot_id = ?
                    WHERE p.id = ? AND p.disabled = 0`,
-                )
-                .get(botId, e.person_id)
+                botId,
+                e.person_id,
+              )
             : null
           const deviceGone =
             e.device_id !== null &&
-            !this.db
-              .query("SELECT 1 FROM chat_devices WHERE id = ? AND revoked_at IS NULL")
-              .get(e.device_id)
+            !(await this.db.get(
+              "SELECT 1 FROM chat_devices WHERE id = ? AND revoked_at IS NULL",
+              e.device_id,
+            ))
           if (!who || deviceGone) {
-            this.dropEvent(e, "access_changed")
+            await this.dropEvent(e, "access_changed")
             if (e.person_id) dropped.push(e.person_id)
             continue
           }
-          built = this.buildEvent(e, who.name, who.owner === 1)
+          built = await this.buildEvent(e, who.name, who.owner === 1)
         }
         if (!built) {
-          this.dropEvent(e, "gone")
+          await this.dropEvent(e, "gone")
           continue
         }
-        this.db
-          .query(
-            "UPDATE chat_bot_events SET state = 'claimed', claim_session = ?, claimed_at = ? WHERE id = ?",
-          )
-          .run(session, this.now(), e.id)
+        await this.db.run(
+          "UPDATE chat_bot_events SET state = 'claimed', claim_session = ?, claimed_at = ? WHERE id = ?",
+          session,
+          this.now(),
+          e.id,
+        )
         return built
       }
     })
@@ -1205,18 +1263,24 @@ export class Store {
    * confirmed. For a session whose server-side state is gone (the server
    * restarted): nothing it held is in flight any more.
    */
-  releaseClaims(botId: string, session: string): number {
-    return this.db
-      .query(
+  async releaseClaims(botId: string, session: string): Promise<number> {
+    return (
+      await this.db.run(
         `UPDATE chat_bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
          WHERE bot_id = ? AND state = 'claimed' AND claim_session = ?`,
+        botId,
+        session,
       )
-      .run(botId, session).changes
+    ).changes
   }
 
-  private buildEvent(e: BotEventRow, personName: string, isOwner: boolean): BotEvent | null {
+  private async buildEvent(
+    e: BotEventRow,
+    personName: string,
+    isOwner: boolean,
+  ): Promise<BotEvent | null> {
     const conversation = e.thread_id
-      ? this.db.query("SELECT 1 FROM chat_threads WHERE id = ?").get(e.thread_id)
+      ? await this.db.get("SELECT 1 FROM chat_threads WHERE id = ?", e.thread_id)
       : null
     if (!conversation || !e.person_id) return null
     const meta: Record<string, string> = {
@@ -1231,15 +1295,16 @@ export class Store {
       // A fresh key on every delivery: only its hash is kept, so a redelivered
       // message arrives with a new one and the old one stops working.
       const replyToken = newToken("prt")
-      this.db
-        .query(
-          "UPDATE chat_messages SET reply_token_hash = ?, reply_opened_at = ?, reply_closed_at = NULL WHERE id = ?",
-        )
-        .run(hashToken(replyToken), this.now(), e.message_id)
+      await this.db.run(
+        "UPDATE chat_messages SET reply_token_hash = ?, reply_opened_at = ?, reply_closed_at = NULL WHERE id = ?",
+        hashToken(replyToken),
+        this.now(),
+        e.message_id,
+      )
       meta.message_id = e.message_id
       meta.reply_token = replyToken
       meta.sent_at = e.created_at
-      const files = this.files.ofMessage(e.message_id)
+      const files = await this.files.ofMessage(e.message_id)
       return {
         id: e.id,
         content: neutralizeBody(e.body),
@@ -1247,16 +1312,15 @@ export class Store {
         ...(files.length > 0 ? { attachments: files } : {}),
       }
     }
-    const ask = e.ask_id ? this.askRow(e.ask_id) : undefined
+    const ask = e.ask_id ? await this.askRow(e.ask_id) : undefined
     if (!ask) return null
     if (e.kind === "permission") {
       // The verdict of a relayed approval. It is the owner's alone, and the
       // relay must still be on: both are read now.
-      const relay = this.db
-        .query<{ permission_relay: number }, [string]>(
-          "SELECT permission_relay FROM chat_bots WHERE id = ?",
-        )
-        .get(e.bot_id)
+      const relay = await this.db.get<{ permission_relay: number }>(
+        "SELECT permission_relay FROM chat_bots WHERE id = ?",
+        e.bot_id,
+      )
       const choice = ask.answer
         ? (JSON.parse(ask.answer) as NonNullable<Ask["answer"]>).choice
         : undefined
@@ -1308,15 +1372,16 @@ export class Store {
   }
 
   /** An event the bot never sees: its text is blanked and its message reads failed. */
-  private dropEvent(e: BotEventRow, reason: string): void {
-    this.db.query("UPDATE chat_bot_events SET state = 'dropped', body = '' WHERE id = ?").run(e.id)
+  private async dropEvent(e: BotEventRow, reason: string): Promise<void> {
+    await this.db.run("UPDATE chat_bot_events SET state = 'dropped', body = '' WHERE id = ?", e.id)
     if (e.kind === "message" && e.message_id && e.person_id && e.thread_id) {
-      const r = this.db
-        .query("UPDATE chat_messages SET state = 'failed' WHERE id = ? AND state = 'queued'")
-        .run(e.message_id)
+      const r = await this.db.run(
+        "UPDATE chat_messages SET state = 'failed' WHERE id = ? AND state = 'queued'",
+        e.message_id,
+      )
       if (r.changes > 0) {
-        this.emit(e.person_id, e.bot_id, "message_state", {
-          bot: this.botConfig(e.bot_id).bot,
+        await this.emit(e.person_id, e.bot_id, "message_state", {
+          bot: (await this.botConfig(e.bot_id)).bot,
           message_id: e.message_id,
           state: "failed",
           reason,
@@ -1326,28 +1391,30 @@ export class Store {
   }
 
   /** The bot's channel showed these events to the session. */
-  ack(botId: string, ids: readonly number[]): number {
+  async ack(botId: string, ids: readonly number[]): Promise<number> {
     const people = new Set<string>()
-    const n = this.tx(() => {
+    const n = await this.tx(async () => {
+      // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
+      people.clear()
       let acked = 0
       for (const id of ids) {
-        const e = this.db
-          .query<BotEventRow, [number, string]>(
-            "SELECT * FROM chat_bot_events WHERE id = ? AND bot_id = ? AND state = 'claimed'",
-          )
-          .get(id, botId)
+        const e = await this.db.get<BotEventRow>(
+          "SELECT * FROM chat_bot_events WHERE id = ? AND bot_id = ? AND state = 'claimed'",
+          id,
+          botId,
+        )
         if (!e) continue
-        this.db.query("UPDATE chat_bot_events SET state = 'acked' WHERE id = ?").run(id)
+        await this.db.run("UPDATE chat_bot_events SET state = 'acked' WHERE id = ?", id)
         acked++
         if (
           e.kind === "message" &&
           e.message_id &&
           e.person_id &&
-          this.markDelivered({
+          (await this.markDelivered({
             person_id: e.person_id,
             bot_id: e.bot_id,
             message_id: e.message_id,
-          })
+          }))
         ) {
           people.add(e.person_id)
         }
@@ -1358,13 +1425,18 @@ export class Store {
     return n
   }
 
-  private markDelivered(e: { person_id: string; bot_id: string; message_id: string }): boolean {
-    const r = this.db
-      .query("UPDATE chat_messages SET state = 'delivered' WHERE id = ? AND state = 'queued'")
-      .run(e.message_id)
+  private async markDelivered(e: {
+    person_id: string
+    bot_id: string
+    message_id: string
+  }): Promise<boolean> {
+    const r = await this.db.run(
+      "UPDATE chat_messages SET state = 'delivered' WHERE id = ? AND state = 'queued'",
+      e.message_id,
+    )
     if (r.changes === 0) return false
-    this.emit(e.person_id, e.bot_id, "message_state", {
-      bot: this.botConfig(e.bot_id).bot,
+    await this.emit(e.person_id, e.bot_id, "message_state", {
+      bot: (await this.botConfig(e.bot_id)).bot,
       message_id: e.message_id,
       state: "delivered",
     })
@@ -1378,25 +1450,29 @@ export class Store {
    * or one person's with it. Open means: handed to the bot within the window
    * and not yet closed by a final reply.
    */
-  private openMessage(
+  private async openMessage(
     token: string,
     scope: { botId: string; personId?: string },
-  ): { seq: number; id: string; thread_id: string } | undefined {
+  ): Promise<{ seq: number; id: string; thread_id: string } | undefined> {
     const since = this.now() - Limits.replyTokenMs
     const base = `SELECT m.seq, m.id, m.thread_id FROM chat_messages m JOIN chat_threads t ON t.id = m.thread_id
        WHERE m.reply_token_hash = ? AND m.role = 'person' AND m.reply_closed_at IS NULL AND m.reply_opened_at > ?
        AND t.bot_id = ?`
     const row =
       scope.personId === undefined
-        ? this.db
-            .query<{ seq: number; id: string; thread_id: string }, [string, number, string]>(base)
-            .get(hashToken(token), since, scope.botId)
-        : this.db
-            .query<
-              { seq: number; id: string; thread_id: string },
-              [string, number, string, string]
-            >(`${base} AND t.person_id = ?`)
-            .get(hashToken(token), since, scope.botId, scope.personId)
+        ? await this.db.get<{ seq: number; id: string; thread_id: string }>(
+            base,
+            hashToken(token),
+            since,
+            scope.botId,
+          )
+        : await this.db.get<{ seq: number; id: string; thread_id: string }>(
+            `${base} AND t.person_id = ?`,
+            hashToken(token),
+            since,
+            scope.botId,
+            scope.personId,
+          )
     return row ?? undefined
   }
 
@@ -1404,20 +1480,18 @@ export class Store {
    * The open job run a reply token names: a job's delivery carries a key to
    * its owner's conversation, open for the same window as a message's.
    */
-  private openRun(
+  private async openRun(
     token: string,
     botId: string,
-  ): { event_id: number; job_id: string | null; thread_id: string } | undefined {
+  ): Promise<{ event_id: number; job_id: string | null; thread_id: string } | undefined> {
     return (
-      this.db
-        .query<
-          { event_id: number; job_id: string | null; thread_id: string },
-          [string, string, number]
-        >(
-          `SELECT event_id, job_id, thread_id FROM chat_event_tokens
+      (await this.db.get<{ event_id: number; job_id: string | null; thread_id: string }>(
+        `SELECT event_id, job_id, thread_id FROM chat_event_tokens
            WHERE token_hash = ? AND bot_id = ? AND closed_at IS NULL AND opened_at > ?`,
-        )
-        .get(hashToken(token), botId, this.now() - Limits.replyTokenMs) ?? undefined
+        hashToken(token),
+        botId,
+        this.now() - Limits.replyTokenMs,
+      )) ?? undefined
     )
   }
 
@@ -1425,21 +1499,21 @@ export class Store {
    * What a reply token opens right now: the open message or job run it is
    * the key of, and the conversation that is in; or the refusal.
    */
-  private keyed(
+  private async keyed(
     botId: string,
     token: string,
-  ): {
+  ): Promise<{
     conversation: ConversationRow
     open?: { seq: number; id: string }
     run?: { event_id: number; job_id: string | null }
-  } {
-    const open = this.openMessage(token, { botId })
-    const run = open ? undefined : this.openRun(token, botId)
+  }> {
+    const open = await this.openMessage(token, { botId })
+    const run = open ? undefined : await this.openRun(token, botId)
     const at = open?.thread_id ?? run?.thread_id
     if (at === undefined) throw replyTokenInvalid()
     let conversation: ConversationRow
     try {
-      conversation = this.botConversation(botId, at)
+      conversation = await this.botConversation(botId, at)
     } catch {
       throw replyTokenInvalid()
     }
@@ -1447,8 +1521,8 @@ export class Store {
   }
 
   /** The bot's conversation a reply token opens right now, or the refusal. */
-  conversationForKey(botId: string, token: string): ConversationRow {
-    return this.keyed(botId, token).conversation
+  async conversationForKey(botId: string, token: string): Promise<ConversationRow> {
+    return (await this.keyed(botId, token)).conversation
   }
 
   /**
@@ -1457,60 +1531,66 @@ export class Store {
    * conversation): the token says whose conversation it goes into, so a bot
    * cannot write to anyone it was not handed a key for.
    */
-  reply(botId: string, req: ReplyRequest): Message {
+  async reply(botId: string, req: ReplyRequest): Promise<Message> {
     const done = req.done ?? true
     const attachments = req.attachment_ids ?? []
     if (new Set(attachments).size !== attachments.length) throw invalid()
-    const out = this.tx(() => {
-      const { conversation: t, open, run } = this.keyed(botId, req.reply_token)
+    const out = await this.tx(async () => {
+      const { conversation: t, open, run } = await this.keyed(botId, req.reply_token)
       if (done) {
         // The close happens once, even if two final replies race.
         const closed = open
-          ? this.db
-              .query(
-                "UPDATE chat_messages SET reply_closed_at = ? WHERE seq = ? AND reply_closed_at IS NULL",
-              )
-              .run(this.now(), open.seq)
-          : this.db
-              .query(
-                "UPDATE chat_event_tokens SET closed_at = ? WHERE token_hash = ? AND closed_at IS NULL",
-              )
-              .run(this.now(), hashToken(req.reply_token))
+          ? await this.db.run(
+              "UPDATE chat_messages SET reply_closed_at = ? WHERE seq = ? AND reply_closed_at IS NULL",
+              this.now(),
+              open.seq,
+            )
+          : await this.db.run(
+              "UPDATE chat_event_tokens SET closed_at = ? WHERE token_hash = ? AND closed_at IS NULL",
+              this.now(),
+              hashToken(req.reply_token),
+            )
         if (closed.changes === 0) throw replyTokenInvalid()
       }
       const id = newId("m")
-      this.db
-        .query(
-          `INSERT INTO chat_messages (id, thread_id, role, text, done, in_reply_to, job_id, created_at)
+      await this.inOrder()
+      await this.db.run(
+        `INSERT INTO chat_messages (id, thread_id, role, text, done, in_reply_to, job_id, created_at)
            VALUES (?, ?, 'bot', ?, ?, ?, ?, ?)`,
-        )
-        .run(id, t.id, req.text, done ? 1 : 0, open?.id ?? null, run?.job_id ?? null, this.iso())
-      this.files.attachToBotMessage(botId, t, id, attachments)
+        id,
+        t.id,
+        req.text,
+        done ? 1 : 0,
+        open?.id ?? null,
+        run?.job_id ?? null,
+        this.iso(),
+      )
+      await this.files.attachToBotMessage(botId, t, id, attachments)
       if (open) {
         // A reply proves the message reached the bot, whatever became of the ack.
-        this.markDelivered({
+        await this.markDelivered({
           person_id: t.person_id,
           bot_id: botId,
           message_id: open.id,
         })
         if (done) {
-          this.db
-            .query(
-              "UPDATE chat_bot_events SET state = 'acked' WHERE message_id = ? AND state = 'claimed'",
-            )
-            .run(open.id)
+          await this.db.run(
+            "UPDATE chat_bot_events SET state = 'acked' WHERE message_id = ? AND state = 'claimed'",
+            open.id,
+          )
         }
       } else if (run && done) {
-        this.db
-          .query("UPDATE chat_bot_events SET state = 'acked' WHERE id = ? AND state = 'claimed'")
-          .run(run.event_id)
+        await this.db.run(
+          "UPDATE chat_bot_events SET state = 'acked' WHERE id = ? AND state = 'claimed'",
+          run.event_id,
+        )
       }
-      const message = this.message(id)
-      this.emit(t.person_id, botId, "message", message)
+      const message = await this.message(id)
+      await this.emit(t.person_id, botId, "message", message)
       // A final reply reaches the phone of a person who is not watching.
       if (done && !this.presence(t.person_id)) {
-        const bot = this.botConfig(botId).bot
-        this.notify(t.person_id, botId, "message", t.id, {
+        const bot = (await this.botConfig(botId)).bot
+        await this.notify(t.person_id, botId, "message", t.id, {
           type: "message",
           bot,
           title: bot,
@@ -1526,61 +1606,65 @@ export class Store {
   }
 
   /** The earlier messages of the conversation a reply token opens. */
-  historyRead(
+  async historyRead(
     botId: string,
     req: HistoryReadRequest,
-  ): { bot: string; messages: Message[]; older_cursor: string | null } {
-    const t = this.conversationForKey(botId, req.reply_token)
+  ): Promise<{ bot: string; messages: Message[]; older_cursor: string | null }> {
+    const t = await this.conversationForKey(botId, req.reply_token)
     const q: { limit?: number; before?: string } = {}
     if (req.limit !== undefined) q.limit = req.limit
     if (req.before !== undefined) q.before = req.before
-    return { bot: t.bot, ...this.page(t.id, q) }
+    return { bot: t.bot, ...(await this.page(t.id, q)) }
   }
 
   // ---- asks --------------------------------------------------------------
 
-  private askRow(id: string): AskRow | undefined {
+  private async askRow(id: string): Promise<AskRow | undefined> {
     return (
-      this.db
-        .query<AskRow, [string]>(
-          `SELECT ${ASK_COLS} FROM chat_asks a JOIN chat_bots b ON b.id = a.bot_id WHERE a.id = ?`,
-        )
-        .get(id) ?? undefined
+      (await this.db.get<AskRow>(
+        `SELECT ${ASK_COLS} FROM chat_asks a JOIN chat_bots b ON b.id = a.bot_id WHERE a.id = ?`,
+        id,
+      )) ?? undefined
     )
   }
 
-  private announceAsk(id: string): Ask {
-    const row = this.askRow(id) as AskRow
+  private async announceAsk(id: string): Promise<Ask> {
+    const row = (await this.askRow(id)) as AskRow
     const ask = toAsk(row)
-    this.emit(row.person_id, row.bot_id, "ask", { ask })
+    await this.emit(row.person_id, row.bot_id, "ask", { ask })
     return ask
   }
 
-  private queueAskEvent(
+  private async queueAskEvent(
     kind: "ask_answered" | "ask_expired" | "ask_dropped" | "permission",
     ask: { id: string; person_id: string; bot_id: string; thread_id: string },
     deviceId: string | null,
-  ): void {
-    this.db
-      .query(
-        `INSERT INTO chat_bot_events (bot_id, kind, person_id, device_id, thread_id, ask_id, body, state, created_at)
+  ): Promise<void> {
+    await this.db.run(
+      `INSERT INTO chat_bot_events (bot_id, kind, person_id, device_id, thread_id, ask_id, body, state, created_at)
          VALUES (?, ?, ?, ?, ?, ?, '', 'queued', ?)`,
-      )
-      .run(ask.bot_id, kind, ask.person_id, deviceId, ask.thread_id, ask.id, this.iso())
+      ask.bot_id,
+      kind,
+      ask.person_id,
+      deviceId,
+      ask.thread_id,
+      ask.id,
+      this.iso(),
+    )
   }
 
   /**
    * Puts a question in a person's inbox. The owner may be asked at any time;
    * anyone else only with the open reply token of a message they sent this bot.
    */
-  ask(
+  async ask(
     botId: string,
     req: AskRequest,
-  ): {
+  ): Promise<{
     ask_id: string
     state: "created" | "updated"
     to: { person_id: string; name: string }
-  } {
+  }> {
     const options = req.options ?? []
     const allowOther = req.allow_other ?? true
     const category = req.category ?? "other"
@@ -1593,10 +1677,10 @@ export class Store {
     const question = oneLine(req.question)
     if (!question) throw invalid("A question is required.")
     const deadline = deadlineOf(req.deadline, this.now())
-    this.expireAsks()
-    const out = this.tx(() => {
-      const to = this.askAddressee(botId, req)
-      const conversation = this.conversationOf(to.id, botId)
+    await this.expireAsks()
+    const out = await this.tx(async () => {
+      const to = await this.askAddressee(botId, req)
+      const conversation = await this.conversationOf(to.id, botId)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)
         if (o.url === undefined || o.url === "") return { id: o.id, label }
@@ -1606,68 +1690,48 @@ export class Store {
       })
       const now = this.iso()
       if (req.dedupe_key !== undefined) {
-        const updated = this.db
-          .query<
-            { id: string },
-            [
-              string,
-              string | null,
-              string,
-              string,
-              number,
-              number | null,
-              string,
-              string,
-              string,
-              string,
-            ]
-          >(
-            `UPDATE chat_asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
+        const updated = await this.db.get<{ id: string }>(
+          `UPDATE chat_asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
                revision = revision + 1, updated_at = ?
              WHERE person_id = ? AND bot_id = ? AND dedupe_key = ? AND state = 'open'
                AND category <> 'permission' RETURNING id`,
-          )
-          .get(
-            question,
-            req.why ?? null,
-            category,
-            JSON.stringify(cleaned),
-            allowOther ? 1 : 0,
-            deadline,
-            now,
-            to.id,
-            botId,
-            req.dedupe_key,
-          )
-        if (updated) {
-          // An ask changed in place is announced again and never pushed twice.
-          this.announceAsk(updated.id)
-          return { ask_id: updated.id, state: "updated" as const, to }
-        }
-      }
-      const id = newId("ask")
-      this.db
-        .query(
-          `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
-        )
-        .run(
-          id,
-          to.id,
-          botId,
-          conversation,
           question,
           req.why ?? null,
           category,
           JSON.stringify(cleaned),
           allowOther ? 1 : 0,
-          req.dedupe_key ?? null,
           deadline,
           now,
-          now,
+          to.id,
+          botId,
+          req.dedupe_key,
         )
-      const ask = this.announceAsk(id)
-      if (category === "money" || category === "people") this.notifyAsk(to.id, botId, ask)
+        if (updated) {
+          // An ask changed in place is announced again and never pushed twice.
+          await this.announceAsk(updated.id)
+          return { ask_id: updated.id, state: "updated" as const, to }
+        }
+      }
+      const id = newId("ask")
+      await this.db.run(
+        `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+        id,
+        to.id,
+        botId,
+        conversation,
+        question,
+        req.why ?? null,
+        category,
+        JSON.stringify(cleaned),
+        allowOther ? 1 : 0,
+        req.dedupe_key ?? null,
+        deadline,
+        now,
+        now,
+      )
+      const ask = await this.announceAsk(id)
+      if (category === "money" || category === "people") await this.notifyAsk(to.id, botId, ask)
       return { ask_id: id, state: "created" as const, to }
     })
     this.wake("person", out.to.id)
@@ -1679,8 +1743,8 @@ export class Store {
     }
   }
 
-  private notifyAsk(personId: string, botId: string, ask: Ask): void {
-    this.notify(personId, botId, "ask", ask.id, {
+  private async notifyAsk(personId: string, botId: string, ask: Ask): Promise<void> {
+    await this.notify(personId, botId, "ask", ask.id, {
       type: "ask",
       bot: ask.bot,
       title: ask.bot,
@@ -1690,10 +1754,13 @@ export class Store {
     })
   }
 
-  private askAddressee(botId: string, req: AskRequest): { id: string; name: string } {
+  private async askAddressee(
+    botId: string,
+    req: AskRequest,
+  ): Promise<{ id: string; name: string }> {
     type Row = { id: string; name: string; owner: number }
     if (req.to === undefined) {
-      const owners = this.owners(botId)
+      const owners = await this.owners(botId)
       if (owners.length === 1 && owners[0]) return owners[0]
       if (owners.length === 0) {
         throw new ApiError(409, "no_owner", "This bot has no owner to ask.")
@@ -1704,17 +1771,17 @@ export class Store {
         `This bot has several owners: name one in \`to\` (${owners.map((o) => o.id).join(", ")}).`,
       )
     }
-    const person = this.db
-      .query<Row, [string, string]>(
-        `SELECT p.id, p.name, g.owner FROM chat_grants g JOIN chat_people p ON p.id = g.person_id
+    const person = await this.db.get<Row>(
+      `SELECT p.id, p.name, g.owner FROM chat_grants g JOIN chat_people p ON p.id = g.person_id
          WHERE g.bot_id = ? AND p.id = ? AND p.disabled = 0`,
-      )
-      .get(botId, req.to)
+      botId,
+      req.to,
+    )
     if (!person) throw notFound()
     if (person.owner === 1) return person
     const proven =
       req.reply_token !== undefined &&
-      this.openMessage(req.reply_token, { botId, personId: person.id })
+      (await this.openMessage(req.reply_token, { botId, personId: person.id }))
     if (!proven) {
       throw new ApiError(
         403,
@@ -1725,32 +1792,35 @@ export class Store {
     return person
   }
 
-  askWithdraw(botId: string, req: AskWithdrawRequest): number {
+  async askWithdraw(botId: string, req: AskWithdrawRequest): Promise<number> {
     if ((req.ask_id === undefined) === (req.dedupe_key === undefined)) {
       throw invalid("Give ask_id or dedupe_key.")
     }
     const now = this.iso()
-    const rows = this.tx(() => {
+    const rows = await this.tx(async () => {
       const closed =
         req.ask_id !== undefined
-          ? this.db
-              .query<{ id: string; person_id: string }, [string, string, string, string]>(
-                `UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
+          ? await this.db.all<{ id: string; person_id: string }>(
+              `UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
                  WHERE bot_id = ? AND id = ? AND state = 'open' AND category <> 'permission'
                  RETURNING id, person_id`,
-              )
-              .all(now, now, botId, req.ask_id)
-          : this.db
-              .query<
-                { id: string; person_id: string },
-                [string, string, string, string, string | null, string | null]
-              >(
-                `UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
-                 WHERE bot_id = ? AND dedupe_key = ? AND (? IS NULL OR person_id = ?) AND state = 'open'
+              now,
+              now,
+              botId,
+              req.ask_id,
+            )
+          : await this.db.all<{ id: string; person_id: string }>(
+              `UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
+                 WHERE bot_id = ? AND dedupe_key = ? AND (?::text IS NULL OR person_id = ?) AND state = 'open'
                  RETURNING id, person_id`,
-              )
-              .all(now, now, botId, req.dedupe_key as string, req.to ?? null, req.to ?? null)
-      for (const r of closed) this.announceAsk(r.id)
+              now,
+              now,
+              botId,
+              req.dedupe_key as string,
+              req.to ?? null,
+              req.to ?? null,
+            )
+      for (const r of closed) await this.announceAsk(r.id)
       return closed
     })
     for (const r of rows) this.wake("person", r.person_id)
@@ -1762,39 +1832,46 @@ export class Store {
    * recorded on the ask and posted as the bot's message in its conversation
    * with the person asked, where they read it.
    */
-  askResolve(botId: string, req: AskResolveRequest): Ask {
-    const out = this.tx(() => {
-      const row = this.db
-        .query<{ id: string; person_id: string }, [string, string]>(
-          `SELECT a.id, a.person_id FROM chat_asks a
+  async askResolve(botId: string, req: AskResolveRequest): Promise<Ask> {
+    const out = await this.tx(async () => {
+      const row = await this.db.get<{ id: string; person_id: string }>(
+        `SELECT a.id, a.person_id FROM chat_asks a
            JOIN chat_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
            WHERE a.id = ? AND a.bot_id = ? AND a.category <> 'permission'`,
-        )
-        .get(req.ask_id, botId)
+        req.ask_id,
+        botId,
+      )
       if (!row) throw notFound()
       const now = this.iso()
-      this.db
-        .query(
-          "UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
-        )
-        .run(now, now, row.id)
-      const r = this.db
-        .query(
-          "UPDATE chat_asks SET resolved_at = ?, resolution = ?, drop_tell_at = NULL, updated_at = ? WHERE id = ? AND resolved_at IS NULL",
-        )
-        .run(now, req.note, now, row.id)
+      await this.db.run(
+        "UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
+        now,
+        now,
+        row.id,
+      )
+      const r = await this.db.run(
+        "UPDATE chat_asks SET resolved_at = ?, resolution = ?, drop_tell_at = NULL, updated_at = ? WHERE id = ? AND resolved_at IS NULL",
+        now,
+        req.note,
+        now,
+        row.id,
+      )
       if (r.changes === 0) {
         throw new ApiError(409, "already_resolved", "That ask is already resolved.")
       }
       const messageId = newId("m")
-      this.db
-        .query(
-          `INSERT INTO chat_messages (id, thread_id, role, text, done, ask_id, created_at)
+      await this.inOrder()
+      await this.db.run(
+        `INSERT INTO chat_messages (id, thread_id, role, text, done, ask_id, created_at)
            VALUES (?, ?, 'bot', ?, 1, ?, ?)`,
-        )
-        .run(messageId, this.conversationOf(row.person_id, botId), req.note, row.id, now)
-      this.emit(row.person_id, botId, "message", this.message(messageId))
-      return { ask: this.announceAsk(row.id), personId: row.person_id }
+        messageId,
+        await this.conversationOf(row.person_id, botId),
+        req.note,
+        row.id,
+        now,
+      )
+      await this.emit(row.person_id, botId, "message", await this.message(messageId))
+      return { ask: await this.announceAsk(row.id), personId: row.person_id }
     })
     this.wake("person", out.personId)
     return out.ask
@@ -1806,26 +1883,26 @@ export class Store {
    * an ask, so nothing lands between a deadline and the runner's next look. A
    * relayed approval just closes: the terminal still has the question.
    */
-  expireAsks(): number {
+  async expireAsks(): Promise<number> {
     const now = this.now()
-    const due = this.db
-      .query(
-        "SELECT 1 FROM chat_asks WHERE state = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ? LIMIT 1",
-      )
-      .get(now)
+    const due = await this.db.get(
+      "SELECT 1 FROM chat_asks WHERE state = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ? LIMIT 1",
+      now,
+    )
     if (!due) return 0
-    const rows = this.tx(() => {
+    const rows = await this.tx(async () => {
       const iso = this.iso()
-      const closed = this.db
-        .query<AskCloseRow, [string, string, number]>(
-          `UPDATE chat_asks SET state = 'expired', closed_at = ?, updated_at = ?
+      const closed = await this.db.all<AskCloseRow>(
+        `UPDATE chat_asks SET state = 'expired', closed_at = ?, updated_at = ?
            WHERE state = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ?
            RETURNING id, person_id, bot_id, thread_id, category`,
-        )
-        .all(iso, iso, now)
+        iso,
+        iso,
+        now,
+      )
       for (const r of closed) {
-        this.announceAsk(r.id)
-        if (r.category !== "permission") this.queueAskEvent("ask_expired", r, null)
+        await this.announceAsk(r.id)
+        if (r.category !== "permission") await this.queueAskEvent("ask_expired", r, null)
       }
       return closed
     })
@@ -1841,19 +1918,18 @@ export class Store {
    * (`ask_dropped`). Until then the person may reopen, and the bot hears
    * nothing either way.
    */
-  tellDroppedAsks(): number {
+  async tellDroppedAsks(): Promise<number> {
     const now = this.now()
-    const rows = this.tx(() => {
-      const told = this.db
-        .query<AskCloseRow, [number]>(
-          `UPDATE chat_asks SET drop_tell_at = NULL
+    const rows = await this.tx(async () => {
+      const told = await this.db.all<AskCloseRow>(
+        `UPDATE chat_asks SET drop_tell_at = NULL
            WHERE state = 'dropped' AND drop_tell_at IS NOT NULL AND drop_tell_at <= ?
            RETURNING id, person_id, bot_id, thread_id, category`,
-        )
-        .all(now)
+        now,
+      )
       for (const r of told) {
-        this.announceAsk(r.id)
-        this.queueAskEvent("ask_dropped", r, null)
+        await this.announceAsk(r.id)
+        await this.queueAskEvent("ask_dropped", r, null)
       }
       return told
     })
@@ -1868,50 +1944,59 @@ export class Store {
    * A person's asks from the bots they hold now: the ones waiting on them
    * (oldest first), the closed ones (newest first), or both.
    */
-  listAsks(personId: string, which: "open" | "closed" | "all" = "open", limit = 100): Ask[] {
-    this.expireAsks()
+  async listAsks(
+    personId: string,
+    which: "open" | "closed" | "all" = "open",
+    limit = 100,
+  ): Promise<Ask[]> {
+    await this.expireAsks()
     const where =
       which === "open" ? "a.state = 'open'" : which === "closed" ? "a.state <> 'open'" : "1 = 1"
     const order =
       which === "open" ? "a.created_at, a.id" : "a.state = 'open' DESC, a.updated_at DESC, a.id"
-    return this.db
-      .query<AskRow, [string, number]>(
+    return (
+      await this.db.all<AskRow>(
         `SELECT ${ASK_COLS} FROM chat_asks a JOIN chat_bots b ON b.id = a.bot_id
          JOIN chat_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
          WHERE a.person_id = ? AND ${where} AND ${ASK_VISIBLE} ORDER BY ${order} LIMIT ?`,
+        personId,
+        limit,
       )
-      .all(personId, limit)
-      .map(toAsk)
+    ).map(toAsk)
   }
 
   /**
    * The person's ask, or the one 404: unknown, someone else's, of a bot they
    * no longer hold, or a relayed approval of a bot they do not own.
    */
-  private personAsk(personId: string, askId: string): AskRow {
-    const row = this.db
-      .query<AskRow, [string, string]>(
-        `SELECT ${ASK_COLS} FROM chat_asks a JOIN chat_bots b ON b.id = a.bot_id
+  private async personAsk(personId: string, askId: string): Promise<AskRow> {
+    const row = await this.db.get<AskRow>(
+      `SELECT ${ASK_COLS} FROM chat_asks a JOIN chat_bots b ON b.id = a.bot_id
          JOIN chat_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
          WHERE a.id = ? AND a.person_id = ? AND ${ASK_VISIBLE}`,
-      )
-      .get(askId, personId)
+      askId,
+      personId,
+    )
     if (!row) throw notFound()
     return row
   }
 
-  getAsk(personId: string, askId: string): Ask {
-    this.expireAsks()
-    return toAsk(this.personAsk(personId, askId))
+  async getAsk(personId: string, askId: string): Promise<Ask> {
+    await this.expireAsks()
+    return toAsk(await this.personAsk(personId, askId))
   }
 
-  answerAsk(auth: DeviceAuth, askId: string, req: { choice?: string; other?: string }): Ask {
+  async answerAsk(
+    auth: DeviceAuth,
+    askId: string,
+    req: { choice?: string; other?: string },
+  ): Promise<Ask> {
     if ((req.choice === undefined) === (req.other === undefined)) {
       throw invalid("Give exactly one of choice and other.")
     }
-    this.expireAsks()
-    const out = this.tx(() => {
-      const row = this.personAsk(auth.personId, askId)
+    await this.expireAsks()
+    const out = await this.tx(async () => {
+      const row = await this.personAsk(auth.personId, askId)
       if (row.state !== "open") return { ask: sameAnswer(row, req), won: false, row }
       const options = JSON.parse(row.options) as AskOption[]
       const picked = options.find((o) => o.id === req.choice)
@@ -1930,24 +2015,26 @@ export class Store {
         : { other: req.other as string, at: now }
       // Every close of an ask is this one conditional update; the loser of a
       // race reads what won.
-      const r = this.db
-        .query(
-          "UPDATE chat_asks SET state = 'answered', answer = ?, closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
-        )
-        .run(JSON.stringify(answer), now, now, row.id)
+      const r = await this.db.run(
+        "UPDATE chat_asks SET state = 'answered', answer = ?, closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
+        JSON.stringify(answer),
+        now,
+        now,
+        row.id,
+      )
       if (r.changes === 0) {
         return {
-          ask: sameAnswer(this.askRow(row.id) as AskRow, req),
+          ask: sameAnswer((await this.askRow(row.id)) as AskRow, req),
           won: false,
           row,
         }
       }
-      this.queueAskEvent(
+      await this.queueAskEvent(
         row.category === "permission" ? "permission" : "ask_answered",
         row,
         auth.deviceId,
       )
-      return { ask: this.announceAsk(row.id), won: true, row }
+      return { ask: await this.announceAsk(row.id), won: true, row }
     })
     if (out.won) {
       this.wake("bot", out.row.bot_id)
@@ -1960,41 +2047,47 @@ export class Store {
    * The person dismisses an ask without answering. The bot is told only after
    * the undo window (`tellDroppedAsks`); until then `reopenAsk` takes it back.
    */
-  dropAsk(auth: DeviceAuth, askId: string): Ask {
-    this.expireAsks()
-    const out = this.tx(() => {
-      const row = this.personAsk(auth.personId, askId)
+  async dropAsk(auth: DeviceAuth, askId: string): Promise<Ask> {
+    await this.expireAsks()
+    const out = await this.tx(async () => {
+      const row = await this.personAsk(auth.personId, askId)
       if (row.state === "dropped") return { ask: toAsk(row), won: false }
       const now = this.iso()
       // A relayed approval has nothing to undo and nobody to tell: the
       // terminal still has the question.
       const tellAt = row.category === "permission" ? null : this.now() + this.askUndoMs
-      const r = this.db
-        .query(
-          "UPDATE chat_asks SET state = 'dropped', closed_at = ?, updated_at = ?, drop_tell_at = ? WHERE id = ? AND state = 'open'",
-        )
-        .run(now, now, tellAt, row.id)
+      const r = await this.db.run(
+        "UPDATE chat_asks SET state = 'dropped', closed_at = ?, updated_at = ?, drop_tell_at = ? WHERE id = ? AND state = 'open'",
+        now,
+        now,
+        tellAt,
+        row.id,
+      )
       if (r.changes === 0) throw askClosed()
-      return { ask: this.announceAsk(row.id), won: true }
+      return { ask: await this.announceAsk(row.id), won: true }
     })
     if (out.won) this.wake("person", auth.personId)
     return out.ask
   }
 
   /** Undoes a drop, while the bot has not been told of it. */
-  reopenAsk(auth: DeviceAuth, askId: string): Ask {
-    const out = this.tx(() => {
-      const row = this.personAsk(auth.personId, askId)
+  async reopenAsk(auth: DeviceAuth, askId: string): Promise<Ask> {
+    const out = await this.tx(async () => {
+      const row = await this.personAsk(auth.personId, askId)
       if (row.state === "open") return { ask: toAsk(row), won: false }
       let changes: number
       try {
-        changes = this.db
-          .query(
+        changes = (
+          await this.db.run(
             `UPDATE chat_asks SET state = 'open', closed_at = NULL, drop_tell_at = NULL, updated_at = ?
              WHERE id = ? AND state = 'dropped' AND drop_tell_at IS NOT NULL AND drop_tell_at > ?`,
+            this.iso(),
+            row.id,
+            this.now(),
           )
-          .run(this.iso(), row.id, this.now()).changes
-      } catch {
+        ).changes
+      } catch (err) {
+        if (isConflict(err)) throw err
         // The bot has since asked again under the same dedupe_key.
         throw new ApiError(
           409,
@@ -2009,7 +2102,7 @@ export class Store {
           "That ask can no longer be reopened: it was not dropped, or the bot has been told.",
         )
       }
-      return { ask: this.announceAsk(row.id), won: true }
+      return { ask: await this.announceAsk(row.id), won: true }
     })
     if (out.won) this.wake("person", auth.personId)
     return out.ask
@@ -2023,17 +2116,17 @@ export class Store {
    * Claude Code said of the call is the bot session's text: it is cleaned,
    * cut to size and shown as such, never trusted.
    */
-  permissionRequest(botId: string, req: PermissionRequest): { ask_id: string } {
-    this.expireAsks()
-    const out = this.tx(() => {
-      if (!this.botConfig(botId).permission_relay) {
+  async permissionRequest(botId: string, req: PermissionRequest): Promise<{ ask_id: string }> {
+    await this.expireAsks()
+    const out = await this.tx(async () => {
+      if (!(await this.botConfig(botId)).permission_relay) {
         throw new ApiError(
           403,
           "permission_relay_off",
           "This bot's permission relay is off: approvals are answered in its terminal.",
         )
       }
-      const owners = this.owners(botId)
+      const owners = await this.owners(botId)
       const owner = owners[0]
       if (owners.length !== 1 || !owner) {
         throw new ApiError(
@@ -2042,11 +2135,11 @@ export class Store {
           "A tool-use approval goes to the bot's one owner: this bot has none, or several.",
         )
       }
-      const existing = this.db
-        .query<{ id: string }, [string, string]>(
-          "SELECT id FROM chat_asks WHERE bot_id = ? AND permission_request_id = ? AND state = 'open'",
-        )
-        .get(botId, req.request_id)
+      const existing = await this.db.get<{ id: string }>(
+        "SELECT id FROM chat_asks WHERE bot_id = ? AND permission_request_id = ? AND state = 'open'",
+        botId,
+        req.request_id,
+      )
       if (existing) return { ask_id: existing.id, personId: owner.id, created: false }
       const tool = oneLine(req.tool_name).slice(0, 80) || "a tool"
       const permission: NonNullable<Ask["permission"]> = {
@@ -2056,27 +2149,24 @@ export class Store {
       }
       const id = newId("ask")
       const now = this.iso()
-      this.db
-        .query(
-          `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other,
+      await this.db.run(
+        `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other,
              state, deadline_at, permission_request_id, permission, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, 'permission', ?, 0, 'open', ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          owner.id,
-          botId,
-          this.conversationOf(owner.id, botId),
-          `Allow ${tool}?`,
-          oneLine(req.description).slice(0, Limits.why) || null,
-          JSON.stringify(PERMISSION_OPTIONS),
-          this.now() + this.permissionTtlMs,
-          req.request_id,
-          JSON.stringify(permission),
-          now,
-          now,
-        )
-      this.notifyAsk(owner.id, botId, this.announceAsk(id))
+        id,
+        owner.id,
+        botId,
+        await this.conversationOf(owner.id, botId),
+        `Allow ${tool}?`,
+        oneLine(req.description).slice(0, Limits.why) || null,
+        JSON.stringify(PERMISSION_OPTIONS),
+        this.now() + this.permissionTtlMs,
+        req.request_id,
+        JSON.stringify(permission),
+        now,
+        now,
+      )
+      await this.notifyAsk(owner.id, botId, await this.announceAsk(id))
       return { ask_id: id, personId: owner.id, created: true }
     })
     if (out.created) {
@@ -2091,23 +2181,23 @@ export class Store {
    * session moved on (the terminal answered first), and so does turning the
    * relay off.
    */
-  expirePermissionAsks(botId: string): number {
-    const open = this.db
-      .query(
-        "SELECT 1 FROM chat_asks WHERE bot_id = ? AND category = 'permission' AND state = 'open' LIMIT 1",
-      )
-      .get(botId)
+  async expirePermissionAsks(botId: string): Promise<number> {
+    const open = await this.db.get(
+      "SELECT 1 FROM chat_asks WHERE bot_id = ? AND category = 'permission' AND state = 'open' LIMIT 1",
+      botId,
+    )
     if (!open) return 0
-    const rows = this.tx(() => {
+    const rows = await this.tx(async () => {
       const iso = this.iso()
-      const closed = this.db
-        .query<AskCloseRow, [string, string, string]>(
-          `UPDATE chat_asks SET state = 'expired', closed_at = ?, updated_at = ?
+      const closed = await this.db.all<AskCloseRow>(
+        `UPDATE chat_asks SET state = 'expired', closed_at = ?, updated_at = ?
            WHERE bot_id = ? AND category = 'permission' AND state = 'open'
            RETURNING id, person_id, bot_id, thread_id, category`,
-        )
-        .all(iso, iso, botId)
-      for (const r of closed) this.announceAsk(r.id)
+        iso,
+        iso,
+        botId,
+      )
+      for (const r of closed) await this.announceAsk(r.id)
       return closed
     })
     for (const r of rows) this.wake("person", r.person_id)

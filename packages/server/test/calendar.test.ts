@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { calendarActions } from "../src/api-calendar.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import {
   type CalendarSettings,
   calendarDataOf,
@@ -187,13 +187,13 @@ describe("the calendar's actions", () => {
   const kept = (initial: CalendarSettings) => {
     let settings = initial
     return {
-      settings: () => settings,
-      save: (next: CalendarSettings) => (settings = next),
+      settings: async () => settings,
+      save: async (next: CalendarSettings) => (settings = next),
     }
   }
 
-  test("are kept in lasso.db, the password in its secrets and never answered", async () => {
-    const db = openStore(":memory:")
+  test("are kept in the database, the password in its secrets and never answered", async () => {
+    const db = await memoryStore()
     const actions = calendarActions({
       settings: () => readCalendar(db),
       save: (next) => writeCalendar(db, next),
@@ -218,27 +218,30 @@ describe("the calendar's actions", () => {
     })
     expect(JSON.stringify(answered)).not.toContain("s3cret")
     // The password as typed, in the secrets table; the settings row has no trace of it.
-    expect(readCalendar(db).password).toBe(" s3cret pass ")
-    const row = db.query<{ value: string }, []>("SELECT value FROM kv WHERE key = 'calendar'").get()
+    expect((await readCalendar(db)).password).toBe(" s3cret pass ")
+    const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'calendar'")
     expect(row?.value).not.toContain("s3cret")
     expect(
-      db
-        .query<{ value: string }, []>("SELECT value FROM secrets WHERE name = 'calendar_password'")
-        .get()?.value,
+      (
+        await db.get<{ value: string }>(
+          "SELECT value FROM secrets WHERE name = 'calendar_password'",
+        )
+      )?.value,
     ).toBe(" s3cret pass ")
     // What is not given stays; "" clears.
     await named(actions, "set_calendar")({ user: "you@example.com" })
-    expect(readCalendar(db).password).toBe(" s3cret pass ")
+    expect((await readCalendar(db)).password).toBe(" s3cret pass ")
     await named(actions, "set_calendar")({ password: "" })
     expect(await named(actions, "get_calendar")()).toMatchObject({ passwordSet: false })
-    expect(db.query("SELECT 1 FROM secrets").all()).toEqual([])
+    expect(await db.all("SELECT 1 FROM secrets")).toEqual([])
+    await db.close()
   })
 
   test("refuse an address that is not https, and read a password given as a reference", async () => {
     const actions = calendarActions(kept(set))
-    expect(() => named(actions, "set_calendar")({ url: "http://dav.example/cal/" })).toThrow(
-      "https",
-    )
+    await expect(
+      named(actions, "set_calendar")({ url: "http://dav.example/cal/" }),
+    ).rejects.toThrow("https")
     expect(
       await named(actions, "set_calendar")({ url: "http://127.0.0.1:8399/cal/" }),
     ).toMatchObject({ url: "http://127.0.0.1:8399/cal/" })

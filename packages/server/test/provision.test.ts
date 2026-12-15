@@ -7,7 +7,7 @@ import { localFolder } from "../src/folder.ts"
 import { entries } from "../src/gateway-handoff.ts"
 import { writeBotBrowsers } from "../src/handoff.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import {
   startBotGateway,
   connectBot,
@@ -53,7 +53,12 @@ const settings = (
   s: ReturnType<typeof services>,
   remote?: string,
 ): ProvisionSettings => ({
-  chat: { inbox: s.chat.issue, url: "http://127.0.0.1:8390", remoteUrl: remote, relay },
+  chat: {
+    inbox: async (name, keep) => s.chat.issue(name, keep),
+    url: "http://127.0.0.1:8390",
+    remoteUrl: remote,
+    relay,
+  },
   tools: {
     token: s.tools.issue,
     url: "http://127.0.0.1:8390/bot-mcp",
@@ -223,7 +228,7 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const there = { ...localFolder(folder), machine: "box" }
   const spec = bot(folder, { machine: "box" })
-  const gateway = new Gateway(openStore(":memory:"), {
+  const gateway = new Gateway(await memoryStore(), {
     origins: () => [],
     stateDir: folder,
   })
@@ -238,7 +243,7 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
     tools: null,
   })
   for (const id of ["docs", "notion", "cal", "keep"]) {
-    registry.save(
+    await registry.save(
       {
         id,
         name: id,
@@ -250,7 +255,7 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
       },
       "owner",
     )
-    registry.set(grant(id))
+    await registry.set(grant(id))
   }
   await there.write(".mcp.json", JSON.stringify({ mcpServers: { lasso: { command: "mine" } } }))
   await connectBot(spec, { tools }, there, gateway)
@@ -261,16 +266,16 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
     headers: file["lasso-tools"].headers,
   })
   expect(file.notion.headers.Authorization).toBe("Bearer lbt_1")
-  registry.remove("docs")
-  registry.save({ ...registry.get("notion"), enabled: false }, "owner")
-  registry.revoke(grant("cal"))
+  await registry.remove("docs")
+  await registry.save({ ...registry.get("notion"), enabled: false }, "owner")
+  await registry.revoke(grant("cal"))
   s.tools.valid.clear()
   expect(await startBotGateway(spec, there, gateway, tools)).toEqual(["keep"])
   const started = await read()
   expect(Object.keys(started)).toEqual(["lasso", "lasso-tools", "keep"])
   expect(started.keep.headers.Authorization).toBe("Bearer lbt_2")
   expect(started.keep.headers).toEqual(started["lasso-tools"].headers)
-  registry.revoke(grant("keep"))
+  await registry.revoke(grant("keep"))
   expect(await startBotGateway(spec, there, gateway, tools)).toEqual([])
   expect(await read()).toEqual({
     lasso: { command: "mine" },
@@ -334,13 +339,13 @@ test("default bot starts write stable enabled entries once and refresh every gat
       await local.write(...args)
     },
   }
-  const gateway = new Gateway(openStore(":memory:"), {
+  const gateway = new Gateway(await memoryStore(), {
     origins: () => [],
     stateDir: folder,
   })
   for (let i = 37; i >= 0; i--) {
     const id = `remote${i}`
-    gateway.registry.save(
+    await gateway.registry.save(
       {
         id,
         name: id,

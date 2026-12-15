@@ -8,3 +8,4 @@ dist
 /infra/.alchemy/
 /deploy.env
 /TASKS.md
+.spike/

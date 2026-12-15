@@ -5,10 +5,10 @@ import { adminActions, match, personActions } from "../src/index.ts"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -17,7 +17,7 @@ describe("the action tables", () => {
     ["person", personActions],
     ["admin", adminActions],
   ] as const) {
-    test(`${label}: one name and one route each, and a tool's input for every body`, () => {
+    test(`${label}: one name and one route each, and a tool's input for every body`, async () => {
       const names = actions.map((a) => a.name)
       expect(new Set(names).size).toBe(names.length)
       for (const a of actions) {
@@ -32,7 +32,7 @@ describe("the action tables", () => {
   }
 
   test("a caller who proved who they are another way is served as that person", async () => {
-    const auth = h.store.authDevice(w.annToken)
+    const auth = await h.store.authDevice(w.annToken)
     if (!auth) throw new Error("no auth")
     await w.send(w.annToken, "jess", "hi")
     const listed = await h.app.person(

@@ -8,9 +8,9 @@ import {
   triggerOf,
   writeFallbacks,
 } from "../src/llm/fallbacks.ts"
-import { type LlmOptions, serveLlm } from "../src/llm/gateway.ts"
+import { type ServeOptions, serveLlm } from "../src/llm/gateway.ts"
 import { forgetKeys, saveProviders } from "../src/llm/providers.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 
 process.env.LLM_FALLBACK_KEY = "sk-test-fallback-key"
 
@@ -30,8 +30,9 @@ const fake = Bun.serve({
 })
 afterAll(() => fake.stop(true))
 
-const db = openStore(":memory:")
-saveProviders(db, [
+const db = await memoryStore()
+afterAll(() => db.close())
+await saveProviders(db, [
   {
     name: "a",
     baseUrl: `http://127.0.0.1:${fake.port}/v1`,
@@ -40,7 +41,7 @@ saveProviders(db, [
     models: [{ id: "m1" }, { id: "m2" }, { id: "m3" }],
   },
 ])
-const options: LlmOptions = { db, retryMs: 1 }
+const options: ServeOptions = { db, retryMs: 1 }
 
 const ok = (text: string) => () =>
   Response.json({
@@ -79,9 +80,9 @@ const ask = (model = "a/m1", more: Json = {}): Json => ({
   ...more,
 })
 
-const reset = (chains: Record<string, Array<string>>, policy = defaultPolicy) => {
-  db.query("DELETE FROM kv WHERE key LIKE 'fallback%'").run()
-  writeFallbacks(db, { policy, chains })
+const reset = async (chains: Record<string, Array<string>>, policy = defaultPolicy) => {
+  await db.run("DELETE FROM kv WHERE key LIKE 'fallback%'")
+  await writeFallbacks(db, { policy, chains })
 }
 
 beforeEach(() => {
@@ -91,7 +92,7 @@ beforeEach(() => {
 })
 
 test("a rate-limited model is tried again, then its fallback answers, and it rests", async () => {
-  reset({ "a/m1": ["a/m2"] })
+  await reset({ "a/m1": ["a/m2"] })
   answers = { m1: status(429), m2: ok("from m2") }
   const answered = await post(ask())
   expect(answered.status).toBe(200)
@@ -99,8 +100,8 @@ test("a rate-limited model is tried again, then its fallback answers, and it res
   // Once, then the policy's two retries, then the chain.
   expect(asked).toEqual(["m1", "m1", "m1", "m2"])
   const state = new FallbackState(db)
-  expect(state.restingUntil("a/m1")).toBeGreaterThan(Date.now())
-  expect(state.recent()[0]).toMatchObject({
+  expect(await state.restingUntil("a/m1")).toBeGreaterThan(Date.now())
+  expect((await state.recent())[0]).toMatchObject({
     requested: "a/m1",
     failed: "a/m1",
     reason: "rateLimit",
@@ -113,35 +114,35 @@ test("a rate-limited model is tried again, then its fallback answers, and it res
 })
 
 test("a spent quota is not retried, and each one in a row rests longer", async () => {
-  reset({ "a/m1": ["a/m2"] })
+  await reset({ "a/m1": ["a/m2"] })
   answers = { m1: status(402, "insufficient credits"), m2: ok("ok") }
   expect((await post(ask())).status).toBe(200)
   expect(asked).toEqual(["m1", "m2"])
   const state = new FallbackState(db)
-  const first = (state.restingUntil("a/m1") ?? 0) - Date.now()
+  const first = ((await state.restingUntil("a/m1")) ?? 0) - Date.now()
   expect(first).toBeGreaterThan(25 * 60_000)
-  state.rest(
+  await state.rest(
     "a/m1",
     "usageLimit",
     { status: 402, type: "billing_error", message: "x" },
     defaultPolicy,
   )
-  expect((state.restingUntil("a/m1") ?? 0) - Date.now()).toBeGreaterThan(100 * 60_000)
+  expect(((await state.restingUntil("a/m1")) ?? 0) - Date.now()).toBeGreaterThan(100 * 60_000)
 })
 
 test("Retry-After sets the rest", async () => {
-  reset({ "a/m1": ["a/m2"] })
+  await reset({ "a/m1": ["a/m2"] })
   answers = { m1: status(429, "slow down", { "retry-after": "120" }), m2: ok("ok") }
   await post(ask())
   // A wait over ten seconds is not retried here: the chain moves on.
   expect(asked).toEqual(["m1", "m2"])
-  const left = (new FallbackState(db).restingUntil("a/m1") ?? 0) - Date.now()
+  const left = ((await new FallbackState(db).restingUntil("a/m1")) ?? 0) - Date.now()
   expect(left).toBeGreaterThan(100_000)
   expect(left).toBeLessThanOrEqual(120_000)
 })
 
 test("a stream that fails before any of its answer falls back; the caller sees one clean answer", async () => {
-  reset({ "a/m1": ["a/m2"] })
+  await reset({ "a/m1": ["a/m2"] })
   answers = {
     m1: sse([{ error: { message: "upstream overloaded", code: "overloaded" } }]),
     m2: sse([delta("hello from m2"), stop, "[DONE]"]),
@@ -155,7 +156,7 @@ test("a stream that fails before any of its answer falls back; the caller sees o
 })
 
 test("once any of the answer has gone out, nothing switches", async () => {
-  reset({ "a/m1": ["a/m2"] })
+  await reset({ "a/m1": ["a/m2"] })
   answers = {
     m1: sse([delta("half an answer"), { error: { message: "broke" } }]),
     m2: ok("never"),
@@ -168,7 +169,7 @@ test("once any of the answer has gone out, nothing switches", async () => {
 })
 
 test("a failure the policy leaves out goes to the caller as it is", async () => {
-  reset(
+  await reset(
     { "a/m1": ["a/m2"] },
     { ...defaultPolicy, triggers: { ...defaultPolicy.triggers, rateLimit: false } },
   )
@@ -177,7 +178,7 @@ test("a failure the policy leaves out goes to the caller as it is", async () => 
   expect(answered.status).toBe(429)
   expect(asked.includes("m2")).toBe(false)
   // A bad request never walks the chain.
-  reset({ "a/m1": ["a/m2"] })
+  await reset({ "a/m1": ["a/m2"] })
   asked.length = 0
   answers = { m1: status(400, "bad field"), m2: ok("never") }
   expect((await post(ask())).status).toBe(400)
@@ -185,46 +186,49 @@ test("a failure the policy leaves out goes to the caller as it is", async () => 
 })
 
 test("every model failing answers the last failure, and the walk is recorded", async () => {
-  reset({ "a/m1": ["a/m2", "a/m3"] }, { ...defaultPolicy, retries: 0 })
+  await reset({ "a/m1": ["a/m2", "a/m3"] }, { ...defaultPolicy, retries: 0 })
   answers = { m1: status(503), m2: status(503), m3: status(503) }
   const answered = await post(ask())
   expect(answered.status).toBe(529)
   expect(asked).toEqual(["m1", "m2", "m3"])
-  expect(new FallbackState(db).recent()[0]).toMatchObject({ requested: "a/m1", answered: null })
+  expect((await new FallbackState(db).recent())[0]).toMatchObject({
+    requested: "a/m1",
+    answered: null,
+  })
 })
 
 test("when everything rests, the one whose rest ends soonest is asked", async () => {
-  reset({ "a/m1": ["a/m2"] })
+  await reset({ "a/m1": ["a/m2"] })
   const state = new FallbackState(db)
   const failure = { status: 503, type: "overloaded_error", message: "x" }
-  state.rest("a/m1", "overloaded", { ...failure, retryAfter: "600" }, defaultPolicy)
-  state.rest("a/m2", "overloaded", { ...failure, retryAfter: "60" }, defaultPolicy)
-  expect(state.plan("a/m1")).toEqual(["a/m2"])
+  await state.rest("a/m1", "overloaded", { ...failure, retryAfter: "600" }, defaultPolicy)
+  await state.rest("a/m2", "overloaded", { ...failure, retryAfter: "60" }, defaultPolicy)
+  expect(await state.plan("a/m1")).toEqual(["a/m2"])
 })
 
 test("stay keeps a session on the fallback that answered; saving the chains starts afresh", async () => {
-  reset({ "a/m1": ["a/m2"] }, { ...defaultPolicy, afterwards: "stay", retries: 0 })
+  await reset({ "a/m1": ["a/m2"] }, { ...defaultPolicy, afterwards: "stay", retries: 0 })
   answers = { m1: status(503), m2: ok("ok") }
   await post(ask())
   // m1 is well again and has stopped resting, yet the session stays on m2.
-  new FallbackState(db).answered("a/m1")
+  await new FallbackState(db).answered("a/m1")
   answers = { m1: ok("m1"), m2: ok("m2") }
   asked.length = 0
   await post(ask())
   expect(asked).toEqual(["m2"])
-  reset({ "a/m1": ["a/m2"] }, { ...defaultPolicy, afterwards: "stay" })
+  await reset({ "a/m1": ["a/m2"] }, { ...defaultPolicy, afterwards: "stay" })
   asked.length = 0
   await post(ask())
   expect(asked).toEqual(["m1"])
 })
 
 test("a subscription model in a chain is handed to a session that can take it, and skipped otherwise", async () => {
-  reset({ "a/m1": ["claude/opus", "a/m2"] }, { ...defaultPolicy, retries: 0 })
+  await reset({ "a/m1": ["claude/opus", "a/m2"] }, { ...defaultPolicy, retries: 0 })
   answers = { m1: status(503), m2: ok("from m2") }
   const handed = await post(ask(), { "x-lasso-can-hand-off": "1" })
   expect(handed.status).toBe(409)
   expect(handed.headers.get("x-lasso-fallback-to")).toBe("claude-opus-5-5")
-  db.query("DELETE FROM kv WHERE key = 'fallback_rests'").run()
+  await db.run("DELETE FROM kv WHERE key = 'fallback_rests'")
   asked.length = 0
   const skipped = await post(ask())
   expect(skipped.status).toBe(200)
@@ -232,14 +236,14 @@ test("a subscription model in a chain is handed to a session that can take it, a
 })
 
 test("a session whose subscription model failed starts its chain from there", async () => {
-  reset({ "claude/opus": ["a/m2"] })
+  await reset({ "claude/opus": ["a/m2"] })
   answers = { m2: ok("from m2") }
   const answered = await post(ask("claude/opus"), { "x-lasso-failed": "usageLimit" })
   expect(answered.status).toBe(200)
   expect(asked).toEqual(["m2"])
   const state = new FallbackState(db)
-  expect(state.restingUntil("claude/opus")).toBeGreaterThan(Date.now())
-  expect(state.recent()[0]).toMatchObject({
+  expect(await state.restingUntil("claude/opus")).toBeGreaterThan(Date.now())
+  expect((await state.recent())[0]).toMatchObject({
     requested: "claude/opus",
     failed: "claude/opus",
     reason: "usageLimit",
@@ -247,7 +251,7 @@ test("a session whose subscription model failed starts its chain from there", as
   })
 })
 
-test("triggers, and settings that are refused", () => {
+test("triggers, and settings that are refused", async () => {
   expect(triggerOf({ status: 429, type: "rate_limit_error", message: "slow" })).toBe("rateLimit")
   expect(
     triggerOf({ status: 429, type: "rate_limit_error", message: "the Codex allowance is used up" }),
@@ -264,15 +268,15 @@ test("triggers, and settings that are refused", () => {
   expect(
     triggerOf({ status: 400, type: "invalid_request_error", message: "prompt is too long" }),
   ).toBeNull()
-  expect(() =>
+  await expect(
     writeFallbacks(db, { policy: defaultPolicy, chains: { "a/m1": ["a/m2", "a/m2"] } }),
-  ).toThrow(FallbackError)
-  expect(() => writeFallbacks(db, { policy: defaultPolicy, chains: { "a/m1": ["a/m1"] } })).toThrow(
-    FallbackError,
-  )
-  expect(() =>
+  ).rejects.toThrow(FallbackError)
+  await expect(
+    writeFallbacks(db, { policy: defaultPolicy, chains: { "a/m1": ["a/m1"] } }),
+  ).rejects.toThrow(FallbackError)
+  await expect(
     writeFallbacks(db, { policy: { ...defaultPolicy, retries: 9 }, chains: {} }),
-  ).toThrow(FallbackError)
-  writeFallbacks(db, { policy: defaultPolicy, chains: { "a/m1": ["a/m2"], "a/m3": [] } })
-  expect(readFallbacks(db).chains).toEqual({ "a/m1": ["a/m2"] })
+  ).rejects.toThrow(FallbackError)
+  await writeFallbacks(db, { policy: defaultPolicy, chains: { "a/m1": ["a/m2"], "a/m3": [] } })
+  expect((await readFallbacks(db)).chains).toEqual({ "a/m1": ["a/m2"] })
 })

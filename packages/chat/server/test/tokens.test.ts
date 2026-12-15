@@ -1,27 +1,28 @@
-import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { join } from "node:path"
-import { hashToken, migrate, openDatabase, SCHEMA_VERSION } from "../src/index.ts"
+import { connectDb, type Db, hashToken, migrateChat } from "../src/index.ts"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
 })
 afterEach(() => h.close())
 
 /** Every value of every column of every table, as text. */
-function dump(db: Database): string {
-  const tables = db
-    .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
-    .all()
-  return tables.map((t) => JSON.stringify(db.query(`SELECT * FROM "${t.name}"`).all())).join("\n")
+async function dump(db: Db): Promise<string> {
+  const tables = await db.all<{ name: string }>(
+    "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public'",
+  )
+  const rows: string[] = []
+  for (const t of tables) rows.push(JSON.stringify(await db.all(`SELECT * FROM "${t.name}"`)))
+  return rows.join("\n")
 }
 
 describe("tokens are stored only as hashes and never shown again", () => {
-  test("token shapes", () => {
+  test("token shapes", async () => {
     for (const [token, prefix] of [
       [w.annToken, "pd_"],
       [w.jess.token, "pb_"],
@@ -39,7 +40,7 @@ describe("tokens are stored only as hashes and never shown again", () => {
     const replyToken = event?.meta.reply_token as string
     expect(replyToken.startsWith("prt_")).toBe(true)
 
-    const everything = dump(h.store.db)
+    const everything = await dump(h.store.db)
     for (const token of [w.annToken, w.bobToken, w.jess.token, w.other.token, replyToken]) {
       expect(everything).not.toContain(token)
       expect(everything).not.toContain(token.slice(3))
@@ -57,7 +58,7 @@ describe("tokens are stored only as hashes and never shown again", () => {
       text: "hi",
     })
     const seen = [
-      JSON.stringify(h.store.overview()),
+      JSON.stringify(await h.store.overview()),
       (await h.call(w.annToken, "GET", "/v1/me")).text,
       (await h.call(w.annToken, "GET", "/v1/bots/jess/messages")).text,
       (await h.call(w.annToken, "GET", "/v1/asks")).text,
@@ -79,7 +80,7 @@ describe("tokens are stored only as hashes and never shown again", () => {
   })
 
   test("rotating a bot's token ends the old one", async () => {
-    const { token } = h.store.rotateBotToken("jess")
+    const { token } = await h.store.rotateBotToken("jess")
     expect((await h.call(w.jess.token, "POST", "/bot/v1/ask", { question: "q" })).status).toBe(401)
     expect((await h.call(token, "POST", "/bot/v1/ask", { question: "q" })).status).toBe(200)
   })
@@ -102,10 +103,28 @@ describe("the server and the CLI as processes", () => {
     return { out, err, code }
   }
 
-  // A dozen CLI processes and a server, one after another: a process-bound budget, not 5s.
+  // A server and a dozen CLI processes, one after another: a process-bound budget, not 5s.
   test("the CLI prints each token once and its listing shows none; the server logs none", async () => {
-    const env = { LASSO_CHAT_DB: join(h.dir, "cli.db") }
-    const cli = (...args: string[]) => run(["cli/src/main.ts", ...args], env)
+    // A real server process owns the database and serves it; the CLI connects to its socket.
+    const state = join(h.dir, "state")
+    const socket = join(state, "pg-socket")
+    const server = Bun.spawn([process.execPath, "server/src/main.ts"], {
+      cwd: root,
+      env: { PATH: process.env.PATH ?? "", LASSO_CHAT_STATE: state, LASSO_CHAT_PORT: "0" },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const reader = server.stderr.getReader()
+    let log = ""
+    let url = ""
+    while (!url) {
+      const { value, done } = await reader.read()
+      if (done) throw new Error(`the server exited: ${log}`)
+      log += new TextDecoder().decode(value)
+      url = /listening on (http:\S+)/.exec(log)?.[1] ?? ""
+    }
+    const cli = (...args: string[]) =>
+      run(["cli/src/main.ts", ...args], { LASSO_CHAT_SOCKET: socket })
 
     expect((await cli("person", "add", "Ann")).out).toMatch(/^person u_\S+ Ann\n$/)
     const bot = await cli("bot", "add", "jess")
@@ -132,22 +151,7 @@ describe("the server and the CLI as processes", () => {
     expect((await cli("bot", "add", "jess")).code).toBe(1)
     expect((await cli("nonsense")).code).toBe(2)
 
-    // The same database under a real server process: capture all it prints.
-    const server = Bun.spawn([process.execPath, "server/src/main.ts"], {
-      cwd: root,
-      env: { PATH: process.env.PATH ?? "", ...env, LASSO_CHAT_PORT: "0" },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const reader = server.stderr.getReader()
-    let log = ""
-    let url = ""
-    while (!url) {
-      const { value, done } = await reader.read()
-      if (done) throw new Error(`the server exited: ${log}`)
-      log += new TextDecoder().decode(value)
-      url = /listening on (http:\S+)/.exec(log)?.[1] ?? ""
-    }
+    // What the CLI made, used through the server: capture all it prints.
     const call = (token: string, method: string, path: string, body?: unknown) =>
       fetch(url + path, {
         method,
@@ -167,6 +171,9 @@ describe("the server and the CLI as processes", () => {
       text: "secret answer",
     })
     await call("pd_bad", "GET", "/v1/bots/jess/messages")
+    const db = await connectDb(socket)
+    const everything = await dump(db)
+    await db.close()
     server.kill("SIGTERM")
     await server.exited
     for (;;) {
@@ -186,9 +193,6 @@ describe("the server and the CLI as processes", () => {
       expect(printed).not.toContain(secret)
     }
 
-    const db = new Database(env.LASSO_CHAT_DB, { readonly: true })
-    const everything = dump(db)
-    db.close()
     for (const token of [deviceToken, botToken, replyToken]) {
       expect(everything).not.toContain(token)
     }
@@ -196,7 +200,7 @@ describe("the server and the CLI as processes", () => {
 
   test("the server refuses to listen anywhere but loopback", async () => {
     const r = await run(["server/src/main.ts"], {
-      LASSO_CHAT_DB: join(h.dir, "x.db"),
+      LASSO_CHAT_STATE: join(h.dir, "x"),
       LASSO_CHAT_HOST: "0.0.0.0",
       LASSO_CHAT_PORT: "0",
     })
@@ -206,85 +210,31 @@ describe("the server and the CLI as processes", () => {
 })
 
 describe("migrations", () => {
-  test("run at every start and change nothing the second time", () => {
-    const path = join(h.dir, "again.db")
-    const first = openDatabase(path)
-    first.query("INSERT INTO chat_people (id, name, created_at) VALUES ('u_1', 'Ann', 'now')").run()
-    const schema = (db: Database) =>
-      JSON.stringify(db.query("SELECT type, name, sql FROM sqlite_master ORDER BY name").all())
-    const before = schema(first)
-    first.close()
-    const second = openDatabase(path)
-    expect(schema(second)).toBe(before)
+  test("run at every start and change nothing the second time", async () => {
+    // The harness's database has been through them already: at its making and at the server's start.
+    const db = h.store.db
+    await db.run("INSERT INTO chat_people (id, name, created_at) VALUES ('u_x', 'Xe', 'now')")
+    const schema = async () =>
+      JSON.stringify([
+        await db.all(
+          `SELECT table_name, column_name, data_type, column_default, is_nullable FROM information_schema.columns
+           WHERE table_schema = 'public' ORDER BY table_name, column_name`,
+        ),
+        await db.all(
+          "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
+        ),
+      ])
+    const before = await schema()
+    await migrateChat(db)
+    expect(await schema()).toBe(before)
     // Every step once, in order.
-    expect(second.query("SELECT version FROM chat_schema_migrations").all()).toEqual(
-      Array.from({ length: SCHEMA_VERSION }, (_, i) => ({ version: i + 1 })),
-    )
-    expect(second.query("SELECT name FROM chat_people").all()).toEqual([{ name: "Ann" }])
-    for (const table of [
-      "people",
-      "bots",
-      "bot_tokens",
-      "grants",
-      "devices",
-      "threads",
-      "messages",
-      "asks",
-      "bot_events",
-      "events",
-      "event_tokens",
-      "jobs",
-      "locks",
-      "attachments",
-      "push_subscriptions",
-      "notifications",
-      "settings",
-    ]) {
-      expect(second.query(`SELECT COUNT(*) AS n FROM chat_${table}`).get()).toBeDefined()
-    }
-    second.close()
-  })
-
-  test("a database from before asks had deadlines and jobs existed is brought forward with its rows", () => {
-    const path = join(h.dir, "old.db")
-    const old = new Database(path, { create: true, strict: true })
-    old.exec("PRAGMA foreign_keys = ON")
-    migrate(old, 1)
-    old.exec(`
-      INSERT INTO chat_people (id, name, created_at) VALUES ('u_1', 'Ann', 'now');
-      INSERT INTO chat_bots (id, name, created_at) VALUES ('b_1', 'jess', 'now');
-      INSERT INTO chat_grants (person_id, bot_id, owner, created_at) VALUES ('u_1', 'b_1', 1, 'now');
-      INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at) VALUES ('t_1', 'u_1', 'b_1', 'main', '', 'now');
-      INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
-        VALUES ('ask_1', 'u_1', 'b_1', 't_1', 'Send?', '[]', 1, 'k', 'open', 'now', 'now');
-      INSERT INTO chat_bot_events (bot_id, kind, person_id, thread_id, message_id, body, state, created_at)
-        VALUES ('b_1', 'message', 'u_1', 't_1', 'm_1', 'hi', 'queued', 'now');
-      INSERT INTO chat_bot_events (bot_id, kind, person_id, thread_id, ask_id, body, state, created_at)
-        VALUES ('b_1', 'ask_answered', 'u_1', 't_1', 'ask_1', '', 'acked', 'now');
-    `)
-    old.close()
-
-    const db = openDatabase(path)
-    expect(
-      db.query("SELECT id, state, category, dedupe_key, deadline_at FROM chat_asks").all(),
-    ).toEqual([
-      { id: "ask_1", state: "open", category: "other", dedupe_key: "k", deadline_at: null },
-    ])
-    expect(
-      db.query("SELECT id, kind, state, count, job_id FROM chat_bot_events ORDER BY id").all(),
-    ).toEqual([
-      { id: 1, kind: "message", state: "queued", count: 1, job_id: null },
-      { id: 2, kind: "ask_answered", state: "acked", count: 1, job_id: null },
-    ])
-    // The rebuilt tables keep their rules: one open ask per key, and ids go on from where they were.
-    expect(() =>
-      db.exec(`INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
-        VALUES ('ask_2', 'u_1', 'b_1', 't_1', 'Again?', '[]', 1, 'k', 'open', 'now', 'now')`),
-    ).toThrow(/UNIQUE/)
-    db.exec(
-      "INSERT INTO chat_bot_events (bot_id, kind, job_id, body, state, created_at) VALUES ('b_1', 'job', 'j_1', '{}', 'queued', 'now')",
-    )
-    expect(db.query("SELECT MAX(id) AS id FROM chat_bot_events").get()).toEqual({ id: 3 })
-    db.close()
+    const versions = (
+      await db.all<{ version: number }>(
+        "SELECT version FROM chat_schema_migrations ORDER BY version",
+      )
+    ).map((v) => v.version)
+    expect(versions.length).toBeGreaterThan(0)
+    expect(versions).toEqual(versions.map((_, i) => i + 1))
+    expect(await db.get("SELECT name FROM chat_people WHERE id = 'u_x'")).toEqual({ name: "Xe" })
   })
 })

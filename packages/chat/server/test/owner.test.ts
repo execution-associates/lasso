@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -44,7 +44,7 @@ describe("who am I, and which bots do I hold", () => {
     h.clock.offset += 5 * 60_000
     expect((await h.call(w.annToken, "GET", "/v1/bots")).json.bots[0].connected).toBe(false)
 
-    h.store.revokeGrant(w.ann.id, "jess")
+    await h.store.revokeGrant(w.ann.id, "jess")
     expect((await h.call(w.annToken, "GET", "/v1/bots")).json.bots).toEqual([])
   })
 
@@ -53,8 +53,8 @@ describe("who am I, and which bots do I hold", () => {
     const on = await h.call(w.annToken, "PATCH", "/v1/bots/jess", { permission_relay: true })
     expect(on.status).toBe(403)
     expect(on.json.error.code).toBe("admin_only")
-    expect(h.store.botConfig(w.jess.id).permission_relay).toBe(false)
-    h.store.setPermissionRelay("jess", true)
+    expect((await h.store.botConfig(w.jess.id)).permission_relay).toBe(false)
+    await h.store.setPermissionRelay("jess", true)
     expect((await h.call(w.annToken, "GET", "/v1/me")).json.bots[0].permission_relay).toBe(true)
     for (const [token, bot] of [
       [w.bobToken, "jess"], // granted, not the owner
@@ -66,7 +66,7 @@ describe("who am I, and which bots do I hold", () => {
       expect(r.status).toBe(404)
       expect(r.text).toBe(NOT_FOUND)
     }
-    expect(h.store.botConfig(w.jess.id).permission_relay).toBe(true)
+    expect((await h.store.botConfig(w.jess.id)).permission_relay).toBe(true)
     // Its owner can turn it off.
     const off = await h.call(w.annToken, "PATCH", "/v1/bots/jess", { permission_relay: false })
     expect(off.status).toBe(200)

@@ -16,12 +16,12 @@ import { type ChannelEvent, relayBinary, spawnChannel } from "./spawn.ts"
 beforeAll(() => void relayBinary(), 180_000)
 
 let h: Harness
-let w: ReturnType<typeof world>
+let w: Awaited<ReturnType<typeof world>>
 let botDir: string
 const channels: { close(): Promise<void> }[] = []
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
   botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
 })
 afterEach(async () => {
@@ -156,7 +156,7 @@ describe("a server that goes away and comes back", () => {
     expect(offline.text).toContain("Lasso is not reachable")
     await Bun.sleep(1200)
 
-    h.up()
+    await h.up()
     // Sent the moment it is back, before the relay has found it again.
     await w.send(w.annToken, "jess", "after one")
     await w.send(w.annToken, "jess", "after two")
@@ -183,7 +183,7 @@ describe("a server that goes away and comes back", () => {
     const c = await relay({ list: false })
     await w.send(w.annToken, "jess", "caught in the restart")
     await h.down()
-    h.up()
+    await h.up()
     await c.client.listTools()
     expect(await drain(c, 6000)).toEqual(["caught in the restart"])
     expect(await states()).toEqual(["caught in the restart:delivered"])
@@ -229,7 +229,7 @@ describe("version skew", () => {
       expect(text).toContain('"reason":"too_old"')
     }
     // Nothing was done for it, and nothing is handed to it.
-    expect(h.store.jobs.list(w.jess.id)).toEqual([])
+    expect(await h.store.jobs.list(w.jess.id)).toEqual([])
     const newer = await rpc("tools/call", { name: "job_list", arguments: {} }, { relay: "2.0" })
     expect(newer.json.result.content[0].text).toContain("the server needs updating")
   })
@@ -373,7 +373,7 @@ describe("Claude Code over HTTP, with no relay", () => {
     expect((await h.call(w.annToken, "POST", `/v1/jobs/${job.id}/run`)).status).toBe(202)
     await Bun.sleep(400)
     // Queued for a relay that is not there; never handed to the session.
-    expect(h.store.jobs.get(w.jess.id, "w").running).toBe(true)
+    expect((await h.store.jobs.get(w.jess.id, "w")).running).toBe(true)
     expect(c.received).toHaveLength(1)
   })
 })

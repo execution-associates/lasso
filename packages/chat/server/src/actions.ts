@@ -120,7 +120,7 @@ export const personActions: readonly Action<PersonContext>[] = [
       "Who the caller is: the person, the device, the bots they hold and their settings.",
     method: "GET",
     path: "me",
-    run: ({ store, auth }) => store.me(auth),
+    run: async ({ store, auth }) => await store.me(auth),
   }),
   person({
     name: "settings_update",
@@ -128,8 +128,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "PUT",
     path: "me/settings",
     input: UpdateSettingsRequest,
-    run: ({ store, auth }, call) => ({
-      settings: store.updateSettings(auth.personId, as(UpdateSettingsRequest, call)),
+    run: async ({ store, auth }, call) => ({
+      settings: await store.updateSettings(auth.personId, as(UpdateSettingsRequest, call)),
     }),
   }),
   person({
@@ -137,7 +137,7 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "The bots the caller holds, each with whether its channel is connected.",
     method: "GET",
     path: "bots",
-    run: ({ store, auth }) => ({ bots: store.listBots(auth.personId) }),
+    run: async ({ store, auth }) => ({ bots: await store.listBots(auth.personId) }),
   }),
   person({
     name: "bot_update",
@@ -145,8 +145,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "PATCH",
     path: "bots/:bot",
     input: UpdateBotRequest,
-    run: ({ store, auth }, call) => ({
-      bot: store.updateBot(auth.personId, p(call, "bot"), as(UpdateBotRequest, call)),
+    run: async ({ store, auth }, call) => ({
+      bot: await store.updateBot(auth.personId, p(call, "bot"), as(UpdateBotRequest, call)),
     }),
   }),
   person({
@@ -155,9 +155,9 @@ export const personActions: readonly Action<PersonContext>[] = [
       "A bot's jobs and watches, for its owner. A one-off has once_at (its instant) and done once it has fired.",
     method: "GET",
     path: "bots/:bot/jobs",
-    run: ({ store, auth }, call) => {
-      const owned = store.ownedBot(auth.personId, p(call, "bot"))
-      return { jobs: store.jobs.list(owned.id) }
+    run: async ({ store, auth }, call) => {
+      const owned = await store.ownedBot(auth.personId, p(call, "bot"))
+      return { jobs: await store.jobs.list(owned.id) }
     },
   }),
   person({
@@ -168,9 +168,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     path: "bots/:bot/jobs",
     input: CreateJobRequest,
     status: 201,
-    run: ({ store, auth }, call) => {
-      const owned = store.ownedBot(auth.personId, p(call, "bot"))
-      return { job: store.jobs.create(owned.id, as(CreateJobRequest, call), "owner") }
+    run: async ({ store, auth }, call) => {
+      const owned = await store.ownedBot(auth.personId, p(call, "bot"))
+      return { job: await store.jobs.create(owned.id, as(CreateJobRequest, call), "owner") }
     },
   }),
   person({
@@ -180,8 +180,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "POST",
     path: "bots/:bot/jobs/preview",
     input: PreviewRequest,
-    run: ({ store, auth }, call) => {
-      store.ownedBot(auth.personId, p(call, "bot"))
+    run: async ({ store, auth }, call) => {
+      await store.ownedBot(auth.personId, p(call, "bot"))
       const r = as(PreviewRequest, call)
       return store.jobs.preview(r.cron, r.time_zone, r.count, r.once_at)
     },
@@ -192,7 +192,7 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "POST",
     path: "jobs/preview",
     input: PreviewRequest,
-    run: ({ store }, call) => {
+    run: async ({ store }, call) => {
       const r = as(PreviewRequest, call)
       return store.jobs.preview(r.cron, r.time_zone, r.count, r.once_at)
     },
@@ -202,7 +202,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "One job of a bot the caller owns.",
     method: "GET",
     path: "jobs/:job",
-    run: ({ store, auth }, call) => ({ job: store.jobs.owned(auth.personId, p(call, "job")).job }),
+    run: async ({ store, auth }, call) => ({
+      job: (await store.jobs.owned(auth.personId, p(call, "job"))).job,
+    }),
   }),
   person({
     name: "job_update",
@@ -211,9 +213,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "PATCH",
     path: "jobs/:job",
     input: UpdateJobRequest,
-    run: ({ store, auth }, call) => {
-      const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
-      return { job: store.jobs.update(botId, job.id, as(UpdateJobRequest, call)) }
+    run: async ({ store, auth }, call) => {
+      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
+      return { job: await store.jobs.update(botId, job.id, as(UpdateJobRequest, call)) }
     },
   }),
   person({
@@ -221,9 +223,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "Delete a job.",
     method: "DELETE",
     path: "jobs/:job",
-    run: ({ store, auth }, call) => {
-      const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
-      store.jobs.delete(botId, job.id)
+    run: async ({ store, auth }, call) => {
+      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
+      await store.jobs.delete(botId, job.id)
       return { deleted: true }
     },
   }),
@@ -233,9 +235,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "POST",
     path: "jobs/:job/run",
     status: 202,
-    run: ({ store, auth }, call) => {
-      const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
-      return store.jobs.runNow(botId, job.id)
+    run: async ({ store, auth }, call) => {
+      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
+      return await store.jobs.runNow(botId, job.id)
     },
   }),
   person({
@@ -244,8 +246,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "GET",
     path: "jobs/:job/preview",
     query: ["count"],
-    run: ({ store, auth }, call) => {
-      const { job } = store.jobs.owned(auth.personId, p(call, "job"))
+    run: async ({ store, auth }, call) => {
+      const { job } = await store.jobs.owned(auth.personId, p(call, "job"))
       return store.jobs.previewJob(job, count(call.query, "count", Limits.previewMax))
     },
   }),
@@ -254,9 +256,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "Turn a job's webhook on, or replace its key; the key is in this answer only.",
     method: "POST",
     path: "jobs/:job/webhook",
-    run: ({ store, auth }, call) => {
-      const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
-      return store.jobs.enableWebhook(botId, job.id)
+    run: async ({ store, auth }, call) => {
+      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
+      return await store.jobs.enableWebhook(botId, job.id)
     },
   }),
   person({
@@ -266,10 +268,10 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "PUT",
     path: "jobs/:job/webhook/import",
     input: ImportWebhookRequest,
-    run: ({ store, auth }, call) => {
-      const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
+    run: async ({ store, auth }, call) => {
+      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
       const body = call.input as ImportWebhookRequest
-      return { job: store.jobs.importWebhook(botId, job.id, body.path, body.key) }
+      return { job: await store.jobs.importWebhook(botId, job.id, body.path, body.key) }
     },
   }),
   person({
@@ -277,9 +279,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "Turn a job's webhook off.",
     method: "DELETE",
     path: "jobs/:job/webhook",
-    run: ({ store, auth }, call) => {
-      const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
-      return { job: store.jobs.disableWebhook(botId, job.id) }
+    run: async ({ store, auth }, call) => {
+      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
+      return { job: await store.jobs.disableWebhook(botId, job.id) }
     },
   }),
   person({
@@ -287,8 +289,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "Delete one of the caller's files.",
     method: "DELETE",
     path: "attachments/:attachment",
-    run: ({ store, auth }, call) => {
-      store.files.delete(auth.personId, p(call, "attachment"))
+    run: async ({ store, auth }, call) => {
+      await store.files.delete(auth.personId, p(call, "attachment"))
       return { deleted: true }
     },
   }),
@@ -304,7 +306,7 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "Whether the calling device has a Web Push subscription.",
     method: "GET",
     path: "push/subscription",
-    run: ({ notifier, auth }) => ({ subscribed: notifier.subscribed(auth) }),
+    run: async ({ notifier, auth }) => ({ subscribed: await notifier.subscribed(auth) }),
   }),
   person({
     name: "push_subscribe",
@@ -312,8 +314,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "PUT",
     path: "push/subscription",
     input: PushSubscribeRequest,
-    run: ({ notifier, auth }, call) => {
-      notifier.subscribe(auth, as(PushSubscribeRequest, call))
+    run: async ({ notifier, auth }, call) => {
+      await notifier.subscribe(auth, as(PushSubscribeRequest, call))
       return { subscribed: true }
     },
   }),
@@ -322,8 +324,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "Remove the calling device's Web Push subscription.",
     method: "DELETE",
     path: "push/subscription",
-    run: ({ notifier, auth }) => {
-      notifier.unsubscribe(auth)
+    run: async ({ notifier, auth }) => {
+      await notifier.unsubscribe(auth)
       return { subscribed: false }
     },
   }),
@@ -334,7 +336,7 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "GET",
     path: "bots/:bot/messages",
     query: ["limit", "before", "after"],
-    run: ({ store, auth }, call) => {
+    run: async ({ store, auth }, call) => {
       const q: { limit?: number; before?: string; after?: string } = {}
       const limit = count(call.query, "limit", Limits.pageMax)
       if (limit !== undefined) q.limit = limit
@@ -343,7 +345,7 @@ export const personActions: readonly Action<PersonContext>[] = [
       if (before !== null && after !== null) throw invalid()
       if (before !== null) q.before = before
       if (after !== null) q.after = after
-      return store.listMessages(auth.personId, p(call, "bot"), q)
+      return await store.listMessages(auth.personId, p(call, "bot"), q)
     },
   }),
   person({
@@ -353,11 +355,11 @@ export const personActions: readonly Action<PersonContext>[] = [
     path: "bots/:bot/messages",
     input: SendMessageRequest,
     status: (out) => ((out as { replayed?: boolean }).replayed ? 200 : 202),
-    run: ({ store, auth }, call) => {
+    run: async ({ store, auth }, call) => {
       // Only `text`, `client_id` and `attachments` are read. Anything else
       // in the body, a claimed identity included, is gone by now.
       const r = as(SendMessageRequest, call)
-      return store.sendMessage(auth, p(call, "bot"), r.text, r.client_id, r.attachments)
+      return await store.sendMessage(auth, p(call, "bot"), r.text, r.client_id, r.attachments)
     },
   }),
   person({
@@ -366,10 +368,10 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "GET",
     path: "asks",
     query: ["state", "limit"],
-    run: ({ store, auth }, call) => {
+    run: async ({ store, auth }, call) => {
       const state = call.query.get("state") ?? "open"
       if (state !== "open" && state !== "closed" && state !== "all") throw invalid()
-      return { asks: store.listAsks(auth.personId, state, count(call.query, "limit", 500)) }
+      return { asks: await store.listAsks(auth.personId, state, count(call.query, "limit", 500)) }
     },
   }),
   person({
@@ -377,7 +379,9 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "One ask.",
     method: "GET",
     path: "asks/:ask",
-    run: ({ store, auth }, call) => ({ ask: store.getAsk(auth.personId, p(call, "ask")) }),
+    run: async ({ store, auth }, call) => ({
+      ask: await store.getAsk(auth.personId, p(call, "ask")),
+    }),
   }),
   person({
     name: "ask_answer",
@@ -385,8 +389,8 @@ export const personActions: readonly Action<PersonContext>[] = [
     method: "POST",
     path: "asks/:ask/answer",
     input: AnswerAskRequest,
-    run: ({ store, auth }, call) => ({
-      ask: store.answerAsk(auth, p(call, "ask"), as(AnswerAskRequest, call)),
+    run: async ({ store, auth }, call) => ({
+      ask: await store.answerAsk(auth, p(call, "ask"), as(AnswerAskRequest, call)),
     }),
   }),
   person({
@@ -394,14 +398,14 @@ export const personActions: readonly Action<PersonContext>[] = [
     description: "Dismiss an ask without answering; it can be reopened until reopen_until.",
     method: "POST",
     path: "asks/:ask/drop",
-    run: ({ store, auth }, call) => ({ ask: store.dropAsk(auth, p(call, "ask")) }),
+    run: async ({ store, auth }, call) => ({ ask: await store.dropAsk(auth, p(call, "ask")) }),
   }),
   person({
     name: "ask_reopen",
     description: "Undo a drop while its undo window is open.",
     method: "POST",
     path: "asks/:ask/reopen",
-    run: ({ store, auth }, call) => ({ ask: store.reopenAsk(auth, p(call, "ask")) }),
+    run: async ({ store, auth }, call) => ({ ask: await store.reopenAsk(auth, p(call, "ask")) }),
   }),
 ]
 
@@ -412,14 +416,14 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "People, bots, grants, and each bot's connection.",
     method: "GET",
     path: "overview",
-    run: ({ store }) => store.overview(),
+    run: async ({ store }) => await store.overview(),
   }),
   admin({
     name: "person_list",
     description: "Every person.",
     method: "GET",
     path: "people",
-    run: ({ store }) => ({ people: store.overview().people }),
+    run: async ({ store }) => ({ people: (await store.overview()).people }),
   }),
   admin({
     name: "person_create",
@@ -428,15 +432,17 @@ export const adminActions: readonly Action<AdminContext>[] = [
     path: "people",
     input: AdminCreatePerson,
     status: 201,
-    run: ({ store }, call) => ({ person: store.addPerson(as(AdminCreatePerson, call).name) }),
+    run: async ({ store }, call) => ({
+      person: await store.addPerson(as(AdminCreatePerson, call).name),
+    }),
   }),
   admin({
     name: "person_disable",
     description: "Stop a person's access.",
     method: "POST",
     path: "people/:person/disable",
-    run: ({ store }, call) => {
-      store.setPersonDisabled(p(call, "person"), true)
+    run: async ({ store }, call) => {
+      await store.setPersonDisabled(p(call, "person"), true)
       return { disabled: true }
     },
   }),
@@ -445,8 +451,8 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "Restore a person's access.",
     method: "POST",
     path: "people/:person/enable",
-    run: ({ store }, call) => {
-      store.setPersonDisabled(p(call, "person"), false)
+    run: async ({ store }, call) => {
+      await store.setPersonDisabled(p(call, "person"), false)
       return { disabled: false }
     },
   }),
@@ -457,8 +463,8 @@ export const adminActions: readonly Action<AdminContext>[] = [
     path: "people/:person/devices",
     input: AdminCreateDevice,
     status: 201,
-    run: ({ store }, call) => ({
-      device: store.addDevice(p(call, "person"), as(AdminCreateDevice, call).label),
+    run: async ({ store }, call) => ({
+      device: await store.addDevice(p(call, "person"), as(AdminCreateDevice, call).label),
     }),
   }),
   admin({
@@ -466,8 +472,8 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "Sign a device out.",
     method: "DELETE",
     path: "devices/:device",
-    run: ({ store }, call) => {
-      store.revokeDevice(p(call, "device"))
+    run: async ({ store }, call) => {
+      await store.revokeDevice(p(call, "device"))
       return { revoked: true }
     },
   }),
@@ -476,7 +482,7 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "Every bot.",
     method: "GET",
     path: "bots",
-    run: ({ store }) => ({ bots: store.overview().bots }),
+    run: async ({ store }) => ({ bots: (await store.overview()).bots }),
   }),
   admin({
     name: "bot_create",
@@ -485,7 +491,7 @@ export const adminActions: readonly Action<AdminContext>[] = [
     path: "bots",
     input: AdminCreateBot,
     status: 201,
-    run: ({ store }, call) => ({ bot: store.addBot(as(AdminCreateBot, call).name) }),
+    run: async ({ store }, call) => ({ bot: await store.addBot(as(AdminCreateBot, call).name) }),
   }),
   admin({
     name: "bot_update",
@@ -493,10 +499,10 @@ export const adminActions: readonly Action<AdminContext>[] = [
     method: "PATCH",
     path: "bots/:bot",
     input: AdminUpdateBot,
-    run: ({ store }, call) => {
+    run: async ({ store }, call) => {
       const name = p(call, "bot")
-      store.setPermissionRelay(name, as(AdminUpdateBot, call).permission_relay)
-      return { bot: store.overview().bots.find((x) => x.name === name) }
+      await store.setPermissionRelay(name, as(AdminUpdateBot, call).permission_relay)
+      return { bot: (await store.overview()).bots.find((x) => x.name === name) }
     },
   }),
   admin({
@@ -504,8 +510,8 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "Delete a bot and everything that was its.",
     method: "DELETE",
     path: "bots/:bot",
-    run: ({ store }, call) => {
-      store.deleteBot(p(call, "bot"))
+    run: async ({ store }, call) => {
+      await store.deleteBot(p(call, "bot"))
       return { deleted: true }
     },
   }),
@@ -514,7 +520,7 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "Replace a bot's token; the new one is in this answer only.",
     method: "POST",
     path: "bots/:bot/token",
-    run: ({ store }, call) => store.rotateBotToken(p(call, "bot")),
+    run: async ({ store }, call) => await store.rotateBotToken(p(call, "bot")),
   }),
   admin({
     name: "bot_job_list",
@@ -522,7 +528,9 @@ export const adminActions: readonly Action<AdminContext>[] = [
       'A bot\'s jobs, watches included. A one-off has once_at (its instant, cron "") and done: true once it has fired or was missed.',
     method: "GET",
     path: "bots/:bot/jobs",
-    run: ({ store }, call) => ({ jobs: store.jobs.list(store.botByName(p(call, "bot")).id) }),
+    run: async ({ store }, call) => ({
+      jobs: await store.jobs.list((await store.botByName(p(call, "bot"))).id),
+    }),
   }),
   admin({
     name: "bot_job_create",
@@ -532,9 +540,9 @@ export const adminActions: readonly Action<AdminContext>[] = [
     path: "bots/:bot/jobs",
     input: CreateJobRequest,
     status: 201,
-    run: ({ store }, call) => ({
-      job: store.jobs.create(
-        store.botByName(p(call, "bot")).id,
+    run: async ({ store }, call) => ({
+      job: await store.jobs.create(
+        (await store.botByName(p(call, "bot"))).id,
         as(CreateJobRequest, call),
         "owner",
       ),
@@ -547,9 +555,9 @@ export const adminActions: readonly Action<AdminContext>[] = [
     method: "PATCH",
     path: "bots/:bot/jobs/:job",
     input: UpdateJobRequest,
-    run: ({ store }, call) => ({
-      job: store.jobs.update(
-        store.botByName(p(call, "bot")).id,
+    run: async ({ store }, call) => ({
+      job: await store.jobs.update(
+        (await store.botByName(p(call, "bot"))).id,
         p(call, "job"),
         as(UpdateJobRequest, call),
       ),
@@ -560,8 +568,8 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "Delete a bot's job.",
     method: "DELETE",
     path: "bots/:bot/jobs/:job",
-    run: ({ store }, call) => {
-      store.jobs.delete(store.botByName(p(call, "bot")).id, p(call, "job"))
+    run: async ({ store }, call) => {
+      await store.jobs.delete((await store.botByName(p(call, "bot"))).id, p(call, "job"))
       return { deleted: true }
     },
   }),
@@ -571,14 +579,15 @@ export const adminActions: readonly Action<AdminContext>[] = [
     method: "POST",
     path: "bots/:bot/jobs/:job/run",
     status: 202,
-    run: ({ store }, call) => store.jobs.runNow(store.botByName(p(call, "bot")).id, p(call, "job")),
+    run: async ({ store }, call) =>
+      await store.jobs.runNow((await store.botByName(p(call, "bot"))).id, p(call, "job")),
   }),
   admin({
     name: "grant_list",
     description: "Every grant.",
     method: "GET",
     path: "grants",
-    run: ({ store }) => ({ grants: store.overview().grants }),
+    run: async ({ store }) => ({ grants: (await store.overview()).grants }),
   }),
   admin({
     name: "grant_set",
@@ -586,9 +595,9 @@ export const adminActions: readonly Action<AdminContext>[] = [
     method: "PUT",
     path: "grants/:person/:bot",
     input: AdminGrant,
-    run: ({ store }, call) => {
+    run: async ({ store }, call) => {
       const owner = as(AdminGrant, call).owner ?? false
-      store.grant(p(call, "person"), p(call, "bot"), owner)
+      await store.grant(p(call, "person"), p(call, "bot"), owner)
       return { granted: true, owner }
     },
   }),
@@ -597,8 +606,8 @@ export const adminActions: readonly Action<AdminContext>[] = [
     description: "Take a bot from a person.",
     method: "DELETE",
     path: "grants/:person/:bot",
-    run: ({ store }, call) => {
-      store.revokeGrant(p(call, "person"), p(call, "bot"))
+    run: async ({ store }, call) => {
+      await store.revokeGrant(p(call, "person"), p(call, "bot"))
       return { revoked: true }
     },
   }),

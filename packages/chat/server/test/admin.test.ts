@@ -7,9 +7,9 @@ import { type Harness, harness, openStream } from "./helpers.ts"
 
 let h: Harness
 let token: string
-beforeEach(() => {
-  h = harness({ adminPort: 0 })
-  token = h.store.setAdminToken()
+beforeEach(async () => {
+  h = await harness({ adminPort: 0 })
+  token = await h.store.setAdminToken()
 })
 afterEach(() => h.close())
 
@@ -44,8 +44,8 @@ describe("the door", () => {
       expect([401, 404]).toContain(r.status)
     }
     // And the admin listener serves nothing of the People or Bot API.
-    const ann = h.store.addPerson("Ann")
-    const device = h.store.addDevice(ann.id)
+    const ann = await h.store.addPerson("Ann")
+    const device = await h.store.addDevice(ann.id)
     for (const bearer of [device.token, token]) {
       const res = await fetch(`${h.adminUrl}/v1/me`, {
         headers: { Authorization: `Bearer ${bearer}` },
@@ -56,9 +56,9 @@ describe("the door", () => {
   })
 
   test("without the admin token every request is the same 401, whatever it asks for", async () => {
-    const bot = h.store.addBot("jess")
-    const ann = h.store.addPerson("Ann")
-    const device = h.store.addDevice(ann.id)
+    const bot = await h.store.addBot("jess")
+    const ann = await h.store.addPerson("Ann")
+    const device = await h.store.addDevice(ann.id)
     const tries: [string, string, Record<string, string>][] = [
       ["GET", "/overview", {}],
       ["GET", "/overview", { Authorization: "Bearer pa_wrong" }],
@@ -76,11 +76,11 @@ describe("the door", () => {
       expect(r.status).toBe(401)
       expect(r.text).toBe(UNAUTHORIZED)
     }
-    expect(h.store.overview().bots.map((b) => b.name)).toEqual(["jess"])
+    expect((await h.store.overview()).bots.map((b) => b.name)).toEqual(["jess"])
   })
 
   test("with no admin token made, nothing opens it", async () => {
-    h.store.db.query("DELETE FROM chat_settings WHERE key = 'admin_token_hash'").run()
+    await h.store.db.run("DELETE FROM chat_settings WHERE key = 'admin_token_hash'")
     expect((await admin("GET", "/overview")).status).toBe(401)
     expect(
       (await admin("GET", "/overview", undefined, { Authorization: "Bearer pa_" })).status,
@@ -92,11 +92,9 @@ describe("the door", () => {
 
   test("the token is kept as its hash, and making a new one ends the old", async () => {
     expect(token).toMatch(/^pa_[A-Za-z0-9_-]{43}$/)
-    expect(h.store.setting("admin_token_hash")).toBe(hashToken(token))
-    expect(JSON.stringify(h.store.db.query("SELECT * FROM chat_settings").all())).not.toContain(
-      token,
-    )
-    const next = h.store.setAdminToken()
+    expect(await h.store.setting("admin_token_hash")).toBe(hashToken(token))
+    expect(JSON.stringify(await h.store.db.all("SELECT * FROM chat_settings"))).not.toContain(token)
+    const next = await h.store.setAdminToken()
     expect((await admin("GET", "/overview")).status).toBe(401)
     token = next
     expect((await admin("GET", "/overview")).status).toBe(200)
@@ -152,23 +150,16 @@ describe("the door", () => {
     ).toBe(403)
   })
 
-  test("it listens on loopback, on a port that is not the people and bot port", () => {
-    expect(() =>
-      serve({
-        dbPath: join(h.dir, "x.db"),
-        port: 0,
-        adminPort: 0,
-        hostname: "0.0.0.0",
-        runnerTickMs: 0,
-      }),
-    ).toThrow(/loopback only/)
-    expect(() =>
-      serve({ dbPath: join(h.dir, "y.db"), port: h.port + 0, adminPort: h.port, runnerTickMs: 0 }),
-    ).toThrow()
+  test("it listens on loopback, on a port that is not the people and bot port", async () => {
+    const on = { db: h.store.db, dataDir: join(h.dir, "other"), runnerTickMs: 0 }
+    await expect(serve({ ...on, port: 0, adminPort: 0, hostname: "0.0.0.0" })).rejects.toThrow(
+      /loopback only/,
+    )
+    await expect(serve({ ...on, port: h.port + 0, adminPort: h.port })).rejects.toThrow()
     // Unset, there is no Admin API at all.
-    const plain = serve({ dbPath: join(h.dir, "z.db"), port: 0, runnerTickMs: 0 })
+    const plain = await serve({ ...on, port: 0 })
     expect(plain.adminUrl).toBeUndefined()
-    void plain.stop()
+    await plain.stop()
   })
 })
 
@@ -207,11 +198,11 @@ describe("provisioning a bot without the CLI", () => {
   })
 
   test("GET /overview is people, bots, grants and each bot's channel state in one response", async () => {
-    const ann = h.store.addPerson("Ann")
-    const bot = h.store.addBot("jess")
-    h.store.addBot("idle")
-    h.store.grant(ann.id, "jess", true)
-    const device = h.store.addDevice(ann.id, "phone")
+    const ann = await h.store.addPerson("Ann")
+    const bot = await h.store.addBot("jess")
+    await h.store.addBot("idle")
+    await h.store.grant(ann.id, "jess", true)
+    const device = await h.store.addDevice(ann.id, "phone")
 
     const before = (await admin("GET", "/overview")).json
     expect(before.people).toEqual([
@@ -275,7 +266,7 @@ describe("provisioning a bot without the CLI", () => {
       true,
     )
     await admin("PATCH", "/bots/jess", { permission_relay: false })
-    expect(h.store.botConfig(bot.id).permission_relay).toBe(false)
+    expect((await h.store.botConfig(bot.id)).permission_relay).toBe(false)
     expect((await admin("PATCH", "/bots/jess", {})).status).toBe(400)
 
     // A grant by the person's name, without ownership; then ownership; then gone.
@@ -305,12 +296,12 @@ describe("provisioning a bot without the CLI", () => {
   })
 
   test("deleting a bot takes everything that was its, and leaves the rest", async () => {
-    const ann = h.store.addPerson("Ann")
-    const jess = h.store.addBot("jess")
-    const other = h.store.addBot("other")
-    h.store.grant(ann.id, "jess", true)
-    h.store.grant(ann.id, "other", true)
-    const device = h.store.addDevice(ann.id)
+    const ann = await h.store.addPerson("Ann")
+    const jess = await h.store.addBot("jess")
+    const other = await h.store.addBot("other")
+    await h.store.grant(ann.id, "jess", true)
+    await h.store.grant(ann.id, "other", true)
+    const device = await h.store.addDevice(ann.id)
     const up = await fetch(`${h.url}/v1/attachments`, {
       method: "POST",
       headers: { Authorization: `Bearer ${device.token}` },
@@ -337,12 +328,15 @@ describe("provisioning a bot without the CLI", () => {
     expect((await h.call(device.token, "GET", "/v1/bots/jess/messages")).status).toBe(404)
     expect((await h.call(device.token, "GET", "/v1/asks?state=all")).json.asks).toEqual([])
     expect(existsSync(join(files, file))).toBe(false)
-    const count = (table: string) =>
-      (h.store.db.query(`SELECT COUNT(*) AS n FROM chat_${table}`).get() as { n: number }).n
-    expect([count("jobs"), count("asks"), count("attachments"), count("bot_tokens")]).toEqual([
-      0, 0, 0, 1,
-    ])
-    expect(count("bot_events")).toBe(1)
+    const count = async (table: string) =>
+      ((await h.store.db.get(`SELECT COUNT(*) AS n FROM chat_${table}`)) as { n: number }).n
+    expect([
+      await count("jobs"),
+      await count("asks"),
+      await count("attachments"),
+      await count("bot_tokens"),
+    ]).toEqual([0, 0, 0, 1])
+    expect(await count("bot_events")).toBe(1)
 
     // The other bot, the person and their device are as they were.
     expect((await h.call(other.token, "GET", "/bot/v1/config")).status).toBe(200)
@@ -356,12 +350,12 @@ describe("provisioning a bot without the CLI", () => {
 
 describe("bot presence, for the people who hold the bot", () => {
   test("the stream says when a bot's channel connects and when it has gone, once each", async () => {
-    const ann = h.store.addPerson("Ann")
-    const cy = h.store.addPerson("Cy")
-    const jess = h.store.addBot("jess")
-    h.store.grant(ann.id, "jess", true)
-    const annToken = h.store.addDevice(ann.id).token
-    const cyToken = h.store.addDevice(cy.id).token
+    const ann = await h.store.addPerson("Ann")
+    const cy = await h.store.addPerson("Cy")
+    const jess = await h.store.addBot("jess")
+    await h.store.grant(ann.id, "jess", true)
+    const annToken = (await h.store.addDevice(ann.id)).token
+    const cyToken = (await h.store.addDevice(cy.id)).token
     const s = await openStream(h.url, annToken)
     const stranger = await openStream(h.url, cyToken)
     await s.next()
@@ -402,7 +396,7 @@ describe("bot presence, for the people who hold the bot", () => {
     await expect(stranger.next(200)).rejects.toThrow()
     stranger.close()
     expect(
-      h.store.db.query("SELECT 1 FROM chat_events WHERE person_id = ?").all(cy.id),
+      await h.store.db.all("SELECT 1 FROM chat_events WHERE person_id = ?", cy.id),
     ).toHaveLength(0)
   })
 })
