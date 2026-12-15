@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { local } from "./local.mjs"
+import { local, email, sha, until } from "./local.mjs"
 test("publish, sign in and load the capability document", async (t) => {
   const x = await local(t),
     { base } = await x.setup("one")
@@ -11,4 +11,212 @@ test("publish, sign in and load the capability document", async (t) => {
   const doc = await x.fetch(base + "_p/" + hello.token + "/index.html")
   assert.equal(doc.status, 200)
   assert.ok((await doc.text()).includes("__lassoStorage"))
+})
+const other = "other@example.test"
+const state = async (ws, m) => {
+  ws.send({ type: "state", id: 1, scope: "shared", key: "a", ...m })
+  return ws.next("state.result")
+}
+test("signature binds method, path, timestamp and bytes, survives delete and rejects replay", async (t) => {
+  const x = await local(t),
+    url = "/_lasso/api/a/delete",
+    request = x.signed(url, "{}")
+  for (const bad of [
+    { ...request, body: "[]" },
+    x.signed(url, "{}", Date.now() - 61000),
+    x.signed(url, "{}", Date.now() + 65000),
+    { method: "POST" },
+  ])
+    assert.equal((await x.fetch(url, bad)).status, 401)
+  assert.equal((await x.fetch("/_lasso/api/b/delete", request)).status, 401)
+  assert.deepEqual(
+    await Promise.all([1, 2].map(async () => (await x.fetch(url, request)).status)).then((v) =>
+      v.sort(),
+    ),
+    [204, 401],
+  )
+})
+test("one-use mail, address and share binding, expiry, removal and global revocation", async (t) => {
+  const x = await local(t),
+    c = await x.setup("a", { people: { [email]: "edit", [other]: "view" } })
+  await x.setup("b")
+  await x.publish("a")
+  const url = await x.invite("a")
+  await x.api("a", "invite", { email })
+  assert.equal(x.mail.length, 1)
+  assert.equal(x.mail[0].subject, "Owner shared Example with you")
+  assert.ok(x.mail[0].html.includes(url))
+  const exchange = (link, headers = {}) => x.fetch(link, { redirect: "manual", headers })
+  for (const invalid of [url + "x", url + "&email=" + other, url.replace("/a/", "/b/")])
+    assert.equal((await exchange(invalid)).status, 403)
+  assert.equal((await exchange(url, { "test-expired": "1" })).status, 403)
+  const r = await exchange(url)
+  assert.equal(r.status, 303)
+  const set = r.headers.get("set-cookie")
+  for (const part of [
+    "__Secure-",
+    "Secure",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=2592000",
+    "Path=/a/",
+  ])
+    assert.ok(set.includes(part))
+  assert.equal((await exchange(url)).status, 403)
+  const first = await x.guest(c.base, set.split(";")[0]),
+    second = await x.guest(c.base, await x.login("a", other))
+  const { token } = await first.next("hello"),
+    file = c.base + "_p/" + token + "/index.html"
+  await second.next("hello")
+  assert.equal((await state(second, { op: "set", value: 1 })).ok, false)
+  const link = await x.link("a")
+  await link.next("presence")
+  await x.setup("a", { people: { [other]: "view" } })
+  assert.equal((await x.fetch(file)).status, 404)
+  assert.deepEqual((await link.next("presence")).viewers, [other])
+  await x.api("a", "signout")
+  await until(() => link.queue.some((m) => m.type === "presence" && m.viewers.length === 0))
+})
+test("mail requests have identical responses and sliding limits for IP and email", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("a", { people: { [email]: "edit", [other]: "edit" } })
+  const ask = async (address, ip) => {
+    const r = await x.fetch(base + "_auth/request", {
+      method: "POST",
+      headers: { "cf-connecting-ip": ip },
+      body: JSON.stringify({ email: address }),
+    })
+    assert.equal(r.status, 202)
+    assert.equal(await r.text(), "")
+  }
+  await ask("unknown@example.test", "192.0.2.3")
+  for (let n = 0; n < 5; n++) await ask(email, "192.0.2.1")
+  await until(() => x.mail.length === 5)
+  await ask(email, "192.0.2.2")
+  await ask(other, "192.0.2.1")
+  await ask(other, "192.0.2.2")
+  await until(() => x.mail.length >= 6)
+  assert.equal(x.mail.length, 6)
+  assert.equal(x.mail[5].to, other)
+})
+test("capabilities, document-only injection, stale versions, hash negotiation and quotas", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("a", { people: { [email]: "edit", [other]: "edit" } })
+  const file = { path: "index.html", sha256: sha("body"), size: 4 },
+    stage = (files) => x.api("a", "manifest", { files })
+  assert.equal((await stage([{ ...file, path: "../index.html" }])).status, 400)
+  assert.equal((await stage([{ ...file, size: 25 * 1024 * 1024 + 1 }])).status, 413)
+  assert.equal(
+    (
+      await stage(
+        Array.from({ length: 5 }, (_, i) => ({
+          ...file,
+          path: i ? String(i) : file.path,
+          size: 25 * 1024 * 1024,
+        })),
+      )
+    ).status,
+    413,
+  )
+  const { version } = await (await stage([file])).json()
+  assert.equal((await x.api("a", "blob/" + file.sha256, Buffer.from("bad"))).status, 400)
+  assert.equal((await x.api("a", "publish", { version })).status, 409)
+  await x.publish("a")
+  const ws = await x.guest(base, await x.login("a")),
+    root = base + "_p/" + (await ws.next("hello")).token + "/",
+    doc = root + "index.html"
+  const shell = await x.fetch(base)
+  assert.ok(shell.headers.get("content-security-policy").includes("default-src 'none'"))
+  assert.ok(!(await shell.text()).includes("Example"))
+  const res = await x.fetch(doc)
+  assert.equal(res.headers.get("access-control-allow-origin"), "*")
+  const policy = res.headers.get("content-security-policy")
+  assert.ok(policy.startsWith("sandbox allow-scripts") && !policy.includes("allow-same-origin"))
+  assert.equal(
+    await (await x.fetch(doc, { headers: { "sec-fetch-dest": "empty" } })).text(),
+    "<!doctype html><p>Example</p>",
+  )
+  assert.equal(await (await x.fetch(root + "app.js")).text(), "void 0")
+  for (const path of [
+    root + "..%2findex.html",
+    root + "%5cindex.html",
+    base + "_p/" + "0".repeat(64) + "/index.html",
+  ])
+    assert.equal((await x.fetch(path)).status, 404)
+  assert.equal((await x.fetch(doc, { headers: { cookie: await x.login("a", other) } })).status, 404)
+  assert.equal(await x.publish("a"), 0)
+  await ws.next("hello")
+  assert.equal((await x.fetch(doc)).status, 404)
+})
+test("mine, shared, limits, attribution, link conflict resolution and reconnect tombstones", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("a", { people: { [email]: "edit", [other]: "edit" } })
+  await x.publish("a")
+  const a = await x.guest(base, await x.login("a")),
+    b = await x.guest(base, await x.login("a", other)),
+    link = await x.link("a")
+  await a.next("hello")
+  await b.next("hello")
+  assert.equal((await state(a, { scope: "mine", op: "set", value: 12 })).rev, 1)
+  assert.equal((await state(b, { scope: "mine", op: "get" })).rev, 0)
+  assert.equal((await state(a, { op: "set", value: 13, by: "spoof" })).rev, 2)
+  assert.equal((await b.next("state.change")).by, email)
+  assert.equal((await link.next("state.change")).by, email)
+  assert.equal((await state(link, { op: "set", value: 22, rev: 2 })).rev, 2)
+  assert.equal((await a.next("state.change")).by, "lasso")
+  assert.equal((await b.next("state.change")).value, 22)
+  assert.equal((await state(link, { op: "set", value: 11, rev: 1 })).current.value, 22)
+  assert.equal((await state(a, { op: "delete" })).rev, 3)
+  assert.equal((await state(a, { op: "delete" })).rev, 0)
+  assert.equal((await state(a, { op: "set", value: "a".repeat(256 * 1024) })).ok, false)
+  assert.equal((await state(a, { op: "set", key: "a".repeat(201), value: 1 })).ok, false)
+  const value = "b".repeat(256 * 1024 - 2)
+  for (let i = 0; i < 9; i++)
+    assert.equal((await state(a, { scope: "mine", key: "ls:" + i, op: "set", value })).ok, i < 8)
+  const next = await x.link("a"),
+    snapshot = await next.next("state.change")
+  assert.equal(snapshot.rev, 3)
+  assert.ok(!("value" in snapshot))
+  next.send({ type: "send_page", data: "hello" })
+  for (const s of [a, b]) assert.equal((await s.next("message")).data, "hello")
+})
+test("public dedicated host, anonymous identity, ordered offline events, rate and acknowledgments", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("solo", {
+      base: "https://solo.test/",
+      visibility: "public",
+      people: {},
+    })
+  await x.publish("solo")
+  async function open() {
+    const r = await x.fetch(base)
+    assert.equal(r.status, 200)
+    return x.guest(base, r.headers.get("set-cookie").split(";")[0])
+  }
+  const a = await open(),
+    b = await open(),
+    hello = await a.next("hello")
+  assert.ok(hello.token === (await b.next("hello")).token)
+  assert.equal((await x.fetch(base + "_p/" + hello.token + "/index.html")).status, 200)
+  const emit = (ws, n) =>
+    ws.send({ type: "event", name: "pick", who: email, data: { n, label: "hello" } })
+  a.send({ type: "event", name: "undeclared" })
+  a.send({ type: "event", name: "pick", data: "x".repeat(8192) })
+  a.send({ lasso: 2, type: "event", name: "pick" })
+  for (let n = 0; n < 62; n++) emit(a, n)
+  await state(a, { op: "get" })
+  emit(b, 100)
+  await state(b, { op: "get" })
+  const link = await x.link("solo")
+  for (let n = 0; n < 61; n++) {
+    const event = await link.next("event")
+    assert.equal(event.who, "anonymous")
+    assert.equal(event.anonymous, true)
+    assert.equal(event.data.n, n === 60 ? 100 : n)
+    assert.equal(event.data.label, "hel")
+  }
+  link.send({ type: "ack", seq: 60 })
+  await state(link, { op: "get" })
+  const next = await x.link("solo")
+  assert.equal((await next.next("event")).seq, 61)
 })

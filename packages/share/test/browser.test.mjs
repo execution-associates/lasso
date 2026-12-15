@@ -56,6 +56,9 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     await frameWith("saved")
     await x.publish("board", { ...folder, "app.js": folder["app.js"] + `;b.textContent+=' again'` })
     await frameWith("saved again")
+    await x.api("board", "signout")
+    await page.waitForSelector("input", { visible: true })
+    assert.equal(await page.$("iframe"), null)
   } finally {
     await browser.close()
   }

@@ -18,7 +18,7 @@ export async function local(t) {
         type: "ESModule",
         path: "test.mjs",
         contents: `import worker,{Share as Base} from './worker.mjs'; export default worker;
- export class Share extends Base {constructor(ctx,env){super(ctx,{...env,MAIL:{send:message=>env.SINK.fetch('https://sink.invalid/',{method:'POST',body:JSON.stringify(message)})}})}}`,
+ export class Share extends Base { async fetch(req){const now=Date.now;try{if(req.headers.has("test-expired"))Date.now=()=>now()+8*86400000;return await super.fetch(req)}finally{Date.now=now}} constructor(ctx,env){super(ctx,{...env,MAIL:{send:message=>env.SINK.fetch('https://sink.invalid/',{method:'POST',body:JSON.stringify(message)})}})}}`,
       },
       { type: "ESModule", path: "worker.mjs", contents: readFileSync("dist/worker.mjs", "utf8") },
     ],
