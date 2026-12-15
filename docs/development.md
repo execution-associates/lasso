@@ -133,6 +133,23 @@ granted to each caller.
   - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
     a bot's folder on whichever machine it runs (here, or another machine
     herdr-core reaches over ssh, through its `machine.exec`).
+  - `dev-channels.ts`: development channels, MCP servers that push events
+    into a Claude Code session. Bots launch with their channels; a Claude
+    Code agent launches with the `channels` `create_agent` gives it (each
+    `server:<name>` or `plugin:<name>@<marketplace>`) and an optional
+    `mcpConfig` file (`--mcp-config=<path>`, for a server the folder's own
+    config lacks). Each entry is its own
+    `--dangerously-load-development-channels=<entry>`: the flag is variadic,
+    and its spaced form would swallow the prompt after it. The agent keeps
+    them in its labels (`lasso.devChannels`, a JSON list, and
+    `lasso.mcpConfig`), which `list_agents` and `get_agent` show as `channels`
+    and `mcp_config`, and `resume_agent` and `resume_archived` launch it with
+    them again. Claude Code opens a warning for a development channel that
+    reports no status to herdr-core, so lasso answers it (Enter on "I am using
+    this for local development") in the terminals it started with channels,
+    and nowhere else. A server given only through `--mcp-config` still works
+    as a channel, though Claude Code says "no MCP server configured with that
+    name" at the start.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential for a direct connection is a

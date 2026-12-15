@@ -5,6 +5,7 @@
 import { hostname } from "node:os"
 import { botParentOf, parentOf, terminalKind, type Terminal } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
+import { channelsFromLabels } from "./dev-channels.ts"
 
 /** The machine a terminal runs on: null for this one. */
 export const machineOfAddress = (address: string): string | null =>
@@ -44,6 +45,7 @@ const forkOf = (terminal: Terminal) => {
 }
 
 export function agentEntry(terminal: Terminal) {
+  const { entries: channels, mcpConfig } = channelsFromLabels(terminal.labels)
   return {
     address: terminal.address,
     kind: terminalKind(terminal),
@@ -66,6 +68,9 @@ export function agentEntry(terminal: Terminal) {
     parent_bot: botParentOf(terminal) ?? null,
     /** Forked from another's session (create_agent's fork): that session, and the terminal that ran it. */
     fork: forkOf(terminal),
+    /** Development channels it was launched with, and the MCP config file given for them. */
+    ...(channels.length > 0 ? { channels } : {}),
+    ...(mcpConfig ? { mcp_config: mcpConfig } : {}),
   }
 }
 

@@ -99,6 +99,14 @@ import { ModelsError, readModels, validateAgents, writeAgents } from "./models.t
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
 import { archiveLabel, withArchiveNote } from "./parked.ts"
+import {
+  channelArgs,
+  channelsFromLabels,
+  confirmDevChannels,
+  devChannelsLabel,
+  mcpConfigLabel,
+  validChannelEntry,
+} from "./dev-channels.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { botOfPin, botPin, Pins } from "./pins.ts"
 import { gatewayEndpoint, ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -135,6 +143,8 @@ export interface ApiDeps {
   readonly fleet: () => Fleet
   /** herdr-core's socket API; rejects while it is not connected. */
   readonly call: <T>(method: string, params: Record<string, unknown>) => Promise<T>
+  /** How often, and how many times, a new agent's screen is read for its channel warning. */
+  readonly channelConfirm?: { tries?: number; every?: number }
   /** Starts a program in a new terminal, from the person's login shell. */
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
   /**
@@ -425,6 +435,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const { "lasso.parent": _gone, ...rest } = labels
     return rest
   }
+
+  /** Answers the development-channel warning in a terminal lasso just started with channels. */
+  const confirmChannels = (address: string) =>
+    void confirmDevChannels(
+      async (terminal) => (await call<{ text?: string }>("terminal.read", { terminal })).text ?? "",
+      async (terminal, keys) => {
+        await call("terminal.keys", { terminal, keys })
+      },
+      address,
+      deps.channelConfirm,
+    )
 
   /** Sets a new terminal's name, unless it has been given a title meanwhile. */
   const nameAs = (address: string) => async (title: string) => {
@@ -977,7 +998,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_agents",
       description:
-        "List the agents, bots and terminals running now, on this machine and the others: each one's address, title, machine, project, kind (agent, bot or terminal), and status (working, blocked on a question or permission, done, idle) with its own one-line summary. A terminal started outside lasso (hc run claude) is listed too.",
+        "List the agents, bots and terminals running now, on this machine and the others: each one's address, title, machine, project, kind (agent, bot or terminal), and status (working, blocked on a question or permission, done, idle) with its own one-line summary, and the development channels (channels, mcp_config) lasso launched it with, if any. A terminal started outside lasso (hc run claude) is listed too.",
       method: "GET",
       path: "agents",
       input: S.Struct({
@@ -1007,7 +1028,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_agent",
       description:
-        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Returns its address, which the other tools take.",
+        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). channels (with mcpConfig for a server its folder does not configure) loads development channels that push events into it. Returns its address, which the other tools take.",
       method: "POST",
       path: "agents",
       input: S.Struct({
@@ -1154,7 +1175,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         extraArgs: optional(
           S.String.annotate({
             description:
-              "Extra CLI flags for claude or omp, one line, split as a shell would (quotes keep spaces; nothing is expanded), before the prompt.",
+              "Extra CLI flags for claude or omp, one line, split as a shell would (quotes keep spaces; nothing is expanded), before the prompt. A variadic flag in its spaced form swallows the prompt: give its value with = (--flag=value), and channels through channels, not here.",
+          }),
+        ),
+        channels: optional(
+          S.Array(S.String).annotate({
+            description:
+              "claude only: development channels to load, each server:<name> (an MCP server of its folder's config or of mcpConfig) or plugin:<name>@<marketplace>. A channel pushes events into the session, so it wakes and answers them. Each is passed as its own --dangerously-load-development-channels=<entry>, and lasso answers the warning Claude Code opens for them. Kept on the agent: list_agents and get_agent show them, and a resume loads them again. A fork does not inherit its source's channels, so one channel never wakes two sessions; give them here to load them in the fork.",
+          }),
+        ),
+        mcpConfig: optional(
+          S.String.annotate({
+            description:
+              "claude only: an absolute path, on the agent's machine, of an MCP config file to load as well (--mcp-config=<path>), such as one defining a channel's server. Kept on the agent for its resumes.",
           }),
         ),
         scheme: optional(
@@ -1182,6 +1215,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         plan_mode: "planMode",
         archive_when_finished: "archiveWhenFinished",
         extra_args: "extraArgs",
+        mcp_config: "mcpConfig",
         auto_title: "autoTitle",
         model_preset: "preset",
       },
@@ -1287,6 +1321,20 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         if (sdk && extra.length > 0) {
           throw new ActionError("an API-credits agent takes no CLI flags")
+        }
+        const devChannels = [...new Set((args.channels ?? []).map((one) => one.trim()))]
+        const mcpConfig = (args.mcpConfig ?? "").trim()
+        if ((devChannels.length > 0 || mcpConfig !== "") && (omp || sdk)) {
+          throw new ActionError("channels and mcpConfig are claude's")
+        }
+        const badChannel = devChannels.find((one) => !validChannelEntry(one))
+        if (badChannel !== undefined) {
+          throw new ActionError(
+            `channel ${JSON.stringify(badChannel)}: each is server:<name> or plugin:<name>@<marketplace>`,
+          )
+        }
+        if (mcpConfig !== "" && (!isAbsolute(mcpConfig) || /[\r\n\0]/.test(mcpConfig))) {
+          throw new ActionError("mcpConfig is an absolute path")
         }
         const attachments = (args.attachments ?? []).map((one) => one.trim()).filter(Boolean)
         if (
@@ -1460,7 +1508,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // Show the launch settings until the session reports its own selection.
         if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
         if (claudeEffort || ompEffort) labels["lasso.effort"] = claudeEffort || ompEffort
-        claude.push(...handed.claude)
+        claude.push(...handed.claude, ...channelArgs(devChannels, mcpConfig))
+        if (devChannels.length > 0) labels[devChannelsLabel] = JSON.stringify(devChannels)
+        if (mcpConfig !== "") labels[mcpConfigLabel] = mcpConfig
         if (handed.fallback !== null) {
           Object.assign(env, handed.env)
           // omp reads the default's address from its environment; Claude Code gets
@@ -1595,6 +1645,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           })
           const address = ran.address ?? null
           if (address) bind(address, selected)
+          if (address && devChannels.length > 0) confirmChannels(address)
           // Named from its prompt in the background; the start never waits.
           const titling = args.autoTitle ?? naming.settings().agents
           if (address && title === "" && prompt !== "" && titling) {
@@ -2360,6 +2411,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
         else delete labels["lasso.browser"]
         if (named && !profile) delete labels["lasso.profile"]
+        const channels = channelsFromLabels(labels)
         let argv: ReadonlyArray<string>
         if (labels["lasso.harness"] === "omp") {
           argv = ompArgv({
@@ -2383,6 +2435,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...themed,
             ...(session ? ["--resume", session.id] : ["--continue"]),
             ...handed.claude,
+            ...channelArgs(channels.entries, channels.mcpConfig),
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
           argv = withGatewayArgs(claude, gatewayModeFor(deps.store, env, deps.gatewayUrl))
@@ -2396,6 +2449,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(Object.keys(env).length > 0 ? { env } : {}),
         })
         if (!ran.address) throw new ActionError("No terminal address returned")
+        if (labels["lasso.harness"] !== "omp" && channels.entries.length > 0)
+          confirmChannels(ran.address)
         if (ran.address !== found.address) {
           bind(ran.address, selected)
           projects.release(found.address)
@@ -2462,9 +2517,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ...(await gatewaySessionEnv(labels["lasso.model"], taken.parked.machine)),
             }
           }
-          if (handed.claude.length) {
+          // Its channels again, for Claude Code; omp has none.
+          const channels =
+            labels["lasso.harness"] === "omp"
+              ? { entries: [], mcpConfig: undefined }
+              : channelsFromLabels(labels)
+          const added = [...handed.claude, ...channelArgs(channels.entries, channels.mcpConfig)]
+          if (added.length) {
             const argv = taken.params.argv as string[]
-            argv.splice(1, 0, ...handed.claude)
+            argv.splice(1, 0, ...added)
           }
           if (handed.fallback)
             taken.params.env = { ...(taken.params.env as Record<string, string>), ...handed.env }
@@ -2480,6 +2541,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (!ran.address) throw new ActionError("No terminal address returned")
           const address = ran.address
           bind(address, selected ?? undefined)
+          if (channels.entries.length > 0) confirmChannels(address)
           setTimeout(() => {
             if (!fleet().terminals.some((one) => one.address === address && one.live)) {
               deps.parked.restore(taken.row)

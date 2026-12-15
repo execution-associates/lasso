@@ -7,6 +7,7 @@ import { isAbsolute } from "node:path"
 import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
 import { claudeCodeOf } from "./claude-updates.ts"
+import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
 import { InvalidMcpFile } from "./provision.ts"
 import { tapEnvNames } from "./tap-client.ts"
@@ -143,12 +144,7 @@ export function botArgv(
     ...(resume ? (session ? ["--resume", session] : ["--continue"]) : []),
     ...(mod ? ["--plugin-dir", mod] : []),
     ...(spec.model ? ["--model", spec.model] : []),
-    ...(channelsOf(spec).length > 0
-      ? [
-          "--dangerously-load-development-channels",
-          ...channelsOf(spec).map((name) => `server:${name}`),
-        ]
-      : []),
+    ...devChannelArgs(channelsOf(spec).map((name) => `server:${name}`)),
     // The bot's folder is its working directory, on whichever machine it runs.
     ...(spec.ownMcpOnly ? ["--strict-mcp-config", "--mcp-config", ".mcp.json"] : []),
     ...spec.args,
@@ -596,7 +592,8 @@ export class Bots {
       await this.core.kill(ran.address).catch(() => undefined)
       return null
     }
-    if (ran.address && channelsOf(spec).length > 0) void this.confirmChannel(ran.address)
+    if (ran.address && channelsOf(spec).length > 0)
+      void confirmDevChannels(this.core.read, this.core.keys, ran.address)
     return ran.address ?? null
   }
 
@@ -634,19 +631,5 @@ export class Bots {
       keep(pending)
     }
     row.env = "{}"
-  }
-
-  // Loading a development channel opens a warning that reports no status and
-  // waits for Enter with "I am using this for local development" selected.
-  private async confirmChannel(address: string): Promise<void> {
-    for (let attempt = 0; attempt < 20; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-      const screen = await this.core.read(address).catch(() => "")
-      if (screen.includes("I am using this for local development")) {
-        await this.core.keys(address, ["enter"]).catch(() => undefined)
-        return
-      }
-      if (screen.includes("Channels (experimental)")) return
-    }
   }
 }
