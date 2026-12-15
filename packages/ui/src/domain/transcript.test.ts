@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { working } from "./fleet.fixtures.ts"
-import { chatOfRecords, heldRecords, ownWords, shouldQueueChat, withNewer } from "./transcript.ts"
+import {
+  type ChatEvent,
+  chatOfRecords,
+  heldRecords,
+  ownWords,
+  shouldQueueChat,
+  withNewer,
+} from "./transcript.ts"
 
 const user = (content: unknown, extra: Record<string, unknown> = {}) => ({
   type: "user",
@@ -210,6 +217,79 @@ describe("a session's transcript as a chat", () => {
     ])
     expect(chat[1]?.done).toBe(true)
     expect(withNewer({ records }, [{ type: "lasso-agents-end" }], null).events[0]?.done).toBe(true)
+  })
+
+  it("runs a Claude subagent again when SendMessage resumes it, until its new notice", () => {
+    const notice = (use: string, status: string) =>
+      user(
+        `<task-notification><task-id>a1</task-id><tool-use-id>${use}</tool-use-id><status>${status}</status></task-notification>`,
+      )
+    const records = [
+      assistant({
+        type: "tool_use",
+        id: "one",
+        name: "Agent",
+        input: { subagent_type: "lasso:astra", description: "Port stores" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "one", content: "Launched" }], {
+        toolUseResult: { status: "async_launched", agentId: "a1" },
+      }),
+      notice("one", "failed"),
+      assistant({
+        type: "tool_use",
+        id: "two",
+        name: "SendMessage",
+        input: { to: "a1", summary: "Rerun the smoke test", message: "Carry on" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "two", content: '{"success":true}' }], {
+        toolUseResult: { success: true, resumedAgentId: "a1" },
+      }),
+      assistant({
+        type: "tool_use",
+        id: "three",
+        name: "SendMessage",
+        input: { to: "teammate", summary: "Hello" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "three", content: "Delivered" }]),
+    ]
+    const running = (chat: ReadonlyArray<ChatEvent>) =>
+      chat.filter((event) => event.kind === "task" && !event.done).map((e) => [e.name, e.text])
+    expect(running(chatOfRecords(records))).toEqual([["lasso:astra", "Rerun the smoke test"]])
+    expect(chatOfRecords(records).find((e) => e.id === "three")?.kind).toBe("tool")
+    expect(running(chatOfRecords([...records, notice("two", "completed")]))).toEqual([])
+    // A tail page without the launch still shows the resumed agent, from the result's text.
+    const tail = [
+      records[3],
+      user([
+        {
+          type: "tool_result",
+          tool_use_id: "two",
+          content: [{ type: "text", text: '{"success":true,"resumedAgentId":"a1"}' }],
+        },
+      ]),
+    ]
+    expect(running(chatOfRecords(tail))).toEqual([[undefined, "Rerun the smoke test"]])
+  })
+
+  it("ends a Claude subagent on a notice queued into a running turn, saying nothing", () => {
+    const records = [
+      assistant({ type: "tool_use", id: "one", name: "Agent", input: { description: "Docs" } }),
+      user([{ type: "tool_result", tool_use_id: "one", content: "Launched" }], {
+        toolUseResult: { status: "async_launched", agentId: "a1" },
+      }),
+      {
+        type: "attachment",
+        attachment: {
+          type: "queued_command",
+          prompt:
+            "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent finished</summary>\n</task-notification>",
+        },
+      },
+    ]
+    const chat = chatOfRecords(records)
+    expect(chat.map((event) => [event.kind, event.done, event.summary])).toEqual([
+      ["task", true, "Agent finished"],
+    ])
   })
 
   it("keeps Claude background agents through launch until their own completion notice", () => {
