@@ -1510,6 +1510,34 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
   expect(fake.state.refreshes).toBe(1)
 })
 
+test("a sign-in that names no lasso is refreshed only once a retry adopts it", async () => {
+  const { gateway, fake, save, db } = await world()
+  fake.state.expire = true
+  const s = await save("oauth", { auth: "oauth" })
+  const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    .searchParams
+  fake.state.challenge = query.get("code_challenge")!
+  expect(
+    await gateway.credentials.callback(
+      new URLSearchParams({ state: query.get("state")!, code: "good" }),
+    ),
+  ).toBe(true)
+  // As stored before lasso kept its home, and as every copy of such a database holds it.
+  const key = keyOf(s, owner.user)
+  const { home: _, ...legacy } = JSON.parse((await readSecret(db, key))!)
+  await writeSecret(db, key, JSON.stringify(legacy))
+  gateway.credentials.invalidate(s.id, key)
+  await Bun.sleep(1100)
+  await gateway.catalog(s, owner.user).catch(() => undefined)
+  expect(gateway.view(s, owner.user).status).toBe("needs_auth")
+  expect(gateway.view(s, owner.user).message).toContain("Retry")
+  expect(fake.state.refreshes).toBe(0)
+  expect(await readSecret(db, key)).toBe(JSON.stringify(legacy))
+  expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
+  expect(fake.state.refreshes).toBe(1)
+  expect(JSON.parse((await readSecret(db, key))!).home).toBe("/state/signed-in")
+})
+
 test("a refusal after another process refreshed uses the token it stored", async () => {
   const { gateway, fake, save, db } = await world()
   fake.state.expire = true

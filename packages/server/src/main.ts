@@ -87,6 +87,16 @@ import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 import { Drafts } from "./drafts.ts"
 
+// Anything else on the command line is a mistake (an old CLI's `lasso mcp …`): starting the
+// server for it would run a second lasso on this user's state.
+const command = process.argv[2]
+if (command !== undefined && !["--version", "version", "sdk-run", "tap"].includes(command)) {
+  console.error(
+    `lasso: unknown command ${JSON.stringify(command)}; run lasso with no arguments for the server`,
+  )
+  process.exit(2)
+}
+
 if (process.argv[2] === "--version" || process.argv[2] === "version") {
   const { lassoVersion } = await import("./version.ts")
   console.log(lassoVersion)
