@@ -3,7 +3,6 @@ import { Html } from "@effect/ui/html"
 import type { TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
-import { Terminal as Xterm } from "@xterm/xterm"
 import { Effect, Queue, Schema, Stream } from "effect"
 import {
   holdClipboard,
@@ -13,6 +12,7 @@ import {
   uploadPaste,
   writeClipboard,
 } from "./clipboard.ts"
+import { createTerminal } from "./createTerminal.ts"
 import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 import { openLink } from "./links.ts"
@@ -132,7 +132,7 @@ export const AttachTerminal = Mount.makeStream(
         const view = yield* Effect.acquireRelease(
           Effect.sync(() => {
             const first = paintingOf(undefined)
-            const term = new Xterm({
+            const term = createTerminal({
               fontFamily: first.font,
               // Terminals keep 14px text, whatever the chrome's scale, until the
               // person sets theirs (Settings › Appearance › Text, applied in paint).
@@ -142,7 +142,6 @@ export const AttachTerminal = Mount.makeStream(
               lineHeight: 1,
               cursorBlink: true,
               scrollback: 5000,
-              allowProposedApi: true,
               // A program that asks for the kitty keyboard (Claude Code does;
               // herdr-core hands its request to every viewer) gets keys it can
               // tell apart: Ctrl+Enter ("send now" for a queued message) and
