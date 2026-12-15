@@ -21,7 +21,7 @@
 // A bot busy at the chosen time is tried again every minute for three hours
 // (`windowMs`); one still busy then waits for the next day. One bot restarts
 // per minute, so a fleet behind the same version does not all go down at once.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Bot } from "@lasso/protocol"
 
 export const settingsKey = "claude_updates"
@@ -277,8 +277,8 @@ export interface UpdatesView extends UpdateSettings {
 }
 
 export interface UpdateDeps {
-  readonly db: Database
-  readonly bots: () => ReadonlyArray<Bot>
+  readonly db: Db
+  readonly bots: () => Promise<ReadonlyArray<Bot>>
   /** The bots' own restart, onto the session given (bots.ts). */
   readonly restart: (name: string, session: string | undefined) => Promise<unknown>
   /** A terminal's foreground process (herdr-core's terminal.get). */
@@ -310,55 +310,42 @@ interface UpdateRow {
   note: string | null
 }
 
-export const ensureUpdateSchema = (db: Database): void => {
-  db.exec(`CREATE TABLE IF NOT EXISTS bot_claude_updates (
-    bot          TEXT PRIMARY KEY,
-    running      TEXT,
-    source       TEXT,
-    installed    TEXT,
-    latest       TEXT,
-    checked_ms   INTEGER,
-    day          TEXT,
-    updated_from TEXT,
-    updated_to   TEXT,
-    updated_ms   INTEGER,
-    note         TEXT
-  )`)
-}
-
-/** A bot's Claude Code as the last check saw it, for its page (bots.ts reads it). */
-export const claudeCodeOf = (
-  db: Database,
-  name: string,
-): {
+export interface ClaudeCode {
   running: string | null
   installed: string | null
   latest: string | null
   checkedAt: string | null
   updated: { from: string; to: string; at: string } | null
-} | null => {
-  try {
-    const row = db
-      .query<UpdateRow, [string]>("SELECT * FROM bot_claude_updates WHERE bot = ?")
-      .get(name)
-    if (!row) return null
-    return {
-      running: row.running,
-      installed: row.installed,
-      latest: row.latest,
-      checkedAt: row.checked_ms ? new Date(row.checked_ms).toISOString() : null,
-      updated:
-        row.updated_from && row.updated_to && row.updated_ms
-          ? {
-              from: row.updated_from,
-              to: row.updated_to,
-              at: new Date(row.updated_ms).toISOString(),
-            }
-          : null,
-    }
-  } catch {
-    return null
-  }
+}
+
+const claudeCode = (row: UpdateRow): ClaudeCode => ({
+  running: row.running,
+  installed: row.installed,
+  latest: row.latest,
+  checkedAt: row.checked_ms ? new Date(row.checked_ms).toISOString() : null,
+  updated:
+    row.updated_from && row.updated_to && row.updated_ms
+      ? {
+          from: row.updated_from,
+          to: row.updated_to,
+          at: new Date(row.updated_ms).toISOString(),
+        }
+      : null,
+})
+
+/** Every bot's Claude Code as the last check saw it, for its page (bots.ts reads it). */
+export const claudeCodes = async (db: Db): Promise<ReadonlyMap<string, ClaudeCode>> =>
+  new Map(
+    (await db.all<UpdateRow>("SELECT * FROM bot_claude_updates")).map((row) => [
+      row.bot,
+      claudeCode(row),
+    ]),
+  )
+
+/** A bot's Claude Code as the last check saw it. */
+export const claudeCodeOf = async (db: Db, name: string): Promise<ClaudeCode | null> => {
+  const row = await db.get<UpdateRow>("SELECT * FROM bot_claude_updates WHERE bot = ?", name)
+  return row ? claudeCode(row) : null
 }
 
 export class ClaudeUpdates {
@@ -366,18 +353,17 @@ export class ClaudeUpdates {
   private latestKnown: { at: number; version: string | undefined } | undefined
   private ticking = false
 
-  constructor(private readonly deps: UpdateDeps) {
-    ensureUpdateSchema(deps.db)
-  }
+  constructor(private readonly deps: UpdateDeps) {}
 
   private now(): number {
     return (this.deps.now ?? Date.now)()
   }
 
-  settings(): UpdateSettings {
-    const row = this.deps.db
-      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get(settingsKey)
+  async settings(): Promise<UpdateSettings> {
+    const row = await this.deps.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key = ?",
+      settingsKey,
+    )
     let stored: Partial<UpdateSettings> = {}
     try {
       stored = row ? (JSON.parse(row.value) as Partial<UpdateSettings>) : {}
@@ -396,27 +382,31 @@ export class ClaudeUpdates {
   }
 
   /** Changes what is given; the rest stays. */
-  update(change: Partial<UpdateSettings>): UpdateSettings {
-    const next = { ...this.settings() }
-    if (change.enabled !== undefined) next.enabled = change.enabled === true
-    if (change.time !== undefined) {
-      const time = String(change.time).trim()
-      if (!timeRule.test(time)) throw new UpdateError("time: HH:MM on a 24-hour clock, e.g. 04:00")
-      next.time = time
-    }
-    if (change.timezone !== undefined) {
-      const zone = String(change.timezone).trim()
-      if (!validZone(zone)) {
-        throw new UpdateError("timezone: an IANA name such as America/Los_Angeles or UTC")
+  update(change: Partial<UpdateSettings>): Promise<UpdateSettings> {
+    // Read, change, write together: two changes at once each keep the other's.
+    return this.deps.db.tx(async () => {
+      const next = { ...(await this.settings()) }
+      if (change.enabled !== undefined) next.enabled = change.enabled === true
+      if (change.time !== undefined) {
+        const time = String(change.time).trim()
+        if (!timeRule.test(time))
+          throw new UpdateError("time: HH:MM on a 24-hour clock, e.g. 04:00")
+        next.time = time
       }
-      next.timezone = zone
-    }
-    this.deps.db
-      .query(
+      if (change.timezone !== undefined) {
+        const zone = String(change.timezone).trim()
+        if (!validZone(zone)) {
+          throw new UpdateError("timezone: an IANA name such as America/Los_Angeles or UTC")
+        }
+        next.timezone = zone
+      }
+      await this.deps.db.run(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        settingsKey,
+        JSON.stringify(next),
       )
-      .run(settingsKey, JSON.stringify(next))
-    return next
+      return next
+    })
   }
 
   /** The version the bot's claude runs, read from its machine; undefined when there is none to read. */
@@ -458,24 +448,19 @@ export class ClaudeUpdates {
     return version
   }
 
-  private record(name: string): UpdateRow | null {
-    return this.deps.db
-      .query<UpdateRow, [string]>("SELECT * FROM bot_claude_updates WHERE bot = ?")
-      .get(name)
+  private record(name: string): Promise<UpdateRow | undefined> {
+    return this.deps.db.get<UpdateRow>("SELECT * FROM bot_claude_updates WHERE bot = ?", name)
   }
 
-  private save(name: string, change: Partial<Omit<UpdateRow, "bot">>): void {
+  private async save(name: string, change: Partial<Omit<UpdateRow, "bot">>): Promise<void> {
     const keys = Object.keys(change)
     if (keys.length === 0) return
-    this.deps.db
-      .query(
-        `INSERT INTO bot_claude_updates (bot, ${keys.join(", ")}) VALUES (?, ${keys.map(() => "?").join(", ")})
-         ON CONFLICT (bot) DO UPDATE SET ${keys.map((key) => `${key} = excluded.${key}`).join(", ")}`,
-      )
-      .run(
-        name,
-        ...keys.map((key) => (change as Record<string, string | number | null>)[key] ?? null),
-      )
+    await this.deps.db.run(
+      `INSERT INTO bot_claude_updates (bot, ${keys.join(", ")}) VALUES (?, ${keys.map(() => "?").join(", ")})
+       ON CONFLICT (bot) DO UPDATE SET ${keys.map((key) => `${key} = excluded.${key}`).join(", ")}`,
+      name,
+      ...keys.map((key) => (change as Record<string, string | number | null>)[key] ?? null),
+    )
   }
 
   /** Reads one bot and decides, saving what was read for its page. */
@@ -490,7 +475,7 @@ export class ClaudeUpdates {
     const { verdict, reason } = decide(bot, running?.version, installed)
     const at = this.now()
     if (running?.version || installed) {
-      this.save(bot.name, {
+      await this.save(bot.name, {
         running: running?.version ?? null,
         source: running?.source ?? null,
         installed: installed ?? null,
@@ -498,7 +483,7 @@ export class ClaudeUpdates {
         checked_ms: at,
       })
     }
-    const row = this.record(bot.name)
+    const row = await this.record(bot.name)
     return {
       name: bot.name,
       machine,
@@ -524,12 +509,12 @@ export class ClaudeUpdates {
 
   /** The setting, the next run, and, with `withBots`, every bot read now and what the run would do: a dry run. */
   async view(withBots = true): Promise<UpdatesView> {
-    const settings = this.settings()
+    const settings = await this.settings()
     const now = this.now()
     const latest = withBots ? await this.latest() : this.latestKnown?.version
     const bots: Array<BotCheck> = []
     if (withBots) {
-      for (const bot of this.deps.bots()) {
+      for (const bot of await this.deps.bots()) {
         const { session: _session, ...seen } = await this.check(bot, latest)
         bots.push(seen)
       }
@@ -553,20 +538,38 @@ export class ClaudeUpdates {
    * read again on the next pass.
    */
   async tick(): Promise<void> {
-    if (this.ticking) return
-    const day = dueDay(this.settings(), this.now())
-    if (day === undefined) return
+    const day = dueDay(await this.settings(), this.now())
+    if (day !== undefined) await this.pass(day)
+  }
+
+  /**
+   * The pass of `tick` for the day whose window opens at `at` (the daily
+   * schedule's time, durable.ts), when that window is the one open now.
+   * Whether a bot is left to do that day: the schedule passes again a
+   * minute later while one is.
+   */
+  async passAt(at: number): Promise<boolean> {
+    const settings = await this.settings()
+    const day = dueDay(settings, this.now())
+    if (day === undefined || day !== dueDay(settings, at)) return false
+    return await this.pass(day)
+  }
+
+  /** One pass over the bots for `day`; whether one is left to do. */
+  private async pass(day: string): Promise<boolean> {
+    if (this.ticking) return true
     this.ticking = true
+    let left = false
     try {
       const latest = await this.latest()
-      for (const bot of this.deps.bots()) {
-        const done = this.record(bot.name)
+      for (const bot of await this.deps.bots()) {
+        const done = await this.record(bot.name)
         if (done?.day === day) {
           // Restarted today: read what it runs now, so its page says the new version.
           if (done.updated_to && done.running !== done.updated_to && bot.terminal !== null) {
             const now = await this.running(bot)
             if (now?.version) {
-              this.save(bot.name, {
+              await this.save(bot.name, {
                 running: now.version,
                 source: now.source ?? null,
                 checked_ms: this.now(),
@@ -575,24 +578,28 @@ export class ClaudeUpdates {
           }
           continue
         }
-        if (bot.held || bot.hold || bot.terminal === null) continue
-        const seen = await this.check(bot, latest)
-        if (seen.would === "current") {
-          this.save(bot.name, { day, note: null })
+        if (bot.held || bot.hold || bot.terminal === null) {
+          left = true
           continue
         }
+        const seen = await this.check(bot, latest)
+        if (seen.would === "current") {
+          await this.save(bot.name, { day, note: null })
+          continue
+        }
+        left = true
         if (seen.would === "busy") {
-          this.save(bot.name, { note: `${seen.reason}; tried again until the window closes` })
+          await this.save(bot.name, { note: `${seen.reason}; tried again until the window closes` })
           continue
         }
         if (seen.would !== "restart" || !seen.running || !seen.installed) continue
-        this.save(bot.name, { day })
+        await this.save(bot.name, { day })
         this.deps.log?.(
           `claude updates: ${bot.name} runs Claude Code ${seen.running}, ${seen.installed} is installed; restarting`,
         )
         try {
           await this.deps.restart(bot.name, seen.session)
-          this.save(bot.name, {
+          await this.save(bot.name, {
             updated_from: seen.running,
             updated_to: seen.installed,
             updated_ms: this.now(),
@@ -600,12 +607,13 @@ export class ClaudeUpdates {
           })
         } catch (error) {
           const why = error instanceof Error ? error.message : String(error)
-          this.save(bot.name, { note: `the update restart failed: ${why}` })
+          await this.save(bot.name, { note: `the update restart failed: ${why}` })
           this.deps.log?.(`claude updates: restarting ${bot.name} failed: ${why}`)
         }
         // One a pass: the rest wait their turn.
-        return
+        return true
       }
+      return left
     } finally {
       this.ticking = false
     }

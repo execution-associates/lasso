@@ -6,8 +6,8 @@
 // through herdr-core, which already reaches every machine the agent can be
 // on, and keeps each new stretch of it as one reply. A reply is data another
 // agent wrote, never an instruction.
-import type { Database } from "bun:sqlite"
 import { randomBytes } from "node:crypto"
+import type { Db } from "@lasso/chat-server/pg"
 
 /** The most of one message's replies kept, all together. */
 export const replyCap = 1024 * 1024
@@ -47,28 +47,6 @@ interface ReplyRow {
   readonly title: string
 }
 
-export function migrateReplies(db: Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS agent_messages (
-      id         TEXT PRIMARY KEY,
-      token      TEXT NOT NULL UNIQUE,
-      machine    TEXT,
-      terminal   TEXT NOT NULL,
-      title      TEXT NOT NULL DEFAULT '',
-      read_bytes INTEGER NOT NULL DEFAULT 0,
-      created_ms INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS agent_replies (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      message_id TEXT NOT NULL REFERENCES agent_messages(id) ON DELETE CASCADE,
-      text       TEXT NOT NULL,
-      via        TEXT NOT NULL,
-      created_ms INTEGER NOT NULL,
-      read       INTEGER NOT NULL DEFAULT 0
-    );
-  `)
-}
-
 /** The file a token's replies go in, below the agent's home. */
 export const replyFile = (token: string): string => `.lasso-replies/${token}`
 
@@ -89,67 +67,72 @@ const tokenRule = /^[A-Za-z0-9_-]{16,64}$/
 
 export class ReplyInbox {
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly exec: ReplyExec,
     private readonly now: () => number = Date.now,
-  ) {
-    migrateReplies(db)
-  }
+  ) {}
 
   /** A new message to an agent: its id, and the token its footer names. */
-  open(to: { machine: string | null; terminal: string; title: string }): {
+  async open(to: { machine: string | null; terminal: string; title: string }): Promise<{
     id: string
     token: string
-  } {
+  }> {
     const id = `msg_${randomBytes(6).toString("hex")}`
     const token = randomBytes(18).toString("base64url")
-    this.db
-      .query(
-        "INSERT INTO agent_messages (id, token, machine, terminal, title, created_ms) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(id, token, to.machine, to.terminal, to.title, this.now())
+    await this.db.run(
+      "INSERT INTO agent_messages (id, token, machine, terminal, title, created_ms) VALUES (?, ?, ?, ?, ?, ?)",
+      id,
+      token,
+      to.machine,
+      to.terminal,
+      to.title,
+      this.now(),
+    )
     return { id, token }
   }
 
   /** A reply through the tool: the token is the authority, nothing else. */
-  answer(token: string, text: string): { message_id: string } {
+  answer(token: string, text: string): Promise<{ message_id: string }> {
     const clean = token.trim()
-    const row = tokenRule.test(clean)
-      ? this.db
-          .query<MessageRow, [string]>("SELECT * FROM agent_messages WHERE token = ?")
-          .get(clean)
-      : null
-    if (!row) throw new Error("no message has that reply token")
-    if (text.trim() === "") throw new Error("the reply is empty")
-    const kept =
-      this.db
-        .query<{ total: number }, [string]>(
-          "SELECT COALESCE(SUM(LENGTH(text)), 0) AS total FROM agent_replies WHERE message_id = ?",
-        )
-        .get(row.id)?.total ?? 0
-    if (kept + text.length > replyCap) throw new Error("this message's replies are full")
-    this.add(row.id, text, "tool")
-    return { message_id: row.id }
+    // The cap is checked and the reply added together, so two at once cannot pass it.
+    return this.db.tx(async () => {
+      const row = tokenRule.test(clean)
+        ? await this.db.get<MessageRow>("SELECT * FROM agent_messages WHERE token = ?", clean)
+        : undefined
+      if (!row) throw new Error("no message has that reply token")
+      if (text.trim() === "") throw new Error("the reply is empty")
+      const kept =
+        (
+          await this.db.get<{ total: number }>(
+            "SELECT COALESCE(SUM(LENGTH(text)), 0) AS total FROM agent_replies WHERE message_id = ?",
+            row.id,
+          )
+        )?.total ?? 0
+      if (kept + text.length > replyCap) throw new Error("this message's replies are full")
+      await this.add(row.id, text, "tool")
+      return { message_id: row.id }
+    })
   }
 
-  private add(messageId: string, text: string, via: "file" | "tool"): void {
-    this.db
-      .query("INSERT INTO agent_replies (message_id, text, via, created_ms) VALUES (?, ?, ?, ?)")
-      .run(messageId, text.trim(), via, this.now())
+  private async add(messageId: string, text: string, via: "file" | "tool"): Promise<void> {
+    await this.db.run(
+      "INSERT INTO agent_replies (message_id, text, via, created_ms) VALUES (?, ?, ?, ?)",
+      messageId,
+      text.trim(),
+      via,
+      this.now(),
+    )
   }
 
   /** Reads what each recent message's file gained since it was last read. */
   async poll(messageId?: string): Promise<void> {
     const since = this.now() - 7 * 24 * 3600_000
     const rows = messageId
-      ? this.db
-          .query<MessageRow, [string]>("SELECT * FROM agent_messages WHERE id = ?")
-          .all(messageId)
-      : this.db
-          .query<MessageRow, [number]>(
-            "SELECT * FROM agent_messages WHERE created_ms > ? ORDER BY created_ms DESC LIMIT 20",
-          )
-          .all(since)
+      ? await this.db.all<MessageRow>("SELECT * FROM agent_messages WHERE id = ?", messageId)
+      : await this.db.all<MessageRow>(
+          "SELECT * FROM agent_messages WHERE created_ms > ? ORDER BY created_ms DESC LIMIT 20",
+          since,
+        )
     await Promise.all(
       rows.map(async (row) => {
         if (row.read_bytes >= replyCap) return
@@ -165,31 +148,44 @@ export class ReplyInbox {
         ]).catch(() => undefined)
         if (!got || got.code !== 0 || got.stdout === "") return
         const bytes = Buffer.byteLength(got.stdout)
-        this.db
-          .query("UPDATE agent_messages SET read_bytes = read_bytes + ? WHERE id = ?")
-          .run(bytes, row.id)
-        if (got.stdout.trim() !== "") this.add(row.id, got.stdout, "file")
+        // Only from where this read began: a poll beside this one that got there
+        // first has kept these bytes already.
+        await this.db.tx(async () => {
+          const moved = await this.db.run(
+            "UPDATE agent_messages SET read_bytes = read_bytes + ? WHERE id = ? AND read_bytes = ?",
+            bytes,
+            row.id,
+            row.read_bytes,
+          )
+          if (moved.changes > 0 && got.stdout.trim() !== "")
+            await this.add(row.id, got.stdout, "file")
+        })
       }),
     )
   }
 
   /** Replies, oldest first: unread ones (then marked read) unless all are asked for. */
-  take(options: { messageId?: string; includeRead?: boolean }): ReadonlyArray<Reply> {
+  async take(options: {
+    messageId?: string
+    includeRead?: boolean
+  }): Promise<ReadonlyArray<Reply>> {
     const where = [
-      ...(options.messageId ? ["r.message_id = $message"] : []),
+      ...(options.messageId ? ["r.message_id = ?"] : []),
       ...(options.includeRead ? [] : ["r.read = 0"]),
     ]
-    const rows = this.db
-      .query<ReplyRow, Record<string, string>>(
+    // Read and marked read together, so two takers never both get a reply as unread.
+    const rows = await this.db.tx(async () => {
+      const unread = await this.db.all<ReplyRow>(
         `SELECT r.id, r.message_id, r.text, r.via, r.created_ms, m.terminal, m.title
          FROM agent_replies r JOIN agent_messages m ON m.id = r.message_id
          ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
          ORDER BY r.id LIMIT 50`,
+        ...(options.messageId ? [options.messageId] : []),
       )
-      .all(options.messageId ? { message: options.messageId } : {})
-    for (const row of rows) {
-      this.db.query("UPDATE agent_replies SET read = 1 WHERE id = ?").run(row.id)
-    }
+      for (const row of unread)
+        await this.db.run("UPDATE agent_replies SET read = 1 WHERE id = ?", row.id)
+      return unread
+    })
     return rows.map((row) => ({
       id: row.id,
       message_id: row.message_id,
@@ -200,8 +196,8 @@ export class ReplyInbox {
     }))
   }
 
-  known(messageId: string): boolean {
-    return this.db.query("SELECT 1 FROM agent_messages WHERE id = ?").get(messageId) !== null
+  async known(messageId: string): Promise<boolean> {
+    return (await this.db.get("SELECT 1 FROM agent_messages WHERE id = ?", messageId)) !== undefined
   }
 
   /** Waits up to `seconds` for a reply, reading the files every second and a half. */
@@ -213,7 +209,7 @@ export class ReplyInbox {
     const deadline = this.now() + options.seconds * 1000
     for (;;) {
       await this.poll(options.messageId)
-      const got = this.take(options)
+      const got = await this.take(options)
       if (got.length > 0 || this.now() >= deadline) return got
       await new Promise((resolve) => setTimeout(resolve, 1500))
     }

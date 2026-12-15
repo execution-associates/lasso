@@ -25,7 +25,7 @@
 // proxies to hand the agent's HTML over as it wrote it.
 import { createHash } from "node:crypto"
 import { basename, extname, isAbsolute, normalize, posix } from "node:path"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { keepOpenedPage, pageUrlOk, readUiState } from "./api-settings.ts"
@@ -63,7 +63,7 @@ export interface PageOwner {
 }
 
 export interface PageActionDeps {
-  readonly store: Database
+  readonly store: Db
   readonly files: Files
   /** The agent a terminal belongs to (itself, or the agent it is a tab of). */
   readonly ownerAt: (address: string) => PageOwner | undefined
@@ -112,7 +112,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         if (link !== "") {
           const id = pageIdOf(null, `url\n${link}`)
           const name = (title ?? "").trim() || new URL(link).host
-          keepOpenedPage(deps.store, owner.page, id, { url: link, title: name })
+          await keepOpenedPage(deps.store, owner.page, id, { url: link, title: name })
           const shown = deps.files.open({
             path: link,
             host: null,
@@ -133,7 +133,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
               })()
         const id = pageIdOf(owner.machine, full)
         const name = (title ?? "").trim() || basename(full, extname(full)) || "Page"
-        keepOpenedPage(deps.store, owner.page, id, {
+        await keepOpenedPage(deps.store, owner.page, id, {
           path: full,
           ...(owner.machine === null ? {} : { host: owner.machine }),
           title: name,
@@ -154,7 +154,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
 /** GET (or HEAD) /api/pages/:page/:id: an opened page's HTML, with an ETag to poll. */
 export async function servePage(
   request: Request,
-  store: Database,
+  store: Db,
   call: Call,
   page: string,
   id: string,
@@ -162,7 +162,7 @@ export async function servePage(
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("not allowed", { status: 405 })
   }
-  const opened = readUiState(store).panes?.[page]?.pages?.[id]
+  const opened = (await readUiState(store)).panes?.[page]?.pages?.[id]
   // An address is loaded from where it is, never through lasso.
   if (!opened || !("path" in opened)) return new Response("no such page", { status: 404 })
   const file = await openBytes(call, opened.host ?? null, opened.path).catch(() => undefined)

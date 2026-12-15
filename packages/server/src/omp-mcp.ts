@@ -12,7 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { dirname, join } from "node:path"
 import { ActionError } from "./actions.ts"
 import { entries as gatewayEntries } from "./gateway-handoff.ts"
@@ -144,20 +144,17 @@ export function writeOmpMcp(
 export class OmpProjects {
   private readonly pending = new Set<string>()
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly base: () => string,
     private readonly home?: string,
-  ) {
-    db.run(
-      "CREATE TABLE IF NOT EXISTS omp_projects(address TEXT PRIMARY KEY, cwd TEXT NOT NULL, servers TEXT NOT NULL)",
-    )
-  }
+  ) {}
 
-  private sync(cwd: string) {
+  private async sync(cwd: string) {
     const names = new Set<string>()
-    for (const row of this.db
-      .query<{ servers: string }, [string]>("SELECT servers FROM omp_projects WHERE cwd=?")
-      .all(cwd)) {
+    for (const row of await this.db.all<{ servers: string }>(
+      "SELECT servers FROM omp_projects WHERE cwd = ?",
+      cwd,
+    )) {
       for (const id of JSON.parse(row.servers) as string[]) names.add(id)
     }
     writeOmpMcp(
@@ -173,44 +170,46 @@ export class OmpProjects {
     const key = crypto.randomUUID()
     this.pending.add(key)
     try {
-      this.db.transaction(() => {
-        this.db
-          .query("INSERT INTO omp_projects VALUES (?,?,?)")
-          .run(key, folder, JSON.stringify(servers))
-        this.sync(folder)
-      })()
+      await this.db.tx(async () => {
+        await this.db.run(
+          "INSERT INTO omp_projects (address, cwd, servers) VALUES (?, ?, ?)",
+          key,
+          folder,
+          JSON.stringify(servers),
+        )
+        await this.sync(folder)
+      })
       const ran = await run()
       if (ran.address) {
-        this.release(ran.address)
-        this.db.query("UPDATE omp_projects SET address=? WHERE address=?").run(ran.address, key)
+        await this.release(ran.address)
+        await this.db.run("UPDATE omp_projects SET address = ? WHERE address = ?", ran.address, key)
       }
       return ran
     } finally {
       this.pending.delete(key)
-      this.release(key)
+      await this.release(key)
     }
   }
 
-  release(address: string) {
+  async release(address: string): Promise<void> {
     try {
-      this.db.transaction(() => {
-        const row = this.db
-          .query<{ cwd: string }, [string]>(
-            "DELETE FROM omp_projects WHERE address=? RETURNING cwd",
-          )
-          .get(address)
-        if (row) this.sync(row.cwd)
-      })()
+      await this.db.tx(async () => {
+        const row = await this.db.get<{ cwd: string }>(
+          "DELETE FROM omp_projects WHERE address = ? RETURNING cwd",
+          address,
+        )
+        if (row) await this.sync(row.cwd)
+      })
     } catch {
       console.warn("Could not clean up omp MCP config. Will retry on the next fleet refresh.")
     }
   }
 
-  reconcile(live: ReadonlySet<string>) {
-    for (const { address } of this.db
-      .query<{ address: string }, []>("SELECT address FROM omp_projects")
-      .all()) {
-      if (!live.has(address) && !this.pending.has(address)) this.release(address)
+  async reconcile(live: ReadonlySet<string>): Promise<void> {
+    for (const { address } of await this.db.all<{ address: string }>(
+      "SELECT address FROM omp_projects",
+    )) {
+      if (!live.has(address) && !this.pending.has(address)) await this.release(address)
     }
   }
 }

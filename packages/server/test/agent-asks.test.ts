@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { inboxItems, type Terminal } from "@lasso/protocol"
 import { AgentAsks, lineOf } from "../src/agent-asks.ts"
 import {
@@ -8,7 +9,17 @@ import {
   type AgentAskDeps,
 } from "../src/agent-asks-http.ts"
 import { handleRpc } from "../src/mcp.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
+
+const dbs: Db[] = []
+const freshDb = async (): Promise<Db> => {
+  const db = await memoryStore()
+  dbs.push(db)
+  return db
+}
+afterEach(async () => {
+  await Promise.all(dbs.splice(0).map((db) => db.close()))
+})
 
 const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   address,
@@ -27,8 +38,8 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   ...more,
 })
 
-const setup = (now = { ms: 1_000_000 }) => {
-  const asks = new AgentAsks(openStore(":memory:"), { now: () => now.ms, undoMs: 60_000 })
+const setup = async (now = { ms: 1_000_000 }) => {
+  const asks = new AgentAsks(await freshDb(), { now: () => now.ms, undoMs: 60_000 })
   const filed: string[] = []
   const deps: AgentAskDeps = {
     asks,
@@ -58,19 +69,19 @@ const setup = (now = { ms: 1_000_000 }) => {
   return { asks, deps, filed, call, agent, now }
 }
 
-test("a bot's terminal ask opens its bot page, including asks saved with an agent link", () => {
+test("a bot's terminal ask opens its bot page, including asks saved with an agent link", async () => {
   const address = "t1j4"
   const ledger = terminal(address, { labels: { "lasso.kind": "bot", "lasso.bot": "ledger" } })
   const request = new Request("http://lasso.test", { headers: { "x-lasso-terminal": address } })
   const asker = askerOf(request, [ledger])!
   expect(asker.page).toBe("/bot/ledger")
-  const asks = new AgentAsks(openStore(":memory:"), { terminals: () => [ledger] })
-  asks.create({ ...asker, page: "/agent/t1j4" }, { question: "Continue?" })
-  expect(asks.listOpen()[0]?.agent.page).toBe("/bot/ledger")
+  const asks = new AgentAsks(await freshDb(), { terminals: () => [ledger] })
+  await asks.create({ ...asker, page: "/agent/t1j4" }, { question: "Continue?" })
+  expect((await asks.listOpen())[0]?.agent.page).toBe("/bot/ledger")
 })
 
 test("an agent's ask is filed as its terminal, with its title and page, and read back by the agent", async () => {
-  const { call, agent, filed } = setup()
+  const { call, agent, filed } = await setup()
   const made = await call(
     "POST",
     "/api/agent-asks/mine",
@@ -111,7 +122,7 @@ test("an agent's ask is filed as its terminal, with its title and page, and read
 })
 
 test("answered: the wait prints one line, get_ask reads the choice, and the Inbox lets go of it", async () => {
-  const { call, agent, asks } = setup()
+  const { call, agent, asks } = await setup()
   const id = (
     await call(
       "POST",
@@ -120,9 +131,9 @@ test("answered: the wait prints one line, get_ask reads the choice, and the Inbo
       agent,
     )
   ).body.ask_id as string
-  expect(inboxItems({ terminals: [], asks: asks.openForInbox() }).map((one) => one.kind)).toEqual([
-    "ask",
-  ])
+  expect(
+    inboxItems({ terminals: [], asks: await asks.openForInbox() }).map((one) => one.kind),
+  ).toEqual(["ask"])
   const pending = call("GET", `/api/agent-asks/${id}/wait?timeout=5`)
   await Bun.sleep(20)
   const answered = await call("POST", `/api/agent-asks/${id}/answer`, { choice: "yes" })
@@ -132,7 +143,7 @@ test("answered: the wait prints one line, get_ask reads the choice, and the Inbo
   expect(waited.body).toBe(`${id} answered yes Yes\n`)
   const status = await call("GET", `/api/agent-asks/mine/${id}`, undefined, agent)
   expect(status.body).toMatchObject({ state: "answered", choice: "yes", text: "Yes" })
-  expect(asks.openForInbox()).toEqual([])
+  expect(await asks.openForInbox()).toEqual([])
   // Open, the wait answers 204 when its time is up.
   const second = (await call("POST", "/api/agent-asks/mine", { question: "Again?" }, agent)).body
     .ask_id
@@ -140,7 +151,7 @@ test("answered: the wait prints one line, get_ask reads the choice, and the Inbo
 })
 
 test("own words, a dismissal that reads open until its undo has run out, and the stream of settled asks", async () => {
-  const { call, agent, now } = setup()
+  const { call, agent, now } = await setup()
   const a = (await call("POST", "/api/agent-asks/mine", { question: "Which name?" }, agent)).body
     .ask_id as string
   const b = (
@@ -174,7 +185,7 @@ test("own words, a dismissal that reads open until its undo has run out, and the
 })
 
 test("dedupe_key returns the open ask; withdraw takes it back; an expired ask is settled", async () => {
-  const { call, agent, now } = setup()
+  const { call, agent, now } = await setup()
   const one = await call("POST", "/api/agent-asks/mine", { question: "Q", dedupe_key: "k" }, agent)
   const two = await call(
     "POST",
@@ -207,7 +218,7 @@ test("dedupe_key returns the open ask; withdraw takes it back; an expired ask is
 })
 
 test("a hook's ask stands for its terminal's dialog: one Inbox item, withdrawn when answered in the terminal", async () => {
-  const { call, agent, asks } = setup()
+  const { call, agent, asks } = await setup()
   const blocked = terminal("t7", {
     status: { state: "blocked", kind: "question", msg: "Pick one" } as Terminal["status"],
     statusMs: 1,
@@ -220,12 +231,12 @@ test("a hook's ask stands for its terminal's dialog: one Inbox item, withdrawn w
     agent,
   )
   expect(
-    inboxItems({ terminals: [blocked], asks: asks.openForInbox() }).map((one) => one.kind),
+    inboxItems({ terminals: [blocked], asks: await asks.openForInbox() }).map((one) => one.kind),
   ).toEqual(["ask"])
   const gone = await call("POST", "/api/agent-asks/mine/hooked/withdraw", {}, agent)
   expect(gone.body.withdrawn).toBe(1)
   expect(
-    inboxItems({ terminals: [blocked], asks: asks.openForInbox() }).map((one) => one.kind),
+    inboxItems({ terminals: [blocked], asks: await asks.openForInbox() }).map((one) => one.kind),
   ).toEqual(["agent"])
   // A session outside herdr-core is named by its session id; its title is what the mod says.
   const outside = askerOf(
@@ -252,7 +263,7 @@ test("a hook's ask stands for its terminal's dialog: one Inbox item, withdrawn w
 })
 
 test("ask_user and get_ask on /mcp ask as the MCP caller", async () => {
-  const { deps } = setup()
+  const { deps } = await setup()
   const tools = agentAskTools(deps, () => ({ address: "", title: "claude.ai" }))
   const asked = (await handleRpc(
     {
@@ -267,9 +278,9 @@ test("ask_user and get_ask on /mcp ask as the MCP caller", async () => {
     tools,
   )) as { result: { content: Array<{ text: string }> } }
   const id = JSON.parse(asked.result.content[0]!.text).ask_id as string
-  expect(deps.asks.get(id).agent.title).toBe("claude.ai")
-  expect(deps.asks.quiet(id)).toBe(true)
-  deps.asks.answer(id, { choice: "y" })
+  expect((await deps.asks.get(id)).agent.title).toBe("claude.ai")
+  expect(await deps.asks.quiet(id)).toBe(true)
+  await deps.asks.answer(id, { choice: "y" })
   const got = (await handleRpc(
     {
       jsonrpc: "2.0",
@@ -284,11 +295,13 @@ test("ask_user and get_ask on /mcp ask as the MCP caller", async () => {
     choice: "y",
     text: "Yes",
   })
-  expect(lineOf(deps.asks.statusOf({ address: "", title: "" }, id))).toBe(`${id} answered y Yes`)
+  expect(lineOf(await deps.asks.statusOf({ address: "", title: "" }, id))).toBe(
+    `${id} answered y Yes`,
+  )
 })
 
 test("the mod's hooks ask on /mcp as the session they name, and a dialog's ask is a hook's", async () => {
-  const { deps } = setup()
+  const { deps } = await setup()
   const tools = agentAskTools(deps, () => ({ address: "", title: "claude.ai" }))
   let rpc = 0
   const run = async (name: string, args: Record<string, unknown>) => {
@@ -309,7 +322,7 @@ test("the mod's hooks ask on /mcp as the session they name, and a dialog's ask i
     dialog: "question",
   })
   const id = JSON.parse(asked.content[0]!.text).ask_id as string
-  expect(deps.asks.get(id).agent).toMatchObject({
+  expect((await deps.asks.get(id)).agent).toMatchObject({
     address: `session:${session.id}`,
     title: session.title,
     source: "hook",
@@ -330,7 +343,10 @@ test("the mod's hooks ask on /mcp as the session they name, and a dialog's ask i
     dialog: "permission",
   })
   const promptId = JSON.parse(prompt.content[0]!.text).ask_id as string
-  expect(deps.asks.get(promptId).agent).toMatchObject({ source: "hook", terminal_only: true })
+  expect((await deps.asks.get(promptId)).agent).toMatchObject({
+    source: "hook",
+    terminal_only: true,
+  })
   expect(
     JSON.parse((await run("withdraw_ask", { ask_id: promptId, session })).content[0]!.text),
   ).toMatchObject({ state: "withdrawn" })
@@ -339,7 +355,7 @@ test("the mod's hooks ask on /mcp as the session they name, and a dialog's ask i
 })
 
 test("closed asks for Done: settled ones newest first, with when, within the days asked for", async () => {
-  const { call, agent, now } = setup()
+  const { call, agent, now } = await setup()
   const file = async (question: string) =>
     (await call("POST", "/api/agent-asks/mine", { question, options: ["Yes", "No"] }, agent)).body
       .ask_id as string
@@ -368,7 +384,7 @@ test("closed asks for Done: settled ones newest first, with when, within the day
 })
 
 test("the mod's /asks lists what the person can answer from the asker's session: its open asks with their options, and its bot's", async () => {
-  const { call, agent, deps } = setup()
+  const { call, agent, deps } = await setup()
   const made = await call(
     "POST",
     "/api/agent-asks/mine",
@@ -406,7 +422,7 @@ test("the mod's /asks lists what the person can answer from the asker's session:
   // A bot's asks are chat's: lasso adds them for the terminal that runs the bot.
   const withBot: AgentAskDeps = {
     ...deps,
-    botAsks: (address) =>
+    botAsks: async (address) =>
       address === "t7" ? [{ id: "ask_1", bot: "exa", question: "Send?" }] : [],
   }
   const request = new Request("http://lasso.test/api/agent-asks/mine/open", { headers: agent })
@@ -421,7 +437,7 @@ test("the mod's /asks lists what the person can answer from the asker's session:
 })
 
 test("an option may carry a link: kept, checked by scheme, and reported with the answer", async () => {
-  const { call, agent } = setup()
+  const { call, agent } = await setup()
   const sms = "sms:/open?addresses=+15551234567,+15557654321&body=Running 10 min late"
   const made = await call(
     "POST",
@@ -482,7 +498,7 @@ test("an option may carry a link: kept, checked by scheme, and reported with the
 })
 
 test("lasso-ask's form keeps --option and --option-url in the order given", async () => {
-  const { deps } = setup()
+  const { deps } = await setup()
   const form = new URLSearchParams()
   form.append("question", "Text Curtis?")
   form.append("option_url", "Send to Curtis=sms:+15551234567&body=a=b")
@@ -497,7 +513,7 @@ test("lasso-ask's form keeps --option and --option-url in the order given", asyn
   })
   const response = (await serveAgentAsks(request, new URL(request.url), deps)) as Response
   expect(response.status).toBe(201)
-  const [ask] = deps.asks.listOpen()
+  const [ask] = await deps.asks.listOpen()
   expect(ask?.options).toEqual([
     { id: "send-to-curtis", label: "Send to Curtis", url: "sms:+15551234567&body=a=b" },
     { id: "not-now", label: "Not now" },
@@ -505,7 +521,7 @@ test("lasso-ask's form keeps --option and --option-url in the order given", asyn
 })
 
 test("closing or archiving an agent takes back its open asks, and only its own", async () => {
-  const { asks, call, agent } = setup()
+  const { asks, call, agent } = await setup()
   const mine = await call("POST", "/api/agent-asks/mine", { question: "Ship it?" }, agent)
   const answered = await call("POST", "/api/agent-asks/mine", { question: "Which?" }, agent)
   await call("POST", `/api/agent-asks/${answered.body.ask_id}/answer`, { other: "that one" })
@@ -515,8 +531,8 @@ test("closing or archiving an agent takes back its open asks, and only its own",
     { question: "Theirs" },
     { "x-lasso-terminal": "t8" },
   )
-  expect(asks.withdrawTerminal("t7")).toBe(1)
-  expect(asks.get(mine.body.ask_id).state).toBe("withdrawn")
-  expect(asks.get(answered.body.ask_id).state).toBe("answered")
-  expect(asks.openForInbox().map((one) => one.id)).toEqual([other.body.ask_id])
+  expect(await asks.withdrawTerminal("t7")).toBe(1)
+  expect((await asks.get(mine.body.ask_id)).state).toBe("withdrawn")
+  expect((await asks.get(answered.body.ask_id)).state).toBe("answered")
+  expect((await asks.openForInbox()).map((one) => one.id)).toEqual([other.body.ask_id])
 })

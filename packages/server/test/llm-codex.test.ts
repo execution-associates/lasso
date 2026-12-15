@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { codexProvider, codexToken, forgetCodex } from "../src/llm/codex.ts"
 import { gatewayProviders, serveLlm } from "../src/llm/gateway.ts"
 import { saveProviders } from "../src/llm/providers.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import {
   codexToolName,
   reasoningFrom,
@@ -13,7 +14,16 @@ import {
   toResponsesRequest,
 } from "../src/llm/responses.ts"
 
-afterEach(() => forgetCodex())
+const opened: Array<Db> = []
+const fresh = async (): Promise<Db> => {
+  const db = await memoryStore()
+  opened.push(db)
+  return db
+}
+afterEach(async () => {
+  forgetCodex()
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
 
 const jwt = (expSeconds: number) =>
   `h.${Buffer.from(JSON.stringify({ exp: expSeconds })).toString("base64url")}.s`
@@ -76,17 +86,17 @@ test("the codex provider is there only for a ChatGPT login, its listed models in
 })
 
 test("a saved provider never takes the name, and the detected one is dropped from a save", async () => {
-  const db = openStore(":memory:")
+  const db = await fresh()
   const live = await home(chatgpt(jwt(nowS() + 3600)))
   const all = await gatewayProviders(db, { codex: { home: live } })
   expect(all.map((one) => one.name)).toEqual(["codex"])
   // The list as read, sent back whole, saves nothing of codex.
-  expect(saveProviders(db, all)).toEqual([])
-  expect(() =>
+  expect(await saveProviders(db, all)).toEqual([])
+  await expect(
     saveProviders(db, [
       { name: "codex", baseUrl: "https://x.test/v1", api: "openai-chat", key: "env:K", models: [] },
     ]),
-  ).toThrow(/Codex login/)
+  ).rejects.toThrow(/Codex login/)
 })
 
 test("the token is used as Codex left it until it expires; then one refresh, the file kept whole", async () => {
@@ -265,7 +275,7 @@ const answer = [
 
 async function gateway(respond: (url: string, init: RequestInit) => Response, access: string) {
   const dir = await home(chatgpt(access))
-  const db = openStore(":memory:")
+  const db = await fresh()
   const sent: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = []
   const fake = (async (url: string | URL | Request, init?: RequestInit) => {
     sent.push({

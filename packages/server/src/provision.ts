@@ -22,7 +22,7 @@ export interface ProvisionSettings {
          * Makes the bot's inbox, owned by lasso's administrator, and answers
          * the token its relay presents: `keep` while it is still the bot's.
          */
-        readonly inbox: (name: string, keep?: string) => string
+        readonly inbox: (name: string, keep?: string) => Promise<string>
         /** Where a bot on this machine reaches lasso's bot API, such as `http://127.0.0.1:8390`. */
         readonly url: string
         /**
@@ -38,7 +38,7 @@ export interface ProvisionSettings {
   readonly tools?:
     | {
         /** The bot's token for lasso's tools: `keep` while it is still the bot's. */
-        readonly token: (name: string, keep?: string) => string
+        readonly token: (name: string, keep?: string) => Promise<string>
         /** Where a bot on this machine reaches them, such as `http://127.0.0.1:8390/bot-mcp`. */
         readonly url: string
         /** Where a bot on another machine does, through its bots listener; absent when none. */
@@ -190,7 +190,7 @@ export async function connectBot(
     const heldToken = had?.LASSO_CHAT_TOKEN ?? had?.[formerTokenVar]
     const held = typeof heldToken === "string" ? heldToken : undefined
     if (formerIsOurs) delete servers[formerChatServer]
-    const token = chat.inbox(bot.name, held)
+    const token = await chat.inbox(bot.name, held)
     let command = chat.relay
     if (remote) {
       // The relay is this machine's build; on another machine it travels in the bot's folder.
@@ -220,7 +220,7 @@ export async function connectBot(
         "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
       )
     }
-    tools = writeTools(
+    tools = await writeTools(
       file,
       servers,
       bot.name,
@@ -237,7 +237,7 @@ export async function connectBot(
   }
 }
 
-function writeTools(
+async function writeTools(
   file: McpFile,
   servers: NonNullable<McpFile["mcpServers"]>,
   name: string,
@@ -251,7 +251,7 @@ function writeTools(
   const before = servers[tools] as { headers?: Record<string, unknown> } | undefined
   const bearer = isToolsEntry(servers[tools]) ? before?.headers?.Authorization : undefined
   const held = typeof bearer === "string" ? bearer.replace(/^Bearer\s+/i, "") : undefined
-  const Authorization = `Bearer ${door.token(name, held)}`
+  const Authorization = `Bearer ${await door.token(name, held)}`
   servers[tools] = { type: "http", url, headers: { Authorization } }
   if (granted) {
     const names: string[] = []
@@ -287,7 +287,7 @@ export async function startBotGateway(
       throw new ProvisionError("Both lasso and lasso-tools are in use")
     const url = bot.machine === null ? door.url : door.remoteUrl
     if (!url) throw new ProvisionError("Remote gateway servers require the bots listener")
-    writeTools(file, servers, bot.name, door, url, granted)
+    await writeTools(file, servers, bot.name, door, url, granted)
   } else if (Array.isArray(file.lassoGateway)) {
     for (const key of file.lassoGateway) if (gatewayEntry(file, key)) delete servers[key]
     delete file.lassoGateway

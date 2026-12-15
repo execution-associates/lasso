@@ -1,5 +1,5 @@
 // Lasso's own secrets. One typed into Settings (the calendar's password, a
-// model profile's auth token) is kept in lasso.db's `secrets` table, read only
+// model profile's auth token) is kept in the database's `secrets` table, read only
 // where it is used and never returned by an API, written to a log or put in
 // any other table. A secret can also be a reference, resolved when it is used:
 // `op://vault/item/field` is read from 1Password with the `op` CLI and
@@ -9,7 +9,7 @@
 // A bot's environment is not one of these: it is the bot's own fnox store
 // (`fnox.ts`). References a bot had from before are read here once, when they
 // are moved into its store.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 
 export class SecretError extends Error {}
 
@@ -34,21 +34,20 @@ export async function resolveRef(value: string): Promise<string> {
   return value
 }
 
-/** A secret kept in lasso.db, or undefined when none is. */
-export function readSecret(db: Database, name: string): string | undefined {
-  return (
-    db.query<{ value: string }, [string]>("SELECT value FROM secrets WHERE name = ?").get(name)
-      ?.value ?? undefined
-  )
+/** A secret kept in the database, or undefined when none is. */
+export async function readSecret(db: Db, name: string): Promise<string | undefined> {
+  return (await db.get<{ value: string }>("SELECT value FROM secrets WHERE name = ?", name))?.value
 }
 
-/** Keeps a secret in lasso.db; "" forgets it. */
-export function writeSecret(db: Database, name: string, value: string): void {
+/** Keeps a secret in the database; "" forgets it. */
+export async function writeSecret(db: Db, name: string, value: string): Promise<void> {
   if (value === "") {
-    db.query("DELETE FROM secrets WHERE name = ?").run(name)
+    await db.run("DELETE FROM secrets WHERE name = ?", name)
     return
   }
-  db.query(
+  await db.run(
     "INSERT INTO secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-  ).run(name, value)
+    name,
+    value,
+  )
 }

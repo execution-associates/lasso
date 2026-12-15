@@ -3,7 +3,7 @@
 // can be read while it is parked. Resume with Claude Code's id or omp's file
 // (`--continue` for one parked without a session). Seen marks live
 // here too: which turn of each terminal the person has looked at.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Parked, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
 import type { Session } from "./transcript.ts"
@@ -23,33 +23,6 @@ export function withArchiveNote(argv: Array<string>): void {
   const at = argv.indexOf("--append-system-prompt")
   if (at >= 0 && at + 1 < argv.length) argv[at + 1] = `${argv[at + 1]}\n\n${archiveNote}`
   else argv.push("--append-system-prompt", archiveNote)
-}
-
-export function migrateParked(db: Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS parked (
-      id        INTEGER PRIMARY KEY AUTOINCREMENT,
-      title     TEXT NOT NULL,
-      cwd       TEXT NOT NULL,
-      machine   TEXT,
-      labels    TEXT NOT NULL,
-      summary   TEXT,
-      parked_ms INTEGER NOT NULL
-    );
-  `)
-  const columns = db.query<{ name: string }, []>("PRAGMA table_info(parked)").all()
-  if (!columns.some((one) => one.name === "gateway"))
-    db.exec("ALTER TABLE parked ADD COLUMN gateway TEXT")
-  if (!columns.some((one) => one.name === "session")) {
-    db.exec("ALTER TABLE parked ADD COLUMN session TEXT")
-    db.exec("ALTER TABLE parked ADD COLUMN transcript TEXT")
-  }
-  if (!columns.some((one) => one.name === "address")) {
-    db.transaction(() => {
-      db.exec("ALTER TABLE parked ADD COLUMN address TEXT")
-      db.exec("ALTER TABLE parked ADD COLUMN name TEXT")
-    })()
-  }
 }
 
 interface Row {
@@ -82,48 +55,47 @@ const view = (row: Row): Parked => ({
 
 export class ParkedAgents {
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly now: () => number = Date.now,
-  ) {
-    migrateParked(db)
-  }
+  ) {}
 
-  list(): ReadonlyArray<Parked> {
-    return this.db.query<Row, []>("SELECT * FROM parked ORDER BY parked_ms DESC").all().map(view)
+  async list(): Promise<ReadonlyArray<Parked>> {
+    return (await this.db.all<Row>("SELECT * FROM parked ORDER BY parked_ms DESC")).map(view)
   }
 
   /** Records a terminal so it can be brought back. Only lasso's own agents park. */
-  park(terminal: Terminal, session?: Session, gateway: string | null = null): Parked | undefined {
+  async park(
+    terminal: Terminal,
+    session?: Session,
+    gateway: string | null = null,
+  ): Promise<Parked | undefined> {
     if (terminal.labels["lasso.kind"] !== "agent" || !terminal.cwd) return undefined
     const slash = terminal.address.indexOf("/")
-    const row = this.db
-      .query<Row, Record<string, string | number | null>>(
-        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
-         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript, $address, $name, $gateway) RETURNING *`,
-      )
-      .get({
-        title: terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
-        cwd: terminal.cwd,
-        machine: slash >= 0 ? terminal.address.slice(0, slash) : null,
-        labels: JSON.stringify(terminal.labels),
-        summary: terminal.status?.msg ?? null,
-        now: this.now(),
-        session: session?.id ?? null,
-        transcript: session?.path ?? null,
-        gateway,
-        address: terminal.address,
-        name: terminal.name,
-      })
+    const row = await this.db.get<Row>(
+      `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
+      terminal.cwd,
+      slash >= 0 ? terminal.address.slice(0, slash) : null,
+      JSON.stringify(terminal.labels),
+      terminal.status?.msg ?? null,
+      this.now(),
+      session?.id ?? null,
+      session?.path ?? null,
+      terminal.address,
+      terminal.name,
+      gateway,
+    )
     return row ? view(row) : undefined
   }
 
   /** Save selections before an address can be reused and detached from its archive. */
-  captureGateway(selection: (address: string) => string): void {
-    const pending = this.db
-      .query<Row, []>("SELECT * FROM parked WHERE gateway IS NULL AND address IS NOT NULL")
-      .all()
+  async captureGateway(selection: (address: string) => string): Promise<void> {
+    const pending = await this.db.all<Row>(
+      "SELECT * FROM parked WHERE gateway IS NULL AND address IS NOT NULL",
+    )
     for (const row of pending)
-      this.db.query("UPDATE parked SET gateway=? WHERE id=?").run(selection(row.address!), row.id)
+      await this.db.run("UPDATE parked SET gateway=? WHERE id=?", selection(row.address!), row.id)
   }
 
   /** Terminals already looked at by `taken`, so a fleet change writes only for new ones. */
@@ -133,27 +105,28 @@ export class ParkedAgents {
    * A terminal started after an agent was parked took its address or name: an
    * old link with it means the newer one, so the parked agent no longer answers to it.
    */
-  taken(terminals: ReadonlyArray<Terminal>): void {
+  async taken(terminals: ReadonlyArray<Terminal>): Promise<void> {
     for (const terminal of terminals) {
       const key = `${terminal.address} ${terminal.createdMs}`
       if (this.known.has(key)) continue
       this.known.add(key)
-      const at = { address: terminal.address, created: terminal.createdMs }
-      this.db
-        .query("UPDATE parked SET address = NULL WHERE address = $address AND parked_ms < $created")
-        .run(at)
+      await this.db.run(
+        "UPDATE parked SET address = NULL WHERE address = ? AND parked_ms < ?",
+        terminal.address,
+        terminal.createdMs,
+      )
       if (terminal.name !== null)
-        this.db
-          .query("UPDATE parked SET name = NULL WHERE name = $name AND parked_ms < $created")
-          .run({ name: terminal.name, created: terminal.createdMs })
+        await this.db.run(
+          "UPDATE parked SET name = NULL WHERE name = ? AND parked_ms < ?",
+          terminal.name,
+          terminal.createdMs,
+        )
     }
   }
 
   /** The session a parked agent ran, to read its transcript; undefined when it was not kept. */
-  sessionOf(id: number): Session | undefined {
-    const row = this.db
-      .query<Row, { id: number }>("SELECT * FROM parked WHERE id = $id")
-      .get({ id })
+  async sessionOf(id: number): Promise<Session | undefined> {
+    const row = await this.db.get<Row>("SELECT * FROM parked WHERE id = ?", id)
     if (!row?.session || !row.transcript) return undefined
     return {
       id: row.session,
@@ -164,23 +137,21 @@ export class ParkedAgents {
   }
 
   /** Gives a parked agent another title. */
-  rename(id: number, title: string): Parked | undefined {
-    const row = this.db
-      .query<Row, { id: number; title: string }>(
-        "UPDATE parked SET title = $title WHERE id = $id RETURNING *",
-      )
-      .get({ id, title })
+  async rename(id: number, title: string): Promise<Parked | undefined> {
+    const row = await this.db.get<Row>(
+      "UPDATE parked SET title = ? WHERE id = ? RETURNING *",
+      title,
+      id,
+    )
     return row ? view(row) : undefined
   }
 
   /** Takes a parked agent off the list and answers how to run it again. */
-  take(
+  async take(
     id: number,
     message?: string,
-  ): { params: Record<string, unknown>; parked: Parked; row: Row } | undefined {
-    const row = this.db
-      .query<Row, { id: number }>("DELETE FROM parked WHERE id = $id RETURNING *")
-      .get({ id })
+  ): Promise<{ params: Record<string, unknown>; parked: Parked; row: Row } | undefined> {
+    const row = await this.db.get<Row>("DELETE FROM parked WHERE id = ? RETURNING *", id)
     if (!row) return undefined
     const parked = view(row)
     // Its own session when kept; a message given goes in as the first turn.
@@ -200,41 +171,52 @@ export class ParkedAgents {
   }
 
   /** Puts one back, under its own id, for when it could not be started after all. */
-  restore(row: Row): void {
-    this.db
-      .query(
-        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
-         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript, $address, $name, $gateway)`,
-      )
-      .run({ ...row })
+  async restore(row: Row): Promise<void> {
+    await this.db.run(
+      `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.id,
+      row.title,
+      row.cwd,
+      row.machine,
+      row.labels,
+      row.summary,
+      row.parked_ms,
+      row.session,
+      row.transcript,
+      row.address,
+      row.name,
+      row.gateway,
+    )
   }
 
-  forget(id: number): boolean {
-    return this.db.query("DELETE FROM parked WHERE id = $id").run({ id }).changes > 0
+  async forget(id: number): Promise<boolean> {
+    return (await this.db.run("DELETE FROM parked WHERE id = ?", id)).changes > 0
   }
 }
 
 /** Which turn of each terminal the person has looked at, shared by every browser. */
 export class Seen {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Db) {}
 
-  all(): Record<string, number> {
-    const row = this.db
-      .query<{ value: string }, []>("SELECT value FROM kv WHERE key = 'seen'")
-      .get()
+  async all(): Promise<Record<string, number>> {
+    const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'seen'")
     return row ? (JSON.parse(row.value) as Record<string, number>) : {}
   }
 
   /** Marks a turn seen, and drops marks for terminals that no longer exist. */
-  mark(address: string, turn: number, live: ReadonlySet<string>): Record<string, number> {
-    const next: Record<string, number> = {}
-    for (const [key, value] of Object.entries(this.all())) if (live.has(key)) next[key] = value
-    next[address] = turn
-    this.db
-      .query(
-        "INSERT INTO kv (key, value) VALUES ('seen', $value) ON CONFLICT (key) DO UPDATE SET value = $value",
+  mark(address: string, turn: number, live: ReadonlySet<string>): Promise<Record<string, number>> {
+    // Read, change, write: two browsers marking at once must not drop each other's mark.
+    return this.db.tx(async () => {
+      const next: Record<string, number> = {}
+      for (const [key, value] of Object.entries(await this.all()))
+        if (live.has(key)) next[key] = value
+      next[address] = turn
+      await this.db.run(
+        "INSERT INTO kv (key, value) VALUES ('seen', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        JSON.stringify(next),
       )
-      .run({ value: JSON.stringify(next) })
-    return next
+      return next
+    })
   }
 }

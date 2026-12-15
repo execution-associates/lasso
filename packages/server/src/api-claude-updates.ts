@@ -9,9 +9,9 @@ const S = Schema
 const optional = Schema.optionalKey
 
 export function claudeUpdateActions(updates: ClaudeUpdates): ReadonlyArray<LassoAction> {
-  const guard = <T>(run: () => T): T => {
+  const guard = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
-      return run()
+      return await run()
     } catch (error) {
       if (error instanceof UpdateError) throw new ActionError(error.message)
       throw error
@@ -40,7 +40,7 @@ export function claudeUpdateActions(updates: ClaudeUpdates): ReadonlyArray<Lasso
         timezone: optional(S.String),
       }),
       run: async (change) => {
-        guard(() => updates.update(change as Partial<UpdateSettings>))
+        await guard(() => updates.update(change as Partial<UpdateSettings>))
         return { updates: await updates.view(false) }
       },
     }),

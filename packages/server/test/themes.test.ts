@@ -15,7 +15,7 @@ import { serveAction } from "../src/actions.ts"
 import { settingsActions } from "../src/api-settings.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
-import { openStore } from "../src/store.ts"
+import { memoryStore } from "../src/store.ts"
 import { ThemeStore, themesDir } from "../src/themes.ts"
 import { Usage } from "../src/usage.ts"
 
@@ -136,11 +136,12 @@ test("a copy of a built-in keeps its backdrops by name", () => {
   expect(store.get("ea-copy")?.wallpapersFrom).toBe("execution-associates")
 })
 
-test("the appearance: themes move from lasso.db to files once, then are served from the folder", async () => {
+test("the appearance: themes move from the database to files once, then are served from the folder", async () => {
   const state = temp()
-  const db = openStore(join(state, "lasso.db"))
+  const db = await memoryStore()
   const appearance = { mode: "dark", light: "ocai", dark: "harbor-night", prefs: {} }
-  db.query("INSERT INTO kv (key, value) VALUES ('appearance', ?)").run(
+  await db.run(
+    "INSERT INTO kv (key, value) VALUES ('appearance', ?)",
     JSON.stringify({ appearance, themes: [asUi(harbor)] }),
   )
   const dir = join(state, "themes")
@@ -169,9 +170,7 @@ test("the appearance: themes move from lasso.db to files once, then are served f
   expect(read.body.appearance).toEqual(appearance)
   expect(read.body.themes.map((t: { id: string }) => t.id)).toEqual(["harbor-night"])
   expect(existsSync(join(dir, "harbor-night.json"))).toBe(true)
-  const row = db
-    .query<{ value: string }, []>("SELECT value FROM kv WHERE key = 'appearance'")
-    .get()!
+  const row = (await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'appearance'"))!
   expect(JSON.parse(row.value).themes).toBeUndefined()
   // The tools: list, get, save, delete.
   expect((await http("GET", "themes")).body.themes).toHaveLength(1)
@@ -186,7 +185,7 @@ test("the appearance: themes move from lasso.db to files once, then are served f
   expect((await http("PUT", "themes/dawn", { theme: { ...other, ui: {} } })).status).not.toBe(200)
   expect((await http("DELETE", "themes/dawn")).status).toBe(200)
   expect(existsSync(join(dir, "dawn.json"))).toBe(false)
-  db.close()
+  await db.close()
 })
 
 test("a file written into the folder reaches every watcher as the whole listing, once it settles", async () => {

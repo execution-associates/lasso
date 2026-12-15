@@ -3,10 +3,10 @@ import { Limits } from "@lasso/chat-protocol"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness()
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness()
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -38,9 +38,11 @@ describe("a reply needs the reply token of an open message", () => {
     // A session that still passes a thread_id, here one of Ann's, has it
     // ignored: Bob's key opens Bob's conversation and nobody else's.
     const annThread = (
-      h.store.db
-        .query("SELECT id FROM chat_threads WHERE person_id = ? AND bot_id = ?")
-        .get(w.ann.id, w.jess.id) as { id: string }
+      (await h.store.db.get(
+        "SELECT id FROM chat_threads WHERE person_id = ? AND bot_id = ?",
+        w.ann.id,
+        w.jess.id,
+      )) as { id: string }
     ).id
     const ok = await reply(w.jess.token, {
       thread_id: annThread,
@@ -110,7 +112,7 @@ describe("a reply needs the reply token of an open message", () => {
   test("a reply to a person who lost access goes nowhere", async () => {
     await w.send(w.bobToken, "jess", "hello")
     const key = (await h.claim(w.jess.token))?.meta.reply_token as string
-    h.store.revokeGrant(w.bob.id, "jess")
+    await h.store.revokeGrant(w.bob.id, "jess")
     const r = await reply(w.jess.token, {
       reply_token: key,
       text: "hi Bob",
@@ -119,7 +121,7 @@ describe("a reply needs the reply token of an open message", () => {
     expect(r.status).toBe(403)
     expect(r.json.error.code).toBe("reply_token_invalid")
     expect(
-      h.store.db.query("SELECT COUNT(*) AS n FROM chat_messages WHERE role = 'bot'").get(),
+      await h.store.db.get("SELECT COUNT(*) AS n FROM chat_messages WHERE role = 'bot'"),
     ).toEqual({ n: 0 })
   })
 
@@ -212,8 +214,8 @@ describe("who a bot may ask", () => {
     expect(stranger.status).toBe(404)
     expect(stranger.text).toBe(unknown.text)
 
-    const orphan = h.store.addBot("orphan")
-    h.store.grant(w.bob.id, "orphan", false)
+    const orphan = await h.store.addBot("orphan")
+    await h.store.grant(w.bob.id, "orphan", false)
     const r = await ask(orphan.token, {})
     expect(r.status).toBe(409)
     expect(r.json.error.code).toBe("no_owner")

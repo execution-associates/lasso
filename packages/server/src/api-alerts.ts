@@ -96,7 +96,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
         "The defaults for bot alerts: whether they are on, whether lasso pushes them to the admin's devices, the channels every bot's alerts go to, and the thresholds in seconds (down_after, up_after, remind_every, remind_max, handle_within) and link_base.",
       method: "GET",
       path: "alerts/settings",
-      run: () => ({ settings: alerts.settings() }),
+      run: async () => ({ settings: await alerts.settings() }),
     }),
     action({
       name: "update_alert_settings",
@@ -106,8 +106,8 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
       path: "alerts/settings",
       input: S.Struct(settingsFields),
       run: (args) =>
-        guard(() => ({
-          settings: alerts.updateSettings({
+        guard(async () => ({
+          settings: await alerts.updateSettings({
             ...(args as Omit<typeof args, "channels">),
             ...(args.channels ? { channels: [...args.channels] } : {}),
           } as Partial<AlertSettings>),
@@ -119,7 +119,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
         "List the channels bot alerts go to (webhook, slack or mattermost, discord, heartbeat), with each kind's fields. Secrets are never shown: secrets_set names the ones that are set. lasso's own push to the admin's devices is built in (update_alert_settings push).",
       method: "GET",
       path: "alerts/channels",
-      run: () => ({ channels: alerts.channels(), kinds: kindForms() }),
+      run: async () => ({ channels: await alerts.channels(), kinds: kindForms() }),
     }),
     action({
       name: "create_alert_channel",
@@ -128,7 +128,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "alerts/channels",
       input: S.Struct({ kind: S.String, ...channelFields }),
-      run: (args) => guard(() => ({ channel: alerts.createChannel(draftOf(args)) })),
+      run: (args) => guard(async () => ({ channel: await alerts.createChannel(draftOf(args)) })),
     }),
     action({
       name: "update_alert_channel",
@@ -138,7 +138,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
       path: "alerts/channels/:id",
       input: S.Struct({ id: Id, ...channelFields }),
       run: ({ id, ...rest }) =>
-        guard(() => ({ channel: alerts.updateChannel(toId(id), draftOf(rest)) })),
+        guard(async () => ({ channel: await alerts.updateChannel(toId(id), draftOf(rest)) })),
     }),
     action({
       name: "delete_alert_channel",
@@ -148,8 +148,8 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
       path: "alerts/channels/:id",
       input: S.Struct({ id: Id }),
       run: ({ id }) =>
-        guard(() => {
-          alerts.deleteChannel(toId(id))
+        guard(async () => {
+          await alerts.deleteChannel(toId(id))
           return { ok: true }
         }),
     }),
@@ -189,8 +189,8 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
         health_checks: optional(S.Array(HealthCheck)),
       }),
       run: ({ name, ...rest }) =>
-        guard(() => ({
-          alerts: alerts.setBotAlerts(name, {
+        guard(async () => ({
+          alerts: await alerts.setBotAlerts(name, {
             ...rest,
             ...(rest.channels ? { channels: [...rest.channels] } : {}),
             ...(rest.health_checks
@@ -211,7 +211,8 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
         until: optional(S.String.annotate({ description: "an RFC 3339 time" })),
         reason: optional(S.String),
       }),
-      run: ({ name, ...rest }) => guard(() => ({ ok: true, hold: alerts.hold(name, rest) })),
+      run: ({ name, ...rest }) =>
+        guard(async () => ({ ok: true, hold: await alerts.hold(name, rest) })),
     }),
     action({
       name: "release_bot",
@@ -220,7 +221,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
       method: "DELETE",
       path: "bots/:name/hold",
       input: S.Struct({ name: S.String }),
-      run: ({ name }) => guard(() => ({ ok: true, hold: alerts.release(name) })),
+      run: ({ name }) => guard(async () => ({ ok: true, hold: await alerts.release(name) })),
     }),
   ]
 }

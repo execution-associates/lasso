@@ -4,10 +4,10 @@ import { type Harness, harness, openStream, world } from "./helpers.ts"
 
 const TTL = 120_000
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness({ permissionTtlMs: TTL })
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness({ permissionTtlMs: TTL })
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -23,9 +23,8 @@ const asks = async (token: string, state = "open") =>
   (await h.call(token, "GET", `/v1/asks?state=${state}`)).json.asks
 const answer = (id: string, choice: string, token = w.annToken) =>
   h.call(token, "POST", `/v1/asks/${id}/answer`, { choice })
-const stateOf = (id: string) =>
-  h.store.db.query<{ state: string }, [string]>("SELECT state FROM chat_asks WHERE id = ?").get(id)
-    ?.state
+const stateOf = async (id: string) =>
+  (await h.store.db.get<{ state: string }>("SELECT state FROM chat_asks WHERE id = ?", id))?.state
 
 describe("opt-in per bot", () => {
   test("off by default: nothing is relayed, and the channel is told so", async () => {
@@ -38,7 +37,7 @@ describe("opt-in per bot", () => {
   })
 
   test("on for one bot is on for that bot only", async () => {
-    h.store.setPermissionRelay("jess", true)
+    await h.store.setPermissionRelay("jess", true)
     expect((await h.call(w.jess.token, "GET", "/bot/v1/config")).json.permission_relay).toBe(true)
     expect((await h.call(w.other.token, "GET", "/bot/v1/config")).json.permission_relay).toBe(false)
     expect((await request({}, w.other.token)).status).toBe(403)
@@ -94,13 +93,14 @@ describe("with the relay on", () => {
         expect(r.json.error.code).toBe("not_found")
       }
     }
-    expect(stateOf(id)).toBe("open")
+    expect(await stateOf(id)).toBe("open")
     expect(await h.claim(w.jess.token)).toBeNull()
     // Bob's own stream carries nothing of it.
     expect(
-      h.store.db
-        .query("SELECT 1 FROM chat_events WHERE person_id = ? AND type <> 'bot_presence'")
-        .all(w.bob.id),
+      await h.store.db.all(
+        "SELECT 1 FROM chat_events WHERE person_id = ? AND type <> 'bot_presence'",
+        w.bob.id,
+      ),
     ).toHaveLength(0)
   })
 
@@ -129,18 +129,18 @@ describe("with the relay on", () => {
 
   test("someone who stopped being the owner cannot answer, and an answer given before is not delivered", async () => {
     const first = (await request()).json.ask_id
-    h.store.grant(w.ann.id, "jess", false)
+    await h.store.grant(w.ann.id, "jess", false)
     expect((await answer(first, "allow")).status).toBe(404)
     expect(await asks(w.annToken, "all")).toEqual([])
 
-    h.store.grant(w.ann.id, "jess", true)
+    await h.store.grant(w.ann.id, "jess", true)
     expect((await answer(first, "allow")).status).toBe(200)
-    h.store.grant(w.ann.id, "jess", false)
+    await h.store.grant(w.ann.id, "jess", false)
     expect(await h.claim(w.jess.token)).toBeNull()
   })
 
   test("a bot with no owner, or several, has nobody to relay to", async () => {
-    h.store.grant(w.bob.id, "jess", true)
+    await h.store.grant(w.bob.id, "jess", true)
     const two = await request()
     expect(two.status).toBe(409)
     expect(two.json.error.code).toBe("no_single_owner")
@@ -152,10 +152,10 @@ describe("with the relay on", () => {
     const id = (await request()).json.ask_id
     h.clock.offset += TTL + 1000
     await h.runner.tick()
-    expect(stateOf(id)).toBe("expired")
+    expect(await stateOf(id)).toBe("expired")
     expect((await answer(id, "allow")).status).toBe(409)
     expect(await h.claim(w.jess.token)).toBeNull()
-    expect(h.store.db.query("SELECT 1 FROM chat_bot_events WHERE ask_id = ?").all(id)).toHaveLength(
+    expect(await h.store.db.all("SELECT 1 FROM chat_bot_events WHERE ask_id = ?", id)).toHaveLength(
       0,
     )
   })
@@ -165,9 +165,9 @@ describe("with the relay on", () => {
     // Polling for events and acking them are not the session moving on.
     await h.claim(w.jess.token)
     await h.ack(w.jess.token, [])
-    expect(stateOf(id)).toBe("open")
+    expect(await stateOf(id)).toBe("open")
     await h.call(w.jess.token, "POST", "/bot/v1/job_list", {})
-    expect(stateOf(id)).toBe("expired")
+    expect(await stateOf(id)).toBe("expired")
     expect((await answer(id, "allow")).status).toBe(409)
   })
 
@@ -176,7 +176,7 @@ describe("with the relay on", () => {
     const given = (await request({ request_id: "fghij" })).json.ask_id
     await answer(given, "allow")
     await h.call(w.annToken, "PATCH", "/v1/bots/jess", { permission_relay: false })
-    expect(stateOf(waiting)).toBe("expired")
+    expect(await stateOf(waiting)).toBe("expired")
     expect(await h.claim(w.jess.token)).toBeNull()
   })
 

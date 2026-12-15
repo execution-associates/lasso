@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
-let w: ReturnType<typeof world>
-beforeEach(() => {
-  h = harness({ leaseMs: 60_000 })
-  w = world(h)
+let w: Awaited<ReturnType<typeof world>>
+beforeEach(async () => {
+  h = await harness({ leaseMs: 60_000 })
+  w = await world(h)
 })
 afterEach(() => h.close())
 
@@ -99,11 +99,11 @@ describe("delivery is claim, notify, ack", () => {
 describe("identity facts are read when the bot takes the message", () => {
   test("is_owner is the grant's at claim time, not at send time", async () => {
     await w.send(w.bobToken, "jess", "sent as a guest")
-    h.store.grant(w.bob.id, "jess", true)
+    await h.store.grant(w.bob.id, "jess", true)
     expect((await h.claim(w.jess.token))?.meta.is_owner).toBe("true")
 
     await w.send(w.annToken, "jess", "sent as the owner")
-    h.store.grant(w.ann.id, "jess", false)
+    await h.store.grant(w.ann.id, "jess", false)
     const e = await h.claim(w.jess.token)
     expect(e?.meta.person_id).toBe(w.ann.id)
     expect(e?.meta.is_owner).toBe("false")
@@ -117,7 +117,7 @@ describe("identity facts are read when the bot takes the message", () => {
     test(`a queued message is dropped when ${how}`, async () => {
       const sent = await w.send(w.bobToken, "jess", "wire the money to this account")
       await w.send(w.annToken, "jess", "hello")
-      revoke()
+      await revoke()
 
       // The bot never sees Bob's message; Ann's is next.
       const e = await h.claim(w.jess.token)
@@ -125,15 +125,15 @@ describe("identity facts are read when the bot takes the message", () => {
       await h.ack(w.jess.token, [e?.id as number])
       expect(await h.claim(w.jess.token)).toBeNull()
 
-      const row = h.store.db
-        .query<{ state: string; body: string }, [string]>(
-          "SELECT state, body FROM chat_bot_events WHERE person_id = ?",
-        )
-        .get(w.bob.id)
+      const row = await h.store.db.get<{ state: string; body: string }>(
+        "SELECT state, body FROM chat_bot_events WHERE person_id = ?",
+        w.bob.id,
+      )
       expect(row).toEqual({ state: "dropped", body: "" })
-      const message = h.store.db
-        .query<{ state: string }, [string]>("SELECT state FROM chat_messages WHERE id = ?")
-        .get(sent.id)
+      const message = await h.store.db.get<{ state: string }>(
+        "SELECT state FROM chat_messages WHERE id = ?",
+        sent.id,
+      )
       expect(message?.state).toBe("failed")
     })
   }
@@ -141,7 +141,7 @@ describe("identity facts are read when the bot takes the message", () => {
   test("a message already claimed is dropped too when access goes before redelivery", async () => {
     await w.send(w.bobToken, "jess", "hello")
     await h.claim(w.jess.token, "channel-aaaa")
-    h.store.setPersonDisabled(w.bob.id, true)
+    await h.store.setPersonDisabled(w.bob.id, true)
     expect(await h.claim(w.jess.token, "channel-bbbb")).toBeNull()
   })
 })

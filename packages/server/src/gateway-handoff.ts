@@ -94,28 +94,28 @@ export function entries(
   return servers
 }
 
-export function forgetGrants(gateway: Gateway, address: string) {
-  gateway.registry.setPrincipal(`agent:${address}`, "default")
+export async function forgetGrants(gateway: Gateway, address: string): Promise<void> {
+  await gateway.registry.setPrincipal(`agent:${address}`, "default")
 }
 
 // terminal.run assigns the address. Only after it succeeds can the grants
 // follow the session. Inherited defaults stay inherited across resumes.
-export function bindGrants(
+export async function bindGrants(
   gateway: Gateway,
   address: string,
   selected?: ReturnType<typeof selection>,
-) {
+): Promise<void> {
   const registry = gateway.registry
   const principal = `agent:${address}`
-  registry.db.transaction(() => {
+  await registry.change(async () => {
     // A new terminal can reuse an old address before the next fleet update.
-    forgetGrants(gateway, address)
+    await forgetGrants(gateway, address)
     if (selected) {
-      registry.setPrincipal(principal, "custom")
+      await registry.setPrincipal(principal, "custom")
       for (const { id, tools } of selectedServers(gateway, selected))
-        registry.set({ principal, kind: "server", target: id, tools })
+        await registry.set({ principal, kind: "server", target: id, tools })
       for (const target of selected.skills)
-        registry.set({ principal, kind: "skill", target, tools: null })
+        await registry.set({ principal, kind: "skill", target, tools: null })
     }
-  })()
+  })
 }

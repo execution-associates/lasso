@@ -10,7 +10,7 @@
 // added here; an admin from the environment is removed only there. A bot's
 // people are lasso's list (`bot_people`); Cloudflare's copy is compared with
 // it and reported as drift until it is fixed.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 
 const api = "https://api.cloudflare.com/client/v4"
 
@@ -106,41 +106,45 @@ export class Access {
   private team = ""
   private reason: string | undefined
   private checked = false
+  /** `kv`'s access_admins as read by `open`: the admins are checked on every request. */
+  private addedAdmins: string | undefined
 
+  /** An Access whose admins are read: what every request checks. */
+  static async open(
+    db: Db,
+    settings: CloudflareSettings,
+    bots: () => ReadonlyArray<string>,
+  ): Promise<Access> {
+    const access = new Access(db, settings, bots)
+    access.addedAdmins = await access.kv("access_admins")
+    return access
+  }
+
+  /** Has the environment's admins only until opened (`open`). */
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly settings: CloudflareSettings,
     /** The bots lasso has, by name. */
     private readonly bots: () => ReadonlyArray<string>,
-  ) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS bot_people (
-        bot        TEXT NOT NULL,
-        email      TEXT NOT NULL,
-        invited_at TEXT NOT NULL,
-        PRIMARY KEY (bot, email)
-      )
-    `)
-  }
+  ) {}
 
   // ---- lasso's own state --------------------------------------------------
 
-  private kv(key: string): string | undefined {
-    return this.db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key)
-      ?.value
+  private async kv(key: string): Promise<string | undefined> {
+    return (await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key))?.value
   }
 
-  private putKv(key: string, value: string): void {
-    this.db
-      .query(
-        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(key, value)
+  private async putKv(key: string, value: string): Promise<void> {
+    await this.db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
+    )
   }
 
   private added(strict = false): Array<string> {
     try {
-      const parsed: unknown = JSON.parse(this.kv("access_admins") ?? "[]")
+      const parsed: unknown = JSON.parse(this.addedAdmins ?? "[]")
       if (strict && (!Array.isArray(parsed) || parsed.some((one) => typeof one !== "string")))
         throw new Error("Invalid admin list")
       return Array.isArray(parsed)
@@ -162,18 +166,17 @@ export class Access {
     ]
   }
 
-  sessionHours(): number {
+  async sessionHours(): Promise<number> {
     // Two weeks unless set: a bot's people sign in rarely, on a phone.
-    const hours = Number(this.kv("access_session_hours") ?? 336)
+    const hours = Number((await this.kv("access_session_hours")) ?? 336)
     return Number.isFinite(hours) && hours > 0 ? hours : 336
   }
 
-  people(bot: string): ReadonlyArray<Person> {
-    return this.db
-      .query<Person, [string]>(
-        "SELECT email, invited_at FROM bot_people WHERE bot = ? ORDER BY invited_at, email",
-      )
-      .all(bot)
+  people(bot: string): Promise<ReadonlyArray<Person>> {
+    return this.db.all<Person>(
+      `SELECT email, invited_at FROM bot_people WHERE bot = ? ORDER BY invited_at, email COLLATE "C"`,
+      bot,
+    )
   }
 
   private domainOf(bot: string): string {
@@ -269,13 +272,15 @@ export class Access {
   }
 
   /** The emails a bot's application admits: its people and the admins. */
-  private wanted(bot: string): ReadonlyArray<string> {
-    return [...new Set([...this.people(bot).map((one) => one.email), ...this.admins()])].toSorted()
+  private async wanted(bot: string): Promise<ReadonlyArray<string>> {
+    return [
+      ...new Set([...(await this.people(bot)).map((one) => one.email), ...this.admins()]),
+    ].toSorted()
   }
 
   private async drifted(bot: string, app: CfApp | undefined): Promise<boolean> {
     if (!app) return true
-    if (app.session_duration !== `${this.sessionHours()}h`) return true
+    if (app.session_duration !== `${await this.sessionHours()}h`) return true
     const policies = await this.cf<ReadonlyArray<CfPolicy>>(
       "GET",
       `/access/apps/${app.id}/policies`,
@@ -286,7 +291,9 @@ export class Access {
       .map((rule) => rule.email?.email?.toLowerCase())
       .filter((one): one is string => one !== undefined)
       .toSorted()
-    return policy.decision !== "allow" || JSON.stringify(has) !== JSON.stringify(this.wanted(bot))
+    return (
+      policy.decision !== "allow" || JSON.stringify(has) !== JSON.stringify(await this.wanted(bot))
+    )
   }
 
   async state(): Promise<AccessState> {
@@ -308,7 +315,7 @@ export class Access {
         name,
         app: app?.name ?? "",
         drifted: live ? await this.drifted(name, app).catch(() => true) : false,
-        clients: this.people(name).length,
+        clients: (await this.people(name)).length,
       })
     }
     return {
@@ -317,7 +324,7 @@ export class Access {
       connected: live,
       hostname: this.settings.hostname,
       admins: this.admins(),
-      sessionHours: this.sessionHours(),
+      sessionHours: await this.sessionHours(),
       bots,
       ...(live
         ? {}
@@ -348,7 +355,7 @@ export class Access {
       name: `lasso · ${bot}`,
       domain,
       type: "self_hosted",
-      session_duration: `${this.sessionHours()}h`,
+      session_duration: `${await this.sessionHours()}h`,
       app_launcher_visible: false,
     }
     const found = (await this.apps()).get(domain.toLowerCase())
@@ -358,7 +365,7 @@ export class Access {
     const policy = {
       name: "lasso: the bot's people and the admins",
       decision: "allow",
-      include: this.wanted(bot).map((email) => ({ email: { email } })),
+      include: (await this.wanted(bot)).map((email) => ({ email: { email } })),
       precedence: 1,
     }
     const policies = await this.cf<ReadonlyArray<CfPolicy>>(
@@ -370,7 +377,7 @@ export class Access {
     else await this.cf("POST", `/access/apps/${app.id}/policies`, policy)
     // One policy only: whatever else admits someone was not lasso's to keep.
     for (const extra of rest) await this.cf("DELETE", `/access/apps/${app.id}/policies/${extra.id}`)
-    if (app.aud) this.putKv(`access_aud:${bot}`, app.aud)
+    if (app.aud) await this.putKv(`access_aud:${bot}`, app.aud)
     return { app: app.name ?? body.name, drifted: false }
   }
 
@@ -406,7 +413,7 @@ export class Access {
     let made: boolean
     if (found) {
       app = found
-      made = this.kv("access_front_app") === found.id
+      made = (await this.kv("access_front_app")) === found.id
     } else {
       app = await this.cf<CfApp>("POST", "/access/apps", {
         name: "lasso",
@@ -415,7 +422,7 @@ export class Access {
         session_duration: "24h",
         app_launcher_visible: false,
       })
-      this.putKv("access_front_app", app.id)
+      await this.putKv("access_front_app", app.id)
       made = true
     }
     if (made) await this.fixFrontDoorPolicy(app.id)
@@ -445,7 +452,7 @@ export class Access {
    */
   async adminsChanged(): Promise<void> {
     if (!this.configured || this.admins().length === 0) return
-    const id = this.kv("access_front_app")
+    const id = await this.kv("access_front_app")
     if (id) await this.fixFrontDoorPolicy(id).catch(() => undefined)
     await this.fixAll().catch(() => undefined)
   }
@@ -463,7 +470,7 @@ export class Access {
     if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 30) {
       throw new AccessError("a session is 1 to 720 hours")
     }
-    this.putKv("access_session_hours", String(hours))
+    await this.putKv("access_session_hours", String(hours))
     await this.fixAll()
     return hours
   }
@@ -477,11 +484,12 @@ export class Access {
         this.reason ? `not connected to Cloudflare: ${this.reason}` : "not connected to Cloudflare",
         409,
       )
-    this.db
-      .query(
-        "INSERT INTO bot_people (bot, email, invited_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-      )
-      .run(bot, clean, new Date((this.settings.now ?? Date.now)()).toISOString())
+    await this.db.run(
+      "INSERT INTO bot_people (bot, email, invited_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      bot,
+      clean,
+      new Date((this.settings.now ?? Date.now)()).toISOString(),
+    )
     await this.fix(bot)
     return this.people(bot)
   }
@@ -491,9 +499,11 @@ export class Access {
     const clean = email.trim().toLowerCase()
     if (!this.connected) await this.reconnect()
     if (!this.connected) throw new AccessError("not connected to Cloudflare", 409)
-    const removed = this.db
-      .query("DELETE FROM bot_people WHERE bot = ? AND email = ?")
-      .run(bot, clean)
+    const removed = await this.db.run(
+      "DELETE FROM bot_people WHERE bot = ? AND email = ?",
+      bot,
+      clean,
+    )
     if (removed.changes === 0) throw new AccessError("no such person", 404)
     await this.fix(bot)
     return this.people(bot)

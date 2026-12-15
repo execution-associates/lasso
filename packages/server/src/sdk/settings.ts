@@ -2,7 +2,7 @@
 // (a reference, op:// or env:NAME, never the key) and what the footer reads of
 // the plan's monthly API credits: the grant, the day its cycle starts, and an
 // optional Admin API key (also a reference) that reads the organization's spend.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 
 export interface ClaudeApiSettings {
   /** The API key's reference, from the Console organization linked to the plan; "" when unset. */
@@ -24,8 +24,8 @@ export const defaultClaudeApi: ClaudeApiSettings = {
 
 const kvKey = "claude_api"
 
-export function readClaudeApi(db: Database): ClaudeApiSettings {
-  const row = db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(kvKey)
+export async function readClaudeApi(db: Db): Promise<ClaudeApiSettings> {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", kvKey)
   if (!row) return defaultClaudeApi
   try {
     const raw = JSON.parse(row.value) as Partial<ClaudeApiSettings>
@@ -46,15 +46,21 @@ export function readClaudeApi(db: Database): ClaudeApiSettings {
   }
 }
 
-export function writeClaudeApi(db: Database, settings: ClaudeApiSettings): ClaudeApiSettings {
-  db.query(
+export async function writeClaudeApi(
+  db: Db,
+  settings: ClaudeApiSettings,
+): Promise<ClaudeApiSettings> {
+  await db.run(
     "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(kvKey, JSON.stringify(settings))
+    kvKey,
+    JSON.stringify(settings),
+  )
   return readClaudeApi(db)
 }
 
 /** The API key's reference, or undefined when none is set. */
-export const claudeApiKey = (db: Database): string | undefined => readClaudeApi(db).key || undefined
+export const claudeApiKey = async (db: Db): Promise<string | undefined> =>
+  (await readClaudeApi(db)).key || undefined
 
 /** The current grant cycle's first moment, the `cycleDay` on or before `now` (UTC). */
 export function cycleStart(cycleDay: number, now: Date = new Date()): Date {

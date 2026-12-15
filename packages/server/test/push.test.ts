@@ -9,17 +9,33 @@ import { settingsActions } from "../src/api-settings.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Chat } from "../src/chat.ts"
 import { Projects } from "../src/projects.ts"
-import { AdminPush, AgentNotices, noticeOf, PushGate, titleOf } from "../src/push.ts"
-import { openStore } from "../src/store.ts"
+import type { Db } from "@lasso/chat-server/pg"
+import { AdminPush, AgentNotices, noticeOf, PushGate, type SentTags, titleOf } from "../src/push.ts"
+import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
 
-const made: Array<{ chat: Chat; dir: string }> = []
-afterEach(() => {
+const made: Array<{ chat: Chat; dir: string; db: Db }> = []
+afterEach(async () => {
   for (const one of made.splice(0)) {
-    one.chat.close()
+    await one.chat.close()
+    await one.db.close()
     rmSync(one.dir, { recursive: true, force: true })
   }
 })
+
+/** SentTags in memory, read back with `kept`. */
+const memorySent = (): SentTags & { kept: () => Record<string, number> } => {
+  let kept: Record<string, number> = {}
+  return {
+    change: async (change) => {
+      const all = { ...kept }
+      const result = change(all)
+      kept = all
+      return result
+    },
+    kept: () => kept,
+  }
+}
 
 /** A browser's subscription: a real P-256 public key and an auth secret. */
 async function subscription(endpoint: string) {
@@ -36,9 +52,9 @@ async function subscription(endpoint: string) {
   }
 }
 
-function world(gate?: () => PushGate | undefined) {
+async function world(gate?: () => PushGate | undefined) {
   const dir = mkdtempSync(join(tmpdir(), "lasso-push-"))
-  const db = openStore(join(dir, "lasso.db"))
+  const db = await memoryStore()
   const posted: Array<string> = []
   let push: AdminPush | undefined
   const chat = new Chat({
@@ -51,13 +67,14 @@ function world(gate?: () => PushGate | undefined) {
       return new Response(null, { status: url.includes("gone") ? 410 : 201 })
     }) as unknown as typeof fetch,
     // As main.ts has it: a device of lasso's takes an ask only through the gate.
-    deviceAccepts: (id, payload) =>
-      (push?.accepts(id, payload) ?? true) &&
+    deviceAccepts: async (id, payload) =>
+      (push === undefined || (await push.accepts(id, payload))) &&
       (gate === undefined ||
-        push?.kindsOf(id) === undefined ||
-        gate()?.allows(`ask:${payload.ask_id}`) === true),
+        push === undefined ||
+        (await push.kindsOf(id)) === undefined ||
+        (await gate()?.allows(`ask:${payload.ask_id}`)) === true),
   })
-  made.push({ chat, dir })
+  made.push({ chat, dir, db })
   push = new AdminPush(chat)
   const actions = settingsActions({
     store: db,
@@ -84,7 +101,7 @@ function world(gate?: () => PushGate | undefined) {
 }
 
 test("devices: added from a subscription, listed without their endpoint, kinds chosen, tested, removed", async () => {
-  const w = world()
+  const w = await world()
   const state = JSON.parse((await w.http("GET", "push")).text)
   expect(state).toMatchObject({ key: true, devices: [] })
   expect(state.public_key).toMatch(/^[A-Za-z0-9_-]{87}$/)
@@ -142,7 +159,7 @@ test("devices: added from a subscription, listed without their endpoint, kinds c
 })
 
 test("a push service that says the subscription is gone loses it", async () => {
-  const w = world()
+  const w = await world()
   await w.http("POST", "push/devices", await subscription("https://push.example.com/gone"))
   expect(
     await w.push.send("agent_question", { title: "t", body: "b", tag: "x", url: "/now" }),
@@ -151,17 +168,17 @@ test("a push service that says the subscription is gone loses it", async () => {
 })
 
 test("chat's bot asks reach a device of lasso's only when it chose bot_ask; replies do not", async () => {
-  const w = world()
+  const w = await world()
   const added = JSON.parse(
     (await w.http("POST", "push/devices", await subscription("https://push.example.com/a"))).text,
   )
   const id = added.device.id
-  expect(w.push.accepts(id, { type: "ask" })).toBe(true)
-  expect(w.push.accepts(id, { type: "message" })).toBe(false)
-  w.push.setKinds(id, { bot_ask: false })
-  expect(w.push.accepts(id, { type: "ask" })).toBe(false)
+  expect(await w.push.accepts(id, { type: "ask" })).toBe(true)
+  expect(await w.push.accepts(id, { type: "message" })).toBe(false)
+  await w.push.setKinds(id, { bot_ask: false })
+  expect(await w.push.accepts(id, { type: "ask" })).toBe(false)
   // Someone else's device is chat's business.
-  expect(w.push.accepts("d_other", { type: "message" })).toBe(true)
+  expect(await w.push.accepts("d_other", { type: "message" })).toBe(true)
 })
 
 const agent = (more: Partial<Terminal>): Terminal => ({
@@ -285,7 +302,7 @@ function gated() {
   } = { terminals: [], asks: [], bots: [], connected: true }
   const sent: Array<string> = []
   const closed: Array<string> = []
-  let kept: Record<string, number> = {}
+  const sent2 = memorySent()
   const gate = new PushGate({
     inbox: () => (world.connected ? inboxItems(world) : undefined),
     send: async (kind, notice) => {
@@ -296,10 +313,10 @@ function gated() {
       closed.push(...tags)
       return 1
     },
-    sent: { load: () => ({ ...kept }), save: (all) => (kept = { ...all }) },
+    sent: sent2,
     settleMs: 20,
   })
-  return { world, sent, closed, gate, kept: () => kept }
+  return { world, sent, closed, gate, kept: sent2.kept }
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -366,9 +383,9 @@ test("the gate: a bot's ask pushes while open, and its answer closes the notific
     category: "other",
     created_at: new Date().toISOString(),
   }
-  expect(g.gate.allows("ask:k1")).toBe(false)
+  expect(await g.gate.allows("ask:k1")).toBe(false)
   g.world.asks = [ask]
-  expect(g.gate.allows("ask:k1")).toBe(true)
+  expect(await g.gate.allows("ask:k1")).toBe(true)
   await g.gate.sweep()
   expect(g.closed).toEqual([])
   g.world.asks = [{ ...ask, state: "answered" }]
@@ -395,7 +412,7 @@ test("the gate: a bot that is down pushes as an Inbox card; back, stopped or hel
 })
 
 test("closing goes to every device but Apple's, whose page closes them itself", async () => {
-  const w = world()
+  const w = await world()
   await w.http("POST", "push/devices", await subscription("https://push.example.com/send/a"))
   await w.http("POST", "push/devices", await subscription("https://web.push.apple.com/b"))
   w.posted.length = 0
@@ -406,28 +423,26 @@ test("closing goes to every device but Apple's, whose page closes them itself", 
 
 test("end to end: a bot's real ask pushes once it is open, and its answer closes the notification", async () => {
   let gate: PushGate | undefined
-  const w = world(() => gate)
+  const w = await world(() => gate)
   const closed: Array<string> = []
-  let kept: Record<string, number> = {}
+  const sent = memorySent()
   gate = new PushGate({
-    inbox: () =>
+    inbox: async () =>
       inboxItems({
         terminals: [],
-        asks: w.chat.store.listAsks(w.chat.adminPersonId(), "open"),
+        asks: await w.chat.store.listAsks(await w.chat.adminPersonId(), "open"),
       }),
     send: (kind, notice) => w.push.send(kind, notice),
     close: async (tags) => {
       closed.push(...tags)
       return w.push.close(tags)
     },
-    sent: { load: () => ({ ...kept }), save: (all) => (kept = { ...all }) },
+    sent,
   })
   await w.http("POST", "push/devices", await subscription("https://push.example.com/send/me"))
-  w.chat.inbox("eba")
-  const bot = w.db
-    .query<{ id: string }, [string]>("SELECT id FROM chat_bots WHERE name = ?")
-    .get("eba")
-  const asked = w.chat.store.ask(bot!.id, {
+  await w.chat.inbox("eba")
+  const bot = await w.db.get<{ id: string }>("SELECT id FROM chat_bots WHERE name = ?", "eba")
+  const asked = await w.chat.store.ask(bot!.id, {
     question: "Send Dana the intro email?",
     // Chat pushes only an ask about money or people.
     category: "people",
@@ -436,22 +451,24 @@ test("end to end: a bot's real ask pushes once it is open, and its answer closes
   w.posted.length = 0
   await w.chat.notifier.flush()
   expect(w.posted).toEqual(["https://push.example.com/send/me"])
-  expect(Object.keys(kept)).toEqual([`ask:${asked.ask_id}`])
+  expect(Object.keys(sent.kept())).toEqual([`ask:${asked.ask_id}`])
   // Nothing has left the Inbox yet.
   await gate.sweep()
   expect(closed).toEqual([])
   // Answered from any device: it leaves the Inbox, and its notification is closed.
-  const device = w.db
-    .query<{ id: string }, []>("SELECT id FROM chat_devices WHERE revoked_at IS NULL")
-    .get()
-  w.chat.store.answerAsk({ personId: w.chat.adminPersonId(), deviceId: device!.id }, asked.ask_id, {
-    choice: "send",
-  })
+  const device = await w.db.get<{ id: string }>(
+    "SELECT id FROM chat_devices WHERE revoked_at IS NULL",
+  )
+  await w.chat.store.answerAsk(
+    { personId: await w.chat.adminPersonId(), deviceId: device!.id },
+    asked.ask_id,
+    { choice: "send" },
+  )
   w.posted.length = 0
   await gate.sweep()
   expect(closed).toEqual([`ask:${asked.ask_id}`])
   expect(w.posted).toEqual(["https://push.example.com/send/me"])
-  expect(kept).toEqual({})
+  expect(sent.kept()).toEqual({})
 })
 
 test("the Inbox holds a blocked agent lasso started under another, never a blocked split", () => {

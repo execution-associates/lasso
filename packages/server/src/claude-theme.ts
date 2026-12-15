@@ -15,7 +15,7 @@
 // - launch: each session gets its theme as it starts (--settings), agents as
 //   lasso starts them and `claude` typed in a terminal lasso started (a bash
 //   function handed in its environment). The global setting is left as it was.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import {
   chmodSync,
   existsSync,
@@ -62,10 +62,11 @@ export const followArgs: ReadonlyArray<string> = [
 const schemeKey = "claude_scheme"
 /** The global theme before lasso set its own, restored when the person picks launch. */
 const beforeKey = "claude_theme_before"
-const absent = "\u0000absent"
+/** No theme was set: a value no Claude Code theme takes (Postgres text holds no NUL). */
+const absent = "lasso:absent"
 
 export interface ClaudeThemeDeps {
-  readonly store: Database
+  readonly store: Db
   /** ~/.claude on this machine: settings.json and themes/ live there. */
   readonly home: string
   /** Writes lasso's theme file on another machine; rejects when it cannot. */
@@ -85,29 +86,31 @@ export class ClaudeTheme {
 
   constructor(private readonly deps: ClaudeThemeDeps) {}
 
-  private kv(key: string): string | undefined {
-    return (
-      this.deps.store
-        .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-        .get(key)?.value ?? undefined
+  private async kv(key: string): Promise<string | undefined> {
+    return (await this.deps.store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key))
+      ?.value
+  }
+
+  private async setKv(key: string, value: string | undefined): Promise<void> {
+    if (value === undefined) {
+      await this.deps.store.run("DELETE FROM kv WHERE key = ?", key)
+      return
+    }
+    await this.deps.store.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
     )
   }
 
-  private setKv(key: string, value: string | undefined): void {
-    if (value === undefined) {
-      this.deps.store.query("DELETE FROM kv WHERE key = ?").run(key)
-      return
-    }
-    this.deps.store
-      .query(
-        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(key, value)
-  }
-
-  private appearance(): { mode?: unknown; claude?: unknown; light?: unknown; dark?: unknown } {
+  private async appearance(): Promise<{
+    mode?: unknown
+    claude?: unknown
+    light?: unknown
+    dark?: unknown
+  }> {
     try {
-      const row = this.kv("appearance")
+      const row = await this.kv("appearance")
       const parsed = row ? (JSON.parse(row) as { appearance?: unknown }) : {}
       const appearance = parsed.appearance
       return typeof appearance === "object" && appearance !== null ? appearance : {}
@@ -116,46 +119,46 @@ export class ClaudeTheme {
     }
   }
 
-  choice(): ClaudeThemeChoice {
-    return this.appearance().claude === "launch" ? "launch" : "follow"
+  async choice(): Promise<ClaudeThemeChoice> {
+    return (await this.appearance()).claude === "launch" ? "launch" : "follow"
   }
 
   /** The scheme on screen: the mode when it is fixed, else the one a screen reported last. */
-  scheme(): Scheme {
-    const mode = this.appearance().mode
+  async scheme(): Promise<Scheme> {
+    const mode = (await this.appearance()).mode
     if (mode === "light" || mode === "dark") return mode
-    return this.kv(schemeKey) === "light" ? "light" : "dark"
+    return (await this.kv(schemeKey)) === "light" ? "light" : "dark"
   }
 
   /** A screen shows this scheme now. */
   async report(scheme: Scheme): Promise<void> {
-    if (this.kv(schemeKey) === scheme) return
-    this.setKv(schemeKey, scheme)
+    if ((await this.kv(schemeKey)) === scheme) return
+    await this.setKv(schemeKey, scheme)
     await this.sync()
   }
 
   /** Brings this machine (and every machine written on) in line with the choice and scheme. */
   async sync(): Promise<void> {
     try {
-      const scheme = this.scheme()
-      await this.deps.omp?.sync(scheme, this.themeOn(scheme))
+      const scheme = await this.scheme()
+      await this.deps.omp?.sync(scheme, await this.themeOn(scheme))
     } catch (error) {
       this.deps.log?.(
         `omp theme: ${error instanceof Error ? error.message : "could not be written"}`,
       )
     }
     try {
-      if (this.choice() === "follow") {
-        this.writeLocal()
-        this.setGlobal(true)
-        const body = this.body()
+      if ((await this.choice()) === "follow") {
+        await this.writeLocal()
+        await this.setGlobal(true)
+        const body = await this.body()
         await Promise.all(
           [...this.machines].map((machine) =>
             this.deps.writeOn(machine, body).catch(() => this.machines.delete(machine)),
           ),
         )
       } else {
-        this.setGlobal(false)
+        await this.setGlobal(false)
       }
     } catch (error) {
       this.deps.log?.(
@@ -170,11 +173,11 @@ export class ClaudeTheme {
    * file could not be written there (the caller falls back to launch's).
    */
   async argsFor(machine: string | null): Promise<ReadonlyArray<string> | undefined> {
-    if (this.choice() !== "follow") return undefined
+    if ((await this.choice()) !== "follow") return undefined
     try {
-      if (machine === null) this.writeLocal()
+      if (machine === null) await this.writeLocal()
       else {
-        await this.deps.writeOn(machine, this.body())
+        await this.deps.writeOn(machine, await this.body())
         this.machines.add(machine)
       }
       return followArgs
@@ -189,16 +192,16 @@ export class ClaudeTheme {
    * (bash reads exported functions from its environment, ahead of PATH and
    * of the login profile's PATH). Empty in follow mode, which needs none.
    */
-  shellEnv(args: ReadonlyArray<string>): Record<string, string> {
-    if (this.choice() !== "launch" || args.length === 0) return {}
+  async shellEnv(args: ReadonlyArray<string>): Promise<Record<string, string>> {
+    if ((await this.choice()) !== "launch" || args.length === 0) return {}
     return {
       "BASH_FUNC_claude%%": `() { command claude ${args.map(shellQuote).join(" ")} "$@"; }`,
     }
   }
 
   /** The lasso theme in use on a scheme, as Settings › Appearance picked it. */
-  private themeOn(scheme: Scheme): ThemeFile | undefined {
-    const picked = this.appearance()[scheme]
+  private async themeOn(scheme: Scheme): Promise<ThemeFile | undefined> {
+    const picked = (await this.appearance())[scheme]
     const id =
       typeof picked === "string" ? picked : scheme === "light" ? "ocai" : "execution-associates"
     const builtIn = builtInThemeFiles.find((one) => one.id === id)
@@ -211,16 +214,16 @@ export class ClaudeTheme {
   }
 
   /** Lasso's theme file as it stands: the scheme's, coloured by the lasso theme on it. */
-  body(): string {
-    const scheme = this.scheme()
-    return lassoTheme(scheme, this.themeOn(scheme))
+  async body(): Promise<string> {
+    const scheme = await this.scheme()
+    return lassoTheme(scheme, await this.themeOn(scheme))
   }
 
-  private writeLocal(): void {
+  private async writeLocal(): Promise<void> {
     const dir = join(this.deps.home, "themes")
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `${lassoThemeName}.json`)
-    const body = this.body()
+    const body = await this.body()
     if (existsSync(file) && readFileSync(file, "utf8") === body) return
     // Whole or not at all: a running session rereads it as it changes.
     writeFileSync(`${file}.${process.pid}`, body)
@@ -228,13 +231,13 @@ export class ClaudeTheme {
   }
 
   /** Points the person's global theme at lasso's (on), or back to what it was (off). */
-  private setGlobal(on: boolean): void {
+  private async setGlobal(on: boolean): Promise<void> {
     const path = join(this.deps.home, "settings.json")
     if (!existsSync(path)) {
       if (!on) return
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, `${JSON.stringify({ theme: lassoThemeSetting }, null, 2)}\n`)
-      this.setKv(beforeKey, absent)
+      await this.setKv(beforeKey, absent)
       return
     }
     // A settings file that is a link (dotfiles) stays one: its target is rewritten.
@@ -244,14 +247,14 @@ export class ClaudeTheme {
     const current = settings.theme
     if (on) {
       if (current === lassoThemeSetting) return
-      this.setKv(beforeKey, typeof current === "string" ? current : absent)
+      await this.setKv(beforeKey, typeof current === "string" ? current : absent)
       settings.theme = lassoThemeSetting
     } else {
       if (current !== lassoThemeSetting) return
-      const before = this.kv(beforeKey)
+      const before = await this.kv(beforeKey)
       if (before === undefined || before === absent) delete settings.theme
       else settings.theme = before
-      this.setKv(beforeKey, undefined)
+      await this.setKv(beforeKey, undefined)
     }
     writeFileSync(`${real}.lasso`, `${JSON.stringify(settings, null, 2)}\n`)
     chmodSync(`${real}.lasso`, statSync(real).mode & 0o7777)

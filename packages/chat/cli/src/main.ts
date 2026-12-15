@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 /**
- * `chat`: the admin CLI. It opens the SQLite file directly (`LASSO_CHAT_DB`,
- * default lasso's own `lasso.db`, where chat's tables live), so whoever
- * can run it against that file is the administrator; there is no admin route
- * to guard. A running lasso sees every change on its next request.
+ * `chat`: the admin CLI. It connects to lasso's database (chat's tables live
+ * there): the Postgres server at `LASSO_DATABASE_URL`, as lasso does, else
+ * the socket lasso serves its PGlite on (`LASSO_CHAT_SOCKET`, default
+ * lasso's own `pg-socket`). Whoever can reach the database, which only
+ * lasso's user can, is the administrator; there is no admin route to guard.
+ * A running lasso sees every change on its next request.
  *
  * A token is printed once, on stdout, when it is made. Nothing else ever
  * shows one.
@@ -11,15 +13,16 @@
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import { ApiError, openDatabase, Store } from "@lasso/chat-server"
+import { ApiError, connectDb, type Db, Store } from "@lasso/chat-server"
 
-/** Lasso's database, where chat's tables are: the same default lasso uses. */
-const DEFAULT_DB = (() => {
-  if (process.env.LASSO_STATE_DIR) return join(process.env.LASSO_STATE_DIR, "lasso.db")
-  const db = join(homedir(), ".lasso", "state", "lasso.db")
+/** Lasso's state folder: the same default lasso uses. */
+const STATE = (() => {
+  if (process.env.LASSO_STATE_DIR) return process.env.LASSO_STATE_DIR
+  const state = join(homedir(), ".lasso", "state")
   // An install whose state is still in ~/.lasso/next (store.ts in lasso's server).
-  const earlier = join(homedir(), ".lasso", "next", "lasso.db")
-  return !existsSync(db) && existsSync(earlier) ? earlier : db
+  const earlier = join(homedir(), ".lasso", "next")
+  const holds = (d: string) => existsSync(join(d, "pg")) || existsSync(join(d, "lasso.db"))
+  return !holds(state) && holds(earlier) ? earlier : state
 })()
 
 const USAGE = `usage: chat <command>
@@ -46,10 +49,12 @@ const USAGE = `usage: chat <command>
   list                                  people, bots, grants and devices (never tokens)
 
 <person> is a person's id, or their name when it is unique.
-The database is $LASSO_CHAT_DB (default: lasso's, $LASSO_STATE_DIR/lasso.db, ~/.lasso/state/lasso.db);
-attachments are in $LASSO_CHAT_DATA (default: the database's folder, as lasso keeps them).`
+The database is lasso's: the Postgres server at $LASSO_DATABASE_URL, else the one a running
+lasso serves on the socket in $LASSO_CHAT_SOCKET (default: lasso's, $LASSO_STATE_DIR/pg-socket,
+~/.lasso/state/pg-socket). Attachments are in $LASSO_CHAT_DATA (default: lasso's state folder,
+or the folder that holds $LASSO_CHAT_SOCKET).`
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   // These take the next argument; every other flag stands alone.
   const flags = new Set<string>()
   const values: Record<string, string> = {}
@@ -75,37 +80,46 @@ function main(argv: string[]): number {
     if (!value) throw new UsageError()
     return value
   }
-  const path = process.env.LASSO_CHAT_DB ?? DEFAULT_DB
-  const db = openDatabase(path)
-  const store = new Store(db, { dataDir: process.env.LASSO_CHAT_DATA ?? dirname(path) })
+  const url = process.env.LASSO_DATABASE_URL?.trim()
+  const socket = process.env.LASSO_CHAT_SOCKET || join(STATE, "pg-socket")
+  let db: Db
+  try {
+    db = await connectDb(url || socket, 1)
+  } catch (err) {
+    console.error(`chat: ${err instanceof Error ? err.message : String(err)}`)
+    return 1
+  }
+  const store = new Store(db, {
+    dataDir: process.env.LASSO_CHAT_DATA || (url ? STATE : dirname(socket)),
+  })
   try {
     switch (`${a} ${ONE_WORD.has(a) ? "" : (b ?? "")}`.trim()) {
       case "person add": {
-        const p = store.addPerson(need(c))
+        const p = await store.addPerson(need(c))
         console.log(`person ${p.id} ${p.name}`)
         return 0
       }
       case "person disable":
       case "person enable":
-        store.setPersonDisabled(need(c), b === "disable")
+        await store.setPersonDisabled(need(c), b === "disable")
         console.log(`person ${c} ${b}d`)
         return 0
       case "bot add": {
-        const bot = store.addBot(need(c))
+        const bot = await store.addBot(need(c))
         console.log(`bot ${bot.id} ${bot.name}`)
         console.log(`LASSO_CHAT_TOKEN=${bot.token}`)
         console.error("This token is shown once. Put it in the bot's environment.")
         return 0
       }
       case "bot token": {
-        const { token } = store.rotateBotToken(need(c))
+        const { token } = await store.rotateBotToken(need(c))
         console.log(`LASSO_CHAT_TOKEN=${token}`)
         console.error("This token is shown once. The bot's old token no longer works.")
         return 0
       }
       case "bot relay": {
         if (d !== "on" && d !== "off") throw new UsageError()
-        store.setPermissionRelay(need(c), d === "on")
+        await store.setPermissionRelay(need(c), d === "on")
         console.log(`bot ${c} permission relay ${d}`)
         if (d === "on") {
           console.error(
@@ -115,28 +129,24 @@ function main(argv: string[]): number {
         return 0
       }
       case "bot rm":
-        store.deleteBot(need(c))
+        await store.deleteBot(need(c))
         console.log(`bot ${c} deleted`)
         return 0
       case "job list": {
-        const bots = c ? [store.botByName(c)] : store.overview().bots
-        console.log(
-          JSON.stringify(
-            bots.flatMap((bot) => store.jobs.list(bot.id)),
-            null,
-            2,
-          ),
-        )
+        const bots = c ? [await store.botByName(c)] : (await store.overview()).bots
+        const jobs = []
+        for (const bot of bots) jobs.push(...(await store.jobs.list(bot.id)))
+        console.log(JSON.stringify(jobs, null, 2))
         return 0
       }
       case "job add": {
-        const bot = store.botByName(need(c))
+        const bot = await store.botByName(need(c))
         const tz = values["--tz"]
         const message = values["--message"]
         const command = values["--command"]
         const timeout = values["--timeout"]
         if (timeout !== undefined && !/^\d{1,3}$/.test(timeout)) throw new UsageError()
-        const job = store.jobs.create(
+        const job = await store.jobs.create(
           bot.id,
           {
             name: need(d),
@@ -155,42 +165,42 @@ function main(argv: string[]): number {
         return 0
       }
       case "job rm":
-        store.jobs.delete(store.botByName(need(c)).id, need(d))
+        await store.jobs.delete((await store.botByName(need(c))).id, need(d))
         console.log(`job ${d} deleted`)
         return 0
       case "job run": {
-        const run = store.jobs.runNow(store.botByName(need(c)).id, need(d))
+        const run = await store.jobs.runNow((await store.botByName(need(c))).id, need(d))
         console.log(`job ${run.job.name} fired`)
         return 0
       }
       case "admin-token": {
-        console.log(`LASSO_CHAT_ADMIN_TOKEN=${store.setAdminToken()}`)
+        console.log(`LASSO_CHAT_ADMIN_TOKEN=${await store.setAdminToken()}`)
         console.error(
           "This token is shown once. Any earlier admin token no longer works. Whoever holds it administers Chat through the Admin API.",
         )
         return 0
       }
       case "grant":
-        store.grant(need(b), need(c), flags.has("--owner"))
+        await store.grant(need(b), need(c), flags.has("--owner"))
         console.log(`granted ${c} to ${b}${flags.has("--owner") ? " as owner" : ""}`)
         return 0
       case "revoke":
-        store.revokeGrant(need(b), need(c))
+        await store.revokeGrant(need(b), need(c))
         console.log(`revoked ${c} from ${b}`)
         return 0
       case "device add": {
-        const dev = store.addDevice(need(c), d)
+        const dev = await store.addDevice(need(c), d)
         console.log(`device ${dev.id} person ${dev.person_id}`)
         console.log(`LASSO_CHAT_DEVICE_TOKEN=${dev.token}`)
         console.error("This token is shown once. Give it to that person's client.")
         return 0
       }
       case "device revoke":
-        store.revokeDevice(need(c))
+        await store.revokeDevice(need(c))
         console.log(`device ${c} revoked`)
         return 0
       case "list":
-        console.log(JSON.stringify(store.overview(), null, 2))
+        console.log(JSON.stringify(await store.overview(), null, 2))
         return 0
       default:
         throw new UsageError()
@@ -206,7 +216,7 @@ function main(argv: string[]): number {
     }
     throw err
   } finally {
-    db.close()
+    await db.close()
   }
 }
 
@@ -215,4 +225,4 @@ class UsageError extends Error {}
 const VALUE_FLAGS = new Set(["--cron", "--tz", "--message", "--command", "--timeout"])
 const ONE_WORD = new Set(["grant", "revoke", "list", "admin-token"])
 
-process.exit(main(process.argv.slice(2)))
+process.exit(await main(process.argv.slice(2)))

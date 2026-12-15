@@ -8,7 +8,7 @@
 # `mise run dev -- --server` (or LASSO_DEV_SERVER=1) also runs this checkout's
 # server on the host, `bun --watch`, on the first free loopback port from 8291,
 # and points Vite at it: a server edit restarts it in about a second. It shares
-# production's lasso.db and herdr-core, so it runs with LASSO_RUNNER=0 and
+# production's database and herdr-core, so it runs with LASSO_RUNNER=0 and
 # never takes the runner lease (packages/server/src/lease.ts): the bot
 # supervisor, agent notifications, the trust answer and chat's loops stay
 # production's alone. It gets production's settings by name only (mod dir,
@@ -84,9 +84,17 @@ trap cleanup EXIT INT TERM
 if [ -n "$with_server" ]; then
   command -v bun >/dev/null || { echo "dev: --server needs bun on this machine" >&2; exit 1; }
   sport=$(free_port 8291 8389) || { echo "dev: no free loopback port in 8291-8389" >&2; exit 1; }
+  # Production's database: its Postgres server, when /etc/lasso.env names one
+  # (the password is in ~/.pgpass, not the URL); else its PGlite socket.
+  if [ -z "${LASSO_DATABASE_URL:-}" ] && [ -r /etc/lasso.env ]; then
+    url=$(sed -n 's/^LASSO_DATABASE_URL=//p' /etc/lasso.env | tail -n 1)
+    url=${url#\"}
+    url=${url%\"}
+    [ -n "$url" ] && export LASSO_DATABASE_URL="$url"
+  fi
   # bun --watch restarts it on every server edit. LASSO_RUNNER=0: production
   # keeps the bot supervisor, notifications and chat's loops (lease.ts), and
-  # alone brings settings into lasso.db; this one reads production's settings
+  # alone brings settings into the database; this one reads production's settings
   # from the database it shares. Its parent's death ends it (pdeathsig), so a
   # killed run leaves no server behind.
   env -u LASSO_LISTEN_ACCESS -u LASSO_LISTEN_BOTS \

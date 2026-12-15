@@ -3,7 +3,7 @@
 // `providers`. A key is stored as a reference and resolved when a request
 // needs it; the resolved value is held in memory for at most ten minutes and
 // is never stored, logged or returned.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import type { Provider, ProviderModel } from "@lasso/protocol"
 import { resolveRef } from "../secrets.ts"
 
@@ -165,8 +165,8 @@ export function validateProviders(input: unknown): Array<Provider> {
   return providers
 }
 
-export function listProviders(db: Database): Array<Provider> {
-  const row = db.query<{ value: string }, []>("SELECT value FROM kv WHERE key = 'providers'").get()
+export async function listProviders(db: Db): Promise<Array<Provider>> {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'providers'")
   if (!row) return []
   try {
     return validateProviders(JSON.parse(row.value))
@@ -177,11 +177,12 @@ export function listProviders(db: Database): Array<Provider> {
 }
 
 /** Replaces the whole list. Throws a `ProviderError` whose message says what is wrong. */
-export function saveProviders(db: Database, input: unknown): Array<Provider> {
+export async function saveProviders(db: Db, input: unknown): Promise<Array<Provider>> {
   const providers = validateProviders(input)
-  db.query(
-    "INSERT INTO kv (key, value) VALUES ('providers', $value) ON CONFLICT (key) DO UPDATE SET value = $value",
-  ).run({ value: JSON.stringify(providers) })
+  await db.run(
+    "INSERT INTO kv (key, value) VALUES ('providers', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    JSON.stringify(providers),
+  )
   forgetKeys()
   return providers
 }
@@ -217,10 +218,8 @@ export async function providerKey(
 const availabilityKey = "model_availability"
 
 /** The models switched off (`<provider>/<model>`): offered nowhere and served by no one. */
-export function unavailableModels(db: Database): ReadonlySet<string> {
-  const row = db
-    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-    .get(availabilityKey)
+export async function unavailableModels(db: Db): Promise<ReadonlySet<string>> {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", availabilityKey)
   if (!row) return new Set()
   try {
     const parsed: unknown = JSON.parse(row.value)
@@ -231,18 +230,22 @@ export function unavailableModels(db: Database): ReadonlySet<string> {
 }
 
 /** Switches one model on or off. */
-export function setModelAvailable(
-  db: Database,
+export async function setModelAvailable(
+  db: Db,
   id: string,
   available: boolean,
-): ReadonlySet<string> {
+): Promise<ReadonlySet<string>> {
   if (!/^[^\s/]+\/\S+$/.test(id))
     throw new ProviderError(`${id} is not a model id (<provider>/<model>)`)
-  const off = new Set(unavailableModels(db))
-  if (available) off.delete(id)
-  else off.add(id)
-  db.query(
-    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(availabilityKey, JSON.stringify([...off].sort()))
-  return off
+  return db.tx(async () => {
+    const off = new Set(await unavailableModels(db))
+    if (available) off.delete(id)
+    else off.add(id)
+    await db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      availabilityKey,
+      JSON.stringify([...off].sort()),
+    )
+    return off
+  })
 }

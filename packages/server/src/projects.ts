@@ -1,7 +1,7 @@
 // The folders an agent can be started in: every repository found under the
 // folders the person names (the roots), one or two levels down. The roots are
 // the whole of the configuration, as in today's lasso.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
@@ -68,16 +68,17 @@ export async function listProjects(
 /** The roots, kept in the store's `kv` so every browser sees one list, and the repositories under them. */
 export class Projects {
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly scan: (
       roots: ReadonlyArray<string>,
     ) => Promise<ReadonlyArray<Project>> = listProjects,
   ) {}
 
-  roots(): ReadonlyArray<string> {
-    const row = this.db
-      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get("project_roots")
+  async roots(): Promise<ReadonlyArray<string>> {
+    const row = await this.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key = ?",
+      "project_roots",
+    )
     if (!row) return defaultRoots()
     try {
       const parsed: unknown = JSON.parse(row.value)
@@ -89,18 +90,18 @@ export class Projects {
     }
   }
 
-  private put(roots: ReadonlyArray<string>): ReadonlyArray<string> {
+  private async put(roots: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
     const unique = [...new Set(roots)]
-    this.db
-      .query(
-        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run("project_roots", JSON.stringify(unique))
+    await this.db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      "project_roots",
+      JSON.stringify(unique),
+    )
     return unique
   }
 
-  list(): Promise<ReadonlyArray<Project>> {
-    return this.scan(this.roots())
+  async list(): Promise<ReadonlyArray<Project>> {
+    return this.scan(await this.roots())
   }
 
   /**
@@ -108,7 +109,7 @@ export class Projects {
    * is the home folder, each must then be an absolute path, and repeats and
    * blank lines drop. The folders themselves are not touched or required.
    */
-  setRoots(paths: ReadonlyArray<string>): ReadonlyArray<string> {
+  async setRoots(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
     const folders = paths
       .map((one) => one.trim())
       .filter((one) => one !== "")

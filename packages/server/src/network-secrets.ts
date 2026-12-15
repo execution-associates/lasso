@@ -5,13 +5,13 @@
 // (tap-inject.ts), so the session's environment, transcript and requests
 // never hold it.
 //
-// A rule is its host, header and template, kept in lasso.db's kv; its secret
+// A rule is its host, header and template, kept in the database's kv; its secret
 // is kept in the `secrets` table (secrets.ts), typed or a reference (`op://…`,
 // `env:NAME`), and never served. Lasso reads each secret here and hands the
 // rules, with their values, to the tap over its socket, in memory only: again
 // whenever the tap's generation is not lasso's (the tap restarted, a rule
 // changed), and every hour, so a reference follows its secret.
-import type { Database } from "bun:sqlite"
+import type { Db } from "@lasso/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import { readSecret, resolveRef, SecretError, writeSecret } from "./secrets.ts"
 import type { TapRules } from "./tap-client.ts"
@@ -45,8 +45,8 @@ interface Kept {
   readonly rules: ReadonlyArray<NetworkRule>
 }
 
-const readKept = (db: Database): Kept => {
-  const row = db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(kvKey)
+const readKept = async (db: Db): Promise<Kept> => {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", kvKey)
   try {
     const parsed = row ? (JSON.parse(row.value) as Partial<Kept>) : {}
     return {
@@ -58,16 +58,16 @@ const readKept = (db: Database): Kept => {
   }
 }
 
-const writeKept = (db: Database, rules: ReadonlyArray<NetworkRule>) =>
-  db
-    .query(
-      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    )
-    .run(kvKey, JSON.stringify({ revision: randomUUID(), rules } satisfies Kept))
+const writeKept = (db: Db, rules: ReadonlyArray<NetworkRule>) =>
+  db.run(
+    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    kvKey,
+    JSON.stringify({ revision: randomUUID(), rules } satisfies Kept),
+  )
 
 /** The rules as kept, without their secrets. */
-export function readRules(db: Database): ReadonlyArray<NetworkRule> {
-  return readKept(db).rules
+export async function readRules(db: Db): Promise<ReadonlyArray<NetworkRule>> {
+  return (await readKept(db)).rules
 }
 
 /** What a change to a rule may give; what it leaves out stays as it was. */
@@ -101,8 +101,12 @@ export function ruleProblem(rule: Omit<NetworkRule, "id">): string | null {
 }
 
 /** Adds a rule or changes one; refused whole when any part is wrong. */
-export function saveRule(db: Database, change: RuleChange): NetworkRule {
-  const rules = readRules(db)
+export function saveRule(db: Db, change: RuleChange): Promise<NetworkRule> {
+  return db.tx(() => saveRuleNow(db, change))
+}
+
+async function saveRuleNow(db: Db, change: RuleChange): Promise<NetworkRule> {
+  const rules = await readRules(db)
   const current = change.id === undefined ? undefined : rules.find((one) => one.id === change.id)
   if (change.id !== undefined && !current) {
     throw new NetworkSecretError(`no network secret ${change.id}`)
@@ -131,20 +135,27 @@ export function saveRule(db: Database, change: RuleChange): NetworkRule {
   if (/[\r\n\0]/.test(secret.trim())) throw new NetworkSecretError("secret is one line")
   const rule: NetworkRule = { id: current?.id ?? randomUUID().slice(0, 8), host, header, template }
   // Kept as typed but for the ends: a key's own spaces would be its own, a pasted newline is not.
-  if (secret.trim() !== "") writeSecret(db, secretName(rule.id), secret.trim())
-  writeKept(db, current ? rules.map((one) => (one.id === rule.id ? rule : one)) : [...rules, rule])
+  if (secret.trim() !== "") await writeSecret(db, secretName(rule.id), secret.trim())
+  await writeKept(
+    db,
+    current ? rules.map((one) => (one.id === rule.id ? rule : one)) : [...rules, rule],
+  )
   return rule
 }
 
 /** Removes a rule and its secret. */
-export function removeRule(db: Database, id: string): void {
-  const rules = readRules(db)
-  if (!rules.some((one) => one.id === id)) throw new NetworkSecretError(`no network secret ${id}`)
-  writeSecret(db, secretName(id), "")
-  writeKept(
-    db,
-    rules.filter((one) => one.id !== id),
-  )
+export function removeRule(db: Db, id: string): Promise<void> {
+  return db.tx(async () => {
+    const rules = await readRules(db)
+    if (!rules.some((one) => one.id === id)) {
+      throw new NetworkSecretError(`no network secret ${id}`)
+    }
+    await writeSecret(db, secretName(id), "")
+    await writeKept(
+      db,
+      rules.filter((one) => one.id !== id),
+    )
+  })
 }
 
 /**
@@ -155,15 +166,15 @@ export function removeRule(db: Database, id: string): void {
  * off; it is still named as a problem, so it is tried again soon.
  */
 export async function resolveRules(
-  db: Database,
+  db: Db,
   resolve: (reference: string) => Promise<string> = resolveRef,
   lastGood: ReadonlyMap<string, TapRule> = new Map(),
 ): Promise<{ rules: Array<TapRule>; problems: Map<string, string>; good: Map<string, TapRule> }> {
   const rules: Array<TapRule> = []
   const problems = new Map<string, string>()
   const good = new Map<string, TapRule>()
-  for (const rule of readRules(db)) {
-    const reference = readSecret(db, secretName(rule.id))
+  for (const rule of await readRules(db)) {
+    const reference = await readSecret(db, secretName(rule.id))
     // In memory only: what this rule's value was read from.
     const key = JSON.stringify([rule.id, rule.host, rule.header, rule.template, reference ?? ""])
     let problem: string
@@ -201,7 +212,7 @@ export async function resolveRules(
 }
 
 /**
- * Keeps the tap holding the rules lasso.db has. `tick` runs every few
+ * Keeps the tap holding the rules the database has. `tick` runs every few
  * seconds in the lasso that runs the loops: it reads the secrets again when
  * the rules changed (here or in another lasso on this database), an hour has
  * passed, or 30 s after a read failed, and hands them over when the tap's
@@ -220,7 +231,7 @@ export class NetworkSecretsSync {
   private running: Promise<void> | undefined
 
   constructor(
-    private readonly db: Database,
+    private readonly db: Db,
     private readonly tap: TapRules,
     private readonly resolve: (reference: string) => Promise<string> = resolveRef,
     private readonly now: () => number = Date.now,
@@ -230,12 +241,20 @@ export class NetworkSecretsSync {
   ) {}
 
   /** The rules as an action answers them. */
-  view(): ReadonlyArray<NetworkRuleView> {
-    return readRules(this.db).map((rule) => {
+  async view(): Promise<ReadonlyArray<NetworkRuleView>> {
+    // Whether each secret is set, by name: never its value.
+    const set = new Set(
+      (
+        await this.db.all<{ name: string }>(
+          "SELECT name FROM secrets WHERE name LIKE 'network-secret:%'",
+        )
+      ).map((row) => row.name),
+    )
+    return (await readRules(this.db)).map((rule) => {
       const problem = this.problems.get(rule.id)
       return {
         ...rule,
-        secretSet: readSecret(this.db, secretName(rule.id)) !== undefined,
+        secretSet: set.has(secretName(rule.id)),
         ...(problem === undefined ? {} : { problem }),
       }
     })
@@ -257,7 +276,7 @@ export class NetworkSecretsSync {
   }
 
   private async round(): Promise<void> {
-    const kept = readKept(this.db).revision
+    const kept = (await readKept(this.db)).revision
     // While a secret could not be read, it is tried again soon; else hourly.
     const every = this.problems.size > 0 ? this.retryMs : this.refreshMs
     if (kept !== this.revision || this.now() - this.resolvedAt >= every) {

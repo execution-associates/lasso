@@ -1,24 +1,31 @@
-import { Database } from "bun:sqlite"
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, chmodSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { exampleTheme, ocaiTheme, type ThemeFile } from "@lasso/protocol"
 import { ClaudeTheme, followArgs, lassoTheme } from "../src/claude-theme.ts"
+import { memoryStore } from "../src/store.ts"
 
-const setup = (
+const opened: Array<Db> = []
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((db) => db.close()))
+})
+
+const setup = async (
   appearance: Record<string, unknown> = { mode: "system" },
   settings?: unknown,
   own: ReadonlyArray<ThemeFile> = [],
 ) => {
-  const store = new Database(":memory:")
-  store.run("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-  const keep = (next: Record<string, unknown>) =>
-    store.run(
-      "INSERT INTO kv VALUES ('appearance', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      [JSON.stringify({ appearance: next })],
+  const store = await memoryStore()
+  opened.push(store)
+  const keep = async (next: Record<string, unknown>) => {
+    await store.run(
+      "INSERT INTO kv (key, value) VALUES ('appearance', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      JSON.stringify({ appearance: next }),
     )
-  keep(appearance)
+  }
+  await keep(appearance)
   const home = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
   if (settings !== undefined) writeFileSync(join(home, "settings.json"), JSON.stringify(settings))
   const written: Array<{ machine: string; body: string }> = []
@@ -37,7 +44,7 @@ const setup = (
 }
 
 test("follow: lasso's theme file follows the reported scheme, and the global theme points at it", async () => {
-  const { theme, settingsNow, themeNow } = setup(
+  const { theme, settingsNow, themeNow } = await setup(
     { mode: "system" },
     { theme: "custom:herdr", env: { A: "1" } },
   )
@@ -52,38 +59,38 @@ test("follow: lasso's theme file follows the reported scheme, and the global the
 })
 
 test("a fixed mode wins over what a screen reports", async () => {
-  const { theme, themeNow } = setup({ mode: "light" }, {})
+  const { theme, themeNow } = await setup({ mode: "light" }, {})
   await theme.report("dark")
-  expect(theme.scheme()).toBe("light")
+  expect(await theme.scheme()).toBe("light")
   expect(themeNow().base).toBe("light-ansi")
 })
 
 test("launch puts the person's own theme back, or none when they had none", async () => {
-  const mine = setup({ mode: "system" }, { theme: "custom:herdr" })
+  const mine = await setup({ mode: "system" }, { theme: "custom:herdr" })
   await mine.theme.sync()
-  mine.keep({ mode: "system", claude: "launch" })
+  await mine.keep({ mode: "system", claude: "launch" })
   await mine.theme.sync()
   expect(mine.settingsNow()).toEqual({ theme: "custom:herdr" })
 
-  const none = setup({ mode: "system" }, { model: "opus" })
+  const none = await setup({ mode: "system" }, { model: "opus" })
   await none.theme.sync()
   expect(none.settingsNow().theme).toBe("custom:lasso")
-  none.keep({ mode: "system", claude: "launch" })
+  await none.keep({ mode: "system", claude: "launch" })
   await none.theme.sync()
   expect(none.settingsNow()).toEqual({ model: "opus" })
 })
 
 test("launch leaves a theme the person changed by hand alone", async () => {
-  const { theme, keep, home, settingsNow } = setup({ mode: "system" }, { theme: "dark" })
+  const { theme, keep, home, settingsNow } = await setup({ mode: "system" }, { theme: "dark" })
   await theme.sync()
   writeFileSync(join(home, "settings.json"), JSON.stringify({ theme: "light" }))
-  keep({ mode: "system", claude: "launch" })
+  await keep({ mode: "system", claude: "launch" })
   await theme.sync()
   expect(settingsNow()).toEqual({ theme: "light" })
 })
 
 test("a linked settings file stays a link, its target rewritten with its mode", async () => {
-  const { theme, home } = setup({ mode: "system" })
+  const { theme, home } = await setup({ mode: "system" })
   const target = join(home, "dotfiles-settings.json")
   writeFileSync(target, JSON.stringify({ theme: "dark" }))
   chmodSync(target, 0o664)
@@ -95,29 +102,29 @@ test("a linked settings file stays a link, its target rewritten with its mode", 
 })
 
 test("an unreadable settings file is left alone", async () => {
-  const { theme, home } = setup({ mode: "system" })
+  const { theme, home } = await setup({ mode: "system" })
   writeFileSync(join(home, "settings.json"), "{ not json")
   await theme.sync()
   expect(readFileSync(join(home, "settings.json"), "utf8")).toBe("{ not json")
 })
 
 test("follow: a session on another machine gets the file written there, rewritten as the scheme changes", async () => {
-  const { theme, written } = setup({ mode: "system" }, {})
+  const { theme, written } = await setup({ mode: "system" }, {})
   expect(await theme.argsFor("minime")).toEqual(followArgs)
   expect(written).toEqual([{ machine: "minime", body: lassoTheme("dark", exampleTheme) }])
   await theme.report("light")
   expect(written.at(-1)).toEqual({ machine: "minime", body: lassoTheme("light", ocaiTheme) })
-  expect(theme.shellEnv(followArgs)).toEqual({})
+  expect(await theme.shellEnv(followArgs)).toEqual({})
 })
 
 test("launch: no follow arguments, and a shell gets a claude function with the launch arguments", async () => {
-  const { theme } = setup({ mode: "system", claude: "launch" }, {})
+  const { theme } = await setup({ mode: "system", claude: "launch" }, {})
   expect(await theme.argsFor(null)).toBeUndefined()
-  const env = theme.shellEnv(["--settings", '{"theme":"dark-ansi"}'])
+  const env = await theme.shellEnv(["--settings", '{"theme":"dark-ansi"}'])
   expect(env["BASH_FUNC_claude%%"]).toBe(
     `() { command claude '--settings' '{"theme":"dark-ansi"}' "$@"; }`,
   )
-  expect(theme.shellEnv([])).toEqual({})
+  expect(await theme.shellEnv([])).toEqual({})
 })
 
 test("follow colours Claude Code from the lasso theme in use, never from the theme it replaced", async () => {
@@ -128,7 +135,7 @@ test("follow colours Claude Code from the lasso theme in use, never from the the
     ui: { ...exampleTheme.ui, accent: "#3399ff", mauve: "#aa66cc" },
     claude: { overrides: { error: "#ff0000" } },
   }
-  const { theme, home, themeNow } = setup(
+  const { theme, home, themeNow } = await setup(
     { mode: "dark", dark: "harbor" },
     { theme: "custom:herdr" },
     [harbor],
@@ -157,13 +164,13 @@ test("a theme that leaves Claude Code to the ANSI colours gets lasso's prompt bo
     name: "Plain",
     claude: { colors: "ansi" },
   }
-  const { theme, themeNow } = setup({ mode: "dark", dark: "plain" }, {}, [plain])
+  const { theme, themeNow } = await setup({ mode: "dark", dark: "plain" }, {}, [plain])
   await theme.sync()
   expect(themeNow().overrides).toEqual({ promptBorder: "#a23516", promptBorderShimmer: "#dc481f" })
 })
 
 test("a theme that is gone falls back to lasso's prompt border", async () => {
-  const { theme, themeNow } = setup({ mode: "dark", dark: "gone" }, {})
+  const { theme, themeNow } = await setup({ mode: "dark", dark: "gone" }, {})
   await theme.sync()
   expect(themeNow().overrides.promptBorder).toBe("#a23516")
 })
