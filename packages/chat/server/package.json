@@ -14,7 +14,7 @@
     "@lasso/chat-protocol": "workspace:*",
     "@lasso/protocol": "workspace:*",
     "@types/pg": "8.23.1",
-    "effect": "^4.1.7",
+    "effect": "^4.2.1",
     "pg": "8.23.1"
   }
 }
