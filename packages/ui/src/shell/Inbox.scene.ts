@@ -19,7 +19,6 @@ import {
   LoadProjects,
   LoadUiState,
   LoadSeen,
-  LoadThreads,
   LoadUsage,
   LoadMeeting,
   PressDialogKey,
@@ -71,9 +70,8 @@ const scene = (asks = examples, route = nowRoute) =>
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
-    for (const command of [RenderTexture, LoadThreads])
-      if (s.pending.some((run) => run.command.name === command.name))
-        s.resolve(command, Component.noop)
+    if (s.pending.some((run) => run.command.name === RenderTexture.name))
+      s.resolve(RenderTexture, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
@@ -222,7 +220,6 @@ describe("the Inbox", () => {
         const agentAsk = (id: string, seconds: number, title: string) =>
           ask(id, seconds, {
             bot: "",
-            thread_id: "",
             question: `Archive ${id}?`,
             agent: { address: "t7", title, page: "/agent/t7", source: "tool" },
             options: [
@@ -255,10 +252,6 @@ describe("the Inbox", () => {
           "href",
           "/agent/t7",
         )
-        // No thread to open: an agent has none.
-        s.expect(
-          HtmlLocator.role("button", { name: /Open the thread for Sweep old agents/ }),
-        ).toBeAbsent()
         // Every ask shows, with no chips to filter them.
         s.expect(Locator.text("2 of 3")).toExist()
         s.expect(button("all")).toBeAbsent()

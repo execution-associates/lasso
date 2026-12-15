@@ -19,8 +19,7 @@ import {
   type PersonSettings,
   type PushPayload,
   type ReplyRequest,
-  type Thread,
-  type ThreadReadRequest,
+  type HistoryReadRequest,
 } from "@lasso/chat-protocol"
 import { ApiError, invalid, notFound } from "./errors.ts"
 import { Files } from "./files.ts"
@@ -89,19 +88,19 @@ interface MessageRow {
   in_reply_to: string | null
   ask_id: string | null
   job_id: string | null
+  moved_from: string | null
+  bot: string
   created_at: string
 }
-export interface ThreadRow {
+/** A person's one conversation with a bot: a row of chat_threads, all of kind 'main'. */
+export interface ConversationRow {
   id: string
   person_id: string
   bot_id: string
-  kind: "main" | "thread"
-  title: string
-  archived_at: string | null
-  created_at: string
+  /** The bot's name. */
+  bot: string
 }
 interface AskRow {
-  discussion_thread_id: string | null
   id: string
   person_id: string
   bot_id: string
@@ -149,9 +148,9 @@ export interface StreamEventRow {
 }
 
 const MESSAGE_COLS =
-  "seq, id, thread_id, role, text, done, state, client_id, in_reply_to, ask_id, job_id, created_at"
+  "seq, id, thread_id, role, text, done, state, client_id, in_reply_to, ask_id, job_id, moved_from, created_at, (SELECT b.name FROM chat_threads t JOIN chat_bots b ON b.id = t.bot_id WHERE t.id = chat_messages.thread_id) AS bot"
 const ASK_COLS =
-  "a.id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at, a.discussion_thread_id"
+  "a.id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at"
 /** A relayed approval is its owner's alone: no other grant sees or answers it. */
 const ASK_VISIBLE = "(a.category <> 'permission' OR g.owner = 1)"
 
@@ -165,7 +164,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 function toMessage(r: MessageRow): Message {
   return {
     id: r.id,
-    thread_id: r.thread_id,
+    bot: r.bot,
     cursor: String(r.seq),
     role: r.role,
     text: r.text,
@@ -176,18 +175,7 @@ function toMessage(r: MessageRow): Message {
     ...(r.in_reply_to ? { in_reply_to: r.in_reply_to } : {}),
     ...(r.ask_id ? { ask_id: r.ask_id } : {}),
     ...(r.job_id ? { job_id: r.job_id } : {}),
-  }
-}
-
-function toThread(t: ThreadRow & { bot: string; owner: number }): Thread {
-  return {
-    id: t.id,
-    bot: t.bot,
-    kind: t.kind,
-    title: t.title,
-    is_owner: t.owner === 1,
-    archived: t.archived_at !== null,
-    created_at: t.created_at,
+    ...(r.moved_from ? { moved_from: r.moved_from } : {}),
   }
 }
 
@@ -195,7 +183,6 @@ function toAsk(r: AskRow): Ask {
   return {
     id: r.id,
     bot: r.bot,
-    thread_id: r.thread_id,
     question: r.question,
     ...(r.why ? { why: r.why } : {}),
     category: r.category,
@@ -216,7 +203,6 @@ function toAsk(r: AskRow): Ask {
     created_at: r.created_at,
     updated_at: r.updated_at,
     ...(r.closed_at ? { closed_at: r.closed_at } : {}),
-    ...(r.discussion_thread_id ? { discussion_thread_id: r.discussion_thread_id } : {}),
   }
 }
 
@@ -238,11 +224,6 @@ export class Store {
    * to someone who is watching is not pushed.
    */
   presence: (personId: string) => boolean = () => false
-  /**
-   * Told after a person's message lands in a thread (never a replay), outside
-   * the transaction: lasso names a new thread from it.
-   */
-  onPersonMessage: (personId: string, threadId: string) => void = () => {}
 
   constructor(
     readonly db: Database,
@@ -388,7 +369,7 @@ export class Store {
          ON CONFLICT (person_id, bot_id) DO UPDATE SET owner = excluded.owner`,
       )
       .run(p.id, bot.id, owner ? 1 : 0, this.iso())
-    this.ensureMainThread(p.id, bot.id)
+    this.conversationOf(p.id, bot.id)
   }
 
   /**
@@ -802,9 +783,13 @@ export class Store {
       .all(botId)
   }
 
-  // ---- threads -----------------------------------------------------------
+  // ---- conversations -----------------------------------------------------
 
-  ensureMainThread(personId: string, botId: string): string {
+  /**
+   * The id of a person's one conversation with a bot, made the first time.
+   * It is Chat's own key: nothing outside the store names a conversation by it.
+   */
+  conversationOf(personId: string, botId: string): string {
     this.db
       .query(
         `INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at)
@@ -819,195 +804,42 @@ export class Store {
     return (row as { id: string }).id
   }
 
-  /** A person's threads with the bots they hold now; archived ones only when asked. */
-  listThreads(personId: string, archived = false): Thread[] {
-    return this.db
-      .query<ThreadRow & { bot: string; owner: number }, [string, number]>(
-        `SELECT t.*, b.name AS bot, g.owner FROM chat_threads t
-         JOIN chat_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
-         JOIN chat_bots b ON b.id = t.bot_id
-         WHERE t.person_id = ? AND (? = 1 OR t.archived_at IS NULL)
-         ORDER BY t.kind = 'main' DESC, t.created_at, t.id`,
-      )
-      .all(personId, archived ? 1 : 0)
-      .map(toThread)
-  }
-
-  private threadView(threadId: string): Thread {
-    const t = this.db
-      .query<ThreadRow & { bot: string; owner: number }, [string]>(
-        `SELECT t.*, b.name AS bot, g.owner FROM chat_threads t
-         JOIN chat_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
-         JOIN chat_bots b ON b.id = t.bot_id WHERE t.id = ?`,
-      )
-      .get(threadId)
-    if (!t) throw notFound()
-    return toThread(t)
-  }
-
-  getThread(personId: string, threadId: string): Thread {
-    return this.threadView(this.personThread(personId, threadId).id)
-  }
-
   /**
-   * Renames or archives a thread the person opened. The main thread is the
-   * standing one: it keeps its place and has no title.
+   * The person's conversation with a bot they hold, or the one 404: an
+   * unknown bot and one they do not hold are not told apart.
    */
-  updateThread(
-    personId: string,
-    threadId: string,
-    patch: { title?: string; archived?: boolean },
-  ): Thread {
-    const thread = this.tx(() => {
-      const t = this.personThread(personId, threadId)
-      if (t.kind === "main") {
-        throw new ApiError(409, "main_thread", "The main thread cannot be renamed or archived.")
-      }
-      if (patch.title !== undefined) {
-        // A person's title is theirs: nothing names the thread over it.
-        this.db
-          .query("UPDATE chat_threads SET title = ?, title_by = 'person' WHERE id = ?")
-          .run(oneLine(patch.title), t.id)
-      }
-      if (patch.archived !== undefined) {
-        this.db
-          .query("UPDATE chat_threads SET archived_at = ? WHERE id = ?")
-          .run(patch.archived ? (t.archived_at ?? this.iso()) : null, t.id)
-      }
-      const view = this.threadView(t.id)
-      this.emit(personId, t.bot_id, "thread", { thread: view })
-      return view
-    })
-    this.wake("person", personId)
-    return thread
-  }
-
-  /**
-   * What a thread is named from: its first person message and the first reply
-   * after it, cut short; with no person message yet, the bot's first. `provisional` is whether it was never titled by a
-   * person, the AI or its maker, so naming it by itself is allowed.
-   */
-  namingMaterial(threadId: string): {
-    personId: string
-    kind: "main" | "thread"
-    provisional: boolean
-    text: string
-  } | null {
-    const t = this.db
-      .query<ThreadRow & { title_by: string | null }, [string]>(
-        "SELECT * FROM chat_threads WHERE id = ?",
-      )
-      .get(threadId)
-    if (!t) return null
-    const first = this.db
-      .query<{ text: string; seq: number }, [string]>(
-        "SELECT text, seq FROM chat_messages WHERE thread_id = ? AND role = 'person' AND text <> '' ORDER BY seq LIMIT 1",
-      )
-      .get(t.id)
-    const reply = first
-      ? this.db
-          .query<{ text: string }, [string, number]>(
-            "SELECT text FROM chat_messages WHERE thread_id = ? AND role = 'bot' AND text <> '' AND seq > ? ORDER BY seq LIMIT 1",
-          )
-          .get(t.id, first.seq)
-      : null
-    // A thread the bot opened (an ask's) has said something before the person has.
-    const opening = first
-      ? null
-      : this.db
-          .query<{ text: string }, [string]>(
-            "SELECT text FROM chat_messages WHERE thread_id = ? AND role = 'bot' AND text <> '' ORDER BY seq LIMIT 1",
-          )
-          .get(t.id)
-    const text = [
-      first ? `Person: ${first.text.slice(0, 1500)}` : "",
-      reply ? `Bot: ${reply.text.slice(0, 1000)}` : "",
-      opening ? `Bot: ${opening.text.slice(0, 1500)}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n")
-    return { personId: t.person_id, kind: t.kind, provisional: t.title_by === null, text }
-  }
-
-  /**
-   * Titles a thread by its AI name. Without `force` only a provisional title
-   * is replaced, so a person's rename always stands; `force` is the person
-   * asking for it. Null when nothing changed.
-   */
-  aiTitleThread(threadId: string, title: string, force = false): Thread | null {
-    const out = this.tx(() => {
-      const t = this.db
-        .query<ThreadRow, [string]>("SELECT * FROM chat_threads WHERE id = ?")
-        .get(threadId)
-      if (!t || t.kind !== "thread") return null
-      const changed = this.db
-        .query(
-          `UPDATE chat_threads SET title = ?, title_by = 'ai'
-           WHERE id = ? AND (? = 1 OR title_by IS NULL)`,
-        )
-        .run(oneLine(title), t.id, force ? 1 : 0).changes
-      if (changed === 0) return null
-      const view = this.threadView(t.id)
-      this.emit(t.person_id, t.bot_id, "thread", { thread: view })
-      return { view, personId: t.person_id }
-    })
-    if (!out) return null
-    this.wake("person", out.personId)
-    return out.view
-  }
-
-  createThread(personId: string, botName: string, title?: string): Thread {
+  personConversation(personId: string, botName: string): ConversationRow {
     const g = this.db
-      .query<{ bot_id: string; owner: number }, [string, string]>(
-        `SELECT g.bot_id, g.owner FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id
+      .query<{ bot_id: string }, [string, string]>(
+        `SELECT g.bot_id FROM chat_grants g JOIN chat_bots b ON b.id = g.bot_id
          WHERE g.person_id = ? AND b.name = ?`,
       )
       .get(personId, botName)
     if (!g) throw notFound()
-    const t: Thread = {
-      id: newId("t"),
-      bot: botName,
-      kind: "thread",
-      title: oneLine(title ?? ""),
-      is_owner: g.owner === 1,
-      archived: false,
-      created_at: this.iso(),
-    }
-    this.db
-      .query(
-        "INSERT INTO chat_threads (id, person_id, bot_id, kind, title, title_by, created_at) VALUES (?, ?, ?, 'thread', ?, ?, ?)",
-      )
-      // A title given when it is made is the maker's; none is named from its first message.
-      .run(t.id, personId, g.bot_id, t.title, t.title === "" ? null : "person", t.created_at)
-    return t
+    return this.conversationRow(this.conversationOf(personId, g.bot_id))
   }
 
-  /**
-   * The person's thread, or the one 404: an unknown id, another person's
-   * thread and a thread of a bot they no longer hold are not told apart.
-   */
-  personThread(personId: string, threadId: string): ThreadRow {
+  private conversationRow(id: string): ConversationRow {
     const t = this.db
-      .query<ThreadRow, [string, string]>(
-        `SELECT t.* FROM chat_threads t
-         JOIN chat_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
-         WHERE t.id = ? AND t.person_id = ?`,
+      .query<ConversationRow, [string]>(
+        "SELECT t.id, t.person_id, t.bot_id, b.name AS bot FROM chat_threads t JOIN chat_bots b ON b.id = t.bot_id WHERE t.id = ?",
       )
-      .get(threadId, personId)
+      .get(id)
     if (!t) throw notFound()
     return t
   }
 
-  /** A bot's thread, while its person is enabled and still holds the bot. */
-  botThread(botId: string, threadId: string): ThreadRow {
+  /** A bot's conversation, while its person is enabled and still holds the bot. */
+  botConversation(botId: string, id: string): ConversationRow {
     const t = this.db
-      .query<ThreadRow, [string, string]>(
-        `SELECT t.* FROM chat_threads t
+      .query<ConversationRow, [string, string]>(
+        `SELECT t.id, t.person_id, t.bot_id, b.name AS bot FROM chat_threads t
+         JOIN chat_bots b ON b.id = t.bot_id
          JOIN chat_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
          JOIN chat_people p ON p.id = t.person_id AND p.disabled = 0
          WHERE t.id = ? AND t.bot_id = ?`,
       )
-      .get(threadId, botId)
+      .get(id, botId)
     if (!t) throw notFound()
     return t
   }
@@ -1043,24 +875,24 @@ export class Store {
 
   listMessages(
     personId: string,
-    threadId: string,
+    botName: string,
     q: { limit?: number; before?: string; after?: string },
   ): {
-    thread_id: string
+    bot: string
     messages: Message[]
     older_cursor: string | null
     events_cursor: string
   } {
-    const t = this.personThread(personId, threadId)
+    const t = this.personConversation(personId, botName)
     // Read the stream's position first: anything that lands while paging is
     // then seen twice (and deduplicated by id), never missed.
     const events_cursor = this.eventsCursor()
-    return { thread_id: t.id, ...this.page(t.id, q), events_cursor }
+    return { bot: t.bot, ...this.page(t.id, q), events_cursor }
   }
 
   sendMessage(
     auth: DeviceAuth,
-    threadId: string,
+    botName: string,
     text: string,
     clientId?: string,
     attachments: readonly string[] = [],
@@ -1070,7 +902,7 @@ export class Store {
     }
     if (new Set(attachments).size !== attachments.length) throw invalid()
     const out = this.tx(() => {
-      const t = this.personThread(auth.personId, threadId)
+      const t = this.personConversation(auth.personId, botName)
       if (clientId !== undefined) {
         const prior = this.db
           .query<MessageRow, [string, string]>(
@@ -1087,11 +919,6 @@ export class Store {
         )
         .run(id, t.id, text, clientId ?? null, this.iso())
       this.files.attachToPersonMessage(auth.personId, t, id, attachments)
-      // Writing in an archived thread brings it back.
-      if (t.archived_at !== null) {
-        this.db.query("UPDATE chat_threads SET archived_at = NULL WHERE id = ?").run(t.id)
-        this.emit(auth.personId, t.bot_id, "thread", { thread: this.threadView(t.id) })
-      }
       this.db
         .query(
           `INSERT INTO chat_bot_events (bot_id, kind, person_id, device_id, thread_id, message_id, body, state, created_at)
@@ -1105,11 +932,6 @@ export class Store {
     if (!out.replayed) {
       this.wake("bot", out.t.bot_id)
       this.wake("person", auth.personId)
-      try {
-        this.onPersonMessage(auth.personId, out.t.id)
-      } catch {
-        // Naming is a nicety: it never fails a message.
-      }
     }
     return { message: out.message, replayed: out.replayed }
   }
@@ -1177,7 +999,7 @@ export class Store {
   /**
    * Queues a push for a person's devices, held until their quiet hours end.
    * Nothing is queued for a person no device of whom subscribed. Replies in
-   * one thread collapse into the newest, which carries the count.
+   * one conversation collapse into the newest, which carries the count.
    */
   private notify(
     personId: string,
@@ -1393,22 +1215,17 @@ export class Store {
   }
 
   private buildEvent(e: BotEventRow, personName: string, isOwner: boolean): BotEvent | null {
-    const thread = e.thread_id
-      ? this.db
-          .query<ThreadRow, [string]>("SELECT * FROM chat_threads WHERE id = ?")
-          .get(e.thread_id)
+    const conversation = e.thread_id
+      ? this.db.query("SELECT 1 FROM chat_threads WHERE id = ?").get(e.thread_id)
       : null
-    if (!thread || !e.person_id) return null
+    if (!conversation || !e.person_id) return null
     const meta: Record<string, string> = {
       event: e.kind,
       event_id: String(e.id),
       person_id: e.person_id,
       person: cleanAttr(personName),
       is_owner: isOwner ? "true" : "false",
-      thread_id: thread.id,
-      thread_kind: thread.kind,
     }
-    if (thread.title) meta.thread_title = cleanAttr(thread.title)
     if (e.kind === "message") {
       if (!e.message_id) return null
       // A fresh key on every delivery: only its hash is kept, so a redelivered
@@ -1499,7 +1316,7 @@ export class Store {
         .run(e.message_id)
       if (r.changes > 0) {
         this.emit(e.person_id, e.bot_id, "message_state", {
-          thread_id: e.thread_id,
+          bot: this.botConfig(e.bot_id).bot,
           message_id: e.message_id,
           state: "failed",
           reason,
@@ -1526,11 +1343,9 @@ export class Store {
           e.kind === "message" &&
           e.message_id &&
           e.person_id &&
-          e.thread_id &&
           this.markDelivered({
             person_id: e.person_id,
             bot_id: e.bot_id,
-            thread_id: e.thread_id,
             message_id: e.message_id,
           })
         ) {
@@ -1543,18 +1358,13 @@ export class Store {
     return n
   }
 
-  private markDelivered(e: {
-    person_id: string
-    bot_id: string
-    thread_id: string
-    message_id: string
-  }): boolean {
+  private markDelivered(e: { person_id: string; bot_id: string; message_id: string }): boolean {
     const r = this.db
       .query("UPDATE chat_messages SET state = 'delivered' WHERE id = ? AND state = 'queued'")
       .run(e.message_id)
     if (r.changes === 0) return false
     this.emit(e.person_id, e.bot_id, "message_state", {
-      thread_id: e.thread_id,
+      bot: this.botConfig(e.bot_id).bot,
       message_id: e.message_id,
       state: "delivered",
     })
@@ -1564,76 +1374,95 @@ export class Store {
   // ---- what the bot does -------------------------------------------------
 
   /**
-   * The open incoming message a reply token names, within one thread or among
-   * one person's threads with the bot. Open means: handed to the bot within
-   * the window and not yet closed by a final reply.
+   * The open incoming message a reply token names, among the bot's messages
+   * or one person's with it. Open means: handed to the bot within the window
+   * and not yet closed by a final reply.
    */
   private openMessage(
     token: string,
-    scope: { threadId: string } | { botId: string; personId: string },
+    scope: { botId: string; personId?: string },
   ): { seq: number; id: string; thread_id: string } | undefined {
     const since = this.now() - Limits.replyTokenMs
     const base = `SELECT m.seq, m.id, m.thread_id FROM chat_messages m JOIN chat_threads t ON t.id = m.thread_id
-       WHERE m.reply_token_hash = ? AND m.role = 'person' AND m.reply_closed_at IS NULL AND m.reply_opened_at > ?`
+       WHERE m.reply_token_hash = ? AND m.role = 'person' AND m.reply_closed_at IS NULL AND m.reply_opened_at > ?
+       AND t.bot_id = ?`
     const row =
-      "threadId" in scope
+      scope.personId === undefined
         ? this.db
-            .query<{ seq: number; id: string; thread_id: string }, [string, number, string]>(
-              `${base} AND m.thread_id = ?`,
-            )
-            .get(hashToken(token), since, scope.threadId)
+            .query<{ seq: number; id: string; thread_id: string }, [string, number, string]>(base)
+            .get(hashToken(token), since, scope.botId)
         : this.db
             .query<
               { seq: number; id: string; thread_id: string },
               [string, number, string, string]
-            >(`${base} AND t.bot_id = ? AND t.person_id = ?`)
+            >(`${base} AND t.person_id = ?`)
             .get(hashToken(token), since, scope.botId, scope.personId)
     return row ?? undefined
   }
 
   /**
    * The open job run a reply token names: a job's delivery carries a key to
-   * its owner's main thread, open for the same window as a message's.
+   * its owner's conversation, open for the same window as a message's.
    */
   private openRun(
     token: string,
     botId: string,
-    threadId: string,
-  ): { event_id: number; job_id: string | null } | undefined {
+  ): { event_id: number; job_id: string | null; thread_id: string } | undefined {
     return (
       this.db
-        .query<{ event_id: number; job_id: string | null }, [string, string, string, number]>(
-          `SELECT event_id, job_id FROM chat_event_tokens
-           WHERE token_hash = ? AND bot_id = ? AND thread_id = ? AND closed_at IS NULL AND opened_at > ?`,
+        .query<
+          { event_id: number; job_id: string | null; thread_id: string },
+          [string, string, number]
+        >(
+          `SELECT event_id, job_id, thread_id FROM chat_event_tokens
+           WHERE token_hash = ? AND bot_id = ? AND closed_at IS NULL AND opened_at > ?`,
         )
-        .get(hashToken(token), botId, threadId, this.now() - Limits.replyTokenMs) ?? undefined
+        .get(hashToken(token), botId, this.now() - Limits.replyTokenMs) ?? undefined
     )
   }
 
-  /** The bot's thread a reply token opens right now, or the refusal. */
-  threadForKey(botId: string, threadId: string, token: string): ThreadRow {
-    const t = this.botThread(botId, threadId)
-    if (!this.openMessage(token, { threadId: t.id }) && !this.openRun(token, botId, t.id)) {
+  /**
+   * What a reply token opens right now: the open message or job run it is
+   * the key of, and the conversation that is in; or the refusal.
+   */
+  private keyed(
+    botId: string,
+    token: string,
+  ): {
+    conversation: ConversationRow
+    open?: { seq: number; id: string }
+    run?: { event_id: number; job_id: string | null }
+  } {
+    const open = this.openMessage(token, { botId })
+    const run = open ? undefined : this.openRun(token, botId)
+    const at = open?.thread_id ?? run?.thread_id
+    if (at === undefined) throw replyTokenInvalid()
+    let conversation: ConversationRow
+    try {
+      conversation = this.botConversation(botId, at)
+    } catch {
       throw replyTokenInvalid()
     }
-    return t
+    return { conversation, ...(open ? { open } : {}), ...(run ? { run } : {}) }
+  }
+
+  /** The bot's conversation a reply token opens right now, or the refusal. */
+  conversationForKey(botId: string, token: string): ConversationRow {
+    return this.keyed(botId, token).conversation
   }
 
   /**
-   * The bot's message to a person. It must name one of the bot's threads and
-   * present the reply token of an open incoming message of that thread (or of
-   * a job's run, which opens its owner's main thread), so a bot cannot write
-   * into a thread it was not handed a key to.
+   * The bot's message to a person. It must present the reply token of an open
+   * incoming message (or of a job's run, which opens its owner's
+   * conversation): the token says whose conversation it goes into, so a bot
+   * cannot write to anyone it was not handed a key for.
    */
   reply(botId: string, req: ReplyRequest): Message {
     const done = req.done ?? true
     const attachments = req.attachment_ids ?? []
     if (new Set(attachments).size !== attachments.length) throw invalid()
     const out = this.tx(() => {
-      const t = this.botThread(botId, req.thread_id)
-      const open = this.openMessage(req.reply_token, { threadId: t.id })
-      const run = open ? undefined : this.openRun(req.reply_token, botId, t.id)
-      if (!open && !run) throw replyTokenInvalid()
+      const { conversation: t, open, run } = this.keyed(botId, req.reply_token)
       if (done) {
         // The close happens once, even if two final replies race.
         const closed = open
@@ -1662,7 +1491,6 @@ export class Store {
         this.markDelivered({
           person_id: t.person_id,
           bot_id: botId,
-          thread_id: t.id,
           message_id: open.id,
         })
         if (done) {
@@ -1677,10 +1505,6 @@ export class Store {
           .query("UPDATE chat_bot_events SET state = 'acked' WHERE id = ? AND state = 'claimed'")
           .run(run.event_id)
       }
-      if (t.archived_at !== null) {
-        this.db.query("UPDATE chat_threads SET archived_at = NULL WHERE id = ?").run(t.id)
-        this.emit(t.person_id, botId, "thread", { thread: this.threadView(t.id) })
-      }
       const message = this.message(id)
       this.emit(t.person_id, botId, "message", message)
       // A final reply reaches the phone of a person who is not watching.
@@ -1691,7 +1515,6 @@ export class Store {
           bot,
           title: bot,
           body: preview(req.text),
-          thread_id: t.id,
           message_id: id,
         })
       }
@@ -1702,15 +1525,16 @@ export class Store {
     return out.message
   }
 
-  threadRead(
+  /** The earlier messages of the conversation a reply token opens. */
+  historyRead(
     botId: string,
-    req: ThreadReadRequest,
-  ): { thread_id: string; messages: Message[]; older_cursor: string | null } {
-    const t = this.threadForKey(botId, req.thread_id, req.reply_token)
+    req: HistoryReadRequest,
+  ): { bot: string; messages: Message[]; older_cursor: string | null } {
+    const t = this.conversationForKey(botId, req.reply_token)
     const q: { limit?: number; before?: string } = {}
     if (req.limit !== undefined) q.limit = req.limit
     if (req.before !== undefined) q.before = req.before
-    return { thread_id: t.id, ...this.page(t.id, q) }
+    return { bot: t.bot, ...this.page(t.id, q) }
   }
 
   // ---- asks --------------------------------------------------------------
@@ -1772,7 +1596,7 @@ export class Store {
     this.expireAsks()
     const out = this.tx(() => {
       const to = this.askAddressee(botId, req)
-      const threadId = this.askFiledIn(botId, to.id, req.thread_id)
+      const conversation = this.conversationOf(to.id, botId)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)
         if (o.url === undefined || o.url === "") return { id: o.id, label }
@@ -1786,7 +1610,6 @@ export class Store {
           .query<
             { id: string },
             [
-              string | null,
               string,
               string | null,
               string,
@@ -1799,14 +1622,12 @@ export class Store {
               string,
             ]
           >(
-            `UPDATE chat_asks SET thread_id = COALESCE(?, thread_id), question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
+            `UPDATE chat_asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
                revision = revision + 1, updated_at = ?
              WHERE person_id = ? AND bot_id = ? AND dedupe_key = ? AND state = 'open'
                AND category <> 'permission' RETURNING id`,
           )
           .get(
-            // Asked again without a thread, the ask stays where it is.
-            req.thread_id === undefined ? null : threadId,
             question,
             req.why ?? null,
             category,
@@ -1834,7 +1655,7 @@ export class Store {
           id,
           to.id,
           botId,
-          threadId,
+          conversation,
           question,
           req.why ?? null,
           category,
@@ -1864,23 +1685,9 @@ export class Store {
       bot: ask.bot,
       title: ask.bot,
       body: preview(ask.question),
-      thread_id: ask.thread_id,
       ask_id: ask.id,
       category: ask.category,
     })
-  }
-
-  /**
-   * Where an ask is filed: the thread the bot named, which must be one of its
-   * threads with that person, or else their main thread.
-   */
-  private askFiledIn(botId: string, personId: string, threadId: string | undefined): string {
-    if (threadId === undefined) return this.ensureMainThread(personId, botId)
-    const t = this.botThread(botId, threadId)
-    if (t.person_id !== personId) {
-      throw invalid("That thread is not with the person you are asking.")
-    }
-    return t.id
   }
 
   private askAddressee(botId: string, req: AskRequest): { id: string; name: string } {
@@ -1952,14 +1759,14 @@ export class Store {
 
   /**
    * The bot is done with what an ask was about. Once per ask. Its note is
-   * recorded on the ask and posted as the bot's message in the thread the ask
-   * was filed on, where the person reads it.
+   * recorded on the ask and posted as the bot's message in its conversation
+   * with the person asked, where they read it.
    */
   askResolve(botId: string, req: AskResolveRequest): Ask {
     const out = this.tx(() => {
       const row = this.db
-        .query<{ id: string; person_id: string; thread_id: string }, [string, string]>(
-          `SELECT a.id, a.person_id, a.thread_id FROM chat_asks a
+        .query<{ id: string; person_id: string }, [string, string]>(
+          `SELECT a.id, a.person_id FROM chat_asks a
            JOIN chat_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
            WHERE a.id = ? AND a.bot_id = ? AND a.category <> 'permission'`,
         )
@@ -1985,7 +1792,7 @@ export class Store {
           `INSERT INTO chat_messages (id, thread_id, role, text, done, ask_id, created_at)
            VALUES (?, ?, 'bot', ?, 1, ?, ?)`,
         )
-        .run(messageId, row.thread_id, req.note, row.id, now)
+        .run(messageId, this.conversationOf(row.person_id, botId), req.note, row.id, now)
       this.emit(row.person_id, botId, "message", this.message(messageId))
       return { ask: this.announceAsk(row.id), personId: row.person_id }
     })
@@ -2091,50 +1898,6 @@ export class Store {
       .get(askId, personId)
     if (!row) throw notFound()
     return row
-  }
-
-  /**
-   * The ask's own discussion thread, made the first time it is asked for:
-   * titled from the question and started with the ask as its card shows it,
-   * so the main thread it was filed on is left alone. The same thread every
-   * time after, while it is not deleted; the person must still hold the bot.
-   */
-  askThread(personId: string, askId: string): Thread {
-    const out = this.tx(() => {
-      const row = this.personAsk(personId, askId)
-      if (row.discussion_thread_id) {
-        const kept = this.db
-          .query<{ id: string }, [string, string]>(
-            "SELECT id FROM chat_threads WHERE id = ? AND person_id = ?",
-          )
-          .get(row.discussion_thread_id, personId)
-        if (kept) return { thread: this.threadView(kept.id), made: false, botId: row.bot_id }
-      }
-      const now = this.iso()
-      const threadId = newId("t")
-      const title = oneLine(row.question).slice(0, 80)
-      this.db
-        .query(
-          "INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at) VALUES (?, ?, ?, 'thread', ?, ?)",
-        )
-        .run(threadId, personId, row.bot_id, title, now)
-      const text = row.why ? `${row.question}\n\n${row.why}` : row.question
-      this.db
-        .query(
-          `INSERT INTO chat_messages (id, thread_id, role, text, done, ask_id, created_at)
-           VALUES (?, ?, 'bot', ?, 1, ?, ?)`,
-        )
-        .run(newId("m"), threadId, text, row.id, now)
-      this.db
-        .query("UPDATE chat_asks SET discussion_thread_id = ?, updated_at = ? WHERE id = ?")
-        .run(threadId, now, row.id)
-      return { thread: this.threadView(threadId), made: true, botId: row.bot_id }
-    })
-    if (out.made) {
-      this.emit(personId, out.botId, "thread", { thread: out.thread })
-      this.wake("person", personId)
-    }
-    return out.thread
   }
 
   getAsk(personId: string, askId: string): Ask {
@@ -2303,7 +2066,7 @@ export class Store {
           id,
           owner.id,
           botId,
-          this.ensureMainThread(owner.id, botId),
+          this.conversationOf(owner.id, botId),
           `Allow ${tool}?`,
           oneLine(req.description).slice(0, Limits.why) || null,
           JSON.stringify(PERMISSION_OPTIONS),
@@ -2381,7 +2144,7 @@ const replyTokenInvalid = () =>
   new ApiError(
     403,
     "reply_token_invalid",
-    "That reply_token is not the key of an open message in this thread: it is wrong, already closed by a final reply, or older than six hours.",
+    "That reply_token is not the key of an open message: it is wrong, already closed by a final reply, or older than six hours.",
   )
 
 export const zoneInvalid = (zone: string) =>

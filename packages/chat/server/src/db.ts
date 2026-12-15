@@ -340,6 +340,48 @@ const migrations: readonly string[] = [
   `
   ALTER TABLE chat_jobs ADD COLUMN once_at INTEGER;
   `,
+  // One conversation per person and bot. Every side thread (one a person
+  // opened, or an ask's discussion) is folded into the person's conversation
+  // with that bot, made where there was none: its messages keep their seq, so
+  // they sit among the others by when they were written, each labelled with
+  // the side thread's title in moved_from. Its asks, deliveries, keys and
+  // files follow; nothing is deleted but the emptied side threads. Stream
+  // events written in the old shape go too: a client reloads what it missed.
+  `
+  ALTER TABLE chat_messages ADD COLUMN moved_from TEXT;
+  INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at)
+    SELECT 't_' || lower(hex(randomblob(12))), s.person_id, s.bot_id, 'main', '', MIN(s.created_at)
+    FROM chat_threads s
+    WHERE s.kind = 'thread' AND NOT EXISTS (
+      SELECT 1 FROM chat_threads m
+      WHERE m.person_id = s.person_id AND m.bot_id = s.bot_id AND m.kind = 'main')
+    GROUP BY s.person_id, s.bot_id;
+  CREATE TEMP TABLE chat_fold AS
+    SELECT s.id AS side, m.id AS main,
+      CASE WHEN trim(s.title) <> '' THEN s.title ELSE 'Untitled' END AS title
+    FROM chat_threads s
+    JOIN chat_threads m ON m.person_id = s.person_id AND m.bot_id = s.bot_id AND m.kind = 'main'
+    WHERE s.kind = 'thread';
+  UPDATE chat_messages SET
+      moved_from = (SELECT title FROM chat_fold WHERE side = chat_messages.thread_id),
+      client_id = NULL,
+      thread_id = (SELECT main FROM chat_fold WHERE side = chat_messages.thread_id)
+    WHERE thread_id IN (SELECT side FROM chat_fold);
+  UPDATE chat_asks SET thread_id = (SELECT main FROM chat_fold WHERE side = chat_asks.thread_id)
+    WHERE thread_id IN (SELECT side FROM chat_fold);
+  UPDATE chat_asks SET discussion_thread_id = NULL WHERE discussion_thread_id IS NOT NULL;
+  UPDATE chat_bot_events SET thread_id = (SELECT main FROM chat_fold WHERE side = chat_bot_events.thread_id)
+    WHERE thread_id IN (SELECT side FROM chat_fold);
+  UPDATE chat_event_tokens SET thread_id = (SELECT main FROM chat_fold WHERE side = chat_event_tokens.thread_id)
+    WHERE thread_id IN (SELECT side FROM chat_fold);
+  UPDATE chat_attachments SET thread_id = (SELECT main FROM chat_fold WHERE side = chat_attachments.thread_id)
+    WHERE thread_id IN (SELECT side FROM chat_fold);
+  UPDATE chat_notifications SET ref = (SELECT main FROM chat_fold WHERE side = chat_notifications.ref)
+    WHERE kind = 'message' AND ref IN (SELECT side FROM chat_fold);
+  DELETE FROM chat_threads WHERE id IN (SELECT side FROM chat_fold);
+  DROP TABLE chat_fold;
+  DELETE FROM chat_events WHERE type IN ('thread', 'message', 'message_state', 'attachment_removed');
+  `,
 ]
 
 /** Opens the database and brings its schema up to date. Safe on every start. */

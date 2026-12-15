@@ -37,8 +37,7 @@ type Props = Parameters<typeof HtmlScene.make<typeof BotPage>>[1]
 
 const props = (fields: Partial<Props> = {}): Props => ({
   bot: bot("stub"),
-  tab: "threads",
-  thread: null,
+  tab: "chat",
   terminal: terminal("t5"),
   state: "running",
   where: "devbox",
@@ -98,6 +97,22 @@ describe("BotPage", () => {
       }),
   )
 
+  it.effect("Fork, while its terminal runs, asks the shell for a new agent nested under it", () =>
+    Effect.gen(function* () {
+      const s = yield* page()
+      s.click(button("Fork")).emitted(BotPageEvents.RequestedFork())
+      // Folded, it is the ⋯ menu's.
+      s.props(props({ folded: ["fork"] }))
+        .expect(button("Fork"))
+        .toBeAbsent()
+      // Stopped, or with no live terminal, there is no session to fork.
+      const stopped = yield* page({ state: "stopped", terminal: null })
+      stopped.expect(button("Fork")).toBeAbsent()
+      const gone = yield* page({ terminal: terminal("t5", { live: false }) })
+      gone.expect(button("Fork")).toBeAbsent()
+    }),
+  )
+
   it.effect("its pane button shows its pane (its Files when it has no tabs), or hides it", () =>
     Effect.gen(function* () {
       const s = yield* page()
@@ -121,7 +136,7 @@ describe("BotPage", () => {
   it.effect("its picture and name open the view last picked, never Chat by name", () =>
     Effect.gen(function* () {
       const s = yield* page({ tab: "terminal" })
-      // The bare /bot/<name> resolves to the kept Chat or Terminal pick; /threads would overwrite it.
+      // The bare /bot/<name> resolves to the kept Chat or Terminal pick; /chat would overwrite it.
       s.expect(HtmlLocator.role("link", { name: "stub" })).toHaveAttribute("href", "/bot/stub")
     }),
   )

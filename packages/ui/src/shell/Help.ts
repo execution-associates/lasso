@@ -39,7 +39,7 @@ const groups: ReadonlyArray<{
       ["j / k", "Next or previous card"],
       ["1 to 9", "Pick that option on the card"],
       ["y / d", "Allow or deny, approve or decline"],
-      ["Enter", "Open the card's agent or thread"],
+      ["Enter", "Open the card's agent or bot"],
       ["n", "New agent"],
     ],
   },

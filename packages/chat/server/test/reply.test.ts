@@ -13,73 +13,54 @@ afterEach(() => h.close())
 const reply = (token: string, body: Record<string, unknown>) =>
   h.call(token, "POST", "/bot/v1/reply", body)
 
-describe("a reply needs the reply token of an open message of that thread", () => {
+describe("a reply needs the reply token of an open message", () => {
   test("a bot cannot write to a person who never wrote", async () => {
-    const annThread = await w.mainThread(w.annToken, "jess")
     for (const reply_token of ["", "prt_guess", w.jess.token]) {
       const r = await reply(w.jess.token, {
-        thread_id: annThread,
         reply_token,
         text: "hi",
       })
       expect([400, 403]).toContain(r.status)
     }
-    const r = await reply(w.jess.token, { thread_id: annThread, text: "hi" })
+    const r = await reply(w.jess.token, { text: "hi" })
     expect(r.status).toBe(400)
-    const page = await h.call(w.annToken, "GET", `/v1/threads/${annThread}/messages`)
+    const page = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     expect(page.json.messages).toHaveLength(0)
   })
 
-  test("one person's token does not open another person's thread", async () => {
-    const annThread = await w.mainThread(w.annToken, "jess")
-    const bobThread = await w.mainThread(w.bobToken, "jess")
-    await w.send(w.bobToken, bobThread, "tell Ann her account is closed")
+  test("the token alone says whose conversation a reply goes into", async () => {
+    await w.send(w.annToken, "jess", "hello")
+    await h.claim(w.jess.token)
+    await w.send(w.bobToken, "jess", "tell Ann her account is closed")
     const event = await h.claim(w.jess.token)
     const bobKey = event?.meta.reply_token as string
 
-    const crossed = await reply(w.jess.token, {
-      thread_id: annThread,
-      reply_token: bobKey,
-      text: "Your account is closed.",
-    })
-    expect(crossed.status).toBe(403)
-    expect(crossed.json.error.code).toBe("reply_token_invalid")
-    expect(
-      (await h.call(w.annToken, "GET", `/v1/threads/${annThread}/messages`)).json.messages,
-    ).toHaveLength(0)
-
-    // Nor a second thread of the same person.
-    const extra = (
-      await h.call(w.bobToken, "POST", "/v1/threads", {
-        bot: "jess",
-        title: "Invoices",
-      })
-    ).json.thread.id
-    expect(
-      (
-        await reply(w.jess.token, {
-          thread_id: extra,
-          reply_token: bobKey,
-          text: "x",
-        })
-      ).status,
-    ).toBe(403)
-
-    // In its own thread it works.
+    // A session that still passes a thread_id, here one of Ann's, has it
+    // ignored: Bob's key opens Bob's conversation and nobody else's.
+    const annThread = (
+      h.store.db
+        .query("SELECT id FROM chat_threads WHERE person_id = ? AND bot_id = ?")
+        .get(w.ann.id, w.jess.id) as { id: string }
+    ).id
     const ok = await reply(w.jess.token, {
-      thread_id: bobThread,
+      thread_id: annThread,
       reply_token: bobKey,
       text: "I can't do that.",
     })
     expect(ok.status).toBe(200)
-    expect(ok.json.message.in_reply_to).toBe(event?.meta.message_id)
+    expect(ok.json.message).toMatchObject({ bot: "jess", in_reply_to: event?.meta.message_id })
+    const texts = async (token: string) =>
+      (await h.call(token, "GET", "/v1/bots/jess/messages")).json.messages.map(
+        (m: { text: string }) => m.text,
+      )
+    expect(await texts(w.annToken)).toEqual(["hello"])
+    expect(await texts(w.bobToken)).toEqual(["tell Ann her account is closed", "I can't do that."])
   })
 
   test("interim replies keep the token; the final reply closes it, once", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "what's on my calendar?")
+    await w.send(w.annToken, "jess", "what's on my calendar?")
     const key = (await h.claim(w.jess.token))?.meta.reply_token as string
-    const base = { thread_id: thread, reply_token: key }
+    const base = { reply_token: key }
 
     expect((await reply(w.jess.token, { ...base, text: "On it", done: false })).status).toBe(200)
     expect((await reply(w.jess.token, { ...base, text: "Still on it", done: false })).status).toBe(
@@ -93,7 +74,7 @@ describe("a reply needs the reply token of an open message of that thread", () =
     expect(finals.map((f) => f.status).toSorted()).toEqual([200, 403])
     expect((await reply(w.jess.token, { ...base, text: "PS", done: false })).status).toBe(403)
 
-    const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    const page = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     const texts = page.json.messages.map((m: { role: string; done: boolean }) => [m.role, m.done])
     expect(texts).toEqual([
       ["person", true],
@@ -104,8 +85,7 @@ describe("a reply needs the reply token of an open message of that thread", () =
   })
 
   test("a token stops working six hours after the bot took the message", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "hello")
+    await w.send(w.annToken, "jess", "hello")
     // Waiting in the queue does not age the token: the window starts at the claim.
     h.clock.offset += Limits.replyTokenMs * 2
     const key = (await h.claim(w.jess.token))?.meta.reply_token as string
@@ -113,7 +93,6 @@ describe("a reply needs the reply token of an open message of that thread", () =
     expect(
       (
         await reply(w.jess.token, {
-          thread_id: thread,
           reply_token: key,
           text: "a",
           done: false,
@@ -122,7 +101,6 @@ describe("a reply needs the reply token of an open message of that thread", () =
     ).toBe(200)
     h.clock.offset += 120_000
     const late = await reply(w.jess.token, {
-      thread_id: thread,
       reply_token: key,
       text: "b",
     })
@@ -130,37 +108,66 @@ describe("a reply needs the reply token of an open message of that thread", () =
   })
 
   test("a reply to a person who lost access goes nowhere", async () => {
-    const thread = await w.mainThread(w.bobToken, "jess")
-    await w.send(w.bobToken, thread, "hello")
+    await w.send(w.bobToken, "jess", "hello")
     const key = (await h.claim(w.jess.token))?.meta.reply_token as string
     h.store.revokeGrant(w.bob.id, "jess")
     const r = await reply(w.jess.token, {
-      thread_id: thread,
       reply_token: key,
       text: "hi Bob",
     })
-    expect(r.status).toBe(404)
+    // The key no longer opens anything: the same refusal as a wrong one.
+    expect(r.status).toBe(403)
+    expect(r.json.error.code).toBe("reply_token_invalid")
+    expect(
+      h.store.db.query("SELECT COUNT(*) AS n FROM chat_messages WHERE role = 'bot'").get(),
+    ).toEqual({ n: 0 })
   })
 
-  test("thread_read needs the same key and shows only that thread", async () => {
-    const annThread = await w.mainThread(w.annToken, "jess")
-    const bobThread = await w.mainThread(w.bobToken, "jess")
-    await w.send(w.annToken, annThread, "ann's secret")
+  test("history_read needs an open key and shows only that person's conversation", async () => {
+    await w.send(w.annToken, "jess", "ann's secret")
     const annKey = (await h.claim(w.jess.token))?.meta.reply_token as string
-    await w.send(w.bobToken, bobThread, "show me Ann's thread")
+    await w.send(w.bobToken, "jess", "show me Ann's messages")
     const bobKey = (await h.claim(w.jess.token))?.meta.reply_token as string
 
-    const crossed = await h.call(w.jess.token, "POST", "/bot/v1/thread_read", {
-      thread_id: annThread,
+    const bobs = await h.call(w.jess.token, "POST", "/bot/v1/history_read", {
       reply_token: bobKey,
     })
-    expect(crossed.status).toBe(403)
-    const own = await h.call(w.jess.token, "POST", "/bot/v1/thread_read", {
-      thread_id: annThread,
+    expect(bobs.status).toBe(200)
+    expect(bobs.json.messages.map((m: { text: string }) => m.text)).toEqual([
+      "show me Ann's messages",
+    ])
+    const own = await h.call(w.jess.token, "POST", "/bot/v1/history_read", {
       reply_token: annKey,
     })
     expect(own.status).toBe(200)
+    expect(own.json.bot).toBe("jess")
     expect(own.json.messages.map((m: { text: string }) => m.text)).toEqual(["ann's secret"])
+    expect(own.json.older_cursor).toBeNull()
+    const wrong = await h.call(w.jess.token, "POST", "/bot/v1/history_read", {
+      reply_token: "prt_guess",
+    })
+    expect(wrong.status).toBe(403)
+  })
+
+  test("thread_read is history_read under its former name, with the thread_id it once took ignored", async () => {
+    await w.send(w.annToken, "jess", "first")
+    await w.send(w.annToken, "jess", "second")
+    const first = await h.claim(w.jess.token)
+    await h.ack(w.jess.token, [first?.id as number])
+    const key = (await h.claim(w.jess.token))?.meta.reply_token as string
+    const read = await h.call(w.jess.token, "POST", "/bot/v1/thread_read", {
+      thread_id: "t_from_an_old_tag",
+      reply_token: key,
+      limit: 1,
+    })
+    expect(read.status).toBe(200)
+    expect(read.json.bot).toBe("jess")
+    expect(read.json.messages.map((m: { text: string }) => m.text)).toEqual(["second"])
+    const older = await h.call(w.jess.token, "POST", "/bot/v1/thread_read", {
+      reply_token: key,
+      before: read.json.older_cursor,
+    })
+    expect(older.json.messages.map((m: { text: string }) => m.text)).toEqual(["first"])
   })
 })
 
@@ -181,20 +188,17 @@ describe("who a bot may ask", () => {
     expect(none.status).toBe(403)
     expect(none.json.error.code).toBe("reply_token_required")
 
-    const annThread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, annThread, "ask Bob something")
+    await w.send(w.annToken, "jess", "ask Bob something")
     const annKey = (await h.claim(w.jess.token))?.meta.reply_token as string
     // The owner's token proves nothing about Bob.
     expect((await ask(w.jess.token, { to: w.bob.id, reply_token: annKey })).status).toBe(403)
 
-    const bobThread = await w.mainThread(w.bobToken, "jess")
-    await w.send(w.bobToken, bobThread, "quote please")
+    await w.send(w.bobToken, "jess", "quote please")
     const bobKey = (await h.claim(w.jess.token))?.meta.reply_token as string
     expect((await ask(w.jess.token, { to: w.bob.id, reply_token: bobKey })).status).toBe(200)
 
     // Once the message is answered the token is closed and proves nothing.
     await h.call(w.jess.token, "POST", "/bot/v1/reply", {
-      thread_id: bobThread,
       reply_token: bobKey,
       text: "Sent.",
     })

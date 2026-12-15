@@ -129,17 +129,13 @@ function voiceWorld() {
   const chat = async (request: Request, rest: string) => {
     const body = request.method === "GET" ? "" : await request.text()
     chatCalls.push(`${request.method} ${rest} ${body}`)
-    if (rest === "/threads" && request.method === "GET") {
-      return Response.json({ threads: [{ id: "t_j", bot: "jessica", kind: "main" }] })
-    }
-    if (rest === "/threads" && request.method === "POST") {
-      return Response.json({ thread: { id: "t_new", bot: "olivia", kind: "main" } })
-    }
-    if (rest.startsWith("/threads/t_j/messages") && request.method === "GET") {
+    if (rest.startsWith("/bots/jessica/messages") && request.method === "GET") {
       return Response.json({
+        bot: "jessica",
         messages: [
           { role: "person", text: "hi", created_at: "x", done: true },
           { role: "bot", text: "hello", created_at: "y", done: true },
+          { role: "bot", text: "booked", created_at: "z", done: true, moved_from: "Travel" },
         ],
         older_cursor: null,
       })
@@ -234,18 +230,20 @@ test("notify pushes to the devices that take agents' notifications, titled by it
   expect((await tool("notify", { message: " " })).error).toBe(true)
 })
 
-test("a bot's chat: send_bot writes in its main thread, read_bot_chat shows it and what it asks, answer_bot answers by label", async () => {
+test("a bot's chat: send_bot writes in its conversation, read_bot_chat shows it and what it asks, answer_bot answers by label", async () => {
   const { tool, chatCalls } = voiceWorld()
   expect((await tool("send_bot", { name: "Jessica", text: "hi" })).json()).toMatchObject({
     sent: true,
-    thread: "t_j",
+    bot: "jessica",
   })
-  expect(chatCalls.at(-1)).toBe('POST /threads/t_j/messages {"text":"hi"}')
-  // A bot with no thread yet gets its main one.
-  await tool("send_bot", { name: "olivia", text: "yo" })
-  expect(chatCalls).toContain('POST /threads {"bot":"olivia"}')
+  expect(chatCalls.at(-1)).toBe('POST /bots/jessica/messages {"text":"hi"}')
   const read = (await tool("read_bot_chat", { name: "jessica" })).json()
-  expect(read.messages.map((one: { from: string }) => one.from)).toEqual(["person", "jessica"])
+  expect(read.messages.map((one: { from: string }) => one.from)).toEqual([
+    "person",
+    "jessica",
+    "jessica",
+  ])
+  expect(read.messages[2].moved_from).toBe("Travel")
   expect(read.pending).toEqual([
     { id: "ask_1", question: "Pay it?", options: ["Pay now", "Hold"], answer_in_words: true },
   ])

@@ -186,8 +186,6 @@ export const AppModel = Schema.Struct({
   quietOpen: Schema.Boolean,
   /** Done shows everything it holds, not only the last week's few. */
   doneAll: Schema.Boolean,
-  /** Now's Threads shows every open thread, not only the newest few. */
-  threadsAll: Schema.Boolean,
   notice: Schema.NullOr(Notice),
   /** New asks raised at the corner of the screen, oldest first. */
   toasts: Schema.Array(Toast),
@@ -223,7 +221,7 @@ export const AppModel = Schema.Struct({
   focusCard: Schema.Number,
   /** Collapsed commands on cards that the person expanded, by card; `ask-min:<id>` is an ask minimized in its agent's Chat. */
   expanded: Schema.Record(Schema.String, Schema.Boolean),
-  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`; `bot-threads:<name>` is a bot's threads shown. Kept by lasso. */
+  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. Kept by lasso. */
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
   help: Schema.Boolean,
@@ -409,8 +407,8 @@ export const viewOf = (
 export const botViewKey = (name: string) => `bot:${name}`
 
 /** The tab a bot opens on: its last pick of Chat or Terminal, and Chat on a phone or before any pick. */
-export const botViewOf = (model: AppModel, name: string): "threads" | "terminal" =>
-  !model.narrow && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "threads"
+export const botViewOf = (model: AppModel, name: string): "chat" | "terminal" =>
+  !model.narrow && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "chat"
 
 /** The programs whose conversation lasso reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
 export const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])

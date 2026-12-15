@@ -12,7 +12,7 @@ import {
   Limits,
   PermissionRequest,
   ReplyRequest,
-  ThreadReadRequest,
+  HistoryReadRequest,
   WatchReport,
 } from "@lasso/chat-protocol"
 import type { Schema } from "effect"
@@ -305,14 +305,13 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
       case "permission_request":
         return json(200, store.permissionRequest(auth.botId, await body(req, PermissionRequest)))
       case "attachments": {
-        // A reply's file, sent ahead of it. The thread and its key ride in
-        // headers so that the body is the file and nothing else.
-        const thread = req.headers.get("x-lasso-chat-thread") ?? ""
+        // A reply's file, sent ahead of it. Its key rides in a header so
+        // that the body is the file and nothing else.
         const key = req.headers.get("x-lasso-chat-reply-token") ?? ""
-        if (!thread || !key) throw invalid()
+        if (!key) throw invalid()
         const data = await bytes(req, store.files.maxBytes)
         return json(201, {
-          attachment: store.files.botUpload(auth.botId, thread, key, data, fileName(req)),
+          attachment: store.files.botUpload(auth.botId, key, data, fileName(req)),
         })
       }
     }
@@ -350,8 +349,10 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         return json(200, {
           ask: store.askResolve(auth.botId, await body(req, AskResolveRequest)),
         })
+      case "history_read":
+      // A session started before history_read calls it by its former name.
       case "thread_read":
-        return json(200, store.threadRead(auth.botId, await body(req, ThreadReadRequest)))
+        return json(200, store.historyRead(auth.botId, await body(req, HistoryReadRequest)))
     }
     throw notFound()
   }

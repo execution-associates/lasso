@@ -41,8 +41,8 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 8000) => {
     await Bun.sleep(25)
   }
 }
-const states = async (thread: string) =>
-  (await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)).json.messages
+const states = async () =>
+  (await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)).json.messages
     .filter((m: any) => m.role === "person")
     .map((m: any) => `${m.text}:${m.state}`)
 /** Everything a relay hands over in `ms`, in order. */
@@ -78,18 +78,16 @@ const rpc = (method: string, params: unknown, more: { relay?: string; session?: 
 
 describe("a relay that comes and goes", () => {
   test("what was sent while no relay was there arrives when one connects", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "one")
-    await w.send(w.annToken, thread, "two")
-    expect(await states(thread)).toEqual(["one:queued", "two:queued"])
+    await w.send(w.annToken, "jess", "one")
+    await w.send(w.annToken, "jess", "two")
+    expect(await states()).toEqual(["one:queued", "two:queued"])
     const c = await relay()
     expect(await drain(c, 1500)).toEqual(["one", "two"])
-    expect(await states(thread)).toEqual(["one:delivered", "two:delivered"])
+    expect(await states()).toEqual(["one:delivered", "two:delivered"])
   })
 
   test("an event a dead relay was handed and never confirmed is delivered again by the next one", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "held by the dead one")
+    await w.send(w.annToken, "jess", "held by the dead one")
     // A session that took the event and died before it said so.
     const lost = await h.claim(w.jess.token, "session-that-died")
     expect(lost?.content).toBe("held by the dead one")
@@ -97,12 +95,11 @@ describe("a relay that comes and goes", () => {
     const first = await relay()
     const again = await first.next()
     expect(again.content).toBe("held by the dead one")
-    // A fresh key: the dead session's no longer opens the thread.
+    // A fresh key: the dead session's no longer opens the conversation.
     expect(again.meta.reply_token).not.toBe(lost?.meta.reply_token)
     expect(
       (
         await first.tool("reply", {
-          thread_id: thread,
           reply_token: lost?.meta.reply_token,
           text: "x",
         })
@@ -112,11 +109,10 @@ describe("a relay that comes and goes", () => {
     // The relay itself is restarted mid-conversation: what comes next reaches the new one, once.
     await first.close()
     channels.length = 0
-    await w.send(w.annToken, thread, "after the restart")
+    await w.send(w.annToken, "jess", "after the restart")
     const second = await relay()
     expect(await drain(second, 1500)).toEqual(["after the restart"])
     const reply = await second.tool("reply", {
-      thread_id: thread,
       reply_token: again.meta.reply_token,
       text: "Still here.",
     })
@@ -124,14 +120,13 @@ describe("a relay that comes and goes", () => {
   })
 
   test("a second relay for the same bot takes over, as a restarted channel does", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     const first = await relay()
-    await w.send(w.annToken, thread, "to the first")
+    await w.send(w.annToken, "jess", "to the first")
     expect((await first.next()).content).toBe("to the first")
 
     const second = await relay()
     await until(() => first.stderr().includes("another session for this bot connected"))
-    await w.send(w.annToken, thread, "to whoever holds the bot")
+    await w.send(w.annToken, "jess", "to whoever holds the bot")
     expect((await second.next()).content).toBe("to whoever holds the bot")
     await expect(first.next(500)).rejects.toThrow()
     // The one that was replaced still answers its session's tool calls.
@@ -141,12 +136,11 @@ describe("a relay that comes and goes", () => {
 
 describe("a server that goes away and comes back", () => {
   test("the stdio side stays alive, and no event is lost or delivered twice", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     const c = await relay()
-    await w.send(w.annToken, thread, "before")
+    await w.send(w.annToken, "jess", "before")
     const before = await c.next()
     expect(before.content).toBe("before")
-    await until(async () => (await states(thread))[0] === "before:delivered")
+    await until(async () => (await states())[0] === "before:delivered")
 
     await h.down()
     // Claude Code keeps talking to the relay: the handshake's answers are remembered…
@@ -155,7 +149,6 @@ describe("a server that goes away and comes back", () => {
     expect(listed.tools[0]?.["_meta"]).toEqual({ "anthropic/alwaysLoad": true })
     // …and a tool call says plainly that nothing happened.
     const offline = await c.tool("reply", {
-      thread_id: thread,
       reply_token: before.meta.reply_token,
       text: "Are you there?",
     })
@@ -165,37 +158,35 @@ describe("a server that goes away and comes back", () => {
 
     h.up()
     // Sent the moment it is back, before the relay has found it again.
-    await w.send(w.annToken, thread, "after one")
-    await w.send(w.annToken, thread, "after two")
+    await w.send(w.annToken, "jess", "after one")
+    await w.send(w.annToken, "jess", "after two")
     expect(await drain(c, 6000)).toEqual(["after one", "after two"])
-    expect(await states(thread)).toEqual([
+    expect(await states()).toEqual([
       "before:delivered",
       "after one:delivered",
       "after two:delivered",
     ])
     // The reply that failed was never stored; the same key still answers.
     const retried = await c.tool("reply", {
-      thread_id: thread,
       reply_token: before.meta.reply_token,
       text: "Back now.",
     })
     expect(retried.isError).toBe(false)
-    const bots = (await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)).json.messages
+    const bots = (await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)).json.messages
       .filter((m: any) => m.role === "bot")
       .map((m: any) => m.text)
     expect(bots).toEqual(["Back now."])
   }, 30_000)
 
   test("an event in flight when the server died is delivered once it is back, exactly once", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     // The relay is connected but Claude Code has not listed the tools: nothing is handed over yet.
     const c = await relay({ list: false })
-    await w.send(w.annToken, thread, "caught in the restart")
+    await w.send(w.annToken, "jess", "caught in the restart")
     await h.down()
     h.up()
     await c.client.listTools()
     expect(await drain(c, 6000)).toEqual(["caught in the restart"])
-    expect(await states(thread)).toEqual(["caught in the restart:delivered"])
+    expect(await states()).toEqual(["caught in the restart:delivered"])
     // And a watch's run still works on the new server, with the same relay.
     const job = await c.tool("job_create", {
       name: "echo",
@@ -298,27 +289,55 @@ describe("Claude Code over HTTP, with no relay", () => {
   }
 
   test("a message arrives as a channel event and reply answers it", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     const c = await connect()
     expect(c.client.getServerCapabilities()?.experimental?.["claude/channel"]).toEqual({})
     expect(c.client.getInstructions()).toContain("reply_token")
-    await w.send(w.annToken, thread, "over http")
+    await w.send(w.annToken, "jess", "over http")
     await until(() => c.received.length === 1)
     const e = c.received[0] as ChannelEvent
     expect(e.content).toBe("over http")
     expect(e.meta).toMatchObject({ event: "message", person: "Ann", is_owner: "true" })
     const reply = await c.tool("reply", {
-      thread_id: e.meta.thread_id,
       reply_token: e.meta.reply_token,
       text: "Got it.",
     })
     expect(reply.isError).toBe(false)
-    expect(await states(thread)).toEqual(["over http:delivered"])
+    expect(await states()).toEqual(["over http:delivered"])
     expect((await h.call(w.annToken, "GET", "/v1/bots")).json.bots[0].connected).toBe(true)
   })
 
+  test("a session that still sends thread_id, and calls thread_read, keeps working", async () => {
+    const c = await connect()
+    await w.send(w.annToken, "jess", "first")
+    await until(() => c.received.length === 1)
+    const e = c.received[0] as ChannelEvent
+    const stray = { thread_id: "t_from_an_old_tag", reply_token: e.meta.reply_token }
+
+    const history = await c.tool("thread_read", stray)
+    expect(history.isError).toBe(false)
+    const read = JSON.parse(history.text)
+    expect(read.bot).toBe("jess")
+    expect(read.messages.map((m: any) => m.text)).toEqual(["first"])
+
+    const asked = await c.tool("ask", {
+      thread_id: "t_from_an_old_tag",
+      question: "Go ahead?",
+      dedupe_key: "go-ahead",
+    })
+    expect(asked.isError).toBe(false)
+    expect((await h.call(w.annToken, "GET", "/v1/asks")).json.asks).toHaveLength(1)
+
+    const reply = await c.tool("reply", { ...stray, text: "Done." })
+    expect(reply.isError).toBe(false)
+    const page = (await h.call(w.annToken, "GET", "/v1/bots/jess/messages")).json
+    expect(page.bot).toBe("jess")
+    expect(page.messages.map((m: any) => [m.role, m.text, m.bot])).toEqual([
+      ["person", "first", "jess"],
+      ["bot", "Done.", "jess"],
+    ])
+  })
+
   test("with nothing beside the bot, files stay where they are and a watch does not run", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     const c = await connect()
     const up = await fetch(`${h.url}/v1/attachments`, {
       method: "POST",
@@ -326,7 +345,7 @@ describe("Claude Code over HTTP, with no relay", () => {
       body: "some notes",
     })
     const id = ((await up.json()) as any).attachment.id
-    await h.call(w.annToken, "POST", `/v1/threads/${thread}/messages`, {
+    await h.call(w.annToken, "POST", `/v1/bots/jess/messages`, {
       text: "see file",
       attachments: [id],
     })
@@ -334,7 +353,6 @@ describe("Claude Code over HTTP, with no relay", () => {
     const e = c.received[0] as ChannelEvent
     expect(e.meta).toMatchObject({ attachments: "1", attachment_1_error: "not saved" })
     const sent = await c.tool("reply", {
-      thread_id: e.meta.thread_id,
       reply_token: e.meta.reply_token,
       text: "here",
       attachments: ["report.pdf"],

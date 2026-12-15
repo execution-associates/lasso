@@ -311,21 +311,17 @@ describe("provisioning a bot without the CLI", () => {
     h.store.grant(ann.id, "jess", true)
     h.store.grant(ann.id, "other", true)
     const device = h.store.addDevice(ann.id)
-    const threads = (await h.call(device.token, "GET", "/v1/threads")).json.threads
-    const jessThread = threads.find((t: any) => t.bot === "jess").id
-    const otherThread = threads.find((t: any) => t.bot === "other").id
-
     const up = await fetch(`${h.url}/v1/attachments`, {
       method: "POST",
       headers: { Authorization: `Bearer ${device.token}` },
       body: "some notes",
     })
     const file = ((await up.json()) as any).attachment.id
-    await h.call(device.token, "POST", `/v1/threads/${jessThread}/messages`, {
+    await h.call(device.token, "POST", "/v1/bots/jess/messages", {
       text: "hi jess",
       attachments: [file],
     })
-    await h.call(device.token, "POST", `/v1/threads/${otherThread}/messages`, { text: "hi other" })
+    await h.call(device.token, "POST", "/v1/bots/other/messages", { text: "hi other" })
     await h.call(jess.token, "POST", "/bot/v1/ask", { question: "Yes?" })
     await h.call(jess.token, "POST", "/bot/v1/job_create", {
       name: "j",
@@ -338,9 +334,7 @@ describe("provisioning a bot without the CLI", () => {
 
     expect((await admin("DELETE", "/bots/jess")).json).toEqual({ deleted: true })
     expect((await h.call(jess.token, "GET", "/bot/v1/config")).status).toBe(401)
-    expect((await h.call(device.token, "GET", `/v1/threads/${jessThread}/messages`)).status).toBe(
-      404,
-    )
+    expect((await h.call(device.token, "GET", "/v1/bots/jess/messages")).status).toBe(404)
     expect((await h.call(device.token, "GET", "/v1/asks?state=all")).json.asks).toEqual([])
     expect(existsSync(join(files, file))).toBe(false)
     const count = (table: string) =>
@@ -352,7 +346,7 @@ describe("provisioning a bot without the CLI", () => {
 
     // The other bot, the person and their device are as they were.
     expect((await h.call(other.token, "GET", "/bot/v1/config")).status).toBe(200)
-    const kept = await h.call(device.token, "GET", `/v1/threads/${otherThread}/messages`)
+    const kept = await h.call(device.token, "GET", "/v1/bots/other/messages")
     expect(kept.json.messages.map((m: any) => m.text)).toEqual(["hi other"])
     expect((await admin("GET", "/overview")).json.bots.map((b: any) => b.name)).toEqual(["other"])
     // The name is free again.

@@ -7,7 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
-import { openOptionLink, ThreadAnswer } from "./domain/chat.ts"
+import { openOptionLink } from "./domain/chat.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
@@ -157,66 +157,6 @@ export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
         })
       : AppMessage.LostAsks({ absent: read.absent })
   }),
-)
-
-export const LoadThreads = Command.make("app/LoadThreads", {}, () =>
-  Effect.promise(async () => {
-    const read = await client.loadThreads()
-    return read.ok ? AppMessage.LoadedThreads({ threads: read.value }) : Component.noop
-  }),
-)
-
-const decodeThreadAnswer = Schema.decodeUnknownSync(ThreadAnswer)
-
-/**
- * One change to a thread from a menu outside its bot's page (Now's rows):
- * `PATCH` for a title or archiving, the naming model's `POST` for "Name with AI".
- */
-export const ChangeThread = Command.make(
-  "app/ChangeThread",
-  {
-    args: {
-      id: Schema.String,
-      change: Schema.Literals(["rename", "name", "archive"]),
-      title: Schema.String,
-    },
-  },
-  ({ id, change, title }) =>
-    Effect.promise(async () => {
-      const path =
-        change === "name"
-          ? `/api/thread-names/${encodeURIComponent(id)}`
-          : `/api/chat/threads/${encodeURIComponent(id)}`
-      const answer =
-        change === "name"
-          ? await request("POST", path, {})
-          : await request("PATCH", path, change === "archive" ? { archived: true } : { title })
-      const failed = change === "archive" ? "archive" : change === "name" ? "name" : "rename"
-      if (!answer.ok)
-        return AppMessage.Noticed({ text: `Could not ${failed} it: ${answer.reason}` })
-      try {
-        return AppMessage.ChangedThread({ thread: decodeThreadAnswer(answer.body).thread })
-      } catch {
-        return AppMessage.Noticed({ text: "lasso's answer made no sense" })
-      }
-    }),
-)
-
-/** Opens a new thread with a bot (its rail row's menu); chat names it from what is said first. */
-export const NewThread = Command.make(
-  "app/NewThread",
-  { args: { bot: Schema.String } },
-  ({ bot }) =>
-    Effect.promise(async () => {
-      const answer = await request("POST", "/api/chat/threads", { bot })
-      if (!answer.ok)
-        return AppMessage.Noticed({ text: `Could not open a thread: ${answer.reason}` })
-      try {
-        return AppMessage.OpenedThread({ thread: decodeThreadAnswer(answer.body).thread })
-      } catch {
-        return AppMessage.Noticed({ text: "lasso's answer made no sense" })
-      }
-    }),
 )
 
 const AppearanceAnswer = Schema.Struct({
@@ -1214,24 +1154,6 @@ export const LoadSdkStream = Command.make(
         busy: body.busy === true,
         error: typeof body.error === "string" ? body.error : null,
       })
-    }),
-)
-
-/** An ask's own thread, made the first time: where its card's Open thread goes. */
-export const OpenAskThread = Command.make(
-  "app/OpenAskThread",
-  { args: { ask: Schema.String } },
-  ({ ask }) =>
-    Effect.promise(async () => {
-      const answer = await request("POST", `/api/chat/asks/${encodeURIComponent(ask)}/thread`)
-      const thread = answer.ok
-        ? (answer.body as { thread?: { id?: unknown; bot?: unknown } }).thread
-        : undefined
-      return typeof thread?.id === "string" && typeof thread.bot === "string"
-        ? AppMessage.GotAskThread({ bot: thread.bot, thread: thread.id })
-        : AppMessage.Noticed({
-            text: `The ask's thread did not open: ${answer.ok ? "lasso's answer made no sense" : answer.reason}`,
-          })
     }),
 )
 

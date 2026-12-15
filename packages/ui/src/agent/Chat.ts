@@ -608,7 +608,7 @@ const Disclosure = (
     )
 }
 
-/** Each tool kind's glyph; a bot thread's activity row draws the same. */
+/** Each tool kind's glyph. */
 export const toolIcon: Record<ToolKind, IconName> = {
   command: "tool-command",
   read: "tool-read",

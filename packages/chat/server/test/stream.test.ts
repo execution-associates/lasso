@@ -11,17 +11,15 @@ afterEach(() => h.close())
 
 describe("GET /v1/stream", () => {
   test("starts at now, carries a person's own events, and nobody else's", async () => {
-    const annThread = await w.mainThread(w.annToken, "jess")
-    const bobThread = await w.mainThread(w.bobToken, "jess")
-    await w.send(w.annToken, annThread, "before the stream")
+    await w.send(w.annToken, "jess", "before the stream")
 
     const s = await openStream(h.url, w.annToken)
     const hello = await s.next()
     expect(hello.event).toBe("hello")
     expect(hello.id).toBeUndefined()
 
-    await w.send(w.bobToken, bobThread, "bob's business")
-    const sent = await w.send(w.annToken, annThread, "after the stream")
+    await w.send(w.bobToken, "jess", "bob's business")
+    const sent = await w.send(w.annToken, "jess", "after the stream")
     const e = await s.next()
     expect(e.event).toBe("message")
     expect(e.data.id).toBe(sent.id)
@@ -41,11 +39,10 @@ describe("GET /v1/stream", () => {
   })
 
   test("Last-Event-ID replays what was missed, once, then goes live", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    const page = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     const cursor = page.json.events_cursor as string
-    const one = await w.send(w.annToken, thread, "one")
-    const two = await w.send(w.annToken, thread, "two")
+    const one = await w.send(w.annToken, "jess", "one")
+    const two = await w.send(w.annToken, "jess", "two")
 
     const s = await openStream(h.url, w.annToken, cursor)
     expect((await s.next()).data.events_cursor).toBe(cursor)
@@ -58,7 +55,7 @@ describe("GET /v1/stream", () => {
     const resumed = await openStream(h.url, w.annToken, first.id)
     await resumed.next()
     expect((await resumed.next()).data.id).toBe(two.id)
-    const three = await w.send(w.annToken, thread, "three")
+    const three = await w.send(w.annToken, "jess", "three")
     expect((await resumed.next()).data.id).toBe(three.id)
     resumed.close()
   })
@@ -88,10 +85,8 @@ describe("GET /v1/stream", () => {
   })
 
   test("events of a bot the person lost are not replayed", async () => {
-    const thread = await w.mainThread(w.bobToken, "jess")
-    const other = await w.mainThread(w.bobToken, "other")
-    await w.send(w.bobToken, thread, "to jess")
-    const kept = await w.send(w.bobToken, other, "to other")
+    await w.send(w.bobToken, "jess", "to jess")
+    const kept = await w.send(w.bobToken, "other", "to other")
     h.store.revokeGrant(w.bob.id, "jess")
     const s = await openStream(h.url, w.bobToken, "0")
     await s.next()
@@ -101,40 +96,36 @@ describe("GET /v1/stream", () => {
   })
 
   test("history pages are oldest first and page backwards", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    for (const n of [1, 2, 3, 4, 5]) await w.send(w.annToken, thread, `m${n}`)
+    for (const n of [1, 2, 3, 4, 5]) await w.send(w.annToken, "jess", `m${n}`)
     const texts = (r: { json: any }) => r.json.messages.map((m: { text: string }) => m.text)
-    const newest = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages?limit=2`)
+    const newest = await h.call(w.annToken, "GET", `/v1/bots/jess/messages?limit=2`)
     expect(texts(newest)).toEqual(["m4", "m5"])
     const older = await h.call(
       w.annToken,
       "GET",
-      `/v1/threads/${thread}/messages?limit=2&before=${newest.json.older_cursor}`,
+      `/v1/bots/jess/messages?limit=2&before=${newest.json.older_cursor}`,
     )
     expect(texts(older)).toEqual(["m2", "m3"])
     const oldest = await h.call(
       w.annToken,
       "GET",
-      `/v1/threads/${thread}/messages?limit=2&before=${older.json.older_cursor}`,
+      `/v1/bots/jess/messages?limit=2&before=${older.json.older_cursor}`,
     )
     expect(texts(oldest)).toEqual(["m1"])
     expect(oldest.json.older_cursor).toBeNull()
     const after = await h.call(
       w.annToken,
       "GET",
-      `/v1/threads/${thread}/messages?after=${older.json.messages[1].cursor}`,
+      `/v1/bots/jess/messages?after=${older.json.messages[1].cursor}`,
     )
     expect(texts(after)).toEqual(["m4", "m5"])
-    expect((await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages?limit=0`)).status).toBe(
-      400,
-    )
+    expect((await h.call(w.annToken, "GET", `/v1/bots/jess/messages?limit=0`)).status).toBe(400)
   })
 
   test("client_id makes a send idempotent", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     const body = { text: "once", client_id: "7b1c-1" }
-    const first = await h.call(w.annToken, "POST", `/v1/threads/${thread}/messages`, body)
-    const again = await h.call(w.annToken, "POST", `/v1/threads/${thread}/messages`, body)
+    const first = await h.call(w.annToken, "POST", "/v1/bots/jess/messages", body)
+    const again = await h.call(w.annToken, "POST", "/v1/bots/jess/messages", body)
     expect(first.status).toBe(202)
     expect(again.status).toBe(200)
     expect(again.json.replayed).toBe(true)

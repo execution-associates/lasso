@@ -1,4 +1,4 @@
-// Chat, inside lasso: bots' inboxes, people, threads, asks and jobs, on
+// Chat, inside lasso: bots' inboxes, people, conversations, asks and jobs, on
 // lasso's own database and served by lasso's own listeners. Nothing goes
 // over the network between them: lasso's UI reaches chat's People API as
 // the administrator, the relay beside each bot reaches the bot API with the

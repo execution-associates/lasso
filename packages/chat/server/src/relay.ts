@@ -30,7 +30,7 @@ import {
   JobUpdateRequest,
   PermissionRequest,
   type ReplyToolInput,
-  ThreadReadRequest,
+  HistoryReadRequest,
   toolInputSchema,
   WatchReport,
   type WatchRun,
@@ -72,13 +72,13 @@ export interface Relay {
 
 const descriptions: Record<BotToolName, string> = {
   reply:
-    "Send a message to the person whose message you are answering (or, for a job, to your owner). Pass the thread_id and reply_token from that <channel> tag. To attach files, put them in .lasso-chat/outbox/ first.",
+    "Send a message to the person whose message you are answering (or, for a job, to your owner). Pass the reply_token from that <channel> tag. To attach files, put them in .lasso-chat/outbox/ first.",
   ask: "Put one question in a person's inbox and carry on; the outcome arrives later as an ask_answered, ask_expired or ask_dropped event. Without `to` it goes to your owner.",
   ask_withdraw: "Take back an open ask you no longer need, by ask_id or dedupe_key.",
   ask_resolve:
-    "Say you finished what an ask was about. The note is posted as your message in that person's thread. Once per ask.",
-  thread_read:
-    "Read the earlier messages of the thread a message came from. Pass that message's thread_id and reply_token.",
+    "Say you finished what an ask was about. The note is posted as your message to that person. Once per ask.",
+  history_read:
+    "Read the earlier messages of your conversation with the person a message came from. Pass that message's reply_token.",
   job_list: "List your own jobs: the prompts Chat hands you on a schedule, and your watches.",
   job_create:
     'Make a job: a prompt you are handed on a cron schedule, or once at once_at (a one-off: a reminder for a date), as an event="job". With a command it is a watch: the command runs on the schedule and you hear of it only when it prints something or fails. time_zone is required.',
@@ -447,7 +447,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
 
   // ---- the tools ----------------------------------------------------------
 
-  /** A reply's files: each read by the relay from `.lasso-chat/outbox/`, then stored for that thread. */
+  /** A reply's files: each read by the relay from `.lasso-chat/outbox/`, then stored for that conversation. */
   async function uploads(s: Session, input: ReplyToolInput): Promise<string[]> {
     const ids: string[] = []
     for (const path of input.attachments ?? []) {
@@ -459,10 +459,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
           `Not attached: ${err instanceof OpError ? err.message : "that file could not be read"}. Nothing was sent.`,
         )
       }
-      ids.push(
-        store.files.botUpload(s.botId, input.thread_id, input.reply_token, file.bytes, file.name)
-          .id,
-      )
+      ids.push(store.files.botUpload(s.botId, input.reply_token, file.bytes, file.name).id)
     }
     return ids
   }
@@ -489,8 +486,8 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         return { withdrawn: store.askWithdraw(botId, input as typeof AskWithdrawRequest.Type) }
       case "ask_resolve":
         return { ask: store.askResolve(botId, input as typeof AskResolveRequest.Type) }
-      case "thread_read":
-        return store.threadRead(botId, input as typeof ThreadReadRequest.Type)
+      case "history_read":
+        return store.historyRead(botId, input as typeof HistoryReadRequest.Type)
       case "job_list":
         return { jobs: store.jobs.list(botId) }
       case "job_create":
@@ -539,7 +536,9 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         return { tools }
       case "tools/call": {
         if (tooOld !== undefined) return toolText(tooOld, true)
-        const name = params.name
+        // A session that listed its tools before history_read calls it by its
+        // former name, with a thread_id the schema now ignores.
+        const name = params.name === "thread_read" ? "history_read" : params.name
         if (typeof name !== "string" || !Object.hasOwn(BotTools, name)) {
           return toolText(`Unknown tool: ${String(name).slice(0, 80)}`, true)
         }

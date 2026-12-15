@@ -329,14 +329,12 @@ export const parkable = (terminal: Terminal): boolean =>
   archivable(terminal) && attention(terminal) !== "working"
 
 /**
- * Whether its session can be forked into a new agent (create_agent's fork):
- * a running Claude Code or omp agent, never a shell or an API-credits agent.
+ * Whether its session can be forked into a new agent nested under it
+ * (create_agent's fork): a running Claude Code or omp agent or bot, never a
+ * shell or an API-credits agent.
  */
 export const forkable = (terminal: Terminal): boolean =>
-  terminal.live &&
-  !isTerminal(terminal) &&
-  !isBot(terminal) &&
-  terminal.labels["lasso.harness"] !== "claude-sdk"
+  terminal.live && !isTerminal(terminal) && terminal.labels["lasso.harness"] !== "claude-sdk"
 
 /** Whether the terminal can be archived at all: an agent lasso started, working or not (its header's Archive interrupts a turn). */
 export const archivable = (terminal: Terminal): boolean =>
@@ -514,21 +512,6 @@ export const botState = (world: Asking, bot: Bot): BotState => {
   if (bot.status?.state === "starting") return "starting"
   return "running"
 }
-
-export const unreadOf = (
-  world: {
-    readonly threads: ReadonlyArray<{
-      readonly id: string
-      readonly bot: string
-      readonly archived: boolean
-    }>
-    readonly unread: Readonly<Record<string, number>>
-  },
-  bot: string,
-): number =>
-  world.threads
-    .filter((thread) => thread.bot === bot && !thread.archived)
-    .reduce((sum, thread) => sum + (world.unread[thread.id] ?? 0), 0)
 
 /** Where a bot runs, as a person says it: its machine's name. */
 export const whereOf = (bot: Bot, core: string): string => bot.machine ?? (core || "this machine")

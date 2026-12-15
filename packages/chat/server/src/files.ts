@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { type Attachment, Limits, type Message } from "@lasso/chat-protocol"
 import { ApiError, invalid, notFound } from "./errors.ts"
 import { newId } from "./ids.ts"
-import type { DeviceAuth, Store, StoreOptions, ThreadRow } from "./store.ts"
+import type { ConversationRow, DeviceAuth, Store, StoreOptions } from "./store.ts"
 
 interface FileRow {
   id: string
@@ -127,7 +127,7 @@ export class Files {
   private save(
     bytes: Uint8Array,
     rawName: string | undefined,
-    owner: { personId: string; role: "person" | "bot"; botId?: string; threadId?: string },
+    owner: { personId: string; role: "person" | "bot"; botId?: string; conversation?: string },
   ): Attachment {
     if (bytes.byteLength === 0) throw invalid("An attachment cannot be empty.")
     if (bytes.byteLength > this.maxBytes) throw tooLarge(this.maxBytes)
@@ -163,7 +163,7 @@ export class Files {
           owner.personId,
           owner.role,
           owner.botId ?? null,
-          owner.threadId ?? null,
+          owner.conversation ?? null,
           row.name,
           row.type,
           row.kind,
@@ -183,24 +183,18 @@ export class Files {
   }
 
   /**
-   * A bot's upload, for one thread it holds an open reply token of. It reaches
-   * the person only on the bot's reply in that thread.
+   * A bot's upload, for the conversation an open reply token of its opens. It
+   * reaches the person only on the bot's reply there.
    */
-  botUpload(
-    botId: string,
-    threadId: string,
-    replyToken: string,
-    bytes: Uint8Array,
-    name?: string,
-  ): Attachment {
-    const t = this.store.threadForKey(botId, threadId, replyToken)
-    return this.save(bytes, name, { personId: t.person_id, role: "bot", botId, threadId: t.id })
+  botUpload(botId: string, replyToken: string, bytes: Uint8Array, name?: string): Attachment {
+    const t = this.store.conversationForKey(botId, replyToken)
+    return this.save(bytes, name, { personId: t.person_id, role: "bot", botId, conversation: t.id })
   }
 
   /** Puts a person's own unattached uploads on their message; any other id is the one 404. */
   attachToPersonMessage(
     personId: string,
-    thread: ThreadRow,
+    thread: ConversationRow,
     messageId: string,
     ids: readonly string[],
   ): void {
@@ -215,10 +209,10 @@ export class Files {
     }
   }
 
-  /** Puts a bot's own uploads for this thread on its reply. */
+  /** Puts a bot's own uploads for this conversation on its reply. */
   attachToBotMessage(
     botId: string,
-    thread: ThreadRow,
+    thread: ConversationRow,
     messageId: string,
     ids: readonly string[],
   ): void {
@@ -268,7 +262,7 @@ export class Files {
 
   /**
    * A file this person may read, or the one 404: their own upload, or a file
-   * on a message in a thread of theirs with a bot they still hold.
+   * on a message in their conversation with a bot they still hold.
    */
   private forPerson(personId: string, id: string): FileRow {
     const row = this.db
@@ -321,7 +315,7 @@ export class Files {
       this.db.query("DELETE FROM chat_attachments WHERE id = ?").run(r.id)
       this.store.emit(personId, r.message_id ? (r.bot_id ?? "") : "", "attachment_removed", {
         attachment_id: r.id,
-        ...(r.thread_id ? { thread_id: r.thread_id } : {}),
+        ...(r.bot_id ? { bot: this.store.botConfig(r.bot_id).bot } : {}),
         ...(r.message_id ? { message_id: r.message_id } : {}),
       })
       return r
@@ -330,7 +324,7 @@ export class Files {
     this.store.wake("person", personId)
   }
 
-  /** Removes every file that belongs to a bot's threads: the bot is being deleted. */
+  /** Removes every file that belongs to a bot's conversations: the bot is being deleted. */
   deleteOfBot(botId: string): void {
     const rows = this.db
       .query<{ id: string }, [string]>("DELETE FROM chat_attachments WHERE bot_id = ? RETURNING id")

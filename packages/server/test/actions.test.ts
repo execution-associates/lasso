@@ -1850,23 +1850,16 @@ test("chat's tools go through /api/chat as the administrator", async () => {
     )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
     return { text: answer.result.content[0]?.text ?? "", error: answer.result.isError === true }
   }
-  const threads = JSON.parse((await call("thread_list", {})).text).threads
-  expect(threads.length).toBe(1)
-  const made = JSON.parse((await call("thread_create", { bot: "jess", title: "plans" })).text)
-  expect(made.thread.title).toBe("plans")
-  const sent = await call("message_send", {
-    thread: made.thread.id,
-    text: "hello",
-    client_id: "c1",
-  })
+  const sent = await call("message_send", { bot: "jess", text: "hello", client_id: "c1" })
   expect(sent.error).toBe(false)
-  const page = JSON.parse(
-    (await call("message_list", { thread: made.thread.id, limit: "10" })).text,
-  )
+  const page = JSON.parse((await call("message_list", { bot: "jess", limit: "10" })).text)
+  expect(page.bot).toBe("jess")
   expect(page.messages.map((one: { text: string }) => one.text)).toContain("hello")
   expect(JSON.parse((await call("job_list", { bot: "jess" })).text).jobs).toEqual([])
-  const missing = await call("thread_get", { thread: "nope" })
+  const missing = await call("message_list", { bot: "nope" })
   expect(missing.error).toBe(true)
+  // A conversation is a bot's: there is no tool to open another.
+  expect(tools.some((one) => one.name.endsWith("thread_create"))).toBe(false)
 })
 
 test("resume_agent brings a finished agent back in its folder, staying as a shell, and drops only the record", async () => {

@@ -293,7 +293,7 @@ describe("child terminals", () => {
     expect(addresses(working(world(parent, split, busyHelper)))).toEqual(["t3"])
   })
 
-  it("an agent working for a bot (its fork) nests under the bot by name, and is forkable", () => {
+  it("an agent working for a bot (its fork) nests under the bot by name; a bot and its fork are forkable", () => {
     const bot = terminal("t1", { labels: { "lasso.kind": "bot", "lasso.bot": "stub" } })
     const fork = terminal("t4", {
       labels: { "lasso.kind": "agent", "lasso.parent": botParentKey("stub"), "lasso.forkOf": "s" },
@@ -305,9 +305,15 @@ describe("child terminals", () => {
     expect(addresses(ownAgents(fleet))).toEqual(["t4"])
     expect(splitHostById(fleet, "t4")?.address).toBe("t4")
     expect(forkable(fork)).toBe(true)
-    expect(forkable(bot)).toBe(false)
+    expect(forkable(bot)).toBe(true)
+    expect(forkable({ ...bot, live: false })).toBe(false)
     expect(
       forkable(terminal("t5", { program: "bash", labels: { "lasso.kind": "terminal" } })),
+    ).toBe(false)
+    expect(
+      forkable(
+        terminal("t6", { labels: { "lasso.kind": "agent", "lasso.harness": "claude-sdk" } }),
+      ),
     ).toBe(false)
   })
 })

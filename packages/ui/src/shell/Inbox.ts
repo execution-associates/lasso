@@ -73,7 +73,7 @@ const carousel = (name: string, whole?: string) =>
       ),
   )
 
-/** The Inbox's carousel, and the threads' asks. */
+/** The Inbox's carousel. */
 export const InboxCarousel = carousel("InboxCarousel")
 
 /** Now's cards: a carousel while they stand in one column, a grid of two from lg up. */

@@ -11,7 +11,6 @@ import { SwitchPill } from "../ui/Switch.ts"
 
 export const paletteGroups = [
   "Needs you",
-  "Threads",
   "Agents",
   "Bots",
   "Terminals",
@@ -35,17 +34,14 @@ export const PaletteItem = Schema.Struct({
 export type PaletteItem = typeof PaletteItem.Type
 
 /** The groups shown before anything is typed: what is live, not every setting and action. */
-const browsing = new Set<string>(["Needs you", "Threads", "Agents", "Bots", "Terminals", "Done"])
+const browsing = new Set<string>(["Needs you", "Agents", "Bots", "Terminals", "Done"])
 
 /**
  * What matters most, in this order, whenever it matches: asks (and whatever
- * else needs the person), threads, agents, then bots. The other groups follow,
- * their best match first.
+ * else needs the person), agents, then bots. The other groups follow, their
+ * best match first.
  */
-const first: ReadonlyArray<string> = ["Needs you", "Threads", "Agents", "Bots"]
-
-/** How many threads show before anything is typed, so the rest of the palette stays in reach. */
-const browsingThreads = 5
+const first: ReadonlyArray<string> = ["Needs you", "Agents", "Bots"]
 
 /**
  * How well `query` matches `text` as a subsequence: higher is better, and
@@ -90,9 +86,9 @@ const doneLimit = 500
 
 /**
  * The items a query shows. With nothing typed, everything live in its
- * groups' order (only the newest few threads) and Go to Now; typed, the
- * matches kept in their groups so each group reads together: asks, threads,
- * agents and bots first in that order, then the other groups, best first.
+ * groups' order and Go to Now; typed, the matches kept in their groups so
+ * each group reads together: asks, agents and bots first in that order, then
+ * the other groups, best first.
  * Done only, it searches what is done and nothing else, newest first untyped.
  */
 export const matches = (
@@ -104,11 +100,7 @@ export const matches = (
   if (onlyDone) items = items.filter((item) => item.group === "Done")
   if (query.trim() === "") {
     if (onlyDone) return items.slice(0, limit)
-    let threads = 0
-    return items
-      .filter((item) => browsing.has(item.group) || item.id === "now")
-      .filter((item) => item.group !== "Threads" || threads++ < browsingThreads)
-      .slice(0, limit)
+    return items.filter((item) => browsing.has(item.group) || item.id === "now").slice(0, limit)
   }
   const scored = items
     .map((item) => ({
@@ -166,7 +158,7 @@ const Field = Html.ref("Palette.field", "input")
 
 /**
  * ⌘K, and the search button: a field over everything live (what needs you,
- * threads, agents, bots, terminals, parked agents), every settings section and a few
+ * agents, bots, terminals, parked agents), every settings section and a few
  * actions, filtered as you type. The Done toggle searches only what is done.
  * The arrow keys move the highlight, Enter picks it, Escape closes.
  */

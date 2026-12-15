@@ -54,7 +54,6 @@ describe("the channel, end to end", () => {
     const instructions = c.client.getInstructions() ?? ""
     for (const word of [
       "reply_token",
-      "thread_id",
       "is_owner",
       "person_id",
       "ask_answered",
@@ -63,7 +62,7 @@ describe("the channel, end to end", () => {
       "reply",
       "ask_withdraw",
       "ask_resolve",
-      "thread_read",
+      "history_read",
       'event="job"',
       "job_create",
       "time_zone",
@@ -79,15 +78,15 @@ describe("the channel, end to end", () => {
       "ask",
       "ask_resolve",
       "ask_withdraw",
+      "history_read",
       "job_create",
       "job_delete",
       "job_list",
       "job_update",
       "reply",
-      "thread_read",
     ])
     const reply = tools.find((t) => t.name === "reply")
-    expect(reply?.inputSchema.required).toEqual(["thread_id", "reply_token", "text"])
+    expect(reply?.inputSchema.required).toEqual(["reply_token", "text"])
     expect(reply?.inputSchema.additionalProperties).toBe(false)
     // The bot attaches by path; ids are the channel's business.
     const replyProps = Object.keys(reply?.inputSchema.properties ?? {})
@@ -97,24 +96,23 @@ describe("the channel, end to end", () => {
     const jobCreate = tools.find((t) => t.name === "job_create")
     expect(JSON.stringify(jobCreate?.inputSchema)).toContain("Required: there is no default")
     expect(tools.find((t) => t.name === "job_list")?.inputSchema.type).toBe("object")
-    // What the server checks, the bot is shown: an option id's pattern, the ask's thread.
+    // What the server checks, the bot is shown: an option id's pattern.
     const askSchema = tools.find((t) => t.name === "ask")?.inputSchema as any
     expect(askSchema.properties.options.items.properties.id.pattern).toBe(
       "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
     )
     expect(askSchema.properties.dedupe_key.pattern).toBeString()
-    expect(Object.keys(askSchema.properties)).toContain("thread_id")
+    expect(Object.keys(askSchema.properties)).not.toContain("thread_id")
     // Every tool stays loaded: a deferred reply tool is a bot that answers its terminal.
     for (const t of tools) expect(t["_meta"]).toEqual({ "anthropic/alwaysLoad": true })
   })
 
-  test("a message goes in through the People API and the reply comes back in the thread and on the stream", async () => {
+  test("a message goes in through the People API and the reply comes back in the conversation and on the stream", async () => {
     const c = await channel()
-    const thread = await w.mainThread(w.annToken, "jess")
     const stream = await openStream(h.url, w.annToken)
     expect((await stream.next()).event).toBe("hello")
 
-    const sent = await w.send(w.annToken, thread, "What is on my calendar?")
+    const sent = await w.send(w.annToken, "jess", "What is on my calendar?")
     expect(sent.state).toBe("queued")
 
     // The channel pushes it into the session, with the server's facts as meta.
@@ -125,10 +123,11 @@ describe("the channel, end to end", () => {
       person_id: w.ann.id,
       person: "Ann",
       is_owner: "true",
-      thread_id: thread,
-      thread_kind: "main",
       message_id: sent.id,
     })
+    for (const gone of ["thread_id", "thread_kind", "thread_title"]) {
+      expect(event.meta[gone]).toBeUndefined()
+    }
     expect(event.meta.reply_token).toMatch(/^prt_/)
     for (const [key, value] of Object.entries(event.meta)) {
       expect(key).toMatch(/^[A-Za-z0-9_]+$/)
@@ -137,22 +136,20 @@ describe("the channel, end to end", () => {
 
     // The bot answers with the tool, as the instructions tell it to.
     const interim = await c.tool("reply", {
-      thread_id: thread,
       reply_token: event.meta.reply_token,
       text: "On it.",
       done: false,
     })
     expect(interim.isError).toBe(false)
     const final = await c.tool("reply", {
-      thread_id: thread,
       reply_token: event.meta.reply_token,
       text: "Nothing until 3pm.",
     })
     expect(final.isError).toBe(false)
     expect(final.json.message.in_reply_to).toBe(sent.id)
 
-    // The person reads it in the thread...
-    const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    // The person reads it in their conversation with the bot...
+    const page = await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)
     expect(page.json.messages.map((m: any) => [m.role, m.text, m.done, m.state])).toEqual([
       ["person", "What is on my calendar?", true, "delivered"],
       ["bot", "On it.", false, undefined],
@@ -172,13 +169,12 @@ describe("the channel, end to end", () => {
     expect(second.data).toMatchObject({
       text: "Nothing until 3pm.",
       done: true,
-      thread_id: thread,
+      bot: "jess",
     })
     stream.close()
 
     // The final reply closed the key: the tool reports the refusal to the bot.
     const late = await c.tool("reply", {
-      thread_id: thread,
       reply_token: event.meta.reply_token,
       text: "One more thing",
     })
@@ -188,9 +184,8 @@ describe("the channel, end to end", () => {
   })
 
   test("messages sent while the bot is offline arrive when its channel connects", async () => {
-    const thread = await w.mainThread(w.bobToken, "jess")
-    const one = await w.send(w.bobToken, thread, "are you there?")
-    const two = await w.send(w.bobToken, thread, "hello?")
+    const one = await w.send(w.bobToken, "jess", "are you there?")
+    const two = await w.send(w.bobToken, "jess", "hello?")
     await Bun.sleep(200)
 
     const c = await channel()
@@ -205,11 +200,11 @@ describe("the channel, end to end", () => {
    * A message's state once its channel has acked it: a channel acks a moment
    * after it hands an event over, so this waits on that, never a fixed sleep.
    */
-  const acked = async (thread: string, id: string, within = 15_000) => {
+  const acked = async (id: string, within = 15_000) => {
     const deadline = Date.now() + within
     let state = ""
     while (Date.now() < deadline) {
-      const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+      const page = await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)
       state =
         (page.json.messages as Array<{ id: string; state: string }>).find((one) => one.id === id)
           ?.state ?? ""
@@ -220,8 +215,7 @@ describe("the channel, end to end", () => {
   }
 
   test("an event claimed but never acked is delivered again after the channel restarts", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    const sent = await w.send(w.annToken, thread, "did this survive?")
+    const sent = await w.send(w.annToken, "jess", "did this survive?")
     // A channel process takes the event and dies before it acks.
     const lost = await h.claim(w.jess.token, "a-channel-that-died")
     expect(lost?.meta.message_id).toBe(sent.id)
@@ -235,7 +229,7 @@ describe("the channel, end to end", () => {
     // Delivered, acked: a third channel process is handed nothing. The channel
     // acks a moment after it hands the event over, so wait for that ack while it
     // is still alive: closed first, an unacked event rightly goes back to queued.
-    expect(await acked(thread, sent.id)).toBe("delivered")
+    expect(await acked(sent.id)).toBe("delivered")
     await c.close()
     channels.length = 0
     expect(await h.claim(w.jess.token, "a-third-channel")).toBeNull()
@@ -243,20 +237,19 @@ describe("the channel, end to end", () => {
 
   test("a channel killed mid-session leaves nothing lost: its successor picks up", async () => {
     const first = await channel()
-    const thread = await w.mainThread(w.annToken, "jess")
-    const one = await w.send(w.annToken, thread, "one")
+    const one = await w.send(w.annToken, "jess", "one")
     expect((await first.next()).content).toBe("one")
     // Its ack lands a moment after the hand-over: closed before it, "one" would rightly come again.
-    expect(await acked(thread, one.id)).toBe("delivered")
+    expect(await acked(one.id)).toBe("delivered")
     await first.close()
     channels.length = 0
 
-    await w.send(w.annToken, thread, "two")
+    await w.send(w.annToken, "jess", "two")
     const second = await channel()
     expect((await second.next()).content).toBe("two")
   }, 20_000)
 
-  test("ask, the answer as an event, ask_resolve, ask_withdraw and thread_read", async () => {
+  test("ask, the answer as an event, ask_resolve, ask_withdraw and history_read", async () => {
     const c = await channel()
     const asked = await c.tool("ask", {
       question: "Send Curtis the NDA reply?",
@@ -316,21 +309,20 @@ describe("the channel, end to end", () => {
     expect(refused.isError).toBe(true)
     expect(refused.text).toContain("reply_token_required")
 
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "what did I say before?")
+    await w.send(w.annToken, "jess", "what did I say before?")
     const message = await c.next()
-    const read = await c.tool("thread_read", {
-      thread_id: thread,
+    const read = await c.tool("history_read", {
       reply_token: message.meta.reply_token,
     })
-    // The resolution note is in the thread, as the bot's message about that ask.
+    // The resolution note is in the conversation, as the bot's message about that ask.
+    expect(read.json.bot).toBe("jess")
     expect(read.json.messages.map((m: any) => [m.text, m.ask_id])).toEqual([
       ["Sent.", asked.json.ask_id],
       ["what did I say before?", undefined],
     ])
 
     // Arguments that do not fit a tool's schema never reach the server.
-    const bad = await c.tool("reply", { thread_id: thread, text: "no key" })
+    const bad = await c.tool("reply", { text: "no key" })
     expect(bad.isError).toBe(true)
     // The refusal names what to fix.
     const badOption = await c.tool("ask", {
@@ -348,10 +340,9 @@ describe("the channel, end to end", () => {
     await h.close()
     h = harness({ settleMs: 1000 })
     w = world(h)
-    const thread = await w.mainThread(w.annToken, "jess")
-    const sent = await w.send(w.annToken, thread, "sent while you were away")
+    const sent = await w.send(w.annToken, "jess", "sent while you were away")
     const state = async () =>
-      (await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)).json.messages.find(
+      (await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)).json.messages.find(
         (m: any) => m.id === sent.id,
       ).state
 
@@ -369,8 +360,7 @@ describe("the channel, end to end", () => {
   })
 
   test("a relay with a wrong token gets nowhere and says why on stderr, without the token", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    const sent = await w.send(w.annToken, thread, "hello")
+    const sent = await w.send(w.annToken, "jess", "hello")
     const relay = Bun.spawn([relayBinary()], {
       cwd: botDir,
       env: {
@@ -395,7 +385,7 @@ describe("the channel, end to end", () => {
     const stderr = await new Response(relay.stderr).text()
     expect(stderr).toContain("refused this bot's token")
     expect(stderr).not.toContain("pb_not-a-real-token")
-    const history = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    const history = await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)
     expect(history.json.messages.find((m: any) => m.id === sent.id).state).toBe("queued")
   })
 
@@ -433,7 +423,6 @@ describe("the channel, end to end", () => {
       count: "1",
     })
     const sent = await c.tool("reply", {
-      thread_id: e.meta.thread_id,
       reply_token: e.meta.reply_token,
       text: "Three things today.",
     })
@@ -452,7 +441,6 @@ describe("the channel, end to end", () => {
 
   test("files: a person's land in .lasso-chat/inbox/<message>/, and the bot attaches from .lasso-chat/outbox/ only", async () => {
     const c = await channel()
-    const thread = await w.mainThread(w.annToken, "jess")
     const upload = async (bytes: Uint8Array, name: string) => {
       const res = await fetch(`${h.url}/v1/attachments`, {
         method: "POST",
@@ -464,7 +452,7 @@ describe("the channel, end to end", () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
     const a = await upload(png, "../../../escape.png")
     const b = await upload(new TextEncoder().encode("a,b\n1,2\n"), "numbers.csv")
-    const sent = await h.call(w.annToken, "POST", `/v1/threads/${thread}/messages`, {
+    const sent = await h.call(w.annToken, "POST", `/v1/bots/jess/messages`, {
       text: "Chart and data attached",
       attachments: [a, b],
     })
@@ -488,7 +476,7 @@ describe("the channel, end to end", () => {
     writeFileSync(join(botDir, ".lasso-chat", "outbox", "report.pdf"), "%PDF-1.7 report")
     writeFileSync(join(botDir, "secret.env"), "TOKEN=hunter2")
     symlinkSync(join(botDir, "secret.env"), join(botDir, ".lasso-chat", "outbox", "link.txt"))
-    const key = { thread_id: thread, reply_token: e.meta.reply_token }
+    const key = { reply_token: e.meta.reply_token }
     for (const path of [
       "../../secret.env",
       join(botDir, "secret.env"),
@@ -502,7 +490,7 @@ describe("the channel, end to end", () => {
       expect(refused.text).not.toContain("hunter2")
     }
     // Nothing of a refused reply reached the person, and the key is still good.
-    const before = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    const before = await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)
     expect(before.json.messages).toHaveLength(1)
 
     const ok = await c.tool("reply", { ...key, text: "Here it is.", attachments: ["report.pdf"] })

@@ -3,15 +3,7 @@ import type { View } from "@effect/ui"
 import { Icon, type IconName } from "../icons.ts"
 import { Html } from "@effect/ui/html"
 import { botParentKey, type Bot, type Terminal } from "@lasso/protocol"
-import {
-  type Ask,
-  askerOf,
-  closedWords,
-  openAsks,
-  threadsOf,
-  titleOfThread,
-  undoable,
-} from "../domain/chat.ts"
+import { type Ask, askerOf, closedWords, openAsks, undoable } from "../domain/chat.ts"
 import { doneItems, doneKey } from "../domain/done.ts"
 import {
   attention,
@@ -35,7 +27,6 @@ import {
   byPriority,
   runningAgents,
   shells,
-  unreadOf,
 } from "../domain/fleet.ts"
 import { dropOf } from "../domain/pinOrder.ts"
 import { ago, elapsed } from "../domain/time.ts"
@@ -53,7 +44,6 @@ import {
   parkedRoute,
   type Place,
   settingsRoute,
-  threadRoute,
 } from "../routes.ts"
 import { Mark, MoreButton, NewAgentButton, NewTerminalButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
@@ -471,14 +461,10 @@ const Grip = (h: Html.H<AppMessage>, key: string) =>
     )
     .children(h.span.class("row-grip-dots font-mono text-11 leading-none").children("⋮⋮"))
 
-/** The fold key that shows a bot's threads in the rail. Unlike the other folds, true means shown: they start folded. */
-export const botThreadsKey = (name: string): string => `bot-threads:${name}`
-
 /**
- * A bot's row: name, state, unread count; one that asks shows its ask beneath and its mark.
+ * A bot's row: name and state; one that asks shows its ask beneath and its mark.
  * The agents working for it (its forks, create_agent's parent) are listed beneath it, as
- * an agent's are. In the rail, a bot with threads has a fold in its gutter that lists
- * them beneath those, the one last opened first.
+ * an agent's are.
  */
 const BotRow = (
   h: Html.H<AppMessage>,
@@ -491,19 +477,10 @@ const BotRow = (
   const state = botState(model.world, bot)
   // A stopped bot reads as off: its name and picture dimmed, "stopped" beside it.
   const off = state === "stopped"
-  const unread = unreadOf(model.world, bot.name)
   const ask = botAsk(model, bot)
   const target = `bot:${bot.name}`
-  const threads = inset === "rail" ? threadsOf(model.world.threads, bot.name, {}) : []
   const kids = nestedOf(model.world, botParentKey(bot.name))
-  const foldKey = botThreadsKey(bot.name)
-  const open = threads.length > 0 && model.folded[foldKey] === true
-  // The bot's row is lit on its own page; on one of its threads, that thread's row is, when it shows.
-  const inThread = place.kind === "bot" && place.name === bot.name && place.thread !== null
-  const here =
-    place.kind === "bot" &&
-    place.name === bot.name &&
-    !(open && inThread && threads.some((one) => one.id === place.thread))
+  const here = place.kind === "bot" && place.name === bot.name
   // On a page, where it stays among the bots, a pinned one has a small pin after its name.
   const pinned = inset === "page" && model.pins.includes(botPin(bot.name))
   const row = Row(h, {
@@ -528,77 +505,23 @@ const BotRow = (
     titleText: bot.name,
     titleTone: off ? "muted" : ask !== undefined ? "strong" : "ink",
     second: ask === undefined ? undefined : `Asks: ${ask}`,
-    meta:
-      unread > 0
-        ? Badge(h, String(unread), "accent", "row-count")
-        : off
-          ? h.span.class("row-time").children("stopped")
-          : undefined,
+    meta: off ? h.span.class("row-time").children("stopped") : undefined,
     actions: [More(h, bot.name, target)],
-    gutter:
-      threads.length > 0
-        ? {
-            fold: h.button
-              .class(rowFoldClass)
-              .attr("type", "button")
-              .attr("aria-expanded", open ? "true" : "false")
-              .attr("aria-label", `${open ? "Hide" : "Show"} the threads of ${bot.name}`)
-              .on("click", AppMessage.ToggledRailSection({ section: foldKey }))
-              .children(Icon(h, "chevron")),
-          }
-        : pin
-          ? { fold: pin.grip }
-          : true,
+    gutter: pin ? { fold: pin.grip } : true,
     here,
     inset,
     hook: cx(
       here && "row-here",
       ask !== undefined && "row-asks",
       pin && "row-pinned",
-      (threads.length > 0 || kids.length > 0) && "row-parent",
+      kids.length > 0 && "row-parent",
     ),
     context: contextOf(target),
     ...(pin ? { movable: pin.movable } : {}),
   })
   const pressed = pin ? row.on("pointerdown", pin.press) : row
   const agentRows = kids.map((child) => NestedRow(h, model, child, place, inset, idOf(child)))
-  if (!open) return [pressed, ...agentRows]
-  const asking = openAsks(model.world.asks)
-  return [
-    pressed,
-    ...agentRows,
-    ...threads.map((thread) => {
-      const title = titleOfThread(thread)
-      const threadHere = inThread && place.thread === thread.id
-      const asks = asking.some(
-        (one) => one.thread_id === thread.id || one.discussion_thread_id === thread.id,
-      )
-      const count = model.world.unread[thread.id] ?? 0
-      const threadTarget = `thread:${thread.id}`
-      return Row(h, {
-        key: `thread:${thread.id}`,
-        href: href(threadRoute(bot.name, thread.id)),
-        title: h.span.class("block truncate-1").children(title),
-        titleText: title,
-        titleTone: asks || threadHere ? "strong" : "muted",
-        mono: false,
-        meta:
-          count > 0
-            ? Badge(h, String(count), "accent", "row-count")
-            : asks
-              ? h.span.class("row-time text-accent").children("asks")
-              : undefined,
-        actions: [More(h, title, threadTarget)],
-        gutter: true,
-        child: true,
-        deep: true,
-        here: threadHere,
-        inset,
-        hook: cx("row-child row-thread", threadHere && "row-here", asks && "row-asks"),
-        context: contextOf(threadTarget),
-      })
-    }),
-  ]
+  return [pressed, ...agentRows]
 }
 
 /**
@@ -667,11 +590,8 @@ export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place)
   ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedPinDrag({ y }) : undefined))
 }
 
-/** Where a settled ask is taken up again: its thread (its own, once it has one), or the agent that asked. */
-export const doneAskRoute = (ask: Ask): AppRoute =>
-  ask.agent !== undefined
-    ? askRoute(ask)
-    : threadRoute(ask.bot, ask.discussion_thread_id ?? ask.thread_id)
+/** Where a settled ask is taken up again: its bot, or the agent that asked. */
+export const doneAskRoute = (ask: Ask): AppRoute => askRoute(ask)
 
 /** The time at a Done row's right, or its action in its place on hover (always on touch). */
 const DoneMeta = (h: Html.H<AppMessage>, time: string, action: View.Input<AppMessage, never>) =>

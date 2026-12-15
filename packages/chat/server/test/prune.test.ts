@@ -14,11 +14,9 @@ const count = (table: string, where = "1 = 1") =>
   ).n
 
 async function history(w: ReturnType<typeof world>) {
-  const thread = await w.mainThread(w.annToken, "jess")
-  await w.send(w.annToken, thread, "an old message")
+  await w.send(w.annToken, "jess", "an old message")
   const e = await h.claim(w.jess.token)
   await h.call(w.jess.token, "POST", "/bot/v1/reply", {
-    thread_id: thread,
     reply_token: e?.meta.reply_token,
     text: "an old reply",
   })
@@ -27,14 +25,14 @@ async function history(w: ReturnType<typeof world>) {
   const answered = (await ask()).json.ask_id
   await h.call(w.annToken, "POST", `/v1/asks/${answered}/answer`, { other: "yes" })
   const stillOpen = (await ask({ question: "Still waiting?" })).json.ask_id
-  return { thread, answered, stillOpen }
+  return { answered, stillOpen }
 }
 
 describe("pruning", () => {
   test("after 30 days the stream log and closed asks go; open asks and messages stay", async () => {
     h = harness()
     const w = world(h)
-    const { thread, answered, stillOpen } = await history(w)
+    const { answered, stillOpen } = await history(w)
     expect(count("events")).toBeGreaterThan(3)
 
     h.clock.offset += 29 * DAY
@@ -51,7 +49,7 @@ describe("pruning", () => {
     expect((await h.call(w.annToken, "GET", `/v1/asks/${stillOpen}`)).json.ask.state).toBe("open")
     expect(count("bot_events", "kind = 'ask_answered' AND state = 'queued'")).toBe(1)
     // Nor is anything that was said.
-    const kept = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    const kept = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     expect(kept.json.messages.map((m: any) => m.text)).toEqual(["an old message", "an old reply"])
     // The answer the bot never took names an ask that is gone: it is dropped, not delivered broken.
     expect(await h.claim(w.jess.token)).toBeNull()

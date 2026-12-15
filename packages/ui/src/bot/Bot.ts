@@ -1,8 +1,9 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
+import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { BotInfo } from "../domain/chat.ts"
+import { forkable } from "../domain/fleet.ts"
 import { chatEvents } from "../chat/stream.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import {
@@ -45,6 +46,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   ChoseTab: { tab: Schema.String },
   ChangedPictureChild: {},
   ClickedRun: { run: Schema.Literals(["stop", "restart"]) },
+  ClickedFork: {},
   CompletedRun: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
   NoticedJobs: { text: Schema.String },
   NoticedEnv: { text: Schema.String },
@@ -67,6 +69,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   Noticed: { text: Schema.String },
   /** Its picture was set or removed: the shell reads it again everywhere. */
   ChangedPicture: {},
+  /** Fork: the shell forks its session into a new agent nested under it. */
+  RequestedFork: {},
 })
 
 /** Reads which bots have an inbox in chat. A lasso with no chat answers 404. */
@@ -129,8 +133,6 @@ export const RunBot = Command.make(
 const BotPageProps = Schema.Struct({
   bot: Bot,
   tab: BotTab,
-  /** The thread the URL names. */
-  thread: Schema.NullOr(Schema.String),
   /** The bot's live terminal, while it runs. */
   terminal: Schema.NullOr(Terminal),
   state: BotState,
@@ -138,7 +140,7 @@ const BotPageProps = Schema.Struct({
   where: Schema.String,
   /** How lasso reaches that machine (`via ssh eba-box`); null for this machine. */
   reach: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  /** The phone layout: the tabs move into the ⋯ menu and the threads into a drawer. */
+  /** The phone layout: the tabs move into the ⋯ menu. */
   narrow: Schema.Boolean,
   /** Its session's claude.ai page, while remote control is on. */
   remote: Schema.NullOr(Schema.String),
@@ -173,18 +175,18 @@ const BotPageModel = Schema.Struct({
 type BotPageModel = typeof BotPageModel.Type
 
 const tabNames: Readonly<Record<BotTab, string>> = {
-  threads: "Chat",
+  chat: "Chat",
   jobs: "Settings",
   terminal: "Terminal",
   setup: "Settings",
 }
 /** The bot's views in its toggle group: its chat and its terminal. Settings is the gear beside it. */
-const tabs: ReadonlyArray<BotTab> = ["threads", "terminal"]
+const tabs: ReadonlyArray<BotTab> = ["chat", "terminal"]
 
 /**
  * A bot's page is its chat. The header is one row: its name, what it is and
  * where it runs, a toggle to its jobs, terminal and setup, and the ⋯ menu
- * (Restart, Stop). A stopped bot offers Start as its one primary.
+ * (Fork, Restart, Stop). A stopped bot offers Start as its one primary.
  */
 export const BotPage = Html.component({
   name: "BotPage",
@@ -314,6 +316,7 @@ export const BotPage = Html.component({
             BotPageEvents.Noticed({ text }),
           ),
     ChangedPictureChild: ($) => $.emit(BotPageEvents.ChangedPicture()),
+    ClickedFork: ($) => $.emit(BotPageEvents.RequestedFork()),
     ChoseTab: ($, { tab }) =>
       (tabs as ReadonlyArray<string>).includes(tab)
         ? $.run(
@@ -343,7 +346,7 @@ export const BotPage = Html.component({
   view: (h, model) => {
     const { state, where, narrow, now, folded } = h.props
     // A phone shows a bot as its chat only: a terminal does not work well there.
-    const tab = narrow && h.props.tab === "terminal" ? "threads" : h.props.tab
+    const tab = narrow && h.props.tab === "terminal" ? "chat" : h.props.tab
     const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
@@ -373,7 +376,7 @@ export const BotPage = Html.component({
 
     // The bot's chat or its terminal, with its tabs beside: the App's pane.
     const body =
-      tab === "threads"
+      tab === "chat"
         ? hasInbox
           ? h.slots.work
           : model.chat === "unknown"
@@ -474,13 +477,13 @@ export const BotPage = Html.component({
               items: tabs.map((one) => ({
                 label: tabNames[one],
                 icon: one === "terminal" ? "terminal" : "chat",
-                on: one === (tab === "terminal" ? "terminal" : "threads"),
+                on: one === (tab === "terminal" ? "terminal" : "chat"),
                 message: BotPageMessage.ChoseTab({ tab: one }),
               })),
             }),
           // Its pane: the side area put away, or shown again. A phone's switch under the header does that.
           !narrow &&
-            (tab === "threads" ? hasInbox : tab === "terminal" && running) &&
+            (tab === "chat" ? hasInbox : tab === "terminal" && running) &&
             PaneToggle(h, {
               shown: h.props.paneShown,
               tabs: h.props.paneTabs,
@@ -488,6 +491,14 @@ export const BotPage = Html.component({
               message: BotPageMessage.ClickedPaneToggle(),
             }),
           h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
+          // A new agent that goes on from its conversation so far, nested under it.
+          running &&
+            h.props.terminal !== null &&
+            forkable(h.props.terminal) &&
+            !folded.includes("fork") &&
+            Button(h, { kind: "icon", icon: "fork", hook: "bot-fork", ariaLabel: "Fork" })
+              .attr("title", "Fork")
+              .on("click", BotPageMessage.ClickedFork()),
           !folded.includes("run") &&
             (stopped
               ? Button(h, {
@@ -553,3 +564,21 @@ export const claudeCodeLine = (code: NonNullable<Bot["claudeCode"]>): string =>
 
 /** The bot's whole spec with `change` applied: what `POST /api/bots` takes, without what the list adds. */
 const specWith = (bot: Bot, change: Partial<BotSpec>): BotSpec => ({ ...specOf(bot), ...change })
+
+/**
+ * A bot's chat: its own Claude Code session, one scrolling column with the
+ * composer docked at its foot (app.css). Reversed, so it opens on the newest
+ * message. Its asks are the Inbox's, opened from the header's count, as an
+ * agent's are.
+ */
+export const BotChat = <M>(h: Html.H<M>, name: string, session: View.Input<M, never>) =>
+  h.div.class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate").children(
+    h.section
+      .class("chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto")
+      .attr("aria-label", `${name}'s session`)
+      .children(
+        h.div
+          .class("session-column flex min-h-full min-w-0 flex-none flex-col")
+          .children(h.div.class("session-chat flex min-w-0 flex-1 flex-col").children(session)),
+      ),
+  )

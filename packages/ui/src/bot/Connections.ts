@@ -188,7 +188,7 @@ export const BotConnections = Html.component({
             h.p
               .class("text-12 text-muted")
               .children(
-                `How messages reach ${bot} without being asked. Each channel pushes them into its session as Claude Code channel events, and ${bot} answers with that channel's tools. lasso-chat carries lasso's chat (people, threads, asks and jobs).`,
+                `How messages reach ${bot} without being asked. Each channel pushes them into its session as Claude Code channel events, and ${bot} answers with that channel's tools. lasso-chat carries lasso's chat (people, messages, asks and jobs).`,
               ),
           ),
         h.props.chat !== "absent" &&

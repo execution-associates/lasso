@@ -43,8 +43,8 @@ async function upload(
 }
 const raw = (token: string, path: string) =>
   fetch(h.url + path, { headers: { Authorization: `Bearer ${token}` } })
-const send = (thread: string, body: unknown, token = w.annToken) =>
-  h.call(token, "POST", `/v1/threads/${thread}/messages`, body)
+const send = (bot: string, body: unknown, token = w.annToken) =>
+  h.call(token, "POST", `/v1/bots/${bot}/messages`, body)
 const stored = () => {
   const dir = join(h.dir, "chat-data", "attachments")
   return existsSync(dir) ? readdirSync(dir) : []
@@ -195,13 +195,12 @@ describe("limits", () => {
 
 describe("on a message", () => {
   test("the bot's event lists the files, and the bot can fetch exactly those", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     const a = (await upload(PNG, "chart.png")).json.attachment
     const b = (await upload(PDF, "q3.pdf")).json.attachment
-    const sent = await send(thread, { text: "Here are the numbers", attachments: [a.id, b.id] })
+    const sent = await send("jess", { text: "Here are the numbers", attachments: [a.id, b.id] })
     expect(sent.status).toBe(202)
     expect(sent.json.message.attachments).toEqual([a, b])
-    const history = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    const history = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     expect(history.json.messages[0].attachments).toEqual([a, b])
 
     const e = await h.claim(w.jess.token)
@@ -213,17 +212,15 @@ describe("on a message", () => {
     expect((await raw(w.other.token, `/bot/v1/attachments/${a.id}`)).status).toBe(404)
     // A file only, with no words, is a message too; no words and no file is not.
     const c = (await upload(JPEG, "photo.jpg")).json.attachment
-    expect((await send(thread, { text: "", attachments: [c.id] })).status).toBe(202)
-    expect((await send(thread, { text: "" })).status).toBe(400)
-    expect((await send(thread, { text: "   " })).status).toBe(400)
+    expect((await send("jess", { text: "", attachments: [c.id] })).status).toBe(202)
+    expect((await send("jess", { text: "" })).status).toBe(400)
+    expect((await send("jess", { text: "   " })).status).toBe(400)
   })
 
   test("only the sender's own unused upload can go on a message: anything else is the one 404", async () => {
-    const annThread = await w.mainThread(w.annToken, "jess")
-    const bobThread = await w.mainThread(w.bobToken, "jess")
     const anns = (await upload(PNG, "private.png")).json.attachment.id
     // Bob cannot attach, read or delete Ann's upload.
-    const stolen = await send(bobThread, { text: "look", attachments: [anns] }, w.bobToken)
+    const stolen = await send("jess", { text: "look", attachments: [anns] }, w.bobToken)
     expect(stolen.status).toBe(404)
     expect(stolen.json.error.code).toBe("not_found")
     expect((await raw(w.bobToken, `/v1/attachments/${anns}`)).status).toBe(404)
@@ -231,23 +228,20 @@ describe("on a message", () => {
     // The refused send left nothing behind.
     expect(await h.claim(w.jess.token)).toBeNull()
 
-    expect((await send(annThread, { text: "mine", attachments: [anns] })).status).toBe(202)
+    expect((await send("jess", { text: "mine", attachments: [anns] })).status).toBe(202)
     // Used once is used.
-    expect((await send(annThread, { text: "again", attachments: [anns] })).status).toBe(404)
-    expect(
-      (await send(annThread, { text: "x", attachments: ["att_nope", "../../x"] })).status,
-    ).toBe(404)
-    expect((await send(annThread, { text: "x", attachments: Array(11).fill(anns) })).status).toBe(
-      400,
+    expect((await send("jess", { text: "again", attachments: [anns] })).status).toBe(404)
+    expect((await send("jess", { text: "x", attachments: ["att_nope", "../../x"] })).status).toBe(
+      404,
     )
+    expect((await send("jess", { text: "x", attachments: Array(11).fill(anns) })).status).toBe(400)
     // Before the bot's event is taken, the bot cannot fetch a file by guessing either.
     expect((await raw(w.jess.token, "/bot/v1/attachments/att_nope")).status).toBe(404)
     expect((await raw(w.jess.token, "/bot/v1/attachments/..%2F..%2Fchat.db")).status).toBe(404)
   })
 
-  test("a bot's file reaches the person on its reply, and only with a key to that thread", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "send me the report")
+  test("a bot's file reaches the person on its reply, and only with an open reply token", async () => {
+    await w.send(w.annToken, "jess", "send me the report")
     const key = (await h.claim(w.jess.token))?.meta.reply_token as string
     const botUpload = (headers: Record<string, string>, token = w.jess.token) =>
       fetch(`${h.url}/bot/v1/attachments`, {
@@ -256,23 +250,16 @@ describe("on a message", () => {
         body: PDF as Uint8Array<ArrayBuffer>,
       })
     expect((await botUpload({})).status).toBe(400)
-    expect(
-      (await botUpload({ "X-Lasso-Chat-Thread": thread, "X-Lasso-Chat-Reply-Token": "prt_wrong" }))
-        .status,
-    ).toBe(403)
-    const bobThread = await w.mainThread(w.bobToken, "jess")
-    expect(
-      (await botUpload({ "X-Lasso-Chat-Thread": bobThread, "X-Lasso-Chat-Reply-Token": key }))
-        .status,
-    ).toBe(403)
-    const up = await botUpload({ "X-Lasso-Chat-Thread": thread, "X-Lasso-Chat-Reply-Token": key })
+    expect((await botUpload({ "X-Lasso-Chat-Reply-Token": "prt_wrong" })).status).toBe(403)
+    // Another bot cannot use this one's key.
+    expect((await botUpload({ "X-Lasso-Chat-Reply-Token": key }, w.other.token)).status).toBe(403)
+    const up = await botUpload({ "X-Lasso-Chat-Reply-Token": key })
     expect(up.status).toBe(201)
     const id = ((await up.json()) as any).attachment.id
     // Not the person's until it is on a message.
     expect((await raw(w.annToken, `/v1/attachments/${id}`)).status).toBe(404)
 
     const reply = await h.call(w.jess.token, "POST", "/bot/v1/reply", {
-      thread_id: thread,
       reply_token: key,
       text: "Attached.",
       attachment_ids: [id],
@@ -291,20 +278,19 @@ describe("on a message", () => {
   })
 
   test("DELETE removes the bytes and the listing, and says so on the stream", async () => {
-    const thread = await w.mainThread(w.annToken, "jess")
     const id = (await upload(PNG, "chart.png")).json.attachment.id
-    const message = (await send(thread, { text: "chart", attachments: [id] })).json.message.id
+    const message = (await send("jess", { text: "chart", attachments: [id] })).json.message.id
     expect(stored()).toEqual([id])
     const s = await openStream(h.url, w.annToken)
     await s.next()
     expect((await h.call(w.annToken, "DELETE", `/v1/attachments/${id}`)).status).toBe(200)
     const e = await s.until((x) => x.event === "attachment_removed")
-    expect(e.data).toEqual({ attachment_id: id, thread_id: thread, message_id: message })
+    expect(e.data).toEqual({ attachment_id: id, bot: "jess", message_id: message })
     s.close()
     expect(stored()).toEqual([])
     expect((await raw(w.annToken, `/v1/attachments/${id}`)).status).toBe(404)
     expect((await h.call(w.annToken, "DELETE", `/v1/attachments/${id}`)).status).toBe(404)
-    const history = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+    const history = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
     expect(history.json.messages[0].attachments).toBeUndefined()
     // The bot is told of the message without a file that is no longer there.
     expect((await h.claim(w.jess.token))?.attachments).toBeUndefined()
@@ -313,7 +299,7 @@ describe("on a message", () => {
   test("an upload no message took is swept after a day", async () => {
     const used = (await upload(PNG, "used.png")).json.attachment.id
     const unused = (await upload(PNG, "unused.png")).json.attachment.id
-    await send(await w.mainThread(w.annToken, "jess"), { text: "x", attachments: [used] })
+    await send("jess", { text: "x", attachments: [used] })
     h.clock.offset += 25 * 60 * 60 * 1000
     await h.runner.tick()
     expect(stored()).toEqual([used])

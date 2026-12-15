@@ -4,7 +4,7 @@
 // was over a terminal or a chat, that takes the keys instead, as it would have
 // had the modal not been in the way.
 
-/** Where typing goes in a terminal pane, and in a chat (an agent's, a bot's thread). */
+/** Where typing goes in a terminal pane, and in a chat (an agent's, a bot's). */
 const typingField = ".xterm-helper-textarea, .compose-field"
 
 /** The typing field of the pane a point is in: the nearest one around what is there. */

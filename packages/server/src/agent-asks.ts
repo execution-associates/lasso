@@ -1,7 +1,7 @@
 // Agent asks: a question any agent puts to the person, in the same Inbox and
-// on the same cards as a bot's ask. A bot's ask is chat's (filed on a thread
-// of the bot's); an agent has no thread, so its asks are lasso's own, kept
-// here, in lasso's database.
+// on the same cards as a bot's ask. A bot's ask is chat's (filed in its
+// conversation with the person); an agent has none, so its asks are lasso's
+// own, kept here, in lasso's database.
 //
 // The asker is the terminal the call came from, never an argument: the lasso
 // mod sends its session's own `$HC_TERMINAL_ID` (and its session id) with
@@ -144,7 +144,6 @@ export interface AgentAskStatus {
 export interface AgentAskView {
   readonly id: string
   readonly bot: ""
-  readonly thread_id: ""
   readonly question: string
   readonly why?: string
   readonly category: "other"
@@ -305,7 +304,6 @@ export class AgentAsks {
     return {
       id: row.id,
       bot: "",
-      thread_id: "",
       question: row.question,
       ...(row.why ? { why: row.why } : {}),
       category: "other",

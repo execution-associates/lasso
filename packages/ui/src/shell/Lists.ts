@@ -96,7 +96,7 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
   )
 }
 
-/** The Bots tab: every bot, its state and unread count, what it asks. */
+/** The Bots tab: every bot, its state, what it asks. */
 export const BotsList = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
   h.div.class(listClass).children(
     Bar(h, {

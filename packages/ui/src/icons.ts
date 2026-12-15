@@ -30,6 +30,7 @@ import {
   FilePlus,
   FileText,
   FolderSearch,
+  GitFork,
   Globe,
   Inbox,
   Keyboard,
@@ -72,7 +73,6 @@ const icons = {
   system: SunMoon,
   check: Check,
   settings: SlidersHorizontal,
-  threads: PanelRight,
   chevron: ChevronRight,
   left: ChevronLeft,
   prompt: Terminal,
@@ -107,6 +107,7 @@ const icons = {
   stop: Square,
   restart: RotateCcw,
   park: Archive,
+  fork: GitFork,
   pin: Pin,
   "close-agent": Power,
   // An agent or bot header's menu: every action that is not its view.

@@ -99,7 +99,7 @@ describe("chat inside lasso", () => {
 
   test("an administrator lasso cannot tell is a 503 that says what to set", async () => {
     const { chat } = lasso("Nobody")
-    const answer = await call(chat, "GET", "/threads")
+    const answer = await call(chat, "GET", "/bots/jess/messages")
     expect(answer.status).toBe(503)
     expect(answer.json.error.code).toBe("admin_unknown")
   })
@@ -128,8 +128,8 @@ describe("chat inside lasso", () => {
     expect(at("/mcp", "Bearer pb_x")).toBeDefined()
     expect(at("/mcp")).toBeUndefined()
     expect(at("/mcp", "Bearer something-else")).toBeUndefined()
-    expect(at("/api/chat/threads")).toBeUndefined()
-    expect(at("/v1/threads")).toBeUndefined()
+    expect(at("/api/chat/bots/jess/messages")).toBeUndefined()
+    expect(at("/v1/bots/jess/messages")).toBeUndefined()
   })
 })
 
@@ -158,20 +158,18 @@ describe("a bot's relay, through lasso", () => {
     const botDir = mkdtempSync(join(dir, "bot-"))
     const channel = await spawnChannel(`http://127.0.0.1:${server.port}`, token, botDir)
     try {
-      const threads = await call(chat, "GET", "/threads")
-      const thread = threads.json.threads[0].id as string
-      const sent = await call(chat, "POST", `/threads/${thread}/messages`, { text: "hello" })
+      const sent = await call(chat, "POST", "/bots/jess/messages", { text: "hello" })
       expect(sent.status).toBe(202)
       const event = await channel.next()
       expect(event.content).toBe("hello")
       expect(event.meta.is_owner).toBe("true")
+      expect(event.meta.thread_id).toBeUndefined()
       const reply = await channel.tool("reply", {
-        thread_id: thread,
         reply_token: event.meta.reply_token,
         text: "hi",
       })
       expect(reply.isError).toBe(false)
-      const page = await call(chat, "GET", `/threads/${thread}/messages`)
+      const page = await call(chat, "GET", "/bots/jess/messages")
       expect(page.json.messages.map((m: any) => [m.role, m.text])).toEqual([
         ["person", "hello"],
         ["bot", "hi"],

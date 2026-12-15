@@ -109,12 +109,11 @@ const outbox = () =>
     .map((n) => `${n.kind}:${n.state}`)
 /** A message from Ann, taken by the bot: returns what the bot needs to reply. */
 async function incoming(text = "hi") {
-  const thread = await w.mainThread(w.annToken, "jess")
-  await w.send(w.annToken, thread, text)
+  await w.send(w.annToken, "jess", text)
   const e = await h.claim(w.jess.token)
-  return { thread_id: thread, reply_token: e?.meta.reply_token as string }
+  return { reply_token: e?.meta.reply_token as string }
 }
-const reply = (key: { thread_id: string; reply_token: string }, text: string, done = true) =>
+const reply = (key: { reply_token: string }, text: string, done = true) =>
   h.call(w.jess.token, "POST", "/bot/v1/reply", { ...key, text, done })
 
 describe("Web Push", () => {
@@ -334,7 +333,6 @@ describe("what is pushed", () => {
       type: "message",
       bot: "jess",
       body: "Your 3pm moved to 4pm.",
-      thread_id: key.thread_id,
       message_id: final.json.message.id,
     })
     expect(h.pushes[0]?.headers.urgency).toBe("normal")
@@ -440,16 +438,15 @@ describe("quiet hours", () => {
 
     // Ann's night is not Bob's: he has set none.
     setClock("2026-06-03T06:30:00Z")
-    const thread = await w.mainThread(w.bobToken, "jess")
-    await w.send(w.bobToken, thread, "hi")
+    await w.send(w.bobToken, "jess", "hi")
     const e = await h.claim(w.jess.token)
-    await reply({ thread_id: thread, reply_token: e?.meta.reply_token as string }, "Hello Bob.")
+    await reply({ reply_token: e?.meta.reply_token as string }, "Hello Bob.")
     await ask({ category: "money" })
     await flush()
     expect(h.pushes.map((p) => p.url)).toEqual([ENDPOINT, "https://push.example.com/bob-phone"])
   })
 
-  test("replies held overnight arrive as one push per thread, with a count; a held ask since answered does not arrive", async () => {
+  test("replies held overnight arrive as one push per bot, with a count; a held ask since answered does not arrive", async () => {
     const d = await subscribe()
     await quiet()
     setClock("2026-06-02T06:30:00Z")

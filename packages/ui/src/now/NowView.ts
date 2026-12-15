@@ -18,19 +18,10 @@ import {
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import {
-  askerOf,
-  closedWords,
-  nowThreads,
-  openAsks,
-  openedAt,
-  type Thread,
-  titleOfThread,
-  undoable,
-} from "../domain/chat.ts"
+import { askerOf, closedWords, undoable } from "../domain/chat.ts"
 import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
 import { projectOfParked } from "../domain/parked.ts"
-import { agentRoute, href, parkedRoute, threadRoute } from "../routes.ts"
+import { agentRoute, href, parkedRoute } from "../routes.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
 import { doneAskRoute, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
@@ -154,7 +145,7 @@ const menuAt = (target: string) => (x: number, y: number) => AppMessage.OpenedMe
 /**
  * One done thing as a row: an agent marked done (Resume), or a settled ask
  * saying how it ended (Undo while its dismissal can be taken back, else the
- * way to its thread or its agent).
+ * way to its bot or its agent).
  */
 const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
   const time = ago(model.now, item.ms)
@@ -211,11 +202,8 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
     : h.a
         .class("line-open", buttonClass("secondary"))
         .attr("href", href(doneAskRoute(ask)))
-        .attr(
-          "aria-label",
-          ask.agent === undefined ? `Open the thread with ${asker}` : `Open ${asker}`,
-        )
-        .children(ask.agent === undefined ? "Open thread" : "Open agent")
+        .attr("aria-label", ask.agent === undefined ? `Open ${asker}'s chat` : `Open ${asker}`)
+        .children(ask.agent === undefined ? "Open chat" : "Open agent")
   return Row(h, {
     key: doneKey(item),
     hook: "line line-done line-ask",
@@ -230,31 +218,6 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
     second: second(closedWords(ask)),
     meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
     actions: [back],
-    inset: "page",
-  })
-}
-
-/** One thread as a row: its title and its bot; marked while a question waits in it. */
-const ThreadLine = (h: Html.H<AppMessage>, model: AppModel, thread: Thread) => {
-  const title = titleOfThread(thread)
-  const asking = openAsks(model.world.asks).some(
-    (ask) => ask.thread_id === thread.id || ask.discussion_thread_id === thread.id,
-  )
-  const time = ago(model.now, openedAt(thread))
-  return Row(h, {
-    key: thread.id,
-    hook: "line line-thread",
-    href: href(threadRoute(thread.bot, thread.id)),
-    // Right click: open, rename or archive it, as in its bot's Threads.
-    context: menuAt(`thread:${thread.id}`),
-    titleText: `${title} · ${thread.bot}`,
-    mark: Mark(h, asking ? "needs-you" : "quiet"),
-    titleTone: asking ? "strong" : "ink",
-    title: [
-      h.span.class("line-title font-medium").children(title),
-      h.span.class("line-project ml-3 font-mono text-11 text-accent").children(thread.bot),
-    ],
-    meta: [h.span.class("line-time").children(time)],
     inset: "page",
   })
 }
@@ -404,8 +367,7 @@ const Cards = (
 /**
  * Home: a row with the next meeting (with a calendar set up; else a sentence
  * counting what needs the person), the cards that need the person (oldest
- * first), then the open threads with the bots, what is
- * working, what finished a turn since they looked, what is quiet, and what is done: agents marked done
+ * first), then what is working, what finished a turn since they looked, what is quiet, and what is done: agents marked done
  * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
  * answer the focused one.
  */
@@ -417,11 +379,6 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const idle = quiet(world, model.seen)
   const history = doneItems(world)
   const { shown, more } = shownDone(history, model.now, model.doneAll)
-  const threads = nowThreads(
-    world.threads,
-    world.bots.map((bot) => bot.name),
-    model.threadsAll,
-  )
   const count = blocked.length
   // Until the fleet has answered once, nothing is known to need the person: no count, no "No agents yet".
   const loading = !world.fleetLoaded
@@ -489,22 +446,6 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 && Cards(h, model, blocked, focus),
-      // The person's open threads with the bots, newest first: the first thing after the cards.
-      threads.threads.length > 0 &&
-        ListPanel(h, {
-          label: "Threads",
-          count: threads.threads.length,
-          actions: [
-            (threads.more > 0 || model.threadsAll) &&
-              Button(h, {
-                kind: "quiet",
-                label: model.threadsAll ? "Show fewer" : `Show ${threads.more} more`,
-              })
-                .attr("aria-expanded", model.threadsAll ? "true" : "false")
-                .on("click", AppMessage.ToggledThreadsAll()),
-          ],
-          rows: threads.shown.map((thread) => ThreadLine(h, model, thread)),
-        }),
       // What is working now, then what is done and quiet.
       busy.length > 0 &&
         ListPanel(h, {
