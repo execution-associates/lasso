@@ -5,6 +5,7 @@
 import { hostname } from "node:os"
 import { parentOf, terminalKind, type Terminal } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
+import { channelsFromLabels } from "./dev-channels.ts"
 
 /** The machine a terminal runs on: null for this one. */
 export const machineOfAddress = (address: string): string | null =>
@@ -24,6 +25,7 @@ export const machineArg = (machine: string | null | undefined): string | null =>
 
 /** One agent as every agent tool answers it. */
 export function agentEntry(terminal: Terminal) {
+  const { entries: channels, mcpConfig } = channelsFromLabels(terminal.labels)
   return {
     address: terminal.address,
     kind: terminalKind(terminal),
@@ -42,6 +44,9 @@ export function agentEntry(terminal: Terminal) {
     started_by_lasso: "lasso.kind" in terminal.labels,
     /** The terminal it nests under in the sidebar, by address. */
     parent: parentOf(terminal) ?? null,
+    /** Development channels it was launched with, and the MCP config file given for them. */
+    ...(channels.length > 0 ? { channels } : {}),
+    ...(mcpConfig ? { mcp_config: mcpConfig } : {}),
   }
 }
 

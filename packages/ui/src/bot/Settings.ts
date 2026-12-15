@@ -603,12 +603,9 @@ export const BotSettings = Html.component({
               .children(
                 [
                   "claude",
-                  ...(draft.channels.length > 0
-                    ? [
-                        "--dangerously-load-development-channels",
-                        ...draft.channels.map((one) => `server:${one}`),
-                      ]
-                    : []),
+                  ...draft.channels.map(
+                    (one) => `--dangerously-load-development-channels=server:${one}`,
+                  ),
                   ...specWith(bot, draft).args,
                   ...(draft.ownMcpOnly ? ["--strict-mcp-config"] : []),
                 ].join(" "),

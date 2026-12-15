@@ -132,7 +132,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_agent",
       description:
-        "One agent's details and status: working, idle, done, or blocked on a question. Name it by address or a few words of its title. read_agent shows its screen.",
+        "One agent's details and status: working, idle, done, or blocked on a question, and the development channels it was launched with (channels, mcp_config). Name it by address or a few words of its title. read_agent shows its screen.",
       method: "POST",
       path: "agents/get",
       input: S.Struct({

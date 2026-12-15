@@ -141,8 +141,7 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     "claude",
     "--model",
     "opus",
-    "--dangerously-load-development-channels",
-    "server:lasso-chat",
+    "--dangerously-load-development-channels=server:lasso-chat",
     "--verbose",
   ])
   expect(botArgv(full, true)[1]).toBe("--continue")
@@ -386,10 +385,9 @@ test("a bot with several channels loads them all, its main one first, each once"
   })
   expect(botArgv(saved, false)).toEqual([
     "claude",
-    "--dangerously-load-development-channels",
-    "server:lasso-chat",
-    "server:gmail-channel",
-    "server:hotline",
+    "--dangerously-load-development-channels=server:lasso-chat",
+    "--dangerously-load-development-channels=server:gmail-channel",
+    "--dangerously-load-development-channels=server:hotline",
   ])
   expect(() => bots.save({ name: "x", folder: "/b", channels: ["bad name"] })).toThrow()
 })
