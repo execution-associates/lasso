@@ -147,7 +147,6 @@ import {
   type PaneKept,
   pageOf,
   paneShare,
-  selectedOf,
   shownTab,
   isView,
   sideOpen,
