@@ -36,7 +36,9 @@ granted to each caller.
     `lasso.forkFrom` and (Claude Code) `lasso.forkSession` record the
     session, its terminal and the fork's own session; `list_agents` and
     `get_agent` show them as `fork`. The mod passes a bot's own terminal as
-    caller only for a fork, so a bot's fork nests under the bot.
+    caller only for a fork, so a bot's fork nests under the bot. A fork in a
+    bot's folder is an agent, not the bot: the servers of the bot's
+    `.mcp.json` (its chat, its tokens) are off for it (`disabledMcpjsonServers`).
   - `actions.ts`, `api.ts`: every `/api` route as an action with one schema,
     served both as the route and as an MCP tool on `/mcp` (`mcp.ts`); chat's
     person actions are tools too.
