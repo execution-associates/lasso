@@ -185,6 +185,7 @@ const tabsLimit = 32
 const pageId = /^[a-z0-9]{1,32}$/
 const isTab = (tab: unknown): tab is string =>
   tab === "files" ||
+  tab === "asks" ||
   (typeof tab === "string" && (/^t:.{1,256}$/.test(tab) || /^p:[a-z0-9]{1,32}$/.test(tab)))
 /** An older lasso's Changes tab is the Files tab, showing what changed. */
 const tabOf = (tab: unknown): unknown => (tab === "changes" ? "files" : tab)

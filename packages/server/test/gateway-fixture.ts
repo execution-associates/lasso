@@ -45,6 +45,8 @@ export function upstream() {
     challenge: "",
     reject: false,
     fail: false,
+    // Runs just before a refresh is refused, as another process refreshing first would.
+    onRefuse: (): void | Promise<void> => {},
     expire: false,
     dcr: 0,
     metadata: 0,
@@ -128,8 +130,10 @@ export function upstream() {
           await Bun.sleep(25)
           if (state.transient)
             return new Response(null, { status: 503, headers: { "retry-after": state.retryAfter } })
-          if (state.fail || body.get("refresh_token") !== "private-refresh")
+          if (state.fail || body.get("refresh_token") !== "private-refresh") {
+            await state.onRefuse()
             return Response.json({ error: "invalid_grant" }, { status: 400 })
+          }
           state.reject = state.keepRejecting
         } else if (
           body.get("code") !== "good" ||

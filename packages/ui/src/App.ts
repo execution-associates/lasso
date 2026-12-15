@@ -19,7 +19,7 @@ import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
 import { doneItems } from "./domain/done.ts"
 import { AgentView } from "./agent/Agent.ts"
-import { paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
+import { askPage, paneShown, paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
 import { Screen } from "./agent/Screen.ts"
 import { BotChat, BotPage } from "./bot/Bot.ts"
 import {
@@ -147,7 +147,8 @@ import {
   type PaneKept,
   pageOf,
   paneShare,
-  selectedOf,
+  shownTab,
+  isView,
   sideOpen,
   terminalTab,
   withoutTab,
@@ -457,7 +458,7 @@ const showTab = (
 }
 
 /**
- * The page's pane without `tab` (never its Files): its neighbour shown, and
+ * The page's pane without `tab` (never a view's): its neighbour shown, and
  * nothing left expanded once only its Files are left.
  */
 const closeTab = (
@@ -466,9 +467,9 @@ const closeTab = (
   tab: string,
 ): { readonly next: AppModel; readonly kept: PaneChange } => {
   const tabs = paneTabs(model, page)
-  if (tab === "files" || !tabs.includes(tab)) return { next: model, kept: {} }
+  if (isView(tab) || !tabs.includes(tab)) return { next: model, kept: {} }
   const pane = model.panes[page]
-  const after = withoutTab(tabs, tab, selectedOf(tabs, pane?.selected))
+  const after = withoutTab(tabs, tab, shownTab(tabs, pane))
   const bare = after.tabs.every((one) => one === "files")
   const kept: PaneChange = {
     tabs: after.tabs,
@@ -483,10 +484,15 @@ const closeTab = (
   return { next, kept }
 }
 
-/** Whether a page's side area is on screen: shown (a phone: picked). */
-const paneShown = (model: AppModel, page: string): boolean => {
-  const pane = model.panes[page]
-  return model.narrow ? pane?.phone === "side" : sideOpen(pane, paneTabs(model, page))
+/** Whether the keys were last in one of a page's terminals beside its agent. */
+const typingBeside = (model: AppModel, page: string): boolean => {
+  const host = hostOf(model.world, page)
+  const focused = model.focusedPane
+  return (
+    host !== undefined &&
+    focused !== null &&
+    childrenOf(model.world, host.address).some((kid) => kid.address === focused)
+  )
 }
 
 /** A file for a page's Files to show: a sequence number newer than the page's last. */
@@ -1068,12 +1074,21 @@ export const App = Html.component({
       closedAsks: withClosedAsk(world.closedAsks, ask),
     })
     /**
-     * The model once `fresh` asks arrived: each a toast, unless its asker's page
-     * draws it inline already. The header's count says the rest are waiting.
+     * The model once `fresh` asks arrived: each brings its asker's Asks tab
+     * forward, and is a toast unless its asker's page draws it already. The
+     * header's count says the rest are waiting.
      */
     const arrive = (next: AppModel, fresh: ReadonlyArray<Ask>) => {
       let out: AppModel = next
       for (const ask of fresh) {
+        const page = askPage(out, ask)
+        // This device's only, and given back once none are open: lasso keeps the tab
+        // the person picked. Not while they type in a terminal beside the agent.
+        if (page !== undefined && !typingBeside(out, page)) {
+          const pane = out.panes[page]
+          if (pane?.selected !== "asks")
+            out = withPane(out, page, { selected: "asks", back: pane?.selected ?? null })
+        }
         if (arrivalOf(out, ask) === "shown") continue
         out = {
           ...out,
@@ -3277,6 +3292,7 @@ export const App = Html.component({
         const picked = $.set(
           withPane(model, message.page, {
             ...change,
+            back: undefined,
             ...(model.narrow ? { phone: "side" as const } : {}),
           }),
         ).run(savePane(message.page, change))
@@ -3290,8 +3306,8 @@ export const App = Html.component({
       case "ClosedPaneTab": {
         const address = addressOf(message.tab)
         if (address !== null) return closeChild(address)
-        // Its Files are always there.
-        if (message.tab === "files") return model
+        // Its Files are always there, its Asks while any are open.
+        if (isView(message.tab)) return model
         const { next, kept } = closeTab(model, message.page, message.tab)
         return $.set(next).run(savePane(message.page, kept))
       }

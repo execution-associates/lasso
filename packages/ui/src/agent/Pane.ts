@@ -3,19 +3,26 @@ import type { View } from "@effect/ui"
 import type { Terminal } from "@lasso/protocol"
 import {
   addressOf,
+  botPage,
   hostOf,
   horizontalOf,
+  isView,
   pageIdOf,
+  pageOf,
   paneShare,
-  selectedOf,
+  shownTab,
   sideOpen,
   tabsOf,
 } from "../domain/pane.ts"
-import { childrenOf, machineOf, starterOf, titleOf } from "../domain/fleet.ts"
+import { openAsksOf } from "../domain/agentAsks.ts"
+import type { Ask } from "../domain/chat.ts"
+import { agentById, childrenOf, machineOf, starterOf, titleOf } from "../domain/fleet.ts"
 import { FilesFace } from "../files/FilesFace.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import type { AppModel } from "../model.ts"
+import { type AppModel, shownWorld } from "../model.ts"
+import { AskCard } from "../now/Cards.ts"
+import { Badge } from "../ui/Badge.ts"
 import { cx } from "../ui/cx.ts"
 import { PageView } from "./PageView.ts"
 import { Screen } from "./Screen.ts"
@@ -24,7 +31,8 @@ import { Segmented } from "../ui/Segmented.ts"
 // An agent's or a bot's page is one pane. herdr-core has no layout: a terminal
 // started from inside another is its child, and the page draws the agent's
 // children as tabs of one side area beside it or below it, with its Files (its
-// folder's tree, or what changed in it) and the pages it opened among them. Beside from a laptop's width up, below under it,
+// folder's tree, or what changed in it), the pages it opened and, while it has
+// any open, its Asks among them. Beside from a laptop's width up, below under it,
 // until the person turns it; one view at a time on a phone. The divider drags
 // and takes the arrow keys, and the tabs drag along their bar to reorder. The
 // header's pane button puts the side area away and shows it again. What the
@@ -68,6 +76,49 @@ export const paneHasChanges = (
   !page.startsWith("bot:") &&
   !(host !== undefined && model.world.changes[host.address]?.repository === false)
 
+/**
+ * The asks a page's agent or bot has open, oldest first, as the screen shows
+ * them (one answered here is gone at once): what its Asks tab holds and what
+ * the Inbox's door counts as this one's.
+ */
+export const paneAsks = (model: AppModel, page: string): ReadonlyArray<Ask> => {
+  const shown = shownWorld(model)
+  if (page.startsWith("bot:")) {
+    // Its chat's asks, and those its session asked from its terminal (ask_user, a hook's dialog).
+    const name = page.slice(4)
+    const terminal = hostOf(model.world, page)
+    return [
+      ...shown.asks.filter(
+        (ask) => ask.state === "open" && ask.agent === undefined && ask.bot === name,
+      ),
+      ...(terminal ? openAsksOf(shown.asks, terminal) : []),
+    ].toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  }
+  const terminal = agentById(model.world, page)
+  return terminal ? openAsksOf(shown.asks, terminal) : []
+}
+
+/** The page whose Asks tab holds an ask: its asker's own, an agent's or a bot's. */
+export const askPage = (model: AppModel, ask: Ask): string | undefined => {
+  if (ask.agent === undefined) return botPage(ask.bot)
+  const terminal = model.world.terminals.find(
+    (one) => one.live && one.address === ask.agent?.address,
+  )
+  if (terminal === undefined) return undefined
+  const page = pageOf(terminal)
+  return paneAsks(model, page).some((one) => one.id === ask.id) ? page : undefined
+}
+
+/** Whether a page's side area is on screen: shown (a phone: picked). */
+export const paneShown = (model: AppModel, page: string): boolean => {
+  const pane = model.panes[page]
+  return model.narrow ? pane?.phone === "side" : sideOpen(pane, paneTabs(model, page))
+}
+
+/** A page's views: its Files, and its Asks while it has any open. */
+const viewsOf = (model: AppModel, page: string) =>
+  paneAsks(model, page).length > 0 ? (["files", "asks"] as const) : (["files"] as const)
+
 /** A page's side-area tabs as drawn. */
 export const paneTabs = (model: AppModel, page: string): ReadonlyArray<string> => {
   const host = hostOf(model.world, page)
@@ -76,10 +127,13 @@ export const paneTabs = (model: AppModel, page: string): ReadonlyArray<string> =
   return tabsOf(
     kids.map((kid) => kid.address),
     pane?.tabs,
-    ["files"],
+    viewsOf(model, page),
     Object.keys(pane?.pages ?? {}),
   )
 }
+
+/** A view tab's name; neither closes from its tab. */
+const viewLabel = (tab: string) => (tab === "asks" ? "Asks" : "Files")
 
 /** A tab bar's buttons: 24px squares. */
 const barButtonClass =
@@ -101,8 +155,8 @@ const switchClass = (on: boolean) =>
 
 /**
  * One item of a phone's switch: the agent's side or a tab. The tab shown
- * carries its ×, where it has one (its Files never close), as the side
- * area's tab bar gives each tab.
+ * carries its ×, where it has one (its Files and Asks never close), as the
+ * side area's tab bar gives each tab.
  */
 const SwitchItem = (
   h: Html.H<AppMessage>,
@@ -111,6 +165,8 @@ const SwitchItem = (
     readonly label: string
     readonly on: boolean
     readonly pick: AppMessage
+    /** A count beside its label (its Asks'). */
+    readonly count?: number
     /** What its × sends and says; absent, it has none. */
     readonly close?: { readonly message: AppMessage; readonly title: string }
   },
@@ -121,11 +177,14 @@ const SwitchItem = (
     .class(switchClass(o.on))
     .children(
       h.button
-        .class("max-w-trunc cursor-pointer truncate-1 pl-4", closes ? "pr-1" : "pr-4")
+        .class("flex max-w-trunc cursor-pointer items-center gap-1 pl-4", closes ? "pr-1" : "pr-4")
         .attr("type", "button")
         .attr("aria-pressed", o.on ? "true" : "false")
         .on("click", o.pick)
-        .children(o.label),
+        .children(
+          h.span.class("truncate-1").children(o.label),
+          o.count !== undefined && Badge(h, String(o.count), "accent", "pane-asks-count"),
+        ),
       closes &&
         h.button
           .class(
@@ -149,14 +208,15 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const pane = model.panes[page]
   const kids = o.host === undefined ? [] : childrenOf(model.world, o.host.address)
   const pages = pane?.pages ?? {}
+  const asks = paneAsks(model, page)
   const tabs = tabsOf(
     kids.map((kid) => kid.address),
     pane?.tabs,
-    ["files"],
+    viewsOf(model, page),
     Object.keys(pages),
   )
   const filesView = o.changes !== undefined ? (pane?.filesView ?? "tree") : "tree"
-  const selected = selectedOf(tabs, pane?.selected)
+  const selected = shownTab(tabs, pane)
   const phone = model.narrow
   const horizontal = !phone && horizontalOf(pane, model.atLeast1024)
   // On a phone one side shows: the agent until a tab is picked. Put away, the agent alone.
@@ -170,7 +230,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const labelOf = (tab: string) => {
     const kid = kidOf(tab)
     const id = pageIdOf(tab)
-    return kid ? titleOf(kid) : id !== null ? (pages[id]?.title ?? "Page") : "Files"
+    return kid ? titleOf(kid) : id !== null ? (pages[id]?.title ?? "Page") : viewLabel(tab)
   }
   return h.div
     .key(`pane-${page}`)
@@ -198,7 +258,8 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                     label,
                     on: sideShown && tab === selected,
                     pick: AppMessage.PickedPaneTab({ page, tab }),
-                    ...(tab !== "files"
+                    ...(tab === "asks" ? { count: asks.length } : {}),
+                    ...(!isView(tab)
                       ? {
                           close: {
                             message: AppMessage.ClosedPaneTab({ page, tab }),
@@ -264,6 +325,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                   selected,
                   labelOf,
                   kidOf,
+                  asks: asks.length,
                   horizontal,
                   expanded,
                   canAdd: o.host !== undefined,
@@ -303,6 +365,24 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                             .children(PageView(h, page, id, pages[id]!)),
                         ]
                   }),
+                  // Its Asks, answerable here as in the Inbox; the tab goes once none are open.
+                  tabs.includes("asks") &&
+                    h.div
+                      .key("asks")
+                      .class(
+                        "pane-asks flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2",
+                        selected !== "asks" && "hidden",
+                      )
+                      .attr("aria-label", "Asks")
+                      .children(
+                        ...asks.map((ask) =>
+                          h.div
+                            .key(`ask-${ask.id}`)
+                            .class("pane-ask")
+                            .attr("data-pane-ask", ask.id)
+                            .children(AskCard(h, model, ask, false)),
+                        ),
+                      ),
                   // Files stay drawn while their tab is open, so what they hold is kept;
                   // where the folder is a repository, a switch shows what changed instead.
                   tabs.includes("files") &&
@@ -444,6 +524,8 @@ const TabBar = (
     readonly selected: string | null
     readonly labelOf: (tab: string) => string
     readonly kidOf: (tab: string) => Terminal | undefined
+    /** How many asks its Asks tab holds. */
+    readonly asks: number
     readonly horizontal: boolean
     readonly expanded: "side" | null
     /** Whether a new terminal can start here (a stopped bot has none to hang from). */
@@ -452,7 +534,7 @@ const TabBar = (
     readonly drop: { readonly onto: string; readonly after: boolean } | null
   },
 ) => {
-  const { page, tabs, selected, labelOf, kidOf, horizontal, expanded, canAdd, drop } = o
+  const { page, tabs, selected, labelOf, kidOf, asks, horizontal, expanded, canAdd, drop } = o
   return h.div
     .class(
       "pane-tabs flex h-control flex-none items-center gap-1 border-b border-line bg-surface-deep px-1",
@@ -473,12 +555,21 @@ const TabBar = (
             const kid = kidOf(tab)
             const label = labelOf(tab)
             const opened = pageIdOf(tab) !== null
-            const icon: IconName = kid ? "prompt" : opened ? "artifact" : "folder"
+            const isAsks = tab === "asks"
+            const icon: IconName = kid
+              ? "prompt"
+              : opened
+                ? "artifact"
+                : isAsks
+                  ? "inbox"
+                  : "folder"
             const title = kid
               ? `${label} · ${starterOf(kid) === "agent" ? "started by the agent" : "started by you"} · drag to move · right-click to rename or close`
               : opened
                 ? `${label} · a page the agent opened · drag to move`
-                : `${label} · drag to move`
+                : isAsks
+                  ? `${asks} open ${asks === 1 ? "ask" : "asks"} · drag to move`
+                  : `${label} · drag to move`
             const marked = drop?.onto === tab ? (drop.after ? "after" : "before") : null
             return h.div
               .key(tab)
@@ -521,9 +612,13 @@ const TabBar = (
                         : undefined,
                     { preventDefault: kid !== undefined },
                   )
-                  .children(Icon(h, icon), h.span.class("truncate-1").children(label)),
-                // Its Files are always there: no ×.
-                tab !== "files" &&
+                  .children(
+                    Icon(h, icon),
+                    h.span.class("truncate-1").children(label),
+                    isAsks && Badge(h, String(asks), "accent", "pane-asks-count"),
+                  ),
+                // Its Files are always there, its Asks while any are open: no ×.
+                !isView(tab) &&
                   h.button
                     .class(
                       "pane-tab-close grid size-4 flex-none cursor-pointer place-items-center text-muted hover:text-accent",
