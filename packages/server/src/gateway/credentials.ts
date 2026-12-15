@@ -386,10 +386,7 @@ export class Credentials {
     this.refusals.delete(key)
     this.problems.delete(key)
   }
-  /**
-   * A retry from Settings: try an ended sign-in's refresh token again. A sign-in that names
-   * no lasso becomes this one's: a person chose it here, so it is not a copy's quiet refresh.
-   */
+  /** A retry from Settings: try an ended sign-in's refresh token again. */
   async retry(s: GatewayServer, user: string): Promise<void> {
     const key = keyOf(s, user)
     this.refusals.delete(key)
@@ -397,10 +394,7 @@ export class Credentials {
     const raw = s.auth === "oauth" ? await this.registry.secret(key) : undefined
     if (!raw) return
     const { ended, ...data } = JSON.parse(raw) as Stored
-    const { home } = this.registry.options
-    const adopt = home !== undefined && data.home === undefined
-    if (adopt) data.home = home
-    if (ended !== undefined || adopt) await this.registry.storeSecret(key, JSON.stringify(data))
+    if (ended !== undefined) await this.registry.storeSecret(key, JSON.stringify(data))
   }
   async callback(query: URLSearchParams, email?: string) {
     const state = query.get("state") ?? ""
@@ -455,13 +449,14 @@ export class Credentials {
       // Refreshing there rotates them out from under the lasso that signed in, whose next
       // refresh is then refused: only the lasso that signed in refreshes. The copy stores
       // nothing, so the original is untouched. A sign-in stored before lasso kept its home
-      // names no lasso, so it is refreshed by none until a Retry from Settings adopts it.
+      // names no lasso, so none refreshes it: a new sign-in replaces it. (Adopting one on a
+      // refresh would let a copy's "Refresh all" claim it.)
       if (home && data.home !== home) {
         this.problems.set(
           key,
           data.home
             ? "Signed in from another lasso's state. Sign in again here."
-            : "Signed in before lasso recorded which lasso signed in. Retry from Settings to keep it here.",
+            : "Signed in before lasso recorded which lasso signed in. Sign in again here.",
         )
         throw new NeedsAuth()
       }
