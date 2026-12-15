@@ -10,6 +10,7 @@ import {
   byPriority,
   byProject,
   childrenOf,
+  forkable,
   nestedOf,
   ownAgents,
   splitHostById,
@@ -37,7 +38,7 @@ import {
   whereOf,
 } from "./fleet.ts"
 import { ask, at } from "./chat.fixtures.ts"
-import { becameAgent } from "@lasso/protocol"
+import { becameAgent, botParentKey, botParentOf } from "@lasso/protocol"
 
 const world = (...terminals: Parameters<typeof agents>[0]["terminals"]) => ({ terminals, asks: [] })
 const addresses = (list: ReadonlyArray<{ readonly address: string }>) =>
@@ -290,6 +291,24 @@ describe("child terminals", () => {
     expect(addresses(ownAgents(fleet))).toEqual(["t1", "t3"])
     const busyHelper = { ...busy("t3"), labels: helper.labels }
     expect(addresses(working(world(parent, split, busyHelper)))).toEqual(["t3"])
+  })
+
+  it("an agent working for a bot (its fork) nests under the bot by name, and is forkable", () => {
+    const bot = terminal("t1", { labels: { "lasso.kind": "bot", "lasso.bot": "stub" } })
+    const fork = terminal("t4", {
+      labels: { "lasso.kind": "agent", "lasso.parent": botParentKey("stub"), "lasso.forkOf": "s" },
+    })
+    const fleet = world(bot, fork)
+    expect(botParentOf(fork)).toBe("stub")
+    expect(addresses(agents(fleet))).toEqual([])
+    expect(addresses(nestedOf(fleet, "bot:stub"))).toEqual(["t4"])
+    expect(addresses(ownAgents(fleet))).toEqual(["t4"])
+    expect(splitHostById(fleet, "t4")?.address).toBe("t4")
+    expect(forkable(fork)).toBe(true)
+    expect(forkable(bot)).toBe(false)
+    expect(
+      forkable(terminal("t5", { program: "bash", labels: { "lasso.kind": "terminal" } })),
+    ).toBe(false)
   })
 })
 

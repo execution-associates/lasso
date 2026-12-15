@@ -901,6 +901,19 @@ describe("an agent that starts another", () => {
     expect("caller" in w.tools.at(-1)).toBe(false)
   })
 
+  test("a fork carries its caller, even with parent: null", async ($, on) => {
+    const w = world(on, { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } })
+    await start($)
+    await create($, { fork: true, parent: null })
+    expect(w.tools.at(-1)).toMatchObject({
+      fork: true,
+      parent: null,
+      caller: "box.example.test/t7",
+    })
+    await create($, { fork: true, parent: "t2" })
+    expect("caller" in w.tools.at(-1)).toBe(false)
+  })
+
   test("outside herdr-core's terminals nothing is added", async ($, on) => {
     const w = world(on, { verdict: "allow" })
     await start($)

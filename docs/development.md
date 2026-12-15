@@ -21,6 +21,22 @@ granted to each caller.
   - `launch.ts`: sessions start from the person's interactive login shell, so
     they have the environment of a terminal the person opened.
   - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
+  - Child agents and forks (`create_agent` in `api.ts`): an agent started
+    under another nests under it in the sidebar by lasso's `lasso.parent`
+    label (the top-level agent's address, or `bot:<name>` under a bot, whose
+    terminal changes with each restart). `fork: true` starts it from a copy
+    of its parent's session, found as the Chat finds it
+    (`terminalSession`): Claude Code runs `--resume <id> --fork-session
+    --session-id <new>`, which finds the session whatever folder it was in
+    and keeps the fork in the new agent's own; omp runs `--fork <session
+    file>`, which copies it into a new session of the new agent's folder. An
+    API-credits agent is refused. The fork runs on its parent's harness and
+    machine, in its folder unless one is given (or a worktree of its
+    repository), and its first turn says it is a fork. `lasso.forkOf`,
+    `lasso.forkFrom` and (Claude Code) `lasso.forkSession` record the
+    session, its terminal and the fork's own session; `list_agents` and
+    `get_agent` show them as `fork`. The mod passes a bot's own terminal as
+    caller only for a fork, so a bot's fork nests under the bot.
   - `actions.ts`, `api.ts`: every `/api` route as an action with one schema,
     served both as the route and as an MCP tool on `/mcp` (`mcp.ts`); chat's
     person actions are tools too.
