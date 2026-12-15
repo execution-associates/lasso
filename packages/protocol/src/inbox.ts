@@ -78,12 +78,22 @@ export const terminalKind = (terminal: Terminal): "bot" | "agent" | "terminal" =
   isBot(terminal) ? "bot" : isTerminal(terminal) ? "terminal" : "agent"
 
 /**
- * The terminal a child was started from, by address: herdr-core's own
- * parent (an agent's `hc run --bg`), else the label lasso puts on the
- * splits it starts.
+ * What a child nests under: herdr-core's own parent (an agent's `hc run
+ * --bg`), else the label lasso puts on the splits and agents it starts. That
+ * is a terminal's address, or for an agent working for a bot `bot:<name>`
+ * (`botParentKey`): a bot's terminal changes with each restart, its name does not.
  */
 export const parentOf = (terminal: Terminal): string | undefined =>
   terminal.parent ?? terminal.labels["lasso.parent"]
+
+/** The `lasso.parent` of an agent working for a bot: `bot:<name>`, never an address. */
+export const botParentKey = (name: string): string => `bot:${name}`
+
+/** The bot an agent works for (its `lasso.parent` is `bot:<name>`), by name. */
+export const botParentOf = (terminal: Terminal): string | undefined => {
+  const parent = parentOf(terminal)
+  return parent?.startsWith("bot:") ? parent.slice(4) : undefined
+}
 
 /**
  * An agent lasso started under another (create_agent's parent): nested by

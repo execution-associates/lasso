@@ -3,7 +3,7 @@
 // ("the hello agent"), as a voice assistant passes them on. And the one row
 // every agent tool answers with, so list_agents, get_agent and whoami agree.
 import { hostname } from "node:os"
-import { parentOf, terminalKind, type Terminal } from "@lasso/protocol"
+import { botParentOf, parentOf, terminalKind, type Terminal } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
 
 /** The machine a terminal runs on: null for this one. */
@@ -23,6 +23,26 @@ export const machineArg = (machine: string | null | undefined): string | null =>
 }
 
 /** One agent as every agent tool answers it. */
+/** A fork's labels: the session it was forked from, the terminal that ran it, and (Claude Code) its own session's id. */
+export const forkOfLabel = "lasso.forkOf"
+export const forkFromLabel = "lasso.forkFrom"
+export const forkSessionLabel = "lasso.forkSession"
+
+/** What a fork is told before its prompt, in its first turn. */
+export const forkNote = (source: Terminal, task = true): string =>
+  `[lasso] You are a fork. Lasso started you as a new agent in a terminal of your own from a copy of ${source.title ? `"${source.title}" (${source.address})` : source.address}'s session: the conversation above is that agent's, up to the moment it forked you, and it goes on separately. Any tool call left unfinished above was its own. ${task ? "Your task follows." : "Do nothing yet: say in one line that you are a fork and wait for your task."}`
+
+/** Where an agent was forked from, when it was. */
+const forkOf = (terminal: Terminal) => {
+  const session = terminal.labels[forkOfLabel]
+  if (session === undefined) return null
+  return {
+    session,
+    from: terminal.labels[forkFromLabel] ?? null,
+    own_session: terminal.labels[forkSessionLabel] ?? null,
+  }
+}
+
 export function agentEntry(terminal: Terminal) {
   return {
     address: terminal.address,
@@ -40,8 +60,12 @@ export function agentEntry(terminal: Terminal) {
     waiting_on: terminal.status?.kind ?? null,
     summary: terminal.status?.msg ?? null,
     started_by_lasso: "lasso.kind" in terminal.labels,
-    /** The terminal it nests under in the sidebar, by address. */
+    /** What it nests under in the sidebar: a terminal's address, or `bot:<name>` for a bot. */
     parent: parentOf(terminal) ?? null,
+    /** The bot it works for, by name, when it nests under one. */
+    parent_bot: botParentOf(terminal) ?? null,
+    /** Forked from another's session (create_agent's fork): that session, and the terminal that ran it. */
+    fork: forkOf(terminal),
   }
 }
 

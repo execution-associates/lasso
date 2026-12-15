@@ -2,7 +2,7 @@ import { GroupName, Kicker } from "../ui/Kicker.ts"
 import type { View } from "@effect/ui"
 import { Icon, type IconName } from "../icons.ts"
 import { Html } from "@effect/ui/html"
-import type { Bot, Terminal } from "@lasso/protocol"
+import { botParentKey, type Bot, type Terminal } from "@lasso/protocol"
 import {
   type Ask,
   askerOf,
@@ -189,59 +189,70 @@ export const AgentRow = (
   })
   const pressed = pin ? row.on("pointerdown", pin.press) : row
   if (kids.length === 0 || !open) return [pressed]
-  return [
-    pressed,
-    ...kids.map((child) => {
-      const childTitle = rowTitleOf(child)
-      const childTarget = `agent:${idOf(child)}`
-      // An agent working for this one (create_agent's parent) shows its status as any agent's row does.
-      const agentChild = !isTerminal(child)
-      const childAsks = agentChild && attention(child) === "needs-you"
-      const childTime = agentChild ? timeOf(model, child) : ""
-      return Row(h, {
-        key: child.address,
-        // An agent working for this one has a page of its own, as any agent has;
-        // a split opens as a tab on its parent's page.
-        ...(agentChild
-          ? {
-              href: href(agentRoute(idOf(child))),
-              here: place.kind === "agent" && place.id === idOf(child),
-            }
-          : {
-              href: href(agentRoute(id)),
-              press: AppMessage.OpenedChild({ id, address: child.address }),
-            }),
-        title: h.span
-          .class("flex min-w-0 items-center gap-1")
-          .children(
-            h.span
-              .class("row-glyph grid flex-none place-items-center")
-              .children(agentChild ? Mark(h, markOf(child, model.seen)) : Icon(h, "prompt")),
-            h.span.class("min-w-0 truncate-1").children(childTitle),
-          ),
-        titleText: childTitle,
-        ...(agentChild
-          ? { mono: false, titleTone: childAsks ? ("strong" as const) : ("ink" as const) }
-          : {}),
-        second: childAsks ? statusLine(child) : undefined,
-        meta: agentChild
-          ? childTime !== ""
-            ? h.span.class("row-time").children(childTime)
-            : undefined
-          : h.span.class("row-time").children(starterOf(child) === "agent" ? "agent" : "you"),
-        actions: [More(h, childTitle, childTarget)],
-        gutter: true,
-        child: true,
-        inset,
-        hook: cx(
-          "row-child",
-          agentChild ? childAsks && "row-asks" : "row-terminal",
-          agentChild && place.kind === "agent" && place.id === idOf(child) && "row-here",
-        ),
-        context: contextOf(childTarget),
-      })
-    }),
-  ]
+  return [pressed, ...kids.map((child) => NestedRow(h, model, child, place, inset, id))]
+}
+
+/**
+ * A row nested under an agent or a bot: an agent working for it (create_agent's
+ * parent, a fork included), with a page of its own and its status, or a split,
+ * which opens as a tab on the page of `host`, the agent it hangs from.
+ */
+const NestedRow = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  child: Terminal,
+  place: Place,
+  inset: Inset,
+  host: string,
+) => {
+  const childTitle = rowTitleOf(child)
+  const childTarget = `agent:${idOf(child)}`
+  // An agent working for this one (create_agent's parent) shows its status as any agent's row does.
+  const agentChild = !isTerminal(child)
+  const childAsks = agentChild && attention(child) === "needs-you"
+  const childTime = agentChild ? timeOf(model, child) : ""
+  return Row(h, {
+    key: child.address,
+    // An agent working for this one has a page of its own, as any agent has;
+    // a split opens as a tab on its parent's page.
+    ...(agentChild
+      ? {
+          href: href(agentRoute(idOf(child))),
+          here: place.kind === "agent" && place.id === idOf(child),
+        }
+      : {
+          href: href(agentRoute(host)),
+          press: AppMessage.OpenedChild({ id: host, address: child.address }),
+        }),
+    title: h.span
+      .class("flex min-w-0 items-center gap-1")
+      .children(
+        h.span
+          .class("row-glyph grid flex-none place-items-center")
+          .children(agentChild ? Mark(h, markOf(child, model.seen)) : Icon(h, "prompt")),
+        h.span.class("min-w-0 truncate-1").children(childTitle),
+      ),
+    titleText: childTitle,
+    ...(agentChild
+      ? { mono: false, titleTone: childAsks ? ("strong" as const) : ("ink" as const) }
+      : {}),
+    second: childAsks ? statusLine(child) : undefined,
+    meta: agentChild
+      ? childTime !== ""
+        ? h.span.class("row-time").children(childTime)
+        : undefined
+      : h.span.class("row-time").children(starterOf(child) === "agent" ? "agent" : "you"),
+    actions: [More(h, childTitle, childTarget)],
+    gutter: true,
+    child: true,
+    inset,
+    hook: cx(
+      "row-child",
+      agentChild ? childAsks && "row-asks" : "row-terminal",
+      agentChild && place.kind === "agent" && place.id === idOf(child) && "row-here",
+    ),
+    context: contextOf(childTarget),
+  })
 }
 
 const needsFirst = <A>(items: ReadonlyArray<A>, needs: (a: A) => boolean): ReadonlyArray<A> =>
@@ -465,8 +476,9 @@ export const botThreadsKey = (name: string): string => `bot-threads:${name}`
 
 /**
  * A bot's row: name, state, unread count; one that asks shows its ask beneath and its mark.
- * In the rail, a bot with threads has a fold in its gutter that lists them beneath it,
- * the one last opened first.
+ * The agents working for it (its forks, create_agent's parent) are listed beneath it, as
+ * an agent's are. In the rail, a bot with threads has a fold in its gutter that lists
+ * them beneath those, the one last opened first.
  */
 const BotRow = (
   h: Html.H<AppMessage>,
@@ -483,6 +495,7 @@ const BotRow = (
   const ask = botAsk(model, bot)
   const target = `bot:${bot.name}`
   const threads = inset === "rail" ? threadsOf(model.world.threads, bot.name, {}) : []
+  const kids = nestedOf(model.world, botParentKey(bot.name))
   const foldKey = botThreadsKey(bot.name)
   const open = threads.length > 0 && model.folded[foldKey] === true
   // The bot's row is lit on its own page; on one of its threads, that thread's row is, when it shows.
@@ -542,16 +555,18 @@ const BotRow = (
       here && "row-here",
       ask !== undefined && "row-asks",
       pin && "row-pinned",
-      threads.length > 0 && "row-parent",
+      (threads.length > 0 || kids.length > 0) && "row-parent",
     ),
     context: contextOf(target),
     ...(pin ? { movable: pin.movable } : {}),
   })
   const pressed = pin ? row.on("pointerdown", pin.press) : row
-  if (!open) return [pressed]
+  const agentRows = kids.map((child) => NestedRow(h, model, child, place, inset, idOf(child)))
+  if (!open) return [pressed, ...agentRows]
   const asking = openAsks(model.world.asks)
   return [
     pressed,
+    ...agentRows,
     ...threads.map((thread) => {
       const title = titleOfThread(thread)
       const threadHere = inThread && place.thread === thread.id

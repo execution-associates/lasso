@@ -328,6 +328,16 @@ export const permissionOf = (terminal: Terminal): string | undefined =>
 export const parkable = (terminal: Terminal): boolean =>
   archivable(terminal) && attention(terminal) !== "working"
 
+/**
+ * Whether its session can be forked into a new agent (create_agent's fork):
+ * a running Claude Code or omp agent, never a shell or an API-credits agent.
+ */
+export const forkable = (terminal: Terminal): boolean =>
+  terminal.live &&
+  !isTerminal(terminal) &&
+  !isBot(terminal) &&
+  terminal.labels["lasso.harness"] !== "claude-sdk"
+
 /** Whether the terminal can be archived at all: an agent lasso started, working or not (its header's Archive interrupts a turn). */
 export const archivable = (terminal: Terminal): boolean =>
   terminal.live && terminal.labels[kindLabel] === "agent"

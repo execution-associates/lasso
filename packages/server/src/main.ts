@@ -9,6 +9,7 @@ import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import {
   becameAgent,
+  botParentOf,
   inboxItems,
   kindLabel,
   lassoAnswersTrust,
@@ -1145,8 +1146,11 @@ fleet.watch((current) => {
   for (const terminal of current.terminals) {
     if (!terminal.live || !workingFor(terminal)) continue
     const parent = terminal.labels["lasso.parent"] ?? ""
-    if (!seen.has(machinePart(parent))) continue
-    const host = live.get(parent)
+    // A bot's agents stay under it while lasso has the bot, running or not.
+    const bot = botParentOf(terminal)
+    if (bot !== undefined && bots.names().includes(bot)) continue
+    if (bot === undefined && !seen.has(machinePart(parent))) continue
+    const host = bot === undefined ? live.get(parent) : undefined
     const sameClock = machinePart(parent) === machinePart(terminal.address)
     if (
       host &&

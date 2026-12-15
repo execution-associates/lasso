@@ -732,6 +732,19 @@ export const StartAgent = Command.make(
     }),
 )
 
+/** Forks an agent's session into a new agent nested under it, then opens that one. */
+export const ForkAgent = Command.make(
+  "app/ForkAgent",
+  { args: { address: Schema.String, title: Schema.String } },
+  ({ address, title }) =>
+    Effect.promise(async () => {
+      const read = await client.forkAgent(address)
+      return read.ok
+        ? AppMessage.Started({ address: read.value.address, title: `Fork of ${title}`, open: true })
+        : message(`Could not fork ${title}: ${read.reason}`, true)
+    }),
+)
+
 export const StartTerminal = Command.make(
   "app/StartTerminal",
   {

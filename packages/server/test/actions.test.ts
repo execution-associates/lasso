@@ -1142,6 +1142,206 @@ test("an agent that calls create_agent is the new one's parent unless it says ot
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
 })
 
+// ---- forks ----------------------------------------------------------------------
+
+/** A world whose transcripts know each terminal's session, by address. */
+const forkWorld = (sessions: Record<string, Record<string, unknown>>) =>
+  world({
+    terminals: {
+      transcripts: { session: async (address: string) => sessions[address] },
+    } as unknown as ApiDeps["terminals"],
+  })
+
+test("a Claude Code fork resumes its parent's session under a new id, nested under it, in its folder", async () => {
+  const { tool, runs, terminals } = forkWorld({
+    t1: { id: "s-parent", path: "/h/.claude/projects/-p-exa-lasso/s-parent.jsonl", machine: null },
+  })
+  terminals[0] = terminal("t1", {
+    title: "the parent",
+    labels: {
+      "lasso.kind": "agent",
+      "lasso.project": "lasso",
+      "lasso.model": "opus",
+      "lasso.effort": "high",
+    },
+  })
+  const made = await tool("create_agent", { fork: true, caller: "t1", prompt: "go on" })
+  expect(made.error).toBe(false)
+  const run = runs.at(-1)!
+  const argv = run.argv as string[]
+  const at = argv.indexOf("--resume")
+  expect(argv.slice(at, at + 4)).toEqual(["--resume", "s-parent", "--fork-session", "--session-id"])
+  const own = argv[at + 4]!
+  expect(own).toMatch(/^[0-9a-f-]{36}$/)
+  // Its parent's model and effort, its folder, nested under it, and what it was forked from.
+  expect(argv.slice(0, 5)).toEqual(["claude", "--model", "opus", "--effort", "high"])
+  expect(run.cwd).toBe("/p/exa/lasso")
+  expect(run.on).toBeUndefined()
+  expect(run.labels).toMatchObject({
+    "lasso.parent": "t1",
+    "lasso.forkOf": "s-parent",
+    "lasso.forkFrom": "t1",
+    "lasso.forkSession": own,
+  })
+  // Its first turn says it is a fork, then the prompt.
+  const told = argv.at(-1)!
+  expect(told.startsWith("[lasso] You are a fork.")).toBe(true)
+  expect(told).toContain('"the parent" (t1)')
+  expect(told.endsWith("\n\ngo on")).toBe(true)
+  // A folder given wins; parent names the source as well as the nest.
+  await tool("create_agent", { fork: true, parent: "t1", cwd: "/srv/x", model: "sonnet" })
+  expect(runs.at(-1)?.cwd).toBe("/srv/x")
+  const given = runs.at(-1)!.argv as string[]
+  expect(given.slice(0, 3)).toEqual(["claude", "--model", "sonnet"])
+  // No prompt: its first turn is the note alone, so the fork has a session of its own at once.
+  expect(given.at(-1)).toContain("wait for your task")
+  // parent: null forks the caller and nests nowhere.
+  await tool("create_agent", { fork: true, caller: "t1", parent: null, prompt: "x" })
+  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.forkOf": "s-parent" })
+  // A child's fork is of the child's session, nested under the top-level agent.
+  terminals.push(terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }))
+  const child = forkWorld({ t2: { id: "s-child", path: "/h/c.jsonl", machine: null } })
+  child.terminals.push(...terminals.slice(1))
+  await child.tool("create_agent", { fork: true, caller: "t2", prompt: "x" })
+  expect(child.runs.at(-1)?.argv).toContain("s-child")
+  expect(child.runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1", "lasso.forkFrom": "t2" })
+  // get_agent and list_agents say what it was forked from.
+  terminals.push(terminal("t3", { labels: run.labels as Record<string, string> }))
+  const listed = (await tool("list_agents")).json() as Array<Record<string, unknown>>
+  expect(listed.find((one) => one.address === "t3")).toMatchObject({
+    parent: "t1",
+    parent_bot: null,
+    fork: { session: "s-parent", from: "t1", own_session: own },
+  })
+  expect(listed.find((one) => one.address === "t1")).toMatchObject({ fork: null })
+})
+
+test("an omp fork copies its parent's session file with --fork, on the parent's machine", async () => {
+  const path = "/home/u/.omp/agent/sessions/--srv-x--/2026-12-15_abc.jsonl"
+  const { tool, runs, terminals } = forkWorld({
+    "macmini/t4": { id: "2026-12-15_abc", path, machine: "macmini", kind: "omp" },
+  })
+  terminals.push(
+    terminal("macmini/t4", {
+      program: "omp",
+      cwd: "/srv/x",
+      labels: { "lasso.kind": "agent", "lasso.harness": "omp", "lasso.model": "@slow" },
+    }),
+  )
+  const made = await tool("create_agent", { fork: true, parent: "macmini/t4", prompt: "go" })
+  expect(made.error).toBe(false)
+  const run = runs.at(-1)!
+  const argv = run.argv as string[]
+  expect(argv.slice(0, 4)).toEqual(["omp", "--yolo", "--model", "@slow"])
+  expect(argv.slice(-4, -1)).toEqual(["--fork", path, "--"])
+  expect(argv).not.toContain("--resume")
+  expect(argv.at(-1)?.startsWith("[lasso] You are a fork.")).toBe(true)
+  expect(run.on).toBe("macmini")
+  expect(run.cwd).toBe("/srv/x")
+  expect(run.labels).toMatchObject({
+    "lasso.harness": "omp",
+    "lasso.parent": "macmini/t4",
+    "lasso.forkOf": "2026-12-15_abc",
+    "lasso.forkFrom": "macmini/t4",
+  })
+  // omp names its own session: lasso records none for it.
+  expect(run.labels).not.toHaveProperty("lasso.forkSession")
+  // The harness is the session's: another is refused, as is another machine.
+  expect(
+    (await tool("create_agent", { fork: true, parent: "macmini/t4", harness: "claude" })).text,
+  ).toContain("parent's harness, omp")
+  expect(
+    (await tool("create_agent", { fork: true, parent: "macmini/t4", machine: "elsewhere" })).text,
+  ).toContain("parent's machine")
+})
+
+test("a fork is refused when there is no session to fork, never started fresh", async () => {
+  const { tool, runs, terminals } = forkWorld({})
+  terminals.push(
+    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
+    terminal("t6", {
+      program: "lasso",
+      labels: { "lasso.kind": "agent", "lasso.harness": "claude-sdk", "lasso.sdk": "x" },
+    }),
+  )
+  const before = runs.length
+  // No parent and no caller; a shell; an API-credits agent; one whose session lasso cannot find.
+  expect((await tool("create_agent", { fork: true, prompt: "x" })).text).toContain("name the agent")
+  expect((await tool("create_agent", { fork: true, parent: "t3" })).text).toContain(
+    "only an agent or a bot",
+  )
+  expect((await tool("create_agent", { fork: true, parent: "t6" })).text).toContain("API-credits")
+  expect((await tool("create_agent", { fork: true, caller: "t1" })).text).toContain(
+    "cannot find the session",
+  )
+  expect(runs.length).toBe(before)
+})
+
+test("a bot's fork nests under the bot by name; a bot's plain create_agent stays at the top", async () => {
+  const { tool, runs, terminals } = forkWorld({
+    t7: { id: "s-bot", path: "/h/.claude/projects/-bots-stub/s-bot.jsonl", machine: null },
+    t8: { id: "s-kid", path: "/h/k.jsonl", machine: null },
+  })
+  const folder = await mkdtemp(join(tmpdir(), "lasso-bot-fork-"))
+  await tool("create_bot", { name: "stub", folder, autostart: false })
+  terminals.push(
+    terminal("t7", { cwd: folder, labels: { "lasso.kind": "bot", "lasso.bot": "stub" } }),
+  )
+  writeFileSync(
+    join(folder, ".mcp.json"),
+    JSON.stringify({ mcpServers: { "lasso-chat": { type: "http", url: "http://x" }, mail: {} } }),
+  )
+  await tool("create_agent", { fork: true, caller: "t7", prompt: "x" })
+  const run = runs.at(-1)!
+  expect(run.cwd).toBe(folder)
+  expect(run.argv).toContain("s-bot")
+  // In the bot's folder its own servers are off for the fork: it is an agent, not the bot.
+  const argv = run.argv as string[]
+  const settings = JSON.parse(argv[argv.indexOf("--settings") + 1]!)
+  expect(settings.disabledMcpjsonServers).toEqual(
+    Object.keys(JSON.parse(readFileSync(join(folder, ".mcp.json"), "utf8")).mcpServers),
+  )
+  expect(run.labels).toMatchObject({ "lasso.parent": "bot:stub", "lasso.forkFrom": "t7" })
+  // Named by the bot's name, as parent, a child (fork or not) goes under it too.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "x", parent: "stub" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "bot:stub" })
+  // Elsewhere nothing is turned off.
+  await tool("create_agent", { fork: true, caller: "t7", cwd: "/srv/x", prompt: "x" })
+  expect(runs.at(-1)?.argv).not.toContain("--settings")
+  // A bot forks only itself and its own agents, never another bot or anyone's agent.
+  await tool("create_bot", { name: "other", folder, autostart: false })
+  terminals.push(
+    terminal("t9", { cwd: folder, labels: { "lasso.kind": "bot", "lasso.bot": "other" } }),
+  )
+  const before = runs.length
+  for (const parent of ["other", "t1"]) {
+    const refused = await gatewayContext.run({ user: "local-owner", principal: "bot:stub" }, () =>
+      tool("create_agent", { fork: true, parent, prompt: "x" }),
+    )
+    expect(refused.text).toContain("forks only itself")
+  }
+  expect(runs.length).toBe(before)
+  await gatewayContext.run({ user: "local-owner", principal: "bot:stub" }, () =>
+    tool("create_agent", { fork: true, parent: "stub", prompt: "x" }),
+  )
+  expect(runs.length).toBe(before + 1)
+  // A bot calling create_agent without fork starts one at the top, as before.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t7" })
+  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  // The bot's agents' own children and forks go under the bot as well.
+  terminals.push(terminal("t8", { labels: { "lasso.kind": "agent", "lasso.parent": "bot:stub" } }))
+  await tool("create_agent", { fork: true, caller: "t8", prompt: "x" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "bot:stub", "lasso.forkOf": "s-kid" })
+  await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t8" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "bot:stub" })
+  const listed = (await tool("list_agents")).json() as Array<Record<string, unknown>>
+  expect(listed.find((one) => one.address === "t8")).toMatchObject({
+    parent: "bot:stub",
+    parent_bot: "stub",
+  })
+})
+
 test("a Claude Code agent here starts with the lasso mod first; omp and other machines do not", async () => {
   const { tool, runs } = world({ agentMod: async () => "/opt/lasso-mod" })
   await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none" })

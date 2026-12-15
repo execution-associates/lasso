@@ -84,6 +84,7 @@ import {
   ThemeMenuChoice,
   PickThemeColour,
   StartAgent,
+  ForkAgent,
   StartTerminal,
   TrustFolder,
   agentOrderKey,
@@ -121,6 +122,7 @@ import {
   workingFor,
   endLabel,
   parkable,
+  forkable,
   archivable,
   permissionOf,
   projectOf,
@@ -871,6 +873,8 @@ const menuItemsOf = (
           ? []
           : [
               { id: "rename", label: "Rename…", danger: false },
+              // A new agent that goes on from its conversation so far, nested under it.
+              ...(forkable(terminal) ? [{ id: "fork", label: "Fork", danger: false }] : []),
               ...(parkable(terminal)
                 ? [{ id: "park", label: "Archive", danger: false, apart: true }]
                 : []),
@@ -1835,6 +1839,14 @@ export const App = Html.component({
               const terminal = agentById(world, id)
               return terminal
                 ? $.set({ ...model, renaming: { id, draft: renameDraft(terminal) } })
+                : $.set(model)
+            }
+            case "fork": {
+              const terminal = agentById(world, id)
+              return terminal
+                ? $.set({ ...model, menu: null }).run(
+                    ForkAgent.make({ address: terminal.address, title: titleOf(terminal) }),
+                  )
                 : $.set(model)
             }
             case "pin":
