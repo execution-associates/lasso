@@ -56,16 +56,17 @@
   box-shadow: 0 0 0 3px var(--peach-tint);
 }
 
-/* The box is the one surface: attach and a resting Send sit in it flat, not
-   as bordered controls of their own, and take a fill only under the pointer. */
-.app .compose-box > .control:not(.control-primary) {
+/* In a light composer the box is the one surface: attach and a resting Send
+   sit in it flat, not as bordered controls of their own, and take a fill only
+   under the pointer. */
+.app[data-scheme="light"] .compose-box > .control:not(.control-primary) {
   border-color: transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
   color: var(--muted);
 }
-.app .compose-box > .control:not(.control-primary):enabled:hover {
+.app[data-scheme="light"] .compose-box > .control:not(.control-primary):enabled:hover {
   background-color: var(--hover);
   color: var(--text);
 }
@@ -83,7 +84,7 @@
     0 8px 24px -14px color-mix(in srgb, var(--fx-ink) 16%, transparent);
 }
 .app[data-scheme="light"] .chat-session .chat-compose .compose-box {
-  background-color: color-mix(in srgb, color-mix(in srgb, var(--ink) 60%, white) 45%, transparent);
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--ink) 60%, white) 65%, transparent);
   backdrop-filter: blur(18px) saturate(1.2);
 }
 .app[data-scheme="light"] .compose-box:focus-within {
