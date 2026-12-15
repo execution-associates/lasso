@@ -1003,12 +1003,20 @@ export class Jobs {
   async sweepRuns(): Promise<number> {
     if (this.watcher) {
       // Each run's end is its watcher's. Handing it every run under way again
-      // is harmless (one run, one watch) and catches one queued elsewhere.
+      // is harmless (one run, one watch) and catches one queued elsewhere. A
+      // run a minute past its deadline has no watcher left (its workflow
+      // failed, and its id cannot start another): it is ended here.
       const runs = await this.db.all<{ id: string; run_id: string }>(
         "SELECT id, run_id FROM chat_jobs WHERE run_id IS NOT NULL",
       )
-      for (const r of runs) await this.watcher({ job: r.id, run: r.run_id })
-      return 0
+      let ended = 0
+      for (const r of runs) {
+        const deadline = await this.runDeadline(r.id, r.run_id)
+        if (deadline.state !== "gone" && this.store.clock() > deadline.until + 60_000) {
+          if (await this.endRun(r.id, r.run_id)) ended++
+        } else await this.watcher({ job: r.id, run: r.run_id })
+      }
+      return ended
     }
     const now = this.store.clock()
     const bots = new Set<string>()

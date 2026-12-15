@@ -481,6 +481,9 @@ export class PushGate {
   }
 
   private async sweepOnce(): Promise<void> {
+    // A tag marked after the Inbox was read here may be one this read missed:
+    // it waits for the next sweep, never closed moments after it was pushed.
+    const read = Date.now()
     const inbox = await this.deps.inbox()
     if (inbox === undefined) return
     const here = new Set(inbox.map(inboxTag))
@@ -490,7 +493,7 @@ export class PushGate {
       this.waiting.delete(tag)
     }
     const gone = await this.deps.sent.change((all) => {
-      const left = Object.keys(all).filter((tag) => !here.has(tag))
+      const left = Object.keys(all).filter((tag) => !here.has(tag) && (all[tag] ?? 0) <= read)
       for (const tag of left) delete all[tag]
       return left
     })

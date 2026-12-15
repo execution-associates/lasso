@@ -46,7 +46,7 @@ let backups: string | undefined
  * a day (backups.ts). A Postgres server's backups are the server's own.
  */
 export const backUpDatabase = (now?: number): Promise<string | undefined> =>
-  owned && backups ? backUp(owned.pglite, backups, 7, now) : Promise.resolve(undefined)
+  owned && backups ? backUp(owned, backups, 7, now) : Promise.resolve(undefined)
 
 /** Applies lasso's and chat's migrations. */
 export async function migrateAll(db: Db): Promise<void> {

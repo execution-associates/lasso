@@ -74,13 +74,26 @@ const empty: Snapshot = {
  */
 export class Registry {
   private snapshot: Snapshot = empty
+  /** Loads begun, and the one whose reading is in memory: an older one never overwrites a newer. */
+  private loads = 0
+  private applied = 0
   constructor(
     readonly db: Db,
     readonly options: GatewayOptions,
     readonly invalidate: (id: string, key?: string) => void,
   ) {}
-  /** Reads the tables into memory. */
+  /**
+   * Reads the tables into memory, as one snapshot (one transaction), unless a
+   * load begun after this one got there first.
+   */
   async load(): Promise<void> {
+    const mine = ++this.loads
+    const read = await this.db.tx(() => this.read())
+    if (mine < this.applied) return
+    this.applied = mine
+    this.snapshot = read
+  }
+  private async read(): Promise<Snapshot> {
     // One after another: inside a transaction they share its one connection.
     const settings = await this.db.all<{ name: string; value: string }>(
       "SELECT name, value FROM gateway_settings",
@@ -95,7 +108,7 @@ export class Registry {
     const secrets = await this.db.all<{ name: string }>(
       "SELECT name FROM secrets WHERE name LIKE 'gateway:%'",
     )
-    this.snapshot = {
+    return {
       settings: new Map(settings.map((r) => [r.name, r.value])),
       servers: servers
         .toSorted((a, b) => byText(a.id, b.id))
@@ -118,12 +131,14 @@ export class Registry {
    */
   async change<T>(fn: () => Promise<T>): Promise<T> {
     try {
-      return await this.db.tx(async () => {
+      const result = await this.db.tx(async () => {
         await this.load()
-        const result = await fn()
-        await this.load()
-        return result
+        return await fn()
       })
+      // Read once it is committed, so no load begun before the commit can
+      // put the tables as they were back in memory after this one.
+      await this.load()
+      return result
     } catch (error) {
       await this.load().catch(() => {})
       throw error
@@ -149,10 +164,8 @@ export class Registry {
   /** Keeps a gateway secret; "" forgets it. */
   async storeSecret(key: string, value: string): Promise<void> {
     await writeSecret(this.db, key, value)
-    const secrets = new Set(this.snapshot.secrets)
-    if (value === "") secrets.delete(key)
-    else secrets.add(key)
-    this.snapshot = { ...this.snapshot, secrets }
+    // Read again, rather than patched: a load in flight then cannot undo it.
+    await this.load()
   }
   settings(): GatewaySettings {
     return this.settingsFrom()

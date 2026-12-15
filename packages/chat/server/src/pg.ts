@@ -146,16 +146,18 @@ export function poolDb(
   // A connection Postgres closes while idle (a restart) is replaced; unheard,
   // its error would end the process.
   pool.on("error", (error) => console.log(`database: ${error.message}`))
-  // pglite-socket keeps one connection's messages together only inside a
-  // transaction: outside one, two connections' Parse/Bind/Execute interleave
-  // ("bind message supplies 2 parameters, but prepared statement requires 1").
-  // So there a query on its own runs in a transaction of its own.
+  // A query on its own runs in a transaction of its own. On PGlite that is
+  // because pglite-socket keeps one connection's messages together only
+  // inside a transaction: outside one, two connections' Parse/Bind/Execute
+  // interleave ("bind message supplies 2 parameters, but prepared statement
+  // requires 1"). On a server it makes the statement SERIALIZABLE, and run
+  // again on a conflict, like every transaction: a statement that numbers a
+  // row from the others (`MAX(n) + 1`) stays in step.
   const query = (sql: string, params: Param[]) => {
     const text = placeholders(sql)
     const values = params.map(value)
     const open = current.getStore()
     if (open?.live) return open.client.query(text, values)
-    if (server) return pool.query(text, values)
     return db.tx(async () => (current.getStore() as Open).client.query(text, values))
   }
   const attempt = async <T>(fn: () => Promise<T>): Promise<T> => {

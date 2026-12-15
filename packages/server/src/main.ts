@@ -682,7 +682,13 @@ setInterval(() => {
   void runner
     .hold()
     .then((held) => {
-      if (!held || shuttingDown) return
+      if (shuttingDown) return
+      // Beside the holder (a dev server) the supervisor's pass does not run,
+      // so the bots' names, which tokens are checked against, are read here.
+      if (!held) {
+        void bots.load().catch((error: unknown) => console.log(`bots: ${error}`))
+        return
+      }
       void bots.tick()
       void alerts.tick().catch((error: unknown) => console.log(`alerts: ${error}`))
     })

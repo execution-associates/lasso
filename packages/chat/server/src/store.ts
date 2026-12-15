@@ -936,6 +936,7 @@ export class Store {
         if (prior) return { message: await this.message(prior.id), replayed: true, t }
       }
       const id = newId("m")
+      await this.inOrder()
       await this.db.run(
         `INSERT INTO chat_messages (id, thread_id, role, text, done, state, client_id, created_at)
            VALUES (?, ?, 'person', ?, 1, 'queued', ?, ?)`,
@@ -984,15 +985,30 @@ export class Store {
    * that is still in time: a woken stream reads on a later turn, after the commit.
    */
   async emit(personId: string, botId: string, type: string, data: unknown): Promise<void> {
-    await this.db.run(
-      "INSERT INTO chat_events (person_id, bot_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)",
-      personId,
-      botId,
-      type,
-      JSON.stringify(data),
-      this.iso(),
-    )
+    await this.db.tx(async () => {
+      await this.inOrder()
+      await this.db.run(
+        "INSERT INTO chat_events (person_id, bot_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)",
+        personId,
+        botId,
+        type,
+        JSON.stringify(data),
+        this.iso(),
+      )
+    })
     this.wake("person", personId)
+  }
+
+  /**
+   * Holds, to the end of the open transaction, the lock every insert into
+   * `chat_messages` and `chat_events` takes first. Readers page those by
+   * their numbers (`seq > ?`, `id > ?`), which a sequence hands out as rows
+   * are inserted; on a Postgres server two transactions could commit them out
+   * of order, and a reader past the later one would never see the earlier.
+   * Inserted under this lock, they commit in the order they are numbered.
+   */
+  private async inOrder(): Promise<void> {
+    await this.db.get("SELECT pg_advisory_xact_lock(7243)")
   }
 
   async eventsCursor(): Promise<string> {
@@ -1537,6 +1553,7 @@ export class Store {
         if (closed.changes === 0) throw replyTokenInvalid()
       }
       const id = newId("m")
+      await this.inOrder()
       await this.db.run(
         `INSERT INTO chat_messages (id, thread_id, role, text, done, in_reply_to, job_id, created_at)
            VALUES (?, ?, 'bot', ?, ?, ?, ?, ?)`,
@@ -1843,6 +1860,7 @@ export class Store {
         throw new ApiError(409, "already_resolved", "That ask is already resolved.")
       }
       const messageId = newId("m")
+      await this.inOrder()
       await this.db.run(
         `INSERT INTO chat_messages (id, thread_id, role, text, done, ask_id, created_at)
            VALUES (?, ?, 'bot', ?, 1, ?, ?)`,

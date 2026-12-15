@@ -121,3 +121,18 @@ test("a lasso.db written to after the copy is refused, and the copy is left as i
   await expect(importSqlite(db, path)).rejects.toThrow("changed after it was copied")
   expect(await db.get("SELECT COUNT(*) AS n FROM bots")).toEqual({ n: 1 })
 })
+
+test("a lasso.db only looked at after the copy still starts", async () => {
+  const db = await store()
+  const path = sqliteFile()
+  await importSqlite(db, path)
+  // `sqlite3 lasso.db .tables`: opened for writing, read, closed.
+  const sqlite = new Database(path)
+  sqlite.query("SELECT name FROM sqlite_master").all()
+  sqlite.close()
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(path, later, later)
+  expect(await importSqlite(db, path)).toBe(0)
+  // And again, now that the new times are recorded.
+  expect(await importSqlite(db, path)).toBe(0)
+})

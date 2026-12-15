@@ -18,12 +18,12 @@ test("a copy a day, the newest seven kept, and a copy opens as the database it w
   const folder = join(dir, "backups")
   const day = 24 * 60 * 60 * 1000
   let now = Date.now()
-  expect(await backUp(owned.pglite, folder, 7, now)).toBeString()
+  expect(await backUp(owned, folder, 7, now)).toBeString()
   // Within the day: nothing more.
-  expect(await backUp(owned.pglite, folder, 7, now + day / 2)).toBeUndefined()
+  expect(await backUp(owned, folder, 7, now + day / 2)).toBeUndefined()
   for (let i = 0; i < 9; i++) {
     now += day + 1000
-    expect(await backUp(owned.pglite, folder, 7, now)).toBeString()
+    expect(await backUp(owned, folder, 7, now)).toBeString()
   }
   const files = readdirSync(folder).sort()
   expect(files).toHaveLength(7)

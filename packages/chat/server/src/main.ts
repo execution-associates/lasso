@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { serve } from "./serve.ts"
 
@@ -18,6 +19,16 @@ const set = <K extends string, V>(key: K, value: V | undefined): { [P in K]?: V 
 // socket in `pg-socket/`, and attachments in `chat-data/` unless
 // LASSO_CHAT_DATA puts them elsewhere.
 const state = env.LASSO_CHAT_STATE || "chat-state"
+// Chat on its own once kept SQLite in LASSO_CHAT_DB (default chat.db), which
+// nothing here copies: starting beside one would look like losing it all.
+const sqlite = env.LASSO_CHAT_DB || "chat.db"
+if (env.LASSO_CHAT_DB || (existsSync(sqlite) && !existsSync(join(state, "pg")))) {
+  console.error(
+    `chat: ${sqlite} is SQLite, which this chat does not read: its database is PGlite in ${join(state, "pg")}. ` +
+      "Run chat inside lasso, which copies a lasso.db in, or move the SQLite file aside to start empty.",
+  )
+  process.exit(1)
+}
 const running = await serve({
   pg: { dataDir: join(state, "pg"), socketFolder: join(state, "pg-socket") },
   dataDir: env.LASSO_CHAT_DATA || join(state, "chat-data"),
