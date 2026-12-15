@@ -3,7 +3,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
 import { DBOS } from "@dbos-inc/dbos-sdk"
-import { join } from "node:path"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
 import { type DurableWork, startDurable } from "../src/durable.ts"

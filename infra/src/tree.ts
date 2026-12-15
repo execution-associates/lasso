@@ -22,6 +22,8 @@ export const SOURCE_ROOTS = [
   "relay",
   "mod",
   "scripts/embed-ui.ts",
+  "scripts/compile-server.sh",
+  "scripts/sandbox-postgres.sh",
 ] as const
 
 /** Never part of the source, wherever they appear under a root. */
