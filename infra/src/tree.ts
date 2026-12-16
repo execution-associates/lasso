@@ -24,6 +24,9 @@ export const SOURCE_ROOTS = [
   "scripts/embed-ui.ts",
   "scripts/compile-server.sh",
   "scripts/sandbox-postgres.sh",
+  // The server's tests run them.
+  "scripts/lasso-ask",
+  "scripts/lasso-ask-wait",
 ] as const
 
 /** Never part of the source, wherever they appear under a root. */
