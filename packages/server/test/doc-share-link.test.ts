@@ -6,6 +6,8 @@ import { DocSockets, type DocSocketLike } from "../src/docs-socket.ts"
 import { ownerAccess } from "../src/doc-access.ts"
 import { docScope } from "../src/shares.ts"
 import { DocShareLink } from "../src/doc-share-link.ts"
+import { shareRoute } from "../src/api-shares.ts"
+import { shareErrors } from "@lasso/protocol"
 import type { Edge } from "../src/share-edge.ts"
 import { closeShares, cleanups, harness, host, email, tls, wait } from "./share-fixture.ts"
 afterEach(closeShares)
@@ -20,7 +22,7 @@ function append(doc: Y.Doc, value: string) {
 }
 
 async function room() {
-  const { db, shares, mail, origin, drop } = await harness()
+  const { db, shares, mail, origin, drop, create } = await harness()
   const docs = (shares.docs = new DocStore(db))
   const sockets = (shares.docSockets = new DocSockets(docs, ownerAccess))
   cleanups.push(async () => {
@@ -96,7 +98,7 @@ async function room() {
     b = await guest(letters[1]!)
   expect([a.name, b.name].sort()).toEqual([email, second].sort())
   await wait(async () => (await shares.list(docScope))[0]?.opened.length === 2)
-  return { a, b, db, docs, sockets, id, drop }
+  return { a, b, db, docs, sockets, id, drop, shares, create }
 }
 
 test("local workerd and Postgres converge with two invited editors, an owner and a link interruption", async () => {
@@ -356,4 +358,48 @@ test("the Doc link backs off while a Worker accepts its snapshot and drops it", 
   expect([await cycle(), await cycle(), await cycle()]).toEqual([1, 2, 3])
   // A connection that stayed up for a minute starts the backoff again.
   expect(await cycle(61_000)).toBe(1)
+})
+
+test("Doc sharing changes only on the Docs writer, and the relay follows every committed change", async () => {
+  const { db, docs, id, shares, create } = await room()
+  // A dev server beside production shares its database, not its relay.
+  const dev = create()
+  dev.docs = new DocStore(db, { writer: false })
+  dev.docSockets = new DocSockets(dev.docs, ownerAccess)
+  cleanups.push(() => dev.close())
+  const people = { [email]: "edit" as const }
+  await expect(dev.save(docScope, id, { people })).rejects.toThrow(shareErrors.docsReadOnly)
+  await expect(dev.remove(docScope, id)).rejects.toThrow(shareErrors.docsReadOnly)
+  for (const body of [
+    { action: "save", doc: id, config: { people } },
+    { action: "remove", doc: id },
+    { action: "signout", doc: id },
+  ]) {
+    const response = await shareRoute(
+      new Request("http://localhost/api/shares", { method: "POST", body: JSON.stringify(body) }),
+      dev,
+      true,
+    )
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as { error: string }).error).toBe(shareErrors.docsReadOnly)
+  }
+  const row = (await shares.list(docScope))[0]!
+  expect(Object.keys(row.people).sort()).toEqual([email, second].sort())
+  // Another writer commits a change. Production's relay drops the old audience
+  // on its next pass instead of serving it until something else reconnects it.
+  const links = (shares as unknown as { docLinks: Map<string, DocShareLink> }).docLinks
+  const before = [...links.values()][0]!
+  const other = create()
+  other.docs = docs
+  cleanups.push(() => other.close())
+  await other.save(docScope, id, { people })
+  await shares.tick()
+  await shares.drain()
+  expect((before as unknown as { ws?: WebSocket }).ws).toBeUndefined()
+  await wait(async () => {
+    await shares.tick()
+    await shares.drain()
+    const now = [...links.values()][0]
+    return !!now && now !== before
+  })
 })

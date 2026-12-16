@@ -140,6 +140,12 @@ export class Shares {
       if (this.pending.get(account) === promise) this.pending.delete(account)
     }
   }
+  // Only the process that writes Docs may change how one is shared. A dev
+  // server beside production shares its database but not its relay.
+  private writable(page: string) {
+    if (page === docScope && this.docs?.writer === false)
+      throw new ActionError(shareErrors.docsReadOnly)
+  }
   private row(page: string, id: string) {
     return this.db.get<Row>(select + " WHERE page=? AND page_id=?", page, id)
   }
@@ -388,6 +394,7 @@ export class Shares {
     approval?: Proposal,
     expected?: string | null,
   ) {
+    this.writable(page)
     const source = await this.source(page, id),
       old = await this.row(page, id),
       prior = old ? config(old) : undefined
@@ -751,6 +758,7 @@ export class Shares {
     })
   }
   async remove(page: string, id?: string, ref?: string) {
+    this.writable(page)
     const rows = await this.db.tx(async () => {
       await this.db.run(
         "UPDATE share_requests SET superseded=1 WHERE page=? AND (?::text IS NULL OR page_id=?) AND (?::text IS NULL OR owner_ref=?)",
@@ -792,6 +800,7 @@ export class Shares {
     }
   }
   async forget(page: string, id: string, slug: string) {
+    this.writable(page)
     await this.db.tx(async () => {
       if (
         !(
@@ -813,6 +822,7 @@ export class Shares {
     })
   }
   async resend(page: string, id: string, email: string) {
+    this.writable(page)
     const r = await this.row(page, id)
     if (!r || !Object.hasOwn(config(r).people, email) || config(r).visibility === "private")
       throw Error(shareErrors.listed)
@@ -826,6 +836,7 @@ export class Shares {
     })
   }
   async signout(page: string, id: string) {
+    this.writable(page)
     const r = await this.row(page, id)
     if (r) await (await this.edge(r)).post("signout")
   }
@@ -896,6 +907,10 @@ export class Shares {
       await this.remove(docScope, r.id)
       return
     }
+    // Follow the committed configuration, whichever process changed it: a relay
+    // opened for an older generation still serves that generation's audience.
+    const relay = this.docLinks.get(r.slug)
+    if (relay && relay.generation !== r.generation) this.disconnect(r.slug)
     if (r.page !== docScope && owners && !owners.has(r.owner_ref)) {
       this.disconnect(r.slug)
       await this.db.run(
@@ -946,7 +961,7 @@ export class Shares {
       )
         return
       const link = new DocShareLink(
-        { slug: r.slug, id: r.id },
+        { slug: r.slug, id: r.id, generation: r.generation },
         edge,
         this.db,
         this.docs,

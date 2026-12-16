@@ -26,8 +26,11 @@ export class DocShareLink {
   private peer: DocSocketLike | undefined
   private retry?: ReturnType<typeof setTimeout>
   private failures = 0
+  get generation() {
+    return this.target.generation
+  }
   constructor(
-    private target: { slug: string; id: string },
+    private target: { slug: string; id: string; generation?: string },
     private edge: Edge,
     private db: Db,
     private docs: DocStore,
