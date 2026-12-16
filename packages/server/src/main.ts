@@ -1,3 +1,5 @@
+import { Shares } from "./shares.ts"
+import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
@@ -632,9 +634,14 @@ const claudeUpdates = new ClaudeUpdates({
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
 // them by itself and the updates run on the minute below.
+const sharingReady = Promise.withResolvers<void>()
 let durable: DurableWork | undefined
 const durableStarting = runsLoops
   ? startDurable({
+      share: async (job, text) => {
+        await sharingReady.promise
+        await shares.step(job, text)
+      },
       database: databaseUrl()
         ? { url: databaseUrl() as string }
         : { dataDir: join(stateDir(), "dbos") },
@@ -971,7 +978,10 @@ const deps: ApiDeps = {
     tap,
   },
   forgetPage: (page, id) => pageEvents.forget(page, id),
-  forgetPageState: (page) => pageState.forget(page),
+  forgetPageState: async (page) => {
+    await shares.remove(page)
+    await pageState.forget(page)
+  },
   settings: {
     themes: themeStore,
     usage: new Usage({
@@ -1035,6 +1045,20 @@ const changeSettings = async (change: Readonly<Record<string, string>>) => {
 const files = new Files(call)
 const pageState = new PageState(store)
 const pageMessages = new PageMessages()
+const shares = new Shares(
+  store,
+  call,
+  agentAsks,
+  pageEvents,
+  pageState,
+  pageMessages,
+  () => durableStarting,
+)
+sharingReady.resolve()
+if (runsLoops)
+  setInterval(() => {
+    if (runner.held()) void shares.tick().catch(() => console.warn("Share update failed."))
+  }, 2000)
 const placeOf = (address: string) => {
   const found = fleet.snapshot().terminals.find((one) => one.address === address)
   return found
@@ -1093,6 +1117,7 @@ const actions: ReadonlyArray<LassoAction> = [
     },
   }),
   ...pageActions({
+    shares,
     state: pageState,
     messages: pageMessages,
     store,
@@ -1417,6 +1442,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (role === "bots") return new Response("not found", { status: 404 })
       // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
+      if (url.pathname === "/api/shares") return shareRoute(request, shares, role === "local")
       if (url.pathname === "/api/cloudflare")
         return new CfAccounts(store).route(request, role === "local")
       if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })

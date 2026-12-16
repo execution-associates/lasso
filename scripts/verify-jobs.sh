@@ -8,6 +8,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+(cd packages/share && bun run build) || exit 1
 what=${1:-all}
 case "$what" in check | test | all) ;; *)
   echo "usage: $0 [check|test|all]" >&2

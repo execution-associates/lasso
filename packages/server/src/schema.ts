@@ -204,6 +204,10 @@ const steps: readonly string[] = [
  CREATE TABLE shares(slug TEXT PRIMARY KEY,page TEXT NOT NULL,page_id TEXT NOT NULL,account TEXT NOT NULL,host TEXT NOT NULL,config TEXT NOT NULL,cursor_seq BIGINT DEFAULT 0,held BIGINT DEFAULT 0,status TEXT DEFAULT 'pending',error TEXT,version TEXT, UNIQUE(page,page_id));
  CREATE UNIQUE INDEX dedicated_share ON shares(host) WHERE host NOT LIKE 'share.%';
  CREATE TABLE share_people(slug TEXT REFERENCES shares ON DELETE CASCADE,email TEXT,role TEXT,opened INTEGER DEFAULT 0,invited INTEGER DEFAULT 0,PRIMARY KEY(slug,email));`,
+  `CREATE TABLE share_hosts(host TEXT PRIMARY KEY,account TEXT NOT NULL,zone TEXT NOT NULL,sender TEXT,slug TEXT);
+ CREATE TABLE share_requests(ask TEXT PRIMARY KEY,page TEXT NOT NULL,page_id TEXT NOT NULL,config TEXT NOT NULL,prior TEXT);
+ ALTER TABLE shares ADD COLUMN generation TEXT;
+ ALTER TABLE shares ADD COLUMN fingerprint TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */
