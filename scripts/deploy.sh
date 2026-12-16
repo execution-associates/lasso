@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# Build lasso in the sandbox and put it in place on this host, then restart
-# lasso.service. The host runs only the compiled binary and the built UI.
+# Build lasso in the sandbox, then deploy it with Alchemy (scripts/alchemy.sh,
+# infra/alchemy.run.ts): the binaries and the mod into ~/.local/share/lasso,
+# /etc/lasso.env, and the units, each restarted only when what it runs
+# changed. The host runs only the compiled binary and the built UI.
+#
+#   scripts/deploy.sh          build, then deploy
+#   scripts/deploy.sh --plan   build, then show what a deploy would change
 set -euo pipefail
+action=deploy
+[[ ${1:-} == --plan ]] && action=plan
 cd "$(dirname "$0")/.."
 source scripts/lib/sandbox.sh
 source scripts/lib/deploy-lock.sh
@@ -59,59 +66,8 @@ isb exec dev -- bash -lc '
 ' deploy "$verified"
 
 # One install at a time on this host. The build above is this checkout's own.
+if [[ $action == plan ]]; then exec scripts/alchemy.sh plan; fi
 deploy_lock
 if newer_installed; then exit 0; fi
-
-# A host still under the names lasso 9.0 to 9.2 installed (lasso-next.service,
-# ~/.lasso/next) is moved to today's first; it puts everything back if that fails.
-if ! deploy/host/migrate-names.sh --check >/dev/null; then
-  sudo deploy/host/migrate-names.sh --user "$(id -un)"
-fi
-
-mkdir -p "$dest"
-install -m 755 dist/lasso "$dest/lasso.new"
-mv "$dest/lasso.new" "$dest/lasso"
-# On the PATH, as install.sh links it.
-mkdir -p "$HOME/.local/bin"
-ln -sf "$dest/lasso" "$HOME/.local/bin/lasso"
-# The relay a bot's .mcp.json runs; lasso finds it beside its binary.
-install -m 755 dist/lasso-chat-relay "$dest/lasso-chat-relay.new"
-mv "$dest/lasso-chat-relay.new" "$dest/lasso-chat-relay"
-# The command an agent's Monitor waits on its ask with (agent-asks.ts), on agents' PATH.
-install -m 755 scripts/lasso-ask-wait "$dest/lasso-ask-wait"
-ln -sf "$dest/lasso-ask-wait" "$HOME/.local/bin/lasso-ask-wait"
-# The command an agent or bot on any harness asks the person with.
-install -m 755 scripts/lasso-ask "$dest/lasso-ask"
-ln -sf "$dest/lasso-ask" "$HOME/.local/bin/lasso-ask"
-# LASSO_MOD_DIR names the bundled mod for Claude Code agents and bots.
-# An enabled lasso plugin takes precedence at launch.
-rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
-sudo systemctl restart lasso
-# The tap carries every running agent's traffic: restarted only when its own
-# code changed, never for the rest of lasso.
-tap_sum=$(cat packages/server/src/tap.ts packages/server/src/tap-proxy.ts | sha256sum | cut -d" " -f1)
-if systemctl cat lasso-tap.service >/dev/null 2>&1 &&
-  [ "$(cat "$dest/tap.sum" 2>/dev/null)" != "$tap_sum" ]; then
-  sudo systemctl restart lasso-tap
-  echo "$tap_sum" >"$dest/tap.sum"
-fi
-# The model gateway carries every gateway session's and routed subagent's
-# replies (llm-service.ts): restarted only when its own code changed, which the
-# sum of its bundle (everything it imports, and no version) tells, or its
-# environment did (/etc/lasso.env: an env: key, the database). Only the sum
-# of the environment is taken, never its contents.
-if systemctl cat lasso-llm.service >/dev/null 2>&1; then
-  # An environment this user cannot read is never known unchanged: restart.
-  if env_text=$(cat /etc/lasso.env 2>/dev/null || sudo -n cat /etc/lasso.env 2>/dev/null); then
-    llm_sum=$(printf '%s\n%s' "$(sha256sum dist/llm-service.js)" "$env_text" | sha256sum | cut -d" " -f1)
-  else
-    llm_sum=unknown-$(date +%s)
-  fi
-  unset env_text
-  if [ "$(cat "$dest/llm.sum" 2>/dev/null)" != "$llm_sum" ]; then
-    sudo systemctl restart lasso-llm
-    echo "$llm_sum" >"$dest/llm.sum"
-  fi
-fi
-sleep 1
+LASSO_DEPLOY_YES=1 scripts/alchemy.sh deploy
 systemctl is-active lasso

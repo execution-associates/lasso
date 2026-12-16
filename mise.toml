@@ -64,21 +64,17 @@ description = "Build lasso-chat-relay (Go, static) for linux/amd64, linux/arm64 
 run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc 'scripts/build-relay.sh'"
 
 [tasks.plan]
-description = "Alchemy plan in the sandbox: what a deploy would change (the release, Cloudflare)"
+description = "Alchemy plan, on the host: what a deploy would change on the machine lasso runs on and in Cloudflare"
 run = "scripts/alchemy.sh plan"
 
 [tasks.deploy]
-description = "Alchemy deploy in the sandbox: build a release into the drop folder (LASSO_RELEASE_DROP), which lasso-release.path installs. Fails when Alchemy stops for approval nobody can give"
+description = "Alchemy deploy of whatever dist/ holds, on the host. Fails when Alchemy stops for approval nobody can give"
 run = "scripts/alchemy.sh deploy"
 
 [tasks."deploy:yes"]
 description = "Alchemy deploy with the plan approved up front (--yes), for a run with no terminal"
 run = "scripts/alchemy.sh deploy --yes"
 
-[tasks."deploy:rollback"]
-description = "Put the previous release back on this host and restart lasso.service"
-run = "sudo /usr/local/lib/lasso/install-release.sh --rollback"
-
 [tasks."deploy:script"]
-description = "The fallback: build in the sandbox, install and restart lasso.service directly"
+description = "Build in the sandbox (checks first unless this tree is verified), then deploy with Alchemy; never installs an older lasso"
 run = "scripts/deploy.sh"

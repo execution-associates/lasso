@@ -42,7 +42,7 @@ test("an install whose database is still in ~/.lasso/next keeps running on it", 
 test("once the database is in ~/.lasso/state, that is the state", () => {
   const h = home()
   database(join(h, ".lasso/state"))
-  // What deploy/host/migrate-names.sh leaves: the earlier name, a link.
+  // What the rename from lasso 9.0 to 9.2's names left: the earlier name, a link.
   symlinkSync("state", join(h, ".lasso/next"))
   expect(stateDir(h)).toBe(join(h, ".lasso/state"))
 })
