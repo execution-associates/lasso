@@ -31,6 +31,7 @@ const Share = Schema.Struct({
   opened: strings,
 })
 const Data = Schema.Struct({
+  canShare: Schema.optionalKey(B),
   failures: Schema.optionalKey(Schema.Array(Schema.Struct({ page_id: S, reason: S }))),
   accounts: Schema.Array(Schema.Struct({ id: S, label: S, access: B })),
   hosts: Schema.Array(
@@ -78,7 +79,13 @@ export const loadShares = Command.make(
         const result = await request("POST", "/api/shares", input)
         if (!result.ok) return M.Fail({ error: result.reason })
       }
-      const answer = await request("GET", "/api/shares?page=" + encodeURIComponent(input.page))
+      const answer = await request(
+        "GET",
+        "/api/shares?page=" +
+          encodeURIComponent(input.page) +
+          "&id=" +
+          encodeURIComponent(input.id),
+      )
       if (!answer.ok) return M.Fail({ error: answer.reason })
       try {
         return (input.action === "refresh" ? M.Refreshed : M.Loaded)({
@@ -339,235 +346,249 @@ export const ShareDialog = Html.component({
             ? note("Address Pages cannot be shared. Open an HTML file or folder.")
             : !data
               ? busy && note("Loading…")
-              : !hosts.length && !current
-                ? h.div
-                    .class("flex flex-col gap-2")
-                    .children(
-                      note(
-                        data.accounts.length
-                          ? "Set up a share host on a Cloudflare account."
-                          : "Add a Cloudflare account to share this Page.",
-                      ),
-                      settings,
-                    )
-                : h.div.class("flex min-w-0 flex-col gap-4").children(
-                    current
-                      ? h.div.class("flex flex-col gap-2").children(
-                          h.div.class("flex items-center gap-2").children(
-                            h.input
-                              .class(fieldClass())
-                              .attr("aria-label", "Page link")
-                              .attr("readonly", "")
-                              .value(current.url),
-                            Button(h, {
-                              label: m.copied ? "Copied" : "Copy link",
-                              pending: m.busy === "copy",
-                            })
-                              .disabled(!!m.busy)
-                              .on("click", M.Copy({ url: current.url })),
-                          ),
-                          current.skipped?.length
-                            ? note("Skipped · " + current.skipped.join(", "))
-                            : false,
-                          note(
-                            [
-                              current.status === "deleting"
-                                ? "Unsharing…"
-                                : current.status === "live"
-                                  ? "Published"
-                                  : current.status === "failed"
-                                    ? "Publish failed"
-                                    : "Publishing…",
-                              current.viewers.length
-                                ? "Viewing now · " + current.viewers.join(", ")
-                                : "No viewers",
-                              current.held ? `${current.held} anonymous events held` : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                          ),
-                        )
-                      : false,
-                    h.div.class("flex flex-col gap-2").children(
-                      h.div
-                        .class("flex gap-1")
-                        .attr("role", "group")
-                        .attr("aria-label", "Visibility")
-                        .children(
-                          ["Private", "People", "Public"].map((label) => {
-                            const button = Button(h, {
-                              label,
-                              pressed: d.visibility === label.toLowerCase(),
-                            }).on(
-                              "click",
-                              M.Change({ field: "visibility", value: label.toLowerCase() }),
-                            )
-                            return d.visibility !== "people" && d.visibility === label.toLowerCase()
-                              ? dialog.initialFocus(button)
-                              : button
-                          }),
-                        ),
-                      note(
-                        d.visibility === "private"
-                          ? "Only you can open this Page in lasso."
-                          : d.visibility === "people"
-                            ? "Only invited people can open the link."
-                            : "Anyone with the link can view the Page and send events.",
-                      ),
+              : data.canShare === false
+                ? h.div.class("flex flex-col gap-2").children(
+                    note(
+                      "Only Pages opened by an agent can be shared. Ask the agent to open this Page.",
                     ),
-                    d.visibility !== "private" &&
-                      h.div.class("flex flex-col gap-2 border-t border-line pt-3").children(
-                        !selected?.sender &&
-                          h.div.children(
+                    current &&
+                      Button(h, { kind: "danger", label: "Unshare", pending: m.busy === "remove" })
+                        .disabled(busy)
+                        .on("click", save("remove")),
+                    current && settings,
+                  )
+                : !hosts.length && !current
+                  ? h.div
+                      .class("flex flex-col gap-2")
+                      .children(
+                        note(
+                          data.accounts.length
+                            ? "Set up a share host on a Cloudflare account."
+                            : "Add a Cloudflare account to share this Page.",
+                        ),
+                        settings,
+                      )
+                  : h.div.class("flex min-w-0 flex-col gap-4").children(
+                      current
+                        ? h.div.class("flex flex-col gap-2").children(
+                            h.div.class("flex items-center gap-2").children(
+                              h.input
+                                .class(fieldClass())
+                                .attr("aria-label", "Page link")
+                                .attr("readonly", "")
+                                .value(current.url),
+                              Button(h, {
+                                label: m.copied ? "Copied" : "Copy link",
+                                pending: m.busy === "copy",
+                              })
+                                .disabled(!!m.busy)
+                                .on("click", M.Copy({ url: current.url })),
+                            ),
+                            current.skipped?.length
+                              ? note("Skipped · " + current.skipped.join(", "))
+                              : false,
                             note(
-                              "This host can’t send invitations. Enable Email Sending and verify DNS in Cloudflare.",
+                              [
+                                current.status === "deleting"
+                                  ? "Unsharing…"
+                                  : current.status === "live"
+                                    ? "Published"
+                                    : current.status === "failed"
+                                      ? "Publish failed"
+                                      : "Publishing…",
+                                current.viewers.length
+                                  ? "Viewing now · " + current.viewers.join(", ")
+                                  : "No viewers",
+                                current.held ? `${current.held} anonymous events held` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · "),
                             ),
-                            settings,
-                          ),
-                        h.form
-                          .class("flex gap-2")
-                          .on("submit", save("invite"), { preventDefault: true })
-                          .children(
-                            (d.visibility === "people" ? dialog.initialFocus(h.input) : h.input)
-                              .class(fieldClass())
-                              .attr("type", "email")
-                              .attr("aria-label", "Email")
-                              .attr("placeholder", "Email address")
-                              .value(m.email)
-                              .on("input", ({ value }) => M.Change({ field: "email", value })),
-                            permission(m.role),
-                            Button(h, {
-                              label: "Invite",
-                              type: "submit",
-                              pending: m.busy === "invite",
-                            }).disabled(busy || !selected?.sender),
-                          ),
-                        Object.entries(d.people).map(([email, role]) =>
-                          h.div
-                            .key(email)
-                            .class("flex flex-wrap items-center gap-2")
-                            .children(
-                              h.div
-                                .class("min-w-0 flex-1")
-                                .children(
-                                  h.span.class("wrap-anywhere").children(email),
-                                  h.div
-                                    .class("flex flex-wrap items-center gap-1")
-                                    .children(
-                                      permission(role, email),
-                                      note(
-                                        current?.opened.includes(email)
-                                          ? "· Opened"
-                                          : "· Not opened yet",
-                                      ),
-                                    ),
-                                ),
-                              Button(h, {
-                                label: "Send again",
-                                kind: "quiet",
-                                pending: m.busy === "resend" + email,
-                              })
-                                .disabled(busy || !selected?.sender)
-                                .on("click", M.Save({ action: "resend", email })),
-                              Button(h, {
-                                label: "Remove",
-                                kind: "quiet",
-                                pending: m.busy === "save" + email,
-                              })
-                                .disabled(busy)
-                                .on("click", M.Save({ action: "save", email })),
-                            ),
-                        ),
-                      ),
-                    d.visibility === "public" &&
-                      h.div.class("flex flex-col gap-3 border-t border-line pt-3").children(
-                        Switch(h, {
-                          label: "Allow anonymous edits",
-                          hint: "A stranger can change or delete shared data.",
-                          on: d.anonymousWrite,
-                          message: M.Toggle({ field: "anonymousWrite" }),
-                        }),
-                        Switch(h, {
-                          label: "Send anonymous events to the agent",
-                          hint: "A stranger can put text directly into the agent’s session.",
-                          on: d.pushAnonymous,
-                          message: M.Toggle({ field: "pushAnonymous" }),
-                        }),
-                      ),
-                    !current &&
+                          )
+                        : false,
                       h.div.class("flex flex-col gap-2").children(
-                        h.label.class("flex flex-col gap-1").children(
-                          "Account and host",
-                          h.select
-                            .class(fieldClass())
-                            .value(d.host)
-                            .on("change", ({ value }) => M.Change({ field: "host", value }))
-                            .children(
-                              hosts.map((host) =>
-                                h.option
-                                  .attr("value", host.host)
-                                  .children(
-                                    `${data.accounts.find((a) => a.id === host.account)?.label ?? host.account} · ${host.host}`,
-                                  ),
-                              ),
-                            ),
-                        ),
-                        data.local &&
-                          h.div.class("flex items-center gap-2").children(
-                            h.input
-                              .class(fieldClass())
-                              .attr("placeholder", "Optional subdomain")
-                              .attr("aria-label", "Dedicated subdomain")
-                              .value(m.subdomain)
-                              .on("input", ({ value }) => M.Change({ field: "subdomain", value })),
-                            "." + selected?.zone,
+                        h.div
+                          .class("flex gap-1")
+                          .attr("role", "group")
+                          .attr("aria-label", "Visibility")
+                          .children(
+                            ["Private", "People", "Public"].map((label) => {
+                              const button = Button(h, {
+                                label,
+                                pressed: d.visibility === label.toLowerCase(),
+                              }).on(
+                                "click",
+                                M.Change({ field: "visibility", value: label.toLowerCase() }),
+                              )
+                              return d.visibility !== "people" &&
+                                d.visibility === label.toLowerCase()
+                                ? dialog.initialFocus(button)
+                                : button
+                            }),
                           ),
                         note(
-                          data.local
-                            ? "Leave blank for the shared host."
-                            : "Only configured hosts are available here. Set up a subdomain from local lasso.",
+                          d.visibility === "private"
+                            ? "Only you can open this Page in lasso."
+                            : d.visibility === "people"
+                              ? "Only invited people can open the link."
+                              : "Anyone with the link can view the Page and send events.",
                         ),
                       ),
-                    !current &&
-                      h.props.folder &&
-                      note(
-                        "Check for private files. Sharing publishes every file in this folder except hidden files and folders, symbolic links, node_modules and names skipped for security, such as credentials.json and *.key.",
-                      ),
-                    h.div
-                      .class("flex flex-wrap justify-end gap-2 border-t border-line pt-3")
-                      .children(
-                        current &&
+                      d.visibility !== "private" &&
+                        h.div.class("flex flex-col gap-2 border-t border-line pt-3").children(
+                          !selected?.sender &&
+                            h.div.children(
+                              note(
+                                "This host can’t send invitations. Enable Email Sending and verify DNS in Cloudflare.",
+                              ),
+                              settings,
+                            ),
+                          h.form
+                            .class("flex gap-2")
+                            .on("submit", save("invite"), { preventDefault: true })
+                            .children(
+                              (d.visibility === "people" ? dialog.initialFocus(h.input) : h.input)
+                                .class(fieldClass())
+                                .attr("type", "email")
+                                .attr("aria-label", "Email")
+                                .attr("placeholder", "Email address")
+                                .value(m.email)
+                                .on("input", ({ value }) => M.Change({ field: "email", value })),
+                              permission(m.role),
+                              Button(h, {
+                                label: "Invite",
+                                type: "submit",
+                                pending: m.busy === "invite",
+                              }).disabled(busy || !selected?.sender),
+                            ),
+                          Object.entries(d.people).map(([email, role]) =>
+                            h.div
+                              .key(email)
+                              .class("flex flex-wrap items-center gap-2")
+                              .children(
+                                h.div
+                                  .class("min-w-0 flex-1")
+                                  .children(
+                                    h.span.class("wrap-anywhere").children(email),
+                                    h.div
+                                      .class("flex flex-wrap items-center gap-1")
+                                      .children(
+                                        permission(role, email),
+                                        note(
+                                          current?.opened.includes(email)
+                                            ? "· Opened"
+                                            : "· Not opened yet",
+                                        ),
+                                      ),
+                                  ),
+                                Button(h, {
+                                  label: "Send again",
+                                  kind: "quiet",
+                                  pending: m.busy === "resend" + email,
+                                })
+                                  .disabled(busy || !selected?.sender)
+                                  .on("click", M.Save({ action: "resend", email })),
+                                Button(h, {
+                                  label: "Remove",
+                                  kind: "quiet",
+                                  pending: m.busy === "save" + email,
+                                })
+                                  .disabled(busy)
+                                  .on("click", M.Save({ action: "save", email })),
+                              ),
+                          ),
+                        ),
+                      d.visibility === "public" &&
+                        h.div.class("flex flex-col gap-3 border-t border-line pt-3").children(
+                          Switch(h, {
+                            label: "Allow anonymous edits",
+                            hint: "A stranger can change or delete shared data.",
+                            on: d.anonymousWrite,
+                            message: M.Toggle({ field: "anonymousWrite" }),
+                          }),
+                          Switch(h, {
+                            label: "Send anonymous events to the agent",
+                            hint: "A stranger can put text directly into the agent’s session.",
+                            on: d.pushAnonymous,
+                            message: M.Toggle({ field: "pushAnonymous" }),
+                          }),
+                        ),
+                      !current &&
+                        h.div.class("flex flex-col gap-2").children(
+                          h.label.class("flex flex-col gap-1").children(
+                            "Account and host",
+                            h.select
+                              .class(fieldClass())
+                              .value(d.host)
+                              .on("change", ({ value }) => M.Change({ field: "host", value }))
+                              .children(
+                                hosts.map((host) =>
+                                  h.option
+                                    .attr("value", host.host)
+                                    .children(
+                                      `${data.accounts.find((a) => a.id === host.account)?.label ?? host.account} · ${host.host}`,
+                                    ),
+                                ),
+                              ),
+                          ),
+                          data.local &&
+                            h.div.class("flex items-center gap-2").children(
+                              h.input
+                                .class(fieldClass())
+                                .attr("placeholder", "Optional subdomain")
+                                .attr("aria-label", "Dedicated subdomain")
+                                .value(m.subdomain)
+                                .on("input", ({ value }) =>
+                                  M.Change({ field: "subdomain", value }),
+                                ),
+                              "." + selected?.zone,
+                            ),
+                          note(
+                            data.local
+                              ? "Leave blank for the shared host."
+                              : "Only configured hosts are available here. Set up a subdomain from local lasso.",
+                          ),
+                        ),
+                      !current &&
+                        h.props.folder &&
+                        note(
+                          "Check for private files. Sharing publishes every file in this folder except hidden files and folders, symbolic links, node_modules and names skipped for security, such as credentials.json and *.key.",
+                        ),
+                      h.div
+                        .class("flex flex-wrap justify-end gap-2 border-t border-line pt-3")
+                        .children(
+                          current &&
+                            Button(h, {
+                              kind: "danger",
+                              label: "Unshare",
+                              pending: m.busy === "remove",
+                            })
+                              .disabled(busy)
+                              .on("click", save("remove")),
+                          current &&
+                            Button(h, {
+                              kind: "quiet",
+                              label: "Sign everyone out",
+                              pending: m.busy === "signout",
+                            })
+                              .disabled(busy)
+                              .on("click", save("signout")),
                           Button(h, {
-                            kind: "danger",
-                            label: "Unshare",
-                            pending: m.busy === "remove",
+                            label:
+                              current?.status === "deleting"
+                                ? "Unsharing…"
+                                : m.busy === "save"
+                                  ? "Saving…"
+                                  : current
+                                    ? "Save changes"
+                                    : "Share",
+                            kind: "primary",
+                            pending: m.busy === "save",
                           })
                             .disabled(busy)
-                            .on("click", save("remove")),
-                        current &&
-                          Button(h, {
-                            kind: "quiet",
-                            label: "Sign everyone out",
-                            pending: m.busy === "signout",
-                          })
-                            .disabled(busy)
-                            .on("click", save("signout")),
-                        Button(h, {
-                          label:
-                            current?.status === "deleting"
-                              ? "Unsharing…"
-                              : m.busy === "save"
-                                ? "Saving…"
-                                : current
-                                  ? "Save changes"
-                                  : "Share",
-                          kind: "primary",
-                          pending: m.busy === "save",
-                        })
-                          .disabled(busy)
-                          .on("click", save("save")),
-                      ),
-                  ),
+                            .on("click", save("save")),
+                        ),
+                    ),
         ],
       }),
     )

@@ -225,6 +225,18 @@ test("Page actions gate each widening and the Access listener cannot provision a
       shares,
       false,
     )
+  const identity = shares.identity
+  shares.identity = () => undefined
+  const unavailable = await shareRoute(
+    new Request(`http://localhost/api/shares?page=${page}&id=${id}`),
+    shares,
+    true,
+  )
+  expect(await unavailable.json()).toMatchObject({ canShare: false })
+  expect(await (await post("save")).json()).toMatchObject({
+    error: expect.stringContaining("opened by an agent"),
+  })
+  shares.identity = identity
   writeFileSync(join(dir, "credentials-test.json"), "excluded")
   writeFileSync(join(dir, "id_ed25519.pub"), "excluded")
   const first = await propose({ visibility: "private" })

@@ -7,7 +7,10 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
         hosts: await shares.hosts(),
         ...(!params.has("page")
           ? { all: await shares.all() }
-          : { failures: await shares.failures(params.get("page")!) }),
+          : {
+              canShare: await shares.canShare(params.get("page")!, params.get("id") ?? ""),
+              failures: await shares.failures(params.get("page")!),
+            }),
         shares: await shares.list(params.get("page") ?? ""),
         accounts: await shares.accounts.list(),
         local,

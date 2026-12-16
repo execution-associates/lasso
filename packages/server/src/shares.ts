@@ -181,6 +181,12 @@ export class Shares {
       published: r.published_at,
     }))
   }
+  async canShare(page: string, id: string) {
+    const owner = this.identity(page)
+    if (!owner) return false
+    const row = await this.row(page, id)
+    return !row || row.owner_ref === owner
+  }
   async checkOwner(page: string, id: string, ref?: string) {
     if (!ref) return
     const row = await this.row(page, id)
@@ -336,7 +342,9 @@ export class Shares {
       throw Error("Sharing changed. Reopen the dialog to review it.")
     const owner = this.identity(page)
     if (!owner || (old && old.owner_ref !== owner))
-      throw new ActionError("The original Page owner is unavailable.")
+      throw new ActionError(
+        "Only Pages opened by an agent can be shared. Ask the agent to open this Page.",
+      )
     const c: Config = {
       account: input.account ?? prior?.account ?? "",
       host: input.host ?? prior?.host ?? "",

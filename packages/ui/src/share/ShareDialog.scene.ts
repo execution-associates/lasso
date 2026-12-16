@@ -56,6 +56,20 @@ describe("Share Page", () => {
       }
     }),
   )
+  it.effect("explains the agent requirement before showing the form", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShareDialog, props)
+      s.resolve(loadShares, ShareMessage.Loaded({ data: { ...ready, canShare: false } })).click(
+        button("Share"),
+      )
+      s.expect(
+        Locator.text(
+          "Only Pages opened by an agent can be shared. Ask the agent to open this Page.",
+        ),
+      ).toExist()
+      s.expect(button("People")).toBeAbsent()
+    }),
+  )
   it.effect("points to Cloudflare when no account is ready", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, props)
