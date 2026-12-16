@@ -7,6 +7,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
   inboxTag,
+  isOmpAgent,
   lassoThemeFonts,
   type Parked,
   type Terminal,
@@ -206,7 +207,6 @@ import {
   botViewKey,
   botViewOf,
   chatPrograms,
-  isOmpAgent,
 } from "./model.ts"
 import {
   emptyLive,
@@ -2954,7 +2954,16 @@ export const App = Html.component({
           return saveView(next, id, "terminal")
         }
         if (action === "clear") return $.set(status === "ok" && !text ? done : conflict())
-        if (status === "unavailable") return $.set(done)
+        if (status === "unavailable")
+          return $.set(
+            notice(
+              done,
+              "Chat couldn't read the terminal prompt. Check Terminal for unsent text.",
+              {
+                error: true,
+              },
+            ),
+          )
         if (status !== "ok" || (text && current && text !== current)) return $.set(conflict())
         if (!text) return $.set(done)
         // Copy first. Only release the terminal's copy if it still matches exactly.

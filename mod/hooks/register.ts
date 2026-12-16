@@ -251,88 +251,81 @@ let wordsFor: string | null = null
 let asksShown = false
 /** Whether a page of lasso shows this session's asks in its Asks tab: the band is then one line. */
 let asksViewed = false
-/** Whether the long poll that follows `asksViewed` runs, and whether lasso lacks its route. */
+/** One watch while asks are open. A lasso without the view route still has the listing. */
 let viewWatch = false
 let viewRoute = true
+const ASK_REFRESH_SECONDS = 3
 /** The name the band asks this plugin's row by (`e.plugin`), once it has drawn one. */
 let bandPlugin: string | null = null
 
 /** The newest listing asked for: an older one that answers late is dropped. */
 let asksLook = 0
-/** Whether a turn's own look (followAsks) is still out: the next waits for it. */
-let following = false
+/** A background look never supersedes a listing already in flight. */
+let listingAsks = false
+/** An unchanged quiet listing need not redraw the prompt or its panes. */
+let lastListing = ""
 
 /**
  * Lists this session's open asks again and redraws the pane. A quiet look (a
- * turn's own, followAsks) only takes a list lasso gave: what went wrong with
+ * turn's or the watch's) only takes a list lasso gave: what went wrong with
  * it is not shown, and an error already shown stays.
  */
 async function reloadAsks($: EngineInterface, quiet = false): Promise<void> {
+  if (quiet && listingAsks) return
   const look = ++asksLook
+  listingAsks = true
   try {
     const r = await askCall($, "GET", "/api/agent-asks/mine/open")
     if (look !== asksLook) return
     if (r.status === 200) {
+      if (quiet && r.text === lastListing) return
+      lastListing = r.text
       shownAsks = paneAsks(r.json?.asks)
       asksViewed = r.json?.viewed === true
       if (!quiet) asksError = ""
       if (shownAsks.length > 0) void watchViewed($)
-    } else if (!quiet) {
+    } else {
+      if (quiet) return
       asksError =
         r.status === 404 ? "This lasso is older than /asks: update lasso to use it." : refusal(r)
     }
   } catch (err) {
-    if (look !== asksLook) return
-    if (!quiet) asksError = `lasso did not answer: ${message(err)}`
+    if (look !== asksLook || quiet) return
+    asksError = `lasso did not answer: ${message(err)}`
+  } finally {
+    if (look === asksLook) listingAsks = false
   }
   $.ui.invalidate("ui.render")
 }
 
 /**
- * Follows whether a page of lasso shows this session's asks, while it has any
- * open: one long poll at a time, answered when that changes. A lasso without
- * the route is not asked again.
+ * A page opening or closing its Asks tab wakes the view poll. Answering an
+ * ask does not, and its inbox line may not have reached the prompt yet.
+ * Re-list on timeout too, even between turns. Only /mine/open reports both
+ * the asks and the view without consuming the agent's answer.
  */
 async function watchViewed($: EngineInterface): Promise<void> {
-  if (viewWatch || !viewRoute) return
+  if (viewWatch) return
   viewWatch = true
   try {
-    // Only one of lasso's terminals has a page whose Asks tab shows its asks.
-    if (!(await ownTerminal($))) return
-    // A lasso that answers at once with nothing new is not holding the poll:
-    // after a few of those in a row the band stays as it is.
-    let quick = 0
-    while (local && shownAsks.length > 0 && quick < 5) {
+    const terminal = await ownTerminal($)
+    while (local && shownAsks.length > 0) {
+      const look = asksLook
       const asked = Date.now()
-      let r: Answered
-      try {
-        r = await askCall(
-          $,
-          "GET",
-          `/api/agent-asks/mine/viewed?known=${asksViewed ? 1 : 0}&timeout=20`,
-        )
-      } catch {
-        await $.clock.sleep(5000)
-        continue
-      }
-      if (r.status === 404 || r.status === 405) {
-        viewRoute = false
-        return
-      }
-      if (r.status !== 200) {
-        await $.clock.sleep(5000)
-        continue
-      }
-      const viewed = r.json?.viewed === true
-      if (viewed !== asksViewed) {
-        asksViewed = viewed
-        quick = 0
-        $.ui.invalidate("ui.render")
-      } else {
-        quick = Date.now() - asked < 2000 ? quick + 1 : 0
-      }
+      const poll =
+        terminal && viewRoute
+          ? await askCall(
+              $,
+              "GET",
+              `/api/agent-asks/mine/viewed?known=${asksViewed ? 1 : 0}&timeout=${ASK_REFRESH_SECONDS}`,
+            ).catch(() => null)
+          : null
+      if (poll?.status === 404 || poll?.status === 405) viewRoute = false
+      if (poll?.status !== 200) await $.clock.sleep(ASK_REFRESH_SECONDS * 1000)
+      if (look === asksLook) await followAsks($)
       // A lasso that answers at once is still asked at most once a second.
-      await $.clock.sleep(1000)
+      const rest = 1000 - (Date.now() - asked)
+      if (rest > 0 && shownAsks.length > 0) await $.clock.sleep(rest)
     }
   } catch {
     // A reload drops this module's `$`: its sleep rejects, and the loop ends.
@@ -501,13 +494,7 @@ async function onDenied($: EngineInterface, e: any, next: any) {
  * does not offer an ask the person has answered for as long as the turn runs.
  */
 async function followAsks($: EngineInterface): Promise<void> {
-  if (!local || shownAsks.length === 0 || following) return
-  following = true
-  try {
-    await reloadAsks($, true)
-  } finally {
-    following = false
-  }
+  if (local && shownAsks.length > 0) await reloadAsks($, true)
 }
 
 /** A turn's end looks too, and says what went wrong. */

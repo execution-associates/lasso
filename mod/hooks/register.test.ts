@@ -64,6 +64,8 @@ function world(
     status?: { status: string; waiting_on: string | null; summary: string | null; text?: string }
     /** The asks the band lists (`/mine/open`); a test empties it as the person answers. */
     band?: unknown[]
+    /** Holds the clock still while a turn refreshes the band. */
+    idle?: Promise<void>
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
     /** The draft bridge's lasso: the requests it answers in turn, and the box. */
@@ -119,7 +121,10 @@ function world(
       isStderrTruncated: false,
     },
   }))
-  on("clock.sleep", async () => ({ value: undefined }))
+  on("clock.sleep", async () => {
+    if (o.idle) await o.idle
+    return { value: undefined }
+  })
   on("ui.log", async (_$: any, e: any) => {
     logs.push(String(e?.text ?? JSON.stringify(e)))
     return { value: undefined }
@@ -346,8 +351,11 @@ describe("finding lasso", () => {
   })
 
   test("an ask the band shows is listed again as a turn starts and at each main step: one answered in chat leaves it", async ($, on) => {
+    // The idle watch is still asleep when the turn sees the answer.
+    const idle = gate<void>()
     const o = {
       band: [{ id: "ask_1", question: "Send it?", options: [], allow_other: true }] as unknown[],
+      idle: idle.opened,
     }
     const w = world(on, o)
     on("turn.step", async function* (_$: any, e: any) {
@@ -380,7 +388,8 @@ describe("finding lasso", () => {
     o.band = []
     await step()
     expect(looks()).toBe(3)
-    // Nothing is shown now, so later steps and turns ask lasso nothing.
+    // Nothing is shown now, so the watch, later steps and turns ask lasso nothing.
+    idle.release()
     await step()
     await nextTurn($)
     await settle()
@@ -1000,14 +1009,20 @@ describe("the unsent prompt", () => {
     expect(w.drafts?.results).toEqual([{ id: "read", status: "ok", text: "new draft", cursor: 4 }])
   })
 
-  test("a session that ends in a long poll makes no next one", async ($, on) => {
+  test("a session that ends in a long poll cannot clear the draft or poll again", async ($, on) => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
     const w = world(on, {
       ...AGENT,
-      drafts: { box: { text: "", cursor: 0 }, polls: [], results: [], fills: [], gate },
+      drafts: {
+        box: { text: "keep", cursor: 4 },
+        polls: [{ id: "late", expected: "keep", text: "", cursor: 0 }],
+        results: [],
+        fills: [],
+        gate,
+      },
     })
     await start($)
     await settle()
@@ -1016,6 +1031,7 @@ describe("the unsent prompt", () => {
     release()
     await settle()
     expect(polls(w).length).toBe(1)
+    expect(w.drafts?.fills).toEqual([])
     expect(w.drafts?.results).toEqual([])
   })
 })
