@@ -75,8 +75,10 @@ const PageFrame = Mount.makeStream(
         let shown: string | null = null
         const check = () => {
           if (!url || frame.closest(".pane-page.hidden")) return
+          const mount = attach
           void fetch(url, { method: "HEAD", cache: "no-store" })
             .then((answer) => {
+              if (mount !== attach || !frame.isConnected) return
               if (!answer.ok) {
                 frame.hidden = true
                 missing.hidden = false
@@ -93,7 +95,7 @@ const PageFrame = Mount.makeStream(
               const secret = answer.headers.get("lasso-page-bridge")
               if (!secret || (src === shown && activeSecret === secret)) return
               activeSecret = secret
-              attach(secret)
+              mount(secret)
               shown = src
               frame.src = src
             })

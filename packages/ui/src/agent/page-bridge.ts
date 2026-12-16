@@ -86,7 +86,7 @@ export async function pageStateChange(
     if (!result || result.rev !== rev) return
     value = result.value
   }
-  for (const [frame, args] of interested()) {
+  for (const [frame] of interested()) {
     postToPage(frame, { lasso: 1, type: "state.change", scope, key, value, rev, by })
   }
 }
