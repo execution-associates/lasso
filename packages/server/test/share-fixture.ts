@@ -138,8 +138,8 @@ export async function fixture() {
   )
   return { db, accounts, route, calls, fake, upload }
 }
-export const wait = async (fn: () => Promise<boolean> | boolean) => {
-  for (let n = 0; n < 200; n++) {
+export const wait = async (fn: () => Promise<boolean> | boolean, tries = 200) => {
+  for (let n = 0; n < tries; n++) {
     if (await fn()) return
     await Bun.sleep(25)
   }
