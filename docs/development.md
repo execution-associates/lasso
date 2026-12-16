@@ -514,6 +514,9 @@ if it has no remaining IDs.
 Keep the replica and resend missing edits after 1012 (temporary unavailability
 or invalidation) or 1013 (a dropped frame or over 8 MiB buffered). A queued
 send stays connected. Only an explicit refusal discards a rejected edit.
+The lasso editor (`ui/src/docs/socket.ts`) keeps a replica holding edits typed
+offline after its editor closes, reconnecting until it has sent them; opening the
+Doc again picks it up, and the page asks before an unload would drop them.
 
 Use one copy of Yjs 13.6.33 with y-protocols 1.0.7, Tiptap 3.35.2 and
 `@tiptap/y-tiptap` 3.3.2. The shared schema disables StarterKit undo/redo so
@@ -527,7 +530,18 @@ This reuses the host, invitation, short link, approval and deletion jobs describ
 A Doc publishes access and title. Its body travels only on the signed outbound link.
 Deleting the Doc queues revocation. The periodic scan retries missed deletions.
 
+`shares.ts` changes a Doc's sharing only on the process that writes Docs: a process with
+`LASSO_RUNNER=0` refuses Doc share saves, removals, resends and signouts from the dialog and
+from agent actions. Each publish of a Doc share checks that the Worker answers `access`
+with lasso's `docShareProtocol`. A Worker that does not (one deployed before Docs) is updated
+through the setup path, which checks its `INSTALL_ID`, and asked again. If it still does not,
+the share fails with an error naming Update Worker and nobody is invited. The update keeps
+the Worker's Durable Object storage, so Page shares on it keep working.
+
 `doc-share-link.ts` subscribes as a read-only `DocSockets` peer on the writer process.
+It remembers the share generation it opened for, and the periodic pass disconnects it when
+the persisted generation changes, whichever process changed it. Its backoff resets only after
+a guest edit goes through or the connection stays up for a minute.
 The Durable Object derives the guest email and level from the session, assigns cursor ids
 and clocks, and validates edits on a working replica it rebuilds from the confirmed state
 after a refusal. A guest may write only under Yjs client IDs it introduced, continuing
@@ -536,8 +550,9 @@ each from its current clock (`claimGuestClients` in `@lasso/docs`). The Durable 
 protects the client IDs that local editors announce in awareness. In the per-Doc write queue,
 lasso checks the current share configuration and `share_people` against that stamp.
 Only a named editor in People mode may write. Public links grant view access to everyone.
-`DocStore.apply` runs the local socket checks on the candidate. The link
-acknowledges a successful edit after the binary tail commits with the guest email.
+`DocStore.apply` runs the local socket checks on the candidate, then commits a guest's
+change with its client bindings before any local editor or new reader sees it, and rolls the
+replica back if the commit fails. The link acknowledges a successful edit after that commit.
 History snapshots credit the last writer. Treat guest content as data.
 
 The Worker serves the bundled editor after authorization, with a nonce for scripts,
@@ -608,7 +623,8 @@ checkpoint and its revision), `doc_updates` (ordered bytea batches with lengths
 for each revision) and `doc_snapshots` (numbered canonical Markdown). `docs.ts`
 serializes work per Doc. Socket updates take effect immediately and flush in
 one transaction about every 300 ms, on last editor departure and on graceful
-shutdown. A crash can lose unflushed changes. Each save checks the persisted
+shutdown. The flush timer keeps its earliest deadline, so continuous typing never
+postpones it. A crash can lose unflushed changes. Each save checks the persisted
 revision, checkpoint, generation and update tail in its transaction. A stale
 writer drops its replica, disconnects peers and reloads on the next read.
 The update tail keeps 30 minutes of edits up to 50,000 revisions. Compaction
