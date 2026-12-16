@@ -225,8 +225,9 @@ export class Share extends DurableObject<Env> {
           return this.files.stage(input)
         case "publish":
           if (typeof input.version !== "string") return fail(400)
-          if (await this.files.publish(input.version))
-            await Promise.all(this.ctx.getWebSockets("guest").map((s) => this.hello(s)))
+          await this.files.publish(input.version, () =>
+            Promise.all(this.ctx.getWebSockets("guest").map((s) => this.hello(s))),
+          )
           break
         default:
           return fail()

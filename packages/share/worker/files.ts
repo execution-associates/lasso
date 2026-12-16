@@ -180,7 +180,7 @@ export class Files {
     })
     return fail(204)
   }
-  async publish(version: string) {
+  async publish(version: string, notify: () => Promise<unknown>) {
     if (this.live()?.version === version) return false
     const row = this.sql
       .exec("SELECT manifest FROM versions WHERE slot='stage' AND version=?", version)
@@ -203,9 +203,9 @@ export class Files {
     )
       throw fail(409)
     this.sql.exec("DELETE FROM capabilities")
-    this.collecting = this.collect().catch(() =>
-      console.warn("Page blob cleanup will retry on publication."),
-    )
+    this.collecting = notify()
+      .then(() => this.collect())
+      .catch(() => console.warn("Page blob cleanup will retry on publication."))
     await this.collecting
     return true
   }
