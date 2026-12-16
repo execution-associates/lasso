@@ -86,7 +86,6 @@ export class ShareLink {
   private timer?: ReturnType<typeof setTimeout>
   private failures = 0
   private opened = 0
-  private warned = false
   constructor(
     readonly target: ShareTarget,
     private edge: Edge,
@@ -189,13 +188,21 @@ export class ShareLink {
         )
         if (!row) return false
         if (m.seq <= row.cursor_seq) return true
-        if (m.seq - row.cursor_seq > 1000) {
-          if (!this.warned) {
-            this.warned = true
-            console.warn("Share event sequence outside the replay window.")
-          }
-          return false
-        }
+        const skipped = m.seq - row.cursor_seq - 1
+        if (skipped > 0)
+          await this.db.run(
+            `WITH next AS (UPDATE page_event_sequence SET seq=seq+1 WHERE id=1 RETURNING seq)
+          INSERT INTO page_events(seq,page,page_id,name,data,who,at,delivery,state,audience,share_slug)
+          VALUES((SELECT seq FROM next),?,?,'events_dropped',?,'lasso',?,'hold','held','system',?)`,
+            page,
+            id,
+            JSON.stringify({
+              message: "Guest events were dropped while disconnected.",
+              count: skipped,
+            }),
+            Date.now(),
+            slug,
+          )
         const verified =
           !m.anonymous &&
           typeof m.who === "string" &&

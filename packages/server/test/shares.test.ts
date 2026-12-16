@@ -362,7 +362,7 @@ test("unverified guest events stay held, absurd sequences are ignored and reject
     name: "pick",
     data: { label: "abcdef" },
   }
-  await receive({ ...event, seq: Number.MAX_SAFE_INTEGER })
+  await receive({ ...event, seq: Number.MAX_SAFE_INTEGER + 1 })
   await receive({ ...event, seq: 1 })
   await receive({ ...event, seq: 1 })
   await receive({ ...event, seq: 2, anonymous: true })
@@ -376,6 +376,13 @@ test("unverified guest events stay held, absurd sequences are ignored and reject
     { who: "anonymous", state: "held" },
   ])
   expect((await shares.list(page))[0]?.held).toBe(0)
+  await receive({ ...event, seq: 2503 })
+  await receive({ ...event, seq: 2504 })
+  expect((await events.read({ page, id, ownerRef: page })).slice(-3)).toMatchObject([
+    { name: "events_dropped", data: { count: 2500 } },
+    { name: "pick" },
+    { name: "pick" },
+  ])
   const m = {
     type: "state.change",
     scope: "shared",
