@@ -535,6 +535,7 @@ export class Shares {
           generation,
           local && !prepared ? 1 : 0,
         )
+        if (approval) await this.db.run("DELETE FROM share_requests WHERE ask=?", approval.ask)
         await this.db.run("DELETE FROM share_failures WHERE page=? AND page_id=?", page, id)
         for (const row of await this.db.all<{ email: string }>(
           "SELECT email FROM share_people WHERE slug=?",

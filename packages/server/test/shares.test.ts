@@ -149,10 +149,19 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
 }, 60000)
 
 test("restart after upload and after mail acceptance reuses the pending generation and invitation", async () => {
-  const { db, shares, create, page, id, fault, mail, dir } = await harness()
+  const { db, shares, asks, create, page, id, fault, mail, dir } = await harness()
   fault.after = "manifest"
-  void shares.save(page, id, { visibility: "people", people: { [email]: "view" } })
+  const approval = await shares.save(
+    page,
+    id,
+    { visibility: "people", people: { [email]: "view" } },
+    { address: "t1", title: "Board" },
+  )
+  if (!("ask_id" in approval)) throw Error("Approval expected")
+  await asks.answer(approval.ask_id, { choice: "approve" })
+  await shares.tick()
   await wait(() => fault.hit)
+  expect(await db.all("SELECT ask FROM share_requests")).toHaveLength(0)
   shares.close()
   const second = create()
   fault.hit = false
@@ -166,6 +175,7 @@ test("restart after upload and after mail acceptance reuses the pending generati
   await third.tick()
   const live = async () => (await third.list(page))[0]?.status === "live"
   await wait(live)
+  expect(await shares.failures(page)).toHaveLength(0)
   expect(await mail()).toHaveLength(1)
   await third.resend(page, id, email)
   expect(await mail()).toHaveLength(2)
