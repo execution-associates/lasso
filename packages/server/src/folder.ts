@@ -1,7 +1,7 @@
 // A bot's folder, wherever it is: on this machine, read and written with the
 // file system, or on another machine herdr-core reaches (over ssh), read and
 // written through herdr-core's `machine.exec` there. Everything lasso keeps
-// in a bot's folder (its .mcp.json, its fnox store, the relay, the mod) goes
+// in a bot's folder (its .mcp.json, its fnox store, the relay) goes
 // through this, so a bot on another machine is a bot like any other.
 import { spawn } from "node:child_process"
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
@@ -26,8 +26,6 @@ export interface BotFolder {
   write(relative: string, data: string | Uint8Array, mode?: number): Promise<void>
   /** The names of the folders directly in a folder under it; none when it is missing. */
   folders(relative: string): Promise<ReadonlyArray<string>>
-  /** Unpacks a tar archive into a folder under it, replacing what was there. */
-  unpack(relative: string, tar: Uint8Array): Promise<void>
   /** Runs a program there, in the folder: argv as given, stdin when given. */
   exec(
     argv: ReadonlyArray<string>,
@@ -85,12 +83,6 @@ export function localFolder(path: string): BotFolder {
       (await readdir(join(path, relative), { withFileTypes: true }).catch(() => []))
         .filter((entry) => entry.isDirectory())
         .map((entry) => entry.name),
-    unpack: async (relative, tar) => {
-      const target = join(path, relative)
-      await mkdir(target, { recursive: true })
-      const ran = await run(["tar", "-x", "-f", "-", "-C", target], { stdin: tar })
-      if (ran.code !== 0) throw new Error(`unpacking into ${target}: ${ran.stderr.trim()}`)
-    },
     exec: (argv, stdin, env) =>
       run(argv, {
         cwd: path,
@@ -150,31 +142,5 @@ export function remoteFolder(call: Call, machine: string, path: string): BotFold
       ])
       return ran.code === 0 ? ran.stdout.split("\n").filter((one) => one !== "") : []
     },
-    unpack: async (relative, tar) => {
-      const ran = await exec(
-        ["sh", "-c", 'rm -rf "$1" && mkdir -p "$1" && tar -x -f - -C "$1"', "sh", at(relative)],
-        tar,
-      )
-      if (ran.code !== 0) {
-        throw new Error(`unpacking into ${at(relative)} on ${machine}: ${ran.stderr.trim()}`)
-      }
-    },
   }
-}
-
-/** A folder on this machine as a tar archive, for `unpack` elsewhere. */
-export async function packFolder(path: string): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("tar", ["-c", "-f", "-", "-C", path, "."], {
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    const out: Array<Buffer> = []
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk))
-    child.on("error", reject)
-    child.on("close", (code) =>
-      code === 0
-        ? resolve(new Uint8Array(Buffer.concat(out)))
-        : reject(new Error(`tar of ${path} failed`)),
-    )
-  })
 }

@@ -149,12 +149,8 @@ export interface ApiDeps {
   readonly channelConfirm?: { tries?: number; every?: number }
   /** Starts a program in a new terminal, from the person's login shell. */
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
-  /**
-   * The lasso mod's folder on this machine, for a Claude Code agent started
-   * here: loaded first, so its subagents are there and other mods' panes reach
-   * the agent's Chat (mod/hooks/panes.ts). Null or absent: agents start without it.
-   */
-  readonly agentMod?: () => Promise<string | null>
+  /** The bundled mod as seen by Claude Code on its machine, or null to omit it. */
+  readonly agentMod?: (machine: string | null) => Promise<string | null>
   /**
    * ~/.claude on this machine. Given, Claude Code's theme follows lasso's
    * (claude-theme.ts); absent, sessions get their theme only as they start.
@@ -655,6 +651,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       .catch(() => {})
   })
 
+  // A resumed SDK record also runs the Claude Code CLI. Only the initial SDK
+  // launch uses sdk-run, which does not take plugin arguments.
+  const agentModArgs = async (machine: string | null) => modArgs(await deps.agentMod?.(machine))
+
   /** One handoff for create, resume and Done. A null browser only opts out of CDP.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
   const handAgent = async (
@@ -666,14 +666,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   ) => {
     const launch: {
       env: Record<string, string>
-      mod: string[]
       claude: string[]
       fallback: string | null
       skillDirs: string[]
       run: ApiDeps["runProgram"]
-    } = { mod: [], env: {}, claude: [], fallback: null, skillDirs: [], run: deps.runProgram }
-    if (machine === null && harness !== "omp" && harness !== "claude-sdk")
-      launch.mod = modArgs(await deps.agentMod?.())
+    } = { env: {}, claude: [], fallback: null, skillDirs: [], run: deps.runProgram }
     if (machine !== null) return launch
     const browsers = deps.browsers
     const granted =
@@ -1349,7 +1346,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("no such omp model preset")
         }
         if (sdk && args.planMode) throw new ActionError("planMode is claude's and omp's")
-        // archive_self is the lasso mod's, which only Claude Code agents on this machine run.
+        // archive_self needs the local lasso endpoint.
         const archive = args.archiveWhenFinished === true
         if (archive && (omp || sdk)) throw new ActionError("archiveWhenFinished is claude's")
         if (archive && args.machine !== null) {
@@ -1523,7 +1520,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
         const claude = [
           "claude",
-          ...handed.mod,
+          ...(!omp && !sdk ? await agentModArgs(machine) : []),
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           // The allow flag makes bypass a mode plan can exit into, without
@@ -2498,7 +2495,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
           const claude = [
             "claude",
-            ...handed.mod,
+            ...(await agentModArgs(machine)),
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
             ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
             ...themed,
@@ -2588,7 +2585,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ? { entries: [], mcpConfig: undefined }
               : channelsFromLabels(labels)
           const added = [
-            ...handed.mod,
+            ...(labels["lasso.harness"] === "omp" ? [] : await agentModArgs(machine)),
             ...handed.claude,
             ...channelArgs(channels.entries, channels.mcpConfig),
           ]

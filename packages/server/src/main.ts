@@ -50,6 +50,7 @@ import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
+import { remoteMod } from "./remote-mod.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
@@ -86,7 +87,7 @@ import { startBotGateway, ProvisionError, type ProvisionSettings, toolsPath } fr
 import { serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
 import { serveTranscriptImage } from "./transcript-image.ts"
-import { localFolder, packFolder, remoteFolder } from "./folder.ts"
+import { localFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
@@ -529,6 +530,20 @@ const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
 }
 
 const modPlugin = new ModPlugin()
+const installRemoteMod = remoteMod(call)
+async function sessionMod(machine: string | null): Promise<string | null> {
+  const root =
+    process.env.LASSO_DEV_MOD_DIR ||
+    process.env.LASSO_MOD_DIR ||
+    (process.argv[1]?.startsWith("/$bunfs")
+      ? join(dirname(process.execPath), "mod")
+      : join(import.meta.dir, "../../../mod"))
+  const manifest = await stat(join(root, ".claude-plugin", "plugin.json")).catch(() => null)
+  if (!manifest?.isFile()) return null
+  if (machine !== null) return installRemoteMod(machine, root)
+  return (await modPlugin.installed()) ? null : root
+}
+
 const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
@@ -543,17 +558,7 @@ const bots = new Bots(store, {
   keys: async (terminal, keys) => {
     await call("terminal.keys", { terminal, keys })
   },
-  mod: async (bot) => {
-    // A release keeps the mod beside the binary; a checkout has it in mod/.
-    const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
-    const there = await stat(join(installed, ".claude-plugin", "plugin.json")).catch(() => null)
-    if (!there) return null
-    if (bot.machine === null) return (await modPlugin.installed()) ? null : installed
-    // On another machine the mod travels in the bot's folder.
-    const folder = folderOf(bot)
-    await folder.unpack(".lasso/mod", await packFolder(installed))
-    return `${folder.path.replace(/\/+$/, "")}/.lasso/mod`
-  },
+  mod: (bot) => sessionMod(bot.machine),
   environment: environmentOf,
   resolveOnce: resolveRef,
   // A bot on this machine goes out through the tap as an agent does, so its
@@ -989,16 +994,7 @@ const deps: ApiDeps = {
   claudeHome: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
   // omp's agent folder here: its theme follows lasso's too (omp-theme.ts).
   ompHome: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
-  agentMod: async () => {
-    // A session-only plugin takes precedence over the installed one for this dev run.
-    if (process.env.LASSO_DEV_MOD_DIR) return process.env.LASSO_DEV_MOD_DIR
-    // Installed as a plugin, Claude Code loads it itself: no second copy.
-    if (await modPlugin.installed()) return null
-    // A release keeps the mod beside the binary; a checkout has it in mod/.
-    const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
-    const there = await stat(join(installed, ".claude-plugin", "plugin.json")).catch(() => null)
-    return there ? installed : null
-  },
+  agentMod: sessionMod,
   bots,
   parked: parkedAgents,
   seen,
