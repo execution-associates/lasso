@@ -1161,12 +1161,17 @@ Email Sending needs an enabled sending subdomain with verified DNS.
 `GET /api/shares?page=<pane>` supplies the Share dialog. `POST /api/shares` handles setup
 (local only), save, resend, signout and removal. `share`, `list_shares` and `unshare` are
 Page actions. `share_requests` binds an Inbox ask to a pane, Page and configuration generation.
-Approval applies only to that generation. The dialog acts directly. `shares` keeps the desired
+An agent asks before every first upload, including a private one. Lasso’s tools enforce approval.
+Any program on the machine, including an agent, can reach the trusted local listener directly.
+Approval binds the source path and machine, owner and sharing settings. Edits to files are
+included at publication time. The folder walk skips hidden entries, node_modules, symbolic links
+and names resembling keys, credentials and environment files. This guard cannot guarantee that
+a folder contains no secrets. Review its contents before sharing. The dialog acts directly. `shares` keeps the desired
 configuration, publication and event cursor. `share_people` keeps invitation and opening
-records across removal. `share_hosts` maps each host to its account, zone and optional slug.
+records for current members. Removing and adding a person again sends another invitation. `share_hosts` maps each host to its account, zone and optional slug.
 
-`durable.ts` runs `share-setup`, `share-publish` and `share-invite`. The first generates a
-key in `secrets`, checks the account and host, ensures the R2 bucket, uploads the embedded
+`durable.ts` runs `share-setup`, `share-publish` and `share-invite`. The first checks the account, host and Worker ownership, ensures the R2 bucket,
+generates a key in `secrets`, uploads the embedded
 `packages/share` module with its bindings and SQLite migration and attaches a custom domain.
 The second sends access, the manifest, missing blobs and the version switch. A quiet period
 coalesces disk changes. The third records mail acceptance once per share and email. An explicit

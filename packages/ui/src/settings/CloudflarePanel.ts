@@ -14,15 +14,31 @@ const Report = Schema.Struct({
   missing: strings,
   zones: Schema.Array(Schema.Struct({ name: S, missing: strings, mail: Schema.optionalKey(S) })),
 })
-const M = UiSchema.TaggedEnum({
-  Loaded: { accounts: Accounts, local: Schema.Boolean, hosts: strings },
+const All = Schema.Array(
+  Schema.Struct({
+    page: S,
+    id: S,
+    slug: S,
+    title: S,
+    host: S,
+    url: S,
+    visibility: S,
+    people: Schema.Number,
+    status: S,
+    error: Schema.NullOr(S),
+    published: Schema.NullOr(Schema.Number),
+  }),
+)
+export const CloudflareMessage = UiSchema.TaggedEnum({
+  Loaded: { all: All, accounts: Accounts, local: Schema.Boolean, hosts: strings },
   Found: { choices: Choices },
   Checked: { id: S, report: Report },
   Failed: { error: S },
   Edit: { field: S, value: S },
   Submit: { action: S, id: Schema.optionalKey(S), host: Schema.optionalKey(S) },
 })
-const Run = Command.make(
+const M = CloudflareMessage
+export const Run = Command.make(
   "cloudflare/account",
   { args: { action: S, id: S, label: S, token: S, host: S } },
   (args) =>
@@ -30,12 +46,19 @@ const Run = Command.make(
       try {
         if (args.action !== "load") {
           const response =
-            args.action === "setup"
+            args.action === "unshare" || args.action === "forget"
               ? await request("POST", "/api/shares", {
-                  action: "setup",
-                  config: { account: args.id, host: args.host },
+                  action: args.action === "unshare" ? "remove" : "forget",
+                  page: args.label,
+                  id: args.id,
+                  slug: args.host,
                 })
-              : await request("POST", "/api/cloudflare", args)
+              : args.action === "setup"
+                ? await request("POST", "/api/shares", {
+                    action: "setup",
+                    config: { account: args.id, host: args.host },
+                  })
+                : await request("POST", "/api/cloudflare", args)
           if (!response.ok) return M.Failed({ error: response.reason })
           if (args.action === "inspect")
             return M.Checked({
@@ -49,6 +72,7 @@ const Run = Command.make(
         if (!result.ok) return M.Failed({ error: result.reason })
         const data = Schema.decodeUnknownSync(
           Schema.Struct({
+            all: All,
             accounts: Accounts,
             local: Schema.Boolean,
             hosts: Schema.Array(Schema.Struct({ host: S })),
@@ -67,6 +91,7 @@ export const CloudflarePanel = Html.component({
   props: Schema.Struct({}),
   message: M,
   model: Schema.Struct({
+    all: All,
     accounts: Accounts,
     local: Schema.Boolean,
     hosts: strings,
@@ -81,6 +106,7 @@ export const CloudflarePanel = Html.component({
 }).make({
   init: ($) =>
     $.set({
+      all: [],
       accounts: [],
       local: false,
       hosts: [],
@@ -93,8 +119,9 @@ export const CloudflarePanel = Html.component({
       reports: {},
     }).run(Run.make({ ...empty, action: "load" })),
   update: {
-    Loaded: ($, { accounts, local, hosts }) =>
+    Loaded: ($, { all, accounts, local, hosts }) =>
       $.evolve({
+        all,
         accounts,
         local,
         hosts,
@@ -132,7 +159,10 @@ export const CloudflarePanel = Html.component({
           action,
           id: id ?? $.model.id,
           host: host ?? "",
-          label: $.model.label,
+          label:
+            action === "unshare" || action === "forget"
+              ? ($.model.all.find((s) => s.slug === host)?.page ?? "")
+              : $.model.label,
           token: action === "find" || action === "save" ? $.model.token : "",
         }),
       )
@@ -237,6 +267,61 @@ export const CloudflarePanel = Html.component({
                 }),
               ),
             ),
+      ),
+      Panel(
+        h,
+        {
+          title: "Shared Pages",
+          actions: [
+            Button(h, { kind: "quiet", label: "Refresh", pending: m.busy }).on(
+              "click",
+              M.Submit({ action: "load" }),
+            ),
+          ],
+        },
+        !m.all.length && !m.busy && h.p.class("text-13 text-muted").children("No shared Pages."),
+        ...m.all.map((r) =>
+          h.div
+            .key(r.slug)
+            .class("flex flex-wrap items-center gap-3 border-b border-line pb-3 text-13")
+            .children(
+              h.div
+                .class("min-w-0 flex-1 wrap-anywhere")
+                .children(
+                  h.h3.class("font-medium text-strong").children(r.title, " · ", r.page),
+                  h.a
+                    .class("text-accent hover:underline")
+                    .attr("href", r.url)
+                    .attr("target", "_blank")
+                    .attr("rel", "noreferrer")
+                    .children(r.url),
+                  h.p
+                    .class("text-12 text-muted")
+                    .children(
+                      `${r.visibility} · ${r.people} invited · ${r.status} · ${r.published ? "Last published " + new Date(r.published).toLocaleString() : "Never published"}`,
+                    ),
+                  r.error && h.p.class("text-bad").children(r.error),
+                  r.status === "deleting" &&
+                    h.p
+                      .class("text-bad")
+                      .children(
+                        "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
+                      ),
+                ),
+              Button(h, {
+                kind: "danger",
+                label: r.status === "deleting" ? "Forget it here" : "Unshare",
+                pending: m.busy,
+              }).on(
+                "click",
+                M.Submit({
+                  action: r.status === "deleting" ? "forget" : "unshare",
+                  id: r.id,
+                  host: r.slug,
+                }),
+              ),
+            ),
+        ),
       ),
     ),
 })

@@ -22,6 +22,8 @@ const Share = Schema.Struct({
   ...draft,
   id: S,
   url: S,
+  revision: Schema.optionalKey(S),
+  skipped: Schema.optionalKey(strings),
   status: S,
   error: Schema.NullOr(S),
   held: Schema.Number,
@@ -29,6 +31,7 @@ const Share = Schema.Struct({
   opened: strings,
 })
 const Data = Schema.Struct({
+  failures: Schema.optionalKey(Schema.Array(Schema.Struct({ page_id: S, reason: S }))),
   accounts: Schema.Array(Schema.Struct({ id: S, label: S, access: B })),
   hosts: Schema.Array(
     Schema.Struct({
@@ -59,7 +62,14 @@ const M = ShareMessage
 export const loadShares = Command.make(
   "share/request",
   {
-    args: { page: S, id: S, action: S, email: Schema.optionalKey(S), config: Schema.Struct(draft) },
+    args: {
+      page: S,
+      id: S,
+      action: S,
+      revision: Schema.optionalKey(Schema.NullOr(S)),
+      email: Schema.optionalKey(S),
+      config: Schema.Struct(draft),
+    },
   },
   (input) =>
     Effect.promise(async () => {
@@ -137,7 +147,23 @@ export const ShareDialog = Html.component({
               config: blank,
             }),
           ),
-    Refreshed: ($, { data }) => ($.model.busy ? $.model : $.evolve({ data })),
+    Refreshed: ($, { data }) => {
+      if ($.model.busy) return $.model
+      const prior = $.model.data?.shares.find((r) => r.id === $.props.id),
+        current = data.shares.find((r) => r.id === $.props.id)
+      if (current?.revision !== prior?.revision)
+        return $.evolve({
+          data,
+          draft: current ?? blank,
+          email: "",
+          subdomain: "",
+          error: "Sharing changed. Review the current settings.",
+        })
+      return $.evolve({
+        data,
+        error: current?.error ?? data.failures?.find((r) => r.page_id === $.props.id)?.reason ?? "",
+      })
+    },
     Open: ($) =>
       $.evolve({
         open: true,
@@ -161,7 +187,7 @@ export const ShareDialog = Html.component({
         email: "",
         subdomain: "",
         draft: current ?? { ...blank, account: host?.account ?? "", host: host?.host ?? "" },
-        error: current?.error ?? "",
+        error: current?.error ?? data.failures?.find((r) => r.page_id === $.props.id)?.reason ?? "",
       })
     },
     Change: ($, { field, value }) => {
@@ -199,6 +225,7 @@ export const ShareDialog = Html.component({
         loadShares.make({
           page: $.props.page,
           id: $.props.id,
+          revision: data?.shares.find((r) => r.id === $.props.id)?.revision ?? null,
           action: action === "invite" ? "save" : action,
           ...(email ? { email } : {}),
           config,
@@ -217,8 +244,9 @@ export const ShareDialog = Html.component({
     ),
   ],
   view: (h, m) => {
-    const { draft: d, data, busy } = m,
+    const { draft: d, data } = m,
       current = data?.shares.find((r) => r.id === h.props.id),
+      busy = m.busy || current?.status === "deleting",
       hosts = data?.hosts.filter((h) => !h.slug) ?? [],
       selected = data?.hosts.find((h) => h.host === d.host)
     const note = (text: string) => h.p.class("text-12 text-muted").children(text)
@@ -281,13 +309,18 @@ export const ShareDialog = Html.component({
                                     M.Copy({ url: current.url }),
                                   ),
                                 ),
+                              current.skipped?.length
+                                ? note("Skipped · " + current.skipped.join(", "))
+                                : false,
                               note(
                                 [
-                                  current.status === "live"
-                                    ? "Published"
-                                    : current.status === "failed"
-                                      ? "Publish failed"
-                                      : "Publishing…",
+                                  current.status === "deleting"
+                                    ? "Unsharing…"
+                                    : current.status === "live"
+                                      ? "Published"
+                                      : current.status === "failed"
+                                        ? "Publish failed"
+                                        : "Publishing…",
                                   current.viewers.length
                                     ? "Viewing now · " + current.viewers.join(", ")
                                     : "No viewers",
@@ -314,19 +347,22 @@ export const ShareDialog = Html.component({
                                   ),
                                 ),
                             ),
-                            h.div.class("flex items-center gap-2").children(
-                              h.input
-                                .class(fieldClass())
-                                .attr("placeholder", "Optional subdomain")
-                                .attr("aria-label", "Dedicated subdomain")
-                                .value(m.subdomain)
-                                .on("input", ({ value }) =>
-                                  M.Change({ field: "subdomain", value }),
-                                ),
-                              "." + selected?.zone,
-                            ),
+                            data.local &&
+                              h.div.class("flex items-center gap-2").children(
+                                h.input
+                                  .class(fieldClass())
+                                  .attr("placeholder", "Optional subdomain")
+                                  .attr("aria-label", "Dedicated subdomain")
+                                  .value(m.subdomain)
+                                  .on("input", ({ value }) =>
+                                    M.Change({ field: "subdomain", value }),
+                                  ),
+                                "." + selected?.zone,
+                              ),
                             note(
-                              "Leave blank to use the shared host. Folder Pages include every visible file.",
+                              data.local
+                                ? "Leave blank for the shared host. Check the folder for private files before sharing."
+                                : "Only configured hosts are available here. Set up a subdomain from local lasso.",
                             ),
                           ),
                       h.div.class("flex flex-col gap-2").children(
@@ -436,7 +472,14 @@ export const ShareDialog = Html.component({
                               pending: busy,
                             }).on("click", save("signout")),
                           Button(h, {
-                            label: busy ? "Saving…" : current ? "Save changes" : "Share",
+                            label:
+                              current?.status === "deleting"
+                                ? "Unsharing…"
+                                : busy
+                                  ? "Saving…"
+                                  : current
+                                    ? "Save changes"
+                                    : "Share",
                             kind: "primary",
                             pending: busy,
                           }).on("click", save("save")),

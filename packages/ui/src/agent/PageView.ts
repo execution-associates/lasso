@@ -267,7 +267,10 @@ export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened
     ? h.div
         .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
         .children(
-          ShareDialog(h, { props: { page, id, title: opened.title, address: false } }),
+          ShareDialog(h, {
+            key: JSON.stringify([page, id]),
+            props: { page, id, title: opened.title, address: false },
+          }),
           h.div
             .class("flex min-h-0 flex-1 flex-col")
             .onMount(PageFrame({ page, id, title: opened.title, url: pageUrl(page, id) })),
@@ -275,7 +278,10 @@ export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened
     : h.div
         .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
         .children(
-          ShareDialog(h, { props: { page, id, title: opened.title, address: true } }),
+          ShareDialog(h, {
+            key: JSON.stringify([page, id]),
+            props: { page, id, title: opened.title, address: true },
+          }),
           h.div
             .class(
               "page-address flex h-6 flex-none items-center gap-2 border-b border-line bg-surface-deep px-2 text-12 text-muted",
