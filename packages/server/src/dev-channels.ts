@@ -1,7 +1,7 @@
 // Development channels: MCP servers that push events into a Claude Code
-// session (`--dangerously-load-development-channels`). Bots and agents launch
-// with them the same way, and both need the warning Claude Code opens for them
-// answered.
+// session (`--dangerously-load-development-channels`). Bots launch with them,
+// and an agent whose labels name them resumes with them; both need the warning
+// Claude Code opens for them answered.
 
 /** The flag that loads development channels. */
 export const devChannelFlag = "--dangerously-load-development-channels"
