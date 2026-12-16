@@ -131,20 +131,29 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
   const botReply = async (bot: string, id: string, cursor: string, seconds: number) => {
     const deadline = Date.now() + seconds * 1000
     const updates: BotMessage[] = []
-    for (;;) {
-      const { messages } = await chat<{ messages: BotMessage[] }>(
-        "GET",
-        `${messagesOf(bot)}?after=${encodeURIComponent(cursor)}&limit=100`,
-      )
-      for (const message of messages) {
-        cursor = message.cursor
-        if (message.role !== "bot" || message.in_reply_to !== id) continue
-        if (message.done) return { reply_status: "answered", reply: message, updates }
-        updates.push(message)
-      }
-      const left = deadline - Date.now()
-      if (left <= 0) return { reply_status: "pending", wait_for: { id, cursor }, updates }
-      if (messages.length < 100) await Bun.sleep(Math.min(500, left))
+    const timeout = Promise.withResolvers<void>()
+    const timer = seconds > 0 ? setTimeout(timeout.resolve, seconds * 1000) : undefined
+    try {
+      do {
+        const read = chat<{ messages: BotMessage[] }>(
+          "GET",
+          `${messagesOf(bot)}?after=${encodeURIComponent(cursor)}&limit=100`,
+        )
+        const page = seconds > 0 ? await Promise.race([read, timeout.promise]) : await read
+        if (!page) break
+        for (const message of page.messages) {
+          cursor = message.cursor
+          if (message.role !== "bot" || message.in_reply_to !== id) continue
+          if (message.done) return { reply_status: "answered", reply: message, updates }
+          updates.push(message)
+        }
+        const left = deadline - Date.now()
+        if (left <= 0) break
+        if (page.messages.length < 100) await Bun.sleep(Math.min(500, left))
+      } while (Date.now() < deadline)
+      return { reply_status: "pending", wait_for: { id, cursor }, updates }
+    } finally {
+      clearTimeout(timer)
     }
   }
 

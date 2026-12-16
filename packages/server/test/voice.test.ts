@@ -120,7 +120,7 @@ test("get_replies waits for an answer that comes", async () => {
 
 // ---- the voice tools ----------------------------------------------------------------
 
-async function voiceWorld() {
+async function voiceWorld(holdRead?: Promise<void>) {
   const terminals: Array<Terminal> = [
     terminal("t1", { title: "Hello agent" }),
     terminal("macmini/t2", { title: "On the mini" }),
@@ -147,6 +147,7 @@ async function voiceWorld() {
     chatCalls.push(`${request.method} ${rest}${url.search} ${body}`)
     const after = url.searchParams.get("after")
     if (rest === "/bots/jessica/messages" && after !== null) {
+      if (holdRead) await holdRead
       const reply = { role: "bot", in_reply_to: "m1", done: true }
       return Response.json({
         messages:
@@ -155,9 +156,7 @@ async function voiceWorld() {
                 { ...reply, cursor: "2", text: "wrong", in_reply_to: "other" },
                 { ...reply, cursor: "3", text: "working", done: false },
               ]
-            : chatCalls.filter((c) => c.includes("after=3")).length > 1
-              ? [{ ...reply, cursor: "4", text: "finished" }]
-              : [],
+            : [{ ...reply, cursor: "4", text: "finished" }],
       })
     }
     if (rest.startsWith("/bots/jessica/messages") && request.method === "GET") {
@@ -324,6 +323,23 @@ test("send_bot waits for a matching final reply or returns a resumable cursor", 
     updates: [{ text: "working" }],
   })
   expect(chatCalls).toContain('POST /bots/jessica/messages {"text":"hi","client_id":"retry"}')
+})
+
+test("a stalled chat read returns a cursor that a nonblocking read can resume", async () => {
+  const gate = Promise.withResolvers<void>()
+  const { tool } = await voiceWorld(gate.promise)
+  const name = "jessica"
+  const sent = await tool("send_bot", { name, text: "hi", wait_seconds: 0.05 })
+  gate.resolve()
+  expect(sent.json()).toMatchObject({
+    reply_status: "pending",
+    wait_for: { id: "m1", cursor: "1" },
+  })
+  const resumed = await tool("read_bot_chat", { name, wait_for: sent.json().wait_for })
+  expect(resumed.json()).toMatchObject({
+    updates: [{ text: "working" }],
+    wait_for: { cursor: "3" },
+  })
 })
 
 test("get_replies and reply_message are the reply inbox's", async () => {
