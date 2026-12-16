@@ -257,6 +257,14 @@ const steps: readonly string[] = [
     doc_id TEXT NOT NULL REFERENCES docs(id), client BIGINT NOT NULL, email TEXT NOT NULL,
     PRIMARY KEY (doc_id, client)
   );`,
+  // Every page an agent opened, kept for the Library after its tab closes (library.ts).
+  `CREATE TABLE library_pages (
+    page TEXT NOT NULL, page_id TEXT NOT NULL, title TEXT NOT NULL,
+    path TEXT, host TEXT, url TEXT, folder BOOLEAN NOT NULL DEFAULT false, nonce TEXT,
+    address TEXT, owner TEXT, opened_at BIGINT NOT NULL,
+    PRIMARY KEY (page, page_id)
+  );
+  CREATE INDEX library_pages_by_time ON library_pages(opened_at);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

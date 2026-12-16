@@ -23,6 +23,7 @@ import {
   type PageOwner,
 } from "../src/pages.ts"
 import { memoryStore, migrateAll } from "../src/store.ts"
+import { libraryActions, removeLibraryPage } from "../src/library.ts"
 
 const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
@@ -41,7 +42,7 @@ const setup = async (provided?: Db) => {
   files.watch((one) => heard.push(one))
   const dir = mkdtempSync(join(tmpdir(), "lasso-page-"))
   const owners: Record<string, PageOwner> = {
-    t1: { page: "agent-one", address: "t1", machine: null, cwd: dir },
+    t1: { page: "agent-one", address: "t1", machine: null, cwd: dir, title: "Agent one" },
     // A tab's terminal belongs to its agent.
     t2: { page: "agent-one", address: "t1", machine: null, cwd: dir },
   }
@@ -113,6 +114,7 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
         title: "report",
         address: "t1",
         nonce: expect.any(String),
+        openedAt: expect.any(Number),
       },
     },
   })
@@ -143,7 +145,7 @@ test("open_page needs an agent lasso runs", async () => {
   await expect(open.run({ path: "/x.html", session: "unknown" })).rejects.toThrow(/beside an agent/)
 })
 
-test("an opened page is served as a private sandboxed document, and only while its tab is kept", async () => {
+test("an opened page is served as a private sandboxed document, while the Library keeps it", async () => {
   const { store, dir, open, get } = await setup()
   const path = join(dir, "page.html")
   writeFileSync(path, "<h1>hello</h1><script>parent.fetch('/api/fleet')</script>")
@@ -169,13 +171,69 @@ test("an opened page is served as a private sandboxed document, and only while i
   expect((await get("agent-one", id, {}, "POST")).status).toBe(405)
   expect((await get("agent-one", "000000000000")).status).toBe(404)
   expect((await get("someone-else", id)).status).toBe(404)
-  // Its tab closed: the page is forgotten with it.
+  // Its tab closed: the pane forgets it, the Library keeps it and it is still served.
   const state = await uiState(store)
   state.panes["agent-one"].tabs = []
   await store.run("UPDATE kv SET value = ? WHERE key = ?", JSON.stringify(state), "ui_state")
   const { readUiState } = await import("../src/api-settings.ts")
   expect((await readUiState(store)).panes?.["agent-one"]?.pages).toBeUndefined()
+  expect((await get("agent-one", id)).status).toBe(200)
+  // Taken out of the Library too: gone.
+  expect(await removeLibraryPage(store, "agent-one", id)).toBe(true)
   expect((await get("agent-one", id)).status).toBe(404)
+})
+
+test("the Library keeps every opened page, newest first, past its tab, until it is removed", async () => {
+  const { store, dir, open } = await setup()
+  const [list, reopen, remove] = libraryActions(store) as ReadonlyArray<
+    LassoAction & { run: (args: unknown) => Promise<unknown> }
+  >
+  // A page a pane held before the Library kept pages is kept the first time it is read.
+  await store.run(
+    "INSERT INTO kv (key, value) VALUES (?, ?)",
+    "ui_state",
+    JSON.stringify({
+      folded: {},
+      panes: {
+        "bot:jess": {
+          tabs: ["p:0123456789ab"],
+          pages: { "0123456789ab": { url: "https://dev.example.ts.net/", title: "Dev" } },
+        },
+      },
+    }),
+  )
+  const a = join(dir, "a.html")
+  const b = join(dir, "b.html")
+  writeFileSync(a, "<p>a</p>")
+  writeFileSync(b, "<p>b</p>")
+  await open.run({ path: a, terminal: "t1", title: "First" })
+  await Bun.sleep(5)
+  await open.run({ path: b, terminal: "t1", title: "Second" })
+  const listed = async () =>
+    ((await list!.run({})) as { pages: Array<{ id: string; title: string; owner?: string }> }).pages
+  expect((await listed()).map((one) => one.title)).toEqual(["Second", "First", "Dev"])
+  expect((await listed())[0]).toMatchObject({ page: "agent-one", path: b, owner: "Agent one" })
+
+  // Its tab closed: still listed, and reopen_page puts it back in its pane.
+  const state = await uiState(store)
+  state.panes["agent-one"].tabs = []
+  await store.run("UPDATE kv SET value = ? WHERE key = ?", JSON.stringify(state), "ui_state")
+  expect((await listed()).length).toBe(3)
+  const idA = pageIdOf(null, a)
+  await reopen!.run({ page: "agent-one", id: idA })
+  const pane = (await uiState(store)).panes["agent-one"]
+  expect(pane.tabs).toEqual([`p:${idA}`])
+  // As open_page left it: its events still go to the terminal that opened it.
+  expect(pane.pages[idA]).toMatchObject({ path: a, title: "First", address: "t1" })
+  // Reopened, it is the newest, and keeps who opened it.
+  expect((await listed())[0]).toMatchObject({ id: idA, owner: "Agent one" })
+
+  await remove!.run({ page: "bot:jess", id: "0123456789ab" })
+  expect((await listed()).map((one) => one.title)).toEqual(["First", "Second"])
+  // Read again, the seeded pane page stays removed.
+  expect((await listed()).length).toBe(2)
+  await expect(remove!.run({ page: "bot:jess", id: "0123456789ab" })).rejects.toThrow(/no such/)
+  await expect(reopen!.run({ page: "agent-one", id: "000000000000" })).rejects.toThrow(/no such/)
 })
 
 test("open_page takes an https address: kept as one tab, told to every page, never served through lasso", async () => {
@@ -188,6 +246,7 @@ test("open_page takes an https address: kept as one tab, told to every page, nev
     url,
     title: "titan.example.ts.net:5173",
     address: "t1",
+    openedAt: expect.any(Number),
   })
   expect(heard.at(-1)?.page).toEqual({ id, title: "titan.example.ts.net:5173", url })
   // The same address again is the same tab.

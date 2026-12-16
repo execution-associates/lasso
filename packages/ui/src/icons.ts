@@ -2,6 +2,7 @@ import type { Html } from "@effect/ui/html"
 
 import {
   Archive,
+  LibraryBig,
   House,
   ArrowDown,
   ArrowUp,
@@ -132,6 +133,7 @@ const icons = {
   "link-facetime": Video,
   file: File,
   docs: FileText,
+  library: LibraryBig,
   list: List,
   grid: LayoutGrid,
   history: History,

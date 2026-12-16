@@ -1,3 +1,4 @@
+import { StoredPage } from "./docs/client.ts"
 import { UiSchema } from "@effect/ui"
 import {
   Bot,
@@ -164,6 +165,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChangeInFiles: { path: Schema.String },
   /** The person opened a file in a page's Files (or went back to its tree: null). */
   ShowedPaneFile: { page: Schema.String, path: Schema.NullOr(Schema.String) },
+  /** A page's card in the Library: its tab shown on its owner's page. */
+  OpenedLibraryPage: { stored: StoredPage, open: Schema.Boolean },
   RequestedPageState: {
     page: Schema.String,
     id: Schema.String,

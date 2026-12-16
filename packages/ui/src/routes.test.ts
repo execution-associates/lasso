@@ -8,14 +8,18 @@ import {
   docRoute,
   docsRoute,
   href,
+  libraryLinkOf,
   placeOf,
 } from "./routes.ts"
 
-test("Docs links open the index and document", () => {
-  expect(href(docsRoute)).toBe("/docs")
-  expect(href(docRoute("d1"))).toBe("/docs/d1")
+test("Library links open the index and document, old /docs links too", () => {
+  expect(href(docsRoute)).toBe("/library")
+  expect(href(docRoute("d1"))).toBe("/library/d1")
   expect(placeOf(Option.getOrThrow(AppRoute.parse("/docs")))).toEqual({ kind: "docs" })
   expect(placeOf(Option.getOrThrow(AppRoute.parse("/docs/d1")))).toEqual({ kind: "doc", id: "d1" })
+  expect(libraryLinkOf(Option.getOrThrow(AppRoute.parse("/docs/d1")))).toEqual(docRoute("d1"))
+  expect(libraryLinkOf(Option.getOrThrow(AppRoute.parse("/docs")))).toEqual(docsRoute)
+  expect(libraryLinkOf(docsRoute)).toBeUndefined()
 })
 
 describe("askRoute", () => {

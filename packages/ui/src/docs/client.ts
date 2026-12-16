@@ -140,3 +140,34 @@ export const docsChanges: Stream.Stream<void> = Stream.callback<void>(
     )
   }),
 )
+
+/** A page the Library keeps: one an agent or bot opened, kept after its tab closes (library.ts). */
+export const StoredPage = Schema.Struct({
+  /** Its pane's key: an agent's id, or `bot:<name>`. */
+  page: Schema.String,
+  id: Schema.String,
+  title: Schema.String,
+  path: Schema.optionalKey(Schema.String),
+  host: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  /** Who opened it, by title then. */
+  owner: Schema.optionalKey(Schema.String),
+  openedAt: Schema.Number,
+})
+export type StoredPage = typeof StoredPage.Type
+
+const libraryPath = (page: string, id: string) =>
+  `/api/library/pages/${encodeURIComponent(page)}/${encodeURIComponent(id)}`
+
+export const listLibraryPages = () =>
+  decoded(
+    request("GET", "/api/library/pages"),
+    (body) =>
+      Schema.decodeUnknownSync(Schema.Struct({ pages: Schema.Array(StoredPage) }))(body).pages,
+  )
+
+export const removeLibraryPage = (page: string, id: string) =>
+  decoded(request("DELETE", libraryPath(page, id)), () => undefined)
+
+export const reopenLibraryPage = (page: string, id: string) =>
+  decoded(request("POST", `${libraryPath(page, id)}/reopen`), () => undefined)

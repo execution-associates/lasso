@@ -119,3 +119,35 @@
 @utility pr-doc-actions {
   padding-right: 48px;
 }
+
+/*
+ * A page's card: the page itself, loaded at desktop width (four times the
+ * sheet's) and scaled down to it. Its kind's mark shows until it loads.
+ */
+.library-page-paper {
+  position: relative;
+  padding: 0;
+}
+.library-preview-mark {
+  position: absolute;
+  inset: 0;
+}
+.library-preview-mark svg {
+  width: 28px;
+  height: 28px;
+}
+.library-preview-on .library-preview-mark {
+  display: none;
+}
+.library-preview-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 400%;
+  height: 400%;
+  border: 0;
+  background-color: var(--color-paper);
+  transform: scale(0.25);
+  transform-origin: 0 0;
+  pointer-events: none;
+}

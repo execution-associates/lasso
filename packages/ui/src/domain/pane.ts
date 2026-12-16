@@ -36,6 +36,8 @@ export const PanePage = Schema.Struct({
   host: Schema.optionalKey(Schema.String),
   url: Schema.optionalKey(Schema.String),
   title: Schema.String,
+  /** When an agent last opened it (ms), for the Library's order. */
+  openedAt: Schema.optionalKey(Schema.Number),
 })
 export type PanePage = typeof PanePage.Type
 

@@ -19,6 +19,7 @@ export function pageOwnerAt(
   return {
     page: bot ? `bot:${bot}` : (owner.name ?? owner.address.replaceAll("/", "~")),
     address: owner.address,
+    title: bot ?? (owner.title || owner.name || owner.address),
     identity: bot ? `bot:${bot}` : ownerIdentity(owner),
     machine: machineOf(owner.address) ?? null,
     cwd: owner.cwd ?? null,
