@@ -1,8 +1,14 @@
 import type { Db } from "@lasso/chat-server/pg"
-import { validateBlocks } from "@lasso/docs"
+import { validateBlocks, markdownOf } from "@lasso/docs"
 import { randomBytes } from "node:crypto"
 import * as Y from "yjs"
-import { parseSubmission, prepareCreation, prepareRevision, project } from "./docs-merge.ts"
+import {
+  overlaps,
+  parseSubmission,
+  prepareCreation,
+  prepareRevision,
+  project,
+} from "./docs-merge.ts"
 
 export const docLimit = 512 * 1024
 export const docStateLimit = 4 * 1024 * 1024
@@ -93,6 +99,10 @@ interface Checkpoint {
 }
 interface Live extends Checkpoint, Body {
   doc: Y.Doc
+  session: symbol
+  pins: number
+  failures: number
+  retryAt: number
   tail: Change[]
   generation: number
   last_by: string
@@ -114,14 +124,34 @@ function fork(live: Live, revision: number) {
     Y.applyUpdate(doc, live.tail[i]!.data)
   return doc
 }
+export function checkedReplica(doc: Y.Doc, update: Uint8Array) {
+  const copy = new Y.Doc()
+  try {
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
+    Y.applyUpdate(copy, checkBinary(update))
+    if (copy.store.pendingStructs || copy.store.pendingDs)
+      throw new DocError("Unresolved Doc dependencies. Read again and retry", 409)
+    return copy
+  } catch (error) {
+    copy.destroy()
+    throw error
+  }
+}
 function bodyOf(live: Live) {
-  return { ...live.meta, text: live.text, revision: live.revision }
+  return {
+    ...live.meta,
+    text: live.text,
+    revision: live.cached,
+    ...(live.cached === live.revision
+      ? {}
+      : { projectionStale: true, currentRevision: live.revision }),
+  }
 }
 function conflict(live: Live): never {
   throw new DocError(
     "the requested revision is unavailable or the edits overlap. Read again and retry",
     409,
-    { text: live.text, revision: live.revision },
+    { text: live.text, revision: live.cached },
   )
 }
 
@@ -141,6 +171,7 @@ export class DocStore {
       flushMs?: number
       maxUpdates?: number
       historyLimit?: number
+      project?: typeof project
     } = {},
   ) {
     this.writer = options.writer ?? true
@@ -150,10 +181,21 @@ export class DocStore {
       throw new DocError("Docs are read-only on this server. Use the database owner to edit", 403)
   }
   private async refresh(live: Live) {
-    if (live.cached !== live.revision) {
-      live.text = sized(await project(live.doc))
+    if (live.cached === live.revision) return true
+    const now = Date.parse(this.stamp())
+    if (now < live.retryAt) return false
+    try {
+      live.text = sized(await (this.options.project ?? project)(live.doc))
       live.cached = live.revision
       live.textBudget = Buffer.byteLength(live.text)
+      live.failures = 0
+      live.retryAt = 0
+      return true
+    } catch {
+      const delay = Math.min(300000, projectionMs * 2 ** Math.min(live.failures++, 6))
+      live.retryAt = Date.parse(this.stamp()) + delay
+      console.warn("Doc projection unavailable", live.meta.id, "retry in ms", delay)
+      return false
     }
   }
   private stamp() {
@@ -208,7 +250,7 @@ export class DocStore {
   }
   private release(id: string) {
     const live = this.live.get(id)
-    if (live && !live.peers && !live.timer && live.saved === live.revision) {
+    if (live && !live.pins && !live.peers && !live.timer && live.saved === live.revision) {
       live.doc.destroy()
       this.live.delete(id)
     }
@@ -260,6 +302,10 @@ export class DocStore {
     Y.applyUpdate(doc, checkpoint)
     for (const change of tail) Y.applyUpdate(doc, change.data)
     const live: Live = {
+      session: Symbol(id),
+      pins: 0,
+      failures: 0,
+      retryAt: 0,
       generation,
       last_by,
       projected,
@@ -299,22 +345,33 @@ export class DocStore {
       archived,
       ...words,
     )
-    const result = new Map<string, DocMeta & { excerpt: string }>()
+    const result = new Map<string, DocMeta & { excerpt: string; projectionStale?: boolean }>()
     const dirtyIds = new Set<string>()
     for (const { dirty, ...row } of rows) {
       if (dirty) dirtyIds.add(row.id)
-      else result.set(row.id, { ...metaOf(row), excerpt: excerptOf(row.excerpt) })
+      result.set(row.id, { ...metaOf(row), excerpt: excerptOf(row.excerpt) })
     }
     // Include socket edits that have not reached SQL and edits persisted
     // before a crash or restart interrupted a scheduled projection refresh.
     for (const [id, live] of this.live)
       if (live.meta.archived === archived && live.projected !== live.revision) dirtyIds.add(id)
     for (const id of dirtyIds) {
-      const { text, revision: _revision, ...meta } = await this.read(id)
-      const haystack = (meta.title + "\n" + text).toLowerCase()
-      if (words.every((w) => haystack.includes(w)))
-        result.set(id, { ...meta, excerpt: excerptOf(text) })
-      else result.delete(id)
+      try {
+        const { text, revision: _revision, ...meta } = await this.read(id)
+        const haystack = (meta.title + "\n" + text).toLowerCase()
+        if (words.every((w) => haystack.includes(w)))
+          result.set(id, { ...meta, excerpt: excerptOf(text) })
+        else result.delete(id)
+      } catch (error) {
+        const stale = result.get(id)
+        if (
+          !stale ||
+          (error instanceof DocError && error.status === 404) ||
+          !words.every((word) => (stale.title + "\n" + stale.excerpt).toLowerCase().includes(word))
+        )
+          result.delete(id)
+        else result.set(id, { ...stale, projectionStale: true })
+      }
     }
     return [...result.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
@@ -443,19 +500,28 @@ export class DocStore {
   async connect(id: string, editor = true) {
     return this.serial(id, async () => {
       const live = await this.load(id)
-      if (!this.writer) return { revision: live.revision, state: Y.encodeStateAsUpdate(live.doc) }
+      if (!this.writer)
+        return {
+          session: live.session,
+          revision: live.revision,
+          state: Y.encodeStateAsUpdate(live.doc),
+        }
       live.peers++
       if (editor) live.editors++
-      return { revision: live.revision, state: Y.encodeStateAsUpdate(live.doc) }
+      return {
+        session: live.session,
+        revision: live.revision,
+        state: Y.encodeStateAsUpdate(live.doc),
+      }
     })
   }
-  async leave(id: string, editor = true) {
+  async leave(id: string, editor = true, session?: symbol) {
     if (!this.writer) return
     return this.serial(id, async () => {
       const live = this.live.get(id)
-      if (!live) return
+      if (!live || !live.peers || (session !== undefined && session !== live.session)) return
       live.peers--
-      if (editor && --live.editors === 0) await this.flush(live, "left")
+      if (editor && live.editors > 0 && --live.editors === 0) await this.flush(live, "left")
     })
   }
   private schedule(live: Live, delay = this.options.flushMs ?? 300) {
@@ -525,10 +591,14 @@ export class DocStore {
         if (doc.share.size !== 1 || !doc.share.has("rich"))
           throw new DocError("only the rich fragment may be edited")
         if (!fragment.length) throw new DocError("a Doc must contain a block")
+        let bound = 0
         if (touched.size) {
           const blocks = validateBlocks([...touched])
           blocks.forEach((block) => {
+            if (block.textContent.includes("\0"))
+              throw new DocError("the text contains a null character")
             if (
+              plainGrowth === undefined ||
               block.type.name !== "paragraph" ||
               block.childCount !== 1 ||
               !block.firstChild?.isText ||
@@ -537,14 +607,25 @@ export class DocStore {
             )
               plainGrowth = undefined
           })
+          if (plainGrowth === undefined)
+            blocks.forEach((block) => {
+              const md = markdownOf(block)
+              sized(md)
+              bound += Buffer.byteLength(md) + 16
+            })
         } else plainGrowth = undefined
         // A delta bounds ordinary state growth. Recount near either cap and on
         // large insertions, where escaping can expand the Markdown projection.
         let bytes = live.stateBytes + update.length + 64
         if (bytes > docStateLimit) bytes = checkBinary(Y.encodeStateAsUpdate(doc)).length
-        let budget = live.textBudget + (plainGrowth ?? update.length * 8)
+        let budget = live.textBudget + (plainGrowth ?? bound + update.length * 8)
         if (budget > docLimit) {
-          live.text = sized(await project(doc))
+          try {
+            live.text = sized(await project(doc))
+          } catch (error) {
+            if (error instanceof DocError) throw error
+            throw new DocError("Unable to validate Doc size. Reconnect and retry", 503)
+          }
           live.cached = live.revision + 1
           budget = Buffer.byteLength(live.text)
         }
@@ -623,13 +704,17 @@ export class DocStore {
       "SELECT n,at,revision FROM doc_snapshots WHERE doc_id=? ORDER BY n DESC LIMIT 1",
       id,
     )
-    const snapshot = reason !== "edited" || !last || now - Date.parse(last.at) >= snapshotEvery
-    const publish =
+    const snapshot =
+      reason !== "binary" &&
+      (reason !== "edited" || !last || now - Date.parse(last.at) >= snapshotEvery)
+    let publish =
+      reason !== "binary" &&
       live.projected !== live.revision &&
       (snapshot ||
         now - live.projectedAt >= projectionMs ||
         now - Date.parse(updatedAt) >= projectionMs)
-    if (publish) await this.refresh(live)
+    if (publish) publish = await this.refresh(live)
+    if (reason !== "binary" && !before && live.cached !== live.revision) return
     await this.db.tx(async () => {
       await this.claim(live)
       if (drop) {
@@ -692,7 +777,7 @@ export class DocStore {
           live.revision,
           id,
         )
-      if (!snapshot) return
+      if (!snapshot || live.cached !== live.revision) return
       let n = last?.n ?? 0
       const keep = async (body: Body, why: string, by: string) => {
         await this.db.run(
@@ -707,7 +792,7 @@ export class DocStore {
         )
       }
       const restoring = reason.startsWith("restored")
-      if (before && before.revision !== last?.revision)
+      if (before && before.cached === before.revision && before.revision !== last?.revision)
         await keep(before, restoring ? "before restore" : "before write", before.last_by)
       if (live.revision !== (before ?? last)?.revision || restoring)
         await keep(live, reason, actor ?? live.last_by)
@@ -726,10 +811,14 @@ export class DocStore {
   private async flush(live: Live, reason: string) {
     if (reason === "edited" && live.saved === live.revision && live.projected === live.revision)
       return
+    // Durability is independent of Markdown rendering. Never wait for a
+    // worker or a projection retry before committing the binary tail.
+    if (live.saved !== live.revision) await this.save(live, "binary")
     await this.save(live, reason)
     clearTimeout(live.timer)
     live.timer = undefined
-    if (live.projected !== live.revision) this.schedule(live, projectionMs)
+    if (live.projected !== live.revision)
+      this.schedule(live, Math.max(projectionMs, live.retryAt - Date.parse(this.stamp())))
   }
   async update(
     id: string,
@@ -753,77 +842,117 @@ export class DocStore {
     input: { text?: string; revision?: number; title?: string; by: string },
     restore?: number,
   ) {
-    const submitted = input.text
-    const parsed = submitted === undefined ? undefined : await parse(submitted, parseSubmission)
-    // Take an immutable snapshot of the update log under the queue, then
-    // release it. A socket or another API writer can continue during replay.
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const snapshot = await this.serial(id, async () => {
+    const title = input.title === undefined ? undefined : cleanTitle(input.title)
+    if (input.text === undefined)
+      return this.serial(id, async () => {
         const live = await this.load(id)
-        const revision = input.revision ?? live.revision
-        if (revision < live.checkpoint_revision || revision > live.revision || attempt === 3) {
+        if (title !== undefined && title !== live.meta.title) {
+          const next = {
+            ...live,
+            meta: { ...live.meta, title, updatedAt: this.stamp() },
+            tail: live.tail.slice(),
+          }
           await this.refresh(live)
-          conflict(live)
-        }
-        return {
-          revision: live.revision,
-          checkpoint: live.checkpoint,
-          tail: live.tail.map((change) => change.data),
-          baseCount: revision - live.checkpoint_revision,
-          current: live.cached === live.revision ? live.text : undefined,
-        }
+          next.text = live.text
+          next.cached = live.cached
+          next.retryAt = live.retryAt
+          next.failures = live.failures
+          await this.save(next, "write", live, input.by)
+          Object.assign(live, next)
+          if (live.cached !== live.revision) this.schedule(live, projectionMs)
+        } else await this.refresh(live)
+        return bodyOf(live)
       })
-      const plan =
-        submitted === undefined
-          ? undefined
-          : await prepareRevision({ ...snapshot, op: "revision", submitted, parsed })
-      const result = await this.serial(id, async () => {
+    const submitted = input.text
+    const parsed = await parse(submitted, parseSubmission)
+    // Keep this exact replica alive through preparation. Neither a socket edit
+    // nor another successful API write replaces its identity.
+    const snapshot = await this.serial(id, async () => {
+      const live = await this.load(id)
+      const revision = input.revision ?? live.revision
+      if (revision < live.checkpoint_revision || revision > live.revision) {
+        await this.refresh(live)
+        conflict(live)
+      }
+      const task = {
+        op: "revision" as const,
+        checkpoint: live.checkpoint,
+        tail: live.tail.map((change) => change.data),
+        baseCount: revision - live.checkpoint_revision,
+        current: live.cached === live.revision ? live.text : undefined,
+        submitted,
+        parsed,
+      }
+      live.pins++
+      return { live, revision: live.revision, vector: Y.snapshot(live.doc), task }
+    })
+    try {
+      const plan = await prepareRevision(snapshot.task)
+      return await this.serial(id, async () => {
         const live = await this.load(id)
-        if (live.revision !== snapshot.revision) return undefined
-        if (plan) {
+        if (live !== snapshot.live) {
+          await this.refresh(live)
+          throw new DocError("The Doc replica changed. Read again and retry", 409, {
+            text: live.text,
+            revision: live.cached,
+          })
+        }
+        const moved = live.revision !== snapshot.revision
+        if (moved) await this.refresh(live)
+        else {
           live.text = sized(plan.before)
           live.cached = live.revision
-        } else await this.refresh(live)
-        const update = plan?.update
-        if (update === "conflict") conflict(live)
-        const title = input.title === undefined ? live.meta.title : cleanTitle(input.title)
-        if (!update && title === live.meta.title && restore === undefined) return bodyOf(live)
+        }
+        const update = plan.update
+        if (update === "conflict" || (moved && overlaps(snapshot.vector, live.doc, plan.touched)))
+          conflict(live)
+        if (!update && (title === undefined || title === live.meta.title) && restore === undefined)
+          return bodyOf(live)
         const at = this.stamp(),
           by = input.by
         const next = {
           ...live,
-          meta: { ...live.meta, title, updatedAt: at },
+          meta: { ...live.meta, title: title ?? live.meta.title, updatedAt: at },
           tail: live.tail.slice(),
         }
-        if (update && plan) {
-          checkBinary(update)
-          if (plan.stateBytes > docStateLimit) throw new DocError("Yjs state exceeds 4 MiB", 413)
-          next.stateBytes = plan.stateBytes
-          next.text = sized(plan.text)
-          next.textBudget = Buffer.byteLength(next.text)
-          next.tail.push({ data: update, by, at })
-          next.last_by = by
-          next.revision++
-          next.cached = next.revision
+        try {
+          if (update) {
+            // Apply the prepared transaction to the latest state. Never store
+            // a delta whose dependencies failed to resolve on this replica.
+            next.doc = checkedReplica(live.doc, update)
+            next.stateBytes = checkBinary(Y.encodeStateAsUpdate(next.doc)).length
+            next.text = sized(moved ? await project(next.doc) : plan.text)
+            next.textBudget = Buffer.byteLength(next.text)
+            next.failures = 0
+            next.retryAt = 0
+            next.tail.push({ data: update, by, at })
+            next.last_by = by
+            next.revision++
+            next.cached = next.revision
+          }
+          await this.save(next, restore === undefined ? "write" : `restored ${restore}`, live, by)
+        } catch (error) {
+          if (next.doc !== live.doc) next.doc.destroy()
+          throw error
         }
-        await this.save(next, restore === undefined ? "write" : `restored ${restore}`, live, by)
         clearTimeout(live.timer)
         next.timer = undefined
-        if (update) Y.applyUpdate(next.doc, update)
-        this.live.set(id, next)
+        if (update) live.doc.destroy()
+        Object.assign(live, next)
         if (update)
           this.emit(id, {
             by,
             origin: restore === undefined ? "api" : "restore",
-            revision: next.revision,
+            revision: live.revision,
             update,
-            fragment: next.doc.getXmlFragment("rich"),
+            fragment: live.doc.getXmlFragment("rich"),
           })
-        return bodyOf(next)
+        return bodyOf(live)
       })
-      if (result) return result
+    } finally {
+      snapshot.live.pins--
+      if (!this.queues.has(id)) this.release(id)
     }
-    throw new DocError("Doc changed during reconciliation. Read again", 409)
   }
   async close() {
     this.closing = true

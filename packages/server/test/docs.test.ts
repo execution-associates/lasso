@@ -3,7 +3,7 @@ import { blocksOf } from "@lasso/docs"
 import * as Y from "yjs"
 import type { Db } from "@lasso/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
-import { DocStore, docLimit, docStateLimit, snapshotEvery } from "../src/docs.ts"
+import { checkedReplica, DocStore, docLimit, docStateLimit, snapshotEvery } from "../src/docs.ts"
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -32,7 +32,7 @@ async function fixture(options: ConstructorParameters<typeof DocStore>[1] = {}) 
     text.insert(text.length, value)
     await docs.apply(id, Y.encodeStateAsUpdate(client, state), "person")
   }
-  return { db, docs, initial, id, append }
+  return { db, docs, initial, id, append, client }
 }
 async function rows(db: Db, id: string) {
   return db.all<{ seq: number; lengths: number[] }>(
@@ -393,8 +393,12 @@ test("socket edits on this Doc and another finish during worker reconciliation",
   // Intercept dispatch only to synchronize this test with the actual worker.
   const send = Worker.prototype.postMessage
   const started = Promise.withResolvers<void>()
+  let preparations = 0
   Worker.prototype.postMessage = function (task, ...args) {
-    if (task.op === "revision") started.resolve()
+    if (task.op === "revision") {
+      preparations++
+      started.resolve()
+    }
     return send.call(this, task, ...args)
   }
   try {
@@ -405,12 +409,13 @@ test("socket edits on this Doc and another finish during worker reconciliation",
     })
     await Promise.race([started.promise, writing])
     await Promise.all([
-      append("!"),
+      ...Array.from({ length: 8 }, () => append("!")),
       docs.apply(second.id, Y.encodeStateAsUpdate(client, sv), "other"),
     ])
     expect(finished).toBe(false)
     expect((await docs.read(second.id)).text).toBe("Other!")
-    expect((await writing).text).toBe(body + "!")
+    expect((await writing).text).toBe(body + "!".repeat(8))
+    expect(preparations).toBe(1)
   } finally {
     Worker.prototype.postMessage = send
     client.destroy()
@@ -443,5 +448,190 @@ test("plain typing near the Markdown limit does not serialize the full document"
   } finally {
     Worker.prototype.postMessage = send
     client.destroy()
+  }
+})
+
+test("projection timeouts leave a durable tail, readable stale text and backoff", async () => {
+  let calls = 0,
+    now = Date.now()
+  const { docs, db, id, append, initial } = await fixture({
+    now: () => new Date(now),
+    project: async () => {
+      calls++
+      throw new Error("worker timed out")
+    },
+  })
+  await append("!")
+  await docs.leave(id)
+  expect((await rows(db, id)).map((r) => r.seq)).toEqual([2])
+  expect(await docs.read(id)).toMatchObject({
+    projectionStale: true,
+    currentRevision: 2,
+    revision: 1,
+    text: initial.text,
+  })
+  expect((await docs.list())[0]).toMatchObject({ projectionStale: true, excerpt: initial.text })
+  expect(calls).toBe(1)
+  now += 5001
+  await docs.read(id)
+  expect(calls).toBe(2)
+  now += 5001
+  await docs.read(id)
+  expect(calls).toBe(2)
+  await docs.close()
+  const reader = new DocStore(db, { writer: false })
+  expect((await reader.read(id)).text).toBe(initial.text + "!")
+  await reader.close()
+})
+
+test("a failed projection cannot delay persistence of the accepted Yjs bytes", async () => {
+  const gate = Promise.withResolvers<string>()
+  const started = Promise.withResolvers<void>()
+  const { docs, db, id, append } = await fixture({
+    project: async () => {
+      started.resolve()
+      return gate.promise
+    },
+  })
+  await append("!")
+  const closing = docs.leave(id)
+  await started.promise
+  try {
+    expect((await rows(db, id)).map((r) => r.seq)).toEqual([2])
+  } finally {
+    gate.resolve("\0")
+    await closing
+  }
+  expect(await docs.read(id)).toMatchObject({
+    projectionStale: true,
+    revision: 1,
+    currentRevision: 2,
+  })
+})
+
+test("one broken stale replica cannot hide other Docs in search", async () => {
+  const { docs, db, id } = await fixture()
+  const good = await docs.create({ title: "Another draft", by: "owner", text: "Healthy" })
+  await docs.leave(id)
+  await db.run("UPDATE docs SET projected=0,checkpoint=? WHERE id=?", new Uint8Array([255]), id)
+  const listed = await docs.list({ query: "draft" })
+  expect(listed).toHaveLength(2)
+  expect(listed.find((r) => r.id === id)).toMatchObject({
+    projectionStale: true,
+    excerpt: "First\n\nSecond",
+  })
+  expect(listed.find((r) => r.id === good.id)).toMatchObject({ excerpt: "Healthy" })
+})
+
+test("NUL and escaping growth are refused before fan-out and preserve the accepted replica", async () => {
+  const { docs, id, append, initial } = await fixture()
+  let events = 0
+  docs.onChange(() => {
+    events++
+  })
+  await expect(append("abc\0def")).rejects.toThrow(/null/)
+  expect(await docs.read(id)).toEqual(initial)
+  const client = new Y.Doc()
+  Y.applyUpdate(client, (await docs.connect(id)).state)
+  const state = Y.encodeStateVector(client)
+  const block = client.getXmlFragment("rich").get(0) as Y.XmlElement
+  ;(block.get(0) as Y.XmlText).insert(0, "<".repeat(docLimit / 2))
+  await expect(
+    docs.apply(id, Y.encodeStateAsUpdate(client, state), "writer"),
+  ).rejects.toMatchObject({ status: 413 })
+  expect(events).toBe(0)
+  expect(await docs.read(id)).toEqual(initial)
+  client.destroy()
+})
+
+test("title-only writes ignore expired body revisions and preserve concurrent edits", async () => {
+  const { docs, id, append } = await fixture({ maxUpdates: 1 })
+  await append("A")
+  await append("B")
+  await docs.leave(id)
+  await docs.connect(id)
+  await Promise.all([
+    append("C"),
+    docs.update(id, { by: "owner", revision: 1, title: "Renamed" }),
+    append("D"),
+  ])
+  expect(await docs.read(id)).toMatchObject({ title: "Renamed", text: "First\n\nSecondABCD" })
+})
+
+test("a plan prepared across a replaced replica with the same revision is refused", async () => {
+  const { docs, id, db } = await fixture()
+  const send = Worker.prototype.postMessage
+  const started = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>()
+  Worker.prototype.postMessage = function (task, ...args) {
+    if (task.op !== "revision") return send.call(this, task, ...args)
+    started.resolve()
+    void resume.promise.then(() => send.call(this, task, ...args))
+  }
+  try {
+    const writing = docs.update(id, { by: "owner", revision: 1, text: "a".repeat(40000) })
+    await Promise.race([started.promise, writing])
+    await db.run("UPDATE docs SET generation=generation+1 WHERE id=?", id)
+    await expect(docs.leave(id)).rejects.toMatchObject({ status: 409 })
+    await docs.connect(id)
+    resume.resolve()
+    await expect(writing).rejects.toThrow(/replica changed/)
+    expect((await docs.read(id)).revision).toBe(1)
+  } finally {
+    resume.resolve()
+    Worker.prototype.postMessage = send
+  }
+})
+
+test("agent updates with missing insert or delete dependencies cannot be committed", () => {
+  const upstream = new Y.Doc(),
+    target = new Y.Doc()
+  const text = upstream.getText("body")
+  text.insert(0, "A")
+  const base = Y.encodeStateVector(upstream)
+  text.insert(1, "B")
+  expect(() => checkedReplica(target, Y.encodeStateAsUpdate(upstream, base))).toThrow(
+    /dependencies/,
+  )
+  const latest = Y.encodeStateVector(upstream)
+  text.delete(0, 1)
+  expect(() => checkedReplica(target, Y.encodeStateAsUpdate(upstream, latest))).toThrow(
+    /dependencies/,
+  )
+  expect(target.share.size).toBe(0)
+  upstream.destroy()
+  target.destroy()
+})
+
+test("the Docs migration requires authorship and initializes projection and generation", async () => {
+  const { db, id } = await fixture()
+  expect(
+    await db.get("SELECT revision,projected,generation,last_by FROM docs WHERE id=?", id),
+  ).toEqual({ revision: 1, projected: 1, generation: 0, last_by: "owner" })
+  await expect(db.run("UPDATE docs SET last_by=NULL WHERE id=?", id)).rejects.toThrow()
+})
+
+test("a changed target block still conflicts while an agent plan is in flight", async () => {
+  const { docs, id, append } = await fixture()
+  const send = Worker.prototype.postMessage
+  const started = Promise.withResolvers<void>()
+  Worker.prototype.postMessage = function (task, ...args) {
+    if (task.op === "revision") started.resolve()
+    return send.call(this, task, ...args)
+  }
+  try {
+    const writing = docs.update(id, {
+      text: "First\n\n" + "changed ".repeat(5000),
+      by: "agent",
+      revision: 1,
+    })
+    await Promise.race([started.promise, writing])
+    await append("!")
+    await expect(writing).rejects.toMatchObject({
+      status: 409,
+      current: { revision: 2, text: "First\n\nSecond!" },
+    })
+  } finally {
+    Worker.prototype.postMessage = send
   }
 })

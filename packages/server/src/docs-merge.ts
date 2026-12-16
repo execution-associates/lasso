@@ -92,11 +92,15 @@ export function computeRevision(task: RevisionTask) {
     for (let i = baseCount; i < tail.length; i++) Y.applyUpdate(live, tail[i]!)
     const before = task.current ?? toMarkdown(live.getXmlFragment("rich"))
     const original = baseCount === tail.length ? before : toMarkdown(base.getXmlFragment("rich"))
+    const touched: string[] = []
     const update =
-      original === submitted ? null : reconcile(base, live, schema.nodeFromJSON(task.parsed))
+      original === submitted
+        ? null
+        : reconcile(base, live, schema.nodeFromJSON(task.parsed), touched)
     if (update instanceof Uint8Array) Y.applyUpdate(live, update)
     return {
       before,
+      touched,
       update,
       text: update instanceof Uint8Array ? toMarkdown(live.getXmlFragment("rich")) : before,
       stateBytes: Y.encodeStateAsUpdate(live).length,
@@ -172,9 +176,9 @@ function identity(element: Y.XmlElement | Y.XmlText | Y.XmlHook) {
 // Replacing a word by itself keeps its projection while changing the items
 // that a fork will delete. Track inserted and deleted items by their parent
 // block. Ignore top-level sibling insertions, which cannot alter that block.
-function changedBlocks(base: Y.Doc, live: Y.Doc) {
+function changedBlocks(base: Y.Snapshot, live: Y.Doc) {
   const root = live.getXmlFragment("rich")
-  const { sv, ds } = Y.snapshot(base)
+  const { sv, ds } = base
   const changed = new Set<object>()
   for (const [client, structs] of live.store.clients) {
     const frontier = sv.get(client) ?? 0
@@ -204,14 +208,19 @@ function changedBlocks(base: Y.Doc, live: Y.Doc) {
 
 /** Only mutate the caller's disposable fork. The transaction event carries
  * precisely these changes, without the old delete set of a state-vector diff. */
-export function reconcile(base: Y.Doc, live: Y.Doc, parsed: RichNode): Delta {
+export function reconcile(
+  base: Y.Doc,
+  live: Y.Doc,
+  parsed: RichNode,
+  touched: string[] = [],
+): Delta {
   const fragment = base.getXmlFragment("rich")
   const current = live.getXmlFragment("rich")
   const { doc, meta } = initProseMirrorDoc(fragment, schema)
   const { nodes, anchors } = align(doc, parsed)
   const original = fragment.toArray()
   const liveDoc = validateFragment(current)
-  const changed = changedBlocks(base, live)
+  const changed = changedBlocks(Y.snapshot(base), live)
   const byId = new Map(
     current
       .toArray()
@@ -220,7 +229,9 @@ export function reconcile(base: Y.Doc, live: Y.Doc, parsed: RichNode): Delta {
   let old = 0
   for (const anchor of anchors) {
     for (; old < anchor.old; old++) {
-      if (!byId.get(identity(original[old]!))?.eq(doc.child(old))) return "conflict"
+      const id = identity(original[old]!)
+      if (!byId.get(id)?.eq(doc.child(old))) return "conflict"
+      touched.push(id)
     }
     old++
   }
@@ -257,4 +268,15 @@ export function reconcile(base: Y.Doc, live: Y.Doc, parsed: RichNode): Delta {
     base.off("update", record)
   }
   return update
+}
+
+/** Recheck only the plan's edited or deleted blocks. Original item IDs survive
+ * sibling insertions. A missing ID means the block was replaced or removed. */
+export function overlaps(snapshot: Y.Snapshot, doc: Y.Doc, touched: string[]) {
+  if (!touched.length) return false
+  const changed = changedBlocks(snapshot, doc)
+  const remaining = new Set(touched)
+  for (const el of doc.getXmlFragment("rich").toArray())
+    if (!changed.has(el)) remaining.delete(identity(el))
+  return remaining.size > 0
 }
