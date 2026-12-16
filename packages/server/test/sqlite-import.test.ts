@@ -136,3 +136,30 @@ test("a lasso.db only looked at after the copy still starts", async () => {
   // And again, now that the new times are recorded.
   expect(await importSqlite(db, path)).toBe(0)
 })
+
+test("incompatible page tables are skipped alongside unknown tables", async () => {
+  const db = await store()
+  const path = sqliteFile()
+  const legacy = new Database(path)
+  for (const table of [
+    "page_events",
+    "page_event_sequence",
+    "page_event_notices",
+    "page_state",
+    "page_state_revisions",
+    "unknown_table",
+  ]) {
+    legacy.exec(
+      `CREATE TABLE ${table} (page TEXT, seq INTEGER); INSERT INTO ${table} VALUES ('old',1)`,
+    )
+  }
+  legacy.exec(`INSERT INTO kv VALUES ('ui_state','{"draft":"unsent","folded":{}}')`)
+  legacy.close()
+  expect(await importSqlite(db, path)).toBe(7008)
+  expect(await db.get("SELECT value FROM kv WHERE key='ui_state'")).toEqual({
+    value: '{"draft":"unsent","folded":{}}',
+  })
+  expect(await db.all("SELECT * FROM page_events")).toEqual([])
+  expect(await db.all("SELECT * FROM page_state")).toEqual([])
+  expect(await db.all("SELECT * FROM page_event_sequence")).toEqual([{ id: 1, seq: 0 }])
+})

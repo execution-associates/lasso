@@ -2216,7 +2216,11 @@ test("only admins can choose grants on create. Individual grants follow the agen
 })
 
 test("resume transfers filtered grants to the new address, forget drops archived grants", async () => {
-  const { tool, config, cwd, registry, terminals, deps } = await grantedWorld()
+  const { tool, config, cwd, registry, terminals, deps } = await grantedWorld({
+    resumePages: async () => {
+      throw Error("conflict")
+    },
+  })
   await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
   terminals.push(terminal("t5", { cwd, live: false }))
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
@@ -2366,7 +2370,12 @@ test("the marked default browser is handed to every local harness even when its 
 })
 
 test("bot listings report invalid files, inherited entries and running defaults, and deletion clears custom access", async () => {
-  const { tool, cwd, registry, terminals } = await grantedWorld()
+  const forgotten: string[] = []
+  const { tool, cwd, registry, terminals } = await grantedWorld({
+    forgetPageState: async (page) => {
+      forgotten.push(page)
+    },
+  })
   const name = "jess"
   await tool("create_bot", { name, folder: cwd, autostart: false })
   const list = async () => (await tool("list_bot_mcp_servers", { name })).json()
@@ -2404,6 +2413,7 @@ test("bot listings report invalid files, inherited entries and running defaults,
   await registry.set({ principal: "bot:jess", kind: "server", target: "docs", tools: null })
   terminals.pop()
   expect((await tool("delete_bot", { name })).error).toBe(false)
+  expect(forgotten).toEqual(["bot:jess"])
   expect(registry.custom()).not.toContain("bot:jess")
   expect(registry.grants().some((g) => g.principal === "bot:jess")).toBe(false)
 })
@@ -2727,4 +2737,53 @@ test("an agent without channels gets no key pressed, and a bad channel or config
   expect(
     (await tool("create_agent", { ...plain, harness: "omp", channels: ["server:a"] })).text,
   ).toContain("claude's")
+})
+
+test("deleting an agent and forgetting a parked agent retire their page queues and state", async () => {
+  const forgotten: string[] = []
+  const removed: string[] = []
+  const { terminals, tool, deps } = await world({
+    forgetPageState: async (page) => {
+      forgotten.push(page)
+    },
+    forgetPage: async (page) => {
+      removed.push(page)
+    },
+  })
+  terminals.push(terminal("t2", { name: "board" }))
+  expect((await tool("delete_agent", { agent: "t2" })).error).toBe(false)
+  const parked = (await deps.parked.park(terminal("t7", { name: "other", cwd: "/work" })))!
+  expect((await tool("forget_archived", { id: String(parked.id) })).error).toBe(false)
+  expect(removed).toEqual(["board", "other"])
+  expect(forgotten).toEqual(["board", "other"])
+})
+
+test("agent grants are revoked even when Page cleanup fails", async () => {
+  const { tool, registry, terminals, cwd } = await grantedWorld({
+    forgetPageState: async () => {
+      throw Error("cleanup failed")
+    },
+  })
+  terminals.push(terminal("t5", { cwd }))
+  await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
+  expect((await tool("delete_agent", { agent: "t5" })).error).toBe(true)
+  expect(registry.grants().some((g) => g.principal === "agent:t5")).toBe(false)
+})
+
+test("archived resume stays live and bound when moving Pages fails", async () => {
+  let attempted = false
+  const { tool, deps, cwd, registry } = await grantedWorld({
+    resumePages: async () => {
+      attempted = true
+      throw Error("conflict")
+    },
+  })
+  await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
+  const parked = await deps.parked.park(
+    terminal("t5", { cwd, labels: { "lasso.kind": "agent", "lasso.shareOwner": "old" } }),
+  )
+  expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
+  expect(attempted).toBe(true)
+  expect(await deps.parked.list()).toHaveLength(0)
+  expect(registry.grants().some((g) => g.principal === "agent:t9")).toBe(true)
 })

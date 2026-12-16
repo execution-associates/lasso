@@ -21,6 +21,7 @@ const APPLICATION_VERSION = "1"
 class Work extends Context.Service<
   Work,
   {
+    readonly share: ShareStep
     readonly jobs: Jobs
     readonly updates: ClaudeUpdates
   }
@@ -128,7 +129,29 @@ const claudeUpdates = Durable.schedule("claude-updates", {
     }),
 })
 
+export type ShareJob = "share-setup" | "share-publish" | "share-invite"
+export type ShareStep = (job: ShareJob, input: string) => Promise<void>
+const shareWorkflow = (name: ShareJob) =>
+  Durable.workflow(name, {
+    input: Schema.String,
+    success: Schema.Void,
+    execute: (input) =>
+      Effect.gen(function* () {
+        const work = yield* Work
+        yield* Durable.step(
+          name,
+          Effect.promise(() => work.share(name, input)),
+          { success: Schema.Void, retry },
+        )
+      }),
+  })
+const sharing = {
+  "share-setup": shareWorkflow("share-setup"),
+  "share-publish": shareWorkflow("share-publish"),
+  "share-invite": shareWorkflow("share-invite"),
+}
 export interface DurableWork {
+  readonly share?: (job: ShareJob, input: string, id: string) => Promise<void>
   /** Runs a firing as the workflow named `key`: Jobs' `dispatch`. */
   readonly dispatch: Dispatch
   /** Starts the workflow that sees a run to its end, unless it is running: Jobs' `watcher`. */
@@ -143,13 +166,14 @@ export interface DurableWork {
 
 /** Launches DBOS in lasso's database, the Postgres server at `url`. */
 export async function startDurable(options: {
+  readonly share?: ShareStep
   readonly url: string
   readonly jobs: Jobs
   readonly updates: ClaudeUpdates
   readonly log: (line: string) => void
 }): Promise<DurableWork> {
   const { jobs, log } = options
-  const workflows = [jobFire, watchRun, claudeUpdates]
+  const workflows = [jobFire, watchRun, claudeUpdates, ...Object.values(sharing)]
   const worker = Durable.layer(
     {
       name: "lasso",
@@ -159,7 +183,19 @@ export async function startDurable(options: {
     },
     workflows,
     { shutdownTimeout: "5 seconds" },
-  ).pipe(Layer.provide(Layer.succeed(Work, { jobs, updates: options.updates })))
+  ).pipe(
+    Layer.provide(
+      Layer.succeed(Work, {
+        jobs,
+        updates: options.updates,
+        share:
+          options.share ??
+          (async () => {
+            throw Error("Sharing unavailable")
+          }),
+      }),
+    ),
+  )
   const runtime = ManagedRuntime.make(worker)
   await runtime.runPromise(Effect.void)
 
@@ -214,6 +250,10 @@ export async function startDurable(options: {
   }
 
   return {
+    share: async (job, input, id) => {
+      const handle = await runtime.runPromise(sharing[job].start(input, { id }))
+      await runtime.runPromise(handle.result)
+    },
     dispatch,
     watch,
     ended,

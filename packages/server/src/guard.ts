@@ -2,6 +2,7 @@
 // machine, and a browser request must come from lasso's own page. Without it
 // any web page could open a websocket to a loopback lasso and type into a
 // terminal.
+import type { PageTokens } from "./page-assets.ts"
 import { hostname } from "node:os"
 
 // Read at each request: Settings › Server can change the host names while lasso runs.
@@ -21,11 +22,16 @@ const bare = (host: string) => host.toLowerCase().replace(/:\d+$/, "")
  * A refusal, or undefined when the request may go on. `knownHost` is false on
  * the Access listener, where the verified assertion already proves the path.
  */
-export function refuse(request: Request, knownHost = true): Response | undefined {
+export function refuse(
+  request: Request,
+  knownHost = true,
+  tokens?: PageTokens,
+): Response | undefined {
   const host = request.headers.get("host")
   if (!host || (knownHost && !names().has(bare(host)))) {
     return new Response("unknown host", { status: 421 })
   }
+  if (request.url.includes("/api/pages/") && tokens?.asset(request)) return undefined
   const origin = request.headers.get("origin")
   if (origin !== null) {
     let originHost: string

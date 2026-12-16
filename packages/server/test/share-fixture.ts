@@ -1,0 +1,265 @@
+import { afterEach } from "bun:test"
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createInterface } from "node:readline"
+import { spawn } from "node:child_process"
+import { memoryStore } from "../src/store.ts"
+import { CfAccounts } from "../src/cf-accounts.ts"
+import { setup } from "../src/share-setup.ts"
+import { Edge } from "../src/share-edge.ts"
+import { Shares } from "../src/shares.ts"
+import type { DurableWork } from "../src/durable.ts"
+import { pageActions, pageEventsConfig } from "../src/pages.ts"
+import { Files } from "../src/files.ts"
+import { AgentAsks } from "../src/agent-asks.ts"
+import { PageEvents } from "../src/page-events.ts"
+
+import { PageState } from "../src/page-state.ts"
+import { PageMessages } from "../src/page-messages.ts"
+import { setSettings } from "../src/server-settings.ts"
+export const cleanups: Array<() => unknown> = []
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn()
+})
+export const host = "share.example.test",
+  email = "guest@example.test"
+export async function fixture() {
+  const db = await memoryStore()
+  cleanups.push(() => db.close())
+  const calls: string[] = [],
+    upload = { key: "", worker: "", metadata: "" },
+    fake = {
+      taken: false,
+      dns: false,
+      foreign: false,
+      race: false,
+      bucket: false,
+      unreadable: false,
+      mail: true,
+      permissions: ["Workers Scripts Write", "Workers R2 Storage Write", "DNS Write"],
+    }
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname
+      calls.push(req.method + " " + path)
+      if (req.headers.get("Authorization") !== "Bearer test-only")
+        return new Response(null, { status: 401 })
+      const ok = (result: unknown) => Response.json({ success: true, result })
+      if (path === "/accounts")
+        return ok([
+          { id: "a".repeat(32), name: "First" },
+          { id: "b", name: "Second" },
+        ])
+      if (path.endsWith("/verify")) return ok({ id: "tok", status: "active" })
+      if (path.endsWith("/tokens/tok") && fake.unreadable)
+        return new Response(null, { status: 403 })
+      if (path.endsWith("/tokens/tok"))
+        return ok({
+          policies: [
+            {
+              effect: "allow",
+              resources: {
+                ["com.cloudflare.api.account." + "a".repeat(32)]: {
+                  "com.cloudflare.api.account.zone.*": "*",
+                },
+              },
+              permission_groups: [{ name: "DNS Write" }],
+            },
+            {
+              effect: "allow",
+              resources: { "com.cloudflare.api.account.*": "*" },
+              permission_groups: fake.permissions.map((name) => ({ name })),
+            },
+          ],
+        })
+      if (path === "/zones") return ok([{ name: "example.test", id: "zone" }])
+      if (path.endsWith("/subdomains"))
+        return ok([{ name: "mail.example.test", enabled: fake.mail }])
+      if (path.endsWith("/workers/domains"))
+        return ok(fake.taken ? [{ hostname: host, service: "other" }] : [])
+      if (path.endsWith("/dns_records")) return ok(fake.dns ? [{ type: "CNAME" }] : [])
+      if (path.endsWith("/settings"))
+        return fake.foreign
+          ? ok({ bindings: [] })
+          : upload.key
+            ? ok(JSON.parse(upload.metadata))
+            : new Response(null, { status: 404 })
+      if (path.endsWith("/workers/scripts"))
+        return ok(
+          upload.key
+            ? [
+                {
+                  id: JSON.parse(upload.metadata).bindings.find(
+                    (b: { name: string }) => b.name === "FILES",
+                  ).bucket_name,
+                  migration_tag: "v1",
+                },
+              ]
+            : [],
+        )
+      if (path.endsWith("/r2/buckets") && req.method === "POST") {
+        fake.bucket = true
+        return fake.race ? new Response(null, { status: 409 }) : ok({})
+      }
+      if (path.includes("/r2/buckets/"))
+        return fake.bucket ? ok({}) : new Response(null, { status: 404 })
+      if (/\/workers\/scripts\/lasso-share-[a-f0-9]{8}$/.test(path)) {
+        const f = await req.formData()
+        upload.metadata = String(f.get("metadata"))
+        upload.worker = await (f.get("worker.mjs") as File).text()
+        upload.key = JSON.parse(upload.metadata).bindings.find(
+          (b: { name: string }) => b.name === "ACCOUNT_KEY",
+        ).text
+        return ok({})
+      }
+      return new Response(null, { status: 404 })
+    },
+  })
+  cleanups.push(() => server.stop(true))
+  const accounts = new CfAccounts(db, server.url.origin)
+  const route = (body: object, local = true) =>
+    accounts.route(
+      new Request("http://localhost/api/cloudflare", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      local,
+    )
+  await setSettings(
+    db,
+    {},
+    {
+      LASSO_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+      LASSO_CLOUDFLARE_API_TOKEN: "test-only",
+    },
+  )
+  return { db, accounts, route, calls, fake, upload }
+}
+export const wait = async (fn: () => Promise<boolean> | boolean) => {
+  for (let n = 0; n < 200; n++) {
+    if (await fn()) return
+    await Bun.sleep(25)
+  }
+  throw Error("Local share timed out")
+}
+export const tls = { rejectUnauthorized: false }
+export async function harness(work?: DurableWork) {
+  const { db, accounts, upload } = await fixture()
+  await setup(db, accounts, "a".repeat(32), host, null)
+  const child = spawn("node", ["test/server.mjs"], {
+    cwd: join(import.meta.dir, "../../share"),
+    stdio: ["pipe", "pipe", "inherit"],
+  })
+  cleanups.push(() => child.stdin.end())
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  child.stdin.write(JSON.stringify(upload) + "\n")
+  const origin = String((await lines.next()).value)
+  if (!origin.startsWith("https://127.0.0.1:")) throw Error("Missing local workerd origin")
+  const mail = async () => {
+    child.stdin.write("mail\n")
+    return JSON.parse((await lines.next()).value!) as { text: string }[]
+  }
+  const dir = mkdtempSync(join(tmpdir(), "page-share-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, "index.html"), "<h1>Local</h1>")
+  writeFileSync(join(dir, "style.css"), "h1{color:red}")
+  const page = "agent",
+    call = async <T>(): Promise<T> => {
+      throw Error("Unexpected remote file")
+    },
+    asks = new AgentAsks(db, {}),
+    state = new PageState(db),
+    messages = new PageMessages(),
+    events = new PageEvents({
+      db,
+      config: (p, id) => pageEventsConfig(db, p, id),
+      title: () => "Board",
+    })
+  const actions = pageActions({
+    store: db,
+    files: new Files(call),
+    ownerAt: () => ({ page, address: "t1", cwd: dir, machine: null }),
+    sessionTerminal: async () => undefined,
+  })
+  const { tab } = (await actions
+    .find((a) => a.name === "open_page")!
+    .run({ path: dir, terminal: "t1", events: { fields: { pick: { label: 3 } } } } as never)) as {
+    tab: string
+  }
+  const id = tab.slice(2),
+    at = { page, id, scope: "shared" as const, viewer: "owner" }
+  const fault = { after: "", hit: false, fail: "", attempts: 0 }
+  let link: WebSocket | undefined
+  class LocalEdge extends Edge {
+    override async post<T>(action: string, input: object = {}) {
+      const result = await super.post<T>(
+        action,
+        action === "access" ? { ...input, base: `${origin}/${this.slug}/` } : input,
+      )
+      if (action === fault.fail && fault.attempts++ === 0)
+        throw Error("Interrupted after acceptance")
+      if (action === fault.after) {
+        fault.hit = true
+        fault.after = ""
+        return new Promise<T>(() => {})
+      }
+      return result
+    }
+    override socket() {
+      return (link = super.socket())
+    }
+  }
+  const create = () => {
+    const s: Shares = new Shares(
+      db,
+      call,
+      asks,
+      events,
+      state,
+      messages,
+      async () => work ?? ({ share: (job, text) => s.step(job, text) } as DurableWork),
+      accounts,
+      (slug, _, key) =>
+        new LocalEdge(
+          slug,
+          new URL(origin).host,
+          key,
+          origin,
+          (url, init) => fetch(url, { ...init, tls }),
+          { tls },
+        ),
+    )
+    return s
+  }
+  const shares = create()
+  cleanups.push(() => shares.close())
+  const tools = pageActions({
+    store: db,
+    shares,
+    local: () => true,
+    files: new Files(call),
+    ownerAt: () => ({ page, address: "t1", cwd: dir, machine: null }),
+    sessionTerminal: async () => undefined,
+  })
+  return {
+    tools,
+    db,
+    origin,
+    fault,
+    mail,
+    shares,
+    create,
+    asks,
+    page,
+    id,
+    at,
+    events,
+    state,
+    messages,
+    drop: () => link?.close(),
+    dir,
+  }
+}

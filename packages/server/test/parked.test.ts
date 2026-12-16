@@ -140,3 +140,17 @@ test("a terminal started after an agent was parked takes its address and name fr
   await parked.taken([agent({ address: "t8", name: "inbox", createdMs: 3000 })])
   expect((await parked.list())[0]).toMatchObject({ address: null, name: null })
 })
+
+test("a parked share keeps its terminal identity when the old address is reused", async () => {
+  const db = await fresh(),
+    parked = new ParkedAgents(db, () => 1000),
+    ref = JSON.stringify(["t3", 1])
+  await db.run(
+    "INSERT INTO shares(slug,page,page_id,account,host,config,owner_ref) VALUES('s','t3','a','a','x','{}',?)",
+    ref,
+  )
+  const owner = await parked.park(agent())
+  await parked.taken([agent({ createdMs: 2000 })])
+  expect((await parked.list())[0]?.address).toBeNull()
+  expect((await parked.take(owner!.id))?.params.labels).toMatchObject({ "lasso.shareOwner": ref })
+})

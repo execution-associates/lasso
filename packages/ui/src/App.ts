@@ -96,6 +96,10 @@ import {
   ExchangeDraft,
   SavePane,
   openFileAsks,
+  DeliverPageMessage,
+  AccessPageState,
+  DeliverPageChange,
+  PostPageEvent,
   themeChanges,
   CopyText,
 } from "./commands.ts"
@@ -615,6 +619,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["notifications", "Notifications: devices, bot alerts, channels and a test"],
     ["calendar", "Calendar: the next meeting on Now"],
     ["server", "Server: Access, host names and lasso's own settings"],
+    ["cloudflare", "Cloudflare accounts and shared Pages"],
   ]
   for (const [section, label] of sections) {
     items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })
@@ -2866,6 +2871,14 @@ export const App = Html.component({
         }
         return $.set(withPane(model, message.page, change)).run(savePane(message.page, change))
       }
+      case "RequestedPageState":
+        return $.set(model).run(AccessPageState.make(message))
+      case "ReceivedPageChange":
+        return $.set(model).run(DeliverPageChange.make(message))
+      case "EmittedPageEvent":
+        return $.set(model).run(PostPageEvent.make(message))
+      case "ReceivedPageMessage":
+        return $.set(model).run(DeliverPageMessage.make(message))
       // An agent's or a bot's open_file: its own pane shows Files with the file,
       // whatever page is on screen; no other page's pane moves. Away from its
       // page a notice offers to go there (the page is never taken away).
