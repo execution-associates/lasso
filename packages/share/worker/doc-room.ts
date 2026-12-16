@@ -1,5 +1,10 @@
 import { DocCursors } from "./doc-cursors.ts"
-import { applyOwnerUpdate, applyGuestUpdate, claimGuestClients } from "@lasso/docs"
+import {
+  applyOwnerUpdate,
+  applyGuestUpdate,
+  claimGuestClients,
+  stampGuestAwareness,
+} from "@lasso/docs"
 import * as Y from "yjs"
 import type { Guests } from "./guests.ts"
 
@@ -32,6 +37,22 @@ function replica(state: Uint8Array) {
   Y.applyUpdate(doc, state)
   return doc
 }
+/** True when `state` lacks an insertion or a deletion that `sent` has. */
+function behind(state: Uint8Array, sent: Y.Doc) {
+  const probe = replica(state)
+  let changed = false
+  probe.on("update", () => {
+    changed = true
+  })
+  Y.applyUpdate(probe, Y.encodeStateAsUpdate(sent))
+  probe.destroy()
+  return changed
+}
+// Anonymous viewers of a public Doc must never learn an invited guest's
+// address, so every name a guest sees there is a number tied to the socket.
+export const guestName = (peer: number) => `Guest ${(peer % 900) + 100}`
+/** Edits refused for each tab (origin), by edit id. */
+type Refused = Map<string, string[]>
 
 // The empty id holds a confirmed checkpoint. SQLite stores short confirmed
 // deltas and a separate queue of speculative edits with their authors.
@@ -47,8 +68,14 @@ export class DocRoom {
     this.sql = ctx.storage.sql
     this.cursors = new DocCursors(ctx, (ws, payload, email, clock) => {
       const { level, peer } = ws.deserializeAttachment()
+      // Lasso stamps the authenticated address for the owner's editors itself.
+      // Guests see addresses only among invited people, never on a public Doc.
+      const shown =
+        this.guests.config()?.visibility === "people"
+          ? payload
+          : stampGuestAwareness(payload, guestName(peer), peer, clock)
+      this.broadcast(frame(1, shown), ws)
       const cursor = frame(1, payload)
-      this.broadcast(cursor, ws)
       this.link()?.send(
         JSON.stringify({
           type: "doc",
@@ -61,10 +88,12 @@ export class DocRoom {
         }),
       )
     })
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS edits(id TEXT PRIMARY KEY,email TEXT,size INTEGER);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS edits(id TEXT PRIMARY KEY,email TEXT,size INTEGER,origin TEXT);
       CREATE TABLE IF NOT EXISTS chunks(id TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(id,part));
       CREATE TABLE IF NOT EXISTS doc_deltas(bytes BLOB);
       CREATE TABLE IF NOT EXISTS clients(client INTEGER PRIMARY KEY,email TEXT)`)
+    if (!this.sql.exec("PRAGMA table_info(edits)").toArray().some((c) => c.name === "origin"))
+      this.sql.exec("ALTER TABLE edits ADD COLUMN origin TEXT")
     const state = this.read("")
     if (state.length) {
       this.confirmed = replica(state)
@@ -148,7 +177,11 @@ export class DocRoom {
   }
   private pending() {
     return this.sql
-      .exec<{ id: string; email: string }>("SELECT id,email FROM edits ORDER BY rowid")
+      .exec<{
+        id: string
+        email: string
+        origin: string | null
+      }>("SELECT id,email,origin FROM edits ORDER BY rowid")
       .toArray()
   }
   private link() {
@@ -182,21 +215,31 @@ export class DocRoom {
       if (s !== except) s.send(bytes)
     })
   }
-  private reset(rejected: ReadonlySet<string>) {
-    // A fresh replica removes speculative updates. Only authors whose own edit
-    // was refused should discard their unreceipted local frames.
-    this.each((s, who) => {
-      if (rejected.has(who)) s.close(4400, "Edits refused. Reload the confirmed document.")
-      else s.close(1013, "Resyncing. Retry pending edits.")
+  // An edit queued without a tab still forces the resync, and tells no tab.
+  private static refuse(refused: Refused, origin: string | null, id: string) {
+    const tab = origin ?? ""
+    refused.set(tab, [...(refused.get(tab) ?? []), id])
+  }
+  /** Every guest gets a fresh replica, once. A tab whose receipted edit was
+   * refused is told which and discards its unreceipted frames, which may
+   * depend on it. Every other tab, including the same guest's other tabs,
+   * keeps its queue and retries. */
+  private resync(refused: Refused) {
+    this.each((s) => {
+      const ids = refused.get(s.deserializeAttachment().origin)
+      if (!ids) return s.close(1013, "Resyncing. Retry pending edits.")
+      s.send(JSON.stringify({ type: "refused", ids }))
+      s.close(4400, "Edits refused. Reload the confirmed document.")
     })
   }
-  private rebase(state: Uint8Array) {
+  /** Replay the queue on a fresh replica and collect every edit that no longer
+   * applies, including receipted edits that depended on a refused one. */
+  private rebase(state: Uint8Array, refused: Refused = new Map()) {
     this.confirmed = replica(state)
     this.current = replica(state)
-    const rejected = new Set<string>()
     const accepted: Uint8Array[] = []
     const config = this.guests.config()
-    for (const { id, email } of this.pending()) {
+    for (const { id, email, origin } of this.pending()) {
       try {
         if (this.level(email, config) !== "edit") throw Error("Access changed")
         const delta = this.read(id)
@@ -204,20 +247,18 @@ export class DocRoom {
         accepted.push(delta)
       } catch {
         this.forget(id)
-        rejected.add(email)
+        DocRoom.refuse(refused, origin, id)
         this.current = replica(state)
         for (const delta of accepted) Y.applyUpdate(this.current, delta)
       }
     }
-    if (rejected.size) this.reset(rejected)
+    return refused
   }
   access() {
     this.each(() => {})
     if (this.confirmed && this.pending().some((p) => this.level(p.email) !== "edit")) {
-      // Revoked sockets have already closed. Remaining writers may have edits
-      // that depend on discarded state, so preserve their local queues.
-      this.reset(new Set())
-      this.rebase(Y.encodeStateAsUpdate(this.confirmed))
+      // Revoked sockets have already closed. The rest resync after the replay.
+      this.resync(this.rebase(Y.encodeStateAsUpdate(this.confirmed)))
       this.status()
     }
   }
@@ -231,6 +272,7 @@ export class DocRoom {
       ...a,
       level,
       peer: crypto.getRandomValues(new Uint32Array(1))[0],
+      origin: a.origin ?? crypto.randomUUID(),
       clock: 0,
       email: viewer.who,
     })
@@ -285,8 +327,14 @@ export class DocRoom {
     }
     const id = crypto.randomUUID()
     this.save(id, payload)
-    this.sql.exec("INSERT INTO edits VALUES(?,?,?)", id, email, payload.length)
-    ws.send(JSON.stringify({ type: "received" }))
+    this.sql.exec(
+      "INSERT INTO edits(id,email,size,origin) VALUES(?,?,?,?)",
+      id,
+      email,
+      payload.length,
+      a.origin,
+    )
+    ws.send(JSON.stringify({ type: "received", id }))
     this.broadcast(bytes, ws)
     if (this.paused()) this.status()
     this.flush()
@@ -304,7 +352,8 @@ export class DocRoom {
     ws.send(
       JSON.stringify({
         type: "doc",
-        ...edit,
+        id: edit.id,
+        email: edit.email,
         level: "edit",
         data: encode(frame(0, this.read(edit.id))),
       }),
@@ -326,8 +375,12 @@ export class DocRoom {
       this.forget(m.id)
       ws.serializeAttachment({ ...a, inflight: null, synced: m.ok === true })
       if (m.ok !== true) {
-        if (refused) this.reset(new Set([refused.email]))
-        if (this.confirmed) this.rebase(Y.encodeStateAsUpdate(this.confirmed))
+        // Finish the replay first: edits that built on the refused one fail
+        // too, and each affected tab is closed once with what it lost.
+        const lost: Refused = new Map()
+        if (refused) DocRoom.refuse(lost, refused.origin, refused.id)
+        if (this.confirmed) this.rebase(Y.encodeStateAsUpdate(this.confirmed), lost)
+        this.resync(lost)
         return
       }
       if (edit.length && this.confirmed) this.confirm(edit)
@@ -345,10 +398,15 @@ export class DocRoom {
     if (bytes[0] !== 0 || bytes.length > maxUpdate + 1) return ws.close(1007)
     const payload = bytes.subarray(1)
     if (m.snapshot === true) {
-      this.rebase(payload)
+      // Guests already hold everything confirmed. If lasso lost some of it (an
+      // owner edit relayed before a crash), merging would keep it for them
+      // and not for anyone who joins later, so they all take fresh replicas.
+      const regressed = !!this.confirmed && behind(payload, this.confirmed)
+      const lost = this.rebase(payload)
       this.checkpoint(payload)
       ws.serializeAttachment({ ...a, synced: true, inflight: null })
-      this.broadcast(bytes)
+      if (regressed || lost.size) this.resync(lost)
+      else this.broadcast(bytes)
       this.status()
       this.flush()
     } else if (this.confirmed && this.current) {

@@ -87,3 +87,17 @@ header {
     padding-inline: 4px;
   }
 }
+#recovered {
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+#recovered textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--fill);
+  border: 1px solid var(--rule);
+  padding: 6px;
+}

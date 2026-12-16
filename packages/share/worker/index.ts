@@ -251,7 +251,12 @@ export class Share extends DurableObject<Env> {
     }
     if (req.method !== "GET" && !(req.method === "POST" && path === "_auth")) return fail(405)
     if (path === (this.room ? "doc" : "_ws") && ws && req.headers.get("origin") === url.origin)
-      return this.socket("guest", await this.guests.socketId(req, c), address(req))
+      return this.socket(
+        "guest",
+        await this.guests.socketId(req, c),
+        address(req),
+        url.searchParams.get("origin"),
+      )
     if (!this.room && path.startsWith("_p/"))
       return this.files.serve(req, path, c, this.guests, this.store)
     if (path === "_shell.js")
@@ -313,7 +318,7 @@ export class Share extends DurableObject<Env> {
     if (cookie) headers.set("set-cookie", cookie)
     return new Response(SHELL_HTML, { headers })
   }
-  private async socket(kind: "guest" | "link", session = "", ip = "") {
+  private async socket(kind: "guest" | "link", session = "", ip = "", tab: string | null = null) {
     const viewer = kind === "guest" ? this.guests.viewer(session) : undefined
     const by = viewer
       ? await this.viewerKey.sign(JSON.stringify([this.ctx.id.toString(), viewer.id]))
@@ -353,7 +358,9 @@ export class Share extends DurableObject<Env> {
     }
     if (kind === "link") for (const old of this.ctx.getWebSockets("link")) old.close(4000)
     this.ctx.acceptWebSocket(server, [kind, by])
-    server.serializeAttachment({ kind, session, ip, by, seen: Date.now() })
+    // A Doc editor tab names itself so that a refusal reaches only that tab.
+    const origin = tab && /^[A-Za-z0-9-]{8,64}$/.test(tab) ? tab : crypto.randomUUID()
+    server.serializeAttachment({ kind, session, ip, by, seen: Date.now(), origin })
     if (this.room) {
       this.room.open(server)
       this.presence()

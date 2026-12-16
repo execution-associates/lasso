@@ -143,3 +143,21 @@ it("keeps an unreceipted change through another guest's temporary resync", () =>
   expect(body().querySelector("h2")).not.toBeNull()
   expect(status()).not.toContain("refused")
 })
+
+it("names its tab and keeps the text of a received change that is refused later", () => {
+  current().hello()
+  const origin = current().url.searchParams.get("origin")
+  expect(origin).toMatch(/^[\da-f-]{36}$/)
+  edit()
+  for (const _ of current().writes()) current().control({ type: "received", id: "e1" })
+  const recovered = document.querySelector<HTMLDetailsElement>("#recovered")!
+  expect(recovered.hidden).toBe(true)
+  current().control({ type: "refused", ids: ["e1"] })
+  expect(recovered.hidden).toBe(false)
+  expect(recovered.querySelector("textarea")!.value).toBe("First")
+  vi.advanceTimersByTime(500)
+  current().hello()
+  expect(current().url.searchParams.get("origin")).toBe(origin)
+  expect(current().writes()).toHaveLength(0)
+  expect(status()).toContain("earlier text")
+})

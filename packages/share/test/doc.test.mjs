@@ -23,6 +23,15 @@ function seed() {
   text.insert(0, "start")
   return doc
 }
+function paragraph(doc, value) {
+  const vector = Y.encodeStateVector(doc),
+    p = new Y.XmlElement("paragraph"),
+    text = new Y.XmlText()
+  doc.getXmlFragment("rich").push([p])
+  p.push([text])
+  text.insert(0, value)
+  return frame(Y.encodeStateAsUpdate(doc, vector))
+}
 function insert(doc, value) {
   const vector = Y.encodeStateVector(doc)
   doc.getXmlFragment("rich").get(0).get(0).insert(0, value)
@@ -44,8 +53,8 @@ async function room(t) {
   const link = await x.link("doc"),
     doc = seed()
   link.send(snapshot(doc))
-  const connect = async (cookie = "") => {
-    const res = await x.fetch(base + "doc", {
+  const connect = async (cookie = "", origin) => {
+    const res = await x.fetch(base + "doc" + (origin ? "?origin=" + origin : ""), {
       headers: { upgrade: "websocket", cookie, origin: x.origin },
     })
     assert.equal(res.status, 101)
@@ -67,8 +76,8 @@ async function room(t) {
       })
     return { next, queue, send: (data) => ws.send(data) }
   }
-  const guest = async (cookie, level = "edit") => {
-    const peer = await connect(cookie)
+  const guest = async (cookie, level = "edit", origin) => {
+    const peer = await connect(cookie, origin)
     assert.equal((await peer.next("hello")).level, level)
     const replica = new Y.Doc()
     replica.getXmlFragment("rich")
@@ -405,4 +414,88 @@ test("Doc guests cannot advance owner or another guest clocks, including after r
   const text = a.replica.getXmlFragment("rich").toString()
   assert.equal(text.match(/owner/g)?.length, 2)
   assert.match(text, /more/)
+})
+
+test("a public Doc never shows an invited guest's address to other guests", async (t) => {
+  const { x, link, guest, config } = await room(t)
+  await x.api("doc", "access", { ...config, visibility: "public", people: { [email]: "view" } })
+  const invited = await guest(await x.login("doc"), "view")
+  const anonymous = await guest("", "view")
+  invited.send(cursor())
+  const packet = await link.next("doc")
+  // Lasso's owner link keeps the authenticated address.
+  assert.equal(packet.email, email)
+  const { bytes } = await anonymous.next("cursor")
+  const d = decoding.createDecoder(bytes)
+  assert.equal(decoding.readVarUint(d), 1)
+  decoding.readVarUint(d)
+  decoding.readVarUint(d)
+  const text = decoding.readVarString(d)
+  assert.doesNotMatch(text, /@/)
+  assert.match(JSON.parse(text).user.name, /^Guest \d+$/)
+})
+
+test("guests take fresh replicas when lasso returns with less than they were sent", async (t) => {
+  const { x, link, guest, doc } = await room(t)
+  const cookie = await x.login("doc"),
+    a = await guest(cookie)
+  const before = Y.encodeStateAsUpdate(doc)
+  // An owner edit reaches guests, then lasso stops before saving it.
+  link.send({ type: "doc", data: insert(doc, "lost").toString("base64") })
+  Y.applyUpdate(a.replica, (await a.next("update")).bytes)
+  link.close()
+  await a.next("status", (s) => s.offline)
+  const old = new Y.Doc()
+  Y.applyUpdate(old, before)
+  const again = await x.link("doc")
+  again.send(snapshot(old))
+  await a.next("status", (s) => !s.offline)
+  // Miniflare can defer a close until the client next writes.
+  a.send(cursor())
+  assert.equal((await a.next("close")).code, 1013)
+  const fresh = await guest(cookie),
+    late = await guest(await x.login("doc", other))
+  for (const peer of [fresh, late])
+    assert.equal(peer.replica.getXmlFragment("rich").toString(), "<paragraph>start</paragraph>")
+})
+
+test("an edit that built on a refused one is refused too, and its author is told", async (t) => {
+  const { x, link, guest, doc } = await room(t)
+  const a = await guest(await x.login("doc")),
+    b = await guest(await x.login("doc", other))
+  link.close()
+  await a.next("status", (s) => s.offline)
+  a.send(paragraph(a.replica, "new"))
+  await a.next("received")
+  Y.applyUpdate(b.replica, (await b.next("update")).bytes)
+  const inside = b.replica.getXmlFragment("rich").get(1).get(0)
+  const vector = Y.encodeStateVector(b.replica)
+  inside.insert(3, " and more")
+  b.send(frame(Y.encodeStateAsUpdate(b.replica, vector)))
+  const receipt = await b.next("received")
+  const again = await x.link("doc")
+  again.send(snapshot(doc))
+  const first = await again.next("doc")
+  assert.equal(first.email, email)
+  again.send({ type: "docAck", id: first.id, ok: false })
+  assert.deepEqual((await b.next("refused")).ids, [receipt.id])
+  assert.equal((await b.next("close")).code, 4400)
+  assert.equal((await a.next("refused")).ids.length, 1)
+  assert.equal((await a.next("close")).code, 4400)
+})
+
+test("a refused edit closes only the tab that made it", async (t) => {
+  const { x, link, guest } = await room(t)
+  const cookie = await x.login("doc")
+  const a = await guest(cookie, "edit", "tab-aaaaaaaa"),
+    b = await guest(cookie, "edit", "tab-bbbbbbbb")
+  a.send(insert(a.replica, "refused"))
+  const first = await link.next("doc")
+  // The other tab's edit does not depend on the refused one.
+  b.send(insert(b.replica, "kept"))
+  await b.next("received")
+  link.send({ type: "docAck", id: first.id, ok: false })
+  assert.equal((await a.next("close")).code, 4400)
+  assert.equal((await b.next("close")).code, 1013)
+  assert.ok(!b.queue.some((m) => m.type === "refused"))
 })

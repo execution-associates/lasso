@@ -13,8 +13,8 @@ type Hello = { type: "hello"; level: "edit" | "view"; name: string; title: strin
 type Control =
   | Hello
   | { type: "status"; paused: boolean; offline: boolean }
-  | { type: "received" }
-  | { type: "refused" }
+  | { type: "received"; id?: string }
+  | { type: "refused"; ids?: string[] }
 
 function formatting(editor: Editor) {
   const style = document.querySelector<HTMLSelectElement>("#style")!
@@ -49,10 +49,14 @@ function formatting(editor: Editor) {
 export function openGuest() {
   const url = new URL("./doc", location.href)
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:"
+  // This tab's own name for the room: a refusal closes only the tab that made
+  // the refused edit, and the guest's other tabs keep their queues.
+  url.searchParams.set("origin", crypto.randomUUID())
   const title = document.getElementById("title")!
   const status = document.getElementById("status")!
   const toolbar = document.querySelector<HTMLElement>(".doc-toolbar")!
   const node = document.getElementById("editor")!
+  const recovered = document.querySelector<HTMLDetailsElement>("#recovered")!
   let socket: WebSocket | undefined
   let replica: ReturnType<typeof bindReplica> | undefined
   let editor: Editor | undefined
@@ -90,7 +94,9 @@ export function openGuest() {
       waiting() || !socket
         ? "Reconnecting · Read only"
         : refused
-          ? "Change refused. Reloaded the shared copy."
+          ? recovered.hidden
+            ? "Change refused. Reloaded the shared copy."
+            : "Change refused. Your earlier text is below to copy."
           : !edit
             ? "Viewing"
             : pending.length
@@ -120,6 +126,14 @@ export function openGuest() {
           return
         }
         if (message.type === "refused") {
+          // A change the room had already received was refused later, perhaps
+          // because it built on someone else's refused change. Keep this tab's
+          // text where the guest can copy it before the shared copy replaces it.
+          if (editor) {
+            recovered.querySelector("textarea")!.value = editor.getText({ blockSeparator: "\n\n" })
+            recovered.hidden = false
+          }
+          refused = true
           ws.close(4400)
           return
         }
