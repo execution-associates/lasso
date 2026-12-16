@@ -80,6 +80,23 @@ type Frame = {
   current?: Frame
   count?: number
 }
+export async function recordViewers(db: Db, slug: string, raw: unknown) {
+  if (!Array.isArray(raw)) return []
+  const viewers = raw
+    .filter(
+      (v): v is string =>
+        typeof v === "string" && v.length <= 254 && (v === "anonymous" || emailPattern.test(v)),
+    )
+    .slice(0, 256)
+  for (const who of new Set(viewers))
+    if (who !== "anonymous")
+      await db.run(
+        "UPDATE share_people SET opened=1 WHERE slug=? AND email=? AND opened=0",
+        slug,
+        who,
+      )
+  return viewers
+}
 export class ShareLink {
   viewers: string[] = []
   private ws: WebSocket | undefined
@@ -169,16 +186,7 @@ export class ShareLink {
   async receive(m: Frame): Promise<void> {
     const { page, id, slug, pushAnonymous } = this.target
     if (m.type === "presence") {
-      if (!Array.isArray(m.viewers)) return
-      this.viewers = m.viewers
-        .filter(
-          (v) =>
-            typeof v === "string" && v.length <= 254 && (v === "anonymous" || emailPattern.test(v)),
-        )
-        .slice(0, 256)
-      for (const who of new Set(this.viewers))
-        if (who !== "anonymous")
-          await this.db.run("UPDATE share_people SET opened=1 WHERE slug=? AND email=?", slug, who)
+      this.viewers = await recordViewers(this.db, slug, m.viewers)
     }
     if (m.type === "event" && Number.isSafeInteger(m.seq) && m.seq > 0) {
       const ack = await this.db.tx(async () => {

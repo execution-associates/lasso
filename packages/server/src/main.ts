@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { Shares } from "./shares.ts"
+import { docScope, Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
@@ -854,7 +854,7 @@ if (pagePush && runsLoops) {
         source: string
         owner_ref: string
       }>(
-        "SELECT page,page_id,source,owner_ref FROM shares WHERE source IS NOT NULL AND status<>'deleting'",
+        "SELECT page,page_id,source,owner_ref FROM shares WHERE page<>'@docs' AND source IS NOT NULL AND status<>'deleting'",
       ))
         shared.set(JSON.stringify([r.page, r.page_id]), {
           opened: JSON.parse(r.source),
@@ -1102,6 +1102,12 @@ const shares = new Shares(
   pageMessages,
   () => durableStarting,
 )
+shares.docs = docs
+shares.docSockets = docSockets
+docs.onChange((id, change) => {
+  if (change.origin === "delete")
+    void shares.remove(docScope, id).catch(() => console.warn("Could not queue Doc share cleanup."))
+})
 shares.identity = (page) => {
   const { terminals } = fleet.snapshot()
   const address = pageAddress(terminals, page)

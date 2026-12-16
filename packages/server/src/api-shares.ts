@@ -1,25 +1,39 @@
 import { failure } from "./share-error.ts"
 import { shareErrors } from "@lasso/protocol"
-import type { Shares, Config } from "./shares.ts"
+import { docScope, type Shares, type Config } from "./shares.ts"
 export async function shareRoute(request: Request, shares: Shares, local: boolean) {
   try {
     const params = new URL(request.url).searchParams
-    if (request.method === "GET")
+    if (request.method === "GET") {
+      const doc = params.get("doc") ?? undefined
+      const page = doc ? docScope : params.get("page")
+      if (doc !== undefined && (!doc || params.has("page"))) throw Error(shareErrors.invalid)
       return Response.json({
         hosts: await shares.hosts(),
-        ...(!params.has("page")
+        ...(page === null
           ? { all: await shares.all() }
           : {
-              ...(await shares.availability(params.get("page")!, params.get("id") ?? "")),
-              failures: await shares.failures(params.get("page")!),
+              ...(await shares.availability(page, doc ?? params.get("id") ?? "")),
+              failures: (await shares.failures(page)).filter((row) => !doc || row.page_id === doc),
             }),
-        shares: await shares.list(params.get("page") ?? ""),
+        shares: await shares.list(page ?? "", undefined, doc),
         accounts: await shares.accounts.list(),
         local,
       })
+    }
     if (request.method !== "POST")
       return Response.json({ error: shareErrors.invalid }, { status: 405 })
-    const { action, page, id, config, email, slug, revision } = (await request.json()) as {
+    const {
+      action,
+      doc,
+      page: pane,
+      id: key,
+      config,
+      email,
+      slug,
+      revision,
+    } = (await request.json()) as {
+      doc?: string
       slug: string
       revision?: string | null
       email: string
@@ -32,6 +46,10 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
       if (!local) return Response.json({ error: shareErrors.local }, { status: 403 })
       await shares.prepare(config.account, config.host)
     } else {
+      if (doc !== undefined && (typeof doc !== "string" || !doc || pane || (key && key !== doc)))
+        throw Error(shareErrors.invalid)
+      const page = doc ? docScope : pane,
+        id = doc ?? key
       if (!page || !id) throw Error(shareErrors.page)
       if (action === "save")
         return Response.json(

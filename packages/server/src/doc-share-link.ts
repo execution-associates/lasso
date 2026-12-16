@@ -1,0 +1,160 @@
+import type { Db } from "@lasso/chat-server/pg"
+import { stampGuestAwareness } from "@lasso/docs"
+import { DocError, docStateLimit, type DocStore } from "./docs.ts"
+import { type DocSocketLike, type DocSockets, frameAwareness, frameUpdate } from "./docs-socket.ts"
+import { type Edge, emailPattern, recordViewers } from "./share-edge.ts"
+import type { Config } from "./shares.ts"
+
+interface GuestFrame {
+  viewers?: unknown
+  type: string
+  email: string
+  level: string
+  data: string
+  id: string
+  peer: number
+  clock: number
+}
+
+// The outbound connection is a read-only local peer. Only a stamped frame
+// from its authenticated counterpart can take the separate guest write path.
+export class DocShareLink {
+  viewers: string[] = []
+  private ws: WebSocket | undefined
+  private peer: DocSocketLike | undefined
+  private retry?: ReturnType<typeof setTimeout>
+  private failures = 0
+  constructor(
+    private target: { slug: string; id: string },
+    private edge: Edge,
+    private db: Db,
+    private docs: DocStore,
+    private sockets: DocSockets,
+  ) {}
+
+  close() {
+    this.viewers = []
+    clearTimeout(this.retry)
+    const ws = this.ws
+    this.ws = undefined
+    ws?.close()
+    if (this.peer) void this.sockets.close(this.peer)
+    this.peer = undefined
+  }
+  connect() {
+    this.close()
+    if (!this.docs.writer) return
+    const ws = (this.ws = this.edge.socket())
+    let snapshot = true
+    let peer: DocSocketLike = {
+      data: { doc: this.target.id, caller: "share", relay: true },
+      close: () => ws.close(),
+      getBufferedAmount: () => ws.bufferedAmount,
+      send: (message) => {
+        if (typeof message === "string" || this.ws !== ws) return
+        ws.send(
+          JSON.stringify({ type: "doc", data: Buffer.from(message).toString("base64"), snapshot }),
+        )
+        snapshot = false
+      },
+    }
+    let queue = Promise.resolve()
+    ws.onopen = () => {
+      if (this.ws !== ws) return
+      this.peer = peer
+      queue = this.sockets.open(peer).catch(() => ws.close())
+    }
+    ws.onmessage = (event) => {
+      if (typeof event.data !== "string" || event.data.length > 6 * 1024 * 1024) return ws.close()
+      queue = queue
+        .then(async () => {
+          if (this.ws !== ws || peer.data.stopping) return
+          const m: GuestFrame = JSON.parse(event.data)
+          if (m.type === "presence") {
+            const viewers = await recordViewers(this.db, this.target.slug, m.viewers)
+            if (this.ws === ws) this.viewers = viewers
+            return
+          }
+          if (m.type !== "doc") return
+          this.failures = 0
+          const ok = await this.receive(m, peer)
+          if (this.ws !== ws || ok === undefined) return
+          ws.send(JSON.stringify({ type: "docAck", id: m.id, ok }))
+          if (!ok) {
+            // Rejoin through the normal snapshot + pending delta barrier.
+            await this.sockets.close(peer)
+            if (this.ws !== ws) return
+            this.peer = peer = {
+              ...peer,
+              data: { doc: this.target.id, caller: "share", relay: true },
+            }
+            snapshot = true
+            await this.sockets.open(peer)
+          }
+        })
+        .catch(() => ws.close())
+    }
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return
+      this.close()
+      if (e.code !== 4000)
+        this.retry = setTimeout(
+          () => this.connect(),
+          Math.min(30000, 500 * 2 ** this.failures++) * (0.5 + Math.random()),
+        )
+    }
+  }
+  private async allowed(email: string, level: string, peer: DocSocketLike) {
+    const row = await this.db.get<{ config: string; role: string }>(
+      `SELECT s.config,p.role FROM shares s JOIN share_people p ON p.slug=s.slug WHERE s.page='@docs' AND s.page_id=? AND s.slug=? AND s.status<>'deleting' AND p.email=?`,
+      this.target.id,
+      this.target.slug,
+      email,
+    )
+    if (!row || peer.data.stopping || !emailPattern.test(email)) return false
+    const config = JSON.parse(row.config) as Config
+    return (
+      (config.visibility === "people" || (level === "view" && config.visibility === "public")) &&
+      row.role === level &&
+      config.people[email] === level
+    )
+  }
+  private async receive(m: GuestFrame, peer: DocSocketLike) {
+    if (typeof m.data !== "string" || typeof m.email !== "string" || typeof m.id !== "string")
+      return false
+    const bytes = Buffer.from(m.data, "base64")
+    if (bytes.length < 2 || bytes.length > docStateLimit + 1 || bytes.toString("base64") !== m.data)
+      return false
+    const payload = bytes.subarray(1)
+    if (bytes[0] === frameAwareness) {
+      if (
+        !Number.isSafeInteger(m.peer) ||
+        m.peer < 0 ||
+        m.peer > 0xffffffff ||
+        !Number.isSafeInteger(m.clock) ||
+        m.clock < 1 ||
+        !(await this.allowed(m.email, m.level, peer))
+      )
+        return
+      let cursor: Uint8Array
+      try {
+        cursor = stampGuestAwareness(payload, m.email, m.peer, m.clock)
+      } catch {
+        return
+      }
+      await this.sockets.message(peer, Buffer.concat([Buffer.from([frameAwareness]), cursor]))
+      return
+    }
+    if (bytes[0] !== frameUpdate || m.level !== "edit") return false
+    try {
+      await this.docs.apply(this.target.id, payload, m.email, peer, () =>
+        this.allowed(m.email, m.level, peer),
+      )
+    } catch (error) {
+      if (error instanceof DocError && error.status < 500 && error.status !== 429) return false
+      throw error
+    }
+    await this.docs.persist(this.target.id)
+    return true
+  }
+}
