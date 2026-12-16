@@ -506,6 +506,7 @@ export class DocStore {
         await this.db.run("DELETE FROM doc_updates WHERE doc_id=?", id)
         await this.db.run("DELETE FROM doc_snapshots WHERE doc_id=?", id)
         await this.db.run("DELETE FROM doc_clients WHERE doc_id=?", id)
+        await this.db.run("DELETE FROM share_failures WHERE page='@docs' AND page_id=?", id)
         await this.db.run("DELETE FROM docs WHERE id=?", id)
       })
       clearTimeout(live.timer)

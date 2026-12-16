@@ -864,12 +864,21 @@ export class Shares {
       }
     } catch (e) {
       const reason = "Sharing was not changed. " + failure(e).slice(0, 300)
-      await this.db.run(
-        "INSERT INTO share_failures VALUES(?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET reason=excluded.reason",
-        req.page,
-        req.page_id,
-        reason,
-      )
+      await this.db.tx(async () => {
+        // A Doc's deletion removes its failures in the same transaction. Wait
+        // for it, and record nothing for a Doc that is gone.
+        if (
+          req.page === docScope &&
+          !(await this.db.get("SELECT 1 FROM docs WHERE id=? AND deleted=0 FOR SHARE", req.page_id))
+        )
+          return
+        await this.db.run(
+          "INSERT INTO share_failures VALUES(?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET reason=excluded.reason",
+          req.page,
+          req.page_id,
+          reason,
+        )
+      })
       await this.asks.reportFailure(req.ask, reason)
     } finally {
       if (done) await this.db.run("DELETE FROM share_requests WHERE ask=?", req.ask)

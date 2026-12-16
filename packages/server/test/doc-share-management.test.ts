@@ -3,6 +3,7 @@ import { shareRoute } from "../src/api-shares.ts"
 import { sharedPage } from "../src/api-settings.ts"
 import { DocStore } from "../src/docs.ts"
 import { docScope } from "../src/shares.ts"
+import { shareErrors } from "@lasso/protocol"
 import { closeShares, cleanups, email, harness } from "./share-fixture.ts"
 afterEach(closeShares)
 
@@ -110,4 +111,25 @@ test("Doc management limits public access, scopes responses and cleans up delete
   await shares.drain()
   expect(await shares.all()).toMatchObject([{ doc: id }])
   expect((await request({ action: "save", config: { visibility: "public" } })).status).toBe(400)
+})
+
+test("a deleted Doc leaves no share failures, even when a late approval settles", async () => {
+  const { db, docs, asks, act, tick, doc } = await setup()
+  const failures = () => db.all("SELECT * FROM share_failures WHERE page_id=?", doc)
+  await db.run(
+    "INSERT INTO share_failures VALUES(?,?,?)",
+    docScope,
+    doc,
+    "Sharing was not changed. " + shareErrors.edge,
+  )
+  const { ask_id } = (await act("share", {
+    visibility: "people",
+    people: { [email]: "edit" },
+  })) as { ask_id: string }
+  await docs.remove(doc)
+  expect(await failures()).toEqual([])
+  await asks.answer(ask_id, { choice: "approve" })
+  await tick()
+  expect(await db.all("SELECT * FROM share_requests WHERE page_id=?", doc)).toEqual([])
+  expect(await failures()).toEqual([])
 })
