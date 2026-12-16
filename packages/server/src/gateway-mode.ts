@@ -51,15 +51,19 @@ export function gatewayMode(options: {
   return { args: ["--permission-mode", "bypassPermissions"] }
 }
 
-/** The mode for a session whose environment is `env`: on the gateway at `gatewayUrl`, or not. */
+/**
+ * The mode for a session whose environment is `env`: on one of the gateway's
+ * addresses (lasso's own /llm, or `lasso llm`'s, llm-service.ts), or not.
+ */
 export async function gatewayModeFor(
   db: Db,
   env: Readonly<Record<string, string>>,
-  gatewayUrl: string | undefined,
+  gatewayUrls: ReadonlyArray<string>,
   options: { readonly modeChosen?: boolean } = {},
 ): Promise<GatewayMode> {
   const model = env.ANTHROPIC_MODEL
-  if (gatewayUrl === undefined || env.ANTHROPIC_BASE_URL !== gatewayUrl || !model) return none
+  const base = env.ANTHROPIC_BASE_URL
+  if (base === undefined || !gatewayUrls.includes(base) || !model) return none
   return gatewayMode({
     translated: translatedModel(await listProviders(db), model),
     modeChosen: options.modeChosen ?? false,

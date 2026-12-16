@@ -54,6 +54,8 @@ isb exec dev -- bash -lc '
   scripts/compile-server.sh dist/lasso >/dev/null
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
+  # What `lasso llm` runs, bundled: its sum says whether the gateway changed.
+  bun build packages/server/src/llm-service.ts --target bun --outfile dist/llm-service.js >/dev/null
 ' deploy "$verified"
 
 # One install at a time on this host. The build above is this checkout's own.
@@ -92,6 +94,24 @@ if systemctl cat lasso-tap.service >/dev/null 2>&1 &&
   [ "$(cat "$dest/tap.sum" 2>/dev/null)" != "$tap_sum" ]; then
   sudo systemctl restart lasso-tap
   echo "$tap_sum" >"$dest/tap.sum"
+fi
+# The model gateway carries every gateway session's and routed subagent's
+# replies (llm-service.ts): restarted only when its own code changed, which the
+# sum of its bundle (everything it imports, and no version) tells, or its
+# environment did (/etc/lasso.env: an env: key, the database). Only the sum
+# of the environment is taken, never its contents.
+if systemctl cat lasso-llm.service >/dev/null 2>&1; then
+  # An environment this user cannot read is never known unchanged: restart.
+  if env_text=$(cat /etc/lasso.env 2>/dev/null || sudo -n cat /etc/lasso.env 2>/dev/null); then
+    llm_sum=$(printf '%s\n%s' "$(sha256sum dist/llm-service.js)" "$env_text" | sha256sum | cut -d" " -f1)
+  else
+    llm_sum=unknown-$(date +%s)
+  fi
+  unset env_text
+  if [ "$(cat "$dest/llm.sum" 2>/dev/null)" != "$llm_sum" ]; then
+    sudo systemctl restart lasso-llm
+    echo "$llm_sum" >"$dest/llm.sum"
+  fi
 fi
 sleep 1
 systemctl is-active lasso

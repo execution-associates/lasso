@@ -92,6 +92,7 @@ import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
 import { databaseUrl, openStore, stateDir } from "./store.ts"
+import { LlmService, sessionGateway } from "./llm-service.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { PageState } from "./page-state.ts"
@@ -116,7 +117,7 @@ import { Drafts } from "./drafts.ts"
 // Anything else on the command line is a mistake (an old CLI's `lasso mcp …`): starting the
 // server for it would run a second lasso on this user's state.
 const command = process.argv[2]
-if (command !== undefined && !["--version", "version", "sdk-run", "tap"].includes(command)) {
+if (command !== undefined && !["--version", "version", "sdk-run", "tap", "llm"].includes(command)) {
   console.error(
     `lasso: unknown command ${JSON.stringify(command)}; run lasso with no arguments for the server`,
   )
@@ -141,6 +142,13 @@ if (process.argv[2] === "sdk-run") {
 if (process.argv[2] === "tap") {
   const { runTap } = await import("./tap-proxy.ts")
   await runTap()
+}
+
+// `lasso llm`: the model gateway, its own process under its own unit
+// (llm-service.ts), so a lasso restart never cuts a model's reply.
+if (process.argv[2] === "llm") {
+  const { runLlm } = await import("./llm-service.ts")
+  await runLlm()
 }
 
 /** A terminal viewer's socket, or a browser's DevTools socket (cdp.ts). */
@@ -359,8 +367,12 @@ if (runsLoops)
   }
 }
 const profiles = new Profiles(store)
-/** Lasso's model gateway, as a session on this machine reaches it. */
+/** Lasso's own model gateway, as a session on this machine reaches it. */
 const gatewayUrl = `http://127.0.0.1:${port}/llm`
+/** The gateway in its own process (`lasso llm`): sessions go there while it answers. */
+const llmService = new LlmService()
+await llmService.check()
+llmService.watch()
 /** The tap Claude Code agents go out through, its own process (`lasso tap`, tap-proxy.ts). */
 const tap = new TapClient()
 // The network secrets the tap gives allow-listed hosts (network-secrets.ts):
@@ -562,7 +574,7 @@ const bots = new Bots(store, {
     if (!profile) throw new ProfileError(`no model profile ${bot.profile}`)
     // The gateway is on this machine's loopback; a bot elsewhere does not reach it.
     return profileEnv(profile, {
-      gateway: bot.machine === null ? gatewayUrl : undefined,
+      gateway: bot.machine === null ? sessionGateway(gatewayUrl, llmService.current()) : undefined,
       resolve: resolveRef,
       db: store,
     })
@@ -1057,6 +1069,7 @@ const deps: ApiDeps = {
     devtools: () => Bun.which("chrome-devtools-mcp"),
   },
   gatewayUrl,
+  llmService,
   tap,
   // The runner is this very program: the compiled binary, or bun with this file.
   sdkRunner: process.argv[1]?.startsWith("/$bunfs")
