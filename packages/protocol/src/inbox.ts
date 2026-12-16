@@ -117,8 +117,8 @@ export const trustMessage = "trust this folder"
 
 /**
  * The folder lasso launched a terminal in and vouches for: a worktree it made
- * (`lasso.checkout`), a bot's own folder or a parked agent's, resumed
- * (`lasso.trusted`).
+ * (`lasso.checkout`), or (`lasso.trusted`) the folder an agent was started
+ * in, a bot's own folder or a parked agent's, resumed.
  */
 export const trustedLabel = "lasso.trusted"
 
