@@ -14,16 +14,21 @@ export const pageUrl = (page: string, id: string): string =>
 const frameToken = () => crypto.getRandomValues(new Uint32Array(4)).join("-")
 const encoder = new TextEncoder()
 const frameIds = new WeakMap<HTMLIFrameElement, string>()
-const stateQueues = new Map<string, Promise<void>>()
+const stateQueues = new Map<string, { tail: Promise<void>; depth: number }>()
 // The frame's document can unload immediately after posting a batch of
 // writes. Keep its ordered queue here until the last reply arrives.
-export async function queuePageState(frame: string, run: () => Promise<void>) {
-  const next = (stateQueues.get(frame) ?? Promise.resolve()).then(run, run)
-  stateQueues.set(frame, next)
+export async function queuePageState(frame: string, run: () => Promise<void>, busy?: () => void) {
+  const queue = stateQueues.get(frame) ?? { tail: Promise.resolve(), depth: 0 }
+  if (queue.depth >= 32) return busy?.()
+  const deadline = Date.now() + 15000
+  const start = () => (Date.now() < deadline ? run() : undefined)
+  queue.depth++
+  const next = (queue.tail = queue.tail.then(start, start))
+  stateQueues.set(frame, queue)
   try {
     await next
   } finally {
-    if (stateQueues.get(frame) === next) stateQueues.delete(frame)
+    if (--queue.depth === 0) stateQueues.delete(frame)
   }
 }
 const ports = new WeakMap<HTMLIFrameElement, MessagePort>()

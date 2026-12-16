@@ -1002,19 +1002,23 @@ export const AccessPageState = Command.make(
   },
   (input) =>
     Effect.promise(async () => {
-      await queuePageState(input.frame, async () => {
-        const answer = await request(
-          "POST",
-          `${pageUrl(input.page, input.id)}/state`,
-          JSON.parse(input.body),
-        )
-        pageStateResult(
-          input,
-          answer.ok
-            ? { ...(answer.body as object), ok: true }
-            : { ok: false, error: answer.reason },
-        )
-      })
+      await queuePageState(
+        input.frame,
+        async () => {
+          const answer = await request(
+            "POST",
+            `${pageUrl(input.page, input.id)}/state`,
+            JSON.parse(input.body),
+          )
+          pageStateResult(
+            input,
+            answer.ok
+              ? { ...(answer.body as object), ok: true }
+              : { ok: false, error: answer.reason },
+          )
+        },
+        () => pageStateResult(input, { ok: false, error: "Page state is busy. Try again." }),
+      )
       return Component.noop
     }),
 )

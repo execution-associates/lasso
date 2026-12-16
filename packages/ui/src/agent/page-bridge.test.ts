@@ -405,3 +405,21 @@ it("the injected bridge rejects unsigned or incorrect replies", async () => {
     port.onmessage({ data: { lasso: 1, type: "message", secret, data: secret } })
   expect(receive.mock.calls).toEqual([["right"]])
 })
+
+it("limits each frame to 32 outstanding requests and skips expired writes", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(0)
+  try {
+    const run = vi.fn(async () => {}),
+      busy = vi.fn()
+    const requests = Array.from({ length: 33 }, () => queuePageState("f", run, busy))
+    expect(busy).toHaveBeenCalledTimes(1)
+    await Promise.resolve()
+    now.mockReturnValue(15001)
+    await Promise.all(requests)
+    expect(run).toHaveBeenCalledTimes(1)
+    await queuePageState("f", run, busy)
+    expect(run).toHaveBeenCalledTimes(2)
+  } finally {
+    now.mockRestore()
+  }
+})
