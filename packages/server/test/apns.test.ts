@@ -36,7 +36,11 @@ test("a notice, a bot's ask and a close, as APNs requests", () => {
     type: "alert",
     tag: "ask:a1",
     body: {
-      aps: { alert: { title: "t3 asks", body: "Ship it?" }, sound: "default", "thread-id": "ask:a1" },
+      aps: {
+        alert: { title: "t3 asks", body: "Ship it?" },
+        sound: "default",
+        "thread-id": "ask:a1",
+      },
       url: "/agent/t3",
       origin: "https://lasso.example",
       tag: "ask:a1",
@@ -96,11 +100,10 @@ test("send: a signed provider token, the topic, the collapse id; Apple's answers
   ).toBe(true)
 
   // A close is a background push, at priority 5, to the sandbox for a development build.
-  await apns.send(
-    { ...sub, p256dh: "development" },
-    JSON.stringify({ close: ["agent:t3"] }),
-    { ttl: 60, urgent: false },
-  )
+  await apns.send({ ...sub, p256dh: "development" }, JSON.stringify({ close: ["agent:t3"] }), {
+    ttl: 60,
+    urgent: false,
+  })
   expect(seen[1]?.host).toBe("https://api.sandbox.push.apple.com")
   expect(seen[1]?.headers).toMatchObject({ "apns-push-type": "background", "apns-priority": "5" })
   expect(seen[1]?.headers["apns-collapse-id"]).toBeUndefined()

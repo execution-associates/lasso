@@ -12,7 +12,7 @@ granted to each caller.
 
 - `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
   `notice.ts` is what lasso notifies the person of and in which words, for the
-  server's Web Push and the desktop app alike.
+  server's Web Push and APNs and the desktop app alike.
 - `desktop`: the desktop app (Tauri 2, Rust in `src-tauri`), a window on a
   lasso server; see [The desktop app](#the-desktop-app).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
@@ -937,8 +937,22 @@ taken), and its home-screen name is Lasso.
 - **From outside.** `lasso://<path>` opens that path on the current server
   (`onServer`, as the desktop's `on_server`). The icon's **Switch Server**
   quick action returns to the connect page.
-- **Not yet.** No notifications: a web view has no Web Push, and native push
-  needs the server to send APNs.
+- **Notifications** (`Notifications.swift`, the server's `apns.ts`). A web
+  view has no Web Push, so the app takes the same notifications through
+  Apple's push service. Once a page of the current lasso has loaded, the app
+  asks for permission (iOS asks once) and gives that lasso its device token
+  from the page itself, `POST /api/push/apns` with the page's sign-in, on
+  every launch. On the server the token is a device of the admin's like a
+  browser: an `apns` subscription in chat's notifier, with its kinds in
+  Settings › Notifications, behind the same `PushGate` (only what is in the
+  Inbox, in `notice.ts`'s words, its tag as the collapse id). A tap opens the
+  notice's page on the lasso that sent it; when its thing leaves the Inbox a
+  silent push removes it. The server sends nothing until the four
+  `LASSO_APNS_*` settings are set (Settings › Server › Notifications); the key
+  may be a reference, such as the `LASSO_APNS_KEY_P8` field of the 1Password
+  item the signing secrets are in. A Debug build's token is APNs's sandbox
+  environment (`APS_ENVIRONMENT`, read in `App.entitlements`), a TestFlight
+  build's production.
 - **Version.** `release-ios.sh` sets `MARKETING_VERSION` from `package.json`
   and the build number from the UTC time (`YYYYMMDDHHMM`), on the command line.
 
@@ -1134,6 +1148,10 @@ are never changed.
 | `LASSO_ASK_PUSH`                         | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                     |
 | `LASSO_PAGE_PUSH`                        | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                     |
 | `LASSO_PAGE_QUIET_SECONDS`               | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                           |
+| `LASSO_APNS_KEY_P8`                      | Notifications | at once | the key that sends to the iPhone app through APNs, a secret or a reference (`op://…`)                                                 |
+| `LASSO_APNS_KEY_ID`                      | Notifications | at once | that key's 10-character id                                                                                                            |
+| `LASSO_APNS_TEAM_ID`                     | Notifications | at once | the Apple developer team the key belongs to                                                                                           |
+| `LASSO_APNS_TOPIC`                       | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                       |
 | `LASSO_CHROME`                           | Browsers      | restart | the Chromium lasso launches (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
 | `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | Browsers      | restart | the CPUQuota and MemoryHigh of each launched browser's systemd user scope (default `200%`, `2G`)                                      |
 | `LASSO_LAUNCH_SHELL`                     | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                      |

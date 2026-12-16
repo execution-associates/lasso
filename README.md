@@ -171,8 +171,9 @@ machine or your tailnet); it asks which on first launch.
 
 Lasso for iPhone (`mobile/`) is the same window on your lasso, built for
 TestFlight: it asks which lasso to open on first launch and opens it from then
-on, and its icon's Switch Server quick action picks another. It does not
-notify yet. Building and signing it: [The iPhone app](docs/development.md#the-iphone-app).
+on, and its icon's Switch Server quick action picks another. It notifies
+through Apple's push service, as the server's Web Push does, and a tap opens
+what needs you. Building and signing it: [The iPhone app](docs/development.md#the-iphone-app).
 
 ### Streaming Chat: the tap
 
