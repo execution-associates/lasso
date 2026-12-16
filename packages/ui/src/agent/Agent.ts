@@ -324,7 +324,7 @@ export const AgentView = (
         mainLabel: "Agent",
         main:
           viewOf(model, terminal) === "chat"
-            ? ChatOrLoading(h, model, terminal)
+            ? ChatOrLoading(h, model, terminal, terminal.title, undefined, undefined, true)
             : Screen(h, model, terminal),
         files: filesRoot(model, terminal),
         ...(hasChanges ? { changes: () => Changes(h, model, terminal), changed: count } : {}),

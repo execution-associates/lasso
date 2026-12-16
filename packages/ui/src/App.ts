@@ -361,6 +361,8 @@ const BotSession = (
   h: Html.H<AppMessage>,
   model: AppModel,
   name: string,
+  /** Drawn inside its page's pane, where its asks can be left to the Asks tab. */
+  inPane = false,
 ): View.Content<AppMessage, never> => {
   const terminal = terminalOfBot(model.world.terminals, name)
   const bot = model.world.bots.find((one) => one.name === name)
@@ -382,6 +384,7 @@ const BotSession = (
         name,
         botRoute(name, "terminal"),
         starting ? `Starting ${name}…` : undefined,
+        inPane,
       )
     : h.p
         .class("empty px-4 py-6 text-13 text-muted")
@@ -4647,7 +4650,7 @@ export const App = Html.component({
                   main:
                     onTerminal && botTerminal
                       ? Screen(h, model, botTerminal)
-                      : BotChat(h, bot.name, session),
+                      : BotChat(h, bot.name, BotSession(h, model, bot.name, true)),
                   files: { host: bot.machine ?? null, root: bot.folder },
                 })
               : false
