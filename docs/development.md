@@ -411,7 +411,7 @@ granted to each caller.
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
   answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
-  `open_file`, `open_page`, `send_page`, `page_events` and `page_state`.
+  `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`.
   It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a

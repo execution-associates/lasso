@@ -360,6 +360,9 @@ describe("finding lasso", () => {
     expect(w.registered).toEqual([
       "open_file",
       "open_page",
+      "share",
+      "unshare",
+      "list_shares",
       "send_page",
       "page_events",
       "page_state",

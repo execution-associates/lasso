@@ -55,6 +55,7 @@ if [ "$what" != check ]; then
     echo "scripts/sandbox-postgres.sh could not start Postgres" >"$logs/postgres.log"
   fi
 fi
+job test test-mod '(cd mod && bunx --package @anthropic-ai/claude-code@2.1.348 claude plugin test .)'
 job test test-panes 'bun test mod/skills/panes'
 job test test-relay '(cd relay && go vet ./... && go test ./...)'
 job test test-desktop '(cd desktop/src-tauri && cargo test --locked)'
