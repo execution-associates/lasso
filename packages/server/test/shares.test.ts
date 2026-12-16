@@ -4,11 +4,79 @@ import { test, expect } from "bun:test"
 import { join } from "node:path"
 import { writeFileSync } from "node:fs"
 import { shareRoute } from "../src/api-shares.ts"
+import { setSettings } from "../src/server-settings.ts"
+import { shortLinks } from "../src/share-redirect.ts"
 import { setup } from "../src/share-setup.ts"
 import { pageEventsConfig } from "../src/pages.ts"
 import { EventDelivery } from "../src/event-delivery.ts"
 import { pageEventProvider } from "../src/page-events.ts"
 import { fixture, harness, wait, tls, host, email, cleanups } from "./share-fixture.ts"
+const account = "a".repeat(32)
+const expression =
+  '(http.host eq "lasso.example.test" and starts_with(http.request.uri.path, "/share/") and len(http.request.uri.path) ge 43)'
+for (const mode of ["create", "append", "adopt"]) {
+  test(`short links ${mode} one rule and remove only that rule`, async () => {
+    const { db, accounts, fake, calls, route } = await fixture()
+    await setSettings(db, {}, { LASSO_HOSTNAMES: "lasso.example.test,other.example.test" })
+    const other = { id: "other", expression: "unrelated" }
+    if (mode !== "create") {
+      fake.entry = true
+      fake.rules.push({ ...other })
+    }
+    if (mode === "adopt") fake.rules.push({ id: "manual", expression })
+    await setup(db, accounts, account, host, null)
+    await setup(db, accounts, account, host, null)
+    const rules = fake.rules.filter((r) => r.expression === expression)
+    expect(rules).toHaveLength(1)
+    expect(rules[0]!.ref).toMatch(/^lasso_share_/)
+    expect(rules[0]).toMatchObject({
+      ...(mode === "adopt" ? { id: "manual" } : {}),
+      enabled: true,
+      action: "redirect",
+      action_parameters: {
+        from_value: {
+          status_code: 302,
+          preserve_query_string: false,
+          target_url: {
+            expression:
+              'concat("https://share.example.test/", substring(http.request.uri.path, 7, 43), "/")',
+          },
+        },
+      },
+    })
+    expect(calls.filter((c) => c.startsWith("POST /zones/zone/rulesets"))).toHaveLength(
+      mode === "adopt" ? 0 : 1,
+    )
+    const slug = crypto.randomUUID()
+    const links = await shortLinks(db)
+    expect(links({ host, account, slug })).toEqual({
+      shortUrl: `https://lasso.example.test/share/${slug}`,
+    })
+    expect(links({ host: "site.example.test", account, slug })).toEqual({})
+    await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "outside.test" })
+    expect((await shortLinks(db))({ host, account, slug })).toEqual({})
+    expect((await route({ action: "remove", id: account })).ok).toBeTrue()
+    expect(fake.rules).toEqual(mode === "create" ? [] : [other])
+  })
+}
+
+test("Single Redirect permission is optional, including when token policies are unreadable", async () => {
+  const { db, accounts, fake, calls } = await fixture()
+  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  fake.redirects = false
+  const report = await (await accounts.api(account)).inspect(account)
+  expect(report.warnings.join(" ")).toContain(
+    "Zone › Single Redirect › Edit (Dynamic URL Redirects Write)",
+  )
+  await setup(db, accounts, account, host, null)
+  expect(calls.some((c) => c.includes("/rulesets"))).toBeFalse()
+  fake.unreadable = true
+  await setup(db, accounts, account, host, null)
+  expect(calls.some((c) => c.includes("/rulesets"))).toBeTrue()
+  expect(await db.get("SELECT 1 FROM share_hosts WHERE host=?", host)).toBeDefined()
+  expect((await shortLinks(db))({ host, account, slug: crypto.randomUUID() })).toEqual({})
+})
+
 test("Access stays first, tokens stay local, and setup checks permissions, host conflicts and mail", async () => {
   const { accounts, route, calls, fake, db, upload } = await fixture()
   const token = "test-only"
@@ -56,6 +124,8 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
 test("Inbox approval gates publishing, and local workerd carries guest events, state and revocation", async () => {
   const { db, origin, mail, shares, asks, page, id, events, state, messages, at, drop } =
     await harness()
+  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  await shares.prepare(account, host)
   const ask = async () =>
     (await shares.save(
       page,
@@ -77,6 +147,10 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   const row = (await shares.list(page))[0]!
   expect(row.error).toBeNull()
   expect(row.status).toBe("live")
+  expect(row.shortUrl).toBe(
+    "https://lasso.example.test/share/" + new URL(row.url).pathname.split("/")[1],
+  )
+  expect((await shares.all())[0]!.shortUrl).toBe(row.shortUrl)
   const base = origin + new URL(row.url).pathname
   const letters = await mail()
   expect(letters.length).toBe(1)

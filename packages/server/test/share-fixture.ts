@@ -24,12 +24,16 @@ afterEach(async () => {
 })
 export const host = "share.example.test",
   email = "guest@example.test"
+type Rule = { id: string; ref?: string; expression: string }
 export async function fixture() {
   const db = await memoryStore()
   cleanups.push(() => db.close())
   const calls: string[] = [],
     upload = { key: "", worker: "", metadata: "" },
     fake = {
+      entry: false,
+      redirects: true,
+      rules: [] as Rule[],
       taken: false,
       dns: false,
       foreign: false,
@@ -66,7 +70,10 @@ export async function fixture() {
                   "com.cloudflare.api.account.zone.*": "*",
                 },
               },
-              permission_groups: [{ name: "DNS Write" }],
+              permission_groups: [
+                { name: "DNS Write" },
+                ...(fake.redirects ? [{ name: "Dynamic URL Redirects Write" }] : []),
+              ],
             },
             {
               effect: "allow",
@@ -75,6 +82,38 @@ export async function fixture() {
             },
           ],
         })
+      if (path.startsWith("/zones/zone/rulesets")) {
+        if (!fake.redirects) return new Response(null, { status: 403 })
+        const root = "/zones/zone/rulesets"
+        const rules = fake.rules
+        const result = () => ok({ id: "entry", rules })
+        if (
+          path === root + "/phases/http_request_dynamic_redirect/entrypoint" &&
+          req.method === "GET"
+        )
+          return fake.entry ? result() : new Response(null, { status: 404 })
+        if (path === root && req.method === "POST" && !fake.entry) {
+          const body = (await req.json()) as { rules: Rule[]; phase: string; kind: string }
+          if (body.phase !== "http_request_dynamic_redirect" || body.kind !== "zone")
+            return new Response(null, { status: 400 })
+          fake.entry = true
+          rules.push(...body.rules.map((r) => ({ ...r, id: crypto.randomUUID() })))
+          return result()
+        }
+        if (path === root + "/entry/rules" && req.method === "POST") {
+          rules.push({ ...((await req.json()) as Rule), id: crypto.randomUUID() })
+          return result()
+        }
+        const index = rules.findIndex((r) => path === root + "/entry/rules/" + r.id)
+        if (index >= 0 && req.method === "PATCH") {
+          Object.assign(rules[index]!, await req.json())
+          return result()
+        }
+        if (index >= 0 && req.method === "DELETE") {
+          rules.splice(index, 1)
+          return result()
+        }
+      }
       if (path === "/zones") return ok([{ name: "example.test", id: "zone" }])
       if (path.endsWith("/subdomains"))
         return ok([{ name: "mail.example.test", enabled: fake.mail }])

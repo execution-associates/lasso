@@ -9,6 +9,7 @@ import type { AgentAsks, Asker } from "./agent-asks.ts"
 import type { DurableWork, ShareJob } from "./durable.ts"
 import { movePageTab, readUiState } from "./api-settings.ts"
 import { CfAccounts } from "./cf-accounts.ts"
+import { shortLinks } from "./share-redirect.ts"
 import { accountKey, setup, type Host } from "./share-setup.ts"
 import { digest, Edge, emailPattern, ShareLink } from "./share-edge.ts"
 import { inventory, publish, type Source } from "./share-publish.ts"
@@ -168,6 +169,7 @@ export class Shares {
     return rows.map((r) => ({ ...r, reason: shareErrorText(r.reason) }))
   }
   async all() {
+    const short = await shortLinks(this.db)
     const owners = await this.owners?.()
     return (await this.db.all<Row>(select + " ORDER BY page,page_id")).map((r) => ({
       page: r.page,
@@ -177,6 +179,7 @@ export class Shares {
       agentGone: !!owners && !owners.has(r.owner_ref),
       host: r.host,
       url: base(r),
+      ...short(r),
       visibility: clean(metadata(r.config)?.visibility) || "Unknown visibility",
       people: Object.keys(metadata(r.config)?.people ?? {}).length,
       status: r.status,
@@ -208,6 +211,7 @@ export class Shares {
       throw new ActionError(shareErrors.other)
   }
   async list(page: string, ref?: string) {
+    const short = await shortLinks(this.db)
     return Promise.all(
       (
         await this.db.all<Row>(
@@ -222,6 +226,7 @@ export class Shares {
         skipped: JSON.parse(r.skipped) as string[],
         ...config(r),
         url: base(r),
+        ...short(r),
         status: r.status,
         error: r.error ? shareErrorText(r.error) : null,
         version: r.version,
@@ -571,7 +576,12 @@ export class Shares {
     if (!pending || pending.generation !== generation) throw Error(shareErrors.refresh)
     if (asker) {
       this.background("publish:" + generation, () => this.process(pending))
-      return { status: "pending", page: id, url: base(pending) }
+      return {
+        status: "pending",
+        page: id,
+        url: base(pending),
+        ...(await shortLinks(this.db))(pending),
+      }
     }
     await this.process(pending)
     return this.list(page)

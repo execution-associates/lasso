@@ -2,6 +2,7 @@ import { shareErrors } from "@lasso/protocol"
 import type { Db } from "@lasso/chat-server/pg"
 import { randomBytes } from "node:crypto"
 import { CloudflareError, type CfAccounts } from "./cf-accounts.ts"
+import { setupRedirect, shareOrigin } from "./share-redirect.ts"
 import { readSecret } from "./secrets.ts"
 import manifest from "../../share/dist/manifest.json"
 import worker from "../../share/dist/worker.mjs" with { type: "text" }
@@ -27,6 +28,8 @@ export async function setup(
 ) {
   const cf = await accounts.api(account),
     root = "/accounts/" + account
+  const origin = await shareOrigin(db)
+  if (origin === host) throw Error(shareErrors.dns)
   const report = await cf.inspect(account)
   const zone = report.zones.find(
     (z) =>
@@ -149,5 +152,7 @@ export async function setup(
     sender,
     slug,
   )
+  if (origin && !slug && host.startsWith("share."))
+    await setupRedirect(db, cf, account, origin, host, install, report.zones)
   return zone.mail
 }

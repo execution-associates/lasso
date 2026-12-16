@@ -23,6 +23,7 @@ const Share = Schema.Struct({
   ...draft,
   id: S,
   url: S,
+  shortUrl: Schema.optionalKey(S),
   revision: Schema.optionalKey(S),
   skipped: Schema.optionalKey(strings),
   status: S,
@@ -105,7 +106,7 @@ export const loadShares = Command.make(
       }
     }),
 )
-const Copy = Command.make("share/copy", { args: { url: S } }, ({ url }) =>
+export const Copy = Command.make("share/copy", { args: { url: S } }, ({ url }) =>
   Effect.promise(async () => {
     try {
       await navigator.clipboard.writeText(url)
@@ -489,13 +490,13 @@ export const ShareDialog = Html.component({
                                 .class(fieldClass())
                                 .attr("aria-label", "Page link")
                                 .attr("readonly", "")
-                                .value(current.url),
+                                .value(current.shortUrl ?? current.url),
                               Button(h, {
                                 label: m.copied ? "Copied" : "Copy link",
                                 pending: m.busy === "copy",
                               })
                                 .disabled(!!m.busy)
-                                .on("click", M.Copy({ url: current.url })),
+                                .on("click", M.Copy({ url: current.shortUrl ?? current.url })),
                             ),
                             current.skipped?.length
                               ? note("Skipped · " + current.skipped.join(", "))
