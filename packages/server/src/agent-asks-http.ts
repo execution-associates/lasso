@@ -11,11 +11,14 @@
 // lasso reads which session that terminal runs.
 // `/api/agent-asks/mine/open` is what the mod's `/asks` pane lists: the asker's
 // open asks with their options, and its bot's when its terminal runs one.
+// `/api/agent-asks/mine/viewed` tells the mod whether a page of lasso shows its
+// asks (its Asks tab), which `/api/agent-asks/viewed` reports.
 // `/api/agent-asks` and `…/:id/answer|drop|reopen` are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
 import type { Terminal } from "@lasso/protocol"
 import { AgentAsks, AskError, lineOf, type Asker, type NewAsk } from "./agent-asks.ts"
+import type { AskViews } from "./ask-views.ts"
 import type { Tool } from "./mcp.ts"
 import { pageOf, titleOf } from "./push.ts"
 
@@ -38,6 +41,8 @@ export interface AgentAskDeps {
    * is chat's), and none for any other terminal: `/asks` in a bot's session.
    */
   readonly botAsks?: (address: string) => Promise<ReadonlyArray<unknown>>
+  /** Which terminals' asks a page of lasso has on screen (ask-views.ts). */
+  readonly views?: AskViews
 }
 
 /** The shape of a terminal's address: `t7`, `machine/t7`. */
@@ -233,6 +238,21 @@ export async function serveAgentAsks(
       }
       return json({ asks: await asks.listOpen() })
     }
+    // A page says which terminal's asks its Asks tab shows now, or none.
+    if (parts.length === 1 && parts[0] === "viewed" && method === "POST") {
+      const b = await body(request)
+      const viewer = typeof b.viewer === "string" ? b.viewer : ""
+      const terminal = b.terminal === null ? null : String(b.terminal ?? "")
+      if (terminal !== null && !terminalRule.test(terminal)) {
+        throw new AskError("terminal is a terminal's address, or null")
+      }
+      try {
+        deps.views?.mark(viewer, terminal)
+      } catch (error) {
+        throw new AskError(error instanceof Error ? error.message : "bad viewer")
+      }
+      return json({ ok: true })
+    }
     if (parts.length === 2 && parts[0] !== "mine" && method === "POST") {
       const [id, verb] = parts as [string, string]
       if (verb === "answer") {
@@ -329,7 +349,18 @@ export async function serveAgentAsks(
     if (parts.length === 2 && parts[1] === "open" && method === "GET") {
       return json({
         asks: [...(await asks.openOf(asker)), ...((await deps.botAsks?.(asker.address)) ?? [])],
+        viewed: deps.views?.viewed(asker.address) ?? false,
       })
+    }
+    // Whether a page of lasso shows the asker's asks: answers once that is not
+    // `known` (0 or 1), or after `timeout` seconds (20).
+    if (parts.length === 2 && parts[1] === "viewed" && method === "GET") {
+      const known = url.searchParams.get("known") === "1"
+      const wait = seconds(url.searchParams.get("timeout"), 20) * 1000
+      const viewed = deps.views
+        ? await deps.views.wait(asker.address, known, wait, request.signal)
+        : false
+      return json({ viewed })
     }
     if (
       parts.length === 3 &&
@@ -544,6 +575,82 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
             state: args.state === undefined ? undefined : String(args.state),
           }),
         }),
+    },
+  ]
+}
+
+/**
+ * The person's side of agents' asks on `/mcp`, which is the admin's alone:
+ * what the Inbox shows beside chat's asks (chat_ask_list), and the UI's
+ * answer, drop and reopen. ask_user's tools only reach the caller's own asks.
+ */
+export function inboxAskTools(deps: Pick<AgentAskDeps, "asks">): ReadonlyArray<Tool> {
+  const text = (out: unknown) => JSON.stringify(out, null, 2)
+  const idOnly = {
+    type: "object",
+    properties: { ask_id: { type: "string" } },
+    required: ["ask_id"],
+    additionalProperties: false,
+  }
+  return [
+    {
+      name: "agent_ask_list",
+      description:
+        "Every agent's filed asks (ask_user from any agent or session), not only yours: the Inbox's asks beside bots' (chat_ask_list); blocked agents' dialogs with no ask are list_agents'. open (the default, oldest first, with dismissals still inside their undo) or closed (settled in the last days, newest first).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          state: { type: "string", enum: ["open", "closed"] },
+          days: { type: "number", description: "For closed: how far back, 1 to 90 (7)." },
+          limit: { type: "number", description: "For closed: at most this many (100)." },
+        },
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const state = args.state ?? "open"
+        if (state !== "open" && state !== "closed") throw new AskError("state is open or closed")
+        if (state === "open") return text({ asks: await deps.asks.listOpen() })
+        const days = Number(args.days ?? 7)
+        const limit = Number(args.limit ?? 100)
+        if (!(days > 0 && days <= 90)) throw new AskError("days is from 1 to 90")
+        if (!(limit >= 1)) throw new AskError("limit is 1 or more")
+        return text({ asks: await deps.asks.listClosed(days, limit) })
+      },
+    },
+    {
+      name: "agent_ask_answer",
+      description:
+        "Answer any agent's ask for the person, as the Inbox does: choice (an option's id) or other (their own words), exactly one. The agent hears of it. A permission prompt's ask is answered in its terminal (answer_permission).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          ask_id: { type: "string" },
+          choice: { type: "string" },
+          other: { type: "string" },
+        },
+        required: ["ask_id"],
+        additionalProperties: false,
+      },
+      run: async (args) =>
+        text({
+          ask: await deps.asks.answer(String(args.ask_id ?? ""), {
+            choice: optionalString(args.choice, "choice"),
+            other: optionalString(args.other, "other"),
+          }),
+        }),
+    },
+    {
+      name: "agent_ask_drop",
+      description:
+        "Dismiss any agent's ask without answering, as the Inbox does; agent_ask_reopen undoes it until reopen_until.",
+      inputSchema: idOnly,
+      run: async (args) => text({ ask: await deps.asks.drop(String(args.ask_id ?? "")) }),
+    },
+    {
+      name: "agent_ask_reopen",
+      description: "Undo agent_ask_drop while its undo window is open.",
+      inputSchema: idOnly,
+      run: async (args) => text({ ask: await deps.asks.reopen(String(args.ask_id ?? "")) }),
     },
   ]
 }

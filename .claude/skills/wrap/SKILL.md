@@ -91,6 +91,16 @@ scripts/publish-mod.sh            # --minor when this release is minor or major
 
 It runs the mod's tests, says `nothing changed` and publishes nothing when `mod/` matches the published copy, and otherwise pushes the next mod version to the marketplace. Report the mod version it printed with the release.
 
+## 6c. Publish the Mac app
+
+The release workflow attaches the desktop app for Windows and Linux. The Mac build is signed and notarized on minime. From this checkout, once the release exists:
+
+```bash
+desktop/scripts/publish-mac.sh <version>
+```
+
+It takes a few minutes (two notarizations) and waits for the workflow's `updater-json` job to write `latest.json` for Windows and Linux before adding the Mac to it. When minime is unreachable, say so in the report and carry on: the release stands without the Mac build, and the script can run later.
+
 ## 7. Release the lock and close
 
 Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.

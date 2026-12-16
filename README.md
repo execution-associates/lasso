@@ -155,6 +155,18 @@ Chat, without the tap. Lasso loads an extension for that run only. When omp
 asks a question, answer in the Inbox or the terminal, whichever is handy.
 Forms the Inbox can't represent stay in the terminal.
 
+### The desktop app
+
+Lasso is also a desktop app for macOS, Windows and Linux: a window on your
+lasso that stays in the tray when closed, shows the Inbox as native
+notifications, opens `lasso://` links and updates itself. It needs a lasso
+running somewhere it can reach (its Cloudflare Access address, or one on this
+machine or your tailnet); it asks which on first launch.
+
+- macOS (Apple silicon and Intel, signed and notarized): [Lasso.dmg](https://github.com/execution-associates/lasso/releases/latest/download/Lasso.dmg)
+- Windows: [Lasso-windows-x64-setup.exe](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-windows-x64-setup.exe) (not yet signed: SmartScreen asks once)
+- Linux: [AppImage](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-x86_64.AppImage) or [.deb](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-amd64.deb)
+
 ### Streaming Chat: the tap
 
 Claude Code writes a reply to its transcript only once the reply is whole, so

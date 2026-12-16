@@ -35,6 +35,7 @@ job check tsc-server '(cd packages/server && bunx tsc -p .)'
 job check tsc-ui '(cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)'
 job check tsc-chat '(cd packages/chat && bunx tsc -p .)'
 job check tsc-panes 'bunx tsc -p mod/skills/panes'
+job check desktop '(cd desktop/src-tauri && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings)'
 job check lint 'bunx oxlint && bunx oxfmt --check && test -z "$(gofmt -l relay)" && (cd relay && go vet ./...)'
 # The first test in a run to open a database builds the template every test's
 # database is copied from (every migration, a few seconds), and the
@@ -53,6 +54,7 @@ if [ "$what" != check ]; then
 fi
 job test test-panes 'bun test mod/skills/panes'
 job test test-relay '(cd relay && go vet ./... && go test ./...)'
+job test test-desktop '(cd desktop/src-tauri && cargo test --locked)'
 job test test-ui '(cd packages/ui && bun run test)'
 wait
 

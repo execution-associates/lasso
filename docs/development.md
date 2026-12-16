@@ -11,6 +11,10 @@ granted to each caller.
 ## Layout
 
 - `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
+  `notice.ts` is what lasso notifies the person of and in which words, for the
+  server's Web Push and the desktop app alike.
+- `desktop`: the desktop app (Tauri 2, Rust in `src-tauri`), a window on a
+  lasso server; see [The desktop app](#the-desktop-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It
   uses the Claude Agent SDK for agents on API credits and the MCP SDK for
   upstream OAuth.
@@ -62,7 +66,12 @@ granted to each caller.
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
-    tools too. A dismissal reads open to the agent until its undo has run out.
+    tools too; they reach only the caller's own asks. The person's side is on
+    `/mcp` too (`inboxAskTools`): `agent_ask_list` lists every agent's asks as the
+    Inbox holds them, and `agent_ask_answer`, `agent_ask_drop` and
+    `agent_ask_reopen` settle them as the Inbox does. Bots' asks are chat's
+    (`chat_ask_list`); the Inbox shows both, with blocked agents' dialogs and
+    bots that are down. A dismissal reads open to the agent until its undo has run out.
     `GET /api/agent-asks/mine/open` lists what the person can answer from the
     asker's own session, with each ask's options: its open asks, and for a
     terminal that runs a bot that bot's open chat asks too. The mod's `/asks`
@@ -782,6 +791,73 @@ started here get this checkout's `mod/` for their session, ahead of any
 installed copy. Start a new agent from the dev page to try draft handoff:
 existing agents still connect to the server that started them. A server
 change that production should run still needs a deploy.
+
+## The desktop app
+
+`desktop/` is a Tauri 2 app: one window that shows a lasso server's own UI,
+for macOS, Windows and Linux. It carries no UI of its own except
+`desktop/connect/index.html`, the page that asks which lasso to open (a
+Cloudflare Access address over https, or http on loopback, `.local` or the
+tailnet) and remembers the recent ones (`servers.json` in the app's config
+folder). Everything else is the server's page.
+
+- **What a page may ask of it.** The window's page is remote, so the app adds
+  a capability at runtime for the chosen server's origin only (`grant` in
+  `src-tauri/src/lib.rs`): notifications and the `desktop_info` and
+  `switch_server` commands. The connect page alone may call `servers`,
+  `connect` and `forget` (`capabilities/connect.json`). `build.rs` gives each
+  app command its own permission.
+- **Notifications.** A webview has no service worker, so Web Push cannot
+  reach it. The UI raises the Inbox itself there (`packages/ui/src/desktop.ts`):
+  each Inbox item that entered after the page opened, of a kind chosen for
+  "This app" in Settings › Notifications (kept in the page's local storage),
+  in `inboxNotice`'s words, while the window is not focused. Closing the
+  window hides it to the tray, so the page keeps running and notifying; Quit
+  (tray, ⌘Q) ends it. `agent_notify` and `bot_recovered` are not Inbox items,
+  so they reach phones and browsers only. A raised notification is not
+  withdrawn when its item leaves the Inbox, and clicking one brings the app
+  forward without opening the item (the notification plugin's desktop side
+  does neither).
+- **Links.** A link that opens a new window goes to the default browser.
+  `lasso://<path>` opens that path on the current server, and only there:
+  a link that would leave the server opens its root (`on_server`). The window reports
+  a browser's user agent (plus `Lasso/<version>`), so Access's identity
+  provider does not refuse it as an embedded view.
+- **Version.** `tauri.conf.json` reads lasso's version from `package.json`;
+  every lasso release is an app release.
+- **Updates.** The updater reads
+  `releases/latest/download/latest.json` at launch and every six hours, and
+  installs a newer version for the next launch. Its public key is in
+  `tauri.conf.json`; the private key is `LASSO_DESKTOP_UPDATER_KEY` (and
+  `_PASSWORD`) in minime's fnox and the repository's
+  `TAURI_SIGNING_PRIVATE_KEY` secret. Without it a build still runs, with
+  `tauri.no-updater.conf.json`, and makes no update archive.
+
+```sh
+mise run check                 # includes cargo fmt --check and clippy for desktop/
+mise run test                  # includes cargo test
+mise run desktop:dev           # build a debug app on minime and open it there
+mise run desktop:release -- <version> --no-upload   # a signed, notarized build, kept in desktop/dist
+```
+
+The sandbox builds the Linux side for the checks (`scripts/sandbox-desktop.sh`:
+Rust, WebKitGTK). Releases:
+
+- **Windows and Linux**: the release workflow's `desktop` job
+  (`tauri-action`) attaches the NSIS installer, MSI, AppImage and .deb and
+  their update signatures, plus copies under names without the version for
+  the README's links; then the `updater-json` job writes `latest.json` from
+  those signatures, once. Windows builds are not code-signed.
+- **macOS**: `desktop/scripts/publish-mac.sh <version>` from titan syncs
+  `desktop/` and `package.json` to minime
+  (`/Volumes/External/minime/src/lasso-tauri`) and runs
+  `desktop/scripts/release-mac.sh` there: a universal build, signed with the
+  Developer ID (Recap's certificate, team JF4UNR89NW, imported from fnox into
+  a keychain made for the run), notarized with the App Store Connect key and
+  stapled; then the DMG, signed, notarized and stapled too. It attaches
+  `Lasso-<version>.dmg`, `Lasso.dmg` and the update archive, and adds the
+  Mac to the release's `latest.json` once it names Windows and Linux. The wrap skill runs it. No GitHub
+  runner reaches the Mac: the repository is public.
 
 ## Deploying
 

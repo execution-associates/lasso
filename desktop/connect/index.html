@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lasso</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #1b0a2c;
+        --surface: #140820;
+        --line: rgba(255, 255, 255, 0.1);
+        --muted: rgba(255, 255, 255, 0.55);
+        --text: rgba(255, 255, 255, 0.92);
+        --accent: #f4a35c;
+        --error: #ff8a80;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(
+          120% 80% at 50% 0%,
+          #2a1240 0%,
+          var(--ink) 55%,
+          var(--surface) 100%
+        );
+        color: var(--text);
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      main {
+        width: min(420px, calc(100vw - 48px));
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header img {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      form {
+        display: flex;
+        gap: 8px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        padding: 10px 12px;
+        font: inherit;
+        font-size: 14px;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        outline: none;
+        -webkit-user-select: text;
+        user-select: text;
+      }
+      input:focus {
+        border-color: var(--accent);
+      }
+      button {
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
+        border-radius: 8px;
+        border: 1px solid transparent;
+      }
+      .go {
+        padding: 10px 16px;
+        background: var(--accent);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .go:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      .error {
+        color: var(--error);
+        min-height: 1.5em;
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        border-top: 1px solid var(--line);
+      }
+      li {
+        display: flex;
+        align-items: center;
+        border-bottom: 1px solid var(--line);
+      }
+      li .open {
+        flex: 1;
+        min-width: 0;
+        text-align: left;
+        padding: 10px 4px;
+        background: none;
+        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      li .open:hover,
+      li .open:focus-visible {
+        color: var(--accent);
+      }
+      li .forget {
+        padding: 6px 8px;
+        background: none;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      li .forget:hover {
+        color: var(--text);
+      }
+      .recent-label {
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="lasso-icon.png" alt="" />
+        <h1>Which lasso?</h1>
+      </header>
+      <p>
+        The address of the lasso to open: its Cloudflare Access name, or one on this machine or your
+        tailnet.
+      </p>
+      <form id="connect">
+        <input
+          id="address"
+          type="text"
+          inputmode="url"
+          autocomplete="url"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="lasso.example.com"
+          aria-label="Lasso address"
+          required
+        />
+        <button class="go" type="submit">Open</button>
+      </form>
+      <p class="error" id="error" role="alert"></p>
+      <section id="recent" hidden>
+        <div class="recent-label">Recent</div>
+        <ul id="servers"></ul>
+      </section>
+    </main>
+    <script>
+      // The app's own commands (desktop/src-tauri/src/lib.rs): servers,
+      // connect, forget. This page is the only one that may call them.
+      const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args)
+      const form = document.getElementById("connect")
+      const address = document.getElementById("address")
+      const error = document.getElementById("error")
+      const go = form.querySelector(".go")
+
+      const open = async (value) => {
+        error.textContent = ""
+        go.disabled = true
+        try {
+          await invoke("connect", { address: value })
+        } catch (reason) {
+          error.textContent = String(reason)
+          go.disabled = false
+        }
+      }
+
+      const show = (saved) => {
+        const list = document.getElementById("servers")
+        list.replaceChildren(
+          ...saved.recent.map((origin) => {
+            const item = document.createElement("li")
+            const button = document.createElement("button")
+            button.className = "open"
+            button.type = "button"
+            button.textContent = origin.replace(/\/$/, "")
+            button.addEventListener("click", () => open(origin))
+            const forget = document.createElement("button")
+            forget.className = "forget"
+            forget.type = "button"
+            forget.textContent = "Forget"
+            forget.setAttribute("aria-label", `Forget ${button.textContent}`)
+            forget.addEventListener("click", async () =>
+              show(await invoke("forget", { address: origin })),
+            )
+            item.append(button, forget)
+            return item
+          }),
+        )
+        document.getElementById("recent").hidden = saved.recent.length === 0
+      }
+
+      form.addEventListener("submit", (event) => {
+        event.preventDefault()
+        open(address.value)
+      })
+      invoke("servers").then((saved) => {
+        show(saved)
+        if (saved.current) address.value = saved.current.replace(/\/$/, "")
+        address.focus()
+        address.select()
+      })
+    </script>
+  </body>
+</html>

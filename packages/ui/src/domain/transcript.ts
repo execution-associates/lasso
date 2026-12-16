@@ -187,6 +187,25 @@ const editDiff = (input: Json): { diff: string; added: number; removed: number }
   return { diff: out.join("\n"), added, removed }
 }
 
+/** A file plan mode writes its plan to: `~/.claude/plans/<name>.md`. */
+const isPlanFile = (path: string) => /\/\.claude\/plans\/[^/]+\.md$/.test(path)
+
+/** A file's text after an Edit or MultiEdit, its replacements made in order. */
+const applyEdits = (text: string, input: Json): string => {
+  const edits: ReadonlyArray<Json> = Array.isArray(input.edits)
+    ? input.edits.filter(isObject)
+    : [input]
+  let out = text
+  for (const edit of edits) {
+    const before = str(edit.old_string) ?? ""
+    const after = str(edit.new_string) ?? ""
+    if (before === "") continue
+    out =
+      edit.replace_all === true ? out.split(before).join(after) : out.replace(before, () => after)
+  }
+  return out
+}
+
 const interruptedText = /^\[Request interrupted by user/
 
 /**
@@ -291,6 +310,9 @@ export const chatOfRecords = (
   // SendMessage that resumes a finished subagent starts it running again.
   const agents = new Map<string, { readonly name?: string; readonly text?: string }>()
   const sends = new Map<string, string>()
+  // Plan mode's plan file as its Write and Edits left it: newer Claude Code
+  // calls ExitPlanMode with no input, the plan only in that file.
+  let plan: { path: string; text: string } | undefined
   const finish = (at: number | undefined, summary: string) => {
     if (at === undefined || events[at]?.kind !== "task") return
     events[at] = { ...events[at], done: true, summary }
@@ -534,7 +556,15 @@ export const chatOfRecords = (
           if (text.trim() !== "") push({ kind: "thinking", text })
         } else if (block.type === "tool_use") {
           const name = str(block.name) ?? "Tool"
-          const input = isObject(block.input) ? block.input : {}
+          const given = isObject(block.input) ? block.input : {}
+          const path = str(given.file_path) ?? ""
+          if (name === "Write" && isPlanFile(path)) plan = { path, text: str(given.content) ?? "" }
+          else if ((name === "Edit" || name === "MultiEdit") && plan?.path === path)
+            plan = { path, text: applyEdits(plan.text, given) }
+          const input =
+            name === "ExitPlanMode" && str(given.plan) === undefined && plan
+              ? { ...given, plan: plan.text }
+              : given
           const id = str(block.id) ?? ""
           if (name === "TodoWrite") {
             push({ kind: "todos", todos: todosOf(Array.isArray(input.todos) ? input.todos : []) })
