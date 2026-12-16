@@ -271,6 +271,8 @@ export const Bot = Schema.Struct({
         reason: Schema.NullOr(Schema.String),
         since: Schema.NullOr(Schema.String),
         down: Schema.Boolean,
+        /** This outage was dismissed from the Inbox: it stays out until the next. */
+        dismissed: Schema.optional(Schema.Boolean),
       }),
     ),
   ),

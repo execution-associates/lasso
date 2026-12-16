@@ -1,5 +1,5 @@
 // Bot liveness alerts as actions (alerts.ts): each an `/api` route and an MCP
-// tool: hold_bot, release_bot, list_bot_alerts, list_alert_channels,
+// tool: hold_bot, release_bot, dismiss_bot_alert, list_bot_alerts, list_alert_channels,
 // create/update/delete/test_alert_channel.
 // Secrets go in and never come out: a channel lists `secrets_set`.
 import { Schema } from "effect"
@@ -222,6 +222,15 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
       path: "bots/:name/hold",
       input: S.Struct({ name: S.String }),
       run: ({ name }) => guard(async () => ({ ok: true, hold: await alerts.release(name) })),
+    }),
+    action({
+      name: "dismiss_bot_alert",
+      description:
+        "Dismiss a bot's current outage from the Inbox and the person's devices. Its alerts to channels, its heartbeat and lasso keeping it running are unchanged; the next outage shows again. dismissed: false when it is not alerted down.",
+      method: "POST",
+      path: "bots/:name/dismiss",
+      input: S.Struct({ name: S.String }),
+      run: ({ name }) => guard(async () => ({ ok: true, ...(await alerts.dismiss(name)) })),
     }),
   ]
 }

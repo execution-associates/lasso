@@ -1110,6 +1110,21 @@ export class Alerts {
     return holdView(until, reason, this.now())
   }
 
+  /**
+   * Takes the bot's current outage out of the Inbox (and so off the person's
+   * devices). Its alerts and its restarts go on; the next outage shows again.
+   */
+  async dismiss(bot: string): Promise<{ dismissed: boolean }> {
+    await this.botAlerts(bot)
+    const st = await this.stateOf(bot)
+    if (!st?.down) return { dismissed: false }
+    await this.db.run(
+      "UPDATE bot_alert_state SET dismissed = down_since WHERE bot = ? AND down = 1",
+      bot,
+    )
+    return { dismissed: true }
+  }
+
   async release(bot: string): Promise<HoldInfo> {
     await this.botAlerts(bot)
     await this.db.run("UPDATE bots SET hold_until = 0, hold_reason = NULL WHERE name = ?", bot)
