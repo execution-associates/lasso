@@ -419,6 +419,8 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           return !same || !folder
         })
         if (revoke) (await pageTokens(deps.store)).revoke(owner.page, id)
+        // A share the person made while this agent was gone comes back to it.
+        await deps.shares?.reclaim(owner.page, id, owner.identity)
         const shown = deps.files.open({
           path: full,
           host,

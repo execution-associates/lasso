@@ -1,6 +1,6 @@
 import { libraryActions } from "./library.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { docScope, Shares } from "./shares.ts"
+import { docScope, personOwner, Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
@@ -1140,7 +1140,8 @@ shares.identity = (page) => {
 shares.owners = async () => {
   const current = fleet.snapshot()
   if (!current.connected) return undefined
-  const refs = new Set(bots.names().map((name) => "bot:" + name))
+  // The person owns the shares they made of pages whose agent had ended.
+  const refs = new Set([personOwner, ...bots.names().map((name) => "bot:" + name)])
   for (const t of current.terminals)
     if (t.live) {
       const owner = pageOwnerAt(current.terminals, t.address)
