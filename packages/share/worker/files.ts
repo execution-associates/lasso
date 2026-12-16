@@ -308,7 +308,7 @@ export class Files {
         )
       return new Response(object.body, { headers, status: range ? 206 : 200 })
     }
-    const secret = await this.bridgeSecret(token!, session ?? "")
+    const secret = await this.bridgeSecret(token!, pub ? "" : (session ?? ""))
     return new Response(
       injectStream(
         object.body,

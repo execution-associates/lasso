@@ -355,7 +355,7 @@ export class Share extends DurableObject<Env> {
     const pub = c.visibility === "public"
     const cap = await this.files.token(c.base, live.version, session),
       token = pub ? await this.files.token(c.base, live.version, "") : cap
-    const secret = await this.files.bridgeSecret(token, session)
+    const secret = await this.files.bridgeSecret(token, pub ? "" : session)
     const v = this.guests.viewer(session)
     if (!v || ws.readyState !== 1 || live.version !== this.files.live()?.version) return
     if (v.role !== "anonymous") this.files.remember(cap, session)

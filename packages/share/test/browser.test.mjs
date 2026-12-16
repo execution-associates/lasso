@@ -10,6 +10,7 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
   const folder = {
     "index.html":
       '<!doctype html><button>Save</button><script type="module" src="app.js"></script>',
+    "other.html": `<!doctype html><script>lasso.emit("pick",{label:"sub"})</script>`,
     "app.js": `const b=document.querySelector('button');b.textContent=localStorage.getItem('answer')||'Save';b.onclick=async()=>{localStorage.setItem('answer','saved');const label=await lasso.state.get('ls:answer',{scope:'mine'});lasso.emit('pick',{label})}`,
   }
   await x.publish("board", folder)
@@ -138,6 +139,11 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     await x.setup("board", { visibility: "public", people: {} })
     await page.reload()
     await page.waitForSelector("iframe")
+    const publicPage = await frameWith("Save again")
+    await publicPage.evaluate(() => {
+      location.href = "other.html"
+    })
+    assert.equal((await link.next("event")).data.label, "sub")
     await Promise.all([page.waitForNavigation(), x.api("board", "signout")])
     await page.waitForSelector("iframe")
     assert.ok(await page.evaluate(() => document.querySelector("form").hidden))
