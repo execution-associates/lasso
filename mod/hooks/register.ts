@@ -66,6 +66,12 @@ const LOOPBACK = "http://127.0.0.1:8390"
 
 /** A lasso this session reaches over HTTP: its address, or null when there is none. */
 let local: string | null = null
+/**
+ * The model gateway in its own process (`lasso llm`) on this machine, as lasso
+ * gave it (LASSO_LLM_URL), or null: a subagent's model is asked there, so a
+ * lasso restart does not cut it off.
+ */
+let llm: string | null = null
 /** When the connector last did not answer; it is not tried again for a while. */
 let connectorDownAt = 0
 /** The name the lasso connector answered by, once found. */
@@ -159,6 +165,12 @@ async function localLasso($: EngineInterface): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/** `lasso llm` on this machine, as lasso gave it: only lasso knows it reads lasso's own database. */
+async function givenLlm($: EngineInterface): Promise<string | null> {
+  const given = (await trimmed($.env.get("LASSO_LLM_URL"))).replace(/\/+$/, "")
+  return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(given) ? given : null
 }
 
 // ---- asks (asks.ts), over a lasso on this machine
@@ -1545,6 +1557,7 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   connectorRefusal = ""
   notLassoAt = 0
   local = await localLasso($).catch(() => null)
+  llm = local && gatewayHere() ? await givenLlm($).catch(() => null) : null
   relayReadAt = 0
   trace.length = 0
   traceFrom = Date.now()
@@ -1600,7 +1613,22 @@ export const register: Register = (on) => {
   on("http.fetch", async ($, e, next) => {
     if (next.origin?.plugin !== "engine") return next(e)
     // No lasso on this machine: a subagent's model is asked through the connector.
-    const gateway = gatewayHere() ?? (relayReadAt ? relayed($).send : null)
+    const here = gatewayHere()
+    if (here) {
+      const service = llm
+      const up = async () => {
+        try {
+          return (await $.http.fetch(`${service}/healthz`, { method: "GET" })).status === 200
+        } catch {
+          return false
+        }
+      }
+      return routeModel(service ?? here, workers.models, e, (event) => next(event), {
+        url: here,
+        up,
+      })
+    }
+    const gateway = relayReadAt ? relayed($).send : null
     return gateway ? routeModel(gateway, workers.models, e, (event) => next(event)) : next(e)
   })
   on("tool.describe", { tool: /^mcp__lasso-chat__/ }, onToolDescribe)

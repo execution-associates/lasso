@@ -83,6 +83,40 @@ test("only an explicit gateway handoff reuses the original connection", async ()
   expect(failure.value.status).toBe(503)
 })
 
+test("a model goes to lasso llm while it is up, to lasso's own gateway when it is down, and is sent once", async () => {
+  const service = "http://127.0.0.1:8381"
+  const asked: string[] = []
+  let isUp = false
+  const fallback = { url: local, up: async () => isUp }
+  const answer = async (event: { url: string }) => {
+    asked.push(event.url)
+    return { value: { status: 200 } }
+  }
+  expect((await routeModel(service, models, request, answer, fallback)).value.status).toBe(200)
+  expect(asked).toEqual([`${local}/llm/v1/messages?beta=true`])
+
+  asked.length = 0
+  isUp = true
+  await routeModel(service, models, request, answer, fallback)
+  expect(asked).toEqual([`${service}/llm/v1/messages?beta=true`])
+
+  // A reset after sending: the provider may have the request already.
+  asked.length = 0
+  const reset = await routeModel(
+    service,
+    models,
+    request,
+    async (event) => {
+      asked.push(event.url)
+      isUp = false
+      throw new Error("connection reset")
+    },
+    fallback,
+  )
+  expect(reset.value.status).toBe(503)
+  expect(asked).toEqual([`${service}/llm/v1/messages?beta=true`])
+})
+
 test("with no lasso on the machine, a request goes through the connector: only its path and body, asked after until answered", async () => {
   const calls: unknown[] = []
   const answers = [
