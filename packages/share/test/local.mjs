@@ -27,7 +27,10 @@ export async function local(t, upload) {
     ],
     bindings: {
       ACCOUNT_KEY: key.toString("hex"),
-      HOSTS: { "solo.test": { slug: "solo", from: "share@mail.solo.test" } },
+      HOSTS: {
+        "shared.test": { slug: null, from: null },
+        "solo.test": { slug: "solo", from: "share@mail.solo.test" },
+      },
       INSTALL_ID: "01234567",
     },
     durableObjects: { SHARES: { className: "Share", useSQLite: true } },

@@ -870,3 +870,10 @@ test("ten earlier requests block a listed email for the day with an identical re
     [other],
   )
 })
+test("shared hosts canonicalize any slug without checking existence", async (t) => {
+  const x = await local(t)
+  const r = await x.fetch("https://shared.test/unknown?q=1", { redirect: "manual" })
+  assert.equal(r.status, 308)
+  assert.equal(r.headers.get("location"), "https://shared.test/unknown/?q=1")
+  assert.notEqual((await x.fetch("https://solo.test/unknown", { redirect: "manual" })).status, 308)
+})

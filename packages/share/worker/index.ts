@@ -42,7 +42,17 @@ export default {
     try {
       const url = new URL(req.url),
         target = route(url, env)
-      if (!target || url.protocol !== "https:") return fail()
+      if (url.protocol !== "https:") return fail()
+      // Canonicalize before looking up a share so existence stays private.
+      if (
+        Object.hasOwn(env.HOSTS, url.host) &&
+        env.HOSTS[url.host]?.slug === null &&
+        /^\/[a-z0-9-]{1,63}$/.test(url.pathname)
+      ) {
+        url.pathname += "/"
+        return Response.redirect(url.href, 308)
+      }
+      if (!target) return fail()
       return await env.SHARES.getByName(target.slug).fetch(req)
     } catch (error) {
       return internal(error)
