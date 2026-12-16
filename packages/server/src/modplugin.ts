@@ -1,8 +1,5 @@
-// Whether the person has the lasso mod as a plugin: installed from a marketplace
-// that lists it as `lasso` (the Execution Associates one), or synced from their
-// claude.ai account's plugins. When they do, Claude Code loads it in every
-// session and lasso does not also hand it `--plugin-dir`, which would load a
-// second copy. Read from Claude Code's own files, cached for a minute.
+// An enabled lasso plugin supplies the hooks itself. Loading the bundled mod
+// as well would run each hook twice. Cache the local check for one minute.
 import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -21,7 +18,7 @@ export interface ModPluginOptions {
 const readJson = async (file: string): Promise<unknown> =>
   JSON.parse(await readFile(file, "utf8").catch(() => "null"))
 
-/** The account's synced plugins (`plugins/synced/<account>/manifest.json`) list one named lasso. */
+/** Check every account manifest for a plugin named lasso. */
 async function syncedFromAccount(claudeDir: string): Promise<boolean> {
   const root = join(claudeDir, "plugins", "synced")
   for (const account of await readdir(root).catch(() => [] as string[])) {
@@ -33,11 +30,7 @@ async function syncedFromAccount(claudeDir: string): Promise<boolean> {
   return false
 }
 
-/**
- * True when a `lasso@<marketplace>` plugin is installed at user scope, or the
- * account syncs one (`lasso@synced`), and it is not turned off in the user's
- * settings (`enabledPlugins` false).
- */
+/** A user or account installation counts unless explicitly disabled. */
 export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
   try {
     const installed = (await readJson(join(claudeDir, "plugins", "installed_plugins.json"))) as {

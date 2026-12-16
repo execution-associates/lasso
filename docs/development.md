@@ -416,16 +416,16 @@ granted to each caller.
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a
   dialog's asks through the person's lasso connector.
-  `mod/README.md` describes it. It is published to the Execution Associates
-  marketplace (`execution-associates/claude-plugins`, as `plugins/lasso`) by
-  `scripts/publish-mod.sh [--minor|--major] [--dry-run]`, which syncs it into a
-  clone outside this tree (`MARKETPLACE_DIR`, default `~/projects/claude-plugins`),
-  bumps the version, validates, and commits to that repo's main, which publishes
-  it; when `mod/` matches the published copy it publishes nothing. `/wrap` runs
-  it on every release: sessions with the synced plugin never see `mod/` itself. Lasso gives a local Claude Code agent or bot `--plugin-dir <mod>` unless
-  the person has the `lasso` plugin enabled, installed at user scope
-  (`~/.claude/plugins/installed_plugins.json`) or synced from their claude.ai
-  account (`~/.claude/plugins/synced/*/manifest.json`), read once a minute.
+  `mod/README.md` describes it. Lasso passes `--plugin-dir <mod>` when it
+  starts, forks or resumes a Claude Code agent and when it starts or restarts
+  a bot. An enabled `lasso` plugin takes precedence so hooks run once.
+  `ModPlugin` checks local user installations and account manifests once a minute.
+  On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
+  check plugin settings and `~/.lasso/mod/<digest>` in one call. Any enabled
+  installation there, including a project installation, suppresses the flag.
+  On a cache miss, lasso sends the bundle and the target renames a complete
+  directory into place. Other sessions may still use earlier digests. If the
+  check or transfer fails, the session starts without the flag.
 - `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
   sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
@@ -830,9 +830,9 @@ loops, which hold their own lock. It shares production's tap too (its
 socket is in the same state folder), so an agent it starts streams when
 `lasso-tap.service` runs; `lasso tap` from the checkout stands in for it. It reads production's settings from that
 database (Settings › Server), never bringing any in, and never takes its Access
-or bots listeners. Bots keep talking to production. Local Claude Code agents
-started here get this checkout's `mod/` for their session, ahead of any
-installed copy. Start a new agent from the dev page to try draft handoff:
+or bots listeners. Bots keep talking to production. Claude Code agents
+started here get this checkout's `mod/` unless the person has the `lasso`
+plugin enabled. Start a new agent from the dev page to try draft handoff:
 existing agents still connect to the server that started them. A server
 change that production should run still needs a deploy.
 

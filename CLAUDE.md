@@ -12,6 +12,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 - `tsc` here is ts-rust (`typescript` in `package.json` is `@tsc-rs/typescript`, pinned), a Rust port of the TypeScript 7 compiler: the code is checked by TypeScript 7's rules.
 - `mise run check` must pass before a commit lands: tsc for each package, `packages/ui/scripts/classes.ts` (no arbitrary Tailwind values outside its documented exceptions), oxlint with no errors, oxfmt, gofmt and go vet, and cargo fmt and clippy for the desktop app.
 - Agent status (working, idle, blocked) comes only from herdr-core. Lasso never infers it from a screen.
+- Lasso hands its bundled mod to Claude Code on agent creation, fork and resume and on bot starts and restarts. An enabled `lasso` plugin takes precedence. See `docs/development.md` for remote machines.
 - A bot is Claude Code with one instructions file, CLAUDE.md.
 - Notifications go out only for what is in the Inbox (`PushGate`, push.ts).
 

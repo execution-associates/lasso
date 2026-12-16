@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch, bump the version, review the diff with fresh context, verify, merge to main, tag, wait for the GitHub Release, deploy it on this host, publish the mod, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch, bump the version, review the diff with fresh context, verify, merge to main, tag, wait for the GitHub Release, deploy it on this host, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
@@ -9,7 +9,7 @@ Run this from inside a lasso agent whose checkout's branch holds a finished feat
 
 **Merging into main publishes it.** A `post-commit`/`post-merge` hook on the host may push `main` to origin the moment it moves. Everything is therefore verified on the feature branch with main already merged into it, where a break costs nothing.
 
-An explicit request to wrap authorizes the full release of this feature, including merge, push, tag, deploy, mod publication and closing this agent. Do not ask for confirmation again. Ask only when a decision only the user can make blocks safe completion, such as a conflict where either resolution would discard someone’s work.
+An explicit request to wrap authorizes the full release of this feature, including merge, push, tag, deploy and closing this agent. Do not ask for confirmation again. Ask only when a decision only the user can make blocks safe completion, such as a conflict where either resolution would discard someone’s work.
 
 ## 0. Preconditions and the lock
 
@@ -81,17 +81,7 @@ sudo -n systemctl restart lasso
 
 Then confirm as above.
 
-## 6b. Publish the mod
-
-Sessions run the mod Claude Code syncs from the plugin marketplace, never `mod/` in this repo, so a change to `mod/` reaches no session until it is published. After the deploy (a new mod may call routes only the new server has), from this checkout:
-
-```bash
-scripts/publish-mod.sh            # --minor when this release is minor or major
-```
-
-It runs the mod's tests, says `nothing changed` and publishes nothing when `mod/` matches the published copy, and otherwise pushes the next mod version to the marketplace. Report the mod version it printed with the release.
-
-## 6c. Publish the Mac app
+## 6b. Publish the Mac app
 
 The release workflow attaches the desktop app for Windows and Linux. The Mac build is signed and notarized on minime. From this checkout, once the release exists:
 

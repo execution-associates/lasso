@@ -65,8 +65,8 @@ ln -sf "$dest/lasso-ask-wait" "$HOME/.local/bin/lasso-ask-wait"
 # The command an agent or bot on any harness asks the person with.
 install -m 755 scripts/lasso-ask "$dest/lasso-ask"
 ln -sf "$dest/lasso-ask" "$HOME/.local/bin/lasso-ask"
-# The mod lasso hands a session it starts (--plugin-dir) where the person has not
-# installed it as a plugin. LASSO_MOD_DIR in the unit's environment names it.
+# LASSO_MOD_DIR names the bundled mod for Claude Code agents and bots.
+# An enabled lasso plugin takes precedence at launch.
 rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
 sudo systemctl restart lasso
 # The tap carries every running agent's traffic: restarted only when its own

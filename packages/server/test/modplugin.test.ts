@@ -15,7 +15,7 @@ async function claudeDir(installed: unknown, settings?: unknown): Promise<string
 
 const entry = (scope: string) => [{ scope, installPath: "/x", version: "0.4.0" }]
 
-test("a user-scope lasso plugin from any marketplace counts; nothing installed does not", async () => {
+test("a user-scope lasso plugin counts regardless of source", async () => {
   const yes = await claudeDir({
     version: 2,
     plugins: { "lasso@execution-associates": entry("user") },
@@ -39,7 +39,7 @@ test("one turned off in settings does not count", async () => {
   await rm(off, { recursive: true })
 })
 
-test("one synced from the person's claude.ai plugins counts, unless turned off", async () => {
+test("an account manifest counts unless the plugin is disabled", async () => {
   const synced = async (settings?: unknown) => {
     const dir = await claudeDir(undefined, settings)
     await mkdir(join(dir, "plugins", "synced", "acct_1"), { recursive: true })
