@@ -1,4 +1,3 @@
-import { afterEach } from "bun:test"
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -19,9 +18,10 @@ import { PageState } from "../src/page-state.ts"
 import { PageMessages } from "../src/page-messages.ts"
 import { setSettings } from "../src/server-settings.ts"
 export const cleanups: Array<() => unknown> = []
-afterEach(async () => {
+// Bun scopes hooks to the importing test file and caches this shared module.
+export async function closeShares() {
   for (const fn of cleanups.splice(0).reverse()) await fn()
-})
+}
 export const host = "share.example.test",
   email = "guest@example.test"
 type Rule = {

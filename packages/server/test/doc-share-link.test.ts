@@ -1,11 +1,12 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import * as Y from "yjs"
 import { toMarkdown, Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "@lasso/docs"
 import { DocStore } from "../src/docs.ts"
 import { DocSockets, type DocSocketLike } from "../src/docs-socket.ts"
 import { ownerAccess } from "../src/doc-access.ts"
 import { docScope } from "../src/shares.ts"
-import { cleanups, harness, host, email, tls, wait } from "./share-fixture.ts"
+import { closeShares, cleanups, harness, host, email, tls, wait } from "./share-fixture.ts"
+afterEach(closeShares)
 
 const second = "second@example.test"
 const content = (doc: Y.Doc) => toMarkdown(doc.getXmlFragment("rich"))

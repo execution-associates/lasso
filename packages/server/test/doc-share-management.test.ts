@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { shareRoute } from "../src/api-shares.ts"
 import { sharedPage } from "../src/api-settings.ts"
 import { DocStore } from "../src/docs.ts"
 import { docScope } from "../src/shares.ts"
-import { cleanups, email, harness } from "./share-fixture.ts"
+import { closeShares, cleanups, email, harness } from "./share-fixture.ts"
+afterEach(closeShares)
 
 async function setup() {
   const h = await harness()
