@@ -24,7 +24,13 @@ import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskOrphans } from "./ask-orphans.ts"
 import { AskViews } from "./ask-views.ts"
-import { agentAskTools, type AgentAskDeps, askerOf, serveAgentAsks } from "./agent-asks-http.ts"
+import {
+  agentAskTools,
+  type AgentAskDeps,
+  askerOf,
+  inboxAskTools,
+  serveAgentAsks,
+} from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
 import { voiceActions } from "./voice.ts"
@@ -1098,6 +1104,8 @@ const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyAr
   // The Access settings change only from this machine: never a tool behind Access.
   ...toolsFor(role, fixedTools),
   ...askToolsFor(role, request),
+  // Every agent's asks, for the person: the Inbox's other half beside chat_ask_list.
+  ...inboxAskTools(agentAskDeps),
   modelGateway,
 ]
 

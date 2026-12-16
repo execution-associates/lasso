@@ -66,7 +66,12 @@ granted to each caller.
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
-    tools too. A dismissal reads open to the agent until its undo has run out.
+    tools too; they reach only the caller's own asks. The person's side is on
+    `/mcp` too (`inboxAskTools`): `agent_ask_list` lists every agent's asks as the
+    Inbox holds them, and `agent_ask_answer`, `agent_ask_drop` and
+    `agent_ask_reopen` settle them as the Inbox does. Bots' asks are chat's
+    (`chat_ask_list`); the Inbox shows both, with blocked agents' dialogs and
+    bots that are down. A dismissal reads open to the agent until its undo has run out.
     `GET /api/agent-asks/mine/open` lists what the person can answer from the
     asker's own session, with each ask's options: its open asks, and for a
     terminal that runs a bot that bot's open chat asks too. The mod's `/asks`
