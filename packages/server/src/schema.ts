@@ -221,7 +221,6 @@ const steps: readonly string[] = [
  ALTER TABLE share_requests ADD COLUMN superseded INTEGER DEFAULT 0;
  ALTER TABLE page_events ADD COLUMN audience TEXT DEFAULT 'local';
  ALTER TABLE page_events ADD COLUMN share_slug TEXT;
- ALTER TABLE page_deletes ADD COLUMN acknowledged BIGINT;
  CREATE INDEX page_event_share ON page_events(share_slug,state);
  CREATE TABLE share_failures(page TEXT,page_id TEXT,reason TEXT NOT NULL,PRIMARY KEY(page,page_id));`,
   `ALTER TABLE shares ADD COLUMN local_setup INTEGER DEFAULT 0;`,

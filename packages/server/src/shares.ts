@@ -159,7 +159,7 @@ export class Shares {
       page: r.page,
       id: r.id,
       slug: r.slug,
-      title: titleOf(JSON.parse(r.source)),
+      title: r.source ? titleOf(JSON.parse(r.source)) : r.id,
       host: r.host,
       url: base(r),
       visibility: config(r).visibility,
@@ -169,9 +169,21 @@ export class Shares {
       published: r.published_at,
     }))
   }
-  async list(page: string) {
+  async checkOwner(page: string, id: string, ref?: string) {
+    if (!ref) return
+    const row = await this.row(page, id)
+    if (row && row.owner_ref !== ref) throw new ActionError("This Page belongs to another agent.")
+  }
+  async list(page: string, ref?: string) {
     return Promise.all(
-      (await this.db.all<Row>(select + " WHERE page=?", page)).map(async (r) => ({
+      (
+        await this.db.all<Row>(
+          select + " WHERE page=? AND (?::text IS NULL OR owner_ref=?)",
+          page,
+          ref,
+          ref,
+        )
+      ).map(async (r) => ({
         id: r.id,
         revision: r.revision,
         skipped: JSON.parse(r.skipped) as string[],
@@ -255,6 +267,11 @@ export class Shares {
       )
         return
       await this.access(r, edge, titleOf(source))
+      // A delete can overtake a slow first access request. Compensate for a late creation.
+      if (!(await this.db.get("SELECT 1 FROM shares WHERE slug=? AND status<>'deleting'", slug))) {
+        await edge.post("delete")
+        return
+      }
       const stamp = await this.stamp(source)
       const { version, skipped } = await publish(this.call, source, edge)
       await this.db.run(
@@ -639,7 +656,7 @@ export class Shares {
     try {
       for (const req of await this.db.all<Proposal>("SELECT * FROM share_requests"))
         this.background("ask:" + req.ask, () => this.settle(req))
-      await this.state.prune()
+
       const owners = await this.owners?.()
       for (const r of await this.db.all<Row>(select))
         this.background("tick:" + r.slug, () => this.advance(r, owners))

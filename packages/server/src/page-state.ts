@@ -155,9 +155,6 @@ export class PageState {
     if (n + deleted!.n >= 5000)
       throw new ActionError("Shared state can keep at most 5,000 keys including deletions.", 413)
   }
-  async prune() {
-    await this.db.run("DELETE FROM page_deletes WHERE acknowledged<?", Date.now() - 30 * 86400000)
-  }
   async acknowledge(page: string, id: string, key: string, rev: number) {
     await this.db.run(
       "DELETE FROM page_deletes WHERE page=? AND page_id=? AND key=? AND rev=?",
@@ -169,7 +166,7 @@ export class PageState {
   }
   private async tombstone(at: StateAddress, key: string, rev: number, source: string) {
     await this.db.run(
-      "INSERT INTO page_deletes(page,page_id,key,rev,source) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shares WHERE page=? AND page_id=? AND status<>'deleting') ON CONFLICT(page,page_id,key) DO UPDATE SET rev=excluded.rev,source=excluded.source,acknowledged=NULL",
+      "INSERT INTO page_deletes(page,page_id,key,rev,source) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shares WHERE page=? AND page_id=? AND status<>'deleting') ON CONFLICT(page,page_id,key) DO UPDATE SET rev=excluded.rev,source=excluded.source",
       at.page,
       at.id,
       key,

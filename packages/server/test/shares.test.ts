@@ -311,7 +311,10 @@ test("unverified guest events stay held, absurd sequences are ignored and reject
   await receive({ ...event, seq: 2, anonymous: true })
   expect(await events.owed()).toHaveLength(0)
   expect((await shares.list(page))[0]?.held).toBe(1)
-  expect(await events.read({ page, id })).toMatchObject([
+  expect(await events.read({ page, id, ownerRef: "replacement" })).toEqual([])
+  expect(await shares.list(page, "replacement")).toEqual([])
+  await expect(shares.checkOwner(page, id, "replacement")).rejects.toThrow("another agent")
+  expect(await events.read({ page, id, ownerRef: page })).toMatchObject([
     { who: "unverified guest", state: "held" },
     { who: "anonymous", state: "held" },
   ])

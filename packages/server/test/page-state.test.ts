@@ -132,7 +132,5 @@ test("shared changes compare per key, advance the page clock and retain deletion
   expect(await state.keys(shared)).toEqual([])
   expect(await state.set(shared, "b", false, "owner")).toBe(16)
   await state.acknowledge(shared.page, shared.id, "a", 13)
-  await db.run("UPDATE page_deletes SET acknowledged=1 WHERE acknowledged IS NOT NULL")
-  await state.prune()
   expect(await db.all("SELECT * FROM page_deletes")).toEqual([])
 })

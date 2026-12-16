@@ -180,6 +180,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
       : url?.trim()
         ? pageIdOf(null, `url\n${url.trim()}`)
         : pageIdOf(owner.machine, fullPath(owner, path!.trim()))
+    await deps.shares?.checkOwner(owner.page, key, owner.identity)
     const pages = (await readUiState(deps.store)).panes?.[owner.page]?.pages
     if ((!pages || !Object.hasOwn(pages, key)) && !(await sharedPage(deps.store, owner.page, key)))
       throw new ActionError("no such page", 404)
@@ -230,7 +231,9 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           input: Schema.Struct({ ...identity, page: Schema.String }),
           run: async ({ terminal, session, page }) => {
             const owner = await ownerOf(session, terminal)
-            await shares.remove(owner.page, page.replace(/^p:/, ""))
+            const key = page.replace(/^p:/, "")
+            await shares.checkOwner(owner.page, key, owner.identity)
+            await shares.remove(owner.page, key)
             return { ok: true }
           },
         }),
@@ -241,8 +244,10 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           method: "POST",
           path: "list-shares",
           input: Schema.Struct(identity),
-          run: async ({ terminal, session }) =>
-            shares.list((await ownerOf(session, terminal)).page),
+          run: async ({ terminal, session }) => {
+            const owner = await ownerOf(session, terminal)
+            return shares.list(owner.page, owner.identity)
+          },
         }),
       ]
     : []
@@ -345,16 +350,18 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         deliver: Schema.optionalKey(Deliver),
       }),
       run: async ({ session, terminal, id, since, limit, deliver }) => {
-        const { page } = await ownerOf(session, terminal)
+        const { page, identity: ownerRef } = await ownerOf(session, terminal)
         if (!deps.events) throw new ActionError("page events are unavailable", 503)
         const key = id?.trim().replace(/^p:/, "")
         if (id !== undefined && !key) throw new ActionError("give a page id")
         if (deliver) {
           if (!key) throw new ActionError("give the page id to change delivery")
+          await deps.shares?.checkOwner(page, key, ownerRef)
           await setPageDelivery(deps.store, page, key, deliver)
         }
         const events = await deps.events.read({
           page,
+          ownerRef,
           ...(key ? { id: key } : {}),
           ...(since === undefined ? {} : { since }),
           ...(limit === undefined ? {} : { limit }),

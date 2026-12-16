@@ -43,6 +43,7 @@ export interface StoredEvent extends PageEvent {
   until: number
 }
 export interface EventRead {
+  ownerRef?: string | undefined
   page: string
   id?: string
   /** Exclusive sequence cursor. */
@@ -271,12 +272,13 @@ export class PageEvents implements PageEventSink {
     return result.changes > 0
   }
 
-  async read({ page, id, since, state, limit = 100 }: EventRead): Promise<StoredEvent[]> {
+  async read({ page, id, since, state, ownerRef, limit = 100 }: EventRead): Promise<StoredEvent[]> {
     // A data-changing CTE shares the SELECT's snapshot: callers see the pre-pull state.
     const rows = await this.db.tx(() =>
       this.db.all<StoredEvent>(
         `WITH picked AS (
       SELECT ${columns} FROM page_events WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND seq > ? AND (?::text IS NULL OR state = ?)
+      AND (?::text IS NULL OR share_slug IS NULL OR EXISTS(SELECT 1 FROM shares WHERE slug=share_slug AND owner_ref=? AND status<>'deleting'))
       ORDER BY ${since === undefined ? "CASE WHEN state = 'held' THEN 0 ELSE 1 END, seq DESC" : "seq"} LIMIT ?),
       pulled AS (UPDATE page_events SET state='delivered',via='pull',until=0 WHERE seq IN (
         SELECT seq FROM picked WHERE state='held' OR (?::int = 1 AND state='queued')))
@@ -287,6 +289,8 @@ export class PageEvents implements PageEventSink {
         since ?? 0,
         state,
         state,
+        ownerRef,
+        ownerRef,
         Math.min(1000, Math.max(0, Math.floor(limit))),
         this.deps.push === false,
       ),
