@@ -50,6 +50,7 @@ interface Row {
    */
   env: string
   own_mcp_only: number
+  push_via_lasso?: number
   profile: string | null
   channels: string
   /** A hold (alerts.ts): 0 none, -1 until released, else epoch seconds. Not a stop. */
@@ -98,6 +99,12 @@ export interface Core {
    */
   readonly browsers?: (spec: BotSpec) => Promise<Record<string, string>>
   /**
+   * What its channel servers need to push through lasso (`pushViaLasso`):
+   * LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN, its lasso-chat relay's
+   * own address and token. Empty when the bot has no lasso-chat entry.
+   */
+  readonly pushEnv?: (spec: BotSpec) => Promise<Record<string, string>>
+  /**
    * The environment that sends the bot's session through lasso's tap
    * (tap-client.ts `tapEnv`), or undefined when it goes out directly: the tap
    * is down or turned off, or the bot runs on another machine.
@@ -125,6 +132,7 @@ const specOf = (row: Row): BotSpec => ({
   args: JSON.parse(row.args) as ReadonlyArray<string>,
   autostart: row.autostart === 1,
   ownMcpOnly: row.own_mcp_only === 1,
+  pushViaLasso: row.push_via_lasso === 1,
 })
 
 /** Every channel of a bot, its main one first, each once. */
@@ -322,12 +330,12 @@ export class Bots {
     // still has waiting to be moved into its store.
     await this.db.run(
       `INSERT INTO bots (name, folder, machine, model, channel, args, autostart,
-         own_mcp_only, profile, channels, created_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         own_mcp_only, push_via_lasso, profile, channels, created_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (name) DO UPDATE SET folder = excluded.folder, machine = excluded.machine,
          model = excluded.model, channel = excluded.channel, args = excluded.args,
          autostart = excluded.autostart, own_mcp_only = excluded.own_mcp_only,
-         profile = excluded.profile, channels = excluded.channels`,
+         push_via_lasso = excluded.push_via_lasso, profile = excluded.profile, channels = excluded.channels`,
       name,
       folder,
       input.machine ? String(input.machine) : null,
@@ -336,6 +344,7 @@ export class Bots {
       JSON.stringify(args),
       input.autostart === false ? 0 : 1,
       input.ownMcpOnly === false ? 0 : 1,
+      input.pushViaLasso === true ? 1 : 0,
       profile,
       JSON.stringify(channels),
       this.now(),
@@ -573,6 +582,15 @@ export class Bots {
     }
     if (machine) params.on = machine
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
+    // Without it its channel servers notify as before: it costs the push, never the launch.
+    const pushEnv = spec.pushViaLasso
+      ? await this.core.pushEnv?.(spec).catch((error: unknown) => {
+          console.warn(
+            `Bot ${row.name}: its channel servers cannot push through lasso: ${String(error)}`,
+          )
+          return {}
+        })
+      : undefined
     try {
       const gatewayServers = await this.core.gatewayServers?.(spec)
       if (gatewayServers?.length)
@@ -622,6 +640,7 @@ export class Bots {
       LASSO_SESSION: "1",
       ...store?.env,
       ...browserEnv,
+      ...pushEnv,
       ...(viaTap && tapped ? tapped : {}),
       ...profileEnv,
     }
