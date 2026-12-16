@@ -247,6 +247,17 @@ const steps: readonly string[] = [
     text TEXT NOT NULL, revision BIGINT NOT NULL, by TEXT NOT NULL,
     at TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (doc_id, n)
   );`,
+  `ALTER TABLE docs ADD COLUMN revision BIGINT NOT NULL DEFAULT 1,
+     ADD COLUMN generation BIGINT NOT NULL DEFAULT 0,
+     ADD COLUMN projected BIGINT NOT NULL DEFAULT 1,
+     ADD COLUMN excerpt TEXT NOT NULL DEFAULT '',
+     ADD COLUMN last_by TEXT;
+   UPDATE docs SET revision=COALESCE((SELECT MAX(seq) FROM doc_updates WHERE doc_id=docs.id),checkpoint_revision),
+     excerpt=left(text,700), last_by=COALESCE((SELECT by FROM doc_updates WHERE doc_id=docs.id ORDER BY seq DESC LIMIT 1),created_by);
+   UPDATE docs SET projected=revision;
+   DELETE FROM doc_updates WHERE doc_id IN (SELECT id FROM docs WHERE deleted=1);
+   DELETE FROM doc_snapshots WHERE doc_id IN (SELECT id FROM docs WHERE deleted=1);
+   DELETE FROM docs WHERE deleted=1;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

@@ -19,9 +19,9 @@ import {
   terminalKind,
   workingFor,
 } from "@lasso/protocol"
-import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
+import { accessFromEnv } from "./access.ts"
 import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
-import { gateAccess, Health, serveHealth } from "./healthz.ts"
+import { Health } from "./healthz.ts"
 import { actionTools, apiSegments, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -46,7 +46,7 @@ import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } f
 import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
-import { refuse } from "./guard.ts"
+import { listenerEntry } from "./listener-entry.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { makeSessionMod } from "./session-mod.ts"
@@ -72,7 +72,6 @@ import {
 } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
-import { serveClientMetadata } from "./gateway/metadata.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { Commands } from "./commands.ts"
@@ -391,7 +390,7 @@ const browserManager = new BrowserManager(browserStore, {
   },
   log: (line) => console.log(line),
 })
-const docs = new DocStore(store)
+const docs = new DocStore(store, { writer: runsLoops })
 const docSockets = new DocSockets(docs, ownerAccess)
 const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -1469,29 +1468,21 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     // for a while; Bun's default closes a response after ten idle seconds.
     idleTimeout: 0,
     async fetch(request, bunServer) {
-      const refusal = refuse(request, role === "local", assetTokens)
-      if (refusal) return refusal
+      const url = new URL(request.url)
+      const entry = await listenerEntry(request, url, role, {
+        assetTokens,
+        health,
+        registry: gateway.registry,
+        verify: (token) => access?.verify(token) ?? Promise.resolve(undefined),
+      })
+      if (entry instanceof Response) return entry
+      const { caller, socket } = entry
+      if (socket) {
+        if (bunServer.upgrade(request, { data: socket })) return undefined as unknown as Response
+        return new Response("expected a websocket", { status: 400 })
+      }
       if (request.headers.get("accept")?.includes("text/event-stream")) {
         bunServer.timeout(request, 0)
-      }
-      const url = new URL(request.url)
-      let caller: AccessIdentity | undefined
-      if (role === "access") {
-        const gated = await gateAccess(
-          request,
-          url,
-          (token) => access?.verify(token) ?? Promise.resolve(undefined),
-          health,
-          accessHeader,
-          gateway.registry,
-        )
-        if (gated instanceof Response) return gated
-        caller = gated
-      } else {
-        const document = role === "local" && serveClientMetadata(request, url, gateway.registry)
-        if (document) return document
-        const healthy = serveHealth(request, url, health)
-        if (healthy) return healthy
       }
       // A bot's token is read from the database before the caller is decided.
       const resolveGatewayCaller = async () => {
@@ -1607,12 +1598,6 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         return chat.serveAdmin(request, url.pathname.slice("/api/chat".length))
       }
 
-      const docSocket = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)
-      if (docSocket) {
-        const data: DocSocketData = { doc: docSocket[1]!, caller: caller?.email || "owner" }
-        if (bunServer.upgrade(request, { data })) return undefined as unknown as Response
-        return new Response("expected a websocket", { status: 400 })
-      }
       if (url.pathname === "/ws/term") {
         const terminal = url.searchParams.get("t")
         if (!terminal) return new Response("no terminal", { status: 400 })

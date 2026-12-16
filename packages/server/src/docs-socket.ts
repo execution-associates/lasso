@@ -1,8 +1,17 @@
+import {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from "@lasso/docs"
+import * as Y from "yjs"
 import type { DocAccess, DocLevel } from "./doc-access.ts"
-import { DocError, type DocStore } from "./docs.ts"
+import { DocError, docStateLimit, type DocStore } from "./docs.ts"
 
 export const frameUpdate = 0
 export const frameAwareness = 1
+export const awarenessLimit = 16 * 1024
+export const awarenessRate = 60
 
 export interface DocSocketData {
   readonly doc: string
@@ -11,26 +20,40 @@ export interface DocSocketData {
   ready?: Promise<void>
   editor?: boolean
   pending?: Array<{ revision: number; frame: Uint8Array }>
+  pendingBytes?: number
+  presence?: { state: Awareness; since: number; count: number }
+  stopping?: boolean
 }
-
 export interface DocSocketLike {
   readonly data: DocSocketData
   send(message: string | Uint8Array): unknown
   close(code?: number, reason?: string): unknown
 }
-
 const framed = (tag: number, payload: Uint8Array) => {
   const out = new Uint8Array(payload.byteLength + 1)
   out[0] = tag
   out.set(payload, 1)
   return out
 }
-
 const canEdit = (level: DocLevel) => level === "edit" || level === "manage"
-
+function stop(peer: DocSocketLike, code: number, reason: string) {
+  if (peer.data.stopping) return
+  peer.data.stopping = true
+  peer.close(code, reason)
+}
+// Bun returns -1 when it queues under pressure and 0 when it drops a frame.
+// A new connection receives a fresh state, so no unbounded send queue is needed.
+function send(peer: DocSocketLike, message: string | Uint8Array) {
+  if (peer.data.stopping) return
+  try {
+    const result = peer.send(message)
+    if (result === 0 || result === -1) stop(peer, 1013, "slow connection, reconnect")
+  } catch {
+    stop(peer, 1011, "send failed")
+  }
+}
 export class DocSockets {
   private readonly peers = new Map<string, Set<DocSocketLike>>()
-
   constructor(
     private readonly docs: DocStore,
     private readonly access: DocAccess,
@@ -38,35 +61,40 @@ export class DocSockets {
     docs.onChange((id, { origin, revision, update, source }) => {
       const peers = this.peers.get(id)
       if (!peers) return
-      if (origin === "delete") {
-        for (const peer of peers) peer.close(4404, "no such doc")
+      if (origin === "delete" || origin === "invalidate") {
+        for (const peer of peers) {
+          if (origin === "delete") stop(peer, 4404, "no such doc")
+          else stop(peer, 1012, "document changed on another server, reconnect")
+        }
         return
       }
       if (!update) return
       const frame = framed(frameUpdate, update)
       for (const peer of peers) {
-        if (peer === source) continue
-        if (this.level(peer) === "none") peer.close(4404, "no such doc")
-        else if (peer.data.pending) peer.data.pending.push({ revision, frame })
-        else peer.send(frame)
+        if (peer === source || peer.data.stopping) continue
+        if (this.level(peer) === "none") stop(peer, 4404, "no such doc")
+        else if (peer.data.pending) {
+          peer.data.pendingBytes = (peer.data.pendingBytes ?? 0) + frame.length
+          if (peer.data.pendingBytes > docStateLimit + 1)
+            stop(peer, 1013, "initial sync overflow, reconnect")
+          else peer.data.pending.push({ revision, frame })
+        } else send(peer, frame)
       }
     })
   }
-
   private level({ data }: DocSocketLike) {
-    return this.access.levelOf(data.caller, data.doc)
+    const level = this.access.levelOf(data.caller, data.doc)
+    return !this.docs.writer && canEdit(level) ? "view" : level
   }
-
   open(socket: DocSocketLike) {
     socket.data.ready = this.join(socket)
     return socket.data.ready
   }
-
   private async join(socket: DocSocketLike) {
     const { data } = socket
     const level = this.level(socket)
     if (level === "none") {
-      socket.close(4404, "no such doc")
+      stop(socket, 4404, "no such doc")
       return
     }
     let peers = this.peers.get(data.doc)
@@ -78,40 +106,116 @@ export class DocSockets {
       const { revision, state } = await this.docs.connect(data.doc, canEdit(level))
       data.editor = canEdit(level)
       if (this.level(socket) !== level) {
-        socket.close(4403, "access changed")
+        stop(socket, 4403, "access changed")
         return
       }
-      socket.send(JSON.stringify({ type: "hello", level, revision }))
-      socket.send(framed(frameUpdate, state))
-      for (const change of data.pending) if (change.revision > revision) socket.send(change.frame)
+      send(socket, JSON.stringify({ type: "hello", level, revision }))
+      send(socket, framed(frameUpdate, state))
+      for (const change of data.pending) if (change.revision > revision) send(socket, change.frame)
       delete data.pending
+      for (const other of peers) {
+        const cached = other.data.presence?.state
+        if (cached?.states.size && !other.data.stopping && this.level(other) !== "none") {
+          send(
+            socket,
+            framed(frameAwareness, encodeAwarenessUpdate(cached, [...cached.states.keys()])),
+          )
+        }
+      }
     } catch (error) {
-      if (error instanceof DocError && error.status === 404) socket.close(4404, "no such doc")
-      else socket.close(1011, "could not open doc")
+      if (error instanceof DocError && error.status === 404) stop(socket, 4404, "no such doc")
+      else stop(socket, 1011, "could not open doc")
     }
   }
-
+  private presence(socket: DocSocketLike, payload: Uint8Array) {
+    if (payload.length > awarenessLimit) return stop(socket, 1009, "awareness frame too large")
+    const { data } = socket
+    const now = Date.now()
+    if (!data.presence) {
+      const state = new Awareness(new Y.Doc())
+      state.setLocalState(null)
+      data.presence = { state, since: now, count: 0 }
+      // Each socket owns an independent clock map. Re-encode only accepted
+      // updates, including the protocol's expiry and disconnect tombstones.
+      const published = new Set<number>()
+      state.on(
+        "update",
+        ({
+          added,
+          updated,
+          removed,
+        }: {
+          added: number[]
+          updated: number[]
+          removed: number[]
+        }) => {
+          const ids = [
+            ...new Set([...added, ...updated, ...removed.filter((id) => published.has(id))]),
+          ]
+          if (!ids.length) return
+          const peers = this.peers.get(data.doc)
+          if (!peers) return
+          if (added.length || updated.length) {
+            if (
+              state.meta.size > 9 ||
+              encodeAwarenessUpdate(state, [...state.states.keys()]).length > awarenessLimit
+            )
+              return stop(socket, 1009, "too much awareness state")
+            for (const peer of peers) {
+              if (peer !== socket && ids.some((id) => peer.data.presence?.state.states.has(id)))
+                return stop(socket, 1008, "duplicate awareness client")
+            }
+          }
+          for (const id of ids) {
+            if (state.states.has(id)) published.add(id)
+            else published.delete(id)
+          }
+          const frame = framed(frameAwareness, encodeAwarenessUpdate(state, ids))
+          for (const peer of peers) {
+            if (peer !== socket && !peer.data.pending && this.level(peer) !== "none")
+              send(peer, frame)
+          }
+        },
+      )
+    }
+    const presence = data.presence
+    if (now - presence.since >= 1000) {
+      presence.since = now
+      presence.count = 0
+    }
+    if (++presence.count > awarenessRate) return
+    try {
+      applyAwarenessUpdate(presence.state, payload, socket)
+      if (presence.state.meta.size > 9) stop(socket, 1009, "too many awareness clients")
+    } catch {
+      stop(socket, 1007, "invalid awareness frame")
+    }
+  }
   async message(socket: DocSocketLike, message: string | ArrayBuffer | Uint8Array) {
+    // Bun's maxPayloadLength is shared with CDP and terminal sockets. Enforce
+    // the narrower Docs cap here before awaiting a pending database read.
+    if (
+      (typeof message === "string" ? Buffer.byteLength(message) : message.byteLength) >
+      docStateLimit + 1
+    )
+      return stop(socket, 1009, "Doc frame too large")
     if (typeof message === "string" || !message.byteLength) return
     const { data } = socket
     await data.ready
-    if (data.editor === undefined || data.pending) return
+    if (data.stopping || data.editor === undefined || data.pending) return
     const level = this.level(socket)
     if (level === "none") {
-      socket.close(4404, "no such doc")
+      stop(socket, 4404, "no such doc")
       return
     }
     const bytes = message instanceof Uint8Array ? message : new Uint8Array(message)
-    if (bytes[0] === frameAwareness) {
-      for (const peer of this.peers.get(data.doc) ?? []) {
-        if (peer !== socket && !peer.data.pending && this.level(peer) !== "none") peer.send(bytes)
-      }
-      return
-    }
+    if (bytes[0] === frameAwareness) return this.presence(socket, bytes.subarray(1))
     if (bytes[0] !== frameUpdate) return
     const refuse = (reason: string) => {
-      socket.send(JSON.stringify({ type: "refused", reason }))
+      send(socket, JSON.stringify({ type: "refused", reason }))
     }
+    if (!this.docs.writer)
+      return refuse("Docs are read-only on this server. Edit on the database owner.")
     if (!canEdit(level)) return refuse("you may only view this doc")
     try {
       await this.docs.apply(data.doc, bytes.subarray(1), data.caller, socket)
@@ -119,13 +223,19 @@ export class DocSockets {
       refuse(error instanceof DocError ? error.message : "the change was not kept")
     }
   }
-
   async close(socket: DocSocketLike) {
     const { data } = socket
+    data.stopping = true
     await data.ready
     const peers = this.peers.get(data.doc)
     if (!peers?.delete(socket)) return
     if (!peers.size) this.peers.delete(data.doc)
+    if (data.presence) {
+      const { state } = data.presence
+      removeAwarenessStates(state, [...state.states.keys()], socket)
+      state.doc.destroy()
+      delete data.presence
+    }
     if (data.editor !== undefined) {
       await this.docs.leave(data.doc, data.editor).catch(() => console.error("Doc leave failed"))
     }

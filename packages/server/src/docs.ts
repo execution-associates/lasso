@@ -1,10 +1,18 @@
 import type { Db } from "@lasso/chat-server/pg"
-import { fromParsed, toMarkdown } from "@lasso/docs"
+import { validateBlocks } from "@lasso/docs"
 import { randomBytes } from "node:crypto"
 import * as Y from "yjs"
-import { parseDoc, reconcile } from "./docs-merge.ts"
+import { parseSubmission, prepareCreation, prepareRevision, project } from "./docs-merge.ts"
 
-export const docLimit = 4 * 1024 * 1024
+export const docLimit = 512 * 1024
+export const docStateLimit = 4 * 1024 * 1024
+const recentMs = 30 * 60_000
+const projectionMs = 5000
+const excerptOf = (text: string) => text.slice(0, 700).split("\n", 14).join("\n").trimEnd()
+const checkBinary = (bytes: Uint8Array) => {
+  if (bytes.byteLength > docStateLimit) throw new DocError("Yjs update or state exceeds 4 MiB", 413)
+  return bytes
+}
 export const snapshotEvery = 5 * 60_000
 export interface DocMeta {
   id: string
@@ -36,9 +44,14 @@ export class DocError extends Error {
     super(message)
   }
 }
+class ForeignWrite extends DocError {
+  constructor() {
+    super("Another writer changed the Doc. Reconnect and read again", 409)
+  }
+}
 export interface DocChange {
   by: string
-  origin: "socket" | "api" | "restore" | "delete" | "create"
+  origin: "socket" | "api" | "restore" | "delete" | "create" | "invalidate"
   revision: number
   update?: Uint8Array
   source?: unknown
@@ -57,14 +70,14 @@ function cleanTitle(title: string) {
   return value
 }
 function sized(text: string) {
-  if (Buffer.byteLength(text) > docLimit) throw new DocError("the text is larger than 4 MB", 413)
+  if (Buffer.byteLength(text) > docLimit) throw new DocError("the text is larger than 512 KiB", 413)
   if (text.includes("\0")) throw new DocError("the text contains a null character")
   return text
 }
-async function parse(text: string) {
+async function parse<T>(text: string, run: (md: string) => Promise<T>) {
   sized(text)
   try {
-    return await parseDoc(text)
+    return await run(text)
   } catch (error) {
     throw new DocError(error instanceof Error ? error.message : "invalid Markdown")
   }
@@ -81,6 +94,13 @@ interface Checkpoint {
 interface Live extends Checkpoint, Body {
   doc: Y.Doc
   tail: Change[]
+  generation: number
+  last_by: string
+  projected: number
+  cached: number
+  projectedAt: number
+  stateBytes: number
+  textBudget: number
   saved: number
   peers: number
   editors: number
@@ -112,10 +132,30 @@ export class DocStore {
   private readonly queues = new Map<string, Promise<void>>()
   private readonly listeners = new Set<Listener>()
   private closing = false
+  readonly writer: boolean
   constructor(
     private readonly db: Db,
-    private readonly options: { now?: () => Date; compactAfter?: number; flushMs?: number } = {},
-  ) {}
+    private readonly options: {
+      now?: () => Date
+      writer?: boolean
+      flushMs?: number
+      maxUpdates?: number
+      historyLimit?: number
+    } = {},
+  ) {
+    this.writer = options.writer ?? true
+  }
+  private requireWriter() {
+    if (!this.writer)
+      throw new DocError("Docs are read-only on this server. Use the database owner to edit", 403)
+  }
+  private async refresh(live: Live) {
+    if (live.cached !== live.revision) {
+      live.text = sized(await project(live.doc))
+      live.cached = live.revision
+      live.textBudget = Buffer.byteLength(live.text)
+    }
+  }
   private stamp() {
     return (this.options.now?.() ?? new Date()).toISOString()
   }
@@ -142,6 +182,22 @@ export class DocStore {
     try {
       await last
       return await run()
+    } catch (error) {
+      if (error instanceof ForeignWrite) {
+        const stale = this.live.get(id)
+        if (stale) {
+          clearTimeout(stale.timer)
+          this.live.delete(id)
+          this.emit(id, {
+            origin: "invalidate",
+            by: "owner",
+            revision: stale.saved,
+            fragment: stale.doc.getXmlFragment("rich"),
+          })
+          stale.doc.destroy()
+        }
+      }
+      throw error
     } finally {
       resolve()
       if (this.queues.get(id) === promise) {
@@ -160,29 +216,57 @@ export class DocStore {
   private async load(id: string): Promise<Live> {
     const existing = this.live.get(id)
     if (existing) return existing
-    const row = await this.db.get<MetaRow & Checkpoint & { text: string }>(
-      `SELECT ${columns},checkpoint,checkpoint_revision,text FROM docs WHERE id=? AND deleted=0`,
-      id,
-    )
-    if (!row) throw new DocError("no such doc", 404)
-    const { checkpoint, checkpoint_revision, text, ...meta } = metaOf(row)
+    const { row: stored, batches: updates } = await this.db.tx(async () => {
+      const row = await this.db.get<
+        MetaRow &
+          Checkpoint & {
+            text: string
+            revision: number
+            projected: number
+            generation: number
+            last_by: string
+          }
+      >(
+        `SELECT ${columns},checkpoint,checkpoint_revision,text,revision,projected,generation,last_by FROM docs WHERE id=? AND deleted=0`,
+        id,
+      )
+      if (!row) throw new DocError("no such doc", 404)
+      const batches = await this.db.all<Change & { lengths: number[] }>(
+        "SELECT data,lengths,by,at FROM doc_updates WHERE doc_id=? ORDER BY seq",
+        id,
+      )
+      return { row, batches }
+    })
+    const {
+      checkpoint,
+      checkpoint_revision,
+      text,
+      projected,
+      generation,
+      last_by,
+      revision,
+      ...meta
+    } = metaOf(stored)
     const tail: Change[] = []
-    const batches = await this.db.all<Change & { lengths: number[] }>(
-      "SELECT data,lengths,by,at FROM doc_updates WHERE doc_id=? ORDER BY seq",
-      id,
-    )
-    for (const { data, lengths, by, at } of batches) {
+    for (const { data, lengths, by, at } of updates) {
       let offset = 0
       for (const length of lengths) {
         tail.push({ data: data.subarray(offset, offset + length), by, at })
         offset += length
       }
     }
-    const revision = checkpoint_revision + tail.length
+    if (revision !== checkpoint_revision + tail.length) throw new ForeignWrite()
     const doc = new Y.Doc()
     Y.applyUpdate(doc, checkpoint)
     for (const change of tail) Y.applyUpdate(doc, change.data)
-    const live = {
+    const live: Live = {
+      generation,
+      last_by,
+      projected,
+      cached: projected,
+      projectedAt: Date.parse(meta.updatedAt),
+      stateBytes: checkBinary(Y.encodeStateAsUpdate(doc)).length,
+      textBudget: projected === revision ? Buffer.byteLength(text) : docLimit,
       meta,
       doc,
       tail,
@@ -195,6 +279,7 @@ export class DocStore {
       editors: 0,
     }
     this.live.set(id, live)
+    if (this.writer && projected !== revision) this.schedule(live, projectionMs)
     return live
   }
   async get(id: string) {
@@ -206,32 +291,50 @@ export class DocStore {
     )
     return row && metaOf(row)
   }
-  async list({ archived = false }: { archived?: boolean } = {}) {
-    const rows = await this.db.all<MetaRow & { text: string }>(
-      `SELECT ${columns},text FROM docs WHERE deleted=0 AND archived=? ORDER BY updated_at DESC,id`,
+  async list({ archived = false, query = "" }: { archived?: boolean; query?: string } = {}) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+    const filter = words.map(() => " AND strpos(lower(title || chr(10) || text), ?) > 0").join("")
+    const rows = await this.db.all<MetaRow & { excerpt: string; dirty: number }>(
+      `SELECT ${columns},excerpt,revision<>projected AS dirty FROM docs WHERE deleted=0 AND archived=? AND (revision<>projected OR (TRUE${filter})) ORDER BY updated_at DESC,id`,
       archived,
+      ...words,
     )
-    return rows
-      .map((row) => {
-        const live = this.live.get(row.id)
-        return live ? { ...live.meta, text: live.text } : metaOf(row)
-      })
-      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const result = new Map<string, DocMeta & { excerpt: string }>()
+    const dirtyIds = new Set<string>()
+    for (const { dirty, ...row } of rows) {
+      if (dirty) dirtyIds.add(row.id)
+      else result.set(row.id, { ...metaOf(row), excerpt: excerptOf(row.excerpt) })
+    }
+    // Include socket edits that have not reached SQL and edits persisted
+    // before a crash or restart interrupted a scheduled projection refresh.
+    for (const [id, live] of this.live)
+      if (live.meta.archived === archived && live.projected !== live.revision) dirtyIds.add(id)
+    for (const id of dirtyIds) {
+      const { text, revision: _revision, ...meta } = await this.read(id)
+      const haystack = (meta.title + "\n" + text).toLowerCase()
+      if (words.every((w) => haystack.includes(w)))
+        result.set(id, { ...meta, excerpt: excerptOf(text) })
+      else result.delete(id)
+    }
+    return [...result.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
   async create(input: { title: string; by: string; agent?: string | null; text?: string }) {
+    this.requireWriter()
     const title = cleanTitle(input.title)
     const id = `doc_${randomBytes(9).toString("base64url")}`
+    const prepared = await parse(input.text ?? "", prepareCreation)
     return this.serial(id, async () => {
-      const doc = fromParsed(await parse(input.text ?? ""))
+      const checkpoint = checkBinary(prepared.state)
+      const doc = new Y.Doc()
+      Y.applyUpdate(doc, checkpoint)
       try {
-        const text = sized(toMarkdown(doc.getXmlFragment("rich")))
+        const text = sized(prepared.text)
         const at = this.stamp(),
           agent = input.agent ?? null,
           by = input.by
-        const checkpoint = Y.encodeStateAsUpdate(doc)
         await this.db.tx(async () => {
           await this.db.run(
-            `INSERT INTO docs (id,kind,title,created_by,agent,created_at,updated_at,checkpoint,checkpoint_revision,text) VALUES (?,'doc',?,?,?,?,?,?,1,?)`,
+            `INSERT INTO docs (id,kind,title,created_by,agent,created_at,updated_at,checkpoint,checkpoint_revision,text,excerpt,last_by) VALUES (?,'doc',?,?,?,?,?,?,1,?,?,?)`,
             id,
             title,
             by,
@@ -240,6 +343,8 @@ export class DocStore {
             at,
             checkpoint,
             text,
+            excerptOf(text),
+            by,
           )
           await this.db.run(
             `INSERT INTO doc_snapshots (doc_id,n,revision,by,at,reason,text) VALUES (?,1,1,?,?,'created',?)`,
@@ -276,9 +381,12 @@ export class DocStore {
   async read(id: string, at?: number) {
     return this.serial(id, async () => {
       const live = await this.load(id)
-      if (at === undefined) return bodyOf(live)
+      if (at === undefined) {
+        await this.refresh(live)
+        return bodyOf(live)
+      }
       const snapshot = await this.snapshot(id, at)
-      return { ...live.meta, ...snapshot }
+      return { ...live.meta, ...snapshot, currentRevision: live.revision }
     })
   }
   private async snapshot(id: string, n: number) {
@@ -298,6 +406,7 @@ export class DocStore {
     )
   }
   async setArchived(id: string, archived: boolean) {
+    this.requireWriter()
     return this.serial(id, async () => {
       const meta = await this.db.get<MetaRow>(
         `UPDATE docs SET archived=? WHERE id=? AND deleted=0 RETURNING ${columns}`,
@@ -311,10 +420,16 @@ export class DocStore {
     })
   }
   async remove(id: string, by = "owner") {
+    this.requireWriter()
     return this.serial(id, async () => {
       const live = await this.load(id)
-      await this.flush(live, "left")
-      await this.db.run("UPDATE docs SET deleted=1,updated_at=? WHERE id=?", this.stamp(), id)
+      await this.db.tx(async () => {
+        await this.claim(live)
+        await this.db.run("DELETE FROM doc_updates WHERE doc_id=?", id)
+        await this.db.run("DELETE FROM doc_snapshots WHERE doc_id=?", id)
+        await this.db.run("DELETE FROM docs WHERE id=?", id)
+      })
+      clearTimeout(live.timer)
       this.live.delete(id)
       this.emit(id, {
         by,
@@ -328,12 +443,14 @@ export class DocStore {
   async connect(id: string, editor = true) {
     return this.serial(id, async () => {
       const live = await this.load(id)
+      if (!this.writer) return { revision: live.revision, state: Y.encodeStateAsUpdate(live.doc) }
       live.peers++
       if (editor) live.editors++
       return { revision: live.revision, state: Y.encodeStateAsUpdate(live.doc) }
     })
   }
   async leave(id: string, editor = true) {
+    if (!this.writer) return
     return this.serial(id, async () => {
       const live = this.live.get(id)
       if (!live) return
@@ -341,8 +458,12 @@ export class DocStore {
       if (editor && --live.editors === 0) await this.flush(live, "left")
     })
   }
-  private schedule(live: Live) {
-    if (live.timer || this.closing) return
+  private schedule(live: Live, delay = this.options.flushMs ?? 300) {
+    if (this.closing) return
+    if (live.timer) {
+      if (live.saved !== live.revision - 1) return
+      clearTimeout(live.timer)
+    }
     const id = live.meta.id
     live.timer = setTimeout(() => {
       live.timer = undefined
@@ -352,14 +473,49 @@ export class DocStore {
         console.error("Doc flush failed", id, error)
         if (this.live.get(id) === live) this.schedule(live)
       })
-    }, this.options.flushMs ?? 300)
+    }, delay)
   }
   async apply(id: string, update: Uint8Array, by: string, source?: unknown) {
+    this.requireWriter()
+    checkBinary(update)
     return this.serial(id, async () => {
       const live = await this.load(id)
       const changes: Uint8Array[] = []
       const capture = (data: Uint8Array) => changes.push(data)
       const doc = live.doc
+      const fragment = doc.getXmlFragment("rich")
+      const touched = new Set<Y.XmlElement>()
+      let plainGrowth: number | undefined = 0
+      const observe = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+        for (const event of events) {
+          // A plain text insertion in a simple paragraph grows by its UTF-8
+          // content, independent of the Yjs envelope and client clock sizes.
+          if (plainGrowth !== undefined && event instanceof Y.YTextEvent) {
+            for (const part of event.delta) {
+              if (
+                part.attributes ||
+                part.delete ||
+                (part.insert !== undefined && typeof part.insert !== "string")
+              ) {
+                plainGrowth = undefined
+                break
+              }
+              if (typeof part.insert === "string") plainGrowth += Buffer.byteLength(part.insert)
+            }
+          } else plainGrowth = undefined
+          if (event.target === fragment) {
+            for (const added of event.changes.added)
+              for (const item of added.content.getContent()) {
+                if (!(item instanceof Y.XmlElement)) throw new DocError("expected rich block")
+                touched.add(item)
+              }
+          } else {
+            const block = fragment.get(Number(event.path[0]))
+            if (block instanceof Y.XmlElement) touched.add(block)
+          }
+        }
+      }
+      fragment.observeDeep(observe)
       doc.on("update", capture)
       try {
         Y.applyUpdate(doc, update)
@@ -368,19 +524,45 @@ export class DocStore {
         if (!changes.length) return
         if (doc.share.size !== 1 || !doc.share.has("rich"))
           throw new DocError("only the rich fragment may be edited")
-        const fragment = doc.getXmlFragment("rich")
-        live.text = sized(toMarkdown(fragment))
+        if (!fragment.length) throw new DocError("a Doc must contain a block")
+        if (touched.size) {
+          const blocks = validateBlocks([...touched])
+          blocks.forEach((block) => {
+            if (
+              block.type.name !== "paragraph" ||
+              block.childCount !== 1 ||
+              !block.firstChild?.isText ||
+              block.firstChild.marks.length ||
+              !/^[\p{L}\p{N} !?,.]+$/u.test(block.textContent)
+            )
+              plainGrowth = undefined
+          })
+        } else plainGrowth = undefined
+        // A delta bounds ordinary state growth. Recount near either cap and on
+        // large insertions, where escaping can expand the Markdown projection.
+        let bytes = live.stateBytes + update.length + 64
+        if (bytes > docStateLimit) bytes = checkBinary(Y.encodeStateAsUpdate(doc)).length
+        let budget = live.textBudget + (plainGrowth ?? update.length * 8)
+        if (budget > docLimit) {
+          live.text = sized(await project(doc))
+          live.cached = live.revision + 1
+          budget = Buffer.byteLength(live.text)
+        }
+        live.stateBytes = bytes
+        live.textBudget = budget
       } catch (error) {
         // Invalid and oversized updates can have already mutated the Y.Doc.
         live.doc = fork(live, live.revision)
         doc.destroy()
         throw error instanceof DocError ? error : new DocError("invalid rich Yjs update")
       } finally {
+        fragment.unobserveDeep(observe)
         doc.off("update", capture)
       }
       const data = changes.length === 1 ? changes[0]! : Y.mergeUpdates(changes)
       const at = this.stamp()
       live.tail.push({ data, by, at })
+      live.last_by = by
       live.meta = { ...live.meta, updatedAt: at }
       live.revision++
       this.schedule(live)
@@ -395,67 +577,122 @@ export class DocStore {
     })
   }
 
-  /** A batch is one row per contiguous writer. Boundaries keep every revision
-   * forkable, including a read between two keystrokes in the same batch. */
-  private async save(live: Live, reason: string, before?: Body) {
+  /** Check both the checkpoint and tail before any destructive operation. The
+   * generation catches a rename or a projection-only save at the same revision. */
+  private async claim(live: Live) {
+    const { changes } = await this.db.run(
+      `UPDATE docs SET generation=generation+1 WHERE id=? AND generation=? AND revision=? AND checkpoint_revision=? AND revision=COALESCE((SELECT MAX(seq) FROM doc_updates WHERE doc_id=docs.id),checkpoint_revision)`,
+      live.meta.id,
+      live.generation,
+      live.saved,
+      live.checkpoint_revision,
+    )
+    if (!changes) throw new ForeignWrite()
+  }
+  private async prune(id: string, at: string) {
+    // Keep the newest snapshot per hour after a day and per day after a week.
+    // Bound storage even for a Doc with many rapid API writes.
+    await this.db.run(
+      `WITH ranked AS (
+      SELECT n,row_number() OVER(ORDER BY n DESC) AS position,
+        row_number() OVER(PARTITION BY CASE WHEN at>=? THEN 'n'||n::text WHEN at>=? THEN left(at,13) ELSE left(at,10) END ORDER BY n DESC) AS bucket
+      FROM doc_snapshots WHERE doc_id=?)
+      DELETE FROM doc_snapshots WHERE doc_id=? AND n IN (SELECT n FROM ranked WHERE position>? OR bucket>1)`,
+      new Date(Date.parse(at) - 86400000).toISOString(),
+      new Date(Date.parse(at) - 7 * 86400000).toISOString(),
+      id,
+      id,
+      this.options.historyLimit ?? 512,
+    )
+  }
+  private async save(live: Live, reason: string, before?: Live, actor?: string) {
+    this.requireWriter()
     const { id, title, updatedAt } = live.meta
-    const pending = live.tail.slice(live.saved - live.checkpoint_revision)
-    const threshold = this.options.compactAfter ?? 256
-    const through =
-      live.tail.length > threshold
-        ? live.revision - Math.ceil(threshold / 2)
-        : live.checkpoint_revision
-    let checkpoint = live.checkpoint
-    if (through > live.checkpoint_revision) {
-      const base = fork(live, through)
-      checkpoint = Y.encodeStateAsUpdate(base)
-      base.destroy()
-    }
     const at = this.stamp()
+    const now = Date.parse(at)
+    let drop = Math.max(0, live.tail.length - (this.options.maxUpdates ?? 50000))
+    while (drop < live.tail.length && Date.parse(live.tail[drop]!.at) <= now - recentMs) drop++
+    const through = live.checkpoint_revision + drop
+    let checkpoint = live.checkpoint
+    if (drop) {
+      const doc = fork(live, through)
+      checkpoint = checkBinary(Y.encodeStateAsUpdate(doc))
+      doc.destroy()
+    }
+    const last = await this.db.get<DocSnapshot>(
+      "SELECT n,at,revision FROM doc_snapshots WHERE doc_id=? ORDER BY n DESC LIMIT 1",
+      id,
+    )
+    const snapshot = reason !== "edited" || !last || now - Date.parse(last.at) >= snapshotEvery
+    const publish =
+      live.projected !== live.revision &&
+      (snapshot ||
+        now - live.projectedAt >= projectionMs ||
+        now - Date.parse(updatedAt) >= projectionMs)
+    if (publish) await this.refresh(live)
     await this.db.tx(async () => {
-      if (through > live.checkpoint_revision) {
+      await this.claim(live)
+      if (drop) {
         await this.db.run(
           "UPDATE docs SET checkpoint=?,checkpoint_revision=? WHERE id=?",
           checkpoint,
           through,
           id,
         )
-        await this.db.run("DELETE FROM doc_updates WHERE doc_id=?", id)
+        await this.db.run("DELETE FROM doc_updates WHERE doc_id=? AND seq<=?", id, through)
+        // Split only the batch straddling the new checkpoint.
+        const partial = await this.db.get<{ data: Uint8Array; lengths: number[]; seq: number }>(
+          "SELECT data,lengths,seq FROM doc_updates WHERE doc_id=? ORDER BY seq LIMIT 1",
+          id,
+        )
+        if (partial) {
+          const cut = partial.lengths.length - (partial.seq - through)
+          if (cut > 0)
+            await this.db.run(
+              "UPDATE doc_updates SET data=?,lengths=? WHERE doc_id=? AND seq=?",
+              partial.data.subarray(partial.lengths.slice(0, cut).reduce((a, b) => a + b, 0)),
+              `{${partial.lengths.slice(cut).join(",")}}`,
+              id,
+              partial.seq,
+            )
+        }
       }
-      const start = through > live.checkpoint_revision ? through : live.saved
-      const writes =
-        through > live.checkpoint_revision
-          ? live.tail.slice(through - live.checkpoint_revision)
-          : pending
-      for (let i = 0; i < writes.length;) {
-        const first = i,
-          by = writes[i]!.by
-        while (i < writes.length && writes[i]!.by === by) i++
-        const batch = writes.slice(first, i)
+      // Consecutive edits by one writer share a row, preserving every revision.
+      for (
+        let i = Math.max(live.saved, through) - live.checkpoint_revision;
+        i < live.tail.length;
+      ) {
+        const start = i,
+          by = live.tail[i]!.by
+        while (i < live.tail.length && live.tail[i]!.by === by) i++
+        const batch = live.tail.slice(start, i)
         await this.db.run(
           "INSERT INTO doc_updates(doc_id,seq,data,lengths,by,at) VALUES (?,?,?,?,?,?)",
           id,
-          start + i,
+          live.checkpoint_revision + i,
           Buffer.concat(batch.map((c) => c.data)),
           `{${batch.map((c) => c.data.length).join(",")}}`,
           by,
           batch.at(-1)!.at,
         )
       }
-      if (pending.length || before)
-        await this.db.run(
-          "UPDATE docs SET title=?,updated_at=?,text=? WHERE id=?",
-          title,
-          updatedAt,
-          live.text,
-          id,
-        )
-      const last = await this.db.get<DocSnapshot & { text: string }>(
-        "SELECT n,at,text,revision FROM doc_snapshots WHERE doc_id=? ORDER BY n DESC LIMIT 1",
+      await this.db.run(
+        "UPDATE docs SET title=?,updated_at=?,revision=?,last_by=? WHERE id=?",
+        title,
+        updatedAt,
+        live.revision,
+        live.last_by,
         id,
       )
-      if (reason === "edited" && last && Date.parse(at) - Date.parse(last.at) < snapshotEvery)
-        return
+      if (publish)
+        await this.db.run(
+          "UPDATE docs SET text=?,excerpt=?,projected=? WHERE id=?",
+          live.text,
+          excerptOf(live.text),
+          live.revision,
+          id,
+        )
+      if (!snapshot) return
       let n = last?.n ?? 0
       const keep = async (body: Body, why: string, by: string) => {
         await this.db.run(
@@ -469,102 +706,140 @@ export class DocStore {
           why,
         )
       }
-      if (before && before.text !== last?.text)
-        await keep(
-          before,
-          reason.startsWith("restored") ? "before restore" : "before write",
-          live.tail.at(-2)?.by ?? live.meta.createdBy,
-        )
-      if (live.text !== (before ?? last)?.text || reason.startsWith("restored"))
-        await keep(live, reason, live.tail.at(-1)?.by ?? live.meta.createdBy)
+      const restoring = reason.startsWith("restored")
+      if (before && before.revision !== last?.revision)
+        await keep(before, restoring ? "before restore" : "before write", before.last_by)
+      if (live.revision !== (before ?? last)?.revision || restoring)
+        await keep(live, reason, actor ?? live.last_by)
+      if (n !== last?.n) await this.prune(id, at)
     })
-    live.tail.splice(0, through - live.checkpoint_revision)
+    live.generation++
+    if (publish) {
+      live.projected = live.revision
+      live.projectedAt = now
+    }
+    live.tail.splice(0, drop)
     live.checkpoint = checkpoint
     live.checkpoint_revision = through
     live.saved = live.revision
   }
   private async flush(live: Live, reason: string) {
-    if (reason === "edited" && live.saved === live.revision) return
+    if (reason === "edited" && live.saved === live.revision && live.projected === live.revision)
+      return
     await this.save(live, reason)
     clearTimeout(live.timer)
     live.timer = undefined
+    if (live.projected !== live.revision) this.schedule(live, projectionMs)
   }
   async update(
     id: string,
     input: { text?: string; revision?: number; title?: string; by: string },
   ) {
-    return this.serial(id, async () => this.write(await this.load(id), input))
+    this.requireWriter()
+    if (
+      input.text !== undefined &&
+      (!Number.isSafeInteger(input.revision) || (input.revision ?? 0) < 1)
+    )
+      throw new DocError("Read the Doc first and supply its positive integer revision with text")
+    return this.write(id, input)
   }
   async restore(id: string, n: number, by: string) {
-    return this.serial(id, async () => {
-      const live = await this.load(id)
-      const snapshot = await this.snapshot(id, n)
-      return this.write(live, { text: snapshot.text, by }, n)
-    })
+    this.requireWriter()
+    const snapshot = await this.snapshot(id, n)
+    return this.write(id, { text: snapshot.text, by }, n)
   }
   private async write(
-    live: Live,
+    id: string,
     input: { text?: string; revision?: number; title?: string; by: string },
     restore?: number,
   ) {
-    const { id } = live.meta
-    const title = input.title === undefined ? live.meta.title : cleanTitle(input.title)
-    const revision = input.revision ?? live.revision
-    let update: Uint8Array | null = null
-    if (input.text !== undefined) {
-      if (
-        !Number.isSafeInteger(revision) ||
-        revision < live.checkpoint_revision ||
-        revision > live.revision
-      )
-        conflict(live)
-      const base = fork(live, revision)
-      try {
-        if (input.text !== toMarkdown(base.getXmlFragment("rich"))) {
-          const delta = reconcile(base, live.doc, await parse(input.text))
-          if (delta === "conflict") conflict(live)
-          update = delta
+    const submitted = input.text
+    const parsed = submitted === undefined ? undefined : await parse(submitted, parseSubmission)
+    // Take an immutable snapshot of the update log under the queue, then
+    // release it. A socket or another API writer can continue during replay.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const snapshot = await this.serial(id, async () => {
+        const live = await this.load(id)
+        const revision = input.revision ?? live.revision
+        if (revision < live.checkpoint_revision || revision > live.revision || attempt === 3) {
+          await this.refresh(live)
+          conflict(live)
         }
-      } finally {
-        base.destroy()
-      }
-    }
-    if (!update && title === live.meta.title && restore === undefined) return bodyOf(live)
-    const at = this.stamp(),
-      by = input.by
-    // Publish only after the transaction succeeds. A retry never mutates live state.
-    const next = { ...live, meta: { ...live.meta, title, updatedAt: at }, tail: live.tail.slice() }
-    if (update) {
-      next.doc = fork(live, live.revision)
-      Y.applyUpdate(next.doc, update)
-      const fragment = next.doc.getXmlFragment("rich")
-      next.text = sized(toMarkdown(fragment))
-      next.tail.push({ data: update, by, at })
-      next.revision++
-    }
-    await this.save(next, restore === undefined ? "write" : `restored ${restore}`, live)
-    clearTimeout(live.timer)
-    next.timer = undefined
-    if (update) live.doc.destroy()
-    this.live.set(id, next)
-    if (update)
-      this.emit(id, {
-        by,
-        origin: restore === undefined ? "api" : "restore",
-        revision: next.revision,
-        update,
-        fragment: next.doc.getXmlFragment("rich"),
+        return {
+          revision: live.revision,
+          checkpoint: live.checkpoint,
+          tail: live.tail.map((change) => change.data),
+          baseCount: revision - live.checkpoint_revision,
+          current: live.cached === live.revision ? live.text : undefined,
+        }
       })
-    return bodyOf(next)
+      const plan =
+        submitted === undefined
+          ? undefined
+          : await prepareRevision({ ...snapshot, op: "revision", submitted, parsed })
+      const result = await this.serial(id, async () => {
+        const live = await this.load(id)
+        if (live.revision !== snapshot.revision) return undefined
+        if (plan) {
+          live.text = sized(plan.before)
+          live.cached = live.revision
+        } else await this.refresh(live)
+        const update = plan?.update
+        if (update === "conflict") conflict(live)
+        const title = input.title === undefined ? live.meta.title : cleanTitle(input.title)
+        if (!update && title === live.meta.title && restore === undefined) return bodyOf(live)
+        const at = this.stamp(),
+          by = input.by
+        const next = {
+          ...live,
+          meta: { ...live.meta, title, updatedAt: at },
+          tail: live.tail.slice(),
+        }
+        if (update && plan) {
+          checkBinary(update)
+          if (plan.stateBytes > docStateLimit) throw new DocError("Yjs state exceeds 4 MiB", 413)
+          next.stateBytes = plan.stateBytes
+          next.text = sized(plan.text)
+          next.textBudget = Buffer.byteLength(next.text)
+          next.tail.push({ data: update, by, at })
+          next.last_by = by
+          next.revision++
+          next.cached = next.revision
+        }
+        await this.save(next, restore === undefined ? "write" : `restored ${restore}`, live, by)
+        clearTimeout(live.timer)
+        next.timer = undefined
+        if (update) Y.applyUpdate(next.doc, update)
+        this.live.set(id, next)
+        if (update)
+          this.emit(id, {
+            by,
+            origin: restore === undefined ? "api" : "restore",
+            revision: next.revision,
+            update,
+            fragment: next.doc.getXmlFragment("rich"),
+          })
+        return bodyOf(next)
+      })
+      if (result) return result
+    }
+    throw new DocError("Doc changed during reconciliation. Read again", 409)
   }
   async close() {
     this.closing = true
     await Promise.all(this.queues.values())
+    const failures: unknown[] = []
     for (const live of this.live.values()) {
       clearTimeout(live.timer)
-      await this.flush(live, "left")
-      live.doc.destroy()
+      try {
+        if (this.writer) await this.flush(live, "left")
+      } catch (error) {
+        failures.push(error)
+      } finally {
+        live.doc.destroy()
+      }
     }
     this.live.clear()
+    if (failures.length) throw new AggregateError(failures, "Failed to flush Docs")
   }
 }

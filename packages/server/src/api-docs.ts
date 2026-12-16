@@ -48,7 +48,12 @@ export function docActions({
     return level
   }
   function summary(meta: DocMeta, level: DocLevel) {
-    return { ...meta, owner: access.ownerName(meta.id), level, url: `/docs/${meta.id}` }
+    return {
+      ...meta,
+      owner: access.ownerName(meta.id),
+      level: docs.writer ? level : "view",
+      url: `/docs/${meta.id}`,
+    }
   }
   function answer(doc: DocMeta & { text: string; revision: number }) {
     return { doc: summary(doc, reach(doc.id, "view")) }
@@ -72,24 +77,14 @@ export function docActions({
       }),
       aliases: { q: "query", search: "query" },
       run: async ({ query, archived }) => {
-        const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean)
         const rows = await docs.list({
+          query: query ?? "",
           archived: archived === true || archived === "true" || archived === "1",
         })
         return {
-          docs: rows.flatMap(({ text, ...meta }) => {
+          docs: rows.flatMap((meta) => {
             const level = access.levelOf(caller(), meta.id)
-            if (level === "none") return []
-            if (words.length) {
-              const haystack = `${meta.title}\n${text}`.toLowerCase()
-              if (!words.every((word) => haystack.includes(word))) return []
-            }
-            return [
-              {
-                ...summary(meta, level),
-                excerpt: text.slice(0, 700).split("\n", 14).join("\n").trimEnd(),
-              },
-            ]
+            return level === "none" ? [] : [summary(meta, level)]
           }),
         }
       },
@@ -122,9 +117,17 @@ export function docActions({
         id: S.String,
         title: optional(S.String),
         text: optional(S.String),
-        revision: optional(S.Number),
+        revision: optional(S.Int.check(S.isGreaterThanOrEqualTo(1))),
         terminal: optional(S.String),
-      }),
+      }).check(
+        S.makeFilter(
+          (value) =>
+            value.text === undefined ||
+            value.revision !== undefined ||
+            "Read the Doc first with read_doc and pass its revision with text",
+          { toJsonSchema: () => ({ dependentRequired: { text: ["revision"] } }) },
+        ),
+      ),
       strict: true,
       run: async ({ id, terminal, ...input }) => {
         reach(id, input.title === undefined ? "edit" : "manage")

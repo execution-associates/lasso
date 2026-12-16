@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test"
 import * as Y from "yjs"
-import { toMarkdown } from "@lasso/docs"
-import { DocStore } from "../src/docs.ts"
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, toMarkdown } from "@lasso/docs"
+import { docStateLimit, DocStore } from "../src/docs.ts"
 import { type DocLevel, ownerAccess } from "../src/doc-access.ts"
-import { DocSockets, frameAwareness, frameUpdate } from "../src/docs-socket.ts"
+import {
+  awarenessLimit,
+  awarenessRate,
+  DocSockets,
+  frameAwareness,
+  frameUpdate,
+} from "../src/docs-socket.ts"
 import { memoryStore } from "../src/store.ts"
 
 function peer(doc: string, caller: string) {
@@ -80,7 +86,10 @@ test("Doc hello, editor updates, viewer refusal, ephemeral awareness and API fan
     await hub.message(reader, append(remote, " unwanted"))
     expect(JSON.parse(reader.received.at(-1) as string)).toMatchObject({ type: "refused" })
     expect(editor.received).toHaveLength(2)
-    const awareness = Uint8Array.of(frameAwareness, 1, 2, 3)
+    const presence = new Awareness(remote)
+    presence.setLocalStateField("user", "reader")
+    const awareness = presenceFrame(presence)
+    remote.destroy()
     await hub.message(reader, awareness)
     expect(editor.received.at(-1)).toEqual(awareness)
     expect(await docs.read(id)).toMatchObject({ revision: saved.revision, text: saved.text })
@@ -127,6 +136,147 @@ test("an API edit racing the initial read arrives after hello and the initial sn
     await hub.close(socket)
   } finally {
     await docs.close()
+    await db.close()
+  }
+})
+
+function presenceFrame(presence: Awareness) {
+  return Uint8Array.of(frameAwareness, ...encodeAwarenessUpdate(presence, [presence.clientID]))
+}
+
+test("presence replays on join and removes only the departing socket's clients", async () => {
+  const db = await memoryStore()
+  const docs = new DocStore(db)
+  const alice = new Awareness(new Y.Doc()),
+    bob = new Awareness(new Y.Doc()),
+    view = new Awareness(new Y.Doc())
+  try {
+    const { id } = await docs.create({ title: "Room", by: "owner" })
+    const hub = new DocSockets(docs, ownerAccess)
+    const a = peer(id, "alice"),
+      b = peer(id, "bob"),
+      c = peer(id, "view")
+    await hub.open(a)
+    await hub.open(b)
+    alice.setLocalStateField("name", "Alice")
+    bob.setLocalStateField("name", "Bob")
+    await hub.message(a, presenceFrame(alice))
+    alice.setLocalStateField("name", "Alice II")
+    await hub.message(a, presenceFrame(alice))
+    await hub.message(b, presenceFrame(bob))
+    await hub.open(c)
+    const receive = (frame: unknown) => {
+      if (!(frame instanceof Uint8Array)) throw new Error("expected awareness frame")
+      expect(frame[0]).toBe(frameAwareness)
+      applyAwarenessUpdate(view, frame.subarray(1), "remote")
+    }
+    expect(c.received).toHaveLength(4)
+    c.received.slice(2).forEach(receive)
+    expect(view.states.get(alice.clientID)).toEqual({ name: "Alice II" })
+    expect(view.states.get(bob.clientID)).toEqual({ name: "Bob" })
+    await hub.close(a)
+    receive(c.received.at(-1))
+    expect(view.states.has(alice.clientID)).toBe(false)
+    expect(view.states.has(bob.clientID)).toBe(true)
+    await hub.close(b)
+    await hub.close(c)
+    expect(await db.all("SELECT * FROM doc_updates")).toHaveLength(0)
+  } finally {
+    alice.doc.destroy()
+    bob.doc.destroy()
+    view.doc.destroy()
+    await docs.close()
+    await db.close()
+  }
+})
+
+test("socket caps, presence throttling and backpressure isolate a slow or noisy peer", async () => {
+  const db = await memoryStore()
+  const docs = new DocStore(db)
+  const local = new Awareness(new Y.Doc())
+  try {
+    const { id } = await docs.create({ title: "Room", by: "owner" })
+    const hub = new DocSockets(docs, ownerAccess)
+    const a = peer(id, "a"),
+      b = peer(id, "b"),
+      c = peer(id, "c"),
+      slow = peer(id, "slow")
+    await Promise.all([a, b, c, slow].map((s) => hub.open(s)))
+    slow.send = () => -1
+    for (let i = 0; i < awarenessRate + 3; i++) {
+      local.setLocalStateField("n", i)
+      await hub.message(a, presenceFrame(local))
+    }
+    expect(slow.closed).toBe(1013)
+    expect(b.received).toHaveLength(awarenessRate + 2)
+    await hub.message(a, new Uint8Array(awarenessLimit + 2).fill(frameAwareness))
+    expect(a.closed).toBe(1009)
+    await hub.message(b, new Uint8Array(docStateLimit + 2))
+    expect(b.closed).toBe(1009)
+    await hub.message(c, Uint8Array.of(frameAwareness, 1, 2, 3))
+    expect(c.closed).toBe(1007)
+    await Promise.all([a, b, c, slow].map((s) => hub.close(s)))
+  } finally {
+    local.doc.destroy()
+    await docs.close()
+    await db.close()
+  }
+})
+
+test("a server without the writer role advertises view and refuses writes", async () => {
+  const db = await memoryStore()
+  const owner = new DocStore(db),
+    reader = new DocStore(db, { writer: false })
+  try {
+    const { id } = await owner.create({ title: "Draft", by: "owner", text: "Initial" })
+    const hub = new DocSockets(reader, ownerAccess)
+    const socket = peer(id, "owner")
+    await hub.open(socket)
+    expect(JSON.parse(socket.received[0] as string).level).toBe("view")
+    const local = new Y.Doc()
+    apply(local, socket.received[1])
+    await hub.message(socket, append(local, "!"))
+    expect(JSON.parse(socket.received.at(-1) as string)).toMatchObject({
+      type: "refused",
+      reason: expect.stringContaining("read-only"),
+    })
+    await hub.close(socket)
+    expect((await owner.read(id)).text).toBe("Initial")
+  } finally {
+    await reader.close()
+    await owner.close()
+    await db.close()
+  }
+})
+
+test("a foreign write disconnects stale replicas so reconnect fetches the authoritative state", async () => {
+  const db = await memoryStore()
+  const docs = new DocStore(db),
+    other = new DocStore(db)
+  try {
+    const initial = await docs.create({ title: "Draft", text: "Initial", by: "owner" })
+    const hub = new DocSockets(docs, ownerAccess),
+      stale = peer(initial.id, "owner")
+    await hub.open(stale)
+    await other.update(initial.id, {
+      text: "Authoritative",
+      revision: initial.revision,
+      by: "other",
+    })
+    await expect(
+      docs.update(initial.id, { text: "Stale", revision: initial.revision, by: "owner" }),
+    ).rejects.toThrow()
+    expect(stale.closed).toBe(1012)
+    await hub.close(stale)
+    const fresh = peer(initial.id, "owner")
+    await hub.open(fresh)
+    const doc = new Y.Doc()
+    apply(doc, fresh.received[1])
+    expect(toMarkdown(doc.getXmlFragment("rich"))).toBe("Authoritative")
+    await hub.close(fresh)
+  } finally {
+    await docs.close()
+    await other.close()
     await db.close()
   }
 })
