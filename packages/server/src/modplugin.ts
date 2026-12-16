@@ -1,8 +1,9 @@
 // An enabled lasso plugin supplies the hooks itself. Loading the bundled mod
 // as well would run each hook twice. Cache the local check for one minute.
 import { readdir, readFile } from "node:fs/promises"
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join, relative, resolve } from "node:path"
 
 const cacheMs = 60_000
 
@@ -30,15 +31,38 @@ async function syncedFromAccount(claudeDir: string): Promise<boolean> {
   return false
 }
 
-/** A user or account installation counts unless explicitly disabled. */
-async function pluginKey(claudeDir: string): Promise<string | undefined> {
+function canonical(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+interface Install {
+  scope?: string
+  projectPath?: string
+}
+function applies(entry: Install, cwd: string): boolean {
+  if (entry?.scope === "user") return true
+  if (entry?.scope !== "project" && entry?.scope !== "local") return false
+  const path = entry.projectPath
+  if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return false
+  const child = relative(canonical(path), cwd)
+  return child !== ".." && !child.startsWith("../") && !isAbsolute(child)
+}
+
+async function pluginKey(claudeDir: string, cwd: string): Promise<string | undefined> {
   try {
     const installed = (await readJson(join(claudeDir, "plugins", "installed_plugins.json"))) as {
-      plugins?: Record<string, ReadonlyArray<{ scope?: string }>>
+      plugins?: Record<string, ReadonlyArray<Install>>
     } | null
     const keys = Object.entries(installed?.plugins ?? {})
       .filter(
-        ([key, entries]) => key.startsWith("lasso@") && entries.some((e) => e.scope === "user"),
+        ([key, entries]) =>
+          key.startsWith("lasso@") &&
+          Array.isArray(entries) &&
+          entries.some((e) => applies(e, cwd)),
       )
       .map(([key]) => key)
     if (await syncedFromAccount(claudeDir)) keys.push("lasso@synced")
@@ -52,28 +76,32 @@ async function pluginKey(claudeDir: string): Promise<string | undefined> {
   }
 }
 
-export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
-  return (await pluginKey(claudeDir)) !== undefined
+export async function modPluginInstalled(claudeDir: string, cwd = process.cwd()): Promise<boolean> {
+  return (await pluginKey(claudeDir, canonical(cwd))) !== undefined
 }
 
 export class ModPlugin {
-  private cached: { dir: string; at: number; value: string | undefined } | undefined
+  private cached: { dir: string; cwd: string; at: number; value: string | undefined } | undefined
   constructor(private readonly options: ModPluginOptions = {}) {}
 
   async installed(): Promise<boolean> {
     return (await this.key()) !== undefined
   }
 
-  async key(configDir?: string): Promise<string | undefined> {
+  async key(configDir?: string, folder = process.cwd()): Promise<string | undefined> {
     const now = (this.options.now ?? Date.now)()
-    const dir =
+    const cwd = canonical(folder)
+    const dir = resolve(
+      cwd,
       configDir ??
-      this.options.claudeDir ??
-      process.env.CLAUDE_CONFIG_DIR ??
-      join(homedir(), ".claude")
-    if (this.cached?.dir === dir && now - this.cached.at < cacheMs) return this.cached.value
-    const value = await pluginKey(dir)
-    this.cached = { dir, at: now, value }
+        this.options.claudeDir ??
+        process.env.CLAUDE_CONFIG_DIR ??
+        join(homedir(), ".claude"),
+    )
+    if (this.cached?.dir === dir && this.cached.cwd === cwd && now - this.cached.at < cacheMs)
+      return this.cached.value
+    const value = await pluginKey(dir, cwd)
+    this.cached = { dir, cwd, at: now, value }
     return value
   }
 }

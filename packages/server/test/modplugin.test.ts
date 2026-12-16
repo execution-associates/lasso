@@ -100,3 +100,25 @@ test("sessionMod checks the session config, reports a plugin once and always hon
     await rm(config, { recursive: true })
   }
 })
+
+test("project and local installations apply only inside the project, including on cached checks", async () => {
+  for (const scope of ["project", "local"]) {
+    const dir = await claudeDir({
+      plugins: { "lasso@mine": [{ scope, projectPath: "/work/repo" }] },
+    })
+    try {
+      const plugin = new ModPlugin({ claudeDir: dir })
+      expect(await plugin.key(undefined, "/work/repo")).toBe("lasso@mine")
+      expect(await plugin.key(undefined, "/work/repo/src")).toBe("lasso@mine")
+      expect(await plugin.key(undefined, "/work/repo-other")).toBeUndefined()
+      expect(await plugin.key(undefined, "/work")).toBeUndefined()
+      await writeFile(
+        join(dir, "settings.json"),
+        JSON.stringify({ enabledPlugins: { "lasso@mine": false } }),
+      )
+      expect(await modPluginInstalled(dir, "/work/repo/src")).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true })
+    }
+  }
+})
