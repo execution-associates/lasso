@@ -1,6 +1,13 @@
 import { defaultKinds, type Terminal } from "@lasso/protocol"
 import { afterEach, describe, expect, it } from "vitest"
-import { noticeKey, noticesOf, raise, toRaise } from "./desktop.ts"
+import {
+  allowNotifications,
+  noticeKey,
+  noticesOf,
+  notificationPermission,
+  raise,
+  toRaise,
+} from "./desktop.ts"
 
 const terminal = (over: Partial<Terminal>): Terminal => ({
   address: "t1",
@@ -137,6 +144,51 @@ describe("desktop notices", () => {
         "plugin:notification|notify",
         { options: { title: "Fix the build asks", body: "Ship it?", extra: { url: "/agent/t1" } } },
       ])
+    })
+  })
+
+  describe("permission", () => {
+    const app = globalThis as { __TAURI_INTERNALS__?: unknown }
+    const answering = (answers: Record<string, unknown>) => {
+      const asked: Array<string> = []
+      app.__TAURI_INTERNALS__ = {
+        invoke: (command: string) => {
+          asked.push(command)
+          return command in answers
+            ? Promise.resolve(answers[command])
+            : Promise.reject(new Error("unknown command"))
+        },
+      }
+      return asked
+    }
+    afterEach(() => {
+      delete app.__TAURI_INTERNALS__
+    })
+
+    it("reads what the system allows, and unknown from an app that cannot say", async () => {
+      answering({ notify_permission: "blocked" })
+      expect(await notificationPermission()).toBe("blocked")
+      answering({})
+      expect(await notificationPermission()).toBe("unknown")
+      delete app.__TAURI_INTERNALS__
+      expect(await notificationPermission()).toBe("unknown")
+    })
+
+    it("does not ask again when the system blocks it", async () => {
+      const asked = answering({
+        notify_permission: "blocked",
+        "plugin:notification|request_permission": "granted",
+      })
+      expect(await allowNotifications()).toBe(false)
+      expect(asked).toEqual(["notify_permission"])
+    })
+
+    it("asks the plugin in an app without notify_permission", async () => {
+      answering({
+        "plugin:notification|is_permission_granted": false,
+        "plugin:notification|request_permission": "granted",
+      })
+      expect(await allowNotifications()).toBe(true)
     })
   })
 })
