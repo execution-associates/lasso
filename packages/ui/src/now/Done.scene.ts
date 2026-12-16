@@ -1,3 +1,4 @@
+import { EdgeBack } from "../ui/EdgeBack.ts"
 import { Component } from "@effect/ui"
 import { AnswerPastes } from "./answerFiles.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -90,6 +91,7 @@ const scene = () =>
       s.resolve(RenderTexture, Component.noop)
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    s.expectMount(EdgeBack())
     s.expectMount(pageMotion(nowRoute))
     return s
   })
