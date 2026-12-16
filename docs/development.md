@@ -1254,7 +1254,9 @@ generates a key in `secrets`, uploads the embedded
 The second sends access, the manifest, missing blobs and the version switch. A quiet period
 coalesces disk changes. The third records mail acceptance once per share and email. An explicit
 resend carries a unique request id. Retry input contains identifiers only. Pending generations
-resume on startup. Deletion retries until the Worker confirms the share is gone.
+resume on startup. A missing agent leaves its Page published with events held. Settings › Cloudflare
+marks the missing agent and offers Unshare. Unsharing or deleting the agent retries deletion
+until the Worker confirms the share is gone. Forget it here stops local retries.
 
 `share-edge.ts` signs requests and dials the Worker over WSS. No guest route reaches lasso.
 The event cursor and validated event commit together before acknowledgement. Anonymous events

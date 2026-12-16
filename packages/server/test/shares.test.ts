@@ -448,3 +448,14 @@ test("a reused address cannot erase the parked owner's share, events or state, w
   expect(await shares.remove("new", id, page)).toBe(1)
   await shares.drain()
 })
+
+test("owner absence holds a live share until explicit removal", async () => {
+  const { shares, page, id } = await harness()
+  await shares.save(page, id, { visibility: "public" })
+  shares.owners = async () => new Set()
+  await shares.tick()
+  await shares.drain()
+  expect((await shares.all())[0]).toMatchObject({ agentGone: true, status: "live" })
+  shares.owners = async () => new Set([page])
+  expect((await shares.all())[0]?.agentGone).toBe(false)
+})

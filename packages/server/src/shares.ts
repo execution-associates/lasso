@@ -91,7 +91,6 @@ export class Shares {
   private changes = new Map<string, { stamp: string; at: number }>()
   identity: (page: string) => string | undefined = (page) => page
   owners?: () => Promise<Set<string> | undefined>
-  private missing = new Map<string, number>()
   private tasks = new Map<string, Promise<void>>()
   private background(key: string, fn: () => Promise<void>) {
     if (this.tasks.has(key)) return
@@ -169,11 +168,13 @@ export class Shares {
     return rows.map((r) => ({ ...r, reason: shareErrorText(r.reason) }))
   }
   async all() {
+    const owners = await this.owners?.()
     return (await this.db.all<Row>(select + " ORDER BY page,page_id")).map((r) => ({
       page: r.page,
       id: r.id,
       slug: r.slug,
       title: titleOf(metadata(r.source), base(r)),
+      agentGone: !!owners && !owners.has(r.owner_ref),
       host: r.host,
       url: base(r),
       visibility: clean(metadata(r.config)?.visibility) || "Unknown visibility",
@@ -763,14 +764,13 @@ export class Shares {
       return
     }
     if (owners && !owners.has(r.owner_ref)) {
-      const since = this.missing.get(r.slug) ?? Date.now()
-      this.missing.set(r.slug, since)
       this.disconnect(r.slug)
-      if (Date.now() - since >= 15000)
-        await this.remove(r.page, r.id).catch(() => console.warn("Could not queue share cleanup."))
+      await this.db.run(
+        "UPDATE page_events SET state='held',until=0 WHERE share_slug=? AND state='queued'",
+        r.slug,
+      )
       return
     }
-    this.missing.delete(r.slug)
     if (r.status === "pending") {
       await this.process(r)
       return

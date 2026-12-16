@@ -26,6 +26,7 @@ const Row = Schema.Struct({
   visibility: S,
   people: Schema.Number,
   status: S,
+  agentGone: Schema.optionalKey(Schema.Boolean),
   error: Schema.NullOr(S),
   published: Schema.NullOr(Schema.Number),
 })
@@ -338,6 +339,10 @@ export const CloudflarePanel = Html.component({
                     .children(
                       `${r.visibility} · ${r.people} invited · ${r.status} · ${r.published ? "Last published " + new Date(r.published).toLocaleString() : "Never published"}`,
                     ),
+                  r.agentGone &&
+                    h.p
+                      .class("text-warn")
+                      .children("The agent is gone. Events are held until it returns."),
                   r.error && h.p.class("text-bad").children(shareErrorText(r.error)),
                   r.status === "deleting" &&
                     h.p
