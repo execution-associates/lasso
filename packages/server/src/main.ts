@@ -1008,6 +1008,8 @@ const deps: ApiDeps = {
   forgetPageState: async (page) => {
     try {
       await shares.remove(page)
+    } catch {
+      console.warn("Could not queue share cleanup.")
     } finally {
       await pageEvents.forget(page)
       await pageState.forget(page)

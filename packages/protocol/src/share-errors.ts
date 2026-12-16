@@ -35,6 +35,7 @@ export const shareErrors = {
   subdomain: "Choose a valid subdomain.",
   existing: "Choose an existing host. Set up a subdomain from local lasso.",
   move: "Unshare before changing hosts.",
+  notShared: "This Page is not shared.",
   deleting: "Unsharing is in progress. Wait for it to finish.",
   limit: "The sharing details are too long. Invite fewer people or choose a smaller folder.",
   stale: "The source, owner or sharing request changed. Ask the agent to share again.",

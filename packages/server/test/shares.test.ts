@@ -231,6 +231,8 @@ test("Page actions gate each widening and the Access listener cannot provision a
     true,
   )
   expect(await bad.json()).toEqual({ error: "Sharing failed. Refresh and try again." })
+  await expect(act("unshare", { page: id })).rejects.toThrow("not shared")
+  expect(await (await post("remove")).json()).toEqual({ error: "This Page is not shared." })
   const identity = shares.identity
   shares.identity = () => undefined
   const unavailable = await shareRoute(

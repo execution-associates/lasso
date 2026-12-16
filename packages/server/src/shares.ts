@@ -586,33 +586,30 @@ export class Shares {
     )
   }
   async remove(page: string, id?: string) {
-    try {
-      const rows = await this.db.tx(async () => {
-        await this.db.run(
-          "UPDATE share_requests SET superseded=1 WHERE page=? AND (?::text IS NULL OR page_id=?)",
-          page,
-          id,
-          id,
-        )
-        const rows = await this.db.all<Row>(
-          `UPDATE shares SET status='deleting',generation=slug||'-delete',retry_at=0 WHERE page=? AND (?::text IS NULL OR page_id=?) RETURNING *,page_id AS id`,
-          page,
-          id,
-          id,
-        )
-        await this.db.run(
-          "DELETE FROM page_events WHERE share_slug IN (SELECT slug FROM shares WHERE page=? AND status='deleting')",
-          page,
-        )
-        return rows
-      })
-      for (const r of rows) {
-        this.disconnect(r.slug)
-        this.background("delete:" + r.slug, () => this.erase(r))
-      }
-    } catch {
-      console.warn("Could not queue share cleanup.")
+    const rows = await this.db.tx(async () => {
+      await this.db.run(
+        "UPDATE share_requests SET superseded=1 WHERE page=? AND (?::text IS NULL OR page_id=?)",
+        page,
+        id,
+        id,
+      )
+      const rows = await this.db.all<Row>(
+        `UPDATE shares SET status='deleting',generation=slug||'-delete',retry_at=0 WHERE page=? AND (?::text IS NULL OR page_id=?) RETURNING *,page_id AS id`,
+        page,
+        id,
+        id,
+      )
+      await this.db.run(
+        "DELETE FROM page_events WHERE share_slug IN (SELECT slug FROM shares WHERE page=? AND status='deleting')",
+        page,
+      )
+      return rows
+    })
+    for (const r of rows) {
+      this.disconnect(r.slug)
+      this.background("delete:" + r.slug, () => this.erase(r))
     }
+    return rows.length
   }
   private async erase(r: Row) {
     try {
@@ -720,7 +717,8 @@ export class Shares {
       const since = this.missing.get(r.slug) ?? Date.now()
       this.missing.set(r.slug, since)
       this.disconnect(r.slug)
-      if (Date.now() - since >= 15000) await this.remove(r.page, r.id)
+      if (Date.now() - since >= 15000)
+        await this.remove(r.page, r.id).catch(() => console.warn("Could not queue share cleanup."))
       return
     }
     this.missing.delete(r.slug)

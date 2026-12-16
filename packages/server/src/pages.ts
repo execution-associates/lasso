@@ -1,3 +1,4 @@
+import { shareErrors } from "@lasso/protocol"
 // open_page: an agent shows the person an HTML page of its own (a report, a
 // mockup, a chart, a Claude artifact, anything HTML, CSS and script can draw),
 // or an https address such as a dev server with its own hot reload, in a tab
@@ -233,7 +234,8 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
             const owner = await ownerOf(session, terminal)
             const key = page.replace(/^p:/, "")
             await shares.checkOwner(owner.page, key, owner.identity)
-            await shares.remove(owner.page, key)
+            if (!(await shares.remove(owner.page, key)))
+              throw new ActionError(shareErrors.notShared)
             return { ok: true }
           },
         }),
