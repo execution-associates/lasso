@@ -147,6 +147,7 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
     /// and register with it.
     func loaded(_ url: URL?) {
         guard let url, let origin = current, let server = URL(string: origin), Self.sameOrigin(url, server) else { return }
+        notificationLog.info("loaded \(server.host ?? "", privacy: .public)")
         Notifications.shared.onToken = { [weak self] _ in
             DispatchQueue.main.async { self?.register() }
         }
@@ -161,7 +162,10 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let token = Notifications.shared.token, let origin = current,
               let server = URL(string: origin), !registered.contains(origin),
               let webView = bridge?.webView, let showing = webView.url, Self.sameOrigin(showing, server)
-        else { return }
+        else {
+            notificationLog.info("not registering: token \(Notifications.shared.token == nil ? "missing" : "known", privacy: .public), page \(self.bridge?.webView?.url?.host ?? "none", privacy: .public)")
+            return
+        }
         registered.insert(origin)
         let script = """
             const answer = await fetch("/api/push/apns", {
@@ -183,7 +187,13 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
             in: nil,
             in: .defaultClient
         ) { [weak self] result in
-            if case .success(let status) = result, let status = status as? Int, (200..<300).contains(status) { return }
+            switch result {
+            case .success(let status):
+                notificationLog.info("registered with \(server.host ?? "", privacy: .public): HTTP \(String(describing: status), privacy: .public)")
+                if let status = status as? Int, (200..<300).contains(status) { return }
+            case .failure(let error):
+                notificationLog.error("registering with \(server.host ?? "", privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            }
             self?.registered.remove(origin)
         }
     }

@@ -1,5 +1,9 @@
+import OSLog
 import UIKit
 import UserNotifications
+
+/// What happens to notifications, in the device's log (Console, `log stream`); never the token.
+let notificationLog = Logger(subsystem: "com.orangecountyai.Lasso.ios", category: "notifications")
 
 /// Lasso's notifications on this phone, through Apple's push service. The
 /// server sends what it sends every device (its PushGate: only what is in the
@@ -45,7 +49,8 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     func start() {
         guard !asked else { return }
         asked = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            notificationLog.info("permission: \(granted ? "granted" : "refused", privacy: .public) \(error?.localizedDescription ?? "", privacy: .public)")
             guard granted else { return }
             DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
         }
@@ -54,6 +59,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     func received(token data: Data) {
         let hex = data.map { String(format: "%02x", $0) }.joined()
         token = hex
+        notificationLog.info("token received (\(Self.environment, privacy: .public))")
         onToken?(hex)
     }
 

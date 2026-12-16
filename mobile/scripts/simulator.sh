@@ -42,12 +42,15 @@ print(subprocess.check_output(["xcrun", "simctl", "create", want, dev["deviceTyp
 ' "$SIM_NAME"
 }
 
+# Signed ad hoc, so the app carries its entitlements (aps-environment): the
+# simulator then hands it a real APNs token, as a phone does.
 build() {
   bun install --frozen-lockfile >/dev/null
   bunx cap sync ios >/dev/null
   local rc=0
   xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
-    -destination "generic/platform=iOS Simulator" -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build \
+    -destination "generic/platform=iOS Simulator" -derivedDataPath "$DERIVED" \
+    CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build \
     >"$OUT/build.log" 2>&1 || rc=$?
   grep -E "error:|warning: .*(deprecated|Sendable)|\*\* BUILD" "$OUT/build.log" | awk '!seen[$0]++' | tail -40 || true
   [ "$rc" = 0 ] || { echo "the build failed; the whole log is on the Mac: $OUT/build.log" >&2; exit "$rc"; }

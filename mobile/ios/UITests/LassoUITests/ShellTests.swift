@@ -115,4 +115,23 @@ final class ShellTests: XCTestCase {
         // HOLD=<seconds> keeps the keyboard up, for a screenshot from outside.
         if let hold = env["HOLD"].flatMap(UInt32.init) { sleep(hold) }
     }
+
+    /// With LASSO_TEST_SERVER: a lasso opens, iOS asks about notifications
+    /// and is allowed; the app then registers with that lasso (its log says so).
+    func test2AAllowsNotifications() throws {
+        guard let server = env["LASSO_TEST_SERVER"], !server.isEmpty else {
+            throw XCTSkip("LASSO_TEST_SERVER is not set")
+        }
+        let app = try launch()
+        let field = address(app)
+        if field.waitForExistence(timeout: 10) {
+            field.tap()
+            field.typeText(server + "\n")
+        }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.buttons["Allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 30), "iOS did not ask about notifications")
+        allow.tap()
+        sleep(15)  // the token, then the page's request to lasso
+    }
 }

@@ -21,7 +21,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         Notifications.shared.received(token: deviceToken)
     }
 
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        notificationLog.error("no token: \(error.localizedDescription, privacy: .public)")
+    }
 
     /// The server's silent push: notifications whose things left the Inbox.
     func application(
