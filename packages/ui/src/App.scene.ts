@@ -304,7 +304,7 @@ describe("the app on screen", () => {
         s.expect(HtmlLocator.role("heading", { name: "Per-tab host" })).toExist()
         // The header has one pane button; a new terminal comes from the pane's tab bar.
         s.expect(Locator.inside(withClass("bar-controls"), button(/New terminal/))).toBeAbsent()
-        s.expect(Locator.inside(withClass("rail-foot"), button("New terminal"))).toExist()
+        s.expect(Locator.inside(withClass("rail-foot"), button("New terminal"))).toBeAbsent()
         s.expect(button("Files")).toBeAbsent()
         s.expect(button("Show the pane: its Files")).toExist()
         s.expect(withClass("header-menu")).toExist()

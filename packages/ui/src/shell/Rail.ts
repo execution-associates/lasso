@@ -46,7 +46,7 @@ import {
   type Place,
   settingsRoute,
 } from "../routes.ts"
-import { Mark, MoreButton, NewMenuButton, NewTerminalButton } from "../ui.ts"
+import { Mark, MoreButton, NewMenuButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -895,7 +895,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           DocsLink(h, place),
           h.span.class("flex-1").attr("aria-hidden", "true"),
           SettingsLink(h, model, place),
-          NewTerminalButton(h, model.tip, "rail"),
           NewMenuButton(h, model.tip, "rail"),
         ),
     )
@@ -1013,7 +1012,6 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
           .children(...pinned.map((one) => StripPin(h, model, one, place))),
       h.span.class("strip-fill flex-1"),
       NewMenuButton(h, model.tip, "strip"),
-      NewTerminalButton(h, model.tip, "strip"),
       SettingsLink(h, model, place),
       RailToggle(h, false),
     )
