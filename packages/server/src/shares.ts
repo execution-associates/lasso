@@ -467,19 +467,33 @@ export class Shares {
         .filter(Boolean)
         .join("\n")
       if (why.length > 7900) throw new ActionError(shareErrors.limit)
-      const { ask, created } = await this.asks.create(asker, {
-        dedupe_key: "share:" + digest(JSON.stringify([owner, page, id])),
-        question: `Share ${titleOf(source)} on ${c.host}?`,
-        why,
-        options: [
-          { id: "approve", label: "Share" },
-          { id: "deny", label: "Cancel" },
-        ],
-        allow_other: false,
-      })
-      // An existing approval must retain exactly the options the person saw.
-      if (!created) return { ask_id: ask.id }
-      await this.db.tx(async () => {
+      const dedupe_key = "share:" + digest(JSON.stringify([owner, page, id]))
+      return this.db.tx(async () => {
+        await this.db.get("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", dedupe_key)
+        const current = await this.db.get<{ ask: string }>(
+          `SELECT r.ask FROM share_requests r JOIN agent_asks a ON a.id=r.ask WHERE r.page=? AND r.page_id=? AND r.owner_ref=? AND r.superseded=0 AND a.state='open' FOR UPDATE`,
+          page,
+          id,
+          owner,
+        )
+        if (current) return { ask_id: current.ask }
+        // A superseded proposal cannot authorize another save.
+        await this.db.run(
+          "UPDATE agent_asks SET dedupe_key=NULL WHERE terminal=? AND dedupe_key=? AND state='open'",
+          asker.address,
+          dedupe_key,
+        )
+        const { ask } = await this.asks.create(asker, {
+          dedupe_key,
+          question: `Share ${titleOf(source)} on ${c.host}?`,
+          why,
+          options: [
+            { id: "approve", label: "Share" },
+            { id: "deny", label: "Cancel" },
+          ],
+          allow_other: false,
+        })
+
         await this.db.run(
           "UPDATE share_requests SET superseded=1 WHERE page=? AND page_id=?",
           page,
@@ -497,8 +511,8 @@ export class Shares {
           local ? 1 : 0,
           slug,
         )
+        return { ask_id: ask.id }
       })
-      return { ask_id: ask.id }
     }
     const generation = crypto.randomUUID()
     await this.serial(c.account, () =>
