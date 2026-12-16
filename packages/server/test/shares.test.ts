@@ -1,138 +1,12 @@
-import { test, expect, afterEach } from "bun:test"
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { test, expect } from "bun:test"
 import { join } from "node:path"
-import { createInterface } from "node:readline"
-import { spawn } from "node:child_process"
-import { memoryStore } from "../src/store.ts"
-import { CfAccounts } from "../src/cf-accounts.ts"
+import { writeFileSync } from "node:fs"
+import { shareRoute } from "../src/api-shares.ts"
 import { setup } from "../src/share-setup.ts"
-import { Edge } from "../src/share-edge.ts"
-import { Shares } from "../src/shares.ts"
-import type { DurableWork } from "../src/durable.ts"
-import { pageActions, pageEventsConfig } from "../src/pages.ts"
-import { Files } from "../src/files.ts"
-import { AgentAsks } from "../src/agent-asks.ts"
-import { PageEvents, pageEventProvider } from "../src/page-events.ts"
+import { pageEventsConfig } from "../src/pages.ts"
 import { EventDelivery } from "../src/event-delivery.ts"
-import { PageState } from "../src/page-state.ts"
-import { PageMessages } from "../src/page-messages.ts"
-import { setSettings } from "../src/server-settings.ts"
-const cleanups: Array<() => unknown> = []
-afterEach(async () => {
-  for (const fn of cleanups.splice(0).reverse()) await fn()
-})
-const host = "share.example.test",
-  email = "guest@example.test"
-async function fixture() {
-  const db = await memoryStore()
-  cleanups.push(() => db.close())
-  const calls: string[] = [],
-    upload = { key: "", worker: "", metadata: "" },
-    fake = {
-      taken: false,
-      dns: false,
-      foreign: false,
-      unreadable: false,
-      mail: true,
-      permissions: ["Workers Scripts Write", "Workers R2 Storage Write", "DNS Write"],
-    }
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(req) {
-      const path = new URL(req.url).pathname
-      calls.push(req.method + " " + path)
-      if (req.headers.get("Authorization") !== "Bearer test-only")
-        return new Response(null, { status: 401 })
-      const ok = (result: unknown) => Response.json({ success: true, result })
-      if (path === "/accounts")
-        return ok([
-          { id: "a".repeat(32), name: "First" },
-          { id: "b", name: "Second" },
-        ])
-      if (path.endsWith("/verify")) return ok({ id: "tok", status: "active" })
-      if (path.endsWith("/tokens/tok") && fake.unreadable)
-        return new Response(null, { status: 403 })
-      if (path.endsWith("/tokens/tok"))
-        return ok({
-          policies: [
-            {
-              effect: "allow",
-              resources: {
-                ["com.cloudflare.api.account." + "a".repeat(32)]: {
-                  "com.cloudflare.api.account.zone.*": "*",
-                },
-              },
-              permission_groups: [{ name: "DNS Write" }],
-            },
-            {
-              effect: "allow",
-              resources: { "com.cloudflare.api.account.*": "*" },
-              permission_groups: fake.permissions.map((name) => ({ name })),
-            },
-          ],
-        })
-      if (path === "/zones") return ok([{ name: "example.test", id: "zone" }])
-      if (path.endsWith("/subdomains"))
-        return ok([{ name: "mail.example.test", enabled: fake.mail }])
-      if (path.endsWith("/workers/domains"))
-        return ok(fake.taken ? [{ hostname: host, service: "other" }] : [])
-      if (path.endsWith("/dns_records")) return ok(fake.dns ? [{ type: "CNAME" }] : [])
-      if (path.endsWith("/settings"))
-        return fake.foreign
-          ? ok({ bindings: [] })
-          : upload.key
-            ? ok(JSON.parse(upload.metadata))
-            : new Response(null, { status: 404 })
-      if (path.endsWith("/workers/scripts"))
-        return ok(
-          upload.key
-            ? [
-                {
-                  id: JSON.parse(upload.metadata).bindings.find(
-                    (b: { name: string }) => b.name === "FILES",
-                  ).bucket_name,
-                  migration_tag: "v1",
-                },
-              ]
-            : [],
-        )
-      if (path.endsWith("/r2/buckets") && req.method === "POST") return ok({})
-      if (path.includes("/r2/buckets/"))
-        return upload.key ? ok({}) : new Response(null, { status: 404 })
-      if (/\/workers\/scripts\/lasso-share-[a-f0-9]{8}$/.test(path)) {
-        const f = await req.formData()
-        upload.metadata = String(f.get("metadata"))
-        upload.worker = await (f.get("worker.mjs") as File).text()
-        upload.key = JSON.parse(upload.metadata).bindings.find(
-          (b: { name: string }) => b.name === "ACCOUNT_KEY",
-        ).text
-        return ok({})
-      }
-      return new Response(null, { status: 404 })
-    },
-  })
-  cleanups.push(() => server.stop(true))
-  const accounts = new CfAccounts(db, server.url.origin)
-  const route = (body: object, local = true) =>
-    accounts.route(
-      new Request("http://localhost/api/cloudflare", {
-        method: "POST",
-        body: JSON.stringify(body),
-      }),
-      local,
-    )
-  await setSettings(
-    db,
-    {},
-    {
-      LASSO_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
-      LASSO_CLOUDFLARE_API_TOKEN: "test-only",
-    },
-  )
-  return { db, accounts, route, calls, fake, upload }
-}
+import { pageEventProvider } from "../src/page-events.ts"
+import { fixture, harness, wait, tls, host, email, cleanups } from "./share-fixture.ts"
 test("Access stays first, tokens stay local, and setup checks permissions, host conflicts and mail", async () => {
   const { accounts, route, calls, fake, db, upload } = await fixture()
   const token = "test-only"
@@ -172,120 +46,6 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   expect(upload.key === key).toBeTrue()
   expect(upload.metadata).not.toContain("migrations")
 }, 60000)
-const wait = async (fn: () => Promise<boolean> | boolean) => {
-  for (let n = 0; n < 200; n++) {
-    if (await fn()) return
-    await Bun.sleep(25)
-  }
-  throw Error("Local share timed out")
-}
-const tls = { rejectUnauthorized: false }
-async function harness() {
-  const { db, accounts, upload } = await fixture()
-  await setup(db, accounts, "a".repeat(32), host, null)
-  const child = spawn("node", ["test/server.mjs"], {
-    cwd: join(import.meta.dir, "../../share"),
-    stdio: ["pipe", "pipe", "inherit"],
-  })
-  cleanups.push(() => child.stdin.end())
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
-  child.stdin.write(JSON.stringify(upload) + "\n")
-  const origin = String((await lines.next()).value)
-  if (!origin.startsWith("https://127.0.0.1:")) throw Error("Missing local workerd origin")
-  const mail = async () => {
-    child.stdin.write("mail\n")
-    return JSON.parse((await lines.next()).value!) as { text: string }[]
-  }
-  const dir = mkdtempSync(join(tmpdir(), "page-share-"))
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
-  writeFileSync(join(dir, "index.html"), "<h1>Local</h1>")
-  writeFileSync(join(dir, "style.css"), "h1{color:red}")
-  const page = "agent",
-    call = async <T>(): Promise<T> => {
-      throw Error("Unexpected remote file")
-    },
-    asks = new AgentAsks(db, {}),
-    state = new PageState(db),
-    messages = new PageMessages(),
-    events = new PageEvents({
-      db,
-      config: (p, id) => pageEventsConfig(db, p, id),
-      title: () => "Board",
-    })
-  const actions = pageActions({
-    store: db,
-    files: new Files(call),
-    ownerAt: () => ({ page, address: "t1", cwd: dir, machine: null }),
-    sessionTerminal: async () => undefined,
-  })
-  const { tab } = (await actions
-    .find((a) => a.name === "open_page")!
-    .run({ path: dir, terminal: "t1", events: { fields: { pick: { label: 3 } } } } as never)) as {
-    tab: string
-  }
-  const id = tab.slice(2),
-    at = { page, id, scope: "shared" as const, viewer: "owner" }
-  const fault = { after: "", hit: false }
-  let link: WebSocket | undefined
-  class LocalEdge extends Edge {
-    override async post<T>(action: string, input: object = {}) {
-      const result = await super.post<T>(
-        action,
-        action === "access" ? { ...input, base: `${origin}/${this.slug}/` } : input,
-      )
-      if (action === fault.after) {
-        fault.hit = true
-        fault.after = ""
-        return new Promise<T>(() => {})
-      }
-      return result
-    }
-    override socket() {
-      return (link = super.socket())
-    }
-  }
-  const create = () => {
-    const s: Shares = new Shares(
-      db,
-      call,
-      asks,
-      events,
-      state,
-      messages,
-      async () => ({ share: (job, text) => s.step(job, text) }) as DurableWork,
-      accounts,
-      (slug, _, key) =>
-        new LocalEdge(
-          slug,
-          new URL(origin).host,
-          key,
-          origin,
-          (url, init) => fetch(url, { ...init, tls }),
-          { tls },
-        ),
-    )
-    return s
-  }
-  const shares = create()
-  cleanups.push(() => shares.close())
-  return {
-    db,
-    origin,
-    fault,
-    mail,
-    shares,
-    create,
-    asks,
-    page,
-    id,
-    at,
-    events,
-    state,
-    messages,
-    drop: () => link?.close(),
-    dir,
-  }
-}
 test("Inbox approval gates publishing, and local workerd carries guest events, state and revocation", async () => {
   const { db, origin, mail, shares, asks, page, id, events, state, messages, at, drop } =
     await harness()
@@ -437,5 +197,87 @@ test("cleanup marks every share first and retries individual failures without bl
   await shares.drain()
   expect((await db.get<{ attempts: number }>("SELECT attempts FROM shares"))?.attempts).toBe(1)
   await shares.forget(page, "other", "other")
+  expect(await shares.list(page)).toHaveLength(0)
+}, 60000)
+
+test("Page actions gate each widening and the Access listener cannot provision a host", async () => {
+  const { db, page, id, shares, tools, dir, asks, mail } = await harness()
+  const act = (name: string, input: object = {}) =>
+    tools.find((t) => t.name === name)!.run({ terminal: "t1", ...input } as never) as Promise<{
+      ask_id: string
+    }>
+  const propose = async (options: object) => {
+    const result = await act("share", { page: id, ...options })
+    expect(result.ask_id).toBeString()
+    return result.ask_id
+  }
+  const post = (action: string, config: object = {}) =>
+    shareRoute(
+      new Request("http://localhost/api/shares", {
+        method: "POST",
+        body: JSON.stringify({ page, id, action, config }),
+      }),
+      shares,
+      false,
+    )
+  writeFileSync(join(dir, "credentials-test.json"), "excluded")
+  writeFileSync(join(dir, "id_ed25519.pub"), "excluded")
+  const first = await propose({ visibility: "private" })
+  const ask = await asks.get(first)
+  expect(ask.why).toContain(dir)
+  expect(ask.why).toContain("2 files")
+  expect(ask.why).toContain("credentials-test.json")
+  expect(ask.why).toContain("id_ed25519.pub")
+  expect(await act("list_shares")).toEqual([])
+  expect((await post("save", { host: "other.example.test" })).status).toBe(400)
+  expect((await post("setup")).status).toBe(403)
+  await propose({ host: "other.example.test" })
+  await asks.answer(first, { choice: "approve" })
+  await shares.tick()
+  await shares.drain()
+  expect((await asks.get(first)).answer?.label).toContain("newer")
+  expect(await shares.list(page)).toHaveLength(0)
+  const approve = async (key: string) => {
+    await asks.answer(key, { choice: "approve" })
+    await shares.tick()
+    await shares.drain()
+  }
+  const next = await propose({ visibility: "people", people: { [email]: "view" } })
+  await asks.drop(next)
+  await shares.tick()
+  await shares.drain()
+  await asks.reopen(next)
+  writeFileSync(join(dir, "index.html"), "edited")
+  await approve(next)
+  expect(await mail()).toHaveLength(1)
+  expect(await act("list_shares")).toHaveLength(1)
+  for (const input of [
+    { visibility: "public" },
+    { people: { [email]: "edit" } },
+    { people: { [email]: "view", "second@example.test": "view" } },
+    { anonymousWrite: true },
+    { pushAnonymous: true },
+  ])
+    await propose(input)
+  const expired = await propose({ visibility: "public" })
+  await db.run("UPDATE agent_asks SET deadline_ms=1 WHERE id=?", expired)
+  await shares.tick()
+  await shares.drain()
+  expect((await asks.get(expired)).state).toBe("expired")
+  const stale = await propose({ visibility: "public" })
+  expect(await act("share", { page: id, people: {} })).toBeArray()
+  await approve(stale)
+  expect((await asks.get(stale)).answer?.label).toContain("not changed")
+  await approve(await propose({ people: { [email]: "view" } }))
+  expect(await mail()).toHaveLength(2)
+  const changed = await propose({ visibility: "public" })
+  await db.run("UPDATE kv SET value=replace(value,?,?) WHERE key='ui_state'", dir, dir + "other")
+  await approve(changed)
+  expect((await asks.get(changed)).answer?.label).toContain("not changed")
+  expect((await shares.list(page))[0]?.visibility).toBe("people")
+  const all = await shareRoute(new Request("http://localhost/api/shares"), shares, false)
+  expect(((await all.json()) as { all: unknown[] }).all).toHaveLength(1)
+  await act("unshare", { page: id })
+  await shares.drain()
   expect(await shares.list(page)).toHaveLength(0)
 }, 60000)
