@@ -243,13 +243,11 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           }
           scroller.addEventListener("wheel", wheeled, { passive: true })
           changed.observe(node, { childList: true, subtree: true, characterData: true })
-          // A height can change with no DOM change (an image loading, a font)
-          // or outside the stream (a bot session's todos and composer share its
-          // scroller): a resize observer runs after layout, before paint, too.
+          // A height can change with no DOM change (an image loading, a font):
+          // a resize observer runs after layout, before paint, too.
           const resized =
             typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => hold())
-          for (const box of new Set([stream, scroller, scroller.firstElementChild]))
-            if (box) resized?.observe(box)
+          for (const box of new Set([stream, scroller])) resized?.observe(box)
           mark()
           // A chat can open on a newest page shorter than that reach, or too
           // short to scroll at all (a phone): nothing would ever scroll it to
