@@ -166,6 +166,12 @@ const showShare = Command.make("share/show", { args: pageProps.fields }, (props)
     return Component.noop
   }),
 )
+const closedShare = Command.make("share/closed", { args: { page: S } }, ({ page }) =>
+  Effect.sync(() => {
+    sharing.dispatchEvent(new CustomEvent("close", { detail: page }))
+    return Component.noop
+  }),
+)
 const HostMessage = UiSchema.TaggedEnum({ Show: { target: pageProps }, Hide: {} })
 export const ShareHost = Html.component({
   name: "ShareHost",
@@ -183,7 +189,10 @@ export const ShareHost = Html.component({
       ),
     ),
   ],
-  update: { Show: ($, { target }) => $.set(target), Hide: ($) => $.set(null) },
+  update: {
+    Show: ($, { target }) => $.set(target),
+    Hide: ($) => $.set(null).run(closedShare.make({ page: $.props.page })),
+  },
   view: (h, target) =>
     h.div.class("contents").children(
       target &&
@@ -346,8 +355,15 @@ export const ShareDialog = Html.component({
     Copy: ($, { url }) => $.evolve({ busy: "copy", refreshing: false }).run(Copy.make({ url })),
     Copied: ($) => $.evolve({ copied: true, busy: "" }),
   },
-  subscriptions: () => [
-    Subscription.make("share-presence", "4 seconds", (every) =>
+  subscriptions: ({ model, props }) => [
+    props.mode === "trigger" &&
+      Subscription.make("share-closed", props.page, (page) =>
+        Stream.fromEventListener<CustomEvent<string>>(sharing, "close").pipe(
+          Stream.filter((e) => e.detail === page),
+          Stream.map(() => M.Refresh()),
+        ),
+      ),
+    Subscription.make("share-presence", model.open ? "4 seconds" : "30 seconds", (every) =>
       Stream.tick(every).pipe(
         Stream.drop(1),
         Stream.map(() => M.Refresh()),

@@ -74,7 +74,7 @@ const PageFrame = Mount.makeStream(
         // The version on show; null until the frame has loaded once.
         let shown: string | null = null
         const check = () => {
-          if (!url) return
+          if (!url || frame.closest(".pane-page.hidden")) return
           void fetch(url, { method: "HEAD", cache: "no-store" })
             .then((answer) => {
               if (!answer.ok) {
