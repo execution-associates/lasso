@@ -844,7 +844,11 @@ test("a device socket loses access when visibility changes to People", async (t)
 test("malformed guest traffic exhausts the socket bucket before parsing", async (t) => {
   const x = await local(t),
     { base } = await x.setup("bucket")
-  assert.equal(await (await x.fetch(base, { headers: { "test-rejected": "1" } })).json(), 1008)
+  assert.deepEqual(await (await x.fetch(base, { headers: { "test-rejected": "1" } })).json(), {
+    initial: 0,
+    code: 1008,
+    reply: { type: "state.result", id: "busy", ok: false, error: "State rate exceeded" },
+  })
 })
 
 test("ten earlier requests block a listed email for the day with an identical response", async (t) => {

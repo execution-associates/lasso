@@ -426,6 +426,7 @@ export class Share extends DurableObject<Env> {
     const attachment = ws.deserializeAttachment()
     const { kind, session, by } = attachment,
       link = kind === "link"
+    let limited = false
     if (!link) {
       const now = Date.now()
       let bucket = this.inbound.get(ws)
@@ -433,8 +434,10 @@ export class Share extends DurableObject<Env> {
         bucket = { at: now, count: 0 }
         this.inbound.set(ws, bucket)
       }
-      if (++bucket.count > 600) {
-        if (bucket.count > 720) ws.close(1008, "Message rate exceeded")
+      limited = ++bucket.count > 600
+      // Leave room for a high-refresh display while throttling state calls.
+      if (bucket.count > 1800) {
+        ws.close(1008, "Message rate exceeded")
         return
       }
     }
@@ -452,6 +455,11 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!m || typeof m !== "object") return
+    if (limited) {
+      if (m.type === "state" && (typeof m.id === "string" || typeof m.id === "number"))
+        send(ws, { type: "state.result", id: m.id, ok: false, error: "State rate exceeded" })
+      return
+    }
     const channel =
       m.type === "event" ? "event" : m.op === "get" || m.op === "keys" ? "read" : "write"
     if (!link && (this.cooldown.get(ws)?.[channel] ?? 0) > Date.now()) {

@@ -64,8 +64,12 @@ export class Share extends Base {
       )
     }
     if (req.headers.has("test-rejected")) {
-      let code = 0
+      let code = 0,
+        reply
       const ws = {
+        send: (text) => {
+          reply = JSON.parse(text)
+        },
         readyState: 1,
         deserializeAttachment: () => ({ kind: "guest" }),
         close: (c) => {
@@ -73,7 +77,10 @@ export class Share extends Base {
         },
       }
       for (let i = 0; i < 721; i++) this.webSocketMessage(ws, i % 2 ? "{" : new ArrayBuffer(1))
-      return Response.json(code)
+      this.webSocketMessage(ws, JSON.stringify({ type: "state", id: "busy" }))
+      const initial = code
+      for (let i = 0; i < 1100; i++) this.webSocketMessage(ws, "{")
+      return Response.json({ reply, initial, code })
     }
     if (req.headers.has("test-sockets"))
       return Response.json(
