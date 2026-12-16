@@ -24,6 +24,7 @@ import { type AppModel, shownWorld } from "../model.ts"
 import { AskCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { cx } from "../ui/cx.ts"
+import { ShareDialog } from "../share/ShareDialog.ts"
 import { PageView } from "./PageView.ts"
 import { Screen } from "./Screen.ts"
 import { Segmented } from "../ui/Segmented.ts"
@@ -230,6 +231,15 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   )
   const filesView = o.changes !== undefined ? (pane?.filesView ?? "tree") : "tree"
   const selected = shownTab(tabs, pane)
+  const selectedPage = selected && pageIdOf(selected)
+  const opened = selectedPage ? pages[selectedPage] : undefined
+  const share = () =>
+    selectedPage && opened
+      ? ShareDialog(h, {
+          key: JSON.stringify([page, selectedPage]),
+          props: { page, id: selectedPage, title: opened.title, address: opened.url !== undefined },
+        })
+      : false
   const phone = model.narrow
   const horizontal = !phone && horizontalOf(pane, model.atLeast1024)
   // On a phone one side shows: the agent until a tab is picked. Put away, the agent alone.
@@ -285,6 +295,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                   })
                 }),
               ),
+            sideShown && share(),
             // Another shell under the agent, as the side area's + starts one.
             o.host !== undefined &&
               h.button
@@ -333,6 +344,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
               !phone &&
                 sideShown &&
                 TabBar(h, {
+                  share,
                   page,
                   tabs,
                   selected,
@@ -533,6 +545,7 @@ const TabBar = (
   h: Html.H<AppMessage>,
   o: {
     readonly page: string
+    readonly share: () => View.Input<AppMessage, never>
     readonly tabs: ReadonlyArray<string>
     readonly selected: string | null
     readonly labelOf: (tab: string) => string
@@ -645,6 +658,7 @@ const TabBar = (
               )
           }),
         ),
+      o.share(),
       canAdd &&
         h.button
           .class("pane-add", barButtonClass)

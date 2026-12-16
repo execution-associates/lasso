@@ -15,20 +15,57 @@ const host = {
 const ready = { ...empty, accounts: [{ id: "a", label: "Example", access: true }], hosts: [host] }
 const button = (name: string) => HtmlLocator.role("button", { name })
 describe("Share Page", () => {
+  it.effect("shows the saved audience and publication state before opening", () =>
+    Effect.gen(function* () {
+      for (const [visibility, status, label] of [
+        ["private", "live", "Shared · Private"],
+        ["people", "live", "Shared · 2 people"],
+        ["public", "live", "Shared · Public"],
+        ["public", "deleting", "Unsharing… · Public"],
+      ] as const) {
+        const s = yield* HtmlScene.make(ShareDialog, props)
+        const row = {
+          visibility,
+          status,
+          people: { "a@example.test": "view", "b@example.test": "edit" },
+          account: "a",
+          host: host.host,
+          id: props.id,
+          url: "https://share.example.test/a/",
+          viewers: [],
+          opened: [],
+          held: 0,
+          error: null,
+          anonymousWrite: false,
+          pushAnonymous: false,
+        }
+        s.resolve(loadShares, ShareMessage.Loaded({ data: { ...ready, shares: [row] } }))
+        s.expect(button(label)).toExist()
+        if (status === "live" && visibility === "public") {
+          s.click(button(label))
+          s.expect(button("Public")).toHaveAttribute("autofocus", "")
+        }
+      }
+    }),
+  )
   it.effect("points to Cloudflare when no account is ready", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, props)
-      s.click(button("Share")).resolve(loadShares, ShareMessage.Loaded({ data: empty }))
+      s.keepPending(loadShares)
+        .click(button("Share"))
+        .resolve(loadShares, ShareMessage.Loaded({ data: empty }))
       s.expect(Locator.text("Settings › Cloudflare")).toExist()
     }),
   )
   it.effect("explains why invitations are disabled without a sender", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, props)
-      s.click(button("Share")).resolve(
-        loadShares,
-        ShareMessage.Loaded({ data: { ...ready, hosts: [{ ...host, sender: null }] } }),
-      )
+      s.keepPending(loadShares)
+        .click(button("Share"))
+        .resolve(
+          loadShares,
+          ShareMessage.Loaded({ data: { ...ready, hosts: [{ ...host, sender: null }] } }),
+        )
       s.click(button("People"))
       s.expect(button("Invite")).toBeDisabled()
       s.expect(
@@ -41,7 +78,10 @@ describe("Share Page", () => {
   it.effect("public sharing starts with both stranger permissions off", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, props)
-      s.click(button("Share")).resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+      s.keepPending(loadShares)
+        .click(button("Share"))
+        .resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+      s.expect(button("Private")).toHaveAttribute("autofocus", "")
       s.click(button("Public"))
       s.expect(Locator.text("Allow anonymous edits")).toExist()
       s.expect(HtmlLocator.role("switch", { name: /Allow anonymous edits/ })).toBeChecked(false)
@@ -53,32 +93,36 @@ describe("Share Page", () => {
   it.effect("reports publish failures and distinguishes opened invitations", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, props)
-      s.click(button("Share")).resolve(
-        loadShares,
-        ShareMessage.Loaded({
-          data: {
-            ...ready,
-            shares: [
-              {
-                account: "a",
-                host: host.host,
-                id: "abc",
-                url: "https://share.example.test/a/",
-                visibility: "people",
-                people: { "a@example.test": "edit" },
-                viewers: ["a@example.test"],
-                opened: ["a@example.test"],
-                held: 1,
-                status: "failed",
-                error: "A Page file is missing.",
-                anonymousWrite: false,
-                pushAnonymous: false,
-              },
-            ],
-          },
-        }),
-      )
+      s.keepPending(loadShares)
+        .click(button("Share"))
+        .resolve(
+          loadShares,
+          ShareMessage.Loaded({
+            data: {
+              ...ready,
+              shares: [
+                {
+                  account: "a",
+                  host: host.host,
+                  id: "abc",
+                  url: "https://share.example.test/a/",
+                  visibility: "people",
+                  people: { "a@example.test": "edit" },
+                  viewers: ["a@example.test"],
+                  opened: ["a@example.test"],
+                  held: 1,
+                  status: "failed",
+                  error: "A Page file is missing.",
+                  anonymousWrite: false,
+                  pushAnonymous: false,
+                },
+              ],
+            },
+          }),
+        )
       s.expect(Locator.text("A Page file is missing.")).toExist()
+      s.expect(button("Publish failed · 1 person")).toExist()
+      s.expect(HtmlLocator.role("textbox", { name: "Email" })).toHaveAttribute("autofocus", "")
       s.expect(Locator.text("edit · Opened")).toExist()
       s.expect(button("Sign everyone out")).toExist()
       s.click(button("Remove")).expectExact(loadShares)

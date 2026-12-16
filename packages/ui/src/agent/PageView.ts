@@ -23,7 +23,6 @@
 // once they block it, it never loads: so a frame that hasn't loaded after a
 // moment says why under the strip, and loads again when the permission comes.
 
-import { ShareDialog } from "../share/ShareDialog.ts"
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
@@ -264,36 +263,32 @@ export const AddressFrame = Mount.makeStream(
 /** An opened page's frame, filling its tab: its file's, or its address's under a strip naming it. */
 export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened: PanePage) =>
   opened.url === undefined
-    ? h.div.class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage").children(
-        ShareDialog(h, {
-          key: JSON.stringify([page, id]),
-          props: { page, id, title: opened.title, address: false },
-        }),
-        h.div
-          .class("flex min-h-0 flex-1 flex-col")
-          .onMount(PageFrame({ page, id, title: opened.title, url: pageUrl(page, id) })),
-      )
-    : h.div.class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage").children(
-        ShareDialog(h, {
-          key: JSON.stringify([page, id]),
-          props: { page, id, title: opened.title, address: true },
-        }),
-        h.div
-          .class(
-            "page-address flex h-6 flex-none items-center gap-2 border-b border-line bg-surface-deep px-2 text-12 text-muted",
-          )
-          .children(
-            h.span.class("min-w-0 flex-1 truncate-1 font-mono text-11").children(opened.url),
-            h.a
-              .class("page-open grid size-5 flex-none place-items-center hover:text-accent")
-              .attr("href", opened.url)
-              .attr("target", "_blank")
-              .attr("rel", "noopener noreferrer")
-              .attr("aria-label", "Open in a new tab")
-              .attr("title", "Open in a new tab")
-              .children(Icon(h, "external")),
-          ),
-        h.div
-          .class("flex min-h-0 min-w-0 flex-1 flex-col")
-          .onMount(AddressFrame({ page, id, title: opened.title, url: opened.url })),
-      )
+    ? h.div
+        .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
+        .children(
+          h.div
+            .class("flex min-h-0 flex-1 flex-col")
+            .onMount(PageFrame({ page, id, title: opened.title, url: pageUrl(page, id) })),
+        )
+    : h.div
+        .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
+        .children(
+          h.div
+            .class(
+              "page-address flex h-6 flex-none items-center gap-2 border-b border-line bg-surface-deep px-2 text-12 text-muted",
+            )
+            .children(
+              h.span.class("min-w-0 flex-1 truncate-1 font-mono text-11").children(opened.url),
+              h.a
+                .class("page-open grid size-5 flex-none place-items-center hover:text-accent")
+                .attr("href", opened.url)
+                .attr("target", "_blank")
+                .attr("rel", "noopener noreferrer")
+                .attr("aria-label", "Open in a new tab")
+                .attr("title", "Open in a new tab")
+                .children(Icon(h, "external")),
+            ),
+          h.div
+            .class("flex min-h-0 min-w-0 flex-1 flex-col")
+            .onMount(AddressFrame({ page, id, title: opened.title, url: opened.url })),
+        )
