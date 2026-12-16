@@ -3,8 +3,10 @@
 // page's Back (the header's `.bar-back`) is pressed, short of it the page
 // slides back. A page without a Back does nothing.
 //
-// Only in a standalone app: Safari in a tab already has its own edge swipe
-// (which would go back twice), and Android has the system back gesture.
+// Only in an app: lasso added to the Home Screen, or Lasso for iPhone (mobile/,
+// whose web view says " Lasso" at the end of its user agent and has no back
+// swipe of its own). Safari in a tab already has its own edge swipe (which
+// would go back twice), and Android has the system back gesture.
 //
 // Touch events, as in Swipe.ts: iOS hands a sideways drag to the page reliably
 // only through them, and only a touchmove can stop the scroll.
@@ -21,7 +23,8 @@ const settle = "transform 180ms ease-out"
 
 const standalone = () =>
   window.matchMedia?.("(display-mode: standalone)").matches === true ||
-  (navigator as { standalone?: boolean }).standalone === true
+  (navigator as { standalone?: boolean }).standalone === true ||
+  / Lasso$/.test(navigator.userAgent)
 
 const android = () => /Android/i.test(navigator.userAgent)
 
