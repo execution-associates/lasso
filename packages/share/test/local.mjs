@@ -27,8 +27,8 @@ export async function local(t, upload) {
     ],
     bindings: {
       ACCOUNT_KEY: key.toString("hex"),
-      HOSTS: { "solo.test": "solo" },
-      FROM: "share@mail.example.test",
+      HOSTS: { "solo.test": { slug: "solo", from: "share@mail.solo.test" } },
+      INSTALL_ID: "01234567",
     },
     durableObjects: { SHARES: { className: "Share", useSQLite: true } },
     r2Buckets: ["FILES"],

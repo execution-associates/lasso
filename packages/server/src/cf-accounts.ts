@@ -5,8 +5,17 @@ import { settingValue } from "./server-settings.ts"
 type Account = { id: string; label: string; access: boolean }
 type Policy = {
   effect: string
-  resources: Record<string, string>
+  resources: Record<string, string | Record<string, string>>
   permission_groups: { name: string }[]
+}
+export class CloudflareError extends Error {
+  constructor(
+    readonly status: number,
+    path: string,
+    method: string,
+  ) {
+    super(`Cloudflare refused ${method} ${path.split("?")[0]} (${status}).`)
+  }
 }
 export class CloudflareApi {
   constructor(
@@ -27,12 +36,13 @@ export class CloudflareApi {
       },
       body: form ? body : JSON.stringify(body),
     })
+    if (!response.ok) throw new CloudflareError(response.status, path, method)
     const data = (await response.json()) as {
       success: boolean
       result: T
       result_info?: { page: number; total_pages: number }
     }
-    if (!response.ok || !data.success)
+    if (!data.success)
       throw Error(`Cloudflare refused ${method} ${path.split("?")[0]} (${response.status}).`)
     const info = data.result_info
     if (info && info.page > 0 && info.page < info.total_pages && Array.isArray(data.result)) {
@@ -54,19 +64,33 @@ export class CloudflareApi {
     const details = await this.request<{ policies: Policy[] }>(
       prefix + "/" + encodeURIComponent(token.id),
     ).catch(() => null)
+    const warnings = details
+      ? []
+      : [
+          "Cannot check Workers Scripts, custom domains, R2 and DNS permissions. Grant " +
+            (prefix.startsWith("/user") ? "API Tokens Read" : "Account API Tokens Read") +
+            " to check them.",
+        ]
     const missing: string[] = []
     const check = (resource: string, permissions: string[], label: string) => {
       if (!details) return
       const matches = details.policies.filter(
         (p) =>
-          Object.keys(p.resources).some(
-            (k) => k === resource || k === resource.replace(/[^.]+$/, "*") || k === "*",
-          ) && p.permission_groups.some((g) => permissions.includes(g.name)),
+          Object.entries(p.resources).some(([k, v]) => {
+            const matches = (key: string) =>
+              key === resource || key === resource.replace(/[^.]+$/, "*") || key === "*"
+            return typeof v === "string"
+              ? matches(k)
+              : resource.startsWith("com.cloudflare.api.account.zone.") &&
+                  ["com.cloudflare.api.account." + id, "com.cloudflare.api.account.*"].includes(
+                    k,
+                  ) &&
+                  Object.keys(v).some(matches)
+          }) && p.permission_groups.some((g) => permissions.includes(g.name)),
       )
       if (!matches.some((p) => p.effect === "allow") || matches.some((p) => p.effect === "deny"))
         missing.push("Grant " + label + ".")
     }
-    if (!details) missing.push("Grant API Tokens Read to check permissions.")
     check(
       "com.cloudflare.api.account." + id,
       ["Workers Scripts Write", "Workers Admin", "Workers Editor"],
@@ -111,7 +135,7 @@ export class CloudflareApi {
           : {}),
       })
     }
-    return { zones: result, missing }
+    return { zones: result, missing, warnings }
   }
 }
 export class CfAccounts {

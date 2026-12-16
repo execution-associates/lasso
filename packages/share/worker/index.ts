@@ -9,13 +9,13 @@ interface Env {
   FILES: R2Bucket
   ACCOUNT_KEY: string
   MAIL: SendEmail
-  FROM: string
-  HOSTS: Record<string, string>
+  INSTALL_ID: string
+  HOSTS: Record<string, { slug: string | null; from: string | null }>
 }
 function route(url: URL, env: Env) {
   const admin = /^\/_lasso\/(link|api)\/([a-z0-9-]{1,63})(?:\/(.+))?$/.exec(url.pathname)
   if (admin) return { slug: admin[2]!, path: admin[3] ?? "", kind: admin[1]! }
-  const host = Object.hasOwn(env.HOSTS, url.host) ? env.HOSTS[url.host] : undefined
+  const host = Object.hasOwn(env.HOSTS, url.host) ? env.HOSTS[url.host]?.slug : undefined
   const slug = host ?? url.pathname.split("/")[1] ?? ""
   if (!/^[a-z0-9-]{1,63}$/.test(slug)) return
   const prefix = host ? "/" : `/${slug}/`
@@ -100,7 +100,7 @@ export class Share extends DurableObject<Env> {
       new Signer(env.ACCOUNT_KEY, "link"),
       new Signer(env.ACCOUNT_KEY, "session"),
       env.MAIL,
-      env.FROM,
+      (base) => env.HOSTS[new URL(base).host]?.from ?? null,
     )
     this.store = new Store(sql, () => this.now())
     this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"), slug + "/")

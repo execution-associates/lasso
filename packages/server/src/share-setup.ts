@@ -1,6 +1,6 @@
 import type { Db } from "@lasso/chat-server/pg"
 import { randomBytes } from "node:crypto"
-import type { CfAccounts } from "./cf-accounts.ts"
+import { CloudflareError, type CfAccounts } from "./cf-accounts.ts"
 import { readSecret } from "./secrets.ts"
 import manifest from "../../share/dist/manifest.json"
 import worker from "../../share/dist/worker.mjs" with { type: "text" }
@@ -13,12 +13,9 @@ export type Host = {
 }
 export async function accountKey(db: Db, id: string) {
   const name = "share-key:" + id
-  await db.run(
-    "INSERT INTO secrets(name,value) VALUES (?,?) ON CONFLICT DO NOTHING",
-    name,
-    randomBytes(32).toString("hex"),
-  )
-  return (await readSecret(db, name))!
+  const key = await readSecret(db, name)
+  if (!key) throw Error("Set up this account locally before publishing.")
+  return key
 }
 export async function setup(
   db: Db,
@@ -46,27 +43,76 @@ export async function setup(
     (await db.get("SELECT slug FROM shares WHERE slug=?", existing.slug))
   )
     throw Error("This host already has a Page.")
+  await db.run(
+    "INSERT INTO kv(key,value) VALUES ('share_install',?) ON CONFLICT DO NOTHING",
+    randomBytes(4).toString("hex"),
+  )
+  const install = (await db.get<{ value: string }>(
+    "SELECT value FROM kv WHERE key='share_install'",
+  ))!.value
+  const name = `lasso-share-${install}`
   const domain = (
-    await cf.request<{ hostname: string; service: string }[]>(root + "/workers/domains")
+    await cf.request<{ hostname: string; service: string }[]>(
+      root + "/workers/domains?hostname=" + encodeURIComponent(host),
+    )
   ).find((d) => d.hostname === host)
-  if (domain && domain.service !== manifest.name)
-    throw Error("Another Worker uses this hostname. Choose a different subdomain.")
-  const scripts = await cf.request<{ id: string; migration_tag?: string }[]>(
-    root + "/workers/scripts",
+  if (domain && domain.service !== name)
+    throw Error(`Another Worker (${domain.service}) uses ${host}. Choose a different subdomain.`)
+  if (!domain) {
+    const records = await cf.request<{ type: string }[]>(
+      `/zones/${zone.id}/dns_records?name.exact=${encodeURIComponent(host)}`,
+    )
+    if (records.length)
+      throw Error(
+        `${host} has an existing ${records.map((r) => r.type).join(", ")} DNS record. Choose another hostname.`,
+      )
+  }
+  const absent = (e: unknown) => {
+    if (e instanceof CloudflareError && e.status === 404) return undefined
+    throw e
+  }
+  const scriptPath = root + "/workers/scripts/" + name
+  const settings = await cf
+    .request<{ bindings: { name: string; type: string; text?: string }[] }>(
+      scriptPath + "/settings",
+    )
+    .catch(absent)
+  if (
+    settings &&
+    !settings.bindings.some(
+      (b) => b.type === "plain_text" && b.name === "INSTALL_ID" && b.text === install,
+    )
   )
-  const script = scripts.find((s) => s.id === manifest.name)
-  if (script && !(await readSecret(db, "share-key:" + account)))
-    throw Error("A Worker named lasso-share already exists on this account.")
+    throw Error(`Worker ${name} belongs to another installation.`)
+  if (!settings && domain) throw Error(`${host} is attached to an unverified Worker.`)
+  const script = (
+    await cf.request<{ id: string; migration_tag?: string }[]>(root + "/workers/scripts")
+  ).find((s) => s.id === name)
+  if (!!settings !== !!script)
+    throw Error("The Worker changed during setup. Check its ownership again.")
+  const bucketPath = root + "/r2/buckets/" + name
+  if (!(await cf.request(bucketPath).catch(absent))) {
+    try {
+      await cf.request(root + "/r2/buckets", "POST", { name })
+    } catch (e) {
+      if (!(e instanceof CloudflareError && e.status === 409)) throw e
+      await cf.request(bucketPath)
+    }
+  }
+  await db.run(
+    "INSERT INTO secrets(name,value) VALUES (?,?) ON CONFLICT DO NOTHING",
+    "share-key:" + account,
+    randomBytes(32).toString("hex"),
+  )
   const key = await accountKey(db, account)
-  const buckets = await cf.request<{ buckets: { name: string }[] }>(root + "/r2/buckets")
-  if (!buckets.buckets.some((b) => b.name === manifest.name))
-    await cf.request(root + "/r2/buckets", "POST", { name: manifest.name })
-  const dedicated = Object.fromEntries(
-    hosts.filter((h) => h.slug && h.host !== host).map((h) => [h.host, h.slug]),
+  const sender = zone.sender ?? null
+  const routes = Object.fromEntries(
+    [...hosts, { host, sender, slug }].map((h) => [
+      h.host,
+      { slug: h.slug, from: h.sender ? "share@" + h.sender : null },
+    ]),
   )
-  if (slug) dedicated[host] = slug
-  const sender = zone.sender ?? hosts.find((h) => h.sender)?.sender ?? null
-  const { name, migrations, bindings, ...metadata } = manifest
+  const { name: _name, migrations, bindings, ...metadata } = manifest
   const form = new FormData()
   form.set(
     "metadata",
@@ -77,11 +123,13 @@ export async function setup(
         ...b,
         ...(b.name === "ACCOUNT_KEY"
           ? { text: key }
-          : b.name === "FROM"
-            ? { text: "share@" + (sender ?? "invalid.invalid") }
-            : b.name === "HOSTS"
-              ? { json: dedicated }
-              : {}),
+          : b.name === "FILES"
+            ? { bucket_name: name }
+            : b.name === "INSTALL_ID"
+              ? { text: install }
+              : b.name === "HOSTS"
+                ? { json: routes }
+                : {}),
       })),
     }),
   )

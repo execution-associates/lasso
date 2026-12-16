@@ -10,6 +10,7 @@ const S = Schema.String,
 const Accounts = Schema.Array(Schema.Struct({ id: S, label: S, access: Schema.Boolean }))
 const Choices = Schema.Array(Schema.Struct({ id: S, name: S }))
 const Report = Schema.Struct({
+  warnings: strings,
   missing: strings,
   zones: Schema.Array(Schema.Struct({ name: S, missing: strings, mail: Schema.optionalKey(S) })),
 })
@@ -174,6 +175,7 @@ export const CloudflarePanel = Html.component({
                     M.Submit({ action: "remove", id: a.id }),
                   ),
               ),
+            report?.warnings.map((text) => h.p.class("text-13 text-muted").children(text)) ?? [],
             report?.missing.map((text) => h.p.class("text-13 text-bad").children(text)) ?? [],
             report?.zones.map((zone) => {
               const host = "share." + zone.name

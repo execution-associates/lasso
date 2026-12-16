@@ -5,6 +5,9 @@ export class Share extends Base {
   constructor(ctx, env) {
     super(ctx, {
       ...env,
+      HOSTS: new Proxy(env.HOSTS, {
+        get: (hosts, host) => hosts[host] ?? { from: "share@mail.example.test" },
+      }),
       MAIL: {
         send: (message) =>
           env.SINK.fetch("https://sink.invalid/", {

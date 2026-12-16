@@ -36,7 +36,7 @@ await Bun.write(
         { type: "r2_bucket", name: "FILES", bucket_name: "lasso-share" },
         { type: "send_email", name: "MAIL" },
         { type: "secret_text", name: "ACCOUNT_KEY" },
-        { type: "plain_text", name: "FROM" },
+        { type: "plain_text", name: "INSTALL_ID" },
         { type: "json", name: "HOSTS" },
       ],
       migrations: { new_tag: "v1", steps: [{ new_sqlite_classes: ["Share"] }] },

@@ -31,6 +31,9 @@ async function fixture() {
     upload = { key: "", worker: "", metadata: "" },
     fake = {
       taken: false,
+      dns: false,
+      foreign: false,
+      unreadable: false,
       mail: true,
       permissions: ["Workers Scripts Write", "Workers R2 Storage Write", "DNS Write"],
     }
@@ -49,12 +52,23 @@ async function fixture() {
           { id: "b", name: "Second" },
         ])
       if (path.endsWith("/verify")) return ok({ id: "tok", status: "active" })
+      if (path.endsWith("/tokens/tok") && fake.unreadable)
+        return new Response(null, { status: 403 })
       if (path.endsWith("/tokens/tok"))
         return ok({
           policies: [
             {
               effect: "allow",
-              resources: { "*": "*" },
+              resources: {
+                ["com.cloudflare.api.account." + "a".repeat(32)]: {
+                  "com.cloudflare.api.account.zone.*": "*",
+                },
+              },
+              permission_groups: [{ name: "DNS Write" }],
+            },
+            {
+              effect: "allow",
+              resources: { "com.cloudflare.api.account.*": "*" },
               permission_groups: fake.permissions.map((name) => ({ name })),
             },
           ],
@@ -64,10 +78,30 @@ async function fixture() {
         return ok([{ name: "mail.example.test", enabled: fake.mail }])
       if (path.endsWith("/workers/domains"))
         return ok(fake.taken ? [{ hostname: host, service: "other" }] : [])
+      if (path.endsWith("/dns_records")) return ok(fake.dns ? [{ type: "CNAME" }] : [])
+      if (path.endsWith("/settings"))
+        return fake.foreign
+          ? ok({ bindings: [] })
+          : upload.key
+            ? ok(JSON.parse(upload.metadata))
+            : new Response(null, { status: 404 })
       if (path.endsWith("/workers/scripts"))
-        return ok(upload.key ? [{ id: "lasso-share", migration_tag: "v1" }] : [])
-      if (path.endsWith("/r2/buckets")) return ok({ buckets: [] })
-      if (path.endsWith("/workers/scripts/lasso-share")) {
+        return ok(
+          upload.key
+            ? [
+                {
+                  id: JSON.parse(upload.metadata).bindings.find(
+                    (b: { name: string }) => b.name === "FILES",
+                  ).bucket_name,
+                  migration_tag: "v1",
+                },
+              ]
+            : [],
+        )
+      if (path.endsWith("/r2/buckets") && req.method === "POST") return ok({})
+      if (path.includes("/r2/buckets/"))
+        return upload.key ? ok({}) : new Response(null, { status: 404 })
+      if (/\/workers\/scripts\/lasso-share-[a-f0-9]{8}$/.test(path)) {
         const f = await req.formData()
         upload.metadata = String(f.get("metadata"))
         upload.worker = await (f.get("worker.mjs") as File).text()
@@ -118,6 +152,17 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   await expect(run()).rejects.toThrow("Another Worker")
   expect(calls.some((c) => c.startsWith("PUT"))).toBeFalse()
   fake.taken = false
+  fake.dns = true
+  await expect(run()).rejects.toThrow("CNAME")
+  fake.dns = false
+  fake.foreign = true
+  await expect(run()).rejects.toThrow("another installation")
+  fake.foreign = false
+  expect(await db.get("SELECT name FROM secrets WHERE name LIKE 'share-key:%'")).toBeUndefined()
+  fake.unreadable = true
+  expect(
+    (await (await accounts.api("a".repeat(32))).inspect("a".repeat(32))).warnings,
+  ).toHaveLength(1)
   fake.mail = false
   expect(await run()).toContain("Email Sending")
   expect(upload.metadata).toContain("new_sqlite_classes")

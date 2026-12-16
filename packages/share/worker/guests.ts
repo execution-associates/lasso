@@ -44,7 +44,7 @@ export class Guests {
     private signer: Signer,
     private cookies: Signer,
     private mail: Mail,
-    private from: string,
+    private from: (base: string) => string | null,
   ) {
     sql.exec(`CREATE TABLE IF NOT EXISTS access(id INTEGER PRIMARY KEY,config TEXT);
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,email TEXT,expires INTEGER);
@@ -156,8 +156,10 @@ export class Guests {
       const link = `${c.base}_auth?t=${id}.${token}`
       const subject = `${c.owner} shared ${c.title} with you`,
         note = `This link works for ${email} only and expires in 7 days.`
+      const from = this.from(c.base)
+      if (!from) throw Error("Mail unavailable")
       await this.mail.send({
-        from: this.from,
+        from,
         to: email,
         subject,
         text: `${subject}\n\n${link}\n\n${note}`,

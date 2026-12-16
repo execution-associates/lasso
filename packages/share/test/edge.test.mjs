@@ -554,3 +554,15 @@ test("a share admits at most 256 simultaneous guest sockets", async (t) => {
   const refused = await x.guest(base, "")
   assert.equal((await refused.next("close")).code, 4003)
 })
+
+test("mail follows the host across shared and dedicated domains", async (t) => {
+  const x = await local(t)
+  await x.setup("solo", { base: "https://solo.test/" })
+  await x.setup("shared")
+  await x.invite("solo")
+  await x.invite("shared")
+  assert.deepEqual(
+    x.mail.map((m) => m.from),
+    ["share@mail.solo.test", "share@mail.example.test"],
+  )
+})
