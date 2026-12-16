@@ -1,3 +1,4 @@
+import { makeSessionMod } from "../src/session-mod.ts"
 import { afterEach, expect, test } from "bun:test"
 import type { Db } from "@lasso/chat-server/pg"
 import type { Fleet, Terminal } from "@lasso/protocol"
@@ -31,7 +32,7 @@ const terminal = (address: string, bot: string): Terminal => ({
   createdMs: 0,
 })
 
-async function world(gatewayServers?: Core["gatewayServers"]) {
+async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] = async () => null) {
   let clock = 1_000_000
   let connected = true
   let fail = false
@@ -63,6 +64,7 @@ async function world(gatewayServers?: Core["gatewayServers"]) {
         return { name: key, secret, provider: secret ? "lasso" : "plain" }
       },
       get: async (key) => {
+        if (name === "unreadable") throw new Error("fnox unavailable")
         const one = stores.get(name)?.get(key)
         if (!one) throw new Error(`no ${key}`)
         return one.value
@@ -97,7 +99,7 @@ async function world(gatewayServers?: Core["gatewayServers"]) {
     },
     read: async () => "",
     keys: async () => {},
-    mod: async (bot) => (bot.name === "modded" ? "/opt/mod" : null),
+    mod,
     environment: (spec) => environment(spec.name),
     resolveOnce: async (reference) => `resolved(${reference})`,
     profileEnv: async (spec) => {
@@ -344,8 +346,16 @@ test("a bot inherits the person's connectors only when that is turned off on pur
 })
 
 test("a bot is launched with the lasso mod when it is installed", async () => {
-  const { bots, runs } = await world()
-  await bots.save({ name: "modded", folder: "/bots/modded" })
+  const { bots, runs } = await world(undefined, async () => "/opt/mod")
+  const spec = await bots.save({ name: "modded", folder: "/bots/modded" })
+  expect(botArgv(spec, true, "/opt/mod", "session")).toEqual([
+    "claude",
+    "--resume",
+    "session",
+    "--plugin-dir",
+    "/opt/mod",
+    ...mine.slice(1),
+  ])
   await bots.tick()
   expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
 })
@@ -595,4 +605,64 @@ test("a malformed MCP file or failed gateway write does not block strict bot lau
     expect(bots.gatewayProblems.has(spec.name)).toBe(true)
     expect(bots.gatewayProblems.get(spec.name)).not.toContain("private detail")
   }
+})
+
+test("a remote bot selects its mod using its own fnox config on start and restart", async () => {
+  const probes: Record<string, unknown>[] = []
+  const sessionMod = makeSessionMod(
+    async <T>(_: string, params: Record<string, unknown>) => {
+      probes.push(params)
+      const digest = (params.argv as string[]).at(-3)
+      return {
+        code: 0,
+        stdout: Buffer.from(
+          `lasso-mod-result:{"home":"/remote","path":"/remote/.lasso/mod/${digest}"}`,
+        ).toString("base64"),
+      } as T
+    },
+    { LASSO_MOD_DIR: `${import.meta.dir}/../../../mod` },
+  )
+  const { bots, runs } = await world(undefined, sessionMod)
+  await bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "mini" })
+  const store = await bots.environment("boxed")
+  await store.set("CLAUDE_CONFIG_DIR", "/private/config")
+  await store.set("OTHER", "not-for-the-probe")
+  await bots.tick()
+  await bots.restart("boxed", "own")
+  expect(probes).toHaveLength(2)
+  for (const probe of probes) {
+    expect(probe.on).toBe("mini")
+    expect(probe.cwd).toBe("/home/dev/bot")
+    expect(probe.env).toEqual({ LASSO_SESSION_CONFIG: "/private/config" })
+    expect(JSON.stringify(probe.argv)).not.toContain("/private/config")
+    expect(JSON.stringify(probe)).not.toContain("not-for-the-probe")
+  }
+  expect(runs).toHaveLength(2)
+  for (const run of runs) {
+    const argv = run.argv as string[]
+    expect(argv.slice(0, 4)).toEqual(["fnox", "exec", "--", "claude"])
+    expect(argv[argv.indexOf("--plugin-dir") + 1]).toMatch(/^\/remote\/\.lasso\/mod\/[a-f0-9]{64}$/)
+  }
+  expect(JSON.stringify(runs)).not.toContain("/private/config")
+})
+
+test("a bot checks the default configuration if fnox cannot list or read the config directory", async () => {
+  const root = `${import.meta.dir}/../../../mod`
+  const logs: string[] = []
+  const mod = makeSessionMod(
+    async () => {
+      throw new Error("unexpected remote")
+    },
+    { LASSO_MOD_DIR: root, CLAUDE_CONFIG_DIR: `${root}/empty` },
+    (line) => logs.push(line),
+  )
+  const { bots, runs, stores } = await world(undefined, mod)
+  for (const name of ["unlisted", "unreadable"]) {
+    stores.set(name, new Map([["CLAUDE_CONFIG_DIR", { value: "/unreadable", secret: false }]]))
+    await bots.save({ name, folder: `/bots/${name}` })
+  }
+  await bots.tick()
+  expect(runs).toHaveLength(2)
+  for (const run of runs) expect(run.argv).toContain(root)
+  expect(logs).toEqual(["lasso mod on local: could not read fnox config, checking the default"])
 })

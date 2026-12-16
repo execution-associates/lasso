@@ -256,7 +256,11 @@ tunnel's ingress stays yours to set).
   Inbox, worktrees, bots, chat, jobs, notifications and the MCP tools.
 - **The lasso mod** is a Claude Code plugin. It turns Claude Code's questions
   and permission prompts into Inbox asks, and gives an agent `ask_user` to put
-  its own questions to you.
+  its own questions to you. Lasso supplies the bundled mod when it starts,
+  forks or resumes a Claude Code agent or starts or restarts a bot. If you
+  have the `lasso` plugin enabled, Claude Code uses your copy. Disable it to
+  use the bundled version. On another machine, lasso needs Python 3 to check
+  for the plugin and copy the mod. Sessions can start if that step fails.
 - **Bots** are Claude Code sessions with one instructions file, `CLAUDE.md`,
   and a small relay beside each that connects it to its chat.
 

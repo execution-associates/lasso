@@ -99,6 +99,8 @@ import {
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
+import type { SessionMod } from "./session-mod.ts"
+import { modArgs } from "./modplugin.ts"
 import { archiveLabel, withArchiveNote } from "./parked.ts"
 import {
   channelArgs,
@@ -148,12 +150,8 @@ export interface ApiDeps {
   readonly channelConfirm?: { tries?: number; every?: number }
   /** Starts a program in a new terminal, from the person's login shell. */
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
-  /**
-   * The lasso mod's folder on this machine, for a Claude Code agent started
-   * here: loaded first, so its subagents are there and other mods' panes reach
-   * the agent's Chat (mod/hooks/panes.ts). Null or absent: agents start without it.
-   */
-  readonly agentMod?: () => Promise<string | null>
+  /** The bundled mod as seen by Claude Code on its machine, or null to omit it. */
+  readonly agentMod?: SessionMod
   /**
    * ~/.claude on this machine. Given, Claude Code's theme follows lasso's
    * (claude-theme.ts); absent, sessions get their theme only as they start.
@@ -654,6 +652,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       .catch(() => {})
   })
 
+  // A resumed SDK record also runs the Claude Code CLI. Only the initial SDK
+  // launch uses sdk-run, which does not take plugin arguments.
+  const agentModArgs = async (machine: string | null, cwd: string, env: Record<string, string>) =>
+    modArgs(await deps.agentMod?.(machine, { cwd, configDir: env.CLAUDE_CONFIG_DIR }))
+
   /** One handoff for create, resume and Done. A null browser only opts out of CDP.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
   const handAgent = async (
@@ -775,6 +778,31 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
       { gateway: deps.gatewayUrl, db: deps.store, resolve: deps.resolve ?? resolveRef },
     )
+  }
+
+  // Both resume paths resolve the saved profile before checking for plugins.
+  const resumeEnvironment = async (
+    machine: string | null,
+    labels: Record<string, string>,
+  ): Promise<Record<string, string>> => {
+    const name = labels["lasso.profile"]
+    const profile = name ? await profiles.get(name) : undefined
+    if (profile) {
+      try {
+        return await profileEnv(profile, {
+          gateway: machine === null ? deps.gatewayUrl : undefined,
+          db: deps.store,
+          resolve: deps.resolve ?? resolveRef,
+        })
+      } catch (error) {
+        if (error instanceof ProfileError) throw new ActionError(error.message)
+        throw error
+      }
+    }
+    if (name) delete labels["lasso.profile"]
+    return labels["lasso.gateway"] === "1" && labels["lasso.model"]
+      ? gatewaySessionEnv(labels["lasso.model"], machine)
+      : {}
   }
 
   /** Only local agents can reach this lasso's Inbox and share a private stream socket. */
@@ -1345,7 +1373,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("no such omp model preset")
         }
         if (sdk && args.planMode) throw new ActionError("planMode is claude's and omp's")
-        // archive_self is the lasso mod's, which only Claude Code agents on this machine run.
+        // archive_self needs the local lasso endpoint.
         const archive = args.archiveWhenFinished === true
         if (archive && (omp || sdk)) throw new ActionError("archiveWhenFinished is claude's")
         if (archive && args.machine !== null) {
@@ -1513,14 +1541,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
         }
         const handed = await handAgent(machine, asked, harness, undefined, selected)
-        const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
         if (!sdk && args.scheme) await claudeTheme?.report(args.scheme)
         const themed = !omp && !sdk ? await themeArgs(args.scheme, machine) : []
         // In launch mode, a `claude` typed in its shell later starts on the same theme.
         Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
         const claude = [
           "claude",
-          ...(mod ? ["--plugin-dir", mod] : []),
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           // The allow flag makes bypass a mode plan can exit into, without
@@ -1656,6 +1682,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           return Object.keys(file?.mcpServers ?? {})
         }
         const launch = async (cwd: string) => {
+          if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))
           const off = await botServersOff(cwd)
           if (off.length > 0) withClaudeSettings(claude, { disabledMcpjsonServers: off })
           const argv = sdk
@@ -2439,32 +2466,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
         const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
-        const named = found.labels["lasso.profile"]
-        const profile = named ? await profiles.get(named) : undefined
-        if (profile) {
-          try {
-            Object.assign(
-              env,
-              await profileEnv(profile, {
-                gateway: machine === null ? deps.gatewayUrl : undefined,
-                db: deps.store,
-                resolve: deps.resolve ?? resolveRef,
-              }),
-            )
-          } catch (error) {
-            if (error instanceof ProfileError) throw new ActionError(error.message)
-            throw error
-          }
-        } else if (found.labels["lasso.gateway"] === "1" && found.labels["lasso.model"]) {
-          // A model picked from the pool ran on lasso's gateway: the same one
-          // again, whatever the pool serves now. A resume never switches it.
-          Object.assign(env, await gatewaySessionEnv(found.labels["lasso.model"], machine))
-        }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
         const labels: Record<string, string> = {
           ...resumedLabels(found.labels, found.createdMs),
           "lasso.shareOwner": ownerIdentity(found),
         }
+        Object.assign(env, await resumeEnvironment(machine, labels))
         const handed = await handAgent(
           machine,
           labels["lasso.browser"],
@@ -2475,7 +2482,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         Object.assign(env, handed.env)
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
         else delete labels["lasso.browser"]
-        if (named && !profile) delete labels["lasso.profile"]
         const channels = channelsFromLabels(labels)
         let argv: ReadonlyArray<string>
         if (labels["lasso.harness"] === "omp") {
@@ -2495,6 +2501,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
           const claude = [
             "claude",
+            ...(await agentModArgs(machine, found.cwd, env)),
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
             ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
             ...themed,
@@ -2574,33 +2581,35 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ...(await ompBridge(machine, labels)),
               extra: (taken.params.argv as string[]).slice(1),
             })
-            taken.params.env = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
             taken.params.stay = true
-          } else if (labels["lasso.gateway"] === "1" && labels["lasso.model"]) {
-            taken.params.env = {
-              LASSO_SESSION: "1",
-              ...lassoUrlFor(taken.parked.machine),
-              ...(await gatewaySessionEnv(labels["lasso.model"], taken.parked.machine)),
-            }
+          }
+          const env = {
+            LASSO_SESSION: "1",
+            ...lassoUrlFor(machine),
+            ...(labels["lasso.harness"] === "omp" ? {} : await resumeEnvironment(machine, labels)),
+            ...handed.env,
           }
           // Its channels again, for Claude Code; omp has none.
           const channels =
             labels["lasso.harness"] === "omp"
               ? { entries: [], mcpConfig: undefined }
               : channelsFromLabels(labels)
-          const added = [...handed.claude, ...channelArgs(channels.entries, channels.mcpConfig)]
+          const added = [
+            ...(labels["lasso.harness"] === "omp"
+              ? []
+              : await agentModArgs(machine, taken.parked.cwd, env)),
+            ...handed.claude,
+            ...channelArgs(channels.entries, channels.mcpConfig),
+          ]
           if (added.length) {
             const argv = taken.params.argv as string[]
             argv.splice(1, 0, ...added)
           }
-          if (handed.fallback)
-            taken.params.env = { ...(taken.params.env as Record<string, string>), ...handed.env }
-          if (labels["lasso.harness"] !== "omp" && taken.params.env) {
-            const env = taken.params.env as Record<string, string>
+          if (labels["lasso.harness"] !== "omp") {
             const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl)
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
-          const ran = await handed.run({ ...taken.params, labels })
+          const ran = await handed.run({ ...taken.params, labels, env })
           // A resume with no conversation to continue exits at once. The agent
           // must not vanish with it: if its terminal is gone within a few
           // seconds, it goes back on the parked list.
