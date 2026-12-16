@@ -449,6 +449,10 @@ const chat: Chat = new Chat({
     ((await adminPush.kindsOf(deviceId)) === undefined ||
       (payload.ask_id !== undefined && (await pushGate?.allows(`ask:${payload.ask_id}`)) === true)),
   log: (line) => console.log(line),
+  // Only a relay in the bot's own terminal is handed its events: another
+  // Claude Code session in the bot's folder loads its .mcp.json, relay and
+  // all, but not its channel.
+  botTerminal: (name) => bots.ownTerminal(name),
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })

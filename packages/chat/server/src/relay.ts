@@ -46,7 +46,7 @@ import type { BotAuth, Store } from "./store.ts"
  * server upgrade never needs every relay replaced; another major is refused,
  * with an error the bot can read.
  */
-export const RELAY_PROTOCOL = { major: 1, minor: 0 }
+export const RELAY_PROTOCOL = { major: 1, minor: 1 }
 const VERSION = "0.3.0"
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 const MAX_RPC = 512 * 1024
@@ -62,7 +62,26 @@ export interface RelayOptions {
    * in a session's first moments, and gives no receipt for one.
    */
   settleMs?: number
+  /**
+   * The address of the terminal the bot itself runs in (`t7`, `macmini/t2`);
+   * null when it runs in none lasso knows, undefined while lasso cannot tell
+   * yet. A relay in another terminal, or in none, is a second Claude Code
+   * session in the bot's folder (a fork started by hand, a session started
+   * over ssh): it loaded the bot's .mcp.json but not its channel, so what it
+   * was handed would be acked and never seen. It is given no events.
+   */
+  botTerminal?: (botName: string) => Promise<string | null | undefined>
 }
+
+/**
+ * Whether the terminal a relay names (its `$HC_TERMINAL_ID`, which carries no
+ * machine) is the bot's own, whose address may (`macmini/t2`).
+ */
+export const sameTerminal = (address: string, named: string): boolean =>
+  address === named || address.endsWith(`/${named}`)
+
+/** The relay names its terminal so: herdr-core's id, letters, digits and `-`. */
+const TERMINAL_ID = /^[A-Za-z0-9-]{1,64}$/
 
 export interface Relay {
   /** `/relay/v1/...` and `/mcp`. */
@@ -715,6 +734,37 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     })
   }
 
+  /**
+   * Why this relay may not hold the bot's events, or undefined when it may.
+   * A relay of protocol 1.1 or later names its terminal (`$HC_TERMINAL_ID`):
+   * one in another terminal, or in none, is not the bot's own session. An
+   * older relay names none and is let through. While lasso cannot tell where
+   * the bot runs, the relay is asked to try again shortly rather than let in.
+   */
+  async function notTheBots(
+    req: Request,
+    auth: BotAuth,
+  ): Promise<{ reason: string; message: string } | undefined> {
+    if (!options.botTerminal) return undefined
+    const m = /^(\d{1,4})\.(\d{1,4})$/.exec(req.headers.get("lasso-chat-relay-protocol") ?? "")
+    const names = m !== null && (Number(m[1]) > 1 || Number(m[2]) >= 1)
+    if (!names) return undefined
+    const own = await options.botTerminal(auth.botName)
+    if (own === null) return undefined
+    if (own === undefined) {
+      return { reason: "terminal_unknown", message: "lasso cannot tell yet where the bot runs." }
+    }
+    const named = req.headers.get("lasso-chat-relay-terminal") ?? ""
+    if (TERMINAL_ID.test(named) && sameTerminal(own, named)) return undefined
+    return {
+      reason: "not_bot_session",
+      message:
+        named === ""
+          ? `This session runs in no lasso terminal, not in the bot's own (${own}): it gets none of the bot's events.`
+          : `This session runs in terminal ${named.slice(0, 64)}, not in the bot's own (${own}): it gets none of the bot's events.`,
+    }
+  }
+
   // ---- /relay/v1 ----------------------------------------------------------
 
   async function relayRoutes(
@@ -743,6 +793,13 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
             headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
           },
         )
+      }
+      const refused = await notTheBots(req, auth)
+      if (refused !== undefined) {
+        return new Response(`event: closed\ndata: ${JSON.stringify(refused)}\n\n`, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
+        })
       }
       const { s, fresh } = session(auth, id, "relay")
       // After a server restart the relay says how long ago the tools were listed.

@@ -58,7 +58,7 @@ describe("lasso-chat-relay, the shipped binary", () => {
     expect(bare.exitCode).toBe(2)
     expect(bare.stderr.toString()).toContain("LASSO_CHAT_TOKEN")
     const version = Bun.spawnSync([binary, "--version"], { stdout: "pipe" })
-    expect(version.stdout.toString()).toBe("lasso-chat-relay, relay protocol 1.0\n")
+    expect(version.stdout.toString()).toBe("lasso-chat-relay, relay protocol 1.1\n")
   })
 
   test("jobs: the bot makes one, a firing arrives as event=job, and its report reaches the owner", async () => {
