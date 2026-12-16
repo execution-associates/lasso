@@ -2,7 +2,8 @@
 // title lines up), a status mark, the title and at most one second line (both
 // cut with an ellipsis), the meta at the right (a time, a badge), and its
 // actions (the ⋯) centred on the row: on hover with a mouse, always on touch,
-// where the row keeps room for them so nothing runs under them. 30px with one
+// where the row keeps room for them so nothing runs under them. On touch a
+// page's two-line row centres them on its title line instead, with its mark. 30px with one
 // line and 46px with two (44 and 56 on a phone); a child terminal is 28px and
 // starts at its parent's title. In the rail a child's tint starts there too,
 // not at the rail's edge, so a nested row lights only its own content; any
@@ -74,6 +75,8 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
   const grouped = gutter && !page && !nested
   const hasActions = o.actions !== undefined && o.actions.length > 0
   const wide = hasActions && o.wide === true
+  // On touch a page's two-line row puts its actions on the title line (8px down, 20px tall).
+  const onTitle = hasActions && two && page
   const linkClass = cx(
     "row-link grid items-center gap-x-2 no-underline",
     nested ? "grid-row-nested" : gutter && !grouped ? "grid-row" : "grid-row-bare",
@@ -178,7 +181,11 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       "row",
       o.hook ?? false,
       "group/row relative",
-      wide && "items-center pointer-coarse:flex max-md:flex",
+      wide &&
+        cx(
+          "items-center pointer-coarse:flex max-md:flex",
+          onTitle && "pointer-coarse:items-start max-md:items-start",
+        ),
       o.movable?.lifted && "row-lifted opacity-50",
       o.swipe && "overflow-hidden max-md:touch-pan-y",
       o.movable?.drop === "before" &&
@@ -220,6 +227,10 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
               page ? "right-2" : "right-row",
               wide &&
                 "flex-none pointer-coarse:static pointer-coarse:mr-2 pointer-coarse:translate-y-0 max-md:static max-md:mr-2 max-md:translate-y-0",
+              onTitle &&
+                (wide
+                  ? "pointer-coarse:mt-2 pointer-coarse:h-line max-md:mt-2 max-md:h-line"
+                  : "pointer-coarse:top-2 pointer-coarse:h-line pointer-coarse:translate-y-0 max-md:top-2 max-md:h-line max-md:translate-y-0"),
               "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
             )
             .children(o.actions)

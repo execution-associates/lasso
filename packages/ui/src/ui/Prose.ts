@@ -269,6 +269,12 @@ const wireCopy = () => {
   })
 }
 
+/** A link whose text is its own address. */
+const bareUrl = (link: Markdown.Link) =>
+  link.content.length === 1 &&
+  link.content[0]!._tag === "Text" &&
+  link.content[0]!.value === link.url
+
 const appIcon = (url: string) => {
   const scheme = schemeOf(url)
   return scheme === "sms"
@@ -312,12 +318,16 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
         // A scheme nothing here opens reads as its text, never a link.
         if (kind === undefined) return inner.span.children(content)
         if (kind === "web")
-          return inner.a
-            .class("prose-link")
-            .attr("href", link.url)
-            .attr("target", "_blank")
-            .attr("rel", "noopener noreferrer")
-            .children(isArtifactLink(link.url) ? [Icon(inner, "artifact"), ...content] : content)
+          return (
+            inner.a
+              // A bare address breaks anywhere, so its glyph stays on its first line
+              // instead of waiting alone above an address too long to share it.
+              .class("prose-link", bareUrl(link) && "break-all")
+              .attr("href", link.url)
+              .attr("target", "_blank")
+              .attr("rel", "noopener noreferrer")
+              .children(isArtifactLink(link.url) ? [Icon(inner, "artifact"), ...content] : content)
+          )
         // An app link (Messages, a call, Mail, FaceTime) opens in place, its
         // href exactly as written; an `sms:` one can copy its message too, for
         // a desktop with no Messages set up.
