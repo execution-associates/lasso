@@ -72,12 +72,21 @@ export const toRaise = (
 ): ReadonlyArray<Noticed> =>
   now.filter((one) => !before.has(noticeKey(one)) && one.at >= since && kinds[one.kind])
 
-/** Raises one notification through the app; a refusal is dropped (the Inbox still has it). */
-export const raise = (notice: Pick<Notice, "title" | "body">): Promise<void> =>
+/**
+ * Raises one notification through the app; a refusal is dropped (the Inbox
+ * still has it). The app opens `url`, the item's page, when it is clicked.
+ */
+export const raise = (
+  notice: Pick<Notice, "title" | "body"> & { readonly url?: string },
+): Promise<void> =>
   (
     internals()
       ?.invoke("plugin:notification|notify", {
-        options: { title: notice.title, body: notice.body },
+        options: {
+          title: notice.title,
+          body: notice.body,
+          ...(notice.url ? { extra: { url: notice.url } } : {}),
+        },
       })
       .then(() => undefined) ?? Promise.resolve()
   ).catch(() => undefined)

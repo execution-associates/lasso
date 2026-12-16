@@ -1,6 +1,6 @@
 import { defaultKinds, type Terminal } from "@lasso/protocol"
-import { describe, expect, it } from "vitest"
-import { noticeKey, noticesOf, toRaise } from "./desktop.ts"
+import { afterEach, describe, expect, it } from "vitest"
+import { noticeKey, noticesOf, raise, toRaise } from "./desktop.ts"
 
 const terminal = (over: Partial<Terminal>): Terminal => ({
   address: "t1",
@@ -92,5 +92,32 @@ describe("desktop notices", () => {
     ])
     if (!first || !next) throw new Error("expected notices")
     expect(toRaise(new Set([noticeKey(first)]), [next], defaultKinds, 0)).toEqual([next])
+  })
+
+  describe("raise", () => {
+    const calls: Array<[string, unknown]> = []
+    const app = globalThis as { __TAURI_INTERNALS__?: unknown }
+    afterEach(() => {
+      delete app.__TAURI_INTERNALS__
+      calls.length = 0
+    })
+
+    it("hands the app the item's page, which a click opens", async () => {
+      app.__TAURI_INTERNALS__ = {
+        invoke: (command: string, args: unknown) => (
+          calls.push([command, args]),
+          Promise.resolve()
+        ),
+      }
+      await raise({ title: "Fix the build asks", body: "Ship it?", url: "/agent/t1" })
+      expect(calls).toEqual([
+        [
+          "plugin:notification|notify",
+          {
+            options: { title: "Fix the build asks", body: "Ship it?", extra: { url: "/agent/t1" } },
+          },
+        ],
+      ])
+    })
   })
 })

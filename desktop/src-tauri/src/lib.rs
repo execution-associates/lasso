@@ -373,6 +373,18 @@ fn on_deep_link(app: &AppHandle, urls: &[Url]) {
     }
 }
 
+/// The page a clicked notification opens: the `url` the page stored on it
+/// (an Inbox item's page, like /agent/t7), for a click on the notification
+/// itself. Its buttons and dismissals open nothing.
+fn clicked_path(
+    action: &str,
+    extra: &std::collections::HashMap<String, serde_json::Value>,
+) -> Option<String> {
+    (action == "tap")
+        .then(|| extra.get("url")?.as_str().map(str::to_owned))
+        .flatten()
+}
+
 /// Checks for a new version at launch and every six hours, and installs it;
 /// it runs from the next launch on.
 fn updates(app: &AppHandle) {
@@ -449,6 +461,19 @@ pub fn run() {
                     on_deep_link(&handle, &urls);
                 }
             }
+            {
+                use tauri_plugin_notification::NotificationExt;
+                let clicks = handle.clone();
+                app.notification().on_action(move |performed| {
+                    let path = performed
+                        .notification()
+                        .and_then(|n| clicked_path(performed.action_id(), n.extra()));
+                    if let Some(path) = path {
+                        let app = clicks.clone();
+                        let _ = clicks.run_on_main_thread(move || open_path(&app, &path));
+                    }
+                })?;
+            }
             updates(&handle);
             Ok(())
         })
@@ -479,6 +504,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_opens_the_page_the_notification_names() {
+        let extra = std::collections::HashMap::from([(
+            "url".to_owned(),
+            serde_json::Value::from("/agent/t7"),
+        )]);
+        assert_eq!(clicked_path("tap", &extra).as_deref(), Some("/agent/t7"));
+        assert_eq!(clicked_path("dismiss", &extra), None);
+        assert_eq!(clicked_path("tap", &Default::default()), None);
+    }
 
     #[test]
     fn origins() {
