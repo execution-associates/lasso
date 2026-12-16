@@ -126,7 +126,12 @@ export class Guests {
       return this.config()?.visibility === "public" &&
         (id.startsWith("d.temp.") || Number(id.split(".")[1]) > Date.now()) &&
         id.endsWith("." + this.epoch())
-        ? { id, who: "anonymous", role: "anonymous" }
+        ? {
+            // Renewed cookies prefix the original storage identity with a fresh expiry.
+            id: id.split(".").length === 5 ? "d." + id.split(".").slice(2).join(".") : id,
+            who: "anonymous",
+            role: "anonymous",
+          }
         : undefined
     const row = this.sql
       .exec("SELECT email FROM sessions WHERE id=? AND expires>?", id, Date.now())
@@ -145,8 +150,12 @@ export class Guests {
     return `${cookie(c)}=${id}.${signature}; Path=${new URL(c.base).pathname}; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000`
   }
   async device(request: Request, c: Config) {
-    if (c.visibility === "public" && !this.viewer((await this.session(request, c)) ?? ""))
-      return this.issue(c, this.anonymous())
+    if (c.visibility !== "public") return
+    const session = (await this.session(request, c)) ?? "",
+      viewer = this.viewer(session)
+    if (!viewer) return this.issue(c, this.anonymous())
+    if (viewer.role === "anonymous" && Number(session.split(".")[1]) < Date.now() + 15 * day)
+      return this.issue(c, `d.${Date.now() + 30 * day}.${viewer.id.slice(2)}`)
   }
   private async send(c: Config, email: string, invite: boolean, resend?: string) {
     if (c.visibility === "private" || !Object.hasOwn(c.people, email)) return

@@ -301,7 +301,14 @@ export class Share extends DurableObject<Env> {
     const { 0: client, 1: server } = new WebSocketPair()
     const upgrade = new Response(null, { status: 101, webSocket: client })
     if (kind === "guest") {
-      let code = !viewer || !this.guests.viewer(session) ? 4001 : !this.files.live() ? 4002 : 0
+      let code =
+        !viewer || !this.guests.viewer(session)
+          ? this.guests.config()?.visibility === "public"
+            ? 4004
+            : 4001
+          : !this.files.live()
+            ? 4002
+            : 0
       if (!code) {
         const open = this.ctx.getWebSockets("guest").filter((s) => s.readyState === 1)
         const anonymous = open.filter((s) => s.deserializeAttachment().session.startsWith("d."))
@@ -326,7 +333,7 @@ export class Share extends DurableObject<Env> {
     if (kind === "link") for (const old of this.ctx.getWebSockets("link")) old.close(4000)
     this.ctx.acceptWebSocket(server, [kind, by])
     server.serializeAttachment({ kind, session, ip, by, seen: Date.now() })
-    if (kind === "guest") this.store.touch(session)
+    if (kind === "guest") this.store.touch(viewer!.id)
     if (kind === "guest") {
       send(server, { type: "presence", connected: this.connected })
       this.ctx.waitUntil(this.hello(server))
@@ -342,7 +349,7 @@ export class Share extends DurableObject<Env> {
       live = this.files.live(),
       c = this.guests.config()
     if (!live || !c || !this.guests.viewer(session)) {
-      ws.close(4001)
+      ws.close(this.guests.config()?.visibility === "public" ? 4004 : 4001)
       return
     }
     const pub = c.visibility === "public"
@@ -456,7 +463,7 @@ export class Share extends DurableObject<Env> {
     }
     const v = link ? { id: "", who: "lasso" } : this.guests.viewer(session)
     if (!v) {
-      ws.close(4001)
+      ws.close(this.guests.config()?.visibility === "public" ? 4004 : 4001)
       return
     }
     if (!link && m.lasso !== 1) return

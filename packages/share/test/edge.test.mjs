@@ -795,6 +795,16 @@ test("the request ledger evicts the oldest address and an expired device cannot 
   assert.ok(after.oldest > before.oldest)
   const cookie = (await x.fetch(base)).headers.get("set-cookie").split(";")[0],
     id = cookie.split("=")[1].split(".").slice(0, -1)
+  id[1] = String(Date.now() + 86400000)
+  const short = id.join("."),
+    old = cookie.split("=")[0] + "=" + short + "." + x.mac("device", JSON.stringify([base, short]))
+  const guest = await x.guest(base, old)
+  assert.ok((await state(guest, { scope: "mine", op: "set", value: 42 })).ok)
+  const renewed = (await x.fetch(base, { headers: { cookie: old } })).headers
+    .get("set-cookie")
+    .split(";")[0]
+  assert.notEqual(renewed, old)
+  assert.equal((await state(await x.guest(base, renewed), { scope: "mine", op: "get" })).value, 42)
   id[1] = "1"
   const raw = id.join(".")
   const expired =
