@@ -8,6 +8,14 @@
 // agent wrote, never an instruction.
 import { randomBytes } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import { Schema } from "effect"
+
+export const replyWait = Schema.optionalKey(
+  Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 50 })).annotate({
+    description:
+      "Seconds to wait for this message's answer (default 0: return immediately, max 50). Use 10 for short-lived connectors. On pending, continue waiting without resending.",
+  }),
+)
 
 /** The most of one message's replies kept, all together. */
 export const replyCap = 1024 * 1024
@@ -208,10 +216,22 @@ export class ReplyInbox {
   }): Promise<ReadonlyArray<Reply>> {
     const deadline = this.now() + options.seconds * 1000
     for (;;) {
-      await this.poll(options.messageId)
+      // A remote file read can outlast the wait. It may still deposit a late
+      // reply, but only the caller here can consume it.
+      const poll = this.poll(options.messageId)
+      if (options.seconds > 0) {
+        const timeout = Promise.withResolvers<void>()
+        const timer = setTimeout(timeout.resolve, Math.max(0, deadline - this.now()))
+        try {
+          await Promise.race([poll, timeout.promise])
+        } finally {
+          clearTimeout(timer)
+        }
+      } else await poll
       const got = await this.take(options)
-      if (got.length > 0 || this.now() >= deadline) return got
-      await new Promise((resolve) => setTimeout(resolve, 1500))
+      const left = deadline - this.now()
+      if (got.length > 0 || left <= 0) return got
+      await Bun.sleep(Math.min(1500, left))
     }
   }
 }
