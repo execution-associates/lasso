@@ -101,8 +101,8 @@ desktop/scripts/publish-mac.sh <version>
 
 It takes about ten minutes (two notarizations), waits for the workflow's `updater-json` job to write `latest.json` for Windows and Linux before adding the Mac to it, and waits its turn when another Mac build is running. It ends with `desktop/scripts/check-mac.sh <version>`, which fails unless the release carries the DMG, the update archive and the Mac in `latest.json`.
 
-If it fails, fix the cause and run it again. When minime is unreachable, retry every few minutes and tell the person if it stays down. The wrap is not finished until `desktop/scripts/check-mac.sh <version>` passes.
+If it fails, fix the cause and run it again. When minime is unreachable, retry every few minutes for up to half an hour. If it is still down, release the wrap lock (step 7) so other wraps can go on, keep this agent open, file an ask (`ask_user`) saying the release lacks its Mac app, and run 6c once minime is back. The wrap is not finished until `desktop/scripts/check-mac.sh <version>` passes.
 
 ## 7. Release the lock and close
 
-Run `desktop/scripts/check-mac.sh <version>` once more; if it fails, go back to 6c. Then release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.
+Run `desktop/scripts/check-mac.sh <version>` once more; if it fails, go back to 6c (or, with minime down past half an hour, release the lock as 6c says and stay open until it passes). Then release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.

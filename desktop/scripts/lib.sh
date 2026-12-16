@@ -24,18 +24,24 @@ sync_mac() {
 # that died. The lock goes away when the calling script exits.
 mac_lock() {
   local lock="$REMOTE.lock" rc
+  # The folder the lock lives in: missing means the external drive is not
+  # mounted, which waiting does not fix.
+  ssh "$MAC" "test -d '$(dirname "$REMOTE")'" ||
+    { echo "$MAC: $(dirname "$REMOTE") is missing (or $MAC is unreachable)" >&2; exit 1; }
   for _ in $(seq 1 120); do
     rc=0
-    ssh "$MAC" "mkdir -p '$(dirname "$REMOTE")' && mkdir '$lock' 2>/dev/null" || rc=$?
+    ssh "$MAC" "mkdir '$lock' 2>/dev/null" || rc=$?
     if [ "$rc" = 0 ]; then
-      ssh "$MAC" "echo 'host=$(hostname) pid=$$ started='\$(date +%s) >'$lock/owner'"
+      # Set before anything else can fail, so the lock never outlives this run.
       # shellcheck disable=SC2064
       trap "ssh '$MAC' \"rm -rf '$lock'\"" EXIT
+      ssh "$MAC" "echo 'host=$(hostname) pid=$$ started='\$(date +%s) >'$lock/owner'" || true
       return 0
     fi
     [ "$rc" = 255 ] && { echo "cannot reach $MAC" >&2; exit 1; }
-    ssh "$MAC" "find '$lock' -maxdepth 0 -mmin +90 -exec rm -rf {} +"
-    echo "another Mac build holds $MAC:$lock ($(ssh "$MAC" "cat '$lock/owner' 2>/dev/null")): waiting" >&2
+    # The holder may let go between the mkdir and here: none of this may fail.
+    ssh "$MAC" "find '$lock' -maxdepth 0 -mmin +90 -exec rm -rf {} + 2>/dev/null; true" || true
+    echo "another Mac build holds $MAC:$lock ($(ssh "$MAC" "cat '$lock/owner' 2>/dev/null" || true)): waiting" >&2
     sleep 30
   done
   echo "the Mac build lock was held for an hour: giving up" >&2

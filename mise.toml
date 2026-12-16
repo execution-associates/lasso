@@ -40,7 +40,7 @@ description = "Build the UI and the single binary into dist/, and lasso-chat-rel
 run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && scripts/compile-server.sh dist/lasso && scripts/build-relay.sh'"
 
 [tasks."desktop:dev"]
-description = "The desktop app (desktop/) on a Mac, built and run there: `mise run desktop:dev` from titan syncs to minime and runs it with `cargo tauri dev`"
+description = "The desktop app (desktop/) on a Mac, built and run there: `mise run desktop:dev` from titan syncs to minime, builds a debug app bundle and opens it"
 run = "desktop/scripts/dev-mac.sh"
 
 [tasks."desktop:release"]

@@ -8,7 +8,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
-use objc2_foundation::{ns_string, NSDictionary, NSError, NSString};
+use objc2_foundation::{ns_string, NSBundle, NSDictionary, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
@@ -75,6 +75,11 @@ impl Delegate {
 /// Becomes the notification center's delegate and asks for leave to notify;
 /// macOS asks the person once and remembers the answer.
 pub fn init(app: &AppHandle) {
+    // Outside an app bundle (`cargo tauri dev`) the center throws: no
+    // notifications there, rather than a crash at launch.
+    if !bundled() {
+        return;
+    }
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let delegate = Delegate::new(app.clone());
     center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -90,6 +95,9 @@ pub fn init(app: &AppHandle) {
 /// Posts one notification. A notice under the same tag replaces the one
 /// before it; `url` is the page a click opens.
 pub fn notify(title: &str, body: &str, url: Option<&str>, tag: Option<&str>) {
+    if !bundled() {
+        return;
+    }
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
     content.setBody(&NSString::from_str(body));
@@ -107,6 +115,11 @@ pub fn notify(title: &str, body: &str, url: Option<&str>, tag: Option<&str>) {
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
     UNUserNotificationCenter::currentNotificationCenter()
         .addNotificationRequest_withCompletionHandler(&request, None);
+}
+
+/// Whether this runs as an app bundle, which UserNotifications requires.
+fn bundled() -> bool {
+    NSBundle::mainBundle().bundleIdentifier().is_some()
 }
 
 fn now() -> u128 {
