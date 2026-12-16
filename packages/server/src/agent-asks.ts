@@ -744,6 +744,20 @@ export class AgentAsks {
     return this.view((await this.row(id)) as Row)
   }
 
+  /** A decision can be accepted even when the proposed operation subsequently fails. */
+  async reportFailure(id: string, reason: string) {
+    const row = await this.row(id)
+    if (!row?.answer || row.state !== "answered") return
+    const answer = { ...JSON.parse(row.answer), label: reason }
+    await this.db.run(
+      `UPDATE agent_asks SET answer=?,revision=revision+1,updated_ms=?,settle_seq=${NEXT_SEQ},delivered_ms=NULL,delivered_via=NULL,held_until_ms=NULL WHERE id=? AND state='answered'`,
+      JSON.stringify(answer),
+      this.now(),
+      id,
+    )
+    await this.announce(id)
+  }
+
   /** Dismisses without answering; the agent hears of it once the undo has run out. */
   async drop(id: string): Promise<AgentAskView> {
     await this.sweep()

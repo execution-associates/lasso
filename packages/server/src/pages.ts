@@ -68,6 +68,7 @@ export interface PageOwner {
 import type { Shares } from "./shares.ts"
 export interface PageActionDeps {
   readonly shares?: Shares
+  readonly local?: () => boolean
   readonly state?: PageState
   readonly store: Db
   readonly files: Files
@@ -208,11 +209,17 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           }),
           run: async ({ terminal, session, page, ...options }) => {
             const owner = await ownerOf(session, terminal)
-            return shares.save(owner.page, await resolvePage(owner, page), options, {
-              address: owner.address,
-              title: "Share Page",
-              session,
-            })
+            return shares.save(
+              owner.page,
+              await resolvePage(owner, page),
+              options,
+              {
+                address: owner.address,
+                title: "Share Page",
+                session,
+              },
+              deps.local?.() ?? false,
+            )
           },
         }),
         action({

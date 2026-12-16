@@ -5,12 +5,17 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
     if (request.method === "GET")
       return Response.json({
         hosts: await shares.hosts(),
+        ...(!params.has("page")
+          ? { all: await shares.all() }
+          : { failures: await shares.failures(params.get("page")!) }),
         shares: await shares.list(params.get("page") ?? ""),
         accounts: await shares.accounts.list(),
         local,
       })
     if (request.method !== "POST") return new Response(null, { status: 405 })
-    const { action, page, id, config, email } = (await request.json()) as {
+    const { action, page, id, config, email, slug, revision } = (await request.json()) as {
+      slug: string
+      revision?: string | null
       email: string
       action: string
       page: string
@@ -22,7 +27,11 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
       await shares.prepare(config.account, config.host)
     } else {
       if (!page || !id) throw Error("Choose a Page.")
-      if (action === "save") return Response.json(await shares.save(page, id, config))
+      if (action === "save")
+        return Response.json(
+          await shares.save(page, id, config, undefined, local, undefined, revision),
+        )
+      else if (action === "forget" && slug) await shares.forget(page, id, slug)
       else if (action === "remove") await shares.remove(page, id)
       else if (action === "resend") await shares.resend(page, id, email)
       else if (action === "signout") await shares.signout(page, id)

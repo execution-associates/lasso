@@ -9,7 +9,7 @@ import { readUiState } from "./api-settings.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 import { accountKey, setup, type Host } from "./share-setup.ts"
 import { digest, Edge, emailPattern, ShareLink } from "./share-edge.ts"
-import { publish, type Source } from "./share-publish.ts"
+import { inventory, publish, type Source } from "./share-publish.ts"
 import { folderVersion } from "./page-assets.ts"
 import { openBytes } from "./file-media.ts"
 import { ActionError } from "./actions.ts"
@@ -36,6 +36,7 @@ type Row = {
   fingerprint: string | null
   attempts: number
   retry_at: number
+  local_setup: number
   owner_ref: string
   revision: string
   source: string
@@ -53,6 +54,23 @@ type Input = {
 const select = "SELECT *,page_id AS id FROM shares"
 const base = (r: Row) => `https://${r.host}/${r.host.startsWith("share.") ? r.slug + "/" : ""}`
 const config = (r: Row) => JSON.parse(r.config) as Config
+type Proposal = {
+  ask: string
+  page: string
+  page_id: string
+  prior: string | null
+  source: string
+  config: string
+  owner_ref: string
+  local_setup: number
+  superseded: number
+}
+const location = (s: Source) => JSON.stringify([s.host ?? null, s.path, !!s.folder])
+const titleOf = (s: Source) =>
+  s.title
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")
+    .trim()
+    .slice(0, 160) || "Page"
 const failure = (e: unknown) => (e instanceof Error ? e.message : "Publishing failed.")
 export class Shares {
   private links = new Map<string, ShareLink>()
@@ -130,10 +148,33 @@ export class Shares {
   hosts() {
     return this.db.all<Host>("SELECT * FROM share_hosts ORDER BY host")
   }
+  failures(page: string) {
+    return this.db.all<{ page_id: string; reason: string }>(
+      "SELECT page_id,reason FROM share_failures WHERE page=?",
+      page,
+    )
+  }
+  async all() {
+    return (await this.db.all<Row>(select + " ORDER BY page,page_id")).map((r) => ({
+      page: r.page,
+      id: r.id,
+      slug: r.slug,
+      title: titleOf(JSON.parse(r.source)),
+      host: r.host,
+      url: base(r),
+      visibility: config(r).visibility,
+      people: Object.keys(config(r).people).length,
+      status: r.status,
+      error: r.error,
+      published: r.published_at,
+    }))
+  }
   async list(page: string) {
     return Promise.all(
       (await this.db.all<Row>(select + " WHERE page=?", page)).map(async (r) => ({
         id: r.id,
+        revision: r.revision,
+        skipped: JSON.parse(r.skipped) as string[],
         ...config(r),
         url: base(r),
         status: r.status,
@@ -213,15 +254,16 @@ export class Shares {
         ))
       )
         return
-      await this.access(r, edge, source.title)
+      await this.access(r, edge, titleOf(source))
       const stamp = await this.stamp(source)
-      const version = await publish(this.call, source, edge)
+      const { version, skipped } = await publish(this.call, source, edge)
       await this.db.run(
-        "UPDATE shares SET version=?,fingerprint=?,source=?,published_at=? WHERE slug=? AND generation=?",
+        "UPDATE shares SET version=?,fingerprint=?,source=?,published_at=?,skipped=? WHERE slug=? AND generation=?",
         version,
         stamp,
         JSON.stringify(source),
         Date.now(),
+        JSON.stringify(skipped),
         slug,
         generation,
       )
@@ -249,10 +291,20 @@ export class Shares {
       ]),
     )
   }
-  async save(page: string, id: string, input: Partial<Config>, asker?: Asker) {
+  async save(
+    page: string,
+    id: string,
+    input: Partial<Config>,
+    asker?: Asker,
+    local = false,
+    approval?: Proposal,
+    expected?: string | null,
+  ) {
     const source = await this.source(page, id),
       old = await this.row(page, id),
       prior = old ? config(old) : undefined
+    if (expected !== undefined && (old?.revision ?? null) !== expected)
+      throw Error("Sharing changed. Reopen the dialog to review it.")
     const owner = this.identity(page)
     if (!owner || (old && old.owner_ref !== owner))
       throw new ActionError("The original Page owner is unavailable.")
@@ -298,6 +350,11 @@ export class Shares {
       !/^[a-z0-9][a-z0-9-]{0,62}$/.test(c.host.slice(0, -selected.zone.length - 1))
     )
       throw new ActionError("Choose a valid subdomain.")
+    const prepared = hosts.some(
+      (h) => h.account === c.account && h.host === c.host && (!h.slug || h.slug === old?.slug),
+    )
+    if (!prepared && !local)
+      throw new ActionError("Choose an existing host. Set up a subdomain from local lasso.")
     if (old && (old.account !== c.account || old.host !== c.host))
       throw new ActionError("Unshare before changing hosts.")
     if (old?.status === "deleting") throw new ActionError("Unsharing is in progress.")
@@ -321,7 +378,9 @@ export class Shares {
       )
     if (
       asker &&
-      ((c.visibility === "public" && prior?.visibility !== "public") ||
+      (!old ||
+        Object.keys(c.people).some((e) => !prior?.people[e]) ||
+        (c.visibility === "public" && prior?.visibility !== "public") ||
         mail.length ||
         (c.visibility !== "private" &&
           Object.keys(c.people).some((e) => !prior?.people[e] || prior.visibility === "private")) ||
@@ -330,10 +389,11 @@ export class Shares {
         people.some(([e, role]) => role === "edit" && prior?.people[e] !== "edit") ||
         (!old && c.host !== selected.host))
     ) {
-      const why = `${c.visibility === "public" ? "Anyone with the link can view and send events." : "Visibility is " + c.visibility + "."} ${c.anonymousWrite ? "Strangers can change shared data." : ""} ${c.pushAnonymous ? "Anonymous events can enter the session." : ""} ${mail.length ? "Invite by email: " + mail.join(", ") : "No invitations."} Access: ${JSON.stringify(c.people)}. ${source.folder ? "All visible files in the folder will be published." : ""}`
+      const { entries, total, skipped } = await inventory(this.call, source)
+      const why = `Publish the current files at approval time from ${JSON.stringify(source.path)} on ${JSON.stringify(source.host ?? "this machine")} to account ${c.account}. Currently ${entries.length} files, ${total} bytes. Skipped ${skipped.length ? JSON.stringify(skipped) : "nothing"}. Anonymous edits ${c.anonymousWrite ? "on" : "off"}. Anonymous session delivery ${c.pushAnonymous ? "on" : "off"}. ${c.visibility === "public" ? "Anyone with the link can view and send events." : "Visibility is " + c.visibility + "."} ${c.anonymousWrite ? "Strangers can change shared data." : ""} ${c.pushAnonymous ? "Anonymous events can enter the session." : ""} ${mail.length ? "Invite by email: " + mail.join(", ") : "No invitations."} Access: ${JSON.stringify(c.people)}. ${source.folder ? "All visible files in the folder will be published." : ""}`
       if (why.length > 7900) throw new ActionError("Invite fewer people at once.")
       const { ask } = await this.asks.create(asker, {
-        question: `Share ${source.title.slice(0, 200)} on ${c.host}?`,
+        question: `Share ${titleOf(source)} on ${c.host}?`,
         why,
         options: [
           { id: "approve", label: "Share" },
@@ -341,25 +401,45 @@ export class Shares {
         ],
         allow_other: false,
       })
-      await this.db.run(
-        "INSERT INTO share_requests(ask,page,page_id,config,prior,source) VALUES (?,?,?,?,?,?)",
-        ask.id,
-        page,
-        id,
-        JSON.stringify(c),
-        old?.generation ?? null,
-        JSON.stringify(source),
-      )
+      await this.db.tx(async () => {
+        await this.db.run(
+          "UPDATE share_requests SET superseded=1 WHERE page=? AND page_id=?",
+          page,
+          id,
+        )
+        await this.db.run(
+          "INSERT INTO share_requests(ask,page,page_id,config,prior,source,owner_ref,local_setup) VALUES (?,?,?,?,?,?,?,?)",
+          ask.id,
+          page,
+          id,
+          JSON.stringify(c),
+          old?.revision ?? null,
+          JSON.stringify(source),
+          owner,
+          local ? 1 : 0,
+        )
+      })
       return { ask_id: ask.id }
     }
     const slug = old?.slug ?? crypto.randomUUID(),
       generation = crypto.randomUUID()
     await this.serial(c.account, () =>
       this.db.tx(async () => {
-        if ((await this.row(page, id))?.generation !== old?.generation)
+        if (
+          approval &&
+          (approval.prior !== (old?.revision ?? null) ||
+            approval.owner_ref !== owner ||
+            location(JSON.parse(approval.source)) !== location(source) ||
+            !(await this.db.get(
+              "SELECT ask FROM share_requests WHERE ask=? AND superseded=0 FOR UPDATE",
+              approval.ask,
+            )))
+        )
+          throw Error("The source, owner or sharing request changed.")
+        if ((await this.row(page, id))?.revision !== old?.revision)
           throw Error("Sharing changed. Refresh and try again.")
         await this.db.run(
-          `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source,owner_ref,revision) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL,revision=excluded.revision,attempts=0,retry_at=0`,
+          `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source,owner_ref,revision,local_setup) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL,revision=excluded.revision,local_setup=excluded.local_setup,attempts=0,retry_at=0`,
           slug,
           page,
           id,
@@ -370,7 +450,9 @@ export class Shares {
           JSON.stringify(source),
           owner,
           generation,
+          local && !prepared ? 1 : 0,
         )
+        await this.db.run("DELETE FROM share_failures WHERE page=? AND page_id=?", page, id)
         for (const row of await this.db.all<{ email: string }>(
           "SELECT email FROM share_people WHERE slug=?",
           slug,
@@ -401,8 +483,10 @@ export class Shares {
         !(await this.hosts()).some(
           (h) => h.account === account && h.host === host && (!h.slug || h.slug === slug),
         )
-      )
+      ) {
+        if (!r.local_setup) throw Error("Set up this host from local lasso.")
         await this.run("share-setup", input)
+      }
       await this.run("share-publish", input)
       if (config(r).visibility !== "private")
         for (const email of Object.keys(config(r).people))
@@ -514,30 +598,47 @@ export class Shares {
     const r = await this.row(page, id)
     if (r) await (await this.edge(r)).post("signout")
   }
+  private async settle(req: Proposal) {
+    let done = true
+    try {
+      const ask = await this.asks.get(req.ask)
+      if (ask.state === "open" || ask.reopen_until) {
+        done = false
+        return
+      }
+      if (ask.state !== "answered" || ask.answer?.choice !== "approve") return
+      if (req.superseded) throw Error("A newer sharing request replaced this one.")
+      const result = await this.save(
+        req.page,
+        req.page_id,
+        JSON.parse(req.config),
+        undefined,
+        !!req.local_setup,
+        req,
+      )
+      if (Array.isArray(result)) {
+        const error = result.find((r) => r.id === req.page_id)?.error
+        if (error) await this.asks.reportFailure(req.ask, "Sharing failed and will retry. " + error)
+      }
+    } catch (e) {
+      const reason = "Sharing was not changed. " + failure(e).slice(0, 300)
+      await this.db.run(
+        "INSERT INTO share_failures VALUES(?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET reason=excluded.reason",
+        req.page,
+        req.page_id,
+        reason,
+      )
+      await this.asks.reportFailure(req.ask, reason)
+    } finally {
+      if (done) await this.db.run("DELETE FROM share_requests WHERE ask=?", req.ask)
+    }
+  }
   async tick() {
     if (this.busy) return
     this.busy = true
     try {
-      for (const req of await this.db.all<{
-        ask: string
-        page: string
-        page_id: string
-        config: string
-        prior: string | null
-        source: string
-      }>("SELECT * FROM share_requests")) {
-        const ask = await this.asks.get(req.ask).catch(() => undefined)
-        if (ask?.state === "open") continue
-        if (
-          ask?.state === "answered" &&
-          JSON.stringify(await this.source(req.page, req.page_id).catch(() => null)) ===
-            req.source &&
-          ask.answer?.choice === "approve" &&
-          ((await this.row(req.page, req.page_id))?.generation ?? null) === req.prior
-        )
-          await this.save(req.page, req.page_id, JSON.parse(req.config))
-        await this.db.run("DELETE FROM share_requests WHERE ask=?", req.ask)
-      }
+      for (const req of await this.db.all<Proposal>("SELECT * FROM share_requests"))
+        this.background("ask:" + req.ask, () => this.settle(req))
       await this.state.prune()
       const owners = await this.owners?.()
       for (const r of await this.db.all<Row>(select))

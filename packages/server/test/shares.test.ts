@@ -305,6 +305,8 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   await asks.answer(ask_id, { choice: "approve" })
   await shares.tick()
   await shares.drain()
+  await shares.tick()
+  await shares.drain()
   const row = (await shares.list(page))[0]!
   expect(row.error).toBeNull()
   expect(row.status).toBe("live")

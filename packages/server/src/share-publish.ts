@@ -11,7 +11,13 @@ export type Source = {
   events?: PageEventsConfig
   title: string
 }
-async function paths(call: Call, source: Source) {
+export const excluded = (name: string) =>
+  /^(?:\.|node_modules$|.*\.(?:env|pem|key|p12|kdbx)$|id_(?:rsa|ed25519)|credentials.*\.json$|secrets\.)/i.test(
+    name,
+  )
+async function paths(call: Call, source: Source, skipped: string[]) {
+  if (!source.folder && excluded(posix.basename(source.path)))
+    throw Error("This file looks private. Choose an HTML file.")
   if (!source.folder) return ["index.html"]
   const files: string[] = []
   if (source.host) {
@@ -20,21 +26,29 @@ async function paths(call: Call, source: Source) {
       argv: [
         "sh",
         "-c",
-        `cd -- "$1" && find . -mindepth 1 \\( -name '.*' -o -name node_modules \\) -prune -o -type f -print0 | head -z -n 501`,
+        `cd -- "$1" && find . -mindepth 1 \\( -name '.*' -o -name node_modules \\) -prune -print0 -o -type f -print0 | head -z -n 2001`,
         "sh",
         source.path,
       ],
       timeout: 15,
     })
     for (const path of Buffer.from(r.stdout, "base64").toString().split("\0"))
-      if (path.startsWith("./") && !path.split("/").includes("..")) files.push(path.slice(2))
+      if (path.startsWith("./") && !path.split("/").includes("..")) {
+        const relative = path.slice(2)
+        ;(relative.split("/").some(excluded) ? skipped : files).push(relative)
+        if (files.length + skipped.length > 2000) throw Error("Too many files to review safely.")
+      }
   } else {
     const dirs = [""]
     while (dirs.length) {
       const dir = dirs.pop()!
       for await (const entry of await opendir(posix.join(source.path, dir))) {
-        if (entry.name.startsWith(".") || entry.name === "node_modules") continue
         const path = posix.join(dir, entry.name)
+        if (excluded(entry.name) || entry.isSymbolicLink()) {
+          skipped.push(path)
+          if (skipped.length > 2000) throw Error("Too many files to review safely.")
+          continue
+        }
         if (entry.isDirectory()) dirs.push(path)
         if (entry.isFile()) files.push(path)
         if (files.length > 500) throw Error("A Page can have up to 500 files.")
@@ -45,11 +59,11 @@ async function paths(call: Call, source: Source) {
     throw Error("Use a folder with index.html and at most 500 files.")
   return files.sort()
 }
-export async function publish(call: Call, source: Source, edge: Edge) {
-  const blobs = new Map<string, Uint8Array>(),
-    files = []
+export async function inventory(call: Call, source: Source) {
+  const skipped: string[] = [],
+    entries = []
   let total = 0
-  for (const path of await paths(call, source)) {
+  for (const path of await paths(call, source, skipped)) {
     const file = await openBytes(
       call,
       source.host ?? null,
@@ -60,6 +74,15 @@ export async function publish(call: Call, source: Source, edge: Edge) {
     const size = file.size
     if (size > 25 * 1024 ** 2 || (total += size) > 100 * 1024 ** 2)
       throw Error("Keep each file under 25 MiB and the Page under 100 MiB.")
+    entries.push({ path, file, size })
+  }
+  return { entries, skipped, total }
+}
+export async function publish(call: Call, source: Source, edge: Edge) {
+  const { entries, skipped } = await inventory(call, source)
+  const blobs = new Map<string, Uint8Array>(),
+    files = []
+  for (const { path, file, size } of entries) {
     const bytes = size ? await file.read(0, size - 1) : new Uint8Array()
     if (bytes.length !== size) throw Error("A file changed while publishing. Try again.")
     const sha256 = digest(bytes)
@@ -76,5 +99,5 @@ export async function publish(call: Call, source: Source, edge: Edge) {
     await edge.post("blob/" + hash, body)
   }
   await edge.post("publish", { version })
-  return version
+  return { version, skipped }
 }

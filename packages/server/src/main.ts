@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
@@ -1112,6 +1113,7 @@ const placeOf = (address: string) => {
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
+const localAction = new AsyncLocalStorage<boolean>()
 const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
@@ -1164,6 +1166,7 @@ const actions: ReadonlyArray<LassoAction> = [
     },
   }),
   ...pageActions({
+    local: () => localAction.getStore() === true,
     shares,
     state: pageState,
     messages: pageMessages,
@@ -1608,7 +1611,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/mcp") {
         if (role === "local")
           return gatewayContext.run(await resolveGatewayCaller(), () =>
-            serveMcp(request, mcpTools(role, request)),
+            localAction.run(role === "local", () => serveMcp(request, mcpTools(role, request))),
           )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
@@ -1635,7 +1638,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
         const served = await gatewayContext.run(await resolveGatewayCaller(), () =>
-          serveAction(request, url, decoded, actions),
+          localAction.run(role === "local", () => serveAction(request, url, decoded, actions)),
         )
         return served ?? json({ error: "not found" }, 404)
       }
