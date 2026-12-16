@@ -43,6 +43,12 @@ export interface RowOptions<M> {
    * the id): the label shows on the strip it uncovers.
    */
   readonly swipe?: { readonly label: string; readonly id: string }
+  /**
+   * Actions wider than the ⋯ (a labelled button): wherever they always show (a
+   * phone, a touch screen) they sit beside the row in flow, so however wide
+   * they are the row's text is cut before them.
+   */
+  readonly wide?: boolean
 }
 
 /** What a row that can be moved in its list needs. */
@@ -67,6 +73,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
   // starts at its mark: only the section heads above reach the rail's edge.
   const grouped = gutter && !page && !nested
   const hasActions = o.actions !== undefined && o.actions.length > 0
+  const wide = hasActions && o.wide === true
   const linkClass = cx(
     "row-link grid items-center gap-x-2 no-underline",
     nested ? "grid-row-nested" : gutter && !grouped ? "grid-row" : "grid-row-bare",
@@ -79,7 +86,9 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     // The actions float over the row's end; whenever they show, the row gives up
     // their width so the title is cut before them, never under them.
     hasActions &&
-      "pointer-coarse:pr-actions max-md:pr-actions group-hover/row:pr-actions group-focus-within/row:pr-actions",
+      (wide
+        ? "min-w-0 flex-1 md:pointer-fine:group-hover/row:pr-actions md:pointer-fine:group-focus-within/row:pr-actions"
+        : "pointer-coarse:pr-actions max-md:pr-actions group-hover/row:pr-actions group-focus-within/row:pr-actions"),
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
     // A rail's row lights like a control, so its tint takes the theme's corners; a page's runs edge to edge.
     !page && "rounded-control",
@@ -169,6 +178,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       "row",
       o.hook ?? false,
       "group/row relative",
+      wide && "items-center pointer-coarse:flex max-md:flex",
       o.movable?.lifted && "row-lifted opacity-50",
       o.swipe && "overflow-hidden max-md:touch-pan-y",
       o.movable?.drop === "before" &&
@@ -208,6 +218,8 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
             .class(
               "row-actions absolute top-1/2 flex -translate-y-1/2 items-center gap-2",
               page ? "right-2" : "right-row",
+              wide &&
+                "flex-none pointer-coarse:static pointer-coarse:mr-2 pointer-coarse:translate-y-0 max-md:static max-md:mr-2 max-md:translate-y-0",
               "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
             )
             .children(o.actions)

@@ -134,8 +134,7 @@
   outline-offset: -2px;
 }
 
-/* Four equal tracks. Search has its own target outside the moving selection.
-   The inset follows the same safe area as the links, including in standalone. */
+/* Four equal tracks. The inset follows the same safe area as the links, including in standalone. */
 .tabbar-tabs::before {
   content: "";
   position: absolute;
@@ -158,8 +157,7 @@
   transform: translateX(300%);
 }
 
-.tabbar-icon .glyph,
-.tabbar-search .glyph {
+.tabbar-icon .glyph {
   width: 20px;
   height: 20px;
 }
@@ -178,11 +176,11 @@
   box-shadow: 0 0 0 2px var(--ink-deep);
 }
 
-:is(.control, .seg-item, .tabbar-tab, .tabbar-search, .row-link) {
+:is(.control, .seg-item, .tabbar-tab, .row-link) {
   -webkit-tap-highlight-color: transparent;
 }
 
-:is(.control-raised, .row-link, .seg-item, .tabbar-search):not(:disabled):active {
+:is(.control-raised, .row-link, .seg-item):not(:disabled):active {
   background-color: var(--here);
 }
 
