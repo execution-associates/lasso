@@ -139,13 +139,25 @@ export class Files {
       path = decodeURIComponent(raw!)
     if (!safe(path) || /%2f/i.test(raw!)) return fail()
     const pub = c.visibility === "public",
-      cookie = guests.session(req),
+      cookie = await guests.session(req, c),
       device = new URL(req.url).searchParams.get("d")
     const cap = pub ? device : token
     const row = cap
       ? this.sql.exec("SELECT session FROM capabilities WHERE token=?", cap).toArray()[0]
       : undefined
-    const session = row ? String(row.session) : undefined
+    let session = row ? String(row.session) : undefined
+    if (pub && device?.startsWith("d.")) {
+      const i = device.lastIndexOf("."),
+        id = device.slice(0, i)
+      if (
+        !(await this.signer.verify(
+          JSON.stringify(["asset", c.base, live.version, id]),
+          device.slice(i + 1),
+        ))
+      )
+        return fail()
+      session = id
+    }
     if (((!pub || device !== null) && !session) || (session && cookie && session !== cookie))
       return fail()
     if (

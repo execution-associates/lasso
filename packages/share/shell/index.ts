@@ -3,6 +3,16 @@ const form = document.querySelector("form")!,
   statusLine = document.querySelector("p")!
 form.addEventListener("submit", async (e) => {
   e.preventDefault()
+  if (form.hasAttribute("data-confirm")) {
+    try {
+      const response = await fetch(location.href, { method: "POST", redirect: "manual" })
+      if (response.type === "opaqueredirect") location.replace("./")
+      else location.reload()
+    } catch {
+      statusLine.textContent = "Could not connect. Please try again."
+    }
+    return
+  }
   const email = form.querySelector("input")!.value
   try {
     const response = await fetch("_auth/request", {
@@ -70,4 +80,4 @@ function connect() {
     }
   })
 }
-connect()
+if (form.hidden) connect()

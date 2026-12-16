@@ -51,7 +51,13 @@ export class Share extends DurableObject<Env> {
     const sql = this.ctx.storage.sql,
       env = this.env
     sql.exec("CREATE TABLE IF NOT EXISTS replay(signature TEXT PRIMARY KEY,expires INTEGER)")
-    this.guests = new Guests(sql, new Signer(env.ACCOUNT_KEY, "link"), env.MAIL, env.FROM)
+    this.guests = new Guests(
+      sql,
+      new Signer(env.ACCOUNT_KEY, "link"),
+      new Signer(env.ACCOUNT_KEY, "session"),
+      env.MAIL,
+      env.FROM,
+    )
     this.store = new Store(sql)
     this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"), slug + "/")
     this.active = true
@@ -160,10 +166,9 @@ export class Share extends DurableObject<Env> {
     const c = this.guests.config()
     if (!c || c.base !== base) return fail()
     if (path === "_auth/request" && req.method === "POST") return this.guests.request(req, this.ctx)
-    if (req.method !== "GET") return fail(405)
-    if (path === "_auth") return this.guests.exchange(url, c)
+    if (req.method !== "GET" && !(req.method === "POST" && path === "_auth")) return fail(405)
     if (path === "_ws" && ws && req.headers.get("origin") === url.origin)
-      return this.socket("guest", this.guests.socketId(req, c))
+      return this.socket("guest", await this.guests.socketId(req, c))
     if (path.startsWith("_p/")) return this.files.serve(req, path, c, this.guests, this.store)
     if (path === "_shell.js")
       return new Response(SHELL_JS, {
@@ -173,15 +178,39 @@ export class Share extends DurableObject<Env> {
           "x-content-type-options": "nosniff",
         },
       })
-    if (path) return fail()
+    if (path && path !== "_auth") return fail()
     const headers = new Headers({
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
+      "cache-control": "no-store, no-transform",
+      "cross-origin-opener-policy": "same-origin",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
-      "content-security-policy": `default-src 'none'; script-src ${base}_shell.js; style-src 'unsafe-inline'; frame-src ${base}_p/; connect-src ${base}_auth/request ${base.replace("https:", "wss:")}_ws; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      "content-security-policy": `default-src 'none'; script-src ${base}_shell.js; style-src 'unsafe-inline'; frame-src ${base}_p/; connect-src ${base}_auth ${base}_auth/request ${base.replace("https:", "wss:")}_ws; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     })
-    const cookie = this.guests.device(req, c)
+    if (path === "_auth") {
+      if (req.method === "POST" && req.headers.get("origin") !== url.origin) return fail(403)
+      const link = await this.guests.link(url, c)
+      if (link && req.method === "GET")
+        return new Response(
+          SHELL_HTML.replace(
+            /<main>[\s\S]*?<\/main>/,
+            `<main><form data-confirm><h1>Open this page?</h1><p>Continue as ${link.email.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p><button>Continue</button></form></main>`,
+          ),
+          { headers },
+        )
+      if (link) {
+        const response = await this.guests.exchange(link, c)
+        if (response) return response
+      }
+      return new Response(
+        SHELL_HTML.replace("<form hidden>", "<form>").replace(
+          "Connecting…",
+          "This link is no longer good. Request a new one.",
+        ),
+        { headers, status: 403 },
+      )
+    }
+    const cookie = await this.guests.device(req, c)
     if (cookie) headers.set("set-cookie", cookie)
     return new Response(SHELL_HTML, { headers })
   }
@@ -211,11 +240,11 @@ export class Share extends DurableObject<Env> {
       token = pub ? await this.files.token(c.base, live.version, "") : cap
     const v = this.guests.viewer(session)
     if (!v || ws.readyState !== 1 || live.version !== this.files.live()?.version) return
-    this.files.remember(cap, session)
+    if (v.role !== "anonymous") this.files.remember(cap, session)
     send(ws, {
       type: "hello",
       token,
-      device: pub ? cap : undefined,
+      device: pub ? (v.role === "anonymous" ? session + "." + cap : cap) : undefined,
       viewer: { role: v.role },
       page: {
         title: c.title,
@@ -304,7 +333,7 @@ export class Share extends DurableObject<Env> {
       v.id,
       v.who,
       link,
-      link || v.who === "anonymous" || c?.people[v.who] === "edit",
+      link || (v.who === "anonymous" && c?.anonymousWrite === true) || c?.people[v.who] === "edit",
     )
     const { change, ...reply } = { change: undefined, ...result }
     send(ws, { ...reply, type: "state.result", id: m.id })

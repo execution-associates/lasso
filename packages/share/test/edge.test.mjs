@@ -52,10 +52,18 @@ test("one-use mail, address and share binding, expiry, removal and global revoca
   assert.equal(x.mail.length, 1)
   assert.equal(x.mail[0].subject, "Owner shared Example with you")
   assert.ok(x.mail[0].html.includes(url))
-  const exchange = (link, headers = {}) => x.fetch(link, { redirect: "manual", headers })
+  const exchange = (link, headers = {}) =>
+    x.fetch(link, { method: "POST", redirect: "manual", headers: { origin: x.origin, ...headers } })
   for (const invalid of [url + "x", url + "&email=" + other, url.replace("/a/", "/b/")])
     assert.equal((await exchange(invalid)).status, 403)
   assert.equal((await exchange(url, { "test-expired": "1" })).status, 403)
+  for (let n = 0; n < 2; n++) {
+    const page = await x.fetch(url)
+    assert.equal(page.status, 200)
+    assert.ok((await page.text()).includes("Continue as"))
+    assert.equal(page.headers.get("referrer-policy"), "no-referrer")
+  }
+  assert.equal((await exchange(url, { origin: "https://wrong.test" })).status, 403)
   const r = await exchange(url)
   assert.equal(r.status, 303)
   const set = r.headers.get("set-cookie")
@@ -69,6 +77,7 @@ test("one-use mail, address and share binding, expiry, removal and global revoca
   ])
     assert.ok(set.includes(part))
   assert.equal((await exchange(url)).status, 403)
+  assert.ok((await (await x.fetch(url)).text()).includes("no longer good"))
   const first = await x.guest(c.base, set.split(";")[0]),
     second = await x.guest(c.base, await x.login("a", other))
   const { token } = await first.next("hello"),
@@ -89,7 +98,7 @@ test("mail requests have identical responses and sliding limits for IP and email
   const ask = async (address, ip) => {
     const r = await x.fetch(base + "_auth/request", {
       method: "POST",
-      headers: { "cf-connecting-ip": ip },
+      headers: { origin: x.origin, "content-type": "application/json", "cf-connecting-ip": ip },
       body: JSON.stringify({ email: address }),
     })
     assert.equal(r.status, 202)
@@ -279,4 +288,53 @@ test("unknown slugs stay empty, deletion erases only the selected R2 prefix", as
   await x.setup("one")
   assert.equal(await x.publish("one"), 2)
   assert.equal(await x.publish("two"), 0)
+})
+test("public device cookies separate mine, verify signatures and require explicit shared writes", async (t) => {
+  const x = await local(t),
+    c = await x.setup("solo", { base: "https://solo.test/", visibility: "public" })
+  await x.publish("solo")
+  const cookie = (await x.fetch(c.base)).headers.get("set-cookie").split(";")[0]
+  assert.ok(cookie.startsWith("__Host-"))
+  const a = await x.guest(c.base, cookie),
+    b = await x.guest(c.base, cookie + "x")
+  await a.next("hello")
+  await b.next("hello")
+  assert.equal((await state(a, { op: "set", value: 1 })).ok, false)
+  assert.ok((await state(a, { op: "set", scope: "mine", value: 2 })).ok)
+  assert.equal((await state(b, { op: "get", scope: "mine" })).rev, 0)
+  const again = await x.guest(c.base, cookie)
+  assert.equal((await state(again, { op: "get", scope: "mine" })).value, 2)
+  await x.setup("solo", { ...c, anonymousWrite: true })
+  assert.ok((await state(a, { op: "set", value: 3 })).ok)
+})
+test("link requests require JSON or form and same origin, and group IPv6 by /64", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("v6")
+  const ask = async (origin, type, ip) => {
+    const r = await x.fetch(base + "_auth/request", {
+      method: "POST",
+      headers: { origin, "content-type": type, "cf-connecting-ip": ip },
+      body:
+        type === "application/x-www-form-urlencoded"
+          ? new URLSearchParams({ email })
+          : JSON.stringify({ email }),
+    })
+    assert.equal(r.status, 202)
+  }
+  await ask("null", "application/json", "::1")
+  await ask(x.origin, "text/plain", "::1")
+  for (let n = 1; n <= 5; n++)
+    await x.fetch(base + "_auth/request", {
+      method: "POST",
+      headers: {
+        origin: x.origin,
+        "content-type": "application/json",
+        "cf-connecting-ip": `2001:db8::${n}`,
+      },
+      body: JSON.stringify({ email: `${n}@example.test` }),
+    })
+  await ask(x.origin, "application/json", "2001:0db8:0:0::f")
+  await ask(x.origin, "application/x-www-form-urlencoded", "2001:db8:0:1::1")
+  await until(() => x.mail.length)
+  assert.equal(x.mail.length, 1)
 })

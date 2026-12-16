@@ -114,7 +114,12 @@ export async function local(t) {
     return mail[n].text.match(/https:\/\/\S+/)[0]
   }
   async function login(slug, to = email) {
-    const res = await fetch(await invite(slug, to), { redirect: "manual" })
+    const url = await invite(slug, to)
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { origin: new URL(url).origin },
+      redirect: "manual",
+    })
     assert.equal(res.status, 303)
     return res.headers.get("set-cookie").split(";")[0]
   }

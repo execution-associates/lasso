@@ -36,6 +36,7 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     await page.goto(url).catch(() => {
       throw new Error("Local sign-in failed")
     })
+    await Promise.all([page.waitForNavigation(), page.click("button")])
     async function frameWith(label) {
       await page.waitForSelector("iframe")
       const frame = await (await page.$("iframe")).contentFrame()
