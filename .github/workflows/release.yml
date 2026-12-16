@@ -129,7 +129,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p stable
-          # Windows jq emits CRLF; a trailing CR defeats every suffix match.
+          # jq on the Windows runner ends lines with CRLF: strip the CR, or
+          # no path matches its pattern.
           jq -r '.[]' <<<"$PATHS" | tr -d '\r' | while IFS= read -r path; do
             case "$path" in
               *.AppImage) cp "$path" stable/Lasso-linux-x86_64.AppImage ;;
