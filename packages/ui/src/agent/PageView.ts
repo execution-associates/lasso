@@ -23,6 +23,7 @@
 // once they block it, it never loads: so a frame that hasn't loaded after a
 // moment says why under the strip, and loads again when the permission comes.
 
+import { ShareDialog } from "../share/ShareDialog.ts"
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
@@ -265,10 +266,16 @@ export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened
   opened.url === undefined
     ? h.div
         .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
-        .onMount(PageFrame({ page, id, title: opened.title, url: pageUrl(page, id) }))
+        .children(
+          ShareDialog(h, { props: { page, id, title: opened.title, address: false } }),
+          h.div
+            .class("flex min-h-0 flex-1 flex-col")
+            .onMount(PageFrame({ page, id, title: opened.title, url: pageUrl(page, id) })),
+        )
     : h.div
         .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
         .children(
+          ShareDialog(h, { props: { page, id, title: opened.title, address: true } }),
           h.div
             .class(
               "page-address flex h-6 flex-none items-center gap-2 border-b border-line bg-surface-deep px-2 text-12 text-muted",
