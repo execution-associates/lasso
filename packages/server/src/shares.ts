@@ -247,18 +247,40 @@ export class Shares {
    */
   private async ownerFor(page: string, id: string, person: boolean, row?: Row) {
     const agent = this.identity(page)
-    if (agent || !person) return agent
+    if (!person) return agent
+    // The agent under this page's key now is its owner only if it opened this
+    // page: a key is reused, and a page outlives its agent in the Library.
+    if (agent) {
+      const opener = await this.db.get<{ owner_ref: string }>(
+        "SELECT owner_ref FROM page_owners WHERE page=? AND page_id=?",
+        page,
+        id,
+      )
+      if (opener?.owner_ref === agent) return agent
+    }
     if (!(await libraryPage(this.db, page, id))) return undefined
     if (!row || row.owner_ref === personOwner) return personOwner
     const owners = await this.owners?.()
     return owners && !owners.has(row.owner_ref) ? personOwner : undefined
   }
-  /** A page's agent, there again, takes back the share the person made while it was gone. */
+  /**
+   * A page's agent, there again, takes back the share the person made while
+   * it was gone: only the agent that opened it (its page_owners row), never
+   * another that has the same page key now. Its revision moves, so a save the
+   * person began before it is refused rather than writing the person back.
+   */
   async reclaim(page: string, id: string, ref?: string) {
     if (!ref || ref === personOwner) return
     await this.db.tx(async () => {
+      const opener = await this.db.get(
+        "SELECT 1 FROM page_owners WHERE page=? AND page_id=? AND owner_ref=?",
+        page,
+        id,
+        ref,
+      )
+      if (!opener) return
       await this.db.run(
-        "UPDATE shares SET owner_ref=? WHERE page=? AND page_id=? AND owner_ref=?",
+        "UPDATE shares SET owner_ref=?,revision=gen_random_uuid()::text WHERE page=? AND page_id=? AND owner_ref=?",
         ref,
         page,
         id,

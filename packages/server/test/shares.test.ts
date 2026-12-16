@@ -800,8 +800,14 @@ test("the person shares a page whose agent has ended, and the agent takes it bac
     )
   expect((await owned())?.owner_ref).toBe(personOwner)
   expect((await shares.all())[0]).toMatchObject({ agentGone: false, status: "live" })
+  // Another agent under the same page key never takes it: it did not open this page.
+  shares.identity = () => "someone-else"
+  expect(await query()).toMatchObject({ canShare: true })
+  await shares.reclaim(page, id, "someone-else")
+  expect((await owned())?.owner_ref).toBe(personOwner)
   // Its agent is back and opens the page again: the share is its own once more.
   shares.identity = identity
+  await db.run("INSERT INTO page_owners VALUES(?,?,?)", page, id, page)
   await shares.reclaim(page, id, page)
   expect((await owned())?.owner_ref).toBe(page)
 })
