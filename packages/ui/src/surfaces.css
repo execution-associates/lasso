@@ -30,6 +30,18 @@
   box-shadow: var(--bevel), var(--lift, 0 0 transparent);
 }
 
+/* A phone's header is a surface of its own, raised like the cards under it,
+   with a soft shadow where the list scrolls beneath. Wider, it stays flat: it
+   is one with the rail beside it, and a sheen would draw a seam between them. */
+@media (width < 860px) {
+  .app .bar {
+    background-image: var(--surface-grain), var(--satin);
+    box-shadow:
+      var(--bevel),
+      0 6px 14px -8px color-mix(in srgb, var(--fx-ink) 45%, transparent);
+  }
+}
+
 .app .card-focused {
   background-image:
     var(--surface-grain), radial-gradient(ellipse at 0 0, var(--peach-tint), transparent 65%),
@@ -128,7 +140,7 @@
   content: "";
   position: absolute;
   z-index: -1;
-  inset: 0 auto calc(env(safe-area-inset-bottom) * 0.4) 0;
+  inset: 0 auto calc(env(safe-area-inset-bottom) * 0.25) 0;
   width: 25%;
   border: 4px solid transparent;
   background-clip: padding-box;
