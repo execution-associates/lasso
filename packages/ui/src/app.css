@@ -438,8 +438,8 @@
 
   @media (max-width: 859.98px) {
     :root {
-      /* A phone's header: room for 40px controls a thumb can hit (.bar below). */
-      --bar: 48px;
+      /* A phone's panel heads and rail top; a view's header is taller (.bar below). */
+      --bar: 36px;
       --pad: 12px;
     }
   }
@@ -992,10 +992,12 @@ select.field {
   overflow-anchor: none;
 }
 
-/* A phone's header: its buttons 40px, its back link and title a size up, so
-   they read and take a thumb. Unlayered, so it wins over the bar's utilities. */
+/* A phone's view header: 48px, its buttons 40px, its back link and title a
+   size up, so they read and take a thumb. Unlayered, so it wins over the
+   bar's utilities. */
 @media (max-width: 859.98px) {
   .bar {
+    --bar: 48px;
     --control-h: 40px;
   }
   .bar .bar-back {
