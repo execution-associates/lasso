@@ -432,16 +432,14 @@ export const DocsIndex = Html.component({
         .attr("inert", "")
         .attr("aria-hidden", "true")
         .children(
-          h.div
-            .class("docs-card-paper wrap-anywhere")
-            .children(
-              !titled && h.p.class("docs-card-title").children(doc.title),
-              excerpt.trim() !== "" &&
-                Prose(h, excerpt, {
-                  image: () => null,
-                  link: (inner, _url, content) => inner.span.children(content as never),
-                }),
-            ),
+          h.div.class("docs-card-paper wrap-anywhere").children(
+            !titled && h.p.class("docs-card-title").children(doc.title),
+            excerpt.trim() !== "" &&
+              Prose(h, excerpt, {
+                image: () => null,
+                link: (inner, _url, content) => inner.span.children(content as never),
+              }),
+          ),
         )
     }
 
