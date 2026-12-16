@@ -13,7 +13,7 @@ import { checkClientMetadata } from "./metadata.ts"
 import { RpcError } from "./protocol.ts"
 import type { Gateway } from "./catalog.ts"
 import { admin, gatewayContext } from "./http.ts"
-import { owner } from "./registry.ts"
+import { NeedsAuth } from "./registry.ts"
 
 export const botTarget = (name: string, target: string) => ({
   principal: `bot:${name}`,
@@ -44,19 +44,34 @@ async function upstream<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work()
   } catch (error) {
+    // The same safe words /gw/s/<id>/mcp answers with: an upstream's own
+    // failure text can be empty, or not the caller's to read.
+    if (error instanceof ActionError) throw error
     if (error instanceof RpcError) throw new ActionError(error.message, 400)
-    throw error
+    throw new ActionError(
+      error instanceof NeedsAuth ? "Upstream needs authentication" : "Upstream unavailable",
+      502,
+    )
   }
 }
+
 // Named in /mcp's instructions, so "do x in parakeep" finds parakeep without
-// being told to look in the gateway.
+// being told to look in the gateway. Only the administrator's: an agent on the
+// local /mcp sees none of them.
 export function gatewayInstructions(gateway: Gateway): string {
+  const caller = gatewayContext.getStore()
+  if (!caller || caller.principal) return ""
   const servers = gateway.registry.all().filter((s) => s.enabled)
   if (!servers.length) return ""
   const lines = servers.map((s) => {
-    const status = gateway.view(s, owner.user).status
     const about = [s.name !== s.id ? s.name : "", s.description].filter(Boolean).join(": ")
-    return `- ${s.id}${about ? ` (${about})` : ""}${status === "needs_auth" ? " [needs sign-in: connect_gateway_server]" : ""}`
+    const signIn =
+      gateway.view(s, caller.user).status !== "needs_auth"
+        ? ""
+        : s.auth === "oauth"
+          ? " [needs sign-in: connect_gateway_server]"
+          : " [needs its credential in lasso's Settings]"
+    return `- ${s.id}${about ? ` (${about})` : ""}${signIn}`
   })
   return `\n\nMCP servers connected through lasso's gateway, usable here directly: when the person names one, or asks for what it does, call list_gateway_tools with its id for its tools and their input schemas, then call_gateway_tool with id, tool and arguments (read_gateway_resource and get_gateway_prompt for resources and prompts). Never start an agent just to reach one.\n${lines.join("\n")}`
 }
@@ -279,6 +294,7 @@ export function gatewayActions(gateway: Gateway) {
     action({
       name: "call_gateway_tool",
       method: "POST",
+      answer: true,
       path: path + "/tools/:tool",
       input: S.Struct({ id: S.String, tool: S.String, arguments: Arguments }),
       description:

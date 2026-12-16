@@ -317,7 +317,7 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
   await save("docs")
   await save("off", { enabled: false })
   const actions = gatewayActions(gateway)
-  const call = (name: string, args: Fields, caller: Caller = owner) =>
+  const answer = (name: string, args: Fields, caller: Caller = owner) =>
     gatewayContext.run(caller, async () => {
       const body = await (
         await serveMcp(
@@ -325,21 +325,32 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
           actionTools(actions),
         )
       ).json()
-      const result = body.result
-      return { isError: result.isError === true, value: result.content[0].text as string }
+      return body.result
     })
+  const call = async (name: string, args: Fields, caller: Caller = owner) => {
+    const result = await answer(name, args, caller)
+    return { isError: result.isError === true, value: result.content[0].text as string }
+  }
   const json = async (name: string, args: Fields) => {
     const { isError, value } = await call(name, args)
     expect(isError).toBe(false)
     return JSON.parse(value)
   }
   // The model learns each enabled server's name from /mcp's instructions, so it never needs telling.
-  const init = await (
-    await serveMcp(request("initialize", {}, "/mcp"), actionTools(actions), () =>
-      gatewayInstructions(gateway),
-    )
-  ).json()
-  const instructions: string = init.result.instructions
+  await save("keyed", { auth: "bearer" })
+  const initialize = (caller: Caller) =>
+    gatewayContext.run(caller, async () => {
+      const body = await (
+        await serveMcp(request("initialize", {}, "/mcp"), actionTools(actions), () =>
+          gatewayInstructions(gateway),
+        )
+      ).json()
+      return body.result.instructions as string
+    })
+  const instructions = await initialize(owner)
+  expect(instructions).toContain("\n- keyed (demo) [needs its credential in lasso's Settings]")
+  // An agent on the local /mcp is told none of them.
+  expect(await initialize({ ...owner, principal: "agent:t7" })).not.toContain("docs")
   expect(instructions).toStartWith("Lasso runs coding agents")
   expect(instructions).toContain("call_gateway_tool")
   expect(instructions).toContain("\n- docs (demo)")
@@ -349,10 +360,23 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
   expect(listed.prompts[0].name).toBe("draft_it")
   expect(listed.resources[0].uri).toBe(fixtureUri)
   expect(listed.resourceTemplates[0].name).toBe("docs")
+  // The upstream's answer is passed on whole over MCP, and its own error stays one.
   expect(
-    await json("call_gateway_tool", { id: "docs", tool: tool.name, arguments: { query: "x" } }),
+    await answer("call_gateway_tool", { id: "docs", tool: tool.name, arguments: { query: "x" } }),
   ).toEqual(output)
-  expect(fake.state.calls).toBe(1)
+  fake.state.toolError = true
+  expect(await answer("call_gateway_tool", { id: "docs", tool: tool.name })).toEqual({
+    isError: true,
+    content: [{ type: "text", text: "Record not found" }],
+  })
+  fake.state.toolError = false
+  fake.state.failCall = 500
+  expect(await call("call_gateway_tool", { id: "docs", tool: tool.name })).toEqual({
+    isError: true,
+    value: "Upstream unavailable",
+  })
+  fake.state.failCall = 0
+  expect(fake.state.calls).toBe(3)
   expect(await json("read_gateway_resource", { id: "docs", uri: fixtureUri })).toEqual({
     contents: [{ uri: fixtureUri, text: "test" }],
   })
@@ -370,7 +394,7 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
     { ...owner, principal: "agent:t7" },
   )
   expect(agent).toEqual({ isError: true, value: "Gateway administrator required" })
-  expect(fake.state.calls).toBe(2)
+  expect(fake.state.calls).toBe(4)
   // The same action over /api, with its path parameters.
   const url = new URL(local + "/api/gateway/servers/docs/tools/look_up")
   const response = await gatewayContext.run(owner, () =>
