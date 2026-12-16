@@ -28,7 +28,7 @@ import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
-import { listenToPage, pageUrl } from "./page-bridge.ts"
+import { listenToPage, ownerViewer, pageUrl } from "./page-bridge.ts"
 export { pageUrl } from "./page-bridge.ts"
 import { AppMessage } from "../messages.ts"
 
@@ -121,12 +121,18 @@ const PageFrame = Mount.makeStream(
               stop = listenToPage(
                 frame,
                 { ...args, secret },
-                (body) =>
+                (body, eventId) =>
                   Queue.offerUnsafe(
                     queue,
-                    AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                    AppMessage.EmittedPageEvent({
+                      page: args.page,
+                      id: args.id,
+                      body,
+                      ...(eventId ? { eventId } : {}),
+                    }),
                   ),
                 (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
+                ownerViewer(),
               )
             }
             if (url !== args.url) shown = null
@@ -249,10 +255,15 @@ export const AddressFrame = Mount.makeStream(
             stop = listenToPage(
               frame,
               args,
-              (body) =>
+              (body, eventId) =>
                 Queue.offerUnsafe(
                   queue,
-                  AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                  AppMessage.EmittedPageEvent({
+                    page: args.page,
+                    id: args.id,
+                    body,
+                    ...(eventId ? { eventId } : {}),
+                  }),
                 ),
               (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
             )

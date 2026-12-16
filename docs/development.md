@@ -345,9 +345,19 @@ granted to each caller.
     for 30 minutes.
   - `page-bridge.js`: `window.lasso` (`state`, `emit`, `on`, `forward`),
     injected into file and folder documents and served at `/api/pages/bridge.js`.
+    The `hello` message includes `viewer.role` and an optional display-only `viewer.name`
+    (trimmed to 120 characters). `/api/pages/viewer` uses the event caller's email or
+    `owner` for file and folder Pages. Address Pages receive only the role.
+    The Worker supplies a signed-in guest's email and omits anonymous names.
+    Event attribution comes from the authenticated request or socket.
     The UI's `agent/page-bridge.ts` matches `postMessage` to a frame, orders
     state requests per frame and posts to `/api/pages/<page>/<id>/state` or
-    `/api/pages/<page>/<id>/events`.
+    `/api/pages/<page>/<id>/events`. `await lasso.emit(name, data)` resolves to
+    `{accepted: true}` on local or edge acceptance, or `{accepted: false, reason}`
+    (`undeclared`, `no-page`, `too-large`, `rate-limited`, `offline` or `timeout` after
+    15 seconds). The same timeout applies to emits queued during a share reconnect.
+    The shell correlates `event.result` with the sending frame and request.
+    Forwarded DOM events omit the request id and get no reply.
   - `page-messages.ts`: messages and state changes on the Files stream.
     For a value over 16 KiB, the stream announces the key and revision.
     Shells showing the page fetch the value and skip a mismatched revision.
@@ -1367,6 +1377,18 @@ for discovery, inspection, saving and removal. `cf-accounts.ts` resolves a shari
 from `secrets`, falling back to the Access token on its account. A separate sharing token
 leaves Access unchanged. Check permissions, choose a zone, then set up its Worker locally.
 Email Sending needs an enabled sending subdomain with verified DNS.
+
+For short links, grant Zone › Single Redirect › Edit on the public lasso hostname’s zone
+and run Set up Worker or Update Worker in the same account. `share-redirect.ts` manages
+one rule in `http_request_dynamic_redirect`. The first configured shared host with a
+confirmed rule owns `/share/<uuid>` for that origin. The rule sends a 302 to the share
+host before Access and drops the query string. The Share dialog prefers `shortUrl`
+when available. Dedicated hosts and signed invitation links use the direct share URL.
+Listing or saving shares returns the cached result and triggers a background rule check
+at most once per three minutes. If the rule changes, disappears or cannot be verified,
+subsequent requests use the direct URL until a successful check.
+Account removal tries to delete its tracked rule by ID after checking the expression.
+If cleanup fails, Settings identifies the rule for manual review.
 
 `GET /api/shares?page=<pane>` supplies the Share dialog. `POST /api/shares` handles setup
 (local only), save, resend, signout and removal. `share`, `list_shares` and `unshare` are

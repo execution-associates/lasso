@@ -1,3 +1,4 @@
+import { removeRedirects } from "./share-redirect.ts"
 import { failure } from "./share-error.ts"
 import { shareErrors } from "@lasso/protocol"
 import type { Db } from "@lasso/chat-server/pg"
@@ -69,8 +70,8 @@ export class CloudflareApi {
             " to check them.",
         ]
     const missing: string[] = []
-    const check = (resource: string, permissions: string[], label: string) => {
-      if (!details) return
+    const check = (resource: string, permissions: string[], label: string, issues = missing) => {
+      if (!details) return true
       const matches = details.policies.filter(
         (p) =>
           Object.entries(p.resources).some(([k, v]) => {
@@ -85,8 +86,11 @@ export class CloudflareApi {
                   Object.keys(v).some(matches)
           }) && p.permission_groups.some((g) => permissions.includes(g.name)),
       )
-      if (!matches.some((p) => p.effect === "allow") || matches.some((p) => p.effect === "deny"))
-        missing.push("Grant " + label + ".")
+      if (!matches.some((p) => p.effect === "allow") || matches.some((p) => p.effect === "deny")) {
+        issues.push("Grant " + label + ".")
+        return false
+      }
+      return true
     }
     check(
       "com.cloudflare.api.account." + id,
@@ -110,6 +114,14 @@ export class CloudflareApi {
         ["DNS Write", "Zone DNS Edit"],
         "DNS Edit on " + zone.name,
       )
+      const redirects = check(
+        "com.cloudflare.api.account.zone." + zone.id,
+        ["Dynamic URL Redirects Write"],
+        "Zone › Single Redirect › Edit (Dynamic URL Redirects Write) on " +
+          zone.name +
+          " for short share links",
+        warnings,
+      )
       const senders = await this.request<{ name: string; enabled: boolean }[]>(
         `/zones/${zone.id}/email/sending/subdomains`,
       ).catch(() => {
@@ -119,6 +131,7 @@ export class CloudflareApi {
       const sender = senders.find((s) => s.enabled && !s.name.includes("*"))?.name
       result.push({
         id: zone.id,
+        redirects,
         name: zone.name,
         sender,
         missing: missing.splice(start),
@@ -139,6 +152,7 @@ export class CfAccounts {
   constructor(
     private db: Db,
     private base?: string,
+    readonly now = Date.now,
   ) {}
   async list(): Promise<Account[]> {
     const access = await settingValue(this.db, "LASSO_CLOUDFLARE_ACCOUNT_ID")
@@ -177,12 +191,14 @@ export class CfAccounts {
       if (action === "remove" && id) {
         if (await this.db.get("SELECT slug FROM shares WHERE account=?", id))
           return Response.json({ error: shareErrors.inUse }, { status: 409 })
+        const warnings = await removeRedirects(this.db, this, id)
         await this.db.tx(async () => {
+          await this.db.run("DELETE FROM share_redirects WHERE account=?", id)
           await this.db.run("DELETE FROM share_hosts WHERE account=?", id)
           await this.db.run("DELETE FROM cf_accounts WHERE id=?", id)
           await writeSecret(this.db, "cf:" + id, "")
         })
-        return Response.json({ ok: true })
+        return Response.json({ ok: true, warnings })
       }
       if (!token) throw Error(shareErrors.enterToken)
       const visible = await new CloudflareApi(await resolveRef(token), this.base).request<

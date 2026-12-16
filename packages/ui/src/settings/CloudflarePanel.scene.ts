@@ -82,6 +82,27 @@ describe("Settings › Cloudflare", () => {
       s.expect(button("Set up Worker")).toHaveAttribute("aria-busy", false)
     }),
   )
+  it.effect("keeps manual redirect cleanup guidance after refreshing the account list", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CloudflarePanel, {})
+      const data = { all: [], hosts: [], local: true, accounts: [] }
+      const warning = "Could not remove Cloudflare Single Redirect abc for example.test/share/"
+      s.resolve(
+        Run,
+        CloudflareMessage.Loaded({
+          ...data,
+          accounts: [{ id: "a", label: "Example", access: false }],
+        }),
+      )
+      s.click(HtmlLocator.role("button", { name: "Remove Example (a)" })).resolve(
+        Run,
+        CloudflareMessage.Removed({ warnings: [warning] }),
+      )
+      s.resolve(Run, CloudflareMessage.Loaded(data))
+      s.expect(Locator.text(warning)).toExist()
+      s.expect(Locator.text("Example")).toBeAbsent()
+    }),
+  )
   it.effect("shows closed Pages through Access and warns before abandoning an edge delete", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CloudflarePanel, {})

@@ -33,6 +33,7 @@ const Row = Schema.Struct({
 const All = Schema.Array(Row)
 export const CloudflareMessage = UiSchema.TaggedEnum({
   Loaded: { all: All, accounts: Accounts, local: Schema.Boolean, hosts: strings },
+  Removed: { warnings: strings },
   Found: { choices: Choices },
   Checked: { id: S, report: Report },
   Failed: { error: S },
@@ -64,6 +65,13 @@ export const Run = Command.make(
           if (!response.ok)
             return M.Failed({
               error: response.status === 0 ? shareErrors.offline : shareErrorText(response.reason),
+            })
+          if (args.action === "remove")
+            return M.Removed({
+              warnings:
+                Schema.decodeUnknownSync(Schema.Struct({ warnings: Schema.optionalKey(strings) }))(
+                  response.body,
+                ).warnings ?? [],
             })
           if (args.action === "inspect")
             return M.Checked({
@@ -116,6 +124,7 @@ export const CloudflarePanel = Html.component({
     busy: S,
     error: S,
     choices: Choices,
+    warnings: strings,
     reports: Schema.Record(S, Report),
   }),
 }).make({
@@ -132,6 +141,7 @@ export const CloudflarePanel = Html.component({
       busy: "initial",
       choices: [],
       reports: {},
+      warnings: [],
     }).run(Run.make({ ...empty, action: "load" })),
   subscriptions: ({ model }) => [
     model.all.some((row) => row.status === "deleting") &&
@@ -152,6 +162,8 @@ export const CloudflarePanel = Html.component({
         busy: "",
         ...($.model.busy === "save" ? { choices: [], token: "", id: "", label: "" } : {}),
       }),
+    Removed: ($, { warnings }) =>
+      $.evolve({ warnings, busy: "load" }).run(Run.make({ ...empty, action: "load" })),
     Found: ($, { choices }) =>
       $.evolve({
         choices,
@@ -196,6 +208,9 @@ export const CloudflarePanel = Html.component({
         { title: "Cloudflare", description: "Accounts for shared Pages and Access." },
         m.error &&
           h.p.class("text-13 text-bad").attr("role", "alert").children(shareErrorText(m.error)),
+        ...m.warnings.map((warning) =>
+          h.p.class("text-13 text-bad").attr("role", "alert").children(warning),
+        ),
         m.busy === "initial" && h.p.class("text-12 text-muted").children("Checking Cloudflare…"),
         m.local === false &&
           !m.busy &&

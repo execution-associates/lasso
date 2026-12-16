@@ -598,6 +598,11 @@ export async function pageRoute(
   who: string,
 ): Promise<Response> {
   const path = new URL(request.url).pathname
+  if (path === "/api/pages/viewer" && request.method === "GET")
+    return Response.json(
+      { name: who.trim().slice(0, 120) },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   if (path === "/api/pages/bridge.js" && request.method === "GET")
     return new Response(bridge, {
       headers: {

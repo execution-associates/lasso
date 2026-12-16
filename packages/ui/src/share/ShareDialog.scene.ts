@@ -3,7 +3,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { ShareDialog, ShareMessage, shareRefresh, loadShares } from "./ShareDialog.ts"
+import { Copy, ShareDialog, ShareMessage, shareRefresh, loadShares } from "./ShareDialog.ts"
 const props = { page: "agent", id: "abc", address: false, title: "Board" }
 const empty = { accounts: [], hosts: [], shares: [], local: true }
 const host = {
@@ -58,6 +58,7 @@ describe("Share Page", () => {
           host: host.host,
           id: props.id,
           url: "https://share.example.test/a/",
+          shortUrl: "https://lasso.example.test/share/a",
           viewers: [],
           opened: [],
           held: 0,
@@ -85,6 +86,10 @@ describe("Share Page", () => {
         s.expect(button(label)).toExist()
         if (status === "live" && visibility === "public") {
           s.click(button(label))
+          s.expect(HtmlLocator.role("textbox", { name: "Page link" })).toHaveValue(row.shortUrl)
+          s.click(button("Copy link"))
+          assert.deepEqual(s.pending[0]!.command.args, { url: row.shortUrl })
+          s.resolve(Copy, ShareMessage.Copied())
           s.expect(Locator.text("· Not opened yet")).toExist()
           const field = HtmlLocator.role("textbox", { name: "Email" })
           s.type(field, "new@example.test").click(button("Save changes"))

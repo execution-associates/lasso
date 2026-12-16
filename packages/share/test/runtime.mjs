@@ -157,7 +157,7 @@ export class Share extends Base {
                 "anonymous",
                 { deliver: { pick: "hold" } },
                 "192.0.2.1",
-              )
+              ).accepted
             )
               accepted++
             continue

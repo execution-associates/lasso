@@ -231,6 +231,7 @@ const steps: readonly string[] = [
    INSERT INTO page_owners SELECT page,page_id,owner_ref FROM share_requests WHERE owner_ref IS NOT NULL AND superseded=0 ON CONFLICT DO NOTHING;`,
   // The down_since of the outage the person dismissed from the Inbox.
   `ALTER TABLE bot_alert_state ADD COLUMN dismissed TEXT NOT NULL DEFAULT '';`,
+  `CREATE TABLE share_redirects(origin TEXT PRIMARY KEY,host TEXT NOT NULL,account TEXT NOT NULL,zone_id TEXT NOT NULL,ref TEXT NOT NULL,ready BOOLEAN NOT NULL,rule_id TEXT,checked_at BIGINT NOT NULL DEFAULT 0);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

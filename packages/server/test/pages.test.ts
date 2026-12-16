@@ -320,6 +320,13 @@ test("the shell supplies the event identity and acknowledges only frames it reac
       method: "POST",
       body: JSON.stringify(body),
     })
+  const viewer = await pageRoute(
+    new Request("http://localhost/api/pages/viewer"),
+    { store, messages, call },
+    "  " + "a".repeat(130) + "  ",
+  )
+  expect(await viewer.json()).toEqual({ name: "a".repeat(120) })
+  expect(viewer.headers.get("cache-control")).toContain("no-store")
   const event = () => post("events", { name: "pick", who: "fake", data: 2 })
   expect((await pageRoute(event(), { store, messages, call }, "owner")).status).toBe(202)
   const accepted: unknown[] = []
