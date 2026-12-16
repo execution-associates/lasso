@@ -62,6 +62,7 @@ export class PageState {
         at.page,
         at.id,
       ))
+      const keyBytes = shared && at.scope === "shared" ? "+octet_length(key)" : ""
       const totals = (await this.db.get<{
         previous: number | null
         n: number
@@ -71,7 +72,7 @@ export class PageState {
       }>(
         `SELECT max(octet_length(value)) FILTER (WHERE ${where} AND key = ?) AS previous,
           count(*) FILTER (WHERE page_id = ?) AS n,
-          coalesce(sum(octet_length(value)) FILTER (WHERE page_id = ?),0) AS used,
+          coalesce(sum(octet_length(value)${keyBytes}) FILTER (WHERE page_id = ?),0) AS used,
           coalesce(sum(octet_length(value)),0) AS pane,
           coalesce(sum(octet_length(value)) FILTER (WHERE ${where} AND starts_with(key,'ls:')),0) AS storage
          FROM page_state WHERE page = ? ${shared ? (at.scope === "shared" ? "AND scope='shared'" : "AND (scope='mine' OR NOT EXISTS(SELECT 1 FROM shares WHERE shares.page=page_state.page AND shares.page_id=page_state.page_id AND status<>'deleting'))") : ""}`,
@@ -82,7 +83,10 @@ export class PageState {
         ...args,
         at.page,
       ))!
-      const delta = bytes - (totals.previous ?? 0)
+      const delta =
+        bytes -
+        (totals.previous ?? 0) +
+        (keyBytes && totals.previous === null ? Buffer.byteLength(key) : 0)
       if (shared && at.scope === "shared" && totals.previous === null)
         await this.checkSlots(at, key, totals.n)
       if (totals.previous === null && totals.n >= 5000)
@@ -156,8 +160,7 @@ export class PageState {
   }
   async acknowledge(page: string, id: string, key: string, rev: number) {
     await this.db.run(
-      "UPDATE page_deletes SET acknowledged=? WHERE page=? AND page_id=? AND key=? AND rev=? AND acknowledged IS NULL",
-      Date.now(),
+      "DELETE FROM page_deletes WHERE page=? AND page_id=? AND key=? AND rev=?",
       page,
       id,
       key,

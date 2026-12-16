@@ -79,6 +79,7 @@ export class Share extends Base {
       this.store.prune()
       const results = []
       for (const {
+        ip = "192.0.2.1",
         viewer = "d.test",
         count = 1,
         op = "set",
@@ -116,6 +117,7 @@ export class Share extends Base {
             viewer,
             link,
             true,
+            ip,
           )
           if (last.ok) accepted++
         }

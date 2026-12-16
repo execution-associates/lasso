@@ -190,7 +190,7 @@ test("mine, shared, limits, attribution, link conflict resolution and reconnect 
   assert.equal((await state(a, { op: "set", value: "a".repeat(256 * 1024) })).ok, false)
   assert.equal((await state(a, { op: "set", key: "a".repeat(201), value: 1 })).ok, false)
   await state(a, { scope: "mine", op: "delete" })
-  const value = "b".repeat(256 * 1024 - 2)
+  const value = "b".repeat(256 * 1024 - 8)
   for (let i = 0; i < 9; i++)
     assert.equal((await state(a, { scope: "mine", key: "ls:" + i, op: "set", value })).ok, i < 8)
   const next = await x.link("a"),
@@ -313,7 +313,7 @@ test("public device cookies separate mine, verify signatures and require explici
   await b.next("hello")
   assert.equal((await state(a, { op: "set", value: 1 })).ok, false)
   assert.ok((await state(a, { op: "set", scope: "mine", value: 2 })).ok)
-  assert.equal((await state(b, { op: "get", scope: "mine" })).rev, 0)
+  assert.equal((await state(b, { op: "get", scope: "mine" })).ok, false)
   const again = await x.guest(c.base, cookie)
   assert.equal((await state(again, { op: "get", scope: "mine" })).value, 2)
   await x.setup("solo", { ...c, anonymousWrite: true })
@@ -369,8 +369,8 @@ test("sliding event and state windows survive device rotation", async (t) => {
     events = { op: "event", count: 40 },
     read = { op: "get", count: 200 }
   assert.deepEqual(counts(await run(0, events, read)), [40, 200])
-  assert.deepEqual(counts(await run(30000, events, read)), [20, 100])
-  assert.deepEqual(counts(await run(59999, events, read)), [0, 0])
+  assert.deepEqual(counts(await run(30000, events, read)), [20, 200])
+  assert.deepEqual(counts(await run(59999, events, read)), [0, 200])
   const next = await run(60000, events, read)
   assert.deepEqual(counts(next), [40, 200])
   assert.equal(next.burst[0].count, 60)
@@ -378,7 +378,7 @@ test("sliding event and state windows survive device rotation", async (t) => {
     counts(
       await run(61000, ...[1, 2, 3, 4].map((n) => ({ ...read, count: 300, viewer: "d." + n }))),
     ),
-    [300, 300, 300, 0],
+    [300, 300, 300, 300],
   )
 })
 test("viewer budgets, oldest device eviction, expiry, and shared tombstone acknowledgment", async (t) => {
@@ -401,10 +401,10 @@ test("viewer budgets, oldest device eviction, expiry, and shared tombstone ackno
   )
   assert.deepEqual(
     r.results.map((s) => s.accepted),
-    [200, 5000, 2, 0],
+    [200, 5000, 2, 1],
   )
-  assert.equal(r.snapshot, 5000)
-  const full = "x".repeat(256 * 1024 - 2)
+  assert.equal(r.snapshot, 4999)
+  const full = "x".repeat(256 * 1024 - 3)
   r = await run(62000, { viewer: "d.large", value: full }, { viewer: "d.large", key: "second" })
   assert.deepEqual(
     r.results.map((s) => s.accepted),
@@ -417,15 +417,15 @@ test("viewer budgets, oldest device eviction, expiry, and shared tombstone ackno
   r = await run(31 * day, { viewer: "d.new31", op: "get" }, { ...guest, op: "get" })
   assert.equal(r.results[0].rev, 0)
   assert.ok(r.results[1].rev > 0)
-  assert.equal(r.snapshot, 4998)
+  assert.equal(r.snapshot, 4999)
 })
-test("edge deletes persist until acknowledged and then age out", async (t) => {
+test("edge deletes persist until acknowledged and then release the slot", async (t) => {
   const run = await clock(t),
     write = { scope: "shared", viewer: email },
     month = 31 * 86400000
   await run(0, write, { ...write, op: "delete" })
   assert.equal((await run(month, { op: "ack", rev: 1 })).snapshot, 1)
-  assert.equal((await run(2 * month, { op: "ack", rev: 2 })).snapshot, 1)
+  assert.equal((await run(2 * month, { op: "ack", rev: 2 })).snapshot, 0)
   assert.equal((await run(3 * month)).snapshot, 0)
 })
 test("socket limits, missing publication, presence flips and depth guard", async (t) => {
@@ -525,7 +525,7 @@ test("removing a guest forgets private data, and only 256 KiB is inlined", async
 })
 test("a full shared byte budget leaves mine available", async (t) => {
   const run = await clock(t),
-    value = "a".repeat(256 * 1024 - 2)
+    value = "a".repeat(256 * 1024 - 8)
   const r = await run(
     0,
     { scope: "shared", link: true, rev: 1, count: 41, distinct: true, value },
@@ -628,4 +628,66 @@ test("validate access before allocating, escape confirmation text, reject access
   assert.match(head.headers.get("content-security-policy"), /frame-ancestors 'none'/)
   await x.api("guard", "delete")
   assert.equal((await x.fetch(path, signed)).status, 401)
+})
+
+test("a full anonymous address cannot spend another network’s storage or read allowance", async (t) => {
+  const run = await clock(t),
+    value = "v".repeat(256 * 1024 - 3)
+  await run(0, { viewer: "d.keep", ip: "other", value })
+  for (let i = 0; i < 10; i++) await run(i + 1, { viewer: "d.rotate" + i, value })
+  const r = await run(
+    50,
+    { viewer: "d.keep", ip: "other", op: "get" },
+    { viewer: "d.rotate0", op: "get" },
+    { viewer: "d.over", key: "kk", value },
+  )
+  assert.ok(r.results[0].rev)
+  assert.equal(r.results[1].rev, 0)
+  assert.equal(r.results[2].accepted, 0)
+  const writes = { scope: "shared", key: "same", count: 300 },
+    read = { op: "get", count: 900 }
+  assert.deepEqual(
+    counts(
+      await run(
+        61000,
+        { ...writes, viewer: "d.a" },
+        { ...writes, viewer: "d.b" },
+        { ...writes, viewer: "d.c" },
+        { ...read, viewer: "d.a" },
+        { ...read, viewer: "d.b" },
+        { op: "get", viewer: "d.c" },
+        { op: "get", viewer: "d.c", ip: "other" },
+      ),
+    ),
+    [300, 300, 0, 900, 900, 0, 1],
+  )
+})
+test("signed and anonymous writers each have a bounded share of the shared keys", async (t) => {
+  const run = await clock(t)
+  for (let n = 0; n < 4; n++) {
+    const write = { scope: "shared", distinct: true, count: 300 }
+    const r = await run(
+      n * 61000,
+      { ...write, viewer: email, key: "signed" + n },
+      { ...write, viewer: "d." + n, key: "anon" + n },
+    )
+    assert.deepEqual(counts(r), n === 3 ? [100, 100] : [300, 300])
+  }
+  assert.deepEqual(counts(await run(300000, { scope: "shared", viewer: other })), [1])
+})
+test("stateless viewers cannot persist mine and large changes carry only the revision", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("large", { visibility: "public", anonymousWrite: true })
+  await x.publish("large")
+  const a = await x.guest(base, ""),
+    b = await x.guest(base, "")
+  await a.next("hello")
+  await b.next("hello")
+  assert.equal((await state(a, { scope: "mine", op: "set", value: 1 })).ok, false)
+  const value = "x".repeat(20000)
+  await state(a, { op: "set", value })
+  const m = await b.next("state.change")
+  assert.equal(m.load, true)
+  assert.ok(!("value" in m))
+  assert.equal((await state(b, { op: "get" })).value, value)
 })

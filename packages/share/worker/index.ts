@@ -404,6 +404,7 @@ export class Share extends DurableObject<Env> {
     const next = this.store.next()
     if (next) return this.ctx.storage.setAlarm(next)
   }
+  private cooldown = new WeakMap<WebSocket, Record<string, number>>()
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (
       !this.active ||
@@ -425,6 +426,13 @@ export class Share extends DurableObject<Env> {
     const attachment = ws.deserializeAttachment()
     const { kind, session, by } = attachment,
       link = kind === "link"
+    const channel =
+      m.type === "event" ? "event" : m.op === "get" || m.op === "keys" ? "read" : "write"
+    if (!link && (this.cooldown.get(ws)?.[channel] ?? 0) > Date.now()) {
+      if (m.type === "state")
+        send(ws, { type: "state.result", id: m.id, ok: false, error: "State rate exceeded" })
+      return
+    }
     const v = link ? { id: "", who: "lasso" } : this.guests.viewer(session)
     if (!v) {
       ws.close(4001)
@@ -439,7 +447,10 @@ export class Share extends DurableObject<Env> {
       return this.schedule()
     }
     if (link && m.type === "ack" && m.seq) this.store.ack(m.seq)
-    if (link && m.type === "send_page") this.each((s) => send(s, { type: "message", data: m.data }))
+    if (link && m.type === "send_page") {
+      const wire = JSON.stringify({ type: "message", data: m.data })
+      this.each((s) => s.send(wire))
+    }
     if (
       !link &&
       m.type === "event" &&
@@ -462,14 +473,21 @@ export class Share extends DurableObject<Env> {
       link ||
         (c?.visibility === "public" && c.anonymousWrite === true) ||
         c?.people[v.who] === "edit",
+      attachment.ip,
     )
-    const { change, ...reply } = { change: undefined, ...result }
+    const { change, until, ...reply } = { change: undefined, until: undefined, ...result }
+    if (until) this.cooldown.set(ws, { ...this.cooldown.get(ws), [channel]: until })
     send(ws, { ...reply, type: "state.result", id: m.id })
     if (change) {
       if (!link && change.scope === "shared") this.link(change)
+      const payload = JSON.stringify({ ...change, by })
+      const wire =
+        payload.length > 16384
+          ? JSON.stringify({ ...change, by, value: undefined, load: true })
+          : payload
       this.each(
         (s, id) => {
-          if (s !== ws && (change.scope === "shared" || id === v.id)) send(s, { ...change, by })
+          if (s !== ws && (change.scope === "shared" || id === v.id)) s.send(wire)
         },
         change.scope === "mine" ? by : "guest",
       )

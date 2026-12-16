@@ -41,6 +41,10 @@ export class Store {
  CREATE INDEX IF NOT EXISTS tombstone_expiry ON kv(expires) WHERE expires IS NOT NULL;
  CREATE TABLE IF NOT EXISTS usage(viewer TEXT PRIMARY KEY,n INTEGER,bytes INTEGER,seen INTEGER);
  CREATE INDEX IF NOT EXISTS device_seen ON usage(seen) WHERE seen IS NOT NULL;
+ CREATE TABLE IF NOT EXISTS devices(viewer TEXT PRIMARY KEY,ip TEXT);
+ CREATE INDEX IF NOT EXISTS devices_ip ON devices(ip);
+ CREATE TABLE IF NOT EXISTS writers(key TEXT PRIMARY KEY,writer TEXT);
+ CREATE INDEX IF NOT EXISTS writers_by ON writers(writer);
  CREATE TABLE IF NOT EXISTS anonymous_total(id INTEGER PRIMARY KEY,n INTEGER,bytes INTEGER);
  INSERT OR IGNORE INTO anonymous_total VALUES(1,0,0);
  CREATE INDEX IF NOT EXISTS kv_owner ON kv(viewer,key) WHERE value IS NOT NULL;
@@ -76,6 +80,7 @@ export class Store {
     const { n, bytes } = this.budget(viewer)
     this.sql.exec("DELETE FROM kv WHERE viewer=?", viewer)
     this.charge(viewer, -n, -bytes)
+    this.sql.exec("DELETE FROM devices WHERE viewer=?", viewer)
   }
   touch(viewer: string) {
     if (anonymous(viewer))
@@ -103,22 +108,84 @@ export class Store {
       )
   }
   acknowledge(key: string, rev: number) {
-    if (typeof key === "string" && Number.isSafeInteger(rev))
-      this.sql.exec(
-        "UPDATE kv SET expires=? WHERE viewer='' AND key=? AND rev=? AND value IS NULL AND expires IS NULL",
-        this.now() + retention,
+    if (typeof key !== "string" || !Number.isSafeInteger(rev)) return
+    const row = this.sql
+      .exec(
+        "DELETE FROM kv WHERE viewer='' AND key=? AND rev=? AND value IS NULL RETURNING bytes",
         key,
         rev,
       )
+      .toArray()[0]
+    if (row) {
+      this.charge("", -1, -Number(row.bytes))
+      this.sql.exec("DELETE FROM writers WHERE key=?", key)
+      this.sql.exec("DELETE FROM rejected WHERE key=?", key)
+    }
+  }
+  private blocked = new Map<string, number>()
+  private reserve(
+    viewer: string,
+    ip: string,
+    n: number,
+    delta: number,
+    total: { bytes: number; n: number },
+  ) {
+    // Charge the whole device to its current network, including on a move.
+    for (;;) {
+      const local = this.sql
+        .exec(
+          "SELECT count(*) devices,coalesce(sum(bytes),0) bytes FROM usage JOIN devices USING(viewer) WHERE ip=? AND viewer<>?",
+          ip,
+          viewer,
+        )
+        .one()
+      const over = Number(local.devices) >= 8 || Number(local.bytes) + total.bytes + delta > 1048576
+      const full = this.sql
+        .exec("SELECT 1 FROM anonymous_total WHERE n+?>10000 OR bytes+?>8388608", n, delta)
+        .toArray().length
+      if (!over && !full) break
+      const own = this.sql
+        .exec(
+          "SELECT viewer FROM usage JOIN devices USING(viewer) WHERE ip=? AND viewer<>? ORDER BY seen,usage.rowid LIMIT 1",
+          ip,
+          viewer,
+        )
+        .toArray()[0]
+      const victim =
+        own ??
+        (!over
+          ? this.sql
+              .exec(
+                "SELECT viewer FROM usage WHERE viewer<>? AND seen<=? ORDER BY seen,rowid LIMIT 1",
+                viewer,
+                this.now() - 7 * 86400000,
+              )
+              .toArray()[0]
+          : undefined)
+      if (!victim) return false
+      this.forget(String(victim.viewer))
+    }
+    this.sql.exec("INSERT OR REPLACE INTO devices VALUES(?,?)", viewer, ip)
+    return true
   }
   private limit(buckets: [string, number][]) {
     const now = this.now()
+    for (const [key] of buckets) {
+      const until = this.blocked.get(key)
+      if (until && until > now) return { key, until }
+      this.blocked.delete(key)
+    }
     this.sql.exec("DELETE FROM recent WHERE at<=?", now - 60000)
     for (const [key, max] of buckets) {
       const row = this.sql
         .exec("SELECT count(*) n,min(at) first FROM recent WHERE viewer=?", key)
         .one()
-      if (Number(row.n) >= max) return { key, until: Number(row.first) + 60000 }
+      if (Number(row.n) >= max) {
+        const until = Number(row.first) + 60000
+        if (this.blocked.size >= 4096) this.blocked.clear()
+        this.blocked.set(key, until)
+        return { key, until }
+      }
     }
     for (const [key] of buckets) this.sql.exec("INSERT INTO recent VALUES(?,?)", key, now)
   }
@@ -144,12 +211,18 @@ export class Store {
     ))
       yield change(row)
   }
-  state(m: Input, id: string, by: string, link: boolean, canEdit: boolean) {
+  state(m: Input, id: string, by: string, link: boolean, canEdit: boolean, ip = "unknown") {
     if (!link) {
-      const limits: [string, number][] = [["state:" + id, 300]]
-      if (anonymous(id)) limits.unshift(["state:all", 1200])
-      if (this.limit(limits)) return bad("State rate exceeded")
-      if (m.op === "get" || m.op === "keys") this.touch(id)
+      const read = m.op === "get" || m.op === "keys",
+        kind = read ? "read:" : "write:"
+      const limits: [string, number][] = [[kind + id, read ? 900 : 300]]
+      if (anonymous(id))
+        limits.unshift([kind + "ip:" + ip, read ? 1800 : 600], [kind + "all", read ? 7200 : 2400])
+      const hit = this.limit(limits)
+      if (hit) return { ...bad("State rate exceeded"), until: hit.until }
+      if (m.scope === "mine" && id.startsWith("d.temp."))
+        return bad("Storage requires a device cookie")
+      if (read) this.touch(id)
     }
     const { scope, key, op, prefix = "" } = m
     if ((scope !== "shared" && scope !== "mine") || (link && scope !== "shared"))
@@ -189,34 +262,32 @@ export class Store {
     if (!link && op === "delete" && old?.value == null) return { ok: true, rev: 0 }
     const value = op === "delete" ? null : JSON.stringify(m.value)
     if (value === undefined) return bad("Missing value")
-    const bytes = value === null ? 0 : size(value)
-    if (bytes > 256 * 1024) return bad("Value exceeds 256 KiB")
+    const length = value === null ? 0 : size(value)
+    if (length > 256 * 1024) return bad("Value exceeds 256 KiB")
     const device = anonymous(viewer),
       totals = this.budget(viewer)
-    const n = viewer && value === null ? -1 : old ? 0 : 1,
+    const drop = value === null && (link || !!viewer),
+      bytes = drop ? 0 : length + size(key)
+    const n = drop ? (old ? -1 : 0) : old ? 0 : 1,
       delta = bytes - (old?.bytes ?? 0)
     if (totals.n + n > (!viewer ? 5000 : device ? 100 : 500)) return bad("Key quota exceeded")
     if (totals.bytes + delta > (!viewer ? 10240 : device ? 256 : 2048) * 1024)
       return bad("Storage quota exceeded")
-    if (device) {
-      // Evict complete devices, never a partial snapshot or another scope.
-      while (
-        this.sql
-          .exec("SELECT 1 FROM anonymous_total WHERE n+?>10000 OR bytes+?>8388608", n, delta)
-          .toArray().length
-      ) {
-        const victim = this.sql
-          .exec(
-            "SELECT viewer FROM usage WHERE seen IS NOT NULL AND viewer<>? ORDER BY seen,rowid LIMIT 1",
-            viewer,
-          )
-          .one()
-        this.forget(String(victim.viewer))
-      }
+    if (device && !drop && !this.reserve(viewer, ip, n, delta, totals))
+      return bad("Storage quota exceeded")
+    if (!viewer && !old && !link) {
+      const writer = anonymous(id) ? "anonymous" : id
+      if (
+        Number(this.sql.exec("SELECT count(*) n FROM writers WHERE writer=?", writer).one().n) >=
+        1000
+      )
+        return bad("Writer key quota exceeded")
+      this.sql.exec("INSERT OR REPLACE INTO writers VALUES(?,?)", key, writer)
     }
+    if (!viewer && drop) this.sql.exec("DELETE FROM writers WHERE key=?", key)
+    if (device && totals.n + n === 0) this.sql.exec("DELETE FROM devices WHERE viewer=?", viewer)
     this.sql.exec("UPDATE counters SET rev=max(rev,?)", rev)
-    if (viewer && value === null)
-      this.sql.exec("DELETE FROM kv WHERE viewer=? AND key=?", viewer, key)
+    if (drop) this.sql.exec("DELETE FROM kv WHERE viewer=? AND key=?", viewer, key)
     else
       this.sql.exec(
         "INSERT OR REPLACE INTO kv VALUES(?,?,?,?,?,?,?,?)",
@@ -227,7 +298,7 @@ export class Store {
         rev,
         by,
         source,
-        value === null && link ? this.now() + retention : null,
+        null,
       )
     if (!viewer) this.sql.exec("DELETE FROM rejected WHERE key=?", key)
     this.charge(viewer, n, delta)

@@ -42,8 +42,22 @@ function connect() {
   url.protocol = "wss:"
   const ws = new WebSocket(url)
   current = ws
+  const loads = new Map<string, { key: string; scope: string; rev: number; by: string }>()
   ws.addEventListener("message", (e) => {
     const m = JSON.parse(e.data)
+    if (m.type === "state.change" && m.load) {
+      const id = "load:" + crypto.randomUUID()
+      loads.set(id, m)
+      send({ lasso: 1, type: "state", op: "get", scope: m.scope, key: m.key, id })
+      return
+    }
+    if (m.type === "state.result" && typeof m.id === "string" && m.id.startsWith("load:")) {
+      const change = loads.get(m.id)
+      loads.delete(m.id)
+      if (change && m.ok && change.rev === m.rev)
+        frame?.contentWindow?.postMessage({ ...change, load: false, value: m.value, lasso: 1 }, "*")
+      return
+    }
     if (m.type === "hello") {
       attempts = 0
       const src = `_p/${m.token}/index.html${m.device ? "?d=" + m.device : ""}`
