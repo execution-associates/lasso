@@ -136,13 +136,17 @@ export class Guests {
     if (c.visibility === "public" && !this.viewer((await this.session(request, c)) ?? ""))
       return this.issue(c, this.anonymous())
   }
-  private async send(c: Config, email: string, invite: boolean) {
+  private async send(c: Config, email: string, invite: boolean, resend?: string) {
     if (c.visibility === "private" || !Object.hasOwn(c.people, email)) return
     const id = crypto.randomUUID(),
       expires = Date.now() + 7 * day
     if (
       invite &&
-      !this.sql.exec("INSERT OR IGNORE INTO invited VALUES(?,?)", email, id).rowsWritten
+      !this.sql.exec(
+        "INSERT OR IGNORE INTO invited VALUES(?,?)",
+        resend ? "resend:" + resend : email,
+        id,
+      ).rowsWritten
     )
       return
     this.sql.exec("DELETE FROM links WHERE expires<=?", Date.now())
@@ -165,11 +169,13 @@ export class Guests {
       throw new Error("Mail unavailable")
     }
   }
-  async invite(c: Config, email: string) {
+  async invite(c: Config, email: string, resend?: string) {
+    if (resend !== undefined && (typeof resend !== "string" || !/^[-a-f0-9]{36}$/.test(resend)))
+      return new Response(null, { status: 400 })
     if (!Object.hasOwn(c.people, normalize(email)) || c.visibility === "private")
       return new Response(null, { status: 400 })
     try {
-      await this.send(c, normalize(email), true)
+      await this.send(c, normalize(email), true, resend)
       return new Response(null, { status: 204 })
     } catch {
       return new Response(null, { status: 502 })

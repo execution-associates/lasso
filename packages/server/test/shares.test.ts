@@ -180,13 +180,20 @@ async function harness() {
   }
   const id = tab.slice(2),
     at = { page, id, scope: "shared" as const, viewer: "owner" }
+  const fault = { after: "", hit: false }
   let link: WebSocket | undefined
   class LocalEdge extends Edge {
     override async post<T>(action: string, input: object = {}) {
-      return super.post<T>(
+      const result = await super.post<T>(
         action,
         action === "access" ? { ...input, base: `${origin}/${this.slug}/` } : input,
       )
+      if (action === fault.after) {
+        fault.hit = true
+        fault.after = ""
+        return new Promise<T>(() => {})
+      }
+      return result
     }
     override socket() {
       return (link = super.socket())
@@ -219,6 +226,7 @@ async function harness() {
   return {
     db,
     origin,
+    fault,
     mail,
     shares,
     create,
@@ -324,4 +332,38 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   await shares.remove(page, id)
   expect((await fetch(base, { tls })).status).toBe(404)
   expect(await db.all("SELECT * FROM shares")).toHaveLength(0)
+}, 60000)
+
+test("restart after upload and after mail acceptance reuses the pending generation and invitation", async () => {
+  const { shares, create, page, id, fault, mail, dir } = await harness()
+  fault.after = "manifest"
+  void shares.save(page, id, { visibility: "people", people: { [email]: "view" } })
+  await wait(() => fault.hit)
+  shares.close()
+  const second = create()
+  fault.hit = false
+  fault.after = "invite"
+  await second.tick()
+  await wait(() => fault.hit)
+  second.close()
+  expect(await mail()).toHaveLength(1)
+  const third = create()
+  cleanups.push(() => third.close())
+  await third.tick()
+  const live = async () => (await third.list(page))[0]?.status === "live"
+  await wait(live)
+  expect(await mail()).toHaveLength(1)
+  await third.resend(page, id, email)
+  expect(await mail()).toHaveLength(2)
+  const first = (await third.list(page))[0]!.version
+  writeFileSync(join(dir, "style.css"), "h1{color:green}")
+  await third.tick()
+  await Bun.sleep(3100)
+  await third.tick()
+  await third.tick()
+  await wait(live)
+  expect((await third.list(page))[0]!.version).not.toBe(first)
+  expect(await mail()).toHaveLength(2)
+  await third.remove(page)
+  expect(await third.list(page)).toHaveLength(0)
 }, 60000)

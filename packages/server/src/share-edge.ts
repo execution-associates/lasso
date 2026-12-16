@@ -43,7 +43,7 @@ export class Edge {
       redirect: "error",
       signal: AbortSignal.timeout(60000),
     })
-    if (!response.ok)
+    if (!response.ok && !(action === "delete" && response.status === 404))
       throw Error(`The share Worker refused ${action.split("/")[0]} (${response.status}).`)
     return (
       response.headers.get("content-type")?.includes("json") ? await response.json() : null
@@ -110,7 +110,12 @@ export class ShareLink {
             this.failures = 0
           }
         })
-        .catch(() => ws.close())
+        .catch(() => {
+          if (this.ws === ws) {
+            this.close()
+            this.timer = setTimeout(() => this.connect(), 1000)
+          }
+        })
     }
     ws.onclose = (e) => {
       if (this.ws !== ws) return

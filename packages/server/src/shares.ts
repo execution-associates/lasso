@@ -35,7 +35,14 @@ type Row = {
   generation: string
   fingerprint: string | null
 }
-type Input = { account: string; host: string; slug?: string; generation?: string; email?: string }
+type Input = {
+  account: string
+  host: string
+  slug?: string
+  generation?: string
+  email?: string
+  resend?: string
+}
 const select = "SELECT *,page_id AS id FROM shares"
 const base = (r: Row) => `https://${r.host}/${r.host.startsWith("share.") ? r.slug + "/" : ""}`
 const config = (r: Row) => JSON.parse(r.config) as Config
@@ -119,7 +126,7 @@ export class Shares {
     await this.run("share-setup", { account, host })
   }
   async step(job: ShareJob, text: string) {
-    const { account, host, slug, generation, email } = JSON.parse(text) as Input
+    const { account, host, slug, generation, email, resend } = JSON.parse(text) as Input
     await this.serial(account, async () => {
       const r = slug
         ? await this.db.get<Row>(select + " WHERE slug=? AND generation=?", slug, generation)
@@ -145,8 +152,8 @@ export class Shares {
           slug,
           email,
         )
-        if (person && !person.invited) {
-          await edge.post("invite", { email })
+        if (person && (resend || !person.invited)) {
+          await edge.post("invite", { email, resend })
           await this.db.run(
             "UPDATE share_people SET invited=1 WHERE slug=? AND email=?",
             slug,
@@ -238,10 +245,19 @@ export class Shares {
       throw new ActionError("Choose a valid subdomain.")
     if (old && (old.account !== c.account || old.host !== c.host))
       throw new ActionError("Unshare before changing hosts.")
+    if (old?.status === "deleting") throw new ActionError("Unsharing is in progress.")
+    const invited = new Set(
+      old
+        ? (
+            await this.db.all<{ email: string }>(
+              "SELECT email FROM share_people WHERE slug=? AND invited=1",
+              old.slug,
+            )
+          ).map((r) => r.email)
+        : [],
+    )
     const mail =
-      c.visibility === "private"
-        ? []
-        : Object.keys(c.people).filter((e) => !prior?.people[e] || prior.visibility === "private")
+      c.visibility === "private" ? [] : Object.keys(c.people).filter((e) => !invited.has(e))
     if (mail.length && !selected.sender)
       throw new ActionError(
         "Enable Email Sending for " +
@@ -252,6 +268,8 @@ export class Shares {
       asker &&
       ((c.visibility === "public" && prior?.visibility !== "public") ||
         mail.length ||
+        (c.visibility !== "private" &&
+          Object.keys(c.people).some((e) => !prior?.people[e] || prior.visibility === "private")) ||
         (c.anonymousWrite && !prior?.anonymousWrite) ||
         (c.pushAnonymous && !prior?.pushAnonymous) ||
         people.some(([e, role]) => role === "edit" && prior?.people[e] !== "edit") ||
@@ -358,11 +376,29 @@ export class Shares {
       id,
     ))
       await this.serial(r.account, async () => {
+        this.disconnect(r.slug)
+        await this.db.run(
+          "UPDATE shares SET status='deleting',generation=? WHERE slug=?",
+          crypto.randomUUID(),
+          r.slug,
+        )
         if ((await this.hosts()).some((h) => h.host === r.host && (!h.slug || h.slug === r.slug)))
           await (await this.edge(r)).post("delete")
-        this.disconnect(r.slug)
         await this.db.run("DELETE FROM shares WHERE slug=?", r.slug)
       })
+  }
+  async resend(page: string, id: string, email: string) {
+    const r = await this.row(page, id)
+    if (!r || !Object.hasOwn(config(r).people, email) || config(r).visibility === "private")
+      throw Error("Choose a listed person.")
+    await this.run("share-invite", {
+      account: r.account,
+      host: r.host,
+      slug: r.slug,
+      generation: r.generation,
+      email,
+      resend: crypto.randomUUID(),
+    })
   }
   async signout(page: string, id: string) {
     const r = await this.row(page, id)
@@ -390,6 +426,10 @@ export class Shares {
         await this.db.run("DELETE FROM share_requests WHERE ask=?", req.ask)
       }
       for (const r of await this.db.all<Row>(select)) {
+        if (r.status === "deleting") {
+          await this.remove(r.page, r.id).catch(() => {})
+          continue
+        }
         if (r.status === "pending") {
           void this.process(r)
           continue

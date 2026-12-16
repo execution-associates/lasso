@@ -58,7 +58,9 @@ export const ShareMessage = UiSchema.TaggedEnum({
 const M = ShareMessage
 export const loadShares = Command.make(
   "share/request",
-  { args: { page: S, id: S, action: S, config: Schema.Struct(draft) } },
+  {
+    args: { page: S, id: S, action: S, email: Schema.optionalKey(S), config: Schema.Struct(draft) },
+  },
   (input) =>
     Effect.promise(async () => {
       if (input.action !== "load" && input.action !== "refresh") {
@@ -187,7 +189,7 @@ export const ShareDialog = Html.component({
         if (!$.model.email.trim()) return $.evolve({ error: "Enter an email address." })
         people[$.model.email.trim().toLowerCase()] = role
       }
-      if (email) delete people[email]
+      if (email && action !== "resend") delete people[email]
       const config = {
         ...draft,
         people,
@@ -198,6 +200,7 @@ export const ShareDialog = Html.component({
           page: $.props.page,
           id: $.props.id,
           action: action === "invite" ? "save" : action,
+          ...(email ? { email } : {}),
           config,
         }),
       )
@@ -393,6 +396,11 @@ export const ShareDialog = Html.component({
                                 note(
                                   `${role} · ${current?.opened.includes(email) ? "Opened" : "Unopened"}`,
                                 ),
+                                Button(h, {
+                                  label: "Send again",
+                                  kind: "quiet",
+                                  pending: busy || !selected?.sender,
+                                }).on("click", M.Save({ action: "resend", email })),
                                 Button(h, { label: "Remove", kind: "quiet", pending: busy }).on(
                                   "click",
                                   M.Save({ action: "save", email }),

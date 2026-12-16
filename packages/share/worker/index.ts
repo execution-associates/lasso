@@ -201,7 +201,7 @@ export class Share extends DurableObject<Env> {
           break
         }
         case "invite":
-          return this.guests.invite(this.guests.config()!, input.email)
+          return this.guests.invite(this.guests.config()!, input.email, input.resend)
         case "signout":
           this.guests.signout()
           this.each(() => {})
