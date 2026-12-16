@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   allowNotifications,
   noticeKey,
+  newTabHref,
   noticesOf,
   notificationPermission,
   raise,
@@ -190,5 +191,53 @@ describe("desktop notices", () => {
       })
       expect(await allowNotifications()).toBe(true)
     })
+  })
+})
+
+describe("newTabHref", () => {
+  const click = (html: string, init: MouseEventInit = {}) => {
+    document.body.innerHTML = html
+    const target = document.querySelector("[data-hit]") ?? document.body
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init })
+    Object.defineProperty(event, "target", { value: target })
+    return event
+  }
+
+  it("opens a target=_blank link, from inside it too", () => {
+    expect(
+      newTabHref(
+        click(`<a href="https://claude.ai/artifact/x" target="_blank"><span data-hit>x</span></a>`),
+      ),
+    ).toBe("https://claude.ai/artifact/x")
+  })
+
+  it("leaves a link that stays in the page to the page", () => {
+    expect(newTabHref(click(`<a data-hit href="/agent/t1">t1</a>`))).toBeNull()
+  })
+
+  it("opens any link clicked with the middle button or a modifier", () => {
+    expect(
+      newTabHref(click(`<a data-hit href="https://example.com/">x</a>`, { metaKey: true })),
+    ).toBe("https://example.com/")
+    expect(newTabHref(click(`<a data-hit href="https://example.com/">x</a>`, { button: 1 }))).toBe(
+      "https://example.com/",
+    )
+  })
+
+  it("never opens what a browser tab cannot show safely", () => {
+    expect(
+      newTabHref(click(`<a data-hit href="javascript:alert(1)" target="_blank">x</a>`)),
+    ).toBeNull()
+  })
+
+  it("leaves a click the page already handled, and the right button", () => {
+    const handled = click(`<a data-hit href="https://example.com/" target="_blank">x</a>`)
+    handled.preventDefault()
+    expect(newTabHref(handled)).toBeNull()
+    expect(
+      newTabHref(
+        click(`<a data-hit href="https://example.com/" target="_blank">x</a>`, { button: 2 }),
+      ),
+    ).toBeNull()
   })
 })
