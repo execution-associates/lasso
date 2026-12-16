@@ -457,6 +457,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedStartBot: { name: Schema.String },
   ClickedStopBot: { name: Schema.String },
   ClickedRestartBot: { name: Schema.String },
+  /** Dismiss on a down card (or x on it): that outage leaves the Inbox; the next one shows. */
+  DismissedBotAlert: { name: Schema.String },
   ChangedBot: {},
   /** Delete… on a bot's row menu, or Delete bot… in its Settings: the one dialog asks. */
   AskedDeleteBot: { name: Schema.String },

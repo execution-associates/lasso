@@ -166,7 +166,12 @@ export interface InboxBot {
   readonly held: boolean
   readonly hold?: unknown
   readonly health?:
-    | { readonly down: boolean; readonly since: string | null; readonly state?: string }
+    | {
+        readonly down: boolean
+        readonly since: string | null
+        readonly state?: string
+        readonly dismissed?: boolean | undefined
+      }
     | null
     | undefined
 }
@@ -247,7 +252,11 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
     ...(world.bots ?? [])
       .filter(
         (bot) =>
-          bot.health?.down === true && stillFailing(bot.health.state) && !bot.held && !bot.hold,
+          bot.health?.down === true &&
+          bot.health.dismissed !== true &&
+          stillFailing(bot.health.state) &&
+          !bot.held &&
+          !bot.hold,
       )
       .map((bot): InboxItem<A, B> => ({ kind: "bot", bot, at: ms(bot.health?.since) })),
   ]

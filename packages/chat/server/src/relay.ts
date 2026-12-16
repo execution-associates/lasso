@@ -117,6 +117,8 @@ class Session {
   connectedAt = Date.now()
   stream: StreamHandle | undefined
   pumping = false
+  /** Failed delivery passes in a row: how long the next waits. */
+  pumpFailures = 0
   ended = false
   lastSeen = Date.now()
   /** Whether the bot's permission relay was on when this session shook hands. */
@@ -167,6 +169,10 @@ const toolText = (text: string, isError = false) => ({
   content: [{ type: "text", text }],
   ...(isError ? { isError: true } : {}),
 })
+
+/** A failed delivery pass is tried again after this, doubling up to the max. */
+const pumpRetryMs = 500
+const pumpRetryMaxMs = 30_000
 
 const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/
 /** Attribute names Claude Code accepts on the tag: letters, digits, underscore. */
@@ -412,6 +418,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   async function pump(s: Session): Promise<void> {
     if (s.pumping) return
     s.pumping = true
+    let failed: unknown
     try {
       // Nothing is handed over until the session has settled.
       let touched = Date.now()
@@ -432,16 +439,27 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         }
         // Every claim also marks the bot's channel as seen: this loop is its presence.
         const event = await store.claim(s.botId, s.id)
+        s.pumpFailures = 0
         if (!event) {
           await nap(s.botId, 5000)
           continue
         }
         await deliver(s, event)
       }
-    } catch {
-      // A failed pass ends this pump; the next stream connect starts another.
+    } catch (err) {
+      // A failed pass (the database away for a moment, a delivery that threw)
+      // is tried again while the stream stays open. Left ended, the relay
+      // would keep its stream and never reconnect, and the bot would go deaf
+      // until it was restarted.
+      failed = err
     } finally {
       s.pumping = false
+    }
+    if (failed !== undefined && alive(s)) {
+      const wait = Math.min(pumpRetryMs * 2 ** s.pumpFailures, pumpRetryMaxMs)
+      s.pumpFailures++
+      console.log(`chat: delivery to bot ${s.botId} failed, again in ${wait} ms: ${failed}`)
+      setTimeout(() => void pump(s), wait)
     }
   }
 
