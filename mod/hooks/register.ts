@@ -60,8 +60,6 @@ const gatewayHere = () =>
 
 /** Lasso's own loopback, where it answers on the machine it runs on. */
 const LOOPBACK = "http://127.0.0.1:8390"
-/** `lasso llm`'s loopback when lasso gave the session no LASSO_LLM_URL (a session it started before). */
-const LLM_LOOPBACK = "http://127.0.0.1:8381"
 
 // ---- what the module holds between hooks (a reload starts these over, and
 // session.start brings them back)
@@ -69,11 +67,11 @@ const LLM_LOOPBACK = "http://127.0.0.1:8381"
 /** A lasso this session reaches over HTTP: its address, or null when there is none. */
 let local: string | null = null
 /**
- * The model gateway in its own process (`lasso llm`) on this machine, or null:
- * a subagent's model is asked there, so a lasso restart does not cut it off.
- * Undefined until a model is first routed, where lasso gave no address.
+ * The model gateway in its own process (`lasso llm`) on this machine, as lasso
+ * gave it (LASSO_LLM_URL), or null: a subagent's model is asked there, so a
+ * lasso restart does not cut it off.
  */
-let llm: string | null | undefined = null
+let llm: string | null = null
 /** When the connector last did not answer; it is not tried again for a while. */
 let connectorDownAt = 0
 /** The name the lasso connector answered by, once found. */
@@ -169,25 +167,10 @@ async function localLasso($: EngineInterface): Promise<string | null> {
   }
 }
 
-/**
- * `lasso llm` as session start knows it: the address lasso gave; none when
- * lasso started the session without one (it was not answering); else
- * undefined, to be asked at its loopback when a model is first routed.
- */
-async function givenLlm($: EngineInterface): Promise<string | null | undefined> {
+/** `lasso llm` on this machine, as lasso gave it: only lasso knows it reads lasso's own database. */
+async function givenLlm($: EngineInterface): Promise<string | null> {
   const given = (await trimmed($.env.get("LASSO_LLM_URL"))).replace(/\/+$/, "")
-  if (/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(given)) return given
-  return (await trimmed($.env.get("LASSO_URL"))) === "" ? undefined : null
-}
-
-/** `lasso llm` at its loopback, or null when it does not answer there. */
-async function probeLlm($: EngineInterface): Promise<string | null> {
-  try {
-    const r = await $.http.fetch(`${LLM_LOOPBACK}/healthz`, { method: "GET" })
-    return r.status === 200 && r.text.startsWith("lasso-llm") ? LLM_LOOPBACK : null
-  } catch {
-    return null
-  }
+  return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(given) ? given : null
 }
 
 // ---- asks (asks.ts), over a lasso on this machine
@@ -1632,16 +1615,18 @@ export const register: Register = (on) => {
     // No lasso on this machine: a subagent's model is asked through the connector.
     const here = gatewayHere()
     if (here) {
-      if (llm === undefined && workers.models.size) llm = await probeLlm($)
       const service = llm
-      const down = async () => {
+      const up = async () => {
         try {
-          return (await $.http.fetch(`${service}/healthz`, { method: "GET" })).status !== 200
+          return (await $.http.fetch(`${service}/healthz`, { method: "GET" })).status === 200
         } catch {
-          return true
+          return false
         }
       }
-      return routeModel(llm ?? here, workers.models, e, (event) => next(event), { url: here, down })
+      return routeModel(service ?? here, workers.models, e, (event) => next(event), {
+        url: here,
+        up,
+      })
     }
     const gateway = relayReadAt ? relayed($).send : null
     return gateway ? routeModel(gateway, workers.models, e, (event) => next(event)) : next(e)

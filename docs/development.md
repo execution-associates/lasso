@@ -234,8 +234,8 @@ granted to each caller.
     on this machine on a gateway model gets its address as
     `ANTHROPIC_BASE_URL`, and every local agent gets it as `LASSO_LLM_URL`,
     where the mod sends a routed subagent's model (an Astra reviewer),
-    falling back to lasso's own `/llm` only when it is down (a request a
-    running gateway may have passed on is never sent twice). Without the
+    and sends it to lasso's own `/llm` when its `/healthz` does not answer
+    just before; a request is sent once, never again after a failure. Without the
     unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
     restarts it only when the sum of its bundle (`dist/llm-service.js`) or
     of `/etc/lasso.env` changed; `install-release.sh` restarts it with lasso.

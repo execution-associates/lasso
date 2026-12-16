@@ -41,10 +41,10 @@ export async function runLlm(): Promise<void> {
   await startSettings(store, process.env, false)
   setInterval(() => void startSettings(store, process.env, false).catch(() => undefined), 60_000)
   const health = llmHealth()
-  const url = new URL(llmServiceUrl())
+  const port = Number(process.env.LASSO_LLM_PORT ?? defaultLlmPort)
   Bun.serve({
     hostname: "127.0.0.1",
-    port: Number(url.port),
+    port,
     // A reply may stream for as long as a model takes; the gateway pings it.
     idleTimeout: 0,
     fetch(request) {
@@ -58,7 +58,7 @@ export async function runLlm(): Promise<void> {
       return new Response("not found", { status: 404 })
     },
   })
-  console.log(`lasso llm: the model gateway on ${url.origin}/llm`)
+  console.log(`lasso llm: the model gateway on ${llmServiceUrl()}/llm`)
   // The listener keeps the process alive; main.ts goes no further.
   await new Promise(() => {})
 }

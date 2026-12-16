@@ -100,14 +100,15 @@ fi
 # sum of its bundle (everything it imports, and no version) tells, or its
 # environment did (/etc/lasso.env: an env: key, the database). Only the sum
 # of the environment is taken, never its contents.
-llm_sum=$({
-  sha256sum dist/llm-service.js
-  { cat /etc/lasso.env 2>/dev/null || sudo -n cat /etc/lasso.env 2>/dev/null; } | sha256sum
-} | sha256sum | cut -d" " -f1)
-if systemctl cat lasso-llm.service >/dev/null 2>&1 &&
-  [ "$(cat "$dest/llm.sum" 2>/dev/null)" != "$llm_sum" ]; then
-  sudo systemctl restart lasso-llm
-  echo "$llm_sum" >"$dest/llm.sum"
+if systemctl cat lasso-llm.service >/dev/null 2>&1; then
+  llm_sum=$({
+    sha256sum dist/llm-service.js
+    { cat /etc/lasso.env 2>/dev/null || sudo -n cat /etc/lasso.env 2>/dev/null || true; } | sha256sum
+  } | sha256sum | cut -d" " -f1)
+  if [ "$(cat "$dest/llm.sum" 2>/dev/null)" != "$llm_sum" ]; then
+    sudo systemctl restart lasso-llm
+    echo "$llm_sum" >"$dest/llm.sum"
+  fi
 fi
 sleep 1
 systemctl is-active lasso

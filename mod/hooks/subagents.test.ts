@@ -83,52 +83,32 @@ test("only an explicit gateway handoff reuses the original connection", async ()
   expect(failure.value.status).toBe(503)
 })
 
-test("a model goes to lasso llm first, and to lasso's own gateway only when that is down", async () => {
+test("a model goes to lasso llm while it is up, to lasso's own gateway when it is down, and is sent once", async () => {
   const service = "http://127.0.0.1:8381"
   const asked: string[] = []
-  let isDown = true
-  const fallback = { url: local, down: async () => isDown }
-  const answered = await routeModel(
-    service,
-    models,
-    request,
-    async (event) => {
-      asked.push(event.url)
-      if (event.url.startsWith(service)) throw new Error("connection refused")
-      return { value: { status: 200 } }
-    },
-    fallback,
-  )
-  expect(answered.value.status).toBe(200)
-  expect(asked).toEqual([
-    `${service}/llm/v1/messages?beta=true`,
-    `${local}/llm/v1/messages?beta=true`,
-  ])
+  let isUp = false
+  const fallback = { url: local, up: async () => isUp }
+  const answer = async (event: { url: string }) => {
+    asked.push(event.url)
+    return { value: { status: 200 } }
+  }
+  expect((await routeModel(service, models, request, answer, fallback)).value.status).toBe(200)
+  expect(asked).toEqual([`${local}/llm/v1/messages?beta=true`])
 
-  // An answer, even a refusal, is the answer: the request is never sent twice.
   asked.length = 0
-  const refused = await routeModel(
-    service,
-    models,
-    request,
-    async (event) => {
-      asked.push(event.url)
-      return { value: { status: 429 } }
-    },
-    fallback,
-  )
-  expect(refused.value.status).toBe(429)
+  isUp = true
+  await routeModel(service, models, request, answer, fallback)
   expect(asked).toEqual([`${service}/llm/v1/messages?beta=true`])
 
-  // A reset from a gateway that is still up: the provider may have the request already.
+  // A reset after sending: the provider may have the request already.
   asked.length = 0
-  isDown = false
   const reset = await routeModel(
     service,
     models,
     request,
     async (event) => {
       asked.push(event.url)
+      isUp = false
       throw new Error("connection reset")
     },
     fallback,

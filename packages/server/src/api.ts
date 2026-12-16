@@ -746,12 +746,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const gatewayNow = (): string | undefined =>
     sessionGateway(deps.gatewayUrl, deps.llmService?.current())
   /**
-   * Every address of the gateway a session may have been given, the service's
-   * whether or not it answers now: a check between building a session's
-   * environment and choosing its mode must not change the mode.
+   * Every address of the gateway a session on `machine` may have been given:
+   * none elsewhere (a loopback address there is that machine's own), and here
+   * the service's whether or not it answers now, so a check between building
+   * a session's environment and choosing its mode does not change the mode.
    */
-  const gatewayUrls = (): ReadonlyArray<string> =>
-    deps.gatewayUrl === undefined
+  const gatewayUrls = (machine: string | null): ReadonlyArray<string> =>
+    machine !== null || deps.gatewayUrl === undefined
       ? []
       : [deps.gatewayUrl, ...(deps.llmService ? [`${deps.llmService.url}/llm`] : [])]
 
@@ -1588,7 +1589,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
-          const mode = await gatewayModeFor(deps.store, env, gatewayUrls(), {
+          const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine), {
             modeChosen: args.planMode === true,
           })
           claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
@@ -2534,7 +2535,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...channelArgs(channels.entries, channels.mcpConfig),
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          argv = withGatewayArgs(claude, await gatewayModeFor(deps.store, env, gatewayUrls()))
+          argv = withGatewayArgs(
+            claude,
+            await gatewayModeFor(deps.store, env, gatewayUrls(machine)),
+          )
         }
         const ran = await handed.run({
           argv,
@@ -2630,7 +2634,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             argv.splice(1, 0, ...added)
           }
           if (labels["lasso.harness"] !== "omp") {
-            const mode = await gatewayModeFor(deps.store, env, gatewayUrls())
+            const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine))
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
           const ran = await handed.run({ ...taken.params, labels, env })

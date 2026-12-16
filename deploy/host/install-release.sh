@@ -334,6 +334,8 @@ restart() {
   # (lasso-llm.service): a release, a rollback or a new database reaches it too.
   if systemctl cat lasso-llm.service >/dev/null 2>&1; then
     systemctl restart lasso-llm.service || log "lasso-llm did not restart"
+    # deploy.sh's stamp of what the gateway runs no longer holds.
+    rm -f "$DEST/llm.sum"
   fi
   local up=1
   for _ in $(seq 1 15); do

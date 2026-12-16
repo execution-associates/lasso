@@ -234,9 +234,9 @@ export function throughConnector(
 /** Only the engine's Messages requests enter here. Never forward the session's
  * login, proxy settings or compression to the gateway, even on a retry. `gateway`
  * is an address on this machine that serves /llm (`lasso llm`, or lasso itself),
- * or the way through lasso's connector. `fallback`, lasso's own address, is asked
- * when the first gave no answer and is down: a reset from a gateway that is up
- * may follow a request the provider took, which is never sent twice. */
+ * or the way through lasso's connector. `fallback`, lasso's own address, takes
+ * the request instead when the first is down before it is sent. A request is
+ * sent once: a failure after sending may follow one the provider took. */
 export async function routeModel<
   E extends { url: string; init?: { body?: unknown } },
   R extends { value?: { status: number; headers?: Record<string, string> }; deny?: string },
@@ -245,7 +245,7 @@ export async function routeModel<
   models: ReadonlySet<string>,
   e: E,
   next: (event: E) => Promise<R>,
-  fallback?: { readonly url: string; readonly down: () => Promise<boolean> },
+  fallback?: { readonly url: string; readonly up: () => Promise<boolean> },
 ) {
   const body = e.init?.body
   if (!models.size || typeof body !== "string") return next(e)
@@ -272,10 +272,9 @@ export async function routeModel<
     if (typeof gateway === "string") {
       const ask = (base: string) =>
         next({ ...e, url: `${base}/llm${path}`, init: { method: "POST", headers, body } })
-      result = await ask(gateway).catch(() => undefined)
-      // No answer from a gateway that is down: lasso's own, once.
-      if (!result?.value?.status && fallback && fallback.url !== gateway && (await fallback.down()))
-        result = await ask(fallback.url)
+      const target =
+        fallback && fallback.url !== gateway && !(await fallback.up()) ? fallback.url : gateway
+      result = await ask(target).catch(() => undefined)
     } else {
       const { body: left, ...answer } = await gateway(path, headers, body)
       result = answer as unknown as R
