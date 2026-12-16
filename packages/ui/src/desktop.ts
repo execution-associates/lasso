@@ -8,6 +8,7 @@ import type { InboxItem, Kinds, Notice, NoticeAsk, NoticeBot, PushKind } from "@
 import { defaultKinds, inboxNotice, pushKinds } from "@lasso/protocol"
 import { Stream } from "effect"
 import { remember, remembered } from "./storage.ts"
+import { openableLink } from "./terminal/links.ts"
 
 interface Internals {
   invoke(command: string, args?: Record<string, unknown>): Promise<unknown>
@@ -19,6 +20,41 @@ const internals = (): Internals | undefined =>
 
 /** Whether this page runs in lasso's desktop app. */
 export const isDesktop = (): boolean => internals() !== undefined
+
+/**
+ * The address a click on a link should open in the person's browser: a link
+ * that opens a new tab (target=_blank), or any link clicked with the middle
+ * button or with ⌘, Ctrl or Shift held. Null for the rest, which the page
+ * handles as it would in a browser.
+ */
+export const newTabHref = (event: MouseEvent): string | null => {
+  if (event.defaultPrevented) return null
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey
+  if (event.button !== 0 && event.button !== 1) return null
+  const anchor = (event.target as Element | null)?.closest?.("a[href]")
+  // A download stays a download: the browser would not carry the app's sign-in.
+  if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download")) return null
+  const newTab = anchor.target.toLowerCase() === "_blank" || modified || event.button === 1
+  return newTab ? openableLink(anchor.href) : null
+}
+
+/**
+ * Sends links that open a new tab to the person's browser. On macOS the app's
+ * webview never asks the app about a clicked target=_blank link, so such a
+ * link did nothing; window.open does reach the app, which opens the address
+ * in the default browser (desktop/src-tauri, on_new_window).
+ */
+export const linksToBrowser = (): void => {
+  if (!isDesktop()) return
+  const follow = (event: MouseEvent) => {
+    const href = newTabHref(event)
+    if (href === null) return
+    event.preventDefault()
+    window.open(href, "_blank", "noopener,noreferrer")
+  }
+  document.addEventListener("click", follow)
+  document.addEventListener("auxclick", follow)
+}
 
 const kindsKey = "lasso.desktop.kinds"
 
