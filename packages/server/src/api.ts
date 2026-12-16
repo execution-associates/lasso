@@ -584,21 +584,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   // A headless PTY can answer OSC 11 before the browser attaches. Both
   // detection outcomes must select the launching screen's palette, without
   // changing the shared config or the palette of another agent.
-  const ompLook = async (machine: string | null, scheme?: string) => {
+  const ompLook = async (machine: string | null, labels: Record<string, string>) => {
     if (!ompTheme) return undefined
+    const scheme = labels["lasso.scheme"]
+    const screen = scheme === "light" || scheme === "dark" ? scheme : await claudeTheme?.scheme()
+    if (screen) labels["lasso.scheme"] = screen
     await initialThemeSync
     const ready = await ompTheme.prepare(machine).then(
       () => true,
       () => false,
     )
     if (!ready) return undefined
-    const screen = scheme === "light" || scheme === "dark" ? scheme : await claudeTheme?.scheme()
     if (!screen) return ompThemePin
     const name = ompThemePin.theme[screen]
     return { theme: { dark: name, light: name } }
   }
   const resumeOmpLook = async (machine: string | null, labels: Record<string, string>) => {
-    const look = await ompLook(machine, labels["lasso.scheme"])
+    const look = await ompLook(machine, labels)
     return look ? await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine) : undefined
   }
   // A theme file written by anyone (an agent at the theme editor's side) may be the one in use.
@@ -1644,7 +1646,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (!omp) return undefined
           let keys: Record<string, unknown> = {}
           const what: Array<string> = []
-          const look = await ompLook(machine, args.scheme)
+          const look = await ompLook(machine, labels)
           if (look) {
             keys = look
             what.push("lasso's theme")
