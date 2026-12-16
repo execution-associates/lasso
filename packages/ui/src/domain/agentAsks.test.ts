@@ -43,6 +43,21 @@ describe("an agent's asks", () => {
     expect(open.map((one) => one.id)).toEqual(["h"])
     expect(closed.map((one) => one.reopen_until)).toEqual([at(900)])
   })
+
+  it("puts a plan to approve first, however late it came", () => {
+    const { open } = agentAsks(
+      {
+        asks: [
+          ask("q1", 200, of("t7")),
+          ask("plan", 400, { ...of("t7", "hook"), question: "Approve Claude's plan?" }),
+          ask("q2", 300, of("t7", "hook")),
+        ],
+        closedAsks: [],
+      },
+      terminal,
+    )
+    expect(open.map((one) => one.id)).toEqual(["plan", "q1", "q2"])
+  })
 })
 
 describe("lasso's Inbox lines in a prompt", () => {

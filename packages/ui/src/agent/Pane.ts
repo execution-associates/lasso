@@ -14,7 +14,7 @@ import {
   sideOpen,
   tabsOf,
 } from "../domain/pane.ts"
-import { openAsksOf } from "../domain/agentAsks.ts"
+import { askOrder, openAsksOf } from "../domain/agentAsks.ts"
 import type { Ask } from "../domain/chat.ts"
 import { agentById, childrenOf, machineOf, starterOf, titleOf } from "../domain/fleet.ts"
 import { FilesFace } from "../files/FilesFace.ts"
@@ -78,7 +78,7 @@ export const paneHasChanges = (
   !(host !== undefined && model.world.changes[host.address]?.repository === false)
 
 /**
- * The asks a page's agent or bot has open, oldest first, as the screen shows
+ * The asks a page's agent or bot has open, a plan first, then oldest first, as the screen shows
  * them (one answered here is gone at once): what its Asks tab holds and what
  * the Inbox's door counts as this one's.
  */
@@ -93,7 +93,7 @@ export const paneAsks = (model: AppModel, page: string): ReadonlyArray<Ask> => {
         (ask) => ask.state === "open" && ask.agent === undefined && ask.bot === name,
       ),
       ...(terminal ? openAsksOf(shown.asks, terminal) : []),
-    ].toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    ].toSorted(askOrder)
   }
   const terminal = agentById(model.world, page)
   return terminal ? openAsksOf(shown.asks, terminal) : []
