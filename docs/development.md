@@ -703,27 +703,34 @@ plus name collision warnings.
 
 `gateway/actions.ts` serves these admin actions through `/mcp` and `/api`.
 The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
-writes, with path parameters included as arguments on MCP.
+writes, with path parameters included as arguments on MCP. The last four act
+on one enabled upstream as the administrator, with the same checks and
+credentials as `/gw/s/<id>/mcp`, so a session holding only lasso's admin tools
+can use an upstream without a helper agent.
 
-| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                    | Result                                       |
-| ------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `list_gateway_servers`          | `GET servers`                         | none                                                                                  | `{servers: GatewayView[]}`                   |
-| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                  | `GatewayServerDetail`                        |
-| `list_gateway_skills`           | `GET skills`                          | none                                                                                  | `GatewaySkills`                              |
-| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                   | `GatewaySkills`                              |
-| `get_gateway_settings`          | `GET settings`                        | none                                                                                  | `GatewaySettings`                            |
-| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, botsDefault?}` | `GatewaySettings`                            |
-| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                  | `{ok, status, problem}`                      |
-| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                      |
-| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                 |
-| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                 |
-| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                  | `{ok: true}`                                 |
-| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                  | `{server: GatewayView}`                      |
-| `list_gateway_grants`           | `GET grants`                          | none                                                                                  | `{grants: GatewayGrant[], custom: string[]}` |
-| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                   | `{principal, mode}`                          |
-| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                  | `GatewayAccess`                              |
-| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                    | `{grant: GatewayGrant}`                      |
-| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                           | `{ok: true}`                                 |
+| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                    | Result                                           |
+| ------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `list_gateway_servers`          | `GET servers`                         | none                                                                                  | `{servers: GatewayView[]}`                       |
+| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                  | `GatewayServerDetail`                            |
+| `list_gateway_skills`           | `GET skills`                          | none                                                                                  | `GatewaySkills`                                  |
+| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                   | `GatewaySkills`                                  |
+| `get_gateway_settings`          | `GET settings`                        | none                                                                                  | `GatewaySettings`                                |
+| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, botsDefault?}` | `GatewaySettings`                                |
+| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                  | `{ok, status, problem}`                          |
+| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                          |
+| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                     |
+| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                     |
+| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                  | `{ok: true}`                                     |
+| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                  | `{server: GatewayView}`                          |
+| `list_gateway_tools`            | `GET servers/:id/tools`               | none                                                                                  | `{tools, prompts, resources, resourceTemplates}` |
+| `call_gateway_tool`             | `POST servers/:id/tools/:tool`        | `{arguments?}`                                                                        | the upstream's `CallToolResult`                  |
+| `read_gateway_resource`         | `POST servers/:id/resources/read`     | `{uri}`                                                                               | the upstream's `ReadResourceResult`              |
+| `get_gateway_prompt`            | `POST servers/:id/prompts/:prompt`    | `{arguments?}`                                                                        | the upstream's `GetPromptResult`                 |
+| `list_gateway_grants`           | `GET grants`                          | none                                                                                  | `{grants: GatewayGrant[], custom: string[]}`     |
+| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                   | `{principal, mode}`                              |
+| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                  | `GatewayAccess`                                  |
+| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                    | `{grant: GatewayGrant}`                          |
+| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                           | `{ok: true}`                                     |
 
 `GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`, with `skills` and `_local` reserved), `name`,
 `description`, `enabled`, an HTTPS `url` without query, fragment or

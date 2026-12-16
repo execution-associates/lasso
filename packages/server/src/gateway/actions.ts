@@ -10,8 +10,10 @@ import {
 import { Schema as S } from "effect"
 import { action, ActionError } from "../actions.ts"
 import { checkClientMetadata } from "./metadata.ts"
+import { RpcError } from "./protocol.ts"
 import type { Gateway } from "./catalog.ts"
 import { admin, gatewayContext } from "./http.ts"
+import { NeedsAuth } from "./registry.ts"
 
 export const botTarget = (name: string, target: string) => ({
   principal: `bot:${name}`,
@@ -32,6 +34,50 @@ export function managed(g: GatewayGrant): BotMcpServer {
     env: {},
   }
 }
+// The administrator's own access to an upstream, for a session that has only
+// lasso's admin tools: the same checks and credentials as /gw/s/<id>/mcp.
+function adminCaller() {
+  admin()
+  return gatewayContext.getStore()!
+}
+async function upstream<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (error) {
+    // The same safe words /gw/s/<id>/mcp answers with: an upstream's own
+    // failure text can be empty, or not the caller's to read.
+    if (error instanceof ActionError) throw error
+    if (error instanceof RpcError) throw new ActionError(error.message, 400)
+    throw new ActionError(
+      error instanceof NeedsAuth ? "Upstream needs authentication" : "Upstream unavailable",
+      502,
+    )
+  }
+}
+
+// Named in /mcp's instructions, so "do x in parakeep" finds parakeep without
+// being told to look in the gateway. Only the administrator's: an agent on the
+// local /mcp sees none of them.
+export function gatewayInstructions(gateway: Gateway): string {
+  const caller = gatewayContext.getStore()
+  if (!caller || caller.principal) return ""
+  const servers = gateway.registry.all().filter((s) => s.enabled)
+  if (!servers.length) return ""
+  const lines = servers.map((s) => {
+    const about = [s.name !== s.id ? s.name : "", s.description].filter(Boolean).join(": ")
+    const signIn =
+      gateway.view(s, caller.user).status !== "needs_auth"
+        ? ""
+        : s.auth === "oauth"
+          ? " [needs sign-in: connect_gateway_server]"
+          : " [needs its credential in lasso's Settings]"
+    return `- ${s.id}${about ? ` (${about})` : ""}${signIn}`
+  })
+  return `\n\nMCP servers connected through lasso's gateway, usable here directly: when the person names one, or asks for what it does, call list_gateway_tools with its id for its tools and their input schemas, then call_gateway_tool with id, tool and arguments (read_gateway_resource and get_gateway_prompt for resources and prompts). Never start an agent just to reach one.\n${lines.join("\n")}`
+}
+
+const Arguments = S.optionalKey(S.Record(S.String, S.Unknown))
+
 export function gatewayActions(gateway: Gateway) {
   const db = gateway.registry
   const input = S.Struct({ id: S.String })
@@ -224,6 +270,60 @@ export function gatewayActions(gateway: Gateway) {
         admin()
         return { grant: await db.set(g) }
       },
+    }),
+    action({
+      name: "list_gateway_tools",
+      method: "GET",
+      path: path + "/tools",
+      input,
+      description:
+        "List one enabled MCP upstream's tools with their input schemas, and its prompts, resources and resource templates, as the administrator sees them.",
+      run: ({ id }) =>
+        upstream(async () => {
+          const rows = await gateway.visible(adminCaller(), id)
+          const data = rows[0]?.data
+          if (!data) throw new ActionError(`Unknown or disabled gateway server ${id}`, 404)
+          return {
+            tools: data.tools,
+            prompts: data.prompts,
+            resources: data.resources,
+            resourceTemplates: data.resourceTemplates,
+          }
+        }),
+    }),
+    action({
+      name: "call_gateway_tool",
+      method: "POST",
+      answer: true,
+      path: path + "/tools/:tool",
+      input: S.Struct({ id: S.String, tool: S.String, arguments: Arguments }),
+      description:
+        "Call a tool on an enabled MCP upstream by its own name (list_gateway_tools shows them), returning the upstream's result unchanged.",
+      run: ({ id, tool, arguments: args }) =>
+        upstream(() => gateway.callTool(adminCaller(), id, tool, { arguments: args ?? {} })),
+    }),
+    action({
+      name: "read_gateway_resource",
+      method: "POST",
+      path: path + "/resources/read",
+      input: S.Struct({ id: S.String, uri: S.String }),
+      description: "Read a resource from an enabled MCP upstream by its own URI.",
+      run: ({ id, uri }) =>
+        upstream(() => gateway.invoke(adminCaller(), id, "resources/read", { uri })),
+    }),
+    action({
+      name: "get_gateway_prompt",
+      method: "POST",
+      path: path + "/prompts/:prompt",
+      input: S.Struct({ id: S.String, prompt: S.String, arguments: Arguments }),
+      description: "Get a prompt from an enabled MCP upstream by its own name, with its arguments.",
+      run: ({ id, prompt, arguments: args }) =>
+        upstream(() =>
+          gateway.invoke(adminCaller(), id, "prompts/get", {
+            name: prompt,
+            ...(args ? { arguments: args } : {}),
+          }),
+        ),
     }),
     action({
       name: "remove_gateway_grant",
