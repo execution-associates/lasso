@@ -51,7 +51,7 @@ test("a notice, a bot's ask and a close, as APNs requests", () => {
     JSON.stringify({ type: "ask", bot: "jessica", ask_id: "q9", title: "jessica", body: "Which?" }),
     "https://lasso.example",
   )
-  expect(ask).toMatchObject({ type: "alert", tag: "ask:q9", body: { url: "/bot/jessica" } })
+  expect(ask).toMatchObject({ type: "alert", tag: "ask:q9", body: { url: "/now?ask=q9" } })
   expect(apnsRequest(JSON.stringify({ close: ["ask:a1", 3] }), "")).toEqual({
     type: "background",
     body: { aps: { "content-available": 1 }, close: ["ask:a1"] },

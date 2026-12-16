@@ -61,11 +61,24 @@ const carousel = (name: string, whole?: string) =>
             ),
             (one) => Effect.sync(() => one.destroy()),
           )
-          embla.on("select", () => Queue.offerUnsafe(selected, embla.selectedScrollSnap()))
+          // The card the model asks for. A card asked for in the same change
+          // that adds it (a notification's ask, once the asks are read) is past
+          // the end until Embla has measured the new slides: it goes there then.
+          let wanted = index
+          embla.on("select", () => {
+            wanted = embla.selectedScrollSnap()
+            Queue.offerUnsafe(selected, wanted)
+          })
+          embla.on("reInit", () => {
+            if (wanted < embla.scrollSnapList().length && embla.selectedScrollSnap() !== wanted)
+              embla.scrollTo(wanted, true)
+          })
           yield* changes.pipe(
             Stream.runForEach(({ index }) =>
               Effect.sync(() => {
-                if (embla.selectedScrollSnap() !== index) embla.scrollTo(index)
+                wanted = index
+                if (index < embla.scrollSnapList().length && embla.selectedScrollSnap() !== index)
+                  embla.scrollTo(index)
               }),
             ),
             Effect.forkScoped,

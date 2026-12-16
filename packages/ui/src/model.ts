@@ -94,6 +94,13 @@ export const ChatFile = Schema.Struct({
 })
 export type ChatFile = typeof ChatFile.Type
 
+/** Where an ask a notification opened shows: Now's carousel (a phone) or the Inbox's (a desk). */
+export const OpenAsk = Schema.Struct({
+  id: Schema.String,
+  in: Schema.Literals(["now", "inbox"]),
+})
+export type OpenAsk = typeof OpenAsk.Type
+
 export const AppModel = Schema.Struct({
   world: World,
   route: AppRoute,
@@ -247,6 +254,12 @@ export const AppModel = Schema.Struct({
   tip: Schema.NullOr(Schema.String),
   /** The Inbox carousel, opened from the footer: one waiting thing at a time, at `focusCard`. */
   inbox: Schema.Boolean,
+  /**
+   * The ask a notification opened the page at (`/now?ask=…`), until the
+   * Inbox's cards are known: then its card is focused, in Now's carousel or
+   * in the Inbox's, as `in` says.
+   */
+  openAsk: Schema.NullOr(OpenAsk),
   /** The next meeting's details, opened from Now. */
   meetingOpen: Schema.Boolean,
   /**
