@@ -38,7 +38,7 @@ import {
   machineOfAddress,
   plainScreen,
 } from "./agents-find.ts"
-import { replyFooter, type ReplyInbox } from "./replies.ts"
+import { replyFooter, type ReplyInbox, replyWait } from "./replies.ts"
 import {
   claudeHarness,
   claudeEffortLevels,
@@ -61,7 +61,7 @@ import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
-import { OmpTheme, ompThemeName, ompThemePin } from "./omp-theme.ts"
+import { OmpTheme, ompThemePin } from "./omp-theme.ts"
 import { prepareOmpExtension } from "./omp-live.ts"
 import { ThemeStore } from "./themes.ts"
 import {
@@ -532,13 +532,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return made.stdout.trim()
   }
 
-  /** omp's theme, following the same scheme and lasso theme as Claude Code's (omp-theme.ts). */
+  /** omp selects the palette for its terminal background. */
   const ompTheme =
     deps.ompHome === undefined
       ? undefined
       : new OmpTheme({
           home: deps.ompHome,
-          writeOn: async (machine, body) => {
+          writeOn: async (machine, file, body) => {
             const made = await shellOn(
               machine,
               [
@@ -546,7 +546,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 "-c",
                 'mkdir -p "$HOME/.omp/agent/themes" && cat > "$HOME/.omp/agent/themes/$1.$$" && mv -f "$HOME/.omp/agent/themes/$1.$$" "$HOME/.omp/agent/themes/$1"',
                 "sh",
-                `${ompThemeName}.json`,
+                file,
               ],
               body,
             )
@@ -2011,13 +2011,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "send_agent",
       description:
-        "Send an agent a message: it is typed into its terminal and submitted. By default the message ends with how to answer, so the agent's reply comes back to lasso's reply inbox from whichever machine it is on; collect it with get_replies (message_id, timeout_seconds). Refused while the agent is blocked on a dialog, so a message never answers a question by accident.",
+        "Send a message to an agent's terminal. Set wait_seconds to block for its first reply, not just an idle terminal. If reply_status is pending, use get_replies with message_id and timeout_seconds; do not resend. Refused while the agent is blocked on a dialog.",
       method: "POST",
       path: "agents/send",
       input: S.Struct({
         ...agentArg,
         message: S.String,
         ...machineField,
+        wait_seconds: replyWait,
         expect_reply: optional(
           S.NullOr(
             S.Boolean.annotate({
@@ -2031,8 +2032,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ),
       }),
       aliases: { ...agentAliases, text: "message" },
-      run: async ({ agent, message, machine, expect_reply, from }) => {
+      run: async ({ agent, message, machine, expect_reply, from, wait_seconds = 0 }) => {
         if (message.trim() === "") throw new ActionError("message is required")
+        if (wait_seconds > 0 && (expect_reply === false || !deps.replies))
+          throw new ActionError("wait_seconds requires an enabled reply inbox and expect_reply")
         const found = find(agent, machine)
         const entry = agentEntry(found)
         const header = from?.trim() ? `Message from ${from.trim()}:\n` : ""
@@ -2048,11 +2051,27 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           terminal: found.address,
           text: `${header}${message}${opened ? `\n${replyFooter(opened.token)}` : ""}`,
         })
-        return {
+        const result = {
           sent: true,
           agent: found.address,
           title: entry.title,
           status: sent.status ?? null,
+        }
+        if (wait_seconds > 0 && opened && deps.replies) {
+          const replies = await deps.replies.wait({
+            messageId: opened.id,
+            includeRead: true,
+            seconds: wait_seconds,
+          })
+          return {
+            ...result,
+            message_id: opened.id,
+            reply_status: replies.length ? "answered" : "pending",
+            replies,
+          }
+        }
+        return {
+          ...result,
           ...(opened
             ? {
                 message_id: opened.id,

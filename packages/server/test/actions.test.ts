@@ -32,6 +32,7 @@ import { saveProviders, setModelAvailable } from "../src/llm/providers.ts"
 import { handleRpc } from "../src/mcp.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { Chat } from "../src/chat.ts"
+import { ReplyInbox } from "../src/replies.ts"
 import { memoryStore } from "../src/store.ts"
 import type { Db } from "@lasso/chat-server/pg"
 
@@ -203,6 +204,39 @@ async function world(extra: Partial<ApiDeps> = {}) {
 }
 
 // ---- parity -------------------------------------------------------------------
+
+test("send_agent can wait for its own reply and resume a timeout without sending twice", async () => {
+  const replies = new ReplyInbox(await database(), async () => ({ code: 0, stdout: "" }))
+  const tokens: string[] = []
+  const { tool } = await world({
+    replies,
+    call: async <T>(method: string, args: Record<string, unknown>) => {
+      if (method === "terminal.send") {
+        const token = String(args.text).match(/with token ([\w-]+)/)?.[1]
+        if (token) tokens.push(token)
+        if (tokens.length === 2) await replies.answer(tokens[1]!, "second")
+      }
+      return { status: "working" } as T
+    },
+  })
+  const send = (args: Record<string, unknown>) =>
+    tool("send_agent", { agent: "t1", message: "hi", ...args })
+  expect((await send({ wait_seconds: 1, expect_reply: false })).error).toBe(true)
+  const first = (await send({ wait_seconds: 0 })).json()
+  await replies.answer(tokens[0]!, "first")
+  const second = (await send({ wait_seconds: 1 })).json()
+  expect(second).toMatchObject({
+    status: "working",
+    reply_status: "answered",
+    replies: [{ text: "second" }],
+  })
+  expect((await replies.take({})).map((r) => r.message_id)).toEqual([first.message_id])
+  const pending = (await send({ wait_seconds: 0.05 })).json()
+  expect(pending).toMatchObject({ reply_status: "pending", replies: [] })
+  await replies.answer(tokens[2]!, "late")
+  expect((await replies.take({ messageId: pending.message_id }))[0]?.text).toBe("late")
+  expect(tokens).toHaveLength(3)
+})
 
 test("MCP starts, lists, reads, drives and closes a shell by address", async () => {
   const { tool, terminals, calls, runs } = await world()
@@ -1423,17 +1457,18 @@ test("with Claude Code's home given, its theme follows lasso's: agents, the repo
   )
 })
 
-test("with omp's home given, its theme follows lasso's: one file, pinned in config.yml and in each agent's overlay", async () => {
+test("omp keeps both terminal palettes independent of the last screen to report", async () => {
   const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
   const ompHome = mkdtempSync(join(tmpdir(), "lasso-omp-agent-"))
-  // What an earlier lasso left: both slots on a light palette nothing rewrites.
+  // Migrate the shared palette without changing unrelated settings.
   writeFileSync(
     join(ompHome, "config.yml"),
-    "defaultThinkingLevel: high\ntheme:\n  dark: herdr\n  light: herdr\ntodo:\n  enabled: true\n",
+    "defaultThinkingLevel: high\r\ntodo:\r\n  enabled: true\r\ntheme:\r\n  dark: lasso\r\n  light: lasso",
   )
   const { tool, runs } = await world({ claudeHome, ompHome })
-  const ompFile = () =>
-    JSON.parse(readFileSync(join(ompHome, "themes", "lasso.json"), "utf8")) as {
+  const ompFile = (scheme: string) =>
+    JSON.parse(readFileSync(join(ompHome, "themes", `lasso-${scheme}.json`), "utf8")) as {
+      name: string
       colors: Record<string, string>
     }
   await tool("create_agent", {
@@ -1443,21 +1478,26 @@ test("with omp's home given, its theme follows lasso's: one file, pinned in conf
     harness: "omp",
     scheme: "dark",
   })
-  expect(ompFile().colors.text).toBe(exampleTheme.ui.text)
-  expect(ompFile().colors.userMessageBg).toBe(exampleTheme.ui.surfaceDim)
+  expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
+  expect(ompFile("dark").colors.userMessageBg).toBe(exampleTheme.ui.surfaceDim)
+  expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
+  const theme = { dark: "lasso-dark", light: "lasso-light" }
+  expect(ompFile("dark").name).toBe(theme.dark)
+  expect(ompFile("light").name).toBe(theme.light)
   expect(Bun.YAML.parse(readFileSync(join(ompHome, "config.yml"), "utf8"))).toEqual({
     defaultThinkingLevel: "high",
-    theme: { dark: "lasso", light: "lasso" },
+    theme,
     todo: { enabled: true },
   })
   const argv = runs.at(-1)?.argv as Array<string>
   expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
   expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
-    theme: { dark: "lasso", light: "lasso" },
+    theme,
   })
-  // The screen turns light: the same file, repainted, which a running omp rereads.
   await tool("report_scheme", { scheme: "light" })
-  expect(ompFile().colors.text).toBe(ocaiTheme.ui.text)
+  expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
+  await tool("report_scheme", { scheme: "dark" })
+  expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
