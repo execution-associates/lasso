@@ -184,6 +184,7 @@ export class PageState {
       rev < 1 ||
       rev >= Number.MAX_SAFE_INTEGER ||
       typeof by !== "string" ||
+      by.includes("\0") ||
       by.length > 320
     )
       throw Error("Invalid shared change")

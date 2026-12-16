@@ -37,6 +37,7 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   expect(
     (await (await accounts.api("a".repeat(32))).inspect("a".repeat(32))).warnings,
   ).toHaveLength(1)
+  fake.race = true
   fake.mail = false
   expect(await run()).toContain("Email Sending")
   expect(upload.metadata).toContain("new_sqlite_classes")
@@ -45,6 +46,10 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   await run()
   expect(upload.key === key).toBeTrue()
   expect(upload.metadata).not.toContain("migrations")
+  expect(calls.some((c) => c === "GET /accounts/" + "a".repeat(32) + "/r2/buckets")).toBeFalse()
+  expect(
+    calls.filter((c) => c.includes("GET ") && c.includes("/r2/buckets/lasso-share-")),
+  ).toHaveLength(3)
 }, 60000)
 test("Inbox approval gates publishing, and local workerd carries guest events, state and revocation", async () => {
   const { db, origin, mail, shares, asks, page, id, events, state, messages, at, drop } =

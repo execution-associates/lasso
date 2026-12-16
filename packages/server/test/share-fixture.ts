@@ -33,6 +33,8 @@ export async function fixture() {
       taken: false,
       dns: false,
       foreign: false,
+      race: false,
+      bucket: false,
       unreadable: false,
       mail: true,
       permissions: ["Workers Scripts Write", "Workers R2 Storage Write", "DNS Write"],
@@ -98,9 +100,12 @@ export async function fixture() {
               ]
             : [],
         )
-      if (path.endsWith("/r2/buckets") && req.method === "POST") return ok({})
+      if (path.endsWith("/r2/buckets") && req.method === "POST") {
+        fake.bucket = true
+        return fake.race ? new Response(null, { status: 409 }) : ok({})
+      }
       if (path.includes("/r2/buckets/"))
-        return upload.key ? ok({}) : new Response(null, { status: 404 })
+        return fake.bucket ? ok({}) : new Response(null, { status: 404 })
       if (/\/workers\/scripts\/lasso-share-[a-f0-9]{8}$/.test(path)) {
         const f = await req.formData()
         upload.metadata = String(f.get("metadata"))

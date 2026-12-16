@@ -101,6 +101,15 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
       { polling: 50 },
     )
     assert.ok(!frame.detached)
+    await page.evaluate(() => {
+      window.previous = window.testSocket
+    })
+    await x.fetch(base, { headers: { "test-drop": "capacity" } })
+    await page.waitForFunction(
+      () => window.testSocket !== window.previous && window.testSocket.readyState === 1,
+      { polling: 50 },
+    )
+    assert.ok(!frame.detached)
     await frame.click("button")
     const event = await link.next("event")
     assert.equal(event.who, email)

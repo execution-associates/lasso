@@ -751,3 +751,49 @@ test("a request within skew remains valid when the body finishes later", async (
   init.headers["test-slow"] = "1"
   assert.equal((await x.fetch(path, init)).status, 204)
 })
+
+test("a new network cannot evict a recently active device at the global byte limit", async (t) => {
+  const run = await clock(t),
+    value = "x".repeat(256 * 1024 - 3)
+  for (let n = 0; n < 32; n++)
+    assert.equal(
+      (await run(n, { viewer: "d." + n, ip: "network" + n, value })).results[0].accepted,
+      1,
+    )
+  const fresh = { viewer: "d.fresh", ip: "fresh", value }
+  assert.equal((await run(33, fresh)).results[0].accepted, 0)
+  assert.equal((await run(7 * 86400000 + 34, fresh)).results[0].accepted, 1)
+  const reads = await run(
+    7 * 86400000 + 35,
+    { viewer: "d.0", op: "get" },
+    { viewer: "d.1", op: "get" },
+  )
+  assert.equal(reads.results[0].rev, 0)
+  assert.ok(reads.results[1].rev)
+})
+test("the request ledger evicts the oldest address and an expired device cannot restore storage", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("bounded", { visibility: "public" })
+  await x.publish("bounded")
+  const stats = async (action) =>
+    (await x.fetch(base, { headers: { "test-requests": action } })).json()
+  const before = await stats("fill")
+  await x.fetch(base + "_auth/request", {
+    method: "POST",
+    headers: { origin: x.origin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "absent@example.test" }),
+  })
+  const after = await stats("count")
+  assert.equal(after.n, 1024)
+  assert.ok(after.oldest > before.oldest)
+  const cookie = (await x.fetch(base)).headers.get("set-cookie").split(";")[0],
+    id = cookie.split("=")[1].split(".").slice(0, -1)
+  id[1] = "1"
+  const raw = id.join(".")
+  const expired =
+    cookie.split("=")[0] + "=" + raw + "." + x.mac("device", JSON.stringify([base, raw]))
+  assert.equal(
+    (await state(await x.guest(base, expired), { scope: "mine", op: "set", value: 1 })).ok,
+    false,
+  )
+})

@@ -43,6 +43,21 @@ export class Share extends Base {
         this.guests.config = original
       }
     }
+    if (req.headers.has("test-requests")) {
+      const sql = this.ctx.storage.sql
+      if (req.headers.get("test-requests") === "fill")
+        sql.exec(
+          "WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<1024) INSERT INTO requests SELECT 'ip:'||i,?+i FROM ids",
+          Date.now() - 10000,
+        )
+      return Response.json(
+        sql
+          .exec(
+            "SELECT count(DISTINCT bucket) n,min(at) oldest FROM requests WHERE bucket LIKE 'ip:%'",
+          )
+          .one(),
+      )
+    }
     if (req.headers.has("test-sockets"))
       return Response.json(
         this.ctx
@@ -80,7 +95,8 @@ export class Share extends Base {
       }
     }
     if (req.headers.has("test-drop")) {
-      for (const ws of this.ctx.getWebSockets("guest")) ws.close(4000)
+      for (const ws of this.ctx.getWebSockets("guest"))
+        ws.close(req.headers.get("test-drop") === "capacity" ? 4003 : 4000)
       return new Response(null, { status: 204 })
     }
     // Exercise the real SQL implementation without thousands of network round trips.

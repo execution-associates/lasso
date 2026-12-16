@@ -188,7 +188,7 @@ export class ShareLink {
         )
         if (!row) return false
         if (m.seq <= row.cursor_seq) return true
-        if (m.seq - row.cursor_seq > 100000) {
+        if (m.seq - row.cursor_seq > 1000) {
           if (!this.warned) {
             this.warned = true
             console.warn("Share event sequence outside the replay window.")
@@ -240,6 +240,8 @@ export class ShareLink {
         m.ok &&
         typeof m.id === "string" &&
         m.id.startsWith("delete:") &&
+        !m.id.includes("\0") &&
+        m.id.length <= 407 &&
         Number.isSafeInteger(m.rev)
       )
         await this.state.acknowledge(page, id, m.id.slice(7), m.rev)
