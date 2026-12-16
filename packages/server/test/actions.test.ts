@@ -32,6 +32,7 @@ import { saveProviders, setModelAvailable } from "../src/llm/providers.ts"
 import { handleRpc } from "../src/mcp.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { Chat } from "../src/chat.ts"
+import { ReplyInbox } from "../src/replies.ts"
 import { memoryStore } from "../src/store.ts"
 import type { Db } from "@lasso/chat-server/pg"
 
@@ -203,6 +204,39 @@ async function world(extra: Partial<ApiDeps> = {}) {
 }
 
 // ---- parity -------------------------------------------------------------------
+
+test("send_agent can wait for its own reply and resume a timeout without sending twice", async () => {
+  const replies = new ReplyInbox(await database(), async () => ({ code: 0, stdout: "" }))
+  const tokens: string[] = []
+  const { tool } = await world({
+    replies,
+    call: async <T>(method: string, args: Record<string, unknown>) => {
+      if (method === "terminal.send") {
+        const token = String(args.text).match(/with token ([\w-]+)/)?.[1]
+        if (token) tokens.push(token)
+        if (tokens.length === 2) await replies.answer(tokens[1]!, "second")
+      }
+      return { status: "working" } as T
+    },
+  })
+  const send = (args: Record<string, unknown>) =>
+    tool("send_agent", { agent: "t1", message: "hi", ...args })
+  expect((await send({ wait_seconds: 1, expect_reply: false })).error).toBe(true)
+  const first = (await send({ wait_seconds: 0 })).json()
+  await replies.answer(tokens[0]!, "first")
+  const second = (await send({ wait_seconds: 1 })).json()
+  expect(second).toMatchObject({
+    status: "working",
+    reply_status: "answered",
+    replies: [{ text: "second" }],
+  })
+  expect((await replies.take({})).map((r) => r.message_id)).toEqual([first.message_id])
+  const pending = (await send({ wait_seconds: 0.05 })).json()
+  expect(pending).toMatchObject({ reply_status: "pending", replies: [] })
+  await replies.answer(tokens[2]!, "late")
+  expect((await replies.take({ messageId: pending.message_id }))[0]?.text).toBe("late")
+  expect(tokens).toHaveLength(3)
+})
 
 test("MCP starts, lists, reads, drives and closes a shell by address", async () => {
   const { tool, terminals, calls, runs } = await world()

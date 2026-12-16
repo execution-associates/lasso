@@ -10,7 +10,7 @@ import type { Fleet } from "@lasso/protocol"
 import { action, ActionError, type LassoAction, runAction } from "./actions.ts"
 import { agentEntry, findAgent, machineArg } from "./agents-find.ts"
 import type { Notice, PushKind } from "./push.ts"
-import type { ReplyInbox } from "./replies.ts"
+import { type ReplyInbox, replyWait } from "./replies.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -83,7 +83,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
           ? {}
           : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
       }),
-      `/${path}`,
+      `/${path.split("?", 1)[0]}`,
     )
     const parsed = (await answer.json().catch(() => ({}))) as {
       error?: { message?: string } | string
@@ -116,6 +116,37 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     )
 
   const botArg = { name: S.String.annotate({ description: "The bot's name (list_bots)." }) }
+
+  interface BotMessage {
+    id: string
+    cursor: string
+    role: string
+    text: string
+    done: boolean
+    in_reply_to?: string
+  }
+
+  // Chat appends interim notes and the final answer separately. Advance past
+  // unrelated traffic too, but never treat it as an answer to this send.
+  const botReply = async (bot: string, id: string, cursor: string, seconds: number) => {
+    const deadline = Date.now() + seconds * 1000
+    const updates: BotMessage[] = []
+    for (;;) {
+      const { messages } = await chat<{ messages: BotMessage[] }>(
+        "GET",
+        `${messagesOf(bot)}?after=${encodeURIComponent(cursor)}&limit=100`,
+      )
+      for (const message of messages) {
+        cursor = message.cursor
+        if (message.role !== "bot" || message.in_reply_to !== id) continue
+        if (message.done) return { reply_status: "answered", reply: message, updates }
+        updates.push(message)
+      }
+      const left = deadline - Date.now()
+      if (left <= 0) return { reply_status: "pending", wait_for: { id, cursor }, updates }
+      if (messages.length < 100) await Bun.sleep(Math.min(500, left))
+    }
+  }
 
   return [
     action({
@@ -329,31 +360,56 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "send_bot",
       description:
-        "Send a bot a message in its chat, as the person: it reaches the bot and it answers there. read_bot_chat shows its answer.",
+        "Send a bot a chat message as the person. Set wait_seconds to block for its final reply. Interim notes are in updates. If reply_status is pending, pass wait_for and wait_seconds to read_bot_chat; do not resend.",
       method: "POST",
       path: "bots/:name/say",
-      input: S.Struct({ ...botArg, text: S.String.annotate({ description: "The message." }) }),
+      input: S.Struct({
+        ...botArg,
+        text: S.String.annotate({ description: "The message." }),
+        wait_seconds: replyWait,
+        client_id: optional(
+          S.String.annotate({ description: "Reuse on retry to avoid sending twice." }),
+        ),
+      }),
       aliases: { message: "text" },
-      run: async ({ name, text }) => {
+      run: async ({ name, text, wait_seconds = 0, client_id }) => {
         if (text.trim() === "") throw new ActionError("text is required")
-        const sent = await chat<Record<string, unknown>>("POST", messagesOf(name), { text })
+        const { message } = await chat<{ message: BotMessage }>("POST", messagesOf(name), {
+          text,
+          client_id,
+        })
         const bot = name.toLowerCase()
-        return { sent: true, bot, message: sent.message ?? sent }
+        const sent = { sent: true, bot, message }
+        if (!wait_seconds) return sent
+        return { ...sent, ...(await botReply(bot, message.id, message.cursor, wait_seconds)) }
       },
     }),
     action({
       name: "read_bot_chat",
       description:
-        "Read a bot's chat with the person: the newest messages, oldest first, and pending, the questions it is waiting on (answer them with answer_bot).",
+        "Read a bot's chat and open questions (answer_bot). Or pass wait_for from a pending send_bot or read_bot_chat with wait_seconds to continue waiting for that answer only.",
       method: "POST",
       path: "bots/:name/chat",
       input: S.Struct({
         ...botArg,
+        wait_for: optional(
+          S.Struct({ id: S.String, cursor: S.String }).annotate({
+            description:
+              "Copy wait_for from a pending result, or the id and cursor of the sent message.",
+          }),
+        ),
+        wait_seconds: replyWait,
         before: optional(S.String.annotate({ description: "older_cursor of a page you have." })),
         limit: optional(S.Number.annotate({ description: "How many messages (default 20)." })),
       }),
-      run: async ({ name, before, limit }) => {
+      run: async ({ name, before, limit, wait_for, wait_seconds = 0 }) => {
         const bot = name.toLowerCase()
+        if (wait_for) {
+          if (before !== undefined || limit !== undefined)
+            throw new ActionError("wait_for cannot be combined with before or limit")
+          return { bot, ...(await botReply(bot, wait_for.id, wait_for.cursor, wait_seconds)) }
+        }
+        if (wait_seconds) throw new ActionError("wait_seconds requires wait_for")
         const count = Math.min(Math.max(Math.trunc(limit ?? 20) || 20, 1), 100)
         const page = await chat<{
           messages: Array<{
