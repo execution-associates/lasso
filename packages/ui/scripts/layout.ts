@@ -1,9 +1,9 @@
 // The layout check, against a running lasso, in the sandbox's headless
 // Chrome over CDP: on every view at each width, header controls are one
-// family (28px, none taller than their header), controls in a row keep 8px
-// apart, a row's ⋯ keeps 8px from its time or badge, no text sits within
-// 12px of its panel's or card's edge, nothing scrolls sideways, and a
-// terminal never runs past the viewport.
+// family (28px, 40px on a phone, none taller than their header), controls in
+// a row keep 8px apart, a row's ⋯ keeps 8px from its time or badge, no text
+// sits within 12px of its panel's or card's edge, nothing scrolls sideways,
+// and a terminal never runs past the viewport.
 //
 //   bun scripts/layout.ts [--base http://127.0.0.1:8290] [--sizes 1440x900,1000x800,400x860] /path …
 // Exits 1 with the problems when there are any.
@@ -83,9 +83,10 @@ const check = String.raw`(() => {
   for (const bar of $$(".bar").filter(shownEl)) {
     const controls = $$(".bar-controls > *, .bar > .new-agent", bar).filter(shownEl)
     counted.controls += controls.length
+    const size = innerWidth < 860 ? 40 : 28
     for (const c of controls) {
       const r = c.getBoundingClientRect()
-      if (Math.abs(r.height - 28) > 0.5) problems.push("header control " + (c.className.split(" ")[0] || c.tagName) + " is " + Math.round(r.height) + "px")
+      if (Math.abs(r.height - size) > 0.5) problems.push("header control " + (c.className.split(" ")[0] || c.tagName) + " is " + Math.round(r.height) + "px")
       if (r.height > bar.clientHeight) problems.push("a header control is taller than its header")
     }
     gapCheck("header", controls, 8)
