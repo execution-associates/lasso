@@ -5,7 +5,7 @@
 
 [tasks.install]
 description = "Install dependencies in the sandbox, the Postgres the tests run on, what the layout check needs (hc, headless Chrome) and what the desktop app's checks need (Rust, WebKitGTK)"
-run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bun install && scripts/isb.sh exec dev -- scripts/sandbox-postgres.sh && scripts/sandbox-layout.sh && scripts/sandbox-desktop.sh"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bun install && scripts/isb.sh exec dev -- bash -c 'cd packages/share && bun run build' && scripts/isb.sh exec dev -- scripts/sandbox-postgres.sh && scripts/sandbox-layout.sh && scripts/sandbox-desktop.sh"
 
 [tasks.dev]
 description = "The UI with hot reload over HTTPS on the tailnet (tailscale serve), talking to the lasso on 127.0.0.1:8390 (LASSO_DEV_BACKEND=<port> for another); `-- --server` also runs this checkout's server with hot reload"
