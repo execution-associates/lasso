@@ -125,7 +125,7 @@ export const paneShowsAsks = (model: AppModel, page: string): boolean =>
  */
 export const asksOnScreen = (model: AppModel, page: string | undefined): string | undefined =>
   page !== undefined && model.visible && paneShowsAsks(model, page)
-    ? hostOf(model.world, page)?.address
+    ? (page.startsWith("bot:") ? hostOf(model.world, page) : agentById(model.world, page))?.address
     : undefined
 
 /** A page's views: its Files, and its Asks while it has any open. */

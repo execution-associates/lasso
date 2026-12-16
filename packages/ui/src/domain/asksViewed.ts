@@ -42,11 +42,16 @@ export const keepAsksViewed = (terminal: string) =>
       }),
     ),
     Stream.drain,
+    // A switch to another agent's asks starts the next stream at once, and its
+    // word replaces this one: "none" goes only when nothing took its place, so
+    // it cannot land after the next agent's word.
     Stream.ensuring(
       Effect.sync(() => {
-        if (shown !== terminal) return
-        shown = null
-        say(null)
+        setTimeout(() => {
+          if (shown !== terminal) return
+          shown = null
+          say(null)
+        }, 1000)
       }),
     ),
   )
