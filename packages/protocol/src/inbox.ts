@@ -206,7 +206,7 @@ const minute = 60_000
  * Whether a bot alerted down still needs the person: not once it is starting
  * (a restart is on its way) or ok again (waiting out its recovery window).
  */
-const failing = (state: string | undefined) =>
+export const stillFailing = (state: string | undefined) =>
   state !== "starting" && state !== "ok" && state !== "stopped"
 
 /**
@@ -240,7 +240,8 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
       .map((ask): InboxItem<A, B> => ({ kind: "ask", ask, at: ms(ask.created_at) })),
     ...(world.bots ?? [])
       .filter(
-        (bot) => bot.health?.down === true && failing(bot.health.state) && !bot.held && !bot.hold,
+        (bot) =>
+          bot.health?.down === true && stillFailing(bot.health.state) && !bot.held && !bot.hold,
       )
       .map((bot): InboxItem<A, B> => ({ kind: "bot", bot, at: ms(bot.health?.since) })),
   ]
