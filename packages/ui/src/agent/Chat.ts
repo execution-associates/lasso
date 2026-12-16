@@ -51,6 +51,8 @@ import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
 import { filePicker, uploadable, uploadFailure } from "../ui/filePicker.ts"
 import { ChatSkeleton } from "./ChatSkeleton.ts"
+import { paneShowsAsks } from "./Pane.ts"
+import { pageOf } from "../domain/pane.ts"
 import { imagePaths, withoutImagePaths } from "../domain/images.ts"
 import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
@@ -1692,6 +1694,8 @@ export const ChatView = (
   terminalAt?: AppRoute,
   /** What the stream says while the session is read: the composer works meanwhile. */
   reading: string = `Loading ${name}'s session…`,
+  /** Drawn as its page's pane's main side: its asks can be left to the pane's Asks tab. */
+  inPane: boolean = false,
 ) => {
   const id = idOf(terminal)
   const transcript = model.world.transcripts[terminal.address]
@@ -1708,6 +1712,7 @@ export const ChatView = (
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const kind = attention(terminal)
   const openAsks = agentAsks(model.world, terminal).open
+  const asksBeside = inPane && paneShowsAsks(model, pageOf(terminal))
   const blocked =
     kind === "needs-you" &&
     !answeredHere(model.world, terminal) &&
@@ -1857,7 +1862,8 @@ export const ChatView = (
               // What it asked with ask_user, answerable here as in the Inbox. A
               // Claude Code hook's ask mirrors the dialog its status card above
               // draws; omp has no such card, so its hook's asks are drawn here.
-              ...openAsks
+              // While the pane beside shows its Asks tab, they are there instead.
+              ...(asksBeside ? [] : openAsks)
                 .filter((ask) => ask.agent?.source !== "hook" || ompAgent)
                 .map((ask) =>
                   h.div
