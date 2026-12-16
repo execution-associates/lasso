@@ -410,13 +410,27 @@ export class Share extends DurableObject<Env> {
     const next = this.store.next()
     if (next) return this.ctx.storage.setAlarm(next)
   }
+  private inbound = new WeakMap<WebSocket, { at: number; count: number }>()
   private eventBucket = new WeakMap<WebSocket, string>()
   private cooldown = new WeakMap<WebSocket, Record<string, number>>()
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    if (!this.active || this.deleting || ws.readyState !== 1) return
+    const attachment = ws.deserializeAttachment()
+    const { kind, session, by } = attachment,
+      link = kind === "link"
+    if (!link) {
+      const now = Date.now()
+      let bucket = this.inbound.get(ws)
+      if (!bucket || now - bucket.at >= 10000) {
+        bucket = { at: now, count: 0 }
+        this.inbound.set(ws, bucket)
+      }
+      if (++bucket.count > 600) {
+        if (bucket.count > 720) ws.close(1008, "Message rate exceeded")
+        return
+      }
+    }
     if (
-      !this.active ||
-      this.deleting ||
-      ws.readyState !== 1 ||
       typeof raw !== "string" ||
       raw.length > 300 * 1024 ||
       new TextEncoder().encode(raw).length > 300 * 1024 ||
@@ -430,9 +444,6 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!m || typeof m !== "object") return
-    const attachment = ws.deserializeAttachment()
-    const { kind, session, by } = attachment,
-      link = kind === "link"
     const channel =
       m.type === "event" ? "event" : m.op === "get" || m.op === "keys" ? "read" : "write"
     if (!link && (this.cooldown.get(ws)?.[channel] ?? 0) > Date.now()) {

@@ -830,3 +830,9 @@ test("a device socket loses access when visibility changes to People", async (t)
   await state(link, { op: "get" })
   assert.ok(!device.queue.some((m) => m.type === "message"))
 })
+
+test("malformed guest traffic exhausts the socket bucket before parsing", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("bucket")
+  assert.equal(await (await x.fetch(base, { headers: { "test-rejected": "1" } })).json(), 1008)
+})

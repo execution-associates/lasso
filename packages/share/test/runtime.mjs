@@ -58,6 +58,18 @@ export class Share extends Base {
           .one(),
       )
     }
+    if (req.headers.has("test-rejected")) {
+      let code = 0
+      const ws = {
+        readyState: 1,
+        deserializeAttachment: () => ({ kind: "guest" }),
+        close: (c) => {
+          code = c
+        },
+      }
+      for (let i = 0; i < 721; i++) this.webSocketMessage(ws, i % 2 ? "{" : new ArrayBuffer(1))
+      return Response.json(code)
+    }
     if (req.headers.has("test-sockets"))
       return Response.json(
         this.ctx
