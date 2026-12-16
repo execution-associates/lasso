@@ -114,7 +114,8 @@ export async function fixture(now = Date.now) {
         }
         const index = rules.findIndex((r) => path === root + "/entry/rules/" + r.id)
         if (index >= 0 && req.method === "PATCH") {
-          const { ref: _ignored, ...patch } = (await req.json()) as Rule
+          const patch = (await req.json()) as Rule
+          if (patch.ref !== rules[index]!.ref) return new Response(null, { status: 400 })
           Object.assign(rules[index]!, patch)
           return result()
         }

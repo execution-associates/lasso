@@ -83,13 +83,14 @@ async function ensure(cf: CloudflareApi, zone: string, origin: string, host: str
       rules: [rule],
     })
   } else {
-    id = (
+    const found =
       set.rules?.find((r) => r.ref === ref) ??
       set.rules?.find((r) => r.expression === rule.expression)
-    )?.id
+    id = found?.id
     const path = `${root}/${set.id}/rules`
-    updated = id
-      ? await cf.request(`${path}/${id}`, "PATCH", rule)
+    // Cloudflare refuses a PATCH that names another ref than the rule's own.
+    updated = found
+      ? await cf.request(`${path}/${found.id}`, "PATCH", { ...rule, ref: found.ref })
       : await cf.request(path, "POST", rule)
   }
   return updated.rules?.find((r) => (id ? r.id === id : r.ref === ref) && matches(r, origin, host))
