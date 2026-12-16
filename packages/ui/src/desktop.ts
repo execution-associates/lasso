@@ -8,6 +8,7 @@ import type { InboxItem, Kinds, Notice, NoticeAsk, NoticeBot, PushKind } from "@
 import { defaultKinds, inboxNotice, pushKinds } from "@lasso/protocol"
 import { Stream } from "effect"
 import { remember, remembered } from "./storage.ts"
+import { openableLink } from "./terminal/links.ts"
 
 interface Internals {
   invoke(command: string, args?: Record<string, unknown>): Promise<unknown>
@@ -19,6 +20,41 @@ const internals = (): Internals | undefined =>
 
 /** Whether this page runs in lasso's desktop app. */
 export const isDesktop = (): boolean => internals() !== undefined
+
+/**
+ * The address a click on a link should open in the person's browser: a link
+ * that opens a new tab (target=_blank), or any link clicked with the middle
+ * button or with ⌘, Ctrl or Shift held. Null for the rest, which the page
+ * handles as it would in a browser.
+ */
+export const newTabHref = (event: MouseEvent): string | null => {
+  if (event.defaultPrevented) return null
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey
+  if (event.button !== 0 && event.button !== 1) return null
+  const anchor = (event.target as Element | null)?.closest?.("a[href]")
+  // A download stays a download: the browser would not carry the app's sign-in.
+  if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download")) return null
+  const newTab = anchor.target.toLowerCase() === "_blank" || modified || event.button === 1
+  return newTab ? openableLink(anchor.href) : null
+}
+
+/**
+ * Sends links that open a new tab to the person's browser. On macOS the app's
+ * webview never asks the app about a clicked target=_blank link, so such a
+ * link did nothing; window.open does reach the app, which opens the address
+ * in the default browser (desktop/src-tauri, on_new_window).
+ */
+export const linksToBrowser = (): void => {
+  if (!isDesktop()) return
+  const follow = (event: MouseEvent) => {
+    const href = newTabHref(event)
+    if (href === null) return
+    event.preventDefault()
+    window.open(href, "_blank", "noopener,noreferrer")
+  }
+  document.addEventListener("click", follow)
+  document.addEventListener("auxclick", follow)
+}
 
 const kindsKey = "lasso.desktop.kinds"
 
@@ -104,10 +140,43 @@ export const raise = (
     .catch(() => undefined)
 }
 
+/**
+ * What the system lets the app do. "blocked" means notifications are turned
+ * off in the system's settings, where no prompt can turn them back on; an
+ * app older than its `notify_permission` command says "unknown".
+ */
+export type DesktopPermission = "allowed" | "blocked" | "unasked" | "unknown"
+
+export const notificationPermission = async (): Promise<DesktopPermission> => {
+  const bridge = internals()
+  if (!bridge) return "unknown"
+  try {
+    const state = await bridge.invoke("notify_permission")
+    return state === "allowed" || state === "blocked" || state === "unasked" ? state : "unknown"
+  } catch {
+    return "unknown"
+  }
+}
+
+/** Opens the system's notification settings at the app; false when it cannot. */
+export const openNotificationSettings = async (): Promise<boolean> => {
+  const bridge = internals()
+  if (!bridge) return false
+  try {
+    await bridge.invoke("open_notification_settings")
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Asks the system for leave to notify, once; true when it is given. */
 export const allowNotifications = async (): Promise<boolean> => {
   const bridge = internals()
   if (!bridge) return false
+  const state = await notificationPermission()
+  if (state === "allowed") return true
+  if (state === "blocked") return false
   try {
     if ((await bridge.invoke("plugin:notification|is_permission_granted")) === true) return true
     return (await bridge.invoke("plugin:notification|request_permission")) === "granted"

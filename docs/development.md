@@ -225,6 +225,20 @@ granted to each caller.
     check, so `gateway-mode.ts` starts its sessions in bypass permissions
     mode: no auto mode notice holds them. A dialog herdr-core names no kind for takes Enter or Esc from
     its card (`press_dialog_key`); a permission or a question never does.
+  - `llm-service.ts`: the same gateway in its own process, `lasso llm`,
+    under `lasso-llm.service`, on `127.0.0.1:8381` (`LASSO_LLM_PORT`), so a
+    lasso restart or deploy never cuts a model's reply off. It reads the
+    database and settings beside lasso, as a dev server does, and runs
+    lasso's local guard on every request. Lasso checks its `/healthz` every
+    5 s, which names the database it reads; while it answers with lasso's own, a session started or resumed
+    on this machine on a gateway model gets its address as
+    `ANTHROPIC_BASE_URL`, and every local agent gets it as `LASSO_LLM_URL`,
+    where the mod sends a routed subagent's model (an Astra reviewer),
+    and sends it to lasso's own `/llm` when its `/healthz` does not answer
+    just before; a request is sent once, never again after a failure. Without the
+    unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
+    restarts it only when the sum of its bundle (`dist/llm-service.js`) or
+    of `/etc/lasso.env` changed; `install-release.sh` restarts it with lasso.
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.
@@ -865,27 +879,34 @@ plus name collision warnings.
 
 `gateway/actions.ts` serves these admin actions through `/mcp` and `/api`.
 The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
-writes, with path parameters included as arguments on MCP.
+writes, with path parameters included as arguments on MCP. The last four act
+on one enabled upstream as the administrator, with the same checks and
+credentials as `/gw/s/<id>/mcp`, so a session holding only lasso's admin tools
+can use an upstream without a helper agent.
 
-| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                    | Result                                       |
-| ------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `list_gateway_servers`          | `GET servers`                         | none                                                                                  | `{servers: GatewayView[]}`                   |
-| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                  | `GatewayServerDetail`                        |
-| `list_gateway_skills`           | `GET skills`                          | none                                                                                  | `GatewaySkills`                              |
-| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                   | `GatewaySkills`                              |
-| `get_gateway_settings`          | `GET settings`                        | none                                                                                  | `GatewaySettings`                            |
-| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, botsDefault?}` | `GatewaySettings`                            |
-| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                  | `{ok, status, problem}`                      |
-| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                      |
-| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                 |
-| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                 |
-| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                  | `{ok: true}`                                 |
-| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                  | `{server: GatewayView}`                      |
-| `list_gateway_grants`           | `GET grants`                          | none                                                                                  | `{grants: GatewayGrant[], custom: string[]}` |
-| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                   | `{principal, mode}`                          |
-| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                  | `GatewayAccess`                              |
-| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                    | `{grant: GatewayGrant}`                      |
-| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                           | `{ok: true}`                                 |
+| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                    | Result                                           |
+| ------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `list_gateway_servers`          | `GET servers`                         | none                                                                                  | `{servers: GatewayView[]}`                       |
+| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                  | `GatewayServerDetail`                            |
+| `list_gateway_skills`           | `GET skills`                          | none                                                                                  | `GatewaySkills`                                  |
+| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                   | `GatewaySkills`                                  |
+| `get_gateway_settings`          | `GET settings`                        | none                                                                                  | `GatewaySettings`                                |
+| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, botsDefault?}` | `GatewaySettings`                                |
+| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                  | `{ok, status, problem}`                          |
+| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                          |
+| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                     |
+| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                     |
+| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                  | `{ok: true}`                                     |
+| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                  | `{server: GatewayView}`                          |
+| `list_gateway_tools`            | `GET servers/:id/tools`               | none                                                                                  | `{tools, prompts, resources, resourceTemplates}` |
+| `call_gateway_tool`             | `POST servers/:id/tools/:tool`        | `{arguments?}`                                                                        | the upstream's `CallToolResult`                  |
+| `read_gateway_resource`         | `POST servers/:id/resources/read`     | `{uri}`                                                                               | the upstream's `ReadResourceResult`              |
+| `get_gateway_prompt`            | `POST servers/:id/prompts/:prompt`    | `{arguments?}`                                                                        | the upstream's `GetPromptResult`                 |
+| `list_gateway_grants`           | `GET grants`                          | none                                                                                  | `{grants: GatewayGrant[], custom: string[]}`     |
+| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                   | `{principal, mode}`                              |
+| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                  | `GatewayAccess`                                  |
+| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                    | `{grant: GatewayGrant}`                          |
+| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                           | `{ok: true}`                                     |
 
 `GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`, with `skills` and `_local` reserved), `name`,
 `description`, `enabled`, an HTTPS `url` without query, fragment or
@@ -1275,7 +1296,7 @@ binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
 ```sh
 sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
 sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
-sudo deploy/host/install-host.sh --service   # also lasso.service itself and lasso-tap.service, from deploy/host/*.service.in
+sudo deploy/host/install-host.sh --service   # also lasso.service itself, lasso-tap.service and lasso-llm.service, from deploy/host/*.service.in
 /usr/local/lib/lasso/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso/install-release.sh --force   # reinstall what current names

@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: merge main into the branch, bump the version, review the diff with a model of the other family, verify, then take the wrap lock only to merge to main and tag; deploy it on this host, publish the Mac app, wait for the GitHub Release, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Wrap up a finished feature in a lasso checkout: merge main into the branch, bump the version, get an independent review, verify, then take the wrap lock only to merge to main and tag; deploy it on this host, publish the Mac app, wait for the GitHub Release, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
@@ -30,10 +30,7 @@ Resolve conflicts here. Read `.claude/skills/wrap/SKILL.md` again now that main 
 
 ## 2. Review with fresh eyes
 
-The session that wrote the change is the worst one to judge it, and so is another model of the same family, so a reviewer from the other family that never saw the work reads `git diff origin/main...HEAD`:
-
-- **Work done mostly by Anthropic models** (Claude Code, Claude in omp): review with the Astra subagent (`lasso:astra` in Claude Code).
-- **Work done mostly by other models** (Astra, GPT, Gemini): review with an Opus subagent (`model: opus` in Claude Code, an Opus model in omp's task tool).
+Have a fresh subagent that did not work on the change review `git diff origin/main...HEAD`. Any available model is fine, including the one that wrote the change.
 
 The reviewer gets only the diff, this repo's CLAUDE.md and what the change is for, never this conversation's reasoning. Tell it not to edit, build or commit. How much review depends on what the diff touches:
 
@@ -67,7 +64,7 @@ git fetch origin
 git merge-base --is-ancestor origin/main HEAD && echo current
 ```
 
-When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved: `git merge origin/main`, then make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted: another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists. Commit, and `mise run verify` again, still holding the lock. Review again only when resolving a conflict changed code. Then:
+When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `mise run verify`, and take the lock again from the top of this step. Review again only when resolving a conflict changed code. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
 
 ```bash
 git -C "$MAIN" merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main

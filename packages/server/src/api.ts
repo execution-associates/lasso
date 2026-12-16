@@ -27,6 +27,7 @@ import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
+import { sessionGateway } from "./llm-service.ts"
 import {
   agentEntry,
   findAgent,
@@ -175,8 +176,10 @@ export interface ApiDeps {
   readonly naming?: Namer
   /** The browsers lasso keeps for agents and bots; none in tests that need none. */
   readonly browsers?: BrowserDeps
-  /** Lasso's model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
+  /** Lasso's own model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
+  /** `lasso llm` (llm-service.ts): its address, and that address while it answers, when sessions go there rather than to gatewayUrl. */
+  readonly llmService?: { readonly url: string; current(): string | undefined }
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
@@ -530,7 +533,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return made.stdout.trim()
   }
 
-  /** omp selects the palette for its terminal background. */
+  /** Keep both palettes available for standalone omp and per-screen launches. */
   const ompTheme =
     deps.ompHome === undefined
       ? undefined
@@ -576,7 +579,30 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           },
           log: (line) => console.warn(line),
         })
-  void claudeTheme?.sync()
+  const initialThemeSync = claudeTheme?.sync()
+
+  // A headless PTY can answer OSC 11 before the browser attaches. Both
+  // detection outcomes must select the launching screen's palette, without
+  // changing the shared config or the palette of another agent.
+  const ompLook = async (machine: string | null, labels: Record<string, string>) => {
+    if (!ompTheme) return undefined
+    const scheme = labels["lasso.scheme"]
+    const screen = scheme === "light" || scheme === "dark" ? scheme : await claudeTheme?.scheme()
+    if (screen) labels["lasso.scheme"] = screen
+    await initialThemeSync
+    const ready = await ompTheme.prepare(machine).then(
+      () => true,
+      () => false,
+    )
+    if (!ready) return undefined
+    if (!screen) return ompThemePin
+    const name = ompThemePin.theme[screen]
+    return { theme: { dark: name, light: name } }
+  }
+  const resumeOmpLook = async (machine: string | null, labels: Record<string, string>) => {
+    const look = await ompLook(machine, labels)
+    return look ? await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine) : undefined
+  }
   // A theme file written by anyone (an agent at the theme editor's side) may be the one in use.
   deps.settings?.themes?.watch(() => void claudeTheme?.sync())
 
@@ -739,11 +765,33 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return { ...launch, claude }
   }
 
-  /** This lasso's own address for an agent on this machine; another machine does not reach it. */
-  const lassoUrlFor = (machine: string | null): Record<string, string> =>
-    machine === null && deps.gatewayUrl
-      ? { LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, "") }
-      : {}
+  /** The gateway a session on this machine is pointed at now: `lasso llm` while it answers, else lasso's own. */
+  const gatewayNow = (): string | undefined =>
+    sessionGateway(deps.gatewayUrl, deps.llmService?.current())
+  /**
+   * Every address of the gateway a session on `machine` may have been given:
+   * none elsewhere (a loopback address there is that machine's own), and here
+   * the service's whether or not it answers now, so a check between building
+   * a session's environment and choosing its mode does not change the mode.
+   */
+  const gatewayUrls = (machine: string | null): ReadonlyArray<string> =>
+    machine !== null || deps.gatewayUrl === undefined
+      ? []
+      : [deps.gatewayUrl, ...(deps.llmService ? [`${deps.llmService.url}/llm`] : [])]
+
+  /**
+   * This lasso's own address for an agent on this machine, and `lasso llm`'s
+   * while it answers (the mod sends subagents' models there); another machine
+   * reaches neither.
+   */
+  const lassoUrlFor = (machine: string | null): Record<string, string> => {
+    if (machine !== null || !deps.gatewayUrl) return {}
+    const service = deps.llmService?.current()
+    return {
+      LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, ""),
+      ...(service ? { LASSO_LLM_URL: service } : {}),
+    }
+  }
 
   /**
    * The environment a session with `model` — one of the pool's ids — starts
@@ -776,7 +824,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         authToken: "",
         env: {},
       },
-      { gateway: deps.gatewayUrl, db: deps.store, resolve: deps.resolve ?? resolveRef },
+      { gateway: gatewayNow(), db: deps.store, resolve: deps.resolve ?? resolveRef },
     )
   }
 
@@ -790,7 +838,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     if (profile) {
       try {
         return await profileEnv(profile, {
-          gateway: machine === null ? deps.gatewayUrl : undefined,
+          gateway: machine === null ? gatewayNow() : undefined,
           db: deps.store,
           resolve: deps.resolve ?? resolveRef,
         })
@@ -1259,7 +1307,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         scheme: optional(
           S.Literals(["light", "dark"]).annotate({
             description:
-              "The scheme the screen it is created from shows: Claude Code paints with the terminal's own colours for it (light-ansi, dark-ansi), so its dim text reads on a light theme.",
+              "The creating screen's colour scheme. Selects omp's Lasso palette or Claude Code's ANSI scheme.",
           }),
         ),
         attachments: optional(
@@ -1494,7 +1542,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               env,
               await profileEnv(profile, {
                 // The gateway is on lasso's own loopback: another machine does not reach it.
-                gateway: machine === null ? deps.gatewayUrl : undefined,
+                gateway: machine === null ? gatewayNow() : undefined,
                 db: deps.store,
                 resolve: deps.resolve ?? resolveRef,
               }),
@@ -1561,10 +1609,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ? ["--resume", session.id, "--fork-session", "--session-id", forkId]
             : []),
         ]
-        if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        if (!sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
-          const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+          const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine), {
             modeChosen: args.planMode === true,
           })
           claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
@@ -1598,16 +1646,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (!omp) return undefined
           let keys: Record<string, unknown> = {}
           const what: Array<string> = []
-          // Pinned only once lasso's theme file is there: omp falls back to its own on a missing one.
-          if (ompTheme) {
-            const ready = await ompTheme.prepare(machine).then(
-              () => true,
-              () => false,
-            )
-            if (ready) {
-              keys = { ...ompThemePin }
-              what.push("lasso's theme")
-            }
+          const look = await ompLook(machine, labels)
+          if (look) {
+            keys = look
+            what.push("lasso's theme")
           }
           if (preset !== "") {
             const read = (path: string) =>
@@ -2489,6 +2531,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             skillDirs: handed.skillDirs,
             prompt: "",
             ...(await ompBridge(machine, labels)),
+            overlay: await resumeOmpLook(machine, labels),
             extra: session?.kind === "omp" ? ["--resume", session.path] : ["--continue"],
           })
         } else {
@@ -2510,7 +2553,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...channelArgs(channels.entries, channels.mcpConfig),
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          argv = withGatewayArgs(claude, await gatewayModeFor(deps.store, env, deps.gatewayUrl))
+          argv = withGatewayArgs(
+            claude,
+            await gatewayModeFor(deps.store, env, gatewayUrls(machine)),
+          )
         }
         const ran = await handed.run({
           argv,
@@ -2579,6 +2625,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               skillDirs: handed.skillDirs,
               prompt: "",
               ...(await ompBridge(machine, labels)),
+              overlay: await resumeOmpLook(machine, labels),
               extra: (taken.params.argv as string[]).slice(1),
             })
             taken.params.stay = true
@@ -2606,7 +2653,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             argv.splice(1, 0, ...added)
           }
           if (labels["lasso.harness"] !== "omp") {
-            const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl)
+            const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine))
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
           const ran = await handed.run({ ...taken.params, labels, env })

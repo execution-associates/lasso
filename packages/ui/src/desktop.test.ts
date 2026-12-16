@@ -1,6 +1,14 @@
 import { defaultKinds, type Terminal } from "@lasso/protocol"
 import { afterEach, describe, expect, it } from "vitest"
-import { noticeKey, noticesOf, raise, toRaise } from "./desktop.ts"
+import {
+  allowNotifications,
+  noticeKey,
+  newTabHref,
+  noticesOf,
+  notificationPermission,
+  raise,
+  toRaise,
+} from "./desktop.ts"
 
 const terminal = (over: Partial<Terminal>): Terminal => ({
   address: "t1",
@@ -138,5 +146,108 @@ describe("desktop notices", () => {
         { options: { title: "Fix the build asks", body: "Ship it?", extra: { url: "/agent/t1" } } },
       ])
     })
+  })
+
+  describe("permission", () => {
+    const app = globalThis as { __TAURI_INTERNALS__?: unknown }
+    const answering = (answers: Record<string, unknown>) => {
+      const asked: Array<string> = []
+      app.__TAURI_INTERNALS__ = {
+        invoke: (command: string) => {
+          asked.push(command)
+          return command in answers
+            ? Promise.resolve(answers[command])
+            : Promise.reject(new Error("unknown command"))
+        },
+      }
+      return asked
+    }
+    afterEach(() => {
+      delete app.__TAURI_INTERNALS__
+    })
+
+    it("reads what the system allows, and unknown from an app that cannot say", async () => {
+      answering({ notify_permission: "blocked" })
+      expect(await notificationPermission()).toBe("blocked")
+      answering({})
+      expect(await notificationPermission()).toBe("unknown")
+      delete app.__TAURI_INTERNALS__
+      expect(await notificationPermission()).toBe("unknown")
+    })
+
+    it("does not ask again when the system blocks it", async () => {
+      const asked = answering({
+        notify_permission: "blocked",
+        "plugin:notification|request_permission": "granted",
+      })
+      expect(await allowNotifications()).toBe(false)
+      expect(asked).toEqual(["notify_permission"])
+    })
+
+    it("asks the plugin in an app without notify_permission", async () => {
+      answering({
+        "plugin:notification|is_permission_granted": false,
+        "plugin:notification|request_permission": "granted",
+      })
+      expect(await allowNotifications()).toBe(true)
+    })
+  })
+})
+
+describe("newTabHref", () => {
+  const click = (html: string, init: MouseEventInit = {}) => {
+    document.body.innerHTML = html
+    const target = document.querySelector("[data-hit]") ?? document.body
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init })
+    Object.defineProperty(event, "target", { value: target })
+    return event
+  }
+
+  it("opens a target=_blank link, from inside it too", () => {
+    expect(
+      newTabHref(
+        click(`<a href="https://claude.ai/artifact/x" target="_blank"><span data-hit>x</span></a>`),
+      ),
+    ).toBe("https://claude.ai/artifact/x")
+  })
+
+  it("leaves a link that stays in the page to the page", () => {
+    expect(newTabHref(click(`<a data-hit href="/agent/t1">t1</a>`))).toBeNull()
+  })
+
+  it("opens any link clicked with the middle button or a modifier", () => {
+    expect(
+      newTabHref(click(`<a data-hit href="https://example.com/">x</a>`, { metaKey: true })),
+    ).toBe("https://example.com/")
+    expect(newTabHref(click(`<a data-hit href="https://example.com/">x</a>`, { button: 1 }))).toBe(
+      "https://example.com/",
+    )
+  })
+
+  it("leaves a download to the app, even clicked with a modifier", () => {
+    expect(
+      newTabHref(
+        click(`<a data-hit href="https://lasso.example/api/file/raw?download=1" download>x</a>`, {
+          metaKey: true,
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  it("never opens what a browser tab cannot show safely", () => {
+    expect(
+      newTabHref(click(`<a data-hit href="javascript:alert(1)" target="_blank">x</a>`)),
+    ).toBeNull()
+  })
+
+  it("leaves a click the page already handled, and the right button", () => {
+    const handled = click(`<a data-hit href="https://example.com/" target="_blank">x</a>`)
+    handled.preventDefault()
+    expect(newTabHref(handled)).toBeNull()
+    expect(
+      newTabHref(
+        click(`<a data-hit href="https://example.com/" target="_blank">x</a>`, { button: 2 }),
+      ),
+    ).toBeNull()
   })
 })
