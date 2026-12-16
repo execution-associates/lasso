@@ -12,6 +12,7 @@ import type { Call } from "./files.ts"
 import type { AgentAsks, Asker } from "./agent-asks.ts"
 import type { DurableWork, ShareJob } from "./durable.ts"
 import { movePageTab, readUiState } from "./api-settings.ts"
+import { libraryPage } from "./library.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 import { shortLinks } from "./share-redirect.ts"
 import { accountKey, setup, type Host } from "./share-setup.ts"
@@ -159,7 +160,10 @@ export class Shares {
       if (!doc) throw new ActionError(shareErrors.doc)
       return { title: doc.title, path: id }
     }
-    const opened = (await readUiState(this.db)).panes?.[page]?.pages?.[id]
+    // A page whose tab has closed is shared as the Library keeps it.
+    const opened =
+      (await readUiState(this.db)).panes?.[page]?.pages?.[id] ??
+      (await libraryPage(this.db, page, id))
     const saved = await this.db.get<{ source: string | null }>(
       "SELECT source FROM shares WHERE page=? AND page_id=?",
       page,
@@ -222,7 +226,9 @@ export class Shares {
       }
     const owner = this.identity(page)
     const row = await this.row(page, id)
-    const opened = (await readUiState(this.db)).panes?.[page]?.pages?.[id]
+    const opened =
+      (await readUiState(this.db)).panes?.[page]?.pages?.[id] ??
+      (await libraryPage(this.db, page, id))
     return {
       canShare: !!owner && (!row || row.owner_ref === owner),
       folder: !!(opened && "path" in opened && opened.folder),

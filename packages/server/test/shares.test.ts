@@ -725,3 +725,28 @@ for (const shared of [false, true])
       expect((await state.get(at, "saved")).value).toBe(42)
     }
   })
+
+test("a page whose tab closed is shared as the Library keeps it", async () => {
+  const { db, page, id, shares } = await harness()
+  const query = () =>
+    shareRoute(new Request(`http://localhost/api/shares?page=${page}&id=${id}`), shares, true)
+  const before = await (await query()).json()
+  // Its tab closes: the pane forgets it, the Library keeps it.
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'ui_state'")
+  const state = JSON.parse(row!.value)
+  delete state.panes[page]
+  await db.run("UPDATE kv SET value = ? WHERE key = 'ui_state'", JSON.stringify(state))
+  const after = await (await query()).json()
+  expect(after).toMatchObject({ canShare: true, folder: before.folder })
+  const saved = await (
+    await shareRoute(
+      new Request("http://localhost/api/shares", {
+        method: "POST",
+        body: JSON.stringify({ page, id, action: "save", config: {} }),
+      }),
+      shares,
+      true,
+    )
+  ).json()
+  expect(saved.error).not.toBe("Open the Page first.")
+})

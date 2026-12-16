@@ -12,6 +12,7 @@ import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pageEntry, PagePreview } from "./PagePreview.ts"
+import { ShareDialog } from "../share/ShareDialog.ts"
 import { MoreButton } from "../ui.ts"
 import {
   archiveDoc,
@@ -121,6 +122,7 @@ export const DocsIndexMessage = UiSchema.TaggedEnum({
   SubmittedRename: {},
   CancelledRename: {},
   ConfirmedDelete: {},
+  ClosedShare: {},
   CancelledDelete: {},
   SucceededChangeDoc: { notice: Schema.String },
   FailedChangeDoc: { reason: Schema.String },
@@ -283,6 +285,15 @@ const DocsIndexModel = Schema.Struct({
   menus: Schema.Number,
   /** A doc being renamed in the dialog: its id and the title typed so far. */
   renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, draft: Schema.String })),
+  /** A doc or page being shared (a page's with its pane's key), in the share dialog. */
+  sharing: Schema.NullOr(
+    Schema.Struct({
+      page: Schema.optionalKey(Schema.String),
+      id: Schema.String,
+      title: Schema.String,
+      address: Schema.Boolean,
+    }),
+  ),
   /** A doc whose delete waits for its confirmation. */
   deleting: Schema.NullOr(Schema.String),
 })
@@ -348,6 +359,7 @@ export const DocsIndex = Html.component({
       menus: 0,
       renaming: null,
       deleting: null,
+      sharing: null,
     }).run(
       RecallLayout.make(),
       ListAllDocs.make({ query: "", n: 0, archived: false }),
@@ -438,6 +450,10 @@ export const DocsIndex = Html.component({
         const [page, pageId] = JSON.parse(target.slice(5)) as [string, string]
         const one = $.model.stored?.find((p) => p.page === page && p.id === pageId)
         if (one === undefined) return closed
+        if (id === "share")
+          return closed.evolve({
+            sharing: { page, id: pageId, title: one.title, address: one.url !== undefined },
+          })
         if (id === "remove")
           return closed.run(RemoveLibraryPage.make({ page, id: pageId, title: one.title }))
         if (id === "open") {
@@ -465,6 +481,8 @@ export const DocsIndex = Html.component({
         case "archive":
         case "unarchive":
           return closed.run(ChangeIndexDoc.make({ id: doc.id, change: id, title: doc.title }))
+        case "share":
+          return closed.evolve({ sharing: { id: doc.id, title: doc.title, address: false } })
         case "delete":
           return closed.evolve({ deleting: doc.id })
       }
@@ -499,6 +517,7 @@ export const DocsIndex = Html.component({
       )
     },
     CancelledDelete: ($) => $.evolve({ deleting: null }),
+    ClosedShare: ($) => $.evolve({ sharing: null }),
     SucceededChangeDoc: ($, { notice }) => $.emit(DocsIndexEvents.Noticed({ text: notice })),
     FailedChangeDoc: ($, { reason }) => $.evolve({ error: reason }),
   },
@@ -530,6 +549,7 @@ export const DocsIndex = Html.component({
       { id: "open", label: "Open", danger: false },
       ...(mayManage(doc)
         ? [
+            { id: "share", label: "Share…", danger: false },
             { id: "rename", label: "Rename…", danger: false, apart: true },
             doc.archived === true
               ? { id: "unarchive", label: "Unarchive", danger: false }
@@ -539,8 +559,10 @@ export const DocsIndex = Html.component({
         : []),
     ]
 
-    const pageItems: ReadonlyArray<MenuItem> = [
+    // Shared from lasso only while its agent is there (a share belongs to its agent), and never an address.
+    const pageItems = (page: LibraryPage): ReadonlyArray<MenuItem> => [
       { id: "open", label: "Open", danger: false },
+      ...(page.live && !page.address ? [{ id: "share", label: "Share…", danger: false }] : []),
       { id: "remove", label: "Remove from Library", danger: true, apart: true },
     ]
 
@@ -556,7 +578,7 @@ export const DocsIndex = Html.component({
           x: open.x,
           y: open.y,
           label: page.title,
-          items: pageItems,
+          items: pageItems(page),
           onChose: (id) => DocsIndexMessage.ChoseMenuItem({ target, id }),
           onDismissed: DocsIndexMessage.ClosedMenu(),
         })
@@ -926,6 +948,12 @@ export const DocsIndex = Html.component({
       menu(),
       renameDialog(),
       deleteDialog(),
+      model.sharing !== null &&
+        ShareDialog(h, {
+          key: JSON.stringify([model.sharing.page ?? "doc", model.sharing.id]),
+          props: { ...model.sharing, mode: "modal" },
+          onEmit: { Closed: () => DocsIndexMessage.ClosedShare() },
+        }),
     )
   },
 })

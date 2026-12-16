@@ -7,6 +7,7 @@ import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import type { DocSummary, StoredPage } from "./client.ts"
 import type { LibraryOwner } from "./DocsIndex.ts"
 import { PagePreview } from "./PagePreview.ts"
+import { ShareDialog } from "../share/ShareDialog.ts"
 import {
   ChangeIndexDoc,
   CreateIndexDoc,
@@ -349,5 +350,49 @@ describe("DocsIndex", () => {
           .expect(docLink(/^Trip plan/))
           .toExist()
       }),
+  )
+
+  it.effect("Share… in a card's menu shares a doc, or a page while its agent is there", () =>
+    Effect.gen(function* () {
+      const mockup: StoredPage = {
+        page: "a1",
+        id: "p1",
+        title: "Launch mockup",
+        path: "/w/mockup.html",
+        openedAt: now - 60_000,
+      }
+      const old: StoredPage = {
+        page: "gone1",
+        id: "p3",
+        title: "Old report",
+        path: "/w/report.html",
+        openedAt: now - 120_000,
+      }
+      const s = yield* index(
+        docs,
+        [mockup, old],
+        [{ page: "a1", owner: "Site agent", href: "/agent/a1", open: [] }],
+      )
+      s.expectMount(PagePreview({ src: "/api/pages/a1/p1", address: false })).expectMount(
+        PagePreview({ src: "/api/pages/gone1/p3", address: false }),
+      )
+      const share = HtmlLocator.role("menuitem", { name: "Share…" })
+
+      s.fire(docLink(/^Trip plan/), "contextmenu", { clientX: 40, clientY: 80 })
+      s.expect(share).toExist()
+      s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "share" }))
+      // The share dialog, as a doc's page opens it; it closes when it is done.
+      s.childEmit(ShareDialog, JSON.stringify(["doc", "d1"]), { _tag: "Closed" })
+
+      // A doc only viewed or edited, and a page whose agent ended: no Share….
+      s.fire(docLink(/^Budget/), "contextmenu", { clientX: 40, clientY: 80 })
+      s.expect(share).toBeAbsent()
+      s.fire(docLink(/^Old report/), "contextmenu", { clientX: 40, clientY: 80 })
+      s.expect(share).toBeAbsent()
+
+      s.fire(docLink(/^Launch mockup/), "contextmenu", { clientX: 40, clientY: 80 })
+      s.childEmit(Menu, "docs-menu-4", MenuEvents.Picked({ value: "share" }))
+      s.childEmit(ShareDialog, JSON.stringify(["a1", "p1"]), { _tag: "Closed" })
+    }),
   )
 })
