@@ -70,7 +70,10 @@ jobs:
         run: |
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
-          gh release create "$GITHUB_REF_NAME" out/* --title "lasso ${GITHUB_REF_NAME}" "$@"
+          # Not Latest yet: the README links to releases/latest/download/<name>,
+          # and the desktop apps attach later. desktop/scripts/mark-latest.sh
+          # marks it once every one of them is there.
+          gh release create "$GITHUB_REF_NAME" out/* --title "lasso ${GITHUB_REF_NAME}" --latest=false "$@"
 
   # The desktop app (desktop/) for Windows and Linux, attached to the same
   # release with their update signatures and a latest.json naming them. The

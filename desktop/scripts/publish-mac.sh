@@ -9,7 +9,7 @@
 #   desktop/scripts/publish-mac.sh [version] [--no-upload]
 #
 # The version defaults to package.json's. --no-upload stops after copying the
-# files to desktop/dist/. It ends with check-mac.sh, so it fails unless the
+# files to desktop/dist/. It ends with check-mac.sh and mark-latest.sh, so it fails unless the
 # release carries the Mac app. Only one run builds on the Mac at a time
 # (mac_lock in lib.sh); another waits for it. No runner on the Mac listens to GitHub: lasso's repo
 # is public, and a fork's workflow must never reach a logged-in Mac.
@@ -85,3 +85,4 @@ fi
 gh release upload "$TAG" "${files[@]}" --clobber --repo "$REPO"
 echo "attached to $REPO $TAG"
 "$(dirname "$0")/check-mac.sh" "$VERSION"
+"$(dirname "$0")/mark-latest.sh" "$VERSION"
