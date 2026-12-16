@@ -10,6 +10,7 @@ import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
+import { askLink } from "@lasso/protocol"
 import {
   becameAgent,
   botParentOf,
@@ -482,7 +483,7 @@ const agentAskDeps: AgentAskDeps = {
         title: `${ask.agent.title} asks`,
         body: ask.question,
         tag: `ask:${ask.id}`,
-        url: ask.agent.page ?? "/",
+        url: askLink(ask.id),
       })
     })().catch(() => undefined)
   },
