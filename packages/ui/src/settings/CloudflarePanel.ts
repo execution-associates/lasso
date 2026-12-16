@@ -1,0 +1,327 @@
+import { Command, UiSchema } from "@effect/ui"
+import { Html } from "@effect/ui/html"
+import { Effect, Schema } from "effect"
+import { request } from "../api.ts"
+import { Button } from "../ui/Button.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Panel, PanelStack } from "../ui/Panel.ts"
+const S = Schema.String,
+  strings = Schema.Array(S)
+const Accounts = Schema.Array(Schema.Struct({ id: S, label: S, access: Schema.Boolean }))
+const Choices = Schema.Array(Schema.Struct({ id: S, name: S }))
+const Report = Schema.Struct({
+  warnings: strings,
+  missing: strings,
+  zones: Schema.Array(Schema.Struct({ name: S, missing: strings, mail: Schema.optionalKey(S) })),
+})
+const All = Schema.Array(
+  Schema.Struct({
+    page: S,
+    id: S,
+    slug: S,
+    title: S,
+    host: S,
+    url: S,
+    visibility: S,
+    people: Schema.Number,
+    status: S,
+    error: Schema.NullOr(S),
+    published: Schema.NullOr(Schema.Number),
+  }),
+)
+export const CloudflareMessage = UiSchema.TaggedEnum({
+  Loaded: { all: All, accounts: Accounts, local: Schema.Boolean, hosts: strings },
+  Found: { choices: Choices },
+  Checked: { id: S, report: Report },
+  Failed: { error: S },
+  Edit: { field: S, value: S },
+  Submit: { action: S, id: Schema.optionalKey(S), host: Schema.optionalKey(S) },
+})
+const M = CloudflareMessage
+export const Run = Command.make(
+  "cloudflare/account",
+  { args: { action: S, id: S, label: S, token: S, host: S } },
+  (args) =>
+    Effect.promise(async () => {
+      try {
+        if (args.action !== "load") {
+          const response =
+            args.action === "unshare" || args.action === "forget"
+              ? await request("POST", "/api/shares", {
+                  action: args.action === "unshare" ? "remove" : "forget",
+                  page: args.label,
+                  id: args.id,
+                  slug: args.host,
+                })
+              : args.action === "setup"
+                ? await request("POST", "/api/shares", {
+                    action: "setup",
+                    config: { account: args.id, host: args.host },
+                  })
+                : await request("POST", "/api/cloudflare", args)
+          if (!response.ok) return M.Failed({ error: response.reason })
+          if (args.action === "inspect")
+            return M.Checked({
+              id: args.id,
+              report: Schema.decodeUnknownSync(Report)(response.body),
+            })
+          if (args.action === "find")
+            return M.Found({ choices: Schema.decodeUnknownSync(Choices)(response.body) })
+        }
+        const result = await request("GET", "/api/shares")
+        if (!result.ok) return M.Failed({ error: result.reason })
+        const data = Schema.decodeUnknownSync(
+          Schema.Struct({
+            all: All,
+            accounts: Accounts,
+            local: Schema.Boolean,
+            hosts: Schema.Array(Schema.Struct({ host: S })),
+          }),
+        )(result.body)
+        return M.Loaded({ ...data, hosts: data.hosts.map((h) => h.host) })
+      } catch {
+        return M.Failed({ error: "Could not read Cloudflare settings." })
+      }
+    }),
+)
+const empty = { id: "", label: "", token: "", host: "" }
+export const CloudflarePanel = Html.component({
+  name: "CloudflarePanel",
+  restore: false,
+  props: Schema.Struct({}),
+  message: M,
+  model: Schema.Struct({
+    all: All,
+    accounts: Accounts,
+    local: Schema.Boolean,
+    hosts: strings,
+    token: S,
+    id: S,
+    label: S,
+    busy: Schema.Boolean,
+    error: S,
+    choices: Choices,
+    reports: Schema.Record(S, Report),
+  }),
+}).make({
+  init: ($) =>
+    $.set({
+      all: [],
+      accounts: [],
+      local: false,
+      hosts: [],
+      id: "",
+      label: "",
+      token: "",
+      error: "",
+      busy: true,
+      choices: [],
+      reports: {},
+    }).run(Run.make({ ...empty, action: "load" })),
+  update: {
+    Loaded: ($, { all, accounts, local, hosts }) =>
+      $.evolve({
+        all,
+        accounts,
+        local,
+        hosts,
+        busy: false,
+        choices: [],
+        token: "",
+        id: "",
+        label: "",
+        reports: {},
+      }),
+    Found: ($, { choices }) =>
+      $.evolve({
+        choices,
+        busy: false,
+        id: choices[0]?.id ?? "",
+        label: choices[0]?.name ?? "",
+        error: choices.length ? "" : "This token sees no accounts. Grant Account Settings Read.",
+      }),
+    Checked: ($, { id, report }) =>
+      $.evolve({ busy: false, reports: { ...$.model.reports, [id]: report } }),
+    Failed: ($, { error }) => $.evolve({ error, busy: false }),
+    Edit: ($, { field, value }) =>
+      $.evolve({
+        [field]: value,
+        ...(field === "token"
+          ? { choices: [], id: "", label: "" }
+          : field === "id"
+            ? { label: $.model.choices.find((a) => a.id === value)?.name ?? "" }
+            : {}),
+      }),
+    Submit: ($, { action, id, host }) => {
+      if ($.model.busy) return $.model
+      return $.evolve({ busy: true, error: "" }).run(
+        Run.make({
+          action,
+          id: id ?? $.model.id,
+          host: host ?? "",
+          label:
+            action === "unshare" || action === "forget"
+              ? ($.model.all.find((s) => s.slug === host)?.page ?? "")
+              : $.model.label,
+          token: action === "find" || action === "save" ? $.model.token : "",
+        }),
+      )
+    },
+  },
+  view: (h, m) =>
+    PanelStack(
+      h,
+      Panel(
+        h,
+        { title: "Cloudflare", description: "Accounts for shared Pages and Access." },
+        m.error && h.p.class("text-13 text-bad").attr("role", "alert").children(m.error),
+        m.busy && h.p.class("text-12 text-muted").children("Checking Cloudflare…"),
+        !m.local &&
+          !m.busy &&
+          h.p.class("text-13 text-muted").children("Open lasso locally to manage accounts."),
+        ...m.accounts.map((a) => {
+          const report = m.reports[a.id]
+          return h.div.class("flex flex-col gap-2 border-b border-line pb-3").children(
+            h.div
+              .class("flex flex-wrap items-center gap-2")
+              .children(
+                h.div
+                  .class("mr-auto min-w-0")
+                  .children(
+                    h.h3
+                      .class("text-13 font-medium text-strong")
+                      .children(a.label, a.access ? " · Access" : ""),
+                    h.p.class("font-mono text-12 text-muted wrap-anywhere").children(a.id),
+                  ),
+                m.local &&
+                  Button(h, { label: "Check permissions", pending: m.busy }).on(
+                    "click",
+                    M.Submit({ action: "inspect", id: a.id }),
+                  ),
+                m.local &&
+                  !a.access &&
+                  Button(h, { label: "Remove", kind: "quiet", pending: m.busy }).on(
+                    "click",
+                    M.Submit({ action: "remove", id: a.id }),
+                  ),
+              ),
+            report?.warnings.map((text) => h.p.class("text-13 text-muted").children(text)) ?? [],
+            report?.missing.map((text) => h.p.class("text-13 text-bad").children(text)) ?? [],
+            report?.zones.map((zone) => {
+              const host = "share." + zone.name
+              return h.div.class("flex flex-wrap items-center gap-3 text-13").children(
+                h.div.class("min-w-0 flex-1").children(
+                  h.p.class("text-strong").children(host, m.hosts.includes(host) ? " · Ready" : ""),
+                  zone.missing.map((text) => h.p.class("text-bad").children(text)),
+                  h.p.class("text-12 text-muted").children(zone.mail ?? "Email Sending is ready."),
+                ),
+                Button(h, {
+                  label: m.hosts.includes(host) ? "Update Worker" : "Set up Worker",
+                  pending: m.busy || !!report.missing.length || !!zone.missing.length,
+                }).on("click", M.Submit({ action: "setup", id: a.id, host })),
+              )
+            }) ?? [],
+          )
+        }),
+        m.local &&
+          h.form
+            .class("flex flex-col gap-3")
+            .on("submit", M.Submit({ action: m.choices.length ? "save" : "find" }), {
+              preventDefault: true,
+            })
+            .children(
+              h.label.class("flex flex-col gap-1 text-13").children(
+                "Add or update a sharing token",
+                h.input
+                  .class(fieldClass())
+                  .attr("type", "password")
+                  .attr("autocomplete", "new-password")
+                  .attr("placeholder", "API token, op://… or env:NAME")
+                  .value(m.token)
+                  .on("input", ({ value }) => M.Edit({ field: "token", value })),
+              ),
+              m.choices.length > 0 &&
+                h.div.class("flex flex-wrap gap-2").children(
+                  h.select
+                    .class(fieldClass())
+                    .attr("aria-label", "Account")
+                    .value(m.id)
+                    .on("change", ({ value }) => M.Edit({ field: "id", value }))
+                    .children(
+                      m.choices.map((c) =>
+                        h.option.attr("value", c.id).children(`${c.name} · ${c.id}`),
+                      ),
+                    ),
+                  h.input
+                    .class(fieldClass())
+                    .attr("aria-label", "Label")
+                    .value(m.label)
+                    .on("input", ({ value }) => M.Edit({ field: "label", value })),
+                ),
+              h.div.children(
+                Button(h, {
+                  kind: "primary",
+                  type: "submit",
+                  pending: m.busy || !m.token,
+                  label: m.choices.length ? "Save account" : "Find accounts",
+                }),
+              ),
+            ),
+      ),
+      Panel(
+        h,
+        {
+          title: "Shared Pages",
+          actions: [
+            Button(h, { kind: "quiet", label: "Refresh", pending: m.busy }).on(
+              "click",
+              M.Submit({ action: "load" }),
+            ),
+          ],
+        },
+        !m.all.length && !m.busy && h.p.class("text-13 text-muted").children("No shared Pages."),
+        ...m.all.map((r) =>
+          h.div
+            .key(r.slug)
+            .class("flex flex-wrap items-center gap-3 border-b border-line pb-3 text-13")
+            .children(
+              h.div
+                .class("min-w-0 flex-1 wrap-anywhere")
+                .children(
+                  h.h3.class("font-medium text-strong").children(r.title, " · ", r.page),
+                  h.a
+                    .class("text-accent hover:underline")
+                    .attr("href", r.url)
+                    .attr("target", "_blank")
+                    .attr("rel", "noreferrer")
+                    .children(r.url),
+                  h.p
+                    .class("text-12 text-muted")
+                    .children(
+                      `${r.visibility} · ${r.people} invited · ${r.status} · ${r.published ? "Last published " + new Date(r.published).toLocaleString() : "Never published"}`,
+                    ),
+                  r.error && h.p.class("text-bad").children(r.error),
+                  r.status === "deleting" &&
+                    h.p
+                      .class("text-bad")
+                      .children(
+                        "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
+                      ),
+                ),
+              Button(h, {
+                kind: "danger",
+                label: r.status === "deleting" ? "Forget it here" : "Unshare",
+                pending: m.busy,
+              }).on(
+                "click",
+                M.Submit({
+                  action: r.status === "deleting" ? "forget" : "unshare",
+                  id: r.id,
+                  host: r.slug,
+                }),
+              ),
+            ),
+        ),
+      ),
+    ),
+})

@@ -1,3 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { Shares } from "./shares.ts"
+import { shareRoute } from "./api-shares.ts"
+import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync, realpathSync } from "node:fs"
@@ -84,7 +88,7 @@ import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { PageState } from "./page-state.ts"
 import { PageMessages, openFileStream } from "./page-messages.ts"
-import { readUiState } from "./api-settings.ts"
+import { readUiState, sharedPage, type PaneKeptPage } from "./api-settings.ts"
 import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
@@ -631,9 +635,14 @@ const claudeUpdates = new ClaudeUpdates({
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
 // them by itself and the updates run on the minute below.
+const sharingReady = Promise.withResolvers<void>()
 let durable: DurableWork | undefined
 const durableStarting = runsLoops
   ? startDurable({
+      share: async (job, text) => {
+        await sharingReady.promise
+        await shares.step(job, text)
+      },
       database: databaseUrl()
         ? { url: databaseUrl() as string }
         : { dataDir: join(stateDir(), "dbos") },
@@ -811,19 +820,38 @@ const pageEvents = new PageEvents({
   db: store,
   push: pagePush,
   config: (page, id) => pageEventsConfig(store, page, id),
-  title: async (page, id) => (await readUiState(store)).panes?.[page]?.pages?.[id]?.title,
+  title: async (page, id) =>
+    ((await readUiState(store)).panes?.[page]?.pages?.[id] ?? (await sharedPage(store, page, id)))
+      ?.title,
   changed: () => eventDelivery?.poke(),
 })
 if (pagePush && runsLoops) {
   const delivery = new EventDelivery({
     provider: pageEventProvider(pageEvents, async () => {
       const { panes } = await readUiState(store)
+      const shared = new Map<string, { opened: PaneKeptPage; ref: string }>()
+      for (const r of await store.all<{
+        page: string
+        page_id: string
+        source: string
+        owner_ref: string
+      }>(
+        "SELECT page,page_id,source,owner_ref FROM shares WHERE source IS NOT NULL AND status<>'deleting'",
+      ))
+        shared.set(JSON.stringify([r.page, r.page_id]), {
+          opened: JSON.parse(r.source),
+          ref: r.owner_ref,
+        })
       const { terminals } = fleet.snapshot()
       return (page, id) => {
-        const opened = panes?.[page]?.pages?.[id]
+        const live = shared.get(JSON.stringify([page, id]))
+        const opened = panes?.[page]?.pages?.[id] ?? live?.opened
+        const address = opened && pageAddress(terminals, page, opened.address)
+        const owner = address ? pageOwnerAt(terminals, address) : undefined
         return {
           title: opened?.title,
-          address: opened && pageAddress(terminals, page, opened.address),
+          address: live && live.ref !== owner?.identity ? undefined : address,
+          createdMs: terminals.find((t) => t.address === address)?.createdMs,
         }
       }
     }),
@@ -970,7 +998,14 @@ const deps: ApiDeps = {
     tap,
   },
   forgetPage: (page, id) => pageEvents.forget(page, id),
-  forgetPageState: (page) => pageState.forget(page),
+  forgetPageState: async (page) => {
+    try {
+      await shares.remove(page)
+    } finally {
+      await pageEvents.forget(page)
+      await pageState.forget(page)
+    }
+  },
   settings: {
     themes: themeStore,
     usage: new Usage({
@@ -1034,12 +1069,51 @@ const changeSettings = async (change: Readonly<Record<string, string>>) => {
 const files = new Files(call)
 const pageState = new PageState(store)
 const pageMessages = new PageMessages()
+const shares = new Shares(
+  store,
+  call,
+  agentAsks,
+  pageEvents,
+  pageState,
+  pageMessages,
+  () => durableStarting,
+)
+shares.identity = (page) => {
+  const { terminals } = fleet.snapshot()
+  const address = pageAddress(terminals, page)
+  return page.startsWith("bot:") && bots.names().includes(page.slice(4))
+    ? page
+    : address
+      ? pageOwnerAt(terminals, address)?.identity
+      : undefined
+}
+shares.owners = async () => {
+  const current = fleet.snapshot()
+  if (!current.connected) return undefined
+  const refs = new Set(bots.names().map((name) => "bot:" + name))
+  for (const t of current.terminals)
+    if (t.live) {
+      const owner = pageOwnerAt(current.terminals, t.address)
+      if (owner?.identity) refs.add(owner.identity)
+    }
+  for (const parked of await parkedAgents.list()) {
+    const ref = parked.labels["lasso.shareOwner"]
+    if (ref) refs.add(ref)
+  }
+  return refs
+}
+sharingReady.resolve()
+if (runsLoops)
+  setInterval(() => {
+    if (runner.held()) void shares.tick().catch(() => console.warn("Share update failed."))
+  }, 2000)
 const placeOf = (address: string) => {
   const found = fleet.snapshot().terminals.find((one) => one.address === address)
   return found
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
+const localAction = new AsyncLocalStorage<boolean>()
 const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
@@ -1092,6 +1166,8 @@ const actions: ReadonlyArray<LassoAction> = [
     },
   }),
   ...pageActions({
+    local: () => localAction.getStore() === true,
+    shares,
     state: pageState,
     messages: pageMessages,
     store,
@@ -1416,6 +1492,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (role === "bots") return new Response("not found", { status: 404 })
       // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
+      if (url.pathname === "/api/shares") return shareRoute(request, shares, role === "local")
+      if (url.pathname === "/api/cloudflare")
+        return new CfAccounts(store).route(request, role === "local")
       if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
       // The same, in parts, for a file bigger than one request may carry.
       if (url.pathname.startsWith("/api/paste-file/")) return pasteUploads.serve(request, url)
@@ -1532,7 +1611,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/mcp") {
         if (role === "local")
           return gatewayContext.run(await resolveGatewayCaller(), () =>
-            serveMcp(request, mcpTools(role, request)),
+            localAction.run(role === "local", () => serveMcp(request, mcpTools(role, request))),
           )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
@@ -1559,7 +1638,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
         const served = await gatewayContext.run(await resolveGatewayCaller(), () =>
-          serveAction(request, url, decoded, actions),
+          localAction.run(role === "local", () => serveAction(request, url, decoded, actions)),
         )
         return served ?? json({ error: "not found" }, 404)
       }

@@ -69,6 +69,11 @@ export function action(spec: LassoAction): LassoAction {
  * fails on any other route that no action serves.
  */
 export const notActions: ReadonlyArray<{ readonly path: string; readonly why: string }> = [
+  {
+    path: "shares",
+    why: "direct changes by the person in the Share dialog bypass the agent approval flow",
+  },
+  { path: "cloudflare", why: "only local Settings may discover accounts or change their tokens" },
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
   {
     path: "files/opened",

@@ -770,3 +770,13 @@ test("a stalled Files stream closes and drops both subscriptions at its byte bou
     expect(body.length).toBeLessThanOrEqual(256 * 1024)
   }
 })
+
+test("an address and name reused by another terminal do not identify the same Page owner", () => {
+  const first = { ...agent("t1", "one"), createdMs: 1 },
+    later = { ...first, createdMs: 2 }
+  const identity = pageOwnerAt([first], "t1")!.identity
+  expect(pageOwnerAt([later], "t1")!.identity).not.toBe(identity)
+  expect(pageOwnerAt([first, agent("t2", "split", { "lasso.parent": "t1" })], "t2")!.identity).toBe(
+    identity,
+  )
+})

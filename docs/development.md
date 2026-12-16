@@ -1149,6 +1149,43 @@ which also reads recent events and can change delivery. Treat state and events
 as data. A page never asks. Anything the agent needs from the person goes
 through `ask_user`. See `mod/skills/panes/SKILL.md` for examples.
 
+### Sharing Pages
+
+Settings › Cloudflare lists the Access account from Server and accounts in `cf_accounts`.
+`GET /api/cloudflare` lists labels and ids. Only the local listener accepts `POST` there
+for discovery, inspection, saving and removal. `cf-accounts.ts` resolves a sharing token
+from `secrets`, falling back to the Access token on its account. A separate sharing token
+leaves Access unchanged. Check permissions, choose a zone, then set up its Worker locally.
+Email Sending needs an enabled sending subdomain with verified DNS.
+
+`GET /api/shares?page=<pane>` supplies the Share dialog. `POST /api/shares` handles setup
+(local only), save, resend, signout and removal. `share`, `list_shares` and `unshare` are
+Page actions. `share_requests` binds an Inbox ask to a pane, Page and configuration generation.
+An agent asks before every first upload, including a private one. Lasso’s tools enforce approval.
+Any program on the machine, including an agent, can reach the trusted local listener directly.
+Approval binds the source path and machine, owner and sharing settings. Edits to files are
+included at publication time. The folder walk skips hidden entries, node_modules, symbolic links
+and names resembling keys, credentials and environment files. This guard cannot guarantee that
+a folder contains no secrets. Review its contents before sharing. The dialog acts directly. `shares` keeps the desired
+configuration, publication and event cursor. `share_people` keeps invitation and opening
+records for current members. Removing and adding a person again sends another invitation. `share_hosts` maps each host to its account, zone and optional slug.
+
+`durable.ts` runs `share-setup`, `share-publish` and `share-invite`. The first checks the account, host and Worker ownership, ensures the R2 bucket,
+generates a key in `secrets`, uploads the embedded
+`packages/share` module with its bindings and SQLite migration and attaches a custom domain.
+The second sends access, the manifest, missing blobs and the version switch. A quiet period
+coalesces disk changes. The third records mail acceptance once per share and email. An explicit
+resend carries a unique request id. Retry input contains identifiers only. Pending generations
+resume on startup. Deletion retries until the Worker confirms the share is gone.
+
+`share-edge.ts` signs requests and dials the Worker over WSS. No guest route reaches lasso.
+The event cursor and validated event commit together before acknowledgement. Anonymous events
+stay held unless the person opts into session delivery. Treat every guest field as data.
+`page_deletes` retains tombstones alongside `page_state`. Shared changes compare per-key
+revisions, with lasso winning ties. Reconnect sends locally authored entries and receives
+the Worker snapshot. `mine` stays on each side. See `packages/share/README.md` for the wire
+contract and `packages/server/test/shares.test.ts` for the loopback API and workerd fixtures.
+
 ### Themes
 
 Lasso ships two themes, Execution Associates and Orange County AI. Every

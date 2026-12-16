@@ -107,3 +107,30 @@ test("concurrent writes share the last key slot and only the winner advances the
   expect(failure?.reason.message).toContain("5,000")
   expect(await state.set(shared, "1", 3, "owner")).toBe(5001)
 })
+
+test("shared changes compare per key, advance the page clock and retain deletion revisions", async () => {
+  const db = await database(),
+    state = new PageState(db)
+  await state.set(shared, "local", 1, "owner")
+  await state.delete(shared, "local")
+  expect(await db.all("SELECT * FROM page_deletes")).toEqual([])
+  await state.forget(shared.page)
+  await db.run(
+    "INSERT INTO shares(slug,page,page_id,account,host,config) VALUES ('s',?,?,'a','x','{}')",
+    shared.page,
+    shared.id,
+  )
+  expect(await state.set(shared, "a", 1, "owner")).toBe(1)
+  expect(await state.merge(shared, "a", "tie", 1, "guest")).toBeFalse()
+  expect(await state.merge(shared, "b", "remote", 12, "guest")).toBeTrue()
+  expect(await state.merge(shared, "a", null, 5, "guest")).toBeTrue()
+  expect(await state.get(shared, "a")).toEqual({ value: null, rev: 5 })
+  expect(await state.delete(shared, "a")).toBe(13)
+  expect(await state.merge(shared, "a", "stale", 12, "guest")).toBeFalse()
+  expect(await state.merge(shared, "b", undefined, 15, "guest")).toBeTrue()
+  expect(await state.merge(shared, "b", false, 14, "guest")).toBeFalse()
+  expect(await state.keys(shared)).toEqual([])
+  expect(await state.set(shared, "b", false, "owner")).toBe(16)
+  await state.acknowledge(shared.page, shared.id, "a", 13)
+  expect(await db.all("SELECT * FROM page_deletes")).toEqual([])
+})

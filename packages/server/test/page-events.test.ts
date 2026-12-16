@@ -164,7 +164,7 @@ test("JSON titles, keys and nested values escape file mentions while preserving 
   const title = "@/path"
   const data = { "@key": ["@file", "mail@example.com", { value: "\\@test" }] }
   const line = pageEventLine(title, { ...event, who: "me@example.org", data })
-  expect(line).toStartWith('[lasso page] "\\u0040/path" (board) pick by me@example.org: ')
+  expect(line).toStartWith('[lasso page] "\\u0040/path" (board) pick by me\\u0040example.org: ')
   const json = line.split(": ")[1]!
   expect(json).not.toContain("@")
   expect(JSON.parse(json)).toEqual(data)
@@ -231,4 +231,18 @@ test("two senders cannot claim the same batch, and a failed claim holds nothing"
   expect((await events.owed()).map((row) => row.seq)).toEqual([3])
   await events.release([1, 2])
   expect(await events.owed()).toHaveLength(3)
+})
+
+test("anonymous bursts have a separate budget from signed guest events", async () => {
+  const { events } = await setup({ deliver: { pick: "now" } })
+  for (let i = 0; i < 64; i++)
+    await events.accept({ ...event, who: "anonymous" }, true, undefined, {
+      slug: "s",
+      audience: "anonymous",
+    })
+  await events.accept({ ...event, who: "guest" }, false, undefined, {
+    slug: "s",
+    audience: "guest",
+  })
+  expect(await events.owed()).toMatchObject([{ who: "guest", data: event.data }])
 })

@@ -4,6 +4,7 @@
   "private": true,
   "workspaces": [
     "packages/protocol",
+    "packages/share",
     "packages/server",
     "packages/ui",
     "packages/chat/*"

@@ -1,0 +1,107 @@
+import { listenToPage, queuePageState } from "../../ui/src/agent/page-bridge.ts"
+const form = document.querySelector("form")!,
+  statusLine = document.querySelector("p")!
+form.addEventListener("submit", async (e) => {
+  e.preventDefault()
+  if (form.hasAttribute("data-confirm")) {
+    try {
+      const response = await fetch(location.href, { method: "POST", redirect: "manual" })
+      if (response.type === "opaqueredirect") location.replace("./")
+      else location.reload()
+    } catch {
+      statusLine.textContent = "Could not connect. Please try again."
+    }
+    return
+  }
+  const email = form.querySelector("input")!.value
+  try {
+    const response = await fetch("_auth/request", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+    })
+    if (!response.ok) throw new Error()
+    statusLine.textContent = "If this address has access, check your email for a link."
+  } catch {
+    statusLine.textContent = "Could not request a link. Please try again."
+  }
+})
+let frame: HTMLIFrameElement | undefined, detach: (() => void) | undefined
+function clear() {
+  detach?.()
+  frame?.remove()
+  frame = undefined
+}
+let attempts = 0,
+  current: WebSocket | undefined
+const send = (m: object) => {
+  if (current?.readyState === WebSocket.OPEN) current.send(JSON.stringify(m))
+}
+function connect() {
+  const url = new URL("_ws", location.href)
+  url.protocol = "wss:"
+  const ws = new WebSocket(url)
+  current = ws
+  const loads = new Map<string, { key: string; scope: string; rev: number; by: string }>()
+  ws.addEventListener("message", (e) => {
+    const m = JSON.parse(e.data)
+    if (m.type === "state.change" && m.load) {
+      const id = "load:" + crypto.randomUUID()
+      loads.set(id, m)
+      send({ lasso: 1, type: "state", op: "get", scope: m.scope, key: m.key, id })
+      return
+    }
+    if (m.type === "state.result" && typeof m.id === "string" && m.id.startsWith("load:")) {
+      const change = loads.get(m.id)
+      loads.delete(m.id)
+      if (change && m.ok && change.rev === m.rev)
+        frame?.contentWindow?.postMessage({ ...change, load: false, value: m.value, lasso: 1 }, "*")
+      return
+    }
+    if (m.type === "hello") {
+      attempts = 0
+      const src = `_p/${m.token}/index.html${m.device ? "?d=" + m.device : ""}`
+      if (frame?.getAttribute("src") === src) return
+      clear()
+      form.hidden = true
+      statusLine.textContent = ""
+      document.title = m.page.title
+      const next = document.createElement("iframe")
+      frame = next
+      next.title = m.page.title
+      next.referrerPolicy = "no-referrer"
+      next.sandbox.value =
+        "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
+      detach = listenToPage(
+        next,
+        { page: m.page.id, id: m.page.id, title: m.page.title, url: "/" + src },
+        (body) => send({ type: "event", lasso: 1, ...JSON.parse(body) }),
+        (request) => {
+          void queuePageState(request.frame, async () =>
+            send({ ...JSON.parse(request.body), id: request.requestId, type: "state", lasso: 1 }),
+          )
+        },
+        m.viewer,
+      )
+      next.src = src
+      document.body.append(next)
+    } else if (["state.result", "state.change", "message"].includes(m.type))
+      frame?.contentWindow?.postMessage({ ...m, lasso: 1 }, "*")
+  })
+  ws.addEventListener("close", (e) => {
+    if (e.code === 4004) {
+      location.reload()
+      return
+    }
+    if (e.code === 4001 || e.code === 4002) {
+      clear()
+      form.hidden = e.code !== 4001
+      statusLine.textContent =
+        e.code === 4001 ? "Use the address that received the invitation." : "Nothing here yet."
+      return
+    }
+    statusLine.textContent = e.code === 4003 ? "Too many connections. Retrying…" : "Reconnecting…"
+    setTimeout(connect, Math.min(30000, 500 * 2 ** attempts++) * (0.5 + Math.random() / 2))
+  })
+}
+if (form.hidden) connect()

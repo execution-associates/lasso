@@ -62,3 +62,30 @@ export function declaredNames(config: PageEventsConfig | undefined): {
   for (const name of Object.keys(config?.fields ?? {})) names.add(name)
   return { names, any: config?.deliver?.["*"] !== undefined }
 }
+
+function trim(
+  value: unknown,
+  fields?: Readonly<Record<string, number>>,
+  depth = 0,
+  limit = 500,
+): unknown {
+  if (typeof value === "string") return Array.from(value).slice(0, Math.max(0, limit)).join("")
+  if (!value || typeof value !== "object") return value
+  if (depth >= 4) return null
+  if (Array.isArray(value))
+    return value.slice(0, 50).map((item) => trim(item, undefined, depth + 1))
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      trim(item, undefined, depth + 1, fields && Object.hasOwn(fields, key) ? fields[key] : 500),
+    ]),
+  )
+}
+export const eventName = /^[a-z][a-z0-9_.-]{0,63}$/
+export function validatedEvent(config: PageEventsConfig, name: string, data: unknown) {
+  const { names, any } = declaredNames(config)
+  if (!any && !names.has(name)) return { accepted: false, reason: "undeclared" } as const
+  if (new TextEncoder().encode(JSON.stringify(data ?? null)).length > 8192)
+    return { accepted: false, reason: "too-large" } as const
+  return { accepted: true, data: trim(data ?? null, config.fields?.[name]) } as const
+}

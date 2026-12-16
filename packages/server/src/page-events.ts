@@ -1,7 +1,7 @@
 import type { Db } from "@lasso/chat-server/pg"
 import { eventBatchBytes, type EventItem, type EventProvider } from "./event-delivery.ts"
 import {
-  declaredNames,
+  validatedEvent,
   defaultDelivery,
   type Delivery,
   type PageEvent,
@@ -10,7 +10,10 @@ import {
 } from "./page-event-types.ts"
 
 type Snapshot = () => Promise<
-  (page: string, id: string) => { title: string | undefined; address: string | undefined }
+  (
+    page: string,
+    id: string,
+  ) => { createdMs?: number | undefined; title: string | undefined; address: string | undefined }
 >
 
 // Db takes scalar parameters. Bind each batch as a single Postgres array literal.
@@ -40,6 +43,7 @@ export interface StoredEvent extends PageEvent {
   until: number
 }
 export interface EventRead {
+  ownerRef?: string | undefined
   page: string
   id?: string
   /** Exclusive sequence cursor. */
@@ -54,25 +58,6 @@ const maxQueuedAge = 24 * 60 * 60 * 1000
 const columns = `seq, page, page_id AS id, name, data, who, at, delivery, state, count, via, until`
 const decode = (row: StoredEvent): StoredEvent => ({ ...row, data: JSON.parse(row.data as string) })
 
-function trim(
-  value: unknown,
-  fields?: Readonly<Record<string, number>>,
-  depth = 0,
-  limit = 500,
-): unknown {
-  if (typeof value === "string") return Array.from(value).slice(0, Math.max(0, limit)).join("")
-  if (!value || typeof value !== "object") return value
-  if (depth >= 4) return null
-  if (Array.isArray(value))
-    return value.slice(0, 50).map((item) => trim(item, undefined, depth + 1))
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      trim(item, undefined, depth + 1, fields && Object.hasOwn(fields, key) ? fields[key] : 500),
-    ]),
-  )
-}
-
 const clean = (text: string) => text.replace(/[\p{Cc}\u2028\u2029]/gu, " ").trim()
 
 // Both editors interpret raw @paths as file mentions. Keep the JSON value intact.
@@ -80,7 +65,7 @@ const promptJson = (json: string) => json.replaceAll("@", "\\u0040")
 
 export function pageEventLine(title: string, event: PageEvent & { count?: number | null }): string {
   const prefix = `[lasso page] ${promptJson(JSON.stringify(clean(title)))} (${clean(event.id)}) ${clean(event.name)}`
-  const who = `by ${clean(event.who)}`
+  const who = `by ${promptJson(clean(event.who))}`
   if (event.count) return `${prefix} ×${event.count} ${who}`
   const data = JSON.stringify(event.data ?? null, (_, value) =>
     typeof value === "string" ? clean(value) : value,
@@ -97,26 +82,30 @@ export class PageEvents implements PageEventSink {
     this.now = deps.now ?? Date.now
   }
 
-  async accept(event: PageEvent): ReturnType<PageEventSink["accept"]> {
+  async accept(
+    event: PageEvent,
+    held = false,
+    count?: number,
+    share?: { slug: string; audience: string },
+  ): ReturnType<PageEventSink["accept"]> {
     const { page, id, name, who } = event
+    const audience = share?.audience ?? "local"
     const config = await this.deps.config(page, id)
     if (!config)
       return {
         accepted: false,
         reason: (await this.deps.title(page, id)) === undefined ? "no-page" : "undeclared",
       }
-    const { names, any } = declaredNames(config)
-    if (!any && !names.has(name)) return { accepted: false, reason: "undeclared" }
-    const raw = JSON.stringify(event.data ?? null)
-    if (Buffer.byteLength(raw) > 8192) return { accepted: false, reason: "too-large" }
+    const checked = validatedEvent(config, name, event.data)
+    if (!checked.accepted) return checked
     const delivery =
-      this.deps.push === false
+      held || this.deps.push === false
         ? "hold"
         : config.deliver && Object.hasOwn(config.deliver, name)
           ? config.deliver[name]!
           : (config.deliver?.["*"] ?? defaultDelivery)
     const state = delivery === "hold" ? "held" : "queued"
-    const data = JSON.stringify(trim(event.data ?? null, config.fields?.[name]))
+    const data = JSON.stringify(checked.data)
     const at = this.now()
     const inserted = await this.db.tx(async () => {
       // Wait out the window before typing its count. A mixed burst takes the most
@@ -127,7 +116,7 @@ export class PageEvents implements PageEventSink {
         who = CASE WHEN who = ? THEN who ELSE 'multiple' END,
         delivery = CASE WHEN delivery = 'hold' OR ? = 'hold' THEN 'hold' WHEN delivery = 'idle' OR ? = 'idle' THEN 'idle' ELSE 'now' END,
         state = CASE WHEN state = 'held' THEN 'held' ELSE ? END
-        WHERE page = ? AND page_id = ? AND burst_end > ? AND state IN ('held','queued')`,
+        WHERE page = ? AND page_id = ? AND burst_end > ? AND state IN ('held','queued') AND audience=?`,
         name,
         who,
         delivery,
@@ -136,20 +125,22 @@ export class PageEvents implements PageEventSink {
         page,
         id,
         at,
+        audience,
       )
       if (merged.changes) return false
       const recent = (await this.db.get<{ n: number; oldest: number }>(
-        `SELECT count(*) AS n, min(at) AS oldest FROM page_events WHERE page = ? AND page_id = ? AND at > ? AND count IS NULL`,
+        `SELECT count(*) AS n, min(at) AS oldest FROM page_events WHERE page = ? AND page_id = ? AND at > ? AND count IS NULL AND audience=?`,
         page,
         id,
         at - 60_000,
+        audience,
       ))!
       const end = recent.n >= 60 ? recent.oldest + 60_000 : 0
       // Keep the sequence across forgets and serialize inserts in cursor order.
       await this.db.run(
         `WITH next AS (UPDATE page_event_sequence SET seq=seq+1 WHERE id=1 RETURNING seq)
-        INSERT INTO page_events (seq,page,page_id,name,data,who,at,delivery,state,count,until,burst_end)
-        VALUES ((SELECT seq FROM next),?,?,?,?,?,?,?,?,?,?,?)`,
+        INSERT INTO page_events (seq,page,page_id,name,data,who,at,delivery,state,count,until,burst_end,audience,share_slug)
+        VALUES ((SELECT seq FROM next),?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         page,
         id,
         name,
@@ -158,9 +149,11 @@ export class PageEvents implements PageEventSink {
         at,
         delivery,
         state,
-        end ? 1 : null,
+        end ? 1 : count && Number.isSafeInteger(count) && count > 0 ? count : null,
         end,
         end,
+        audience,
+        share?.slug ?? null,
       )
       await this.db.run(
         `DELETE FROM page_events WHERE seq IN (
@@ -279,12 +272,13 @@ export class PageEvents implements PageEventSink {
     return result.changes > 0
   }
 
-  async read({ page, id, since, state, limit = 100 }: EventRead): Promise<StoredEvent[]> {
+  async read({ page, id, since, state, ownerRef, limit = 100 }: EventRead): Promise<StoredEvent[]> {
     // A data-changing CTE shares the SELECT's snapshot: callers see the pre-pull state.
     const rows = await this.db.tx(() =>
       this.db.all<StoredEvent>(
         `WITH picked AS (
       SELECT ${columns} FROM page_events WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND seq > ? AND (?::text IS NULL OR state = ?)
+      AND (?::text IS NULL OR share_slug IS NULL OR EXISTS(SELECT 1 FROM shares WHERE slug=share_slug AND owner_ref=? AND status<>'deleting'))
       ORDER BY ${since === undefined ? "CASE WHEN state = 'held' THEN 0 ELSE 1 END, seq DESC" : "seq"} LIMIT ?),
       pulled AS (UPDATE page_events SET state='delivered',via='pull',until=0 WHERE seq IN (
         SELECT seq FROM picked WHERE state='held' OR (?::int = 1 AND state='queued')))
@@ -295,6 +289,8 @@ export class PageEvents implements PageEventSink {
         since ?? 0,
         state,
         state,
+        ownerRef,
+        ownerRef,
         Math.min(1000, Math.max(0, Math.floor(limit))),
         this.deps.push === false,
       ),
@@ -304,7 +300,7 @@ export class PageEvents implements PageEventSink {
 
   async forget(page: string, id?: string): Promise<void> {
     await this.db.run(
-      "DELETE FROM page_events WHERE page = ? AND (?::text IS NULL OR page_id = ?)",
+      "DELETE FROM page_events e WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.page=e.page AND s.page_id=e.page_id AND s.status<>'deleting')",
       page,
       id,
       id,
@@ -329,6 +325,7 @@ export class PageEvents implements PageEventSink {
         seq: row.seq,
         key: row.page,
         address: target.address,
+        createdMs: target.createdMs,
         line: Buffer.byteLength(line) > eventBatchBytes ? shortLine : line,
         shortLine,
         mode: row.delivery === "now" ? "now" : "idle",

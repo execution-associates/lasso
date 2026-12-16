@@ -8,6 +8,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+(cd packages/share && bun run build) || exit 1
 what=${1:-all}
 case "$what" in check | test | all) ;; *)
   echo "usage: $0 [check|test|all]" >&2
@@ -31,6 +32,7 @@ job() {
   names+=("$name")
 }
 
+job check tsc-share '(cd packages/share && bun run check)'
 job check tsc-server '(cd packages/server && bunx tsc -p .)'
 job check tsc-ui '(cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)'
 job check tsc-chat '(cd packages/chat && bunx tsc -p .)'
@@ -39,6 +41,7 @@ job check lint 'bunx oxlint && bunx oxfmt --check && test -z "$(gofmt -l relay)"
 # The first test in a run to open a database builds the template every test's
 # database is loaded from (initdb and every migration, a few seconds), and the
 # jobs here run at once: bun's 5 s per test is too short for that one.
+job test test-share '(cd packages/share && bun run test)'
 job test test-server 'bun test --timeout 20000 packages/server'
 job test test-chat 'bun test --timeout 20000 packages/chat'
 # The same on a Postgres server (scripts/sandbox-postgres.sh), where

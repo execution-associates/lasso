@@ -320,6 +320,15 @@ export const agentViewLimit = 500
 
 const uiStateKey = "ui_state"
 
+/** Publishing survives closing the tab. The saved source also identifies the event recipient. */
+export async function sharedPage(store: Db, page: string, id: string) {
+  const row = await store.get<{ source: string | null }>(
+    "SELECT source FROM shares WHERE page=? AND page_id=? AND status<>'deleting'",
+    page,
+    id,
+  )
+  return row?.source ? (JSON.parse(row.source) as PaneKeptPage) : undefined
+}
 export const readUiState = async (store: Db): Promise<UiState> => {
   const row = await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", uiStateKey)
   if (!row) return { folded: {} }

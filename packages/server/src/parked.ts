@@ -25,6 +25,7 @@ export function withArchiveNote(argv: Array<string>): void {
   else argv.push("--append-system-prompt", archiveNote)
 }
 
+import { ownerIdentity } from "./page-owner.ts"
 interface Row {
   id: number
   title: string
@@ -71,13 +72,21 @@ export class ParkedAgents {
   ): Promise<Parked | undefined> {
     if (terminal.labels["lasso.kind"] !== "agent" || !terminal.cwd) return undefined
     const slash = terminal.address.indexOf("/")
+    const identity = ownerIdentity(terminal)
+    const sharing = await this.db.get(
+      "SELECT 1 FROM shares WHERE owner_ref=? UNION ALL SELECT 1 FROM share_requests WHERE owner_ref=? LIMIT 1",
+      identity,
+      identity,
+    )
     const row = await this.db.get<Row>(
       `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
       terminal.cwd,
       slash >= 0 ? terminal.address.slice(0, slash) : null,
-      JSON.stringify(terminal.labels),
+      JSON.stringify(
+        sharing ? { ...terminal.labels, "lasso.shareOwner": identity } : terminal.labels,
+      ),
       terminal.status?.msg ?? null,
       this.now(),
       session?.id ?? null,
