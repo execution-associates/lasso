@@ -54,10 +54,10 @@ describe("Settings › Cloudflare", () => {
         }),
       )
       s.expect(button("Find accounts")).toHaveAttribute("aria-busy", false)
-      s.click(button("Check permissions"))
-      s.expect(button("Check permissions")).toHaveAttribute("aria-busy", "true")
+      s.click(button("Check permissions for Example (a)"))
+      s.expect(button("Check permissions for Example (a)")).toHaveAttribute("aria-busy", "true")
       s.expect(button("Refresh")).toHaveAttribute("aria-busy", false)
-      s.expect(button("Remove")).toBeDisabled()
+      s.expect(button("Remove Example (a)")).toBeDisabled()
       s.resolve(
         Run,
         CloudflareMessage.Checked({
@@ -109,7 +109,7 @@ describe("Settings › Cloudflare", () => {
       s.expect(Locator.text("Unexpected provider response")).toBeAbsent()
       s.expect(Locator.text("Sharing failed. Refresh and try again.")).toExist()
       s.expect(HtmlLocator.role("button", { name: "Find accounts" })).toBeAbsent()
-      s.click(HtmlLocator.role("button", { name: "Unshare" })).resolve(
+      s.click(HtmlLocator.role("button", { name: "Unshare Closed board (owner)" })).resolve(
         Run,
         CloudflareMessage.Loaded({ ...data, all: [{ ...data.all[0]!, status: "deleting" }] }),
       )
@@ -118,7 +118,7 @@ describe("Settings › Cloudflare", () => {
           "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
         ),
       ).toExist()
-      s.expect(HtmlLocator.role("button", { name: "Unshare" })).toBeDisabled()
+      s.expect(HtmlLocator.role("button", { name: "Unshare Closed board (owner)" })).toBeDisabled()
       s.expect(Locator.text("Stop retries…")).toExist()
       s.click(HtmlLocator.role("button", { name: "Forget it here" })).resolve(
         Run,

@@ -193,8 +193,8 @@ describe("Share Page", () => {
       s.expect(HtmlLocator.role("textbox", { name: "Email" })).toHaveAttribute("autofocus", "")
       s.expect(Locator.text("· Opened")).toExist()
       s.expect(button("Sign everyone out")).toExist()
-      s.click(button("Remove")).expectExact(loadShares)
-      s.expect(button("Remove")).toHaveAttribute("aria-busy", "true")
+      s.click(button("Remove a@example.test")).expectExact(loadShares)
+      s.expect(button("Remove a@example.test")).toHaveAttribute("aria-busy", "true")
       s.expect(button("Save changes")).toBeDisabled()
       s.expect(button("Save changes")).toHaveAttribute("aria-busy", false)
       assert.deepEqual(

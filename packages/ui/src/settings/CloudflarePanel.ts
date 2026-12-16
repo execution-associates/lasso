@@ -212,12 +212,21 @@ export const CloudflarePanel = Html.component({
                   h.p.class("font-mono text-12 text-muted wrap-anywhere").children(a.id),
                 ),
               m.local &&
-                Button(h, { label: "Check permissions", pending: m.busy === "inspect" + a.id })
+                Button(h, {
+                  label: "Check permissions",
+                  ariaLabel: `Check permissions for ${a.label} (${a.id})`,
+                  pending: m.busy === "inspect" + a.id,
+                })
                   .disabled(!!m.busy)
                   .on("click", M.Submit({ action: "inspect", id: a.id })),
               m.local &&
                 !a.access &&
-                Button(h, { label: "Remove", kind: "quiet", pending: m.busy === "remove" + a.id })
+                Button(h, {
+                  label: "Remove",
+                  ariaLabel: `Remove ${a.label} (${a.id})`,
+                  kind: "quiet",
+                  pending: m.busy === "remove" + a.id,
+                })
                   .disabled(!!m.busy)
                   .on("click", M.Submit({ action: "remove", id: a.id })),
             ),
@@ -351,6 +360,7 @@ export const CloudflarePanel = Html.component({
               Button(h, {
                 kind: "danger",
                 label: "Unshare",
+                ariaLabel: `Unshare ${r.title || r.url} (${r.page})`,
                 pending: m.busy === "unshare" + r.slug,
               })
                 .disabled(!!m.busy || r.status === "deleting")

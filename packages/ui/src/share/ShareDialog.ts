@@ -578,6 +578,7 @@ export const ShareDialog = Html.component({
                                   ),
                                 Button(h, {
                                   label: "Send again",
+                                  ariaLabel: `Send again to ${email}`,
                                   kind: "quiet",
                                   pending: m.busy === "resend" + email,
                                 })
@@ -585,6 +586,7 @@ export const ShareDialog = Html.component({
                                   .on("click", M.Save({ action: "resend", email })),
                                 Button(h, {
                                   label: "Remove",
+                                  ariaLabel: `Remove ${email}`,
                                   kind: "quiet",
                                   pending: m.busy === "save" + email,
                                 })
