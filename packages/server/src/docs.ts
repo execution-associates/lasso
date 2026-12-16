@@ -1,5 +1,5 @@
 import type { Db } from "@lasso/chat-server/pg"
-import { validateBlocks, markdownOf } from "@lasso/docs"
+import { validateBlocks, markdownOf, validateGuestUpdate } from "@lasso/docs"
 import { randomBytes } from "node:crypto"
 import * as Y from "yjs"
 import {
@@ -373,7 +373,13 @@ export class DocStore {
         else result.set(id, { ...stale, projectionStale: true })
       }
     }
-    return [...result.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const shares = await this.db.all<{ page_id: string }>(
+      `SELECT page_id FROM shares WHERE page='@docs' AND status<>'deleting' AND config::jsonb->>'visibility' IN ('public','people')`,
+    )
+    const shared = new Set(shares.map((row) => row.page_id))
+    return [...result.values()]
+      .map((row) => ({ ...row, shared: shared.has(row.id) }))
+      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
   async create(input: { title: string; by: string; agent?: string | null; text?: string }) {
     this.requireWriter()
@@ -516,7 +522,7 @@ export class DocStore {
     })
   }
   async leave(id: string, editor = true, session?: symbol) {
-    if (!this.writer) return
+    if (!this.writer || this.closing) return
     return this.serial(id, async () => {
       const live = this.live.get(id)
       if (!live || !live.peers || (session !== undefined && session !== live.session)) return
@@ -541,11 +547,25 @@ export class DocStore {
       })
     }, delay)
   }
-  async apply(id: string, update: Uint8Array, by: string, source?: unknown) {
+  async apply(
+    id: string,
+    update: Uint8Array,
+    by: string,
+    source?: unknown,
+    authorizeGuest?: () => Promise<boolean>,
+  ) {
     this.requireWriter()
     checkBinary(update)
     return this.serial(id, async () => {
       const live = await this.load(id)
+      if (authorizeGuest) {
+        if (!(await authorizeGuest())) throw new DocError("Guest access changed", 403)
+        try {
+          validateGuestUpdate(live.doc, update).destroy()
+        } catch {
+          throw new DocError("Invalid guest update")
+        }
+      }
       const changes: Uint8Array[] = []
       const capture = (data: Uint8Array) => changes.push(data)
       const doc = live.doc
@@ -655,6 +675,15 @@ export class DocStore {
         update: data,
         fragment: doc.getXmlFragment("rich"),
       })
+    })
+  }
+
+  // A relay may discard an edit only after its binary revision is durable.
+  async persist(id: string) {
+    this.requireWriter()
+    return this.serial(id, async () => {
+      const live = await this.load(id)
+      if (live.saved !== live.revision) await this.save(live, "binary")
     })
   }
 

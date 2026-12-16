@@ -6,7 +6,7 @@ import { Markdown, MarkdownManager } from "@tiptap/markdown"
 import type { Node } from "@tiptap/pm/model"
 import StarterKit from "@tiptap/starter-kit"
 import { prosemirrorToYDoc, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap"
-import type * as Y from "yjs"
+import * as Y from "yjs"
 
 export { initProseMirrorDoc, updateYFragment } from "@tiptap/y-tiptap"
 export type { Node as RichNode } from "@tiptap/pm/model"
@@ -105,4 +105,39 @@ export {
 // so a socket edit need not walk every other paragraph.
 export function validateBlocks(nodes: Y.XmlElement[]) {
   return validateFragment({ toArray: () => nodes } as Y.XmlFragment)
+}
+
+export { validPresence, stampGuestAwareness } from "./presence.ts"
+
+/** Test a guest transaction on an isolated replica. Yjs can mutate before
+ * throwing, and unresolved dependencies could surface in a later writer's edit. */
+export function validateGuestUpdate(doc: Y.Doc, update: Uint8Array) {
+  const maxState = 4 * 1024 * 1024
+  if (!update.length || update.length > maxState) throw Error("Invalid Doc update size")
+  const copy = new Y.Doc()
+  try {
+    const rich = copy.getXmlFragment("rich")
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
+    Y.applyUpdate(copy, update)
+    if (
+      copy.store.pendingStructs ||
+      copy.store.pendingDs ||
+      copy.share.size !== 1 ||
+      !rich.length ||
+      Y.encodeStateAsUpdate(copy).length > maxState
+    )
+      throw Error("Invalid Doc state")
+    const node = validateFragment(rich)
+    const text = markdownOf(node)
+    if (
+      node.textContent.includes("\0") ||
+      text.includes("\0") ||
+      new TextEncoder().encode(text).length > 512 * 1024
+    )
+      throw Error("Invalid Doc text")
+    return copy
+  } catch (error) {
+    copy.destroy()
+    throw error
+  }
 }

@@ -1,4 +1,5 @@
 import {
+  validPresence,
   Awareness,
   applyAwarenessUpdate,
   encodeAwarenessUpdate,
@@ -16,6 +17,7 @@ export const awarenessRate = 60
 export interface DocSocketData {
   readonly doc: string
   readonly caller: string
+  readonly relay?: boolean
   // Bun can deliver a message or a close while the initial database read is pending.
   ready?: Promise<void>
   editor?: boolean
@@ -55,37 +57,6 @@ function send(peer: DocSocketLike, message: string | Uint8Array) {
     stop(peer, 1012, "send failed, reconnect")
   }
 }
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-const natural = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-const validId = (value: unknown) =>
-  record(value) && natural(value.client) && value.client <= 0xffffffff && natural(value.clock)
-function position(value: unknown) {
-  return (
-    record(value) &&
-    (value.type == null ? value.tname === "rich" : value.tname == null && validId(value.type)) &&
-    (value.item == null || validId(value.item)) &&
-    (value.assoc === undefined || Number.isSafeInteger(value.assoc))
-  )
-}
-function validPresence(value: unknown) {
-  if (!record(value)) return false
-  const { user, cursor } = value
-  if (
-    !record(user) ||
-    typeof user.name !== "string" ||
-    user.name.length > 100 ||
-    !user.name.trim() ||
-    typeof user.color !== "string" ||
-    !/^#[0-9a-f]{6}$/i.test(user.color)
-  )
-    return false
-  // y-tiptap publishes null on blur. Both ends of a visible selection must
-  // be complete relative positions before another editor can render it.
-  return cursor == null || (record(cursor) && position(cursor.anchor) && position(cursor.head))
-}
-
 export class DocSockets {
   private readonly peers = new Map<string, Set<DocSocketLike>>()
   constructor(
@@ -117,6 +88,7 @@ export class DocSockets {
     })
   }
   private level({ data }: DocSocketLike) {
+    if (data.relay) return "view"
     const level = this.access.levelOf(data.caller, data.doc)
     return !this.docs.writer && canEdit(level) ? "view" : level
   }
@@ -194,8 +166,9 @@ export class DocSockets {
             if ([...state.states.values()].some((value) => !validPresence(value)))
               return stop(socket, 1007, "invalid awareness state")
             if (
-              state.meta.size > 9 ||
-              encodeAwarenessUpdate(state, [...state.states.keys()]).length > awarenessLimit
+              state.meta.size > (data.relay ? 1025 : 9) ||
+              (!data.relay &&
+                encodeAwarenessUpdate(state, [...state.states.keys()]).length > awarenessLimit)
             )
               return stop(socket, 1009, "too much awareness state")
             // Set order is connection order. The newer stream owns the ID,
@@ -239,10 +212,11 @@ export class DocSockets {
       presence.since = now
       presence.count = 0
     }
-    if (++presence.count > awarenessRate) return
+    if (++presence.count > (data.relay ? awarenessRate * 64 : awarenessRate)) return
     try {
       applyAwarenessUpdate(presence.state, payload, socket)
-      if (presence.state.meta.size > 9) stop(socket, 1009, "too many awareness clients")
+      if (presence.state.meta.size > (data.relay ? 1025 : 9))
+        stop(socket, 1009, "too many awareness clients")
     } catch {
       stop(socket, 1007, "invalid awareness frame")
     }

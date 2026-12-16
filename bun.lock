@@ -60,6 +60,7 @@
         "@tiptap/pm": "3.35.2",
         "@tiptap/starter-kit": "3.35.2",
         "@tiptap/y-tiptap": "3.3.2",
+        "lib0": "0.2.121",
         "y-protocols": "1.0.7",
         "yjs": "13.6.33",
       },
@@ -89,6 +90,11 @@
     },
     "packages/share": {
       "name": "@lasso/share",
+      "dependencies": {
+        "@lasso/docs": "workspace:*",
+        "lib0": "0.2.121",
+        "yjs": "13.6.33",
+      },
       "devDependencies": {
         "@cloudflare/workers-types": "^5.20261214.1",
         "mime-db": "^1.54.0",
