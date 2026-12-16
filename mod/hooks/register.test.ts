@@ -1009,14 +1009,20 @@ describe("the unsent prompt", () => {
     expect(w.drafts?.results).toEqual([{ id: "read", status: "ok", text: "new draft", cursor: 4 }])
   })
 
-  test("a session that ends in a long poll makes no next one", async ($, on) => {
+  test("a session that ends in a long poll cannot clear the draft or poll again", async ($, on) => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
     const w = world(on, {
       ...AGENT,
-      drafts: { box: { text: "", cursor: 0 }, polls: [], results: [], fills: [], gate },
+      drafts: {
+        box: { text: "keep", cursor: 4 },
+        polls: [{ id: "late", expected: "keep", text: "", cursor: 0 }],
+        results: [],
+        fills: [],
+        gate,
+      },
     })
     await start($)
     await settle()
@@ -1025,6 +1031,7 @@ describe("the unsent prompt", () => {
     release()
     await settle()
     expect(polls(w).length).toBe(1)
+    expect(w.drafts?.fills).toEqual([])
     expect(w.drafts?.results).toEqual([])
   })
 })

@@ -2,6 +2,9 @@
 type Job = { id: string; expected?: string; text?: string; cursor?: number }
 type Reply = { status: "ok" | "conflict" | "unavailable"; text: string; cursor: number }
 const unavailable: Reply = { status: "unavailable", text: "", cursor: 0 }
+const POLL_MS = 20_000
+const EXCHANGE_MS = 5000
+const FIRST_CONTACT_MS = 400
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } })
 
@@ -20,22 +23,40 @@ export class Drafts {
     })
   }
   private readonly listeners = new Map<string, (job?: Job) => void>()
+  // A live editor is briefly between polls after every timeout and every reply.
+  private readonly recent = new Map<string, NodeJS.Timeout>()
   private readonly pending = new Map<
     string,
-    { job: Job; delivered: boolean; finish: (reply: Reply) => void }
+    { job: Job; delivered: boolean; timer: NodeJS.Timeout; finish: (reply: Reply) => void }
   >()
 
   private listen(terminal: string, signal: AbortSignal): Promise<Response> {
     // Two copies (e.g. during plugin reload) must not wake each other's poll in a loop.
     if (this.listeners.has(terminal)) return Promise.resolve(json({}, 409))
+    if (signal.aborted) return Promise.resolve(json({}))
+    const recent = this.recent.get(terminal)
+    if (recent) recent.refresh()
+    else {
+      this.recent.set(
+        terminal,
+        setTimeout(() => this.recent.delete(terminal), POLL_MS + EXCHANGE_MS).unref(),
+      )
+    }
     const pending = this.pending.get(terminal)
-    if (pending && !pending.delivered && !signal.aborted) {
+    if (pending && !pending.delivered) {
+      // The first-contact cutoff is for finding the editor, not reading it.
+      clearTimeout(pending.timer)
+      pending.timer = setTimeout(() => pending.finish(unavailable), EXCHANGE_MS)
       pending.delivered = true
       return Promise.resolve(json(pending.job))
     }
     const { promise, resolve } = Promise.withResolvers<Response>()
-    const abort = () => finish()
-    const timer = setTimeout(abort, 20_000)
+    const abort = () => {
+      clearTimeout(this.recent.get(terminal))
+      this.recent.delete(terminal)
+      finish()
+    }
+    const timer = setTimeout(() => finish(), POLL_MS)
     const finish = (job?: Job) => {
       clearTimeout(timer)
       signal.removeEventListener("abort", abort)
@@ -44,7 +65,6 @@ export class Drafts {
     }
     this.listeners.set(terminal, finish)
     signal.addEventListener("abort", abort, { once: true })
-    if (signal.aborted) abort()
     return promise
   }
 
@@ -53,15 +73,18 @@ export class Drafts {
     if (this.pending.has(terminal)) return Promise.resolve({ ...unavailable, status: "conflict" })
     const { promise, resolve } = Promise.withResolvers<Reply>()
     const finish = (reply: Reply) => {
-      clearTimeout(timer)
+      clearTimeout(pending.timer)
       this.pending.delete(terminal)
       resolve(reply)
     }
-    // Claude can throttle the next poll between read, clear and an immediate
-    // Send. Only a first contact with no known editor needs a short cutoff.
-    const connected = listener || job.text === "" || this.cleared.has(terminal)
-    const timer = setTimeout(() => finish(unavailable), connected ? 5000 : 400)
-    this.pending.set(terminal, { job, delivered: !!listener, finish })
+    const connected = this.recent.has(terminal) || job.text === "" || this.cleared.has(terminal)
+    const pending = {
+      job,
+      delivered: !!listener,
+      finish,
+      timer: setTimeout(() => finish(unavailable), connected ? EXCHANGE_MS : FIRST_CONTACT_MS),
+    }
+    this.pending.set(terminal, pending)
     listener?.(job)
     return promise
   }

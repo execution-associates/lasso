@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, test, vi } from "bun:test"
 import { Drafts } from "../src/drafts.ts"
 
 const bridge = () => {
@@ -27,6 +27,30 @@ test("only the matching local editor can take and answer a draft request", async
   expect((await call("mine/result", response)).status).toBe(200)
   expect(await (await read).json()).toEqual({ text: "a\nb", cursor: 1, status: "ok" })
   expect((await call("mine/result", response)).status).toBe(409)
+})
+
+test("a known editor between polls gets time to rejoin and answer a new read", async () => {
+  const call = bridge()
+  const text = "see /home/me/.lasso/uploads/dropped-files/shot.png here"
+  const response = { text, cursor: 4, status: "ok" }
+  vi.useFakeTimers()
+  try {
+    for (const delay of [300, 1000]) {
+      const read = call("t1")
+      // Another read sees the pending request, so its discovery clock has started.
+      expect(await (await call("t1")).json()).toMatchObject({ status: "conflict" })
+      vi.advanceTimersByTime(delay)
+      const job = await Promise.race([call("mine"), read])
+      const { id } = (await job.json()) as { id?: string }
+      expect(id).toBeString()
+      // Once found, even the first editor has time to answer.
+      vi.advanceTimersByTime(1000)
+      expect((await call("mine/result", { id, ...response })).status).toBe(200)
+      expect(await (await read).json()).toEqual(response)
+    }
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test("a conditional clear can wait for the next poll, never overriding a concurrent edit", async () => {
