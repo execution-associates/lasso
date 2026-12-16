@@ -1429,7 +1429,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   // Migrate the shared palette without changing unrelated settings.
   writeFileSync(
     join(ompHome, "config.yml"),
-    "defaultThinkingLevel: high\ntheme:\n  dark: lasso\n  light: lasso\ntodo:\n  enabled: true\n",
+    "defaultThinkingLevel: high\r\ntodo:\r\n  enabled: true\r\ntheme:\r\n  dark: lasso\r\n  light: lasso",
   )
   const { tool, runs } = await world({ claudeHome, ompHome })
   const ompFile = (scheme: string) =>

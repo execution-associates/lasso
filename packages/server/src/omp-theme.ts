@@ -120,9 +120,9 @@ export const ompTheme = (scheme: Scheme, picked?: ThemeFile): string => {
 /** Replace only the theme block, leaving the rest of config.yml as it was. */
 export const pinnedConfig = (text: string): string => {
   const block = `theme:\n  dark: ${names.dark}\n  light: ${names.light}\n`
-  const at = /^theme:.*\n(?:[ \t]+.*\n|[ \t]*\n)*/m
-  if (at.test(text)) return text.replace(at, block)
-  return `${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${block}`
+  const config = text === "" || text.endsWith("\n") ? text : `${text}\n`
+  const at = /^theme:[^\n]*\n(?:[ \t]+[^\n]*\n|\r?\n)*/m
+  return at.test(config) ? config.replace(at, block) : config + block
 }
 
 const pinned = (text: string): boolean => {
