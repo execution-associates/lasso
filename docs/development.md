@@ -439,6 +439,104 @@ granted to each caller.
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
 - `docs/spikes`: measurements behind decisions.
 
+## Collaborative Docs
+
+The source of truth is a `Y.Doc` with one `Y.XmlFragment` named `rich`.
+`@lasso/docs` supplies `richExtensions()`, `schema`, `parseMarkdown(text)`
+(a checked ProseMirror node), `fromParsed(node)` (a Y.Doc), `toMarkdown(fragment)`
+and `blocksOf(fragment)` (an array of `{type, text}` for text blocks, including
+nested paragraphs). The server and browser use the same schema. A browser may
+pass its own extended Image to `richExtensions` for a `page:` node view.
+
+### Connecting an editor
+
+Open `/ws/docs/<id>` on the same origin as `/api`. The local and Access
+listeners check the request before the upgrade. `doc-access.ts` gives the
+admitted owner `manage`. A peer with `view` can send awareness. Only `edit`
+and `manage` can submit document changes. The server sends JSON
+`{"type":"hello","level":"manage","revision":1}` with the actual level and
+revision, then a binary frame containing the full state. Each binary frame
+starts with one byte, followed directly by the payload.
+
+- `0` carries a Yjs v1 update. Apply the initial state to a fresh `Y.Doc`
+  before creating the editor. Use `...richExtensions()` and
+  `Collaboration.configure({document: ydoc, field: "rich"})`. Set `editable`
+  from the level. Send local `update` events and apply incoming updates with
+  `Y.applyUpdate(ydoc, bytes, provider)`, ignoring that origin on send. The
+  server forwards updates to every other peer and sends agent edits to all.
+  JSON `{type:"refused",reason}` signals a rejected edit. Reconnect with a
+  fresh replica to discard the rejected local state.
+- `1` carries ephemeral `y-protocols/awareness` bytes. Create
+  `new Awareness(ydoc)` and give `CollaborationCaret` a provider with that
+  `awareness` property. Encode the added, updated and removed client IDs with
+  `encodeAwarenessUpdate` and apply incoming bytes with `applyAwarenessUpdate`
+  using the same origin guard. Announce local state on connection, clear it
+  on departure and destroy the awareness instance on teardown. The server
+  only relays these frames. Peers expire stale presence locally.
+
+Use one copy of Yjs 13.6.33 with y-protocols 1.0.7, Tiptap 3.35.2 and
+`@tiptap/y-tiptap` 3.3.2. The shared schema disables StarterKit undo/redo so
+Collaboration owns history.
+
+### HTTP and agent actions
+
+The owner's `/mcp`, the mod and the omp extension expose the same actions.
+Routes below are relative to `/api/docs`. In tool arguments `id` names the
+Doc and `at` is a snapshot number. `revision` identifies a body revision.
+
+| Action                         | HTTP                                  | Arguments besides id                          |
+| ------------------------------ | ------------------------------------- | --------------------------------------------- |
+| `list_docs`                    | GET                                   | `query?`, `archived?`                         |
+| `create_doc`                   | POST                                  | `title`, `kind?: "doc"`, `text?`, `terminal?` |
+| `read_doc`                     | GET `/:id`                            | `at?`                                         |
+| `update_doc`                   | PATCH `/:id`                          | `title?`, `text?`, `revision?`, `terminal?`   |
+| `archive_doc`, `unarchive_doc` | POST `/:id/archive`, `/:id/unarchive` |                                               |
+| `delete_doc`                   | DELETE `/:id`                         |                                               |
+| `list_doc_history`             | GET `/:id/history`                    |                                               |
+| `restore_doc`                  | POST `/:id/restore`                   | `at`                                          |
+
+Single-Doc responses are `{doc}` with `id`, `kind`, `title`, `createdBy`,
+`agent` (creating terminal or null), `createdAt`, `updatedAt`, `archived`,
+`owner`, `level`, `url`, canonical Markdown `text` and `revision`. The list
+returns `{docs}` with `excerpt` in place of `text` and `revision`. Every query
+word must occur in the title or body. `archived=true` selects only archived
+Docs, which remain accessible by id. Delete returns `{ok:true}` and keeps
+rows for history. History returns `{kind:"doc",snapshots:[{n,revision,by,at,reason}]}`
+oldest first. Restore writes the snapshot's Markdown as a new edit.
+
+Submit the entire Markdown with the revision read. Omitting the revision
+uses the latest state. An identical projection leaves the body untouched.
+`docs-merge.ts` aligns equal top-level blocks, preserving attributes such as
+image width. It reconciles changes on a fork at the supplied revision with
+`updateYFragment` and applies the transaction's update to the current state.
+Separate blocks merge. Two edits in one block, including a type change or
+deletion against an edit, conflict. A future revision or one older than the
+checkpoint also conflicts. HTTP 409 includes `{error,current:{text,revision}}`.
+Reapply the intended change to that text and retry with its revision.
+
+Markdown is limited to 4 MiB. Parsing runs in `docs-worker.ts` from 32 KiB
+upward. Empty input yields one empty paragraph. Inline HTML stays literal.
+Put images in their own blocks separated by blank lines. `![Title](page:<id>)`
+represents a Page reference. Data URIs are refused.
+
+### Persistence and changes
+
+`schema.ts` creates `docs` (metadata, searchable Markdown projection, binary
+checkpoint and its revision), `doc_updates` (ordered bytea batches with lengths
+for each revision) and `doc_snapshots` (numbered canonical Markdown). `docs.ts`
+serializes work per Doc. Socket updates take effect immediately and flush in
+one transaction about every 300 ms, on last editor departure and on graceful
+shutdown. A crash can lose unflushed changes. Above 256 tail updates the
+store checkpoints all but the latest 128. Snapshot history survives compaction.
+Snapshots cover creation, restores, changed content before and after writes,
+five-minute intervals during editing and the last editor leaving.
+
+`DocStore.onChange((id, event) => ...)` returns an unsubscribe function.
+`event.by` identifies the writer, `origin` is `create`, `socket`, `api`,
+`restore` or `delete`, and `revision` names the state. Read
+`blocksOf(event.fragment)` synchronously. `source` identifies the sending
+socket for echo suppression. Agent authorship is metadata and grants no access.
+
 ## Scheduled commands
 
 On the admin `/mcp` endpoint, call `schedule_command` with one of these argument sets.

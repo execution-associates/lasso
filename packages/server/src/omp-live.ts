@@ -3,6 +3,7 @@
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
 import asks from "./omp-asks.js" with { type: "text" }
 import extension from "./omp-extension.js" with { type: "text" }
 import type { LiveRead } from "./tap.ts"
@@ -15,7 +16,9 @@ export async function prepareOmpExtension(home = process.env.HOME ?? homedir()):
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const path = join(dir, "lasso.js")
   const temp = `${path}.${crypto.randomUUID()}`
-  await writeFile(temp, `${asks}\n${extension}`, { mode: 0o600 })
+  await writeFile(temp, `const DOC_TOOLS = ${JSON.stringify(DOC_TOOLS)}\n${asks}\n${extension}`, {
+    mode: 0o600,
+  })
   await rename(temp, path)
   return path
 }

@@ -329,6 +329,18 @@ const settle = () => new Promise((resolve) => setTimeout(() => resolve(undefined
 const paths = (sent: Sent[]) => sent.map((one) => `${one.method} ${one.url}`)
 
 describe("finding lasso", () => {
+  test("Doc writes use this session's terminal and send the complete revision", async ($, on) => {
+    const w = world(on, { env: { HC_TERMINAL_ID: "t37" } })
+    await start($)
+    await settle()
+    await $.tool.run({ tool: "mcp__lasso__update_doc", id: "doc_A", revision: 8, text: "# Plan" })
+    expect(w.sent.find((one) => one.url.endsWith("/api/docs/doc_A"))).toEqual({
+      method: "PATCH",
+      url: `${LOOPBACK}/api/docs/doc_A`,
+      headers: { "content-type": "application/json", "x-lasso-terminal": "t37" },
+      body: { revision: 8, text: "# Plan", terminal: "t37" },
+    })
+  })
   test("page_events reads and changes delivery as this session", async ($, on) => {
     const w = world(on)
     await start($)
@@ -371,6 +383,15 @@ describe("finding lasso", () => {
       "send_page",
       "page_events",
       "page_state",
+      "list_docs",
+      "create_doc",
+      "read_doc",
+      "update_doc",
+      "delete_doc",
+      "archive_doc",
+      "unarchive_doc",
+      "list_doc_history",
+      "restore_doc",
     ])
     const composed = await $.prompt.compose({
       model: "claude-haiku-5-5",

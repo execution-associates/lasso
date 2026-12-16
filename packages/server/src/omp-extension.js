@@ -231,6 +231,52 @@ function registerPages(pi, url, terminal, sessionId) {
   )
 }
 
+// DOC_TOOLS is embedded alongside this source by prepareOmpExtension.
+function registerDocs(pi, url, terminal) {
+  const z = pi.zod
+  for (const { name, description, inputSchema, method, path } of DOC_TOOLS) {
+    const shape = {}
+    for (const [key, field] of Object.entries(inputSchema.properties)) {
+      const schema = field.enum
+        ? z.enum(field.enum)
+        : field.type === "integer"
+          ? z.number()
+          : z[field.type]()
+      shape[key] = inputSchema.required.includes(key) ? schema : schema.optional()
+    }
+    pi.registerTool({
+      name,
+      label: name.replaceAll("_", " "),
+      description,
+      parameters: z.object(shape),
+      loadMode: "essential",
+      ...(method === "GET" ? { approval: "read" } : {}),
+      async execute(_id, params, signal) {
+        const id = String(params.id ?? "").trim()
+        if (path.includes(":id") && !/^doc_[A-Za-z0-9_-]{1,64}$/.test(id))
+          throw new Error("Expected a Doc id from list_docs")
+        const target = new URL(`${url.replace(/\/+$/, "")}/api/${path.replace(":id", id)}`)
+        const fields = {}
+        for (const key of Object.keys(shape)) {
+          if (key === "id" || params[key] === undefined) continue
+          if (method === "GET") target.searchParams.set(key, String(params[key]))
+          else fields[key] = params[key]
+        }
+        if (name === "create_doc" || name === "update_doc") fields.terminal = terminal
+        const timeout = AbortSignal.timeout(15000)
+        const response = await fetch(target, {
+          method,
+          redirect: "error",
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          headers: { "content-type": "application/json", "x-lasso-terminal": terminal },
+          ...(method === "GET" ? {} : { body: JSON.stringify(fields) }),
+        })
+        return { content: [{ type: "text", text: await response.text() }], isError: !response.ok }
+      },
+    })
+  }
+}
+
 export default function lasso(pi) {
   const terminal = process.env.HC_TERMINAL_ID
   const url = process.env.LASSO_URL
@@ -243,6 +289,7 @@ export default function lasso(pi) {
       .replace(/\.jsonl$/, "")
   registerOmpAsks(pi, url, terminal, sessionId)
   registerPages(pi, url, terminal, sessionId)
+  registerDocs(pi, url, terminal)
   registerDrafts(pi, url, terminal)
 
   let server

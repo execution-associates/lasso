@@ -50,6 +50,15 @@ const boot = async (editor: Editor, options: Options = {}) => {
     async fetch(request) {
       const path = new URL(request.url).pathname
       hits.push(path)
+      if (path.startsWith("/api/docs")) {
+        posts.push({
+          path: path + new URL(request.url).search,
+          method: request.method,
+          body: request.method === "GET" ? null : await request.json(),
+          terminal: request.headers.get("x-lasso-terminal"),
+        })
+        return Response.json({ ok: true })
+      }
       if (path.includes("page") || path.includes("share")) {
         posts.push({
           path,
@@ -308,4 +317,32 @@ test("omp fills a multi-line batch without submitting it", async () => {
   })
   expect(editor.text).toBe(text)
   expect(sent).toEqual([])
+})
+
+test("the shipped omp extension routes each Docs tool and attributes writes to the session", async () => {
+  const { posts, tools, ctx } = await boot({ text: "" })
+  const cases = [
+    ["list_docs", { query: "a/b", archived: true }, "GET", "?query=a%2Fb&archived=true", null],
+    ["create_doc", { title: "One" }, "POST", "", { title: "One", terminal: "t77" }],
+    ["read_doc", { id: "doc_1", at: 2 }, "GET", "/doc_1?at=2", null],
+    [
+      "update_doc",
+      { id: "doc_1", text: "abc", revision: 2 },
+      "PATCH",
+      "/doc_1",
+      { text: "abc", revision: 2, terminal: "t77" },
+    ],
+    ["archive_doc", { id: "doc_1" }, "POST", "/doc_1/archive", {}],
+    ["unarchive_doc", { id: "doc_1" }, "POST", "/doc_1/unarchive", {}],
+    ["list_doc_history", { id: "doc_1" }, "GET", "/doc_1/history", null],
+    ["restore_doc", { id: "doc_1", at: 2 }, "POST", "/doc_1/restore", { at: 2 }],
+    ["delete_doc", { id: "doc_1" }, "DELETE", "/doc_1", {}],
+  ] as const
+  for (const [name, args, method, path, body] of cases) {
+    const result = await tools
+      .get(name)!
+      .execute("id", { ...args, terminal: "t9" }, undefined, undefined, ctx)
+    expect(result.isError).toBe(false)
+    expect(posts.at(-1)).toEqual({ path: `/api/docs${path}`, method, body, terminal: "t77" })
+  }
 })
