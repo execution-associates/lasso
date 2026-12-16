@@ -53,6 +53,7 @@ export const ShareMessage = UiSchema.TaggedEnum({
   Loaded: { data: Data },
   Fail: { error: S },
   Change: { field: S, value: S },
+  Permission: { email: S, value: S },
   Toggle: { field: Schema.Literals(["anonymousWrite", "pushAnonymous"]) },
   Save: { action: S, email: Schema.optionalKey(S) },
   Copy: { url: S },
@@ -119,7 +120,7 @@ const initialDraft = (data: typeof Data.Type, id: string) => {
 
 export const ShareDialog = Html.component({
   name: "ShareDialog",
-  props: Schema.Struct({ page: S, id: S, title: S, address: B }),
+  props: Schema.Struct({ page: S, id: S, title: S, folder: Schema.optionalKey(B), address: B }),
   message: M,
   restore: false,
   model: Schema.Struct({
@@ -222,6 +223,10 @@ export const ShareDialog = Html.component({
         },
       })
     },
+    Permission: ($, { email, value }) =>
+      $.evolve({
+        draft: { ...$.model.draft, people: { ...$.model.draft.people, [email]: value } },
+      }),
     Toggle: ($, { field }) =>
       $.evolve({ draft: { ...$.model.draft, [field]: !$.model.draft[field] } }),
     Save: ($, { action, email }) => {
@@ -272,6 +277,19 @@ export const ShareDialog = Html.component({
       .class("text-13 text-accent hover:underline")
       .attr("href", "/settings/cloudflare")
       .children("Settings › Cloudflare")
+    const permission = (role: string, email?: string) =>
+      h.select
+        .class(fieldClass("w-28 flex-none"))
+        .attr("aria-label", email ? `Permission for ${email}` : "Permission")
+        .value(role)
+        .disabled(busy)
+        .on("change", ({ value }) =>
+          email ? M.Permission({ email, value }) : M.Change({ field: "role", value }),
+        )
+        .children(
+          h.option.attr("value", "view").children("Can view"),
+          h.option.attr("value", "edit").children("Can edit"),
+        )
     const save = (action: string) => M.Save({ action })
     const count = Object.keys(current?.people ?? {}).length
     const audience =
@@ -369,41 +387,7 @@ export const ShareDialog = Html.component({
                               .join(" · "),
                           ),
                         )
-                      : h.div.class("flex flex-col gap-2").children(
-                          h.label.class("flex flex-col gap-1").children(
-                            "Host",
-                            h.select
-                              .class(fieldClass())
-                              .value(d.host)
-                              .on("change", ({ value }) => M.Change({ field: "host", value }))
-                              .children(
-                                hosts.map((host) =>
-                                  h.option
-                                    .attr("value", host.host)
-                                    .children(
-                                      `${data.accounts.find((a) => a.id === host.account)?.label ?? host.account} · ${host.host}`,
-                                    ),
-                                ),
-                              ),
-                          ),
-                          data.local &&
-                            h.div.class("flex items-center gap-2").children(
-                              h.input
-                                .class(fieldClass())
-                                .attr("placeholder", "Optional subdomain")
-                                .attr("aria-label", "Dedicated subdomain")
-                                .value(m.subdomain)
-                                .on("input", ({ value }) =>
-                                  M.Change({ field: "subdomain", value }),
-                                ),
-                              "." + selected?.zone,
-                            ),
-                          note(
-                            data.local
-                              ? "Leave blank for the shared host. Check the folder for private files before sharing."
-                              : "Only configured hosts are available here. Set up a subdomain from local lasso.",
-                          ),
-                        ),
+                      : false,
                     h.div.class("flex flex-col gap-2").children(
                       h.div
                         .class("flex gap-1")
@@ -451,15 +435,7 @@ export const ShareDialog = Html.component({
                               .attr("placeholder", "Email address")
                               .value(m.email)
                               .on("input", ({ value }) => M.Change({ field: "email", value })),
-                            h.select
-                              .class(fieldClass("max-w-20"))
-                              .attr("aria-label", "Permission")
-                              .value(m.role)
-                              .on("change", ({ value }) => M.Change({ field: "role", value }))
-                              .children(
-                                h.option.attr("value", "view").children("View"),
-                                h.option.attr("value", "edit").children("Edit"),
-                              ),
+                            permission(m.role),
                             Button(h, {
                               label: "Invite",
                               type: "submit",
@@ -467,26 +443,40 @@ export const ShareDialog = Html.component({
                             }).disabled(busy || !selected?.sender),
                           ),
                         Object.entries(d.people).map(([email, role]) =>
-                          h.div.class("flex items-center gap-2").children(
-                            h.span.class("min-w-0 flex-1 wrap-anywhere").children(email),
-                            note(
-                              `${role} · ${current?.opened.includes(email) ? "Opened" : "Unopened"}`,
+                          h.div
+                            .key(email)
+                            .class("flex flex-wrap items-center gap-2")
+                            .children(
+                              h.div
+                                .class("min-w-0 flex-1")
+                                .children(
+                                  h.span.class("wrap-anywhere").children(email),
+                                  h.div
+                                    .class("flex flex-wrap items-center gap-1")
+                                    .children(
+                                      permission(role, email),
+                                      note(
+                                        current?.opened.includes(email)
+                                          ? "· Opened"
+                                          : "· Not opened yet",
+                                      ),
+                                    ),
+                                ),
+                              Button(h, {
+                                label: "Send again",
+                                kind: "quiet",
+                                pending: m.busy === "resend" + email,
+                              })
+                                .disabled(busy || !selected?.sender)
+                                .on("click", M.Save({ action: "resend", email })),
+                              Button(h, {
+                                label: "Remove",
+                                kind: "quiet",
+                                pending: m.busy === "save" + email,
+                              })
+                                .disabled(busy)
+                                .on("click", M.Save({ action: "save", email })),
                             ),
-                            Button(h, {
-                              label: "Send again",
-                              kind: "quiet",
-                              pending: m.busy === "resend" + email,
-                            })
-                              .disabled(busy || !selected?.sender)
-                              .on("click", M.Save({ action: "resend", email })),
-                            Button(h, {
-                              label: "Remove",
-                              kind: "quiet",
-                              pending: m.busy === "save" + email,
-                            })
-                              .disabled(busy)
-                              .on("click", M.Save({ action: "save", email })),
-                          ),
                         ),
                       ),
                     d.visibility === "public" &&
@@ -503,6 +493,45 @@ export const ShareDialog = Html.component({
                           on: d.pushAnonymous,
                           message: M.Toggle({ field: "pushAnonymous" }),
                         }),
+                      ),
+                    !current &&
+                      h.div.class("flex flex-col gap-2").children(
+                        h.label.class("flex flex-col gap-1").children(
+                          "Account and host",
+                          h.select
+                            .class(fieldClass())
+                            .value(d.host)
+                            .on("change", ({ value }) => M.Change({ field: "host", value }))
+                            .children(
+                              hosts.map((host) =>
+                                h.option
+                                  .attr("value", host.host)
+                                  .children(
+                                    `${data.accounts.find((a) => a.id === host.account)?.label ?? host.account} · ${host.host}`,
+                                  ),
+                              ),
+                            ),
+                        ),
+                        data.local &&
+                          h.div.class("flex items-center gap-2").children(
+                            h.input
+                              .class(fieldClass())
+                              .attr("placeholder", "Optional subdomain")
+                              .attr("aria-label", "Dedicated subdomain")
+                              .value(m.subdomain)
+                              .on("input", ({ value }) => M.Change({ field: "subdomain", value })),
+                            "." + selected?.zone,
+                          ),
+                        note(
+                          data.local
+                            ? "Leave blank for the shared host."
+                            : "Only configured hosts are available here. Set up a subdomain from local lasso.",
+                        ),
+                      ),
+                    !current &&
+                      h.props.folder &&
+                      note(
+                        "Check for private files. Sharing publishes every file in this folder except hidden files and folders, symbolic links, node_modules and names skipped for security, such as credentials.json and *.key.",
                       ),
                     h.div
                       .class("flex flex-wrap justify-end gap-2 border-t border-line pt-3")

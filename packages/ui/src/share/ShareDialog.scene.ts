@@ -3,7 +3,7 @@ import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { ShareDialog, ShareMessage, loadShares } from "./ShareDialog.ts"
-const props = { page: "agent", id: "abc", address: false, title: "Board" }
+const props = { page: "agent", id: "abc", address: false, title: "Board", folder: true }
 const empty = { accounts: [], hosts: [], shares: [], local: true }
 const host = {
   account: "a",
@@ -43,7 +43,15 @@ describe("Share Page", () => {
         s.expect(button(label)).toExist()
         if (status === "live" && visibility === "public") {
           s.click(button(label))
+          s.expect(Locator.text("· Not opened yet")).toExist()
+          s.change(HtmlLocator.role("combobox", { name: "Permission for a@example.test" }), "edit")
           s.expect(button("Public")).toHaveAttribute("autofocus", "")
+          s.click(button("Save changes")).expectExact(loadShares)
+          assert.deepEqual(
+            (s.pending[0]!.command.args as { config: { people: object } }).config.people,
+            { "a@example.test": "edit", "b@example.test": "edit" },
+          )
+          s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))
         }
       }
     }),
@@ -81,6 +89,7 @@ describe("Share Page", () => {
       s.keepPending(loadShares)
         .click(button("Share"))
         .resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+      s.expect(Locator.text("Leave blank for the shared host.")).toExist()
       s.expect(button("Private")).toHaveAttribute("autofocus", "")
       s.click(button("Public"))
       s.expect(Locator.text("Allow anonymous edits")).toExist()
@@ -123,7 +132,7 @@ describe("Share Page", () => {
       s.expect(Locator.text("A Page file is missing.")).toExist()
       s.expect(button("Publish failed · 1 person")).toExist()
       s.expect(HtmlLocator.role("textbox", { name: "Email" })).toHaveAttribute("autofocus", "")
-      s.expect(Locator.text("edit · Opened")).toExist()
+      s.expect(Locator.text("· Opened")).toExist()
       s.expect(button("Sign everyone out")).toExist()
       s.click(button("Remove")).expectExact(loadShares)
       s.expect(button("Remove")).toHaveAttribute("aria-busy", "true")

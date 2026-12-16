@@ -32,6 +32,7 @@ export type PaneFile = typeof PaneFile.Type
 
 /** A page an agent opened (open_page): an HTML file on a machine, or an https address; and its tab's title. */
 export const PanePage = Schema.Struct({
+  folder: Schema.optionalKey(Schema.Boolean),
   path: Schema.optionalKey(Schema.String),
   host: Schema.optionalKey(Schema.String),
   url: Schema.optionalKey(Schema.String),

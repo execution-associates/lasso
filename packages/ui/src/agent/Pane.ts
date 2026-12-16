@@ -237,7 +237,13 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
     selectedPage && opened
       ? ShareDialog(h, {
           key: JSON.stringify([page, selectedPage]),
-          props: { page, id: selectedPage, title: opened.title, address: opened.url !== undefined },
+          props: {
+            page,
+            id: selectedPage,
+            title: opened.title,
+            folder: !!opened.folder,
+            address: opened.url !== undefined,
+          },
         })
       : false
   const phone = model.narrow
