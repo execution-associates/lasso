@@ -303,6 +303,20 @@
     // A WindowProxy survives navigation. A port belongs to this document alone.
     const channel = new MessageChannel()
     channel.port1.onmessage = receive
+    // An older shell replies on the window. Never accept data on that channel.
+    window.addEventListener("message", ({ source, data }) => {
+      if (source !== window.parent || data?.lasso !== 1 || data.type !== "hello" || hello) return
+      const notice = document.createElement("div")
+      notice.setAttribute("role", "alert")
+      notice.textContent = "Reload the lasso tab to reconnect this Page."
+      notice.style.cssText =
+        "position:fixed;inset:0 0 auto;z-index:2147483647;padding:12px;background:white;color:black"
+      if (document.body) document.body.prepend(notice)
+      else
+        document.addEventListener("DOMContentLoaded", () => document.body.prepend(notice), {
+          once: true,
+        })
+    })
     window.parent.postMessage({ lasso: 1, type: "ready", secret, port: channel.port2 }, "*", [
       channel.port2,
     ])

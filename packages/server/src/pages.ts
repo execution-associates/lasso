@@ -30,7 +30,7 @@ import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import { stateViewer, storageLimit, type PageState, type StateAddress } from "./page-state.ts"
 import type { PageMessages } from "./page-messages.ts"
-import { createHash, createHmac, randomBytes } from "node:crypto"
+import { createHash } from "node:crypto"
 import { basename, extname, isAbsolute, normalize, posix } from "node:path"
 import type { Db } from "@lasso/chat-server/pg"
 import { Schema } from "effect"
@@ -361,8 +361,11 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
             ? undefined
             : (await readUiState(deps.store)).panes?.[owner.page]?.pages?.[id]
           const site =
-            prior && "path" in prior && prior.path === full && prior.folder ? prior : undefined
-          const folder = detected ?? !!site
+            prior && "path" in prior && prior.path === full && (prior.host ?? null) === host
+              ? prior
+              : undefined
+          const folder = detected ?? !!site?.folder
+          const same = site && !!site.folder === folder
           await keepOpenedPage(
             deps.store,
             owner.page,
@@ -371,17 +374,17 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
               ...source,
               ...(host === null ? {} : { host }),
               ...(folder
-                ? { folder: true, nonce: site ? (site.nonce ?? "") : crypto.randomUUID() }
+                ? { folder: true, nonce: same ? (site.nonce ?? "") : crypto.randomUUID() }
                 : link
                   ? {}
-                  : { nonce: crypto.randomUUID() }),
+                  : { nonce: same ? (site.nonce ?? "") : crypto.randomUUID() }),
               title: name,
               address: owner.address,
               ...(events ? { events } : {}),
             },
             deps.events?.forget.bind(deps.events),
           )
-          return !site || !folder
+          return !same || !folder
         })
         if (revoke) (await pageTokens(deps.store)).revoke(owner.page, id)
         const shown = deps.files.open({
@@ -482,7 +485,6 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
 
 const missing = () => new Response("no such page", { status: 404 })
 
-const bridgeKey = randomBytes(32)
 export async function servePage(
   request: Request,
   store: Db,
@@ -495,10 +497,9 @@ export async function servePage(
     return new Response("not allowed", { status: 405 })
   const opened = (await readUiState(store)).panes?.[page]?.pages?.[id]
   if (!opened || !("path" in opened)) return missing()
-  const secret = createHmac("sha256", bridgeKey)
-    .update(JSON.stringify([page, id, opened.nonce]))
-    .digest("hex")
-  const asset = (await pageTokens(store)).asset(request)
+  const tokens = await pageTokens(store)
+  const secret = tokens.bridgeSecret(page, id, opened.nonce)
+  const asset = tokens.asset(request)
   // A shell poll can straddle a reopen, or another process can reopen the same site.
   if (
     asset &&

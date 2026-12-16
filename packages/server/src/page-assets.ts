@@ -29,6 +29,13 @@ export class PageTokens {
     })
   }
 
+  bridgeSecret(page: string, id: string, nonce = "") {
+    // Domain separation keeps the URL capability independent of the bridge.
+    return createHmac("sha256", this.#secret)
+      .update(JSON.stringify(["bridge", page, id, nonce]))
+      .digest("hex")
+  }
+
   revoke(page: string, id: string) {
     this.live.delete(keyOf(page, id))
   }

@@ -1,4 +1,4 @@
-import type { Db } from "@lasso/chat-server/pg"
+import { connectDb, scratchDb, type Db } from "@lasso/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
 import { chmodSync, mkdtempSync, writeFileSync, symlinkSync, mkdirSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -22,7 +22,7 @@ import {
   servePage,
   type PageOwner,
 } from "../src/pages.ts"
-import { memoryStore } from "../src/store.ts"
+import { memoryStore, migrateAll } from "../src/store.ts"
 
 const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
@@ -33,8 +33,8 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((db) => db.close()))
 })
 
-const setup = async () => {
-  const store = await memoryStore()
+const setup = async (provided?: Db) => {
+  const store = provided ?? (await memoryStore())
   opened.push(store)
   const files = new Files(call)
   const heard: Array<OpenRequest> = []
@@ -790,4 +790,39 @@ test("an address and name reused by another terminal do not identify the same Pa
   expect(pageOwnerAt([first, agent("t2", "split", { "lasso.parent": "t1" })], "t2")!.identity).toBe(
     identity,
   )
+})
+
+test("file bridge survives restart and repeated opens but rotates after closing", async () => {
+  const { db, address } = await scratchDb(migrateAll)
+  const { open, dir } = await setup(db)
+  const path = join(dir, "stable.html"),
+    id = pageIdOf(null, path)
+  writeFileSync(path, "<p>page</p>")
+  const show = () => open.run({ path, terminal: "t1" })
+  const secret = async (store: Db) =>
+    (
+      await servePage(
+        new Request(`http://localhost/api/pages/agent-one/${id}`, { method: "HEAD" }),
+        store,
+        call,
+        "agent-one",
+        id,
+      )
+    ).headers.get("lasso-page-bridge")
+  await show()
+  const initial = await secret(db)
+  expect(initial).toBeTruthy()
+  const second = await connectDb(address)
+  try {
+    expect(await secret(second)).toBe(initial)
+  } finally {
+    await second.close()
+  }
+  await show()
+  expect(await secret(db)).toBe(initial)
+  await settingsActions({ store: db } as SettingsDeps)
+    .find((a) => a.name === "update_ui_state")!
+    .run({ panes: { "agent-one": null } } as never)
+  await show()
+  expect(await secret(db)).not.toBe(initial)
 })

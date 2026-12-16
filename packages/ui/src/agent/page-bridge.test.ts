@@ -387,15 +387,26 @@ it("address pages keep native storage and a missing state response times out", a
 
 it("the injected bridge rejects unsigned or incorrect replies", async () => {
   const { default: script } = await import("../../../server/src/page-bridge.js?raw")
-  const page = { parent: { postMessage: vi.fn() }, __lassoBridge: "right" }
+  const page = {
+    addEventListener: vi.fn(),
+    parent: { postMessage: vi.fn() },
+    __lassoBridge: "right",
+  }
   const port = { onmessage: vi.fn() }
-  new Function("window", "MessageChannel", script)(
+  const doc = document.implementation.createHTMLDocument()
+  new Function("window", "document", "MessageChannel", script)(
     page,
+    doc,
     class {
       port1 = port
       port2 = {}
     },
   )
+  page.addEventListener.mock.calls[0]![1]({
+    source: page.parent,
+    data: { lasso: 1, type: "hello" },
+  })
+  expect(doc.body.textContent).toContain("Reload the lasso tab")
   const receive = vi.fn()
   ;(page as unknown as { lasso: { on: (type: string, fn: typeof receive) => void } }).lasso.on(
     "message",

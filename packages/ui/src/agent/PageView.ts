@@ -93,7 +93,14 @@ const PageFrame = Mount.makeStream(
               const token = answer.headers.get("lasso-page-token")
               const src = pageSrc(token ? `${url}/~${token}/index.html` : url, version)
               const secret = answer.headers.get("lasso-page-bridge")
-              if (!secret || (src === shown && activeSecret === secret)) return
+              if (!secret) {
+                frame.hidden = true
+                missing.hidden = false
+                missing.textContent =
+                  "The Page bridge is unavailable. Reload lasso after the server updates."
+                return
+              }
+              if (src === shown && activeSecret === secret) return
               activeSecret = secret
               mount(secret)
               shown = src
