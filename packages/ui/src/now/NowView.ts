@@ -25,7 +25,7 @@ import { agentRoute, href, parkedRoute } from "../routes.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
 import { doneAskRoute, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
-import { countWord, Mark, MoreButton, NewAgentButton, SearchButton } from "../ui.ts"
+import { countWord, Mark, MoreButton, NewMenuButton, SearchButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
 import { Skeleton } from "../ui/Loading.ts"
@@ -409,7 +409,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         label: "Pinned",
         items: pinned.map((one) => StripPin(h, model, one, { kind: "now" }, "now")),
       },
-      controls: [SearchButton(h), NewAgentButton(h, model.tip, "now")],
+      controls: [SearchButton(h), NewMenuButton(h, model.tip, "now")],
     }),
     // With a calendar set up, one row: the next meeting (what is pinned is the
     // sidebar's on a wide screen; a phone has both in its app bar, above).

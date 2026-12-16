@@ -129,7 +129,6 @@ export const NewTerminalButton = (h: Html.H<AppMessage>, tip: string | null, pla
     content: ["New terminal · ", h.kbd.children("⌘I")],
   })
 
-/** Match the Inbox's footprint in the expanded rail. */
 export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
   Tip(h, {
     id: `new-agent:${place}`,
@@ -139,19 +138,31 @@ export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place:
     align: "end",
     trigger: (tooltip) =>
       tooltip
-        .trigger(
-          h.button.class(
-            "new-agent",
-            buttonClass(place === "rail" ? "secondary" : "icon"),
-            place === "rail" ? "min-w-rail-action" : "border-outline text-strong",
-          ),
-        )
+        .trigger(h.button.class("new-agent", buttonClass("icon"), "border-outline text-strong"))
         .attr("type", "button")
         .attr("aria-label", "New agent")
         .attr("aria-keyshortcuts", "Meta+O Control+O")
         .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
-        .children(Plus(h), place === "rail" && "Agent"),
+        .children(Plus(h)),
     content: ["New agent · ", h.kbd.children("⌘O")],
+  })
+
+export const NewMenuButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
+  Tip(h, {
+    id: `new:${place}`,
+    shown: tip,
+    onOpen: AppMessage.OpenedTip({ id: `new:${place}` }),
+    onClose: AppMessage.ClosedTip({ id: `new:${place}` }),
+    align: "end",
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(h.button.class("new-menu", buttonClass("icon"), "border-outline text-strong"))
+        .attr("type", "button")
+        .attr("aria-label", "New…")
+        .attr("aria-haspopup", "menu")
+        .on("click", ({ x, y }) => AppMessage.OpenedMenu({ target: "new", x, y }))
+        .children(Plus(h)),
+    content: ["New… · agent ", h.kbd.children("⌘O")],
   })
 
 export { Switch } from "./ui/Switch.ts"

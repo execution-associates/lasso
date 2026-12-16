@@ -23,7 +23,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { HtmlCommand } from "@effect/ui/html"
 import type { Bot, Meeting } from "@lasso/protocol"
-import { App } from "./App.ts"
+import { App, MakeDoc } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
   AnswerAsk,
@@ -184,6 +184,24 @@ describe("Settings › Appearance › Footer", () => {
 })
 
 describe("the app on screen", () => {
+  it.effect("Docs stays selected in both navigation bars and the creation menu offers a doc", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
+      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/docs")
+      s.expect(withClass("rail-docs")).toHaveAttribute("aria-current", "page")
+      s.click(Locator.inside(withClass("rail-foot"), button("New…")))
+      s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
+      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "doc" }))
+      const route = AppRoute.Doc({ params: { id: "d2" } })
+      s.resolve(MakeDoc, AppMessage.ClickedGo({ route })).expectHas(Router.Push)
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name.endsWith("Router/Push"))?.command.args,
+        { route },
+      )
+      s.resolve(Router.Push, "navigated" as never)
+    }),
+  )
+
   it.effect("a parked conversation keeps the Agents tab selected", () =>
     Effect.gen(function* () {
       const s = yield* scene(AppRoute.Parked({ params: { id: "7" } }))

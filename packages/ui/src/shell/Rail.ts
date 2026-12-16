@@ -41,11 +41,12 @@ import {
   botsRoute,
   href,
   nowRoute,
+  docsRoute,
   parkedRoute,
   type Place,
   settingsRoute,
 } from "../routes.ts"
-import { Mark, MoreButton, NewAgentButton, NewTerminalButton } from "../ui.ts"
+import { Mark, MoreButton, NewMenuButton, NewTerminalButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -762,6 +763,21 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
     .attr("aria-current", here ? "page" : undefined)
     .children(Icon(h, "now"))
 
+const DocsLink = (h: Html.H<AppMessage>, place: Place, strip = false) => {
+  const here = place.kind === "docs" || place.kind === "doc"
+  return h.a
+    .class(
+      "rail-docs inline-flex h-control flex-none items-center justify-center gap-2 rounded-control text-13 font-medium no-underline",
+      strip ? "w-control" : "px-2",
+      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
+    )
+    .attr("href", href(docsRoute))
+    .attr("aria-label", "Docs")
+    .attr("title", "Docs")
+    .attr("aria-current", here ? "page" : undefined)
+    .children(Icon(h, "docs"), !strip && "Docs")
+}
+
 /** On Settings, the gear returns to the page it was opened from. */
 const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const here = place.kind === "settings"
@@ -876,10 +892,11 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         .children(
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
+          DocsLink(h, place),
           h.span.class("flex-1").attr("aria-hidden", "true"),
           SettingsLink(h, model, place),
           NewTerminalButton(h, model.tip, "rail"),
-          NewAgentButton(h, model.tip, "rail"),
+          NewMenuButton(h, model.tip, "rail"),
         ),
     )
 }
@@ -986,6 +1003,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .attr("aria-label", "Lasso")
     .children(
       NowLink(h, needs, place.kind === "now"),
+      DocsLink(h, place, true),
       pinned.length > 0 &&
         h.div
           .class(
@@ -994,14 +1012,14 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
           .attr("aria-label", "Pinned")
           .children(...pinned.map((one) => StripPin(h, model, one, place))),
       h.span.class("strip-fill flex-1"),
-      NewAgentButton(h, model.tip, "strip"),
+      NewMenuButton(h, model.tip, "strip"),
       NewTerminalButton(h, model.tip, "strip"),
       SettingsLink(h, model, place),
       RailToggle(h, false),
     )
 }
 
-/** Below 860px: Now, Bots, Agents and Settings along the bottom, 56px, on every page, so any page can reach the others. */
+/** Below 860px: Now, Bots, Agents, Docs and Settings along the bottom, 56px, on every page, so any page can reach the others. */
 export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const botsNeed = model.world.bots.filter(
@@ -1034,7 +1052,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     })
     .children(
       h.div
-        .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-cols-4")
+        .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-cols-5")
         .children(
           tab(href(nowRoute), "Now", "now", place.kind === "now", needs),
           tab(
@@ -1051,6 +1069,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             place.kind === "agents" || place.kind === "agent" || place.kind === "parked",
             agentsNeed,
           ),
+          tab(href(docsRoute), "Docs", "docs", place.kind === "doc" || place.kind === "docs", 0),
           tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
         ),
     )

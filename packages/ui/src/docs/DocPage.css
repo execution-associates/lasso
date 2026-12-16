@@ -1,0 +1,350 @@
+/* Docs (docs/): a Doc's paper's column, its outline's box, the toolbar's link field. */
+@utility max-w-doc {
+  max-width: 760px;
+}
+
+@utility w-outline {
+  width: 240px;
+}
+
+@utility max-h-outline {
+  max-height: min(480px, calc(100% - 4rem));
+}
+
+@utility w-link {
+  width: 240px;
+}
+@utility w-history {
+  width: 280px;
+}
+@utility max-h-history {
+  max-height: 40%;
+}
+
+/* ----------------------------------------------------------------- docs */
+
+/* A Doc's paper (docs/DocPage.ts): one solid surface in a reading column,
+   light in a light theme and dark in a dark one, so the theme's picture shows
+   only around it, never through the text. */
+.app {
+  --doc-paper: color-mix(in srgb, var(--ink) 93%, #fff);
+}
+.app[data-scheme="light"] {
+  --doc-paper: color-mix(in srgb, var(--ink) 25%, #fff);
+}
+
+.doc-paper {
+  position: relative;
+  width: 100%;
+  max-width: 760px;
+  margin: 8px auto 0;
+  padding: 56px 72px 64px;
+  background-color: var(--doc-paper);
+  color: var(--text);
+  border: 1px solid var(--rule);
+  border-radius: max(var(--r-surface, 0px), 6px);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--fx-ink) 18%, transparent),
+    0 18px 48px -24px color-mix(in srgb, var(--fx-ink) 55%, transparent);
+}
+@media (max-width: 859.98px) {
+  .doc-paper {
+    margin-top: 4px;
+    padding: 28px 20px 40px;
+    border-inline: 0;
+    border-radius: 0;
+  }
+}
+
+/* A Doc's type: a sans at a reading size, a generous measure and leading. */
+/* Whatever the theme's own type (often a mono), a Doc reads in a sans. */
+.app {
+  --doc-sans:
+    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    system-ui, sans-serif;
+}
+.doc-type,
+.doc-title,
+.doc-byline {
+  font-family: var(--doc-sans);
+}
+.doc-caret .glyph {
+  width: 12px;
+  height: 12px;
+}
+.doc-type {
+  font-size: 16px;
+  line-height: 1.7;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+.doc-type > * + * {
+  margin-top: 0.9em;
+}
+.doc-type :is(h1, h2, h3, h4, h5, h6),
+.doc-title {
+  color: var(--white);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.doc-type h1,
+.doc-title {
+  font-size: 30px;
+  line-height: 1.25;
+}
+.doc-type h2 {
+  font-size: 22px;
+  line-height: 1.3;
+}
+.doc-type h3 {
+  font-size: 18px;
+  line-height: 1.4;
+}
+.doc-type :is(h4, h5, h6) {
+  font-size: 16px;
+}
+.doc-type > :is(h2, h3, h4, h5, h6) {
+  margin-top: 1.7em;
+}
+.doc-type > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: 0.5em;
+}
+.doc-type > h1:not(:first-child) {
+  margin-top: 1.6em;
+}
+.doc-type :is(strong, b) {
+  color: var(--white);
+  font-weight: 650;
+}
+.doc-type em {
+  font-style: italic;
+}
+.doc-type :is(s, del) {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+.doc-type a {
+  color: var(--white);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--peach) 80%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.2em;
+}
+.doc-type :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.doc-type ul {
+  list-style: disc;
+}
+.doc-type ul ul {
+  list-style: circle;
+}
+.doc-type ol {
+  list-style: decimal;
+}
+.doc-type li + li,
+.doc-type li > :is(ul, ol) {
+  margin-top: 0.3em;
+}
+.doc-type li::marker {
+  color: var(--muted);
+}
+.doc-type li > p + p {
+  margin-top: 0.5em;
+}
+.doc-type ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+.doc-type ul[data-type="taskList"] li {
+  display: flex;
+  gap: 0.6em;
+  align-items: flex-start;
+}
+.doc-type ul[data-type="taskList"] li > label {
+  flex: none;
+  margin-top: 0.3em;
+  user-select: none;
+}
+.doc-type ul[data-type="taskList"] li > div {
+  flex: 1;
+  min-width: 0;
+}
+.doc-type ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.doc-type input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--peach);
+  cursor: pointer;
+}
+.doc-type blockquote {
+  padding-left: 1em;
+  border-left: 3px solid var(--faint);
+  color: var(--muted);
+}
+.doc-type hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin-block: 2em;
+}
+.doc-type :not(pre) > code {
+  padding: 0.12em 0.36em;
+  border-radius: 4px;
+  background-color: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-family: var(--mono);
+  font-size: 0.86em;
+}
+.doc-type pre {
+  padding: 0.9em 1.1em;
+  border-radius: max(var(--r-surface, 0px), 6px);
+  background-color: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+}
+.doc-type pre code {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  font-size: inherit;
+}
+.doc-type table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.doc-type :is(.tableWrapper, .prose-table) {
+  overflow-x: auto;
+}
+.doc-type :is(th, td) {
+  position: relative;
+  padding: 0.5em 0.8em;
+  border: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  min-width: 4em;
+}
+.doc-type th {
+  background-color: var(--fill);
+  color: var(--white);
+  font-weight: 600;
+}
+.doc-type :is(th, td) > p {
+  margin: 0;
+}
+.doc-type img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+.doc-title {
+  margin: 0;
+}
+.doc-byline,
+.rich-byline {
+  margin: 0.4em 0 1.8em;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  user-select: none;
+}
+
+/* The editor itself: ProseMirror's own rules, which Tiptap leaves to the page. */
+.rich-doc {
+  outline: none;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-variant-ligatures: none;
+  font-variant-numeric: normal;
+  min-height: 8em;
+}
+.rich-doc[contenteditable="false"] {
+  min-height: 0;
+}
+.rich-doc .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+.rich-doc .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--peach-tint);
+  pointer-events: none;
+}
+.rich-doc .ProseMirror-selectednode {
+  outline: 2px solid var(--peach);
+  outline-offset: 2px;
+}
+.rich-doc .ProseMirror-gapcursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+}
+.rich-doc .ProseMirror-gapcursor::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: -2px;
+  width: 20px;
+  border-top: 1px solid var(--text);
+  animation: rich-blink 1.1s steps(2, start) infinite;
+}
+.rich-doc.ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+}
+@keyframes rich-blink {
+  to {
+    visibility: hidden;
+  }
+}
+.rich-doc ::selection {
+  background: var(--peach-tint);
+  color: inherit;
+}
+.rich-image {
+  display: block;
+}
+
+.rich-embed {
+  padding: 12px 16px;
+  font-size: 14px;
+  color: var(--muted);
+  background: var(--fill);
+  border-radius: var(--r-surface, 6px);
+}
+.collaboration-carets__caret {
+  position: relative;
+  border-inline-start: 2px solid;
+  margin-inline: -1px;
+  pointer-events: none;
+  overflow-wrap: normal;
+}
+.collaboration-carets__label {
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  left: -2px;
+  width: max-content;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  color: white;
+  font: 600 11px/16px var(--doc-sans);
+  letter-spacing: normal;
+  user-select: none;
+}

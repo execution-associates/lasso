@@ -228,6 +228,9 @@ import { transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
+import { createDoc, docsChanged } from "./docs/client.ts"
+import { DocPage } from "./docs/DocPage.ts"
+import { DocsIndex } from "./docs/DocsIndex.ts"
 import { NowView } from "./now/NowView.ts"
 import { MeetingDetails } from "./now/Meeting.ts"
 import {
@@ -237,6 +240,7 @@ import {
   botsRoute,
   type BotTab,
   nowRoute,
+  docRoute,
   parkedRoute,
   placeOf,
   type SettingsSection,
@@ -265,6 +269,15 @@ import { NameWithAi } from "./ui/Field.ts"
 /** A notice's Open or Undo: an accent text control, 28px. */
 const noticeActionClass =
   "text-button notice-undo inline-flex h-control cursor-pointer items-center px-1 text-13 text-accent underline underline-offset-4 hover:text-strong"
+
+export const MakeDoc = Command.make("app/MakeDoc", {}, () =>
+  Effect.promise(async () => {
+    const got = await createDoc("Untitled doc")
+    if (!got.ok) return AppMessage.Noticed({ text: `Could not create doc: ${got.reason}` })
+    docsChanged()
+    return AppMessage.ClickedGo({ route: docRoute(got.value.id) })
+  }),
+)
 
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
@@ -698,6 +711,15 @@ const menuItemsOf = (
   const folded = raw === "agentf" || raw === "botf"
   const kind = folded ? raw.slice(0, -1) : raw
   const here = placeOf(model.route)
+  if (kind === "new")
+    return {
+      label: "New",
+      items: [
+        { id: "agent", label: "New agent", danger: false },
+        { id: "terminal", label: "New terminal", danger: false },
+        { id: "doc", label: "New doc", danger: false, apart: true },
+      ],
+    }
   if (kind === "group") {
     const group = groupOf(id)
     const n = group.ids.length
@@ -1747,6 +1769,11 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        if (kind === "new") {
+          const closed = { ...model, menu: null }
+          if (message.id === "doc") return $.set(closed).run(MakeDoc.make())
+          return openCreator(closed, message.id === "terminal" ? "terminal" : "last", "")
+        }
         if (kind === "group") {
           if (message.id !== "close-all") return $.set(model)
           const group = groupOf(id)
@@ -4650,6 +4677,18 @@ export const App = Html.component({
     const theme = activeTheme(model)
     const screen = (() => {
       switch (place.kind) {
+        case "docs":
+          return DocsIndex(h, {
+            key: "docs",
+            props: { now: model.now, narrow: model.narrow },
+            onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
+          })
+        case "doc":
+          return DocPage(h, {
+            key: place.id,
+            props: { id: place.id, now: model.now, narrow: model.narrow },
+            onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
+          })
         case "now":
           return NowView(h, model)
         case "agents":
