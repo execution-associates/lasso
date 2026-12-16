@@ -1,3 +1,4 @@
+import { EdgeBack } from "./ui/EdgeBack.ts"
 import { AddressFrame } from "./agent/PageView.ts"
 import {
   AwayFromLatest,
@@ -140,6 +141,7 @@ const scene = (
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    s.expectMount(EdgeBack())
     s.expectMount(pageMotion(route))
     return s
   })

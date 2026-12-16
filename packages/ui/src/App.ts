@@ -257,6 +257,7 @@ import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { arrivalOf, freshAsks, Toasts, toastFor } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
+import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
@@ -4805,56 +4806,61 @@ export const App = Html.component({
           .class("main flex min-h-0 min-w-0 flex-1 flex-col")
           .attr("id", "main")
           .children(
-            h.div.class("main-stage relative min-h-0 flex-1").children(
-              h.div
-                .class("main-body @container/main h-full overflow-auto")
-                .onMount(pageMotion(model.route))
-                .children(screen),
-              Toasts(h, model),
-              // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
-              h.div
-                .class(
-                  "notice-region pointer-events-none absolute bottom-3 left-4 right-4 z-20 flex max-md:left-3 max-md:right-3",
-                  inside && "max-md:bottom-8 max-md:mb-8 max-md:-translate-y-3",
-                )
-                .attr("role", "status")
-                .attr("aria-live", "polite")
-                .children(
-                  model.notice !== null &&
-                    h.div
-                      .class(
-                        "notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 rounded-surface border bg-surface-deep py-1 pl-3 pr-2 text-13 shadow-float",
-                        model.notice.error
-                          ? "notice-error border-bad text-bad"
-                          : "border-faint text-strong",
-                      )
-                      .children(
-                        h.span.class("notice-text min-w-0 py-1").children(model.notice.text),
-                        h.span.class("flex flex-none items-center gap-2").children(
-                          openTerminal !== undefined &&
-                            h.a
-                              .class(noticeActionClass)
-                              .attr(
-                                "href",
-                                AppRoute.print(
-                                  botOf(openTerminal) === null
-                                    ? agentRoute(idOf(openTerminal))
-                                    : botRoute(botOf(openTerminal) ?? "", "chat"),
-                                ),
-                              )
-                              .children("Open"),
-                          (model.notice.reopen !== undefined ||
-                            model.notice.restoreTheme !== undefined ||
-                            model.notice.undo.some((id) => model.held[String(id)] !== undefined)) &&
-                            h.button
-                              .class(noticeActionClass)
-                              .attr("type", "button")
-                              .on("click", AppMessage.ClickedUndo())
-                              .children("Undo"),
+            h.div
+              .class("main-stage relative min-h-0 flex-1")
+              .onMount(EdgeBack())
+              .children(
+                h.div
+                  .class("main-body @container/main h-full overflow-auto")
+                  .onMount(pageMotion(model.route))
+                  .children(screen),
+                Toasts(h, model),
+                // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
+                h.div
+                  .class(
+                    "notice-region pointer-events-none absolute bottom-3 left-4 right-4 z-20 flex max-md:left-3 max-md:right-3",
+                    inside && "max-md:bottom-8 max-md:mb-8 max-md:-translate-y-3",
+                  )
+                  .attr("role", "status")
+                  .attr("aria-live", "polite")
+                  .children(
+                    model.notice !== null &&
+                      h.div
+                        .class(
+                          "notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 rounded-surface border bg-surface-deep py-1 pl-3 pr-2 text-13 shadow-float",
+                          model.notice.error
+                            ? "notice-error border-bad text-bad"
+                            : "border-faint text-strong",
+                        )
+                        .children(
+                          h.span.class("notice-text min-w-0 py-1").children(model.notice.text),
+                          h.span.class("flex flex-none items-center gap-2").children(
+                            openTerminal !== undefined &&
+                              h.a
+                                .class(noticeActionClass)
+                                .attr(
+                                  "href",
+                                  AppRoute.print(
+                                    botOf(openTerminal) === null
+                                      ? agentRoute(idOf(openTerminal))
+                                      : botRoute(botOf(openTerminal) ?? "", "chat"),
+                                  ),
+                                )
+                                .children("Open"),
+                            (model.notice.reopen !== undefined ||
+                              model.notice.restoreTheme !== undefined ||
+                              model.notice.undo.some(
+                                (id) => model.held[String(id)] !== undefined,
+                              )) &&
+                              h.button
+                                .class(noticeActionClass)
+                                .attr("type", "button")
+                                .on("click", AppMessage.ClickedUndo())
+                                .children("Undo"),
+                          ),
                         ),
-                      ),
-                ),
-            ),
+                  ),
+              ),
             UsageFooter(h, model),
           ),
         // A phone's usage, on every page, right above its tab bar.
