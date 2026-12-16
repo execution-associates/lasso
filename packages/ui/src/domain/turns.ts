@@ -263,6 +263,15 @@ export const toolLabel = (event: ChatEvent): ToolLabel => {
       }
     default:
       // The live omp call uses its native name; the transcript uses Claude's.
+      if (name === "ExitPlanMode") {
+        return {
+          ...base,
+          verb: failed ? "Tried to present" : running ? "Presenting" : "Presented",
+          target: "a plan",
+          context: "",
+          detail: "",
+        }
+      }
       if (name === "ask" || name === "AskUserQuestion") {
         return {
           ...base,
@@ -279,6 +288,24 @@ export const toolLabel = (event: ChatEvent): ToolLabel => {
         detail: "",
       }
   }
+}
+
+/** The plan an ExitPlanMode call put to the person, as Markdown. */
+export const planOf = (event: ChatEvent): string | undefined =>
+  event.kind === "tool" && event.name === "ExitPlanMode"
+    ? text(parse(event.input).plan) || undefined
+    : undefined
+
+/** The plan its newest ExitPlanMode call awaits an answer on: what the dialog asks to approve. */
+export const pendingPlan = (events: ReadonlyArray<ChatEvent>): string | undefined => {
+  for (let at = events.length - 1; at >= 0; at -= 1) {
+    const event = events[at]!
+    if (event.kind !== "tool" || event.name !== "ExitPlanMode") continue
+    return event.done === true || event.output !== undefined || event.failed === true
+      ? undefined
+      : planOf(event)
+  }
+  return undefined
 }
 
 /**

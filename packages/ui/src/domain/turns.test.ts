@@ -4,6 +4,8 @@ import {
   commandHead,
   countsOf,
   partialInput,
+  pendingPlan,
+  planOf,
   runLine,
   toolLabel,
   turnsOf,
@@ -218,5 +220,29 @@ describe("partialInput", () => {
     } as ChatEvent)
     expect(label.verb).toBe("Running")
     expect(label.target).toBe("git fetch -q origin")
+  })
+})
+
+describe("a plan put to the person", () => {
+  // A call its dialog still holds: no result yet.
+  const waiting = (input: Record<string, unknown>): ChatEvent => ({
+    kind: "tool",
+    name: "ExitPlanMode",
+    input: JSON.stringify(input),
+  })
+  const asked = waiting({ plan: "# Ship it\n\n1. Build" })
+
+  it("reads the plan of an ExitPlanMode call and names it as a plan", () => {
+    expect(planOf(asked)).toBe("# Ship it\n\n1. Build")
+    expect(planOf(tool("Bash", { command: "ls" }))).toBeUndefined()
+    expect(toolLabel(asked)).toMatchObject({ verb: "Presenting", target: "a plan" })
+  })
+
+  it("is pending only while its call awaits an answer", () => {
+    expect(pendingPlan([tool("Bash", { command: "ls" }), asked])).toBe("# Ship it\n\n1. Build")
+    expect(pendingPlan([tool("ExitPlanMode", { plan: "old" })])).toBeUndefined()
+    // An answered newer call hides an older unanswered one.
+    expect(pendingPlan([asked, tool("ExitPlanMode", { plan: "new" })])).toBeUndefined()
+    expect(pendingPlan([waiting({})])).toBeUndefined()
   })
 })
