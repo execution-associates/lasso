@@ -85,19 +85,14 @@
 
 /* On paper an inset bevel reads as a dark seam and a tinted ring as a smudge,
    and an opaque panel sits on the page as a flat block. A light composer is
-   frosted glass: a thin wash of the page's colour toward white, the page
-   blurred through it, a hairline edge and a faint shadow; focus darkens its
-   edge with a ring barely there. */
+   clear: a hairline edge and a faint shadow; focus darkens its edge with a
+   ring barely there. */
 .app[data-scheme="light"] .compose-box {
   border-color: color-mix(in srgb, var(--fg) 14%, transparent);
   background-image: none;
   box-shadow:
     0 1px 2px color-mix(in srgb, var(--fx-ink) 4%, transparent),
     0 8px 24px -14px color-mix(in srgb, var(--fx-ink) 16%, transparent);
-}
-.app[data-scheme="light"] .chat-session .chat-compose .compose-box {
-  background-color: color-mix(in srgb, color-mix(in srgb, var(--ink) 60%, white) 65%, transparent);
-  backdrop-filter: blur(18px) saturate(1.2);
 }
 .app[data-scheme="light"] .compose-box:focus-within {
   border-color: color-mix(in srgb, var(--peach) 55%, var(--input));

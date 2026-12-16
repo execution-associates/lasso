@@ -189,7 +189,7 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
     Effect.fnUntraced(function* (near) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const scroller = node.closest<HTMLElement>(".chat-session") ?? node
+          const scroller = node
           const stream = node.querySelector<HTMLElement>(".chat-stream") ?? node
           // Asked early, within a screen and a half of the top, so the page is
           // usually here before the reader is; the app ignores an ask while one
@@ -281,10 +281,7 @@ export const AwayFromLatest = Mount.makeStream(
       Effect.fnUntraced(function* (away) {
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const scroller =
-              node.closest<HTMLElement>(".chat-session") ??
-              node.closest<HTMLElement>(".chat-scroll") ??
-              node
+            const scroller = node.closest<HTMLElement>(".chat-scroll") ?? node
             let was = false
             // Where this tab left the chat, kept for the tab's session: back at the
             // same place on return; at the bottom it follows the bottom.
@@ -1249,12 +1246,8 @@ export const LastPromptSeen = Mount.makeStream("ChatLastPromptSeen", {}, (node: 
     Effect.fnUntraced(function* (seen) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          // Mounted on the chat view: its scroller is a bot's whole session
-          // around it, or its own inside it.
-          const scroller =
-            node.closest<HTMLElement>(".chat-session") ??
-            node.querySelector<HTMLElement>(".chat-scroll") ??
-            node
+          // Mounted on the chat view: its scroller is inside it.
+          const scroller = node.querySelector<HTMLElement>(".chat-scroll") ?? node
           let was = true
           let frame = 0
           const check = () => {
@@ -1793,14 +1786,7 @@ export const ChatView = (
     .children(
       PinnedPrompt(h, model, terminal, events),
       h.div
-        .class(
-          cx(
-            "chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto",
-            // Still being read, or with more above: what is shown sits at the
-            // foot (app.css), so a page arriving above it moves nothing.
-            (transcript === undefined || Boolean(transcript.older)) && "chat-more",
-          ),
-        )
+        .class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto")
         .attr("data-chat", terminal.address)
         .onMount(
           NearTop().pipe(Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address }))),

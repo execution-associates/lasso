@@ -274,7 +274,7 @@ export const ScrollChatToLatest = Command.make(
       const node = document.querySelector<HTMLElement>(
         `.chat-scroll[data-chat="${CSS.escape(address)}"]`,
       )
-      const scroller = node?.closest<HTMLElement>(".chat-session") ?? node
+      const scroller = node
       const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
       scroller?.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" })
       return Component.noop
