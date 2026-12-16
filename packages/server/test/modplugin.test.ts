@@ -86,15 +86,15 @@ test("sessionMod checks the session config, reports a plugin once and always hon
     (line) => logs.push(line),
   )
   try {
-    expect(await sessionMod(null)).toBeNull()
-    expect(await sessionMod(null)).toBeNull()
-    expect(await sessionMod(null, join(config, "bot"))).toBe(root)
-    expect(await sessionMod(null)).toBeNull()
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
+    expect(await sessionMod(null, { cwd: config, configDir: join(config, "bot") })).toBe(root)
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
     expect(logs).toEqual(["lasso mod: enabled lasso@mine takes precedence"])
     env.LASSO_DEV_MOD_DIR = "/checkout/mod"
-    expect(await sessionMod(null)).toBeNull()
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
     env.LASSO_DEV_MOD_DIR = root
-    expect(await sessionMod(null)).toBe(root)
+    expect(await sessionMod(null, { cwd: config })).toBe(root)
     expect(logs).toHaveLength(1)
   } finally {
     await rm(config, { recursive: true })

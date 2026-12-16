@@ -18,6 +18,7 @@ function target(home: string) {
     calls.push(params.input ? "install" : "probe")
     const argv = params.argv as string[]
     const proc = Bun.spawn(argv, {
+      cwd: String(params.cwd ?? home),
       env: {
         HOME: home,
         CLAUDE_CONFIG_DIR: join(home, "config"),
@@ -171,7 +172,7 @@ test("staging is private, repairs partial targets and only expires abandoned tem
   }
 })
 
-test("sessionMod checks the remote session's own config over its login profile and honors dev", async () => {
+test("sessionMod applies terminal env, login exports and fnox in launch order before a dev override", async () => {
   const home = await mkdtemp(join(tmpdir(), "mod-session-"))
   try {
     const { call, logs } = target(home)
@@ -181,15 +182,19 @@ test("sessionMod checks the remote session's own config over its login profile a
     await mkdir(join(dir, "plugins"), { recursive: true })
     await writeFile(
       join(dir, "plugins/installed_plugins.json"),
-      JSON.stringify({ plugins: { "lasso@project": [{ scope: "project" }] } }),
+      JSON.stringify({ plugins: { "lasso@project": [{ scope: "project", projectPath: home }] } }),
     )
-    await writeFile(join(home, ".bash_profile"), 'export CLAUDE_CONFIG_DIR="$HOME/profile"\n')
-    const path = await sessionMod("mini")
+    const session = { cwd: home, configDir: dir }
+    const path = await sessionMod("mini", { cwd: home })
     expect(path).toBeTruthy()
-    expect(await sessionMod("mini", dir)).toBeNull()
+    expect(await sessionMod("mini", session)).toBeNull()
+    await writeFile(join(home, ".bash_profile"), 'export CLAUDE_CONFIG_DIR="$HOME/profile"\n')
+    expect(await sessionMod("mini", session)).toBe(path)
+    const bot = { ...session, fnoxConfig: async () => dir }
+    expect(await sessionMod("mini", bot)).toBeNull()
     expect(logs).toEqual(["lasso mod on mini: enabled lasso@project takes precedence"])
     env.LASSO_DEV_MOD_DIR = root
-    expect(await sessionMod("mini", dir)).toBe(path)
+    expect(await sessionMod("mini", bot)).toBe(path)
   } finally {
     await rm(home, { recursive: true, force: true })
   }
@@ -262,6 +267,31 @@ test("a plugin key cannot inject a second result line and the response must matc
     )
     expect(await invalid("mini", root)).toBeNull()
     expect(logs.at(-1)).toBe("lasso mod on mini: invalid probe response")
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test("remote local and project installs are limited to the launch directory and its ancestors", async () => {
+  const home = await mkdtemp(join(tmpdir(), "mod-scope-"))
+  try {
+    const { install } = target(home)
+    const projectPath = join(home, "repo")
+    const child = join(projectPath, "child")
+    const other = join(home, "repo-other")
+    await mkdir(child, { recursive: true })
+    await mkdir(other)
+    await mkdir(join(home, "config/plugins"), { recursive: true })
+    for (const scope of ["local", "project"]) {
+      await writeFile(
+        join(home, "config/plugins/installed_plugins.json"),
+        JSON.stringify({ plugins: { "lasso@mine": [{ scope, projectPath }] } }),
+      )
+      expect(await install("mini", root, { cwd: projectPath })).toBeNull()
+      expect(await install("mini", root, { cwd: child })).toBeNull()
+      expect(await install("mini", root, { cwd: other })).toBeTruthy()
+      expect(await install("mini", root, { cwd: home })).toBeTruthy()
+    }
   } finally {
     await rm(home, { recursive: true, force: true })
   }

@@ -1426,19 +1426,48 @@ test("a Claude Code agent here starts with the lasso mod first; omp does not", a
   expect(runs.at(-1)?.argv).not.toContain("--plugin-dir")
 })
 
-test("remote create and both resumes use the mod on the target", async () => {
+test("create, fork and both resumes check the mod with the launch folder and profile config", async () => {
+  const checked: unknown[] = []
   const { tool, runs, terminals, deps } = await world({
-    agentMod: async (machine) => (machine === "mini" ? "/remote/mod" : "/local/mod"),
+    terminals: {
+      transcripts: { session: async () => ({ id: "own", path: "/own.jsonl", machine: "mini" }) },
+    } as unknown as ApiDeps["terminals"],
+    agentMod: async (machine, session) => {
+      checked.push({ machine, ...session })
+      return "/remote/mod"
+    },
   })
-  await tool("create_agent", { host: "mini", cwd: "/work", checkout: "none", prompt: "hi" })
-  const ended = terminal("mini/t5", { live: false })
+  const configDir = "/config/custom"
+  const env = { CLAUDE_CONFIG_DIR: configDir }
+  expect(
+    (await tool("set_profile", { name: "custom", baseUrl: "", model: "opus", env })).error,
+  ).toBe(false)
+  await tool("create_agent", {
+    host: "mini",
+    cwd: "/work",
+    checkout: "none",
+    prompt: "hi",
+    profile: "custom",
+  })
+  const labels = { "lasso.kind": "agent", "lasso.profile": "custom" }
+  terminals.push(terminal("mini/t4", { cwd: "/parent", labels }))
+  await tool("create_agent", { fork: true, parent: "mini/t4", cwd: "/fork", prompt: "go" })
+  const ended = terminal("mini/t5", { live: false, cwd: "/finished", labels })
   terminals.push(ended)
   await tool("resume_agent", { agent: ended.address })
-  const parked = (await deps.parked.park(ended))!
+  const parked = (await deps.parked.park({ ...ended, cwd: "/archived" }))!
   await tool("resume_archived", { id: String(parked.id) })
-  expect(runs).toHaveLength(3)
+  expect(checked).toEqual(
+    ["/work", "/fork", "/finished", "/archived"].map((cwd) => ({
+      machine: "mini",
+      cwd,
+      configDir,
+    })),
+  )
+  expect(runs).toHaveLength(4)
   for (const run of runs) {
     expect(run.on).toBe("mini")
+    expect(run.env).toMatchObject(env)
     expect((run.argv as string[]).slice(0, 3)).toEqual(["claude", "--plugin-dir", "/remote/mod"])
   }
 })

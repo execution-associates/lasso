@@ -419,16 +419,19 @@ granted to each caller.
   `mod/README.md` describes it. Lasso passes `--plugin-dir <mod>` when it
   starts, forks or resumes a Claude Code agent and when it starts or restarts
   a bot. An enabled `lasso` plugin takes precedence so hooks run once, except
-  when `LASSO_DEV_MOD_DIR` explicitly selects a development copy. A session's
-  `CLAUDE_CONFIG_DIR` takes precedence over the machine default, including
-  a bot's own fnox entry.
-  `ModPlugin` checks local user installations and account manifests once a minute.
+  when `LASSO_DEV_MOD_DIR` selects a valid development copy. User and account
+  installs apply everywhere. Project and local installs apply to the directory
+  in `projectPath` and its descendants. `ModPlugin` caches the local check for
+  one minute per config and working directory.
   On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
-  check plugin settings and `~/.lasso/mod/<digest>` in one call. Any enabled
-  installation there, including a project installation, suppresses the flag.
+  check plugin settings and `~/.lasso/mod/<digest>` in one call. The login
+  shell can override the terminal's `CLAUDE_CONFIG_DIR`. A bot's fnox entry
+  takes precedence over both. If fnox cannot supply the entry, lasso checks
+  the configuration available without it.
   On a cache miss, lasso sends the bundle and the target renames a complete
   directory into place. Other sessions may still use earlier digests. If the
-  check or transfer fails, the session starts without the flag.
+  check or transfer fails, sessions on that machine start without the flag
+  for three minutes before lasso retries.
 - `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
   sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.

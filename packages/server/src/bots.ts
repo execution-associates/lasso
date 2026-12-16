@@ -607,10 +607,13 @@ export class Bots {
       ...profileEnv,
     }
     const mod = await this.core
-      .mod(machine, async () => {
-        if (store && (await storeNames()).has("CLAUDE_CONFIG_DIR"))
-          return environment?.get("CLAUDE_CONFIG_DIR")
-        return env.CLAUDE_CONFIG_DIR
+      .mod(machine, {
+        cwd: row.folder,
+        configDir: env.CLAUDE_CONFIG_DIR,
+        fnoxConfig: async () =>
+          store && (await storeNames()).has("CLAUDE_CONFIG_DIR")
+            ? environment?.get("CLAUDE_CONFIG_DIR")
+            : undefined,
       })
       .catch(() => null)
     const argv = [...botArgv(spec, resume, mod, session)]

@@ -56,12 +56,24 @@ def read(path):
         pass
     return {}
 
+def applies(entry):
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("scope") == "user":
+        return True
+    project = entry.get("projectPath")
+    if entry.get("scope") not in ("project", "local") or not isinstance(project, str) or not os.path.isabs(project) or "\x00" in project:
+        return False
+    cwd = Path.cwd()
+    folder = Path(os.path.realpath(project))
+    return folder == cwd or folder in cwd.parents
+
 def installed(config):
     plugins = config / 'plugins'
     entries = read(plugins / 'installed_plugins.json').get('plugins')
     if isinstance(entries, dict):
         for key, installs in entries.items():
-            if key.startswith('lasso@') and isinstance(installs, list) and any(isinstance(i, dict) and i for i in installs):
+            if key.startswith('lasso@') and isinstance(installs, list) and any(applies(i) for i in installs):
                 yield key
     try:
         accounts = list((plugins / 'synced').iterdir())
@@ -139,8 +151,17 @@ export function remoteMod(
   return async (
     machine: string,
     root: string,
-    configDir?: string,
-    dev = false,
+    {
+      cwd,
+      configDir,
+      fnoxDir,
+      dev = false,
+    }: {
+      cwd?: string
+      configDir?: string | undefined
+      fnoxDir?: string | undefined
+      dev?: boolean
+    } = {},
   ): Promise<string | null> => {
     const previous = failed.get(machine)
     if (previous && previous.retryAt > now()) return null
@@ -161,7 +182,12 @@ export function remoteMod(
             mode,
             dev ? "dev" : "release",
           ]),
-          ...(configDir !== undefined ? { env: { LASSO_SESSION_CONFIG: configDir } } : {}),
+          ...(cwd ? { cwd } : {}),
+          // Terminal env precedes login exports. fnox exec runs after them.
+          env: {
+            ...(configDir !== undefined ? { CLAUDE_CONFIG_DIR: configDir } : {}),
+            ...(fnoxDir !== undefined ? { LASSO_SESSION_CONFIG: fnoxDir } : {}),
+          },
           timeout: mode === "probe" ? 15 : 20,
           ...(mode === "install" ? { input } : {}),
         })
