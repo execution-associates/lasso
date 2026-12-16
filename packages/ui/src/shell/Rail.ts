@@ -1048,7 +1048,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     .class("tabbar hidden flex-none items-stretch border-t border-faint bg-plate-deep max-md:flex")
     .attr("aria-label", "Sections")
     .style({
-      paddingInline: "calc(env(safe-area-inset-bottom) * 0.5)",
+      paddingInline: "env(safe-area-inset-bottom)",
     })
     .children(
       h.div

@@ -14,6 +14,18 @@ export const DialogQuestion = Schema.Struct({
 })
 export type DialogQuestion = typeof DialogQuestion.Type
 
+/**
+ * A Claude Code permission dialog as its screen shows it: what asks ("Bash
+ * command · from the general-purpose agent"), what it would do (the command,
+ * the file, the URL), and the dialog's own question ("Do you want to proceed?").
+ */
+export const PermissionDialog = Schema.Struct({
+  title: Schema.String,
+  body: Schema.String,
+  question: Schema.String,
+})
+export type PermissionDialog = typeof PermissionDialog.Type
+
 /** What a program reported about itself through OSC 7501. */
 export const TerminalStatus = Schema.Struct({
   state: Schema.String,
@@ -25,8 +37,25 @@ export const TerminalStatus = Schema.Struct({
    * reads the rest from the session's transcript. Absent until it has.
    */
   questions: Schema.optionalKey(Schema.Array(DialogQuestion)),
+  /**
+   * While a permission dialog is up: the dialog as its screen shows it. The
+   * status's `msg` does not always name the tool ("permission prompt"), so
+   * lasso reads the screen. Absent until it has.
+   */
+  permission: Schema.optionalKey(PermissionDialog),
 })
 export type TerminalStatus = typeof TerminalStatus.Type
+
+/**
+ * The tool call a permission status names, without its "approve " prefix:
+ * `Bash: git push`, `Write: /a/b.ts`, `Bash(rm -rf build)`. Undefined when the
+ * status names none ("permission prompt", "Allow?"): then it says nothing of
+ * what the person would approve.
+ */
+export const permissionCall = (msg: string | null | undefined): string | undefined => {
+  const call = (msg ?? "").trim().replace(/^approve\s+/i, "")
+  return /^[A-Za-z][\w.-]*(?:(?::\s|\()[\s\S]*)?$/.test(call) ? call : undefined
+}
 
 /** herdr-core reports idle before the first turn, or done after a turn ends. */
 export const idleStates: ReadonlySet<string> = new Set(["idle", "done"])

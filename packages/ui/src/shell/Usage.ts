@@ -226,7 +226,7 @@ const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
 export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
   h.div
     .class(
-      "usage-strip flex h-8 flex-none items-center justify-between gap-2 overflow-x-auto scrollbar-none border-t border-line bg-plate-deep px-2",
+      "usage-strip flex h-8 flex-none items-center justify-between gap-2 overflow-x-auto scrollbar-none border-t border-line bg-plate-deep px-page",
       // No letter spacing here: two providers' meters fit a 390px phone without it.
       "font-mono text-12 uppercase whitespace-nowrap text-muted md:hidden",
     )

@@ -17,6 +17,7 @@ import {
   answerDialog,
   answerInWords,
   answerPermission,
+  permissionDialog,
   checkAnswers,
   DialogError,
   type DialogDeps,
@@ -629,7 +630,17 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       aliases: { terminal: "agent" },
       run: async ({ agent, allow, expect }) => {
         const found = blockedOn(agent, "permission", expect)
-        await answerPermission(keysOf(found.address), allow)
+        const keys = keysOf(found.address)
+        // The card showed the dialog as it was read: a later one, under the same
+        // status message, is never answered for it.
+        const shown = found.status?.permission
+        if (
+          shown &&
+          JSON.stringify(permissionDialog(await keys.screen())) !== JSON.stringify(shown)
+        ) {
+          throw new ActionError("that dialog changed: look at it again", 409)
+        }
+        await answerPermission(keys, allow)
         return { ok: true }
       },
     }),
