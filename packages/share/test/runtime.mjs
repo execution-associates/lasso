@@ -18,6 +18,10 @@ export class Share extends Base {
     return this.clock ?? Date.now()
   }
   async fetch(req) {
+    if (req.headers.has("test-drop")) {
+      for (const ws of this.ctx.getWebSockets("guest")) ws.close(4000)
+      return new Response(null, { status: 204 })
+    }
     // Exercise the real SQL implementation without thousands of network round trips.
     if (req.headers.has("test-store")) {
       const { at, steps = [] } = await req.json()

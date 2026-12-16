@@ -27,6 +27,15 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(8000)
+    await page.evaluateOnNewDocument(() => {
+      const Original = window.WebSocket
+      window.WebSocket = class extends Original {
+        constructor(...args) {
+          super(...args)
+          window.testSocket = this
+        }
+      }
+    })
     await page.goto(base)
     await page.waitForSelector("input", { visible: true })
     await page.type("input", email)
@@ -61,6 +70,37 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
         "*",
       ),
     )
+    const popupPromise = new Promise((resolve) => page.once("popup", resolve))
+    await frame.evaluate(() => {
+      window.open("app.js", "_blank")
+    })
+    const popup = await popupPromise
+    try {
+      assert.equal(
+        await popup.evaluate(() => {
+          try {
+            if (!window.opener) return true
+            window.opener.top.location.href = "about:blank"
+            return false
+          } catch {
+            return true
+          }
+        }),
+        true,
+      )
+    } finally {
+      await popup.close()
+      await page.bringToFront()
+    }
+    await page.evaluate(() => {
+      window.previous = window.testSocket
+    })
+    await x.fetch(base, { headers: { "test-drop": "1" } })
+    await page.waitForFunction(
+      () => window.testSocket !== window.previous && window.testSocket.readyState === 1,
+      { polling: 50 },
+    )
+    assert.ok(!frame.detached)
     await frame.click("button")
     const event = await link.next("event")
     assert.equal(event.who, email)
@@ -70,7 +110,16 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     await x.publish("board", { ...folder, "app.js": folder["app.js"] + `;b.textContent+=' again'` })
     await until(() => saved.detached)
     await frameWith("saved again")
-    await x.api("board", "signout")
+    await x.setup("board", { people: {} })
+    await page.waitForSelector("input", { visible: true })
+    assert.equal(await page.evaluate(() => window.testSocket.readyState), 3)
+    await x.setup("board", { visibility: "public", people: {} })
+    await page.reload()
+    await page.waitForSelector("iframe")
+    await Promise.all([page.waitForNavigation(), x.api("board", "signout")])
+    await page.waitForSelector("iframe")
+    assert.ok(await page.evaluate(() => document.querySelector("form").hidden))
+    await x.setup("board", { visibility: "people", people: {} })
     await page.waitForSelector("input", { visible: true })
     assert.equal(await page.$("iframe"), null)
   } finally {

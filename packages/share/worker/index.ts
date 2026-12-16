@@ -30,6 +30,26 @@ export default {
     return env.SHARES.getByName(target.slug).fetch(req)
   },
 } satisfies ExportedHandler<Env>
+const ctxConnected = (ctx: DurableObjectState) =>
+  ctx.getWebSockets("link").some((ws) => ws.readyState === 1)
+function tooDeep(raw: string) {
+  let depth = 0,
+    quoted = false
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]
+    if (quoted && c === "\\") {
+      i++
+      continue
+    }
+    if (c === '"') quoted = !quoted
+    if (!quoted) {
+      if (c === "{" || c === "[") {
+        if (++depth > 48) return true
+      } else if (c === "}" || c === "]") depth--
+    }
+  }
+  return false
+}
 const send = (ws: WebSocket, message: unknown) => {
   if (ws.readyState === 1) ws.send(JSON.stringify(message))
 }
@@ -38,8 +58,10 @@ export class Share extends DurableObject<Env> {
   private store!: Store
   private files!: Files
   private signer: Signer
+  private viewerKey: Signer
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
+    this.viewerKey = new Signer(env.ACCOUNT_KEY, "viewer")
     this.signer = new Signer(env.ACCOUNT_KEY, "admin")
     const slug = ctx.storage.kv.get<string>("slug")
     if (slug) this.init(slug)
@@ -64,6 +86,7 @@ export class Share extends DurableObject<Env> {
     this.store = new Store(sql, () => this.now())
     this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"), slug + "/")
     this.active = true
+    this.connected = ctxConnected(this.ctx)
   }
   private async remove() {
     this.deleting = true
@@ -145,6 +168,7 @@ export class Share extends DurableObject<Env> {
           this.guests.configure(input)
           for (const email of Object.keys(previous?.people ?? {}))
             if (!Object.hasOwn(input.people, email)) this.store.forget(email)
+          this.each(() => {})
           this.presence()
           break
         }
@@ -152,6 +176,7 @@ export class Share extends DurableObject<Env> {
           return this.guests.invite(this.guests.config()!, input.email)
         case "signout":
           this.guests.signout()
+          this.each(() => {})
           this.presence()
           break
         case "delete":
@@ -220,19 +245,43 @@ export class Share extends DurableObject<Env> {
     if (cookie) headers.set("set-cookie", cookie)
     return new Response(SHELL_HTML, { headers })
   }
-  private socket(kind: "guest" | "link", session = "", ip = "") {
+  private async socket(kind: "guest" | "link", session = "", ip = "") {
+    const viewer = kind === "guest" ? this.guests.viewer(session) : undefined
+    const by = viewer
+      ? await this.viewerKey.sign(JSON.stringify([this.ctx.id.toString(), viewer.id]))
+      : "lasso"
+    if (!this.active || this.deleting) return fail()
     const { 0: client, 1: server } = new WebSocketPair()
+    const upgrade = new Response(null, { status: 101, webSocket: client })
+    if (kind === "guest") {
+      const code =
+        !viewer || !this.guests.viewer(session)
+          ? 4001
+          : !this.files.live()
+            ? 4002
+            : this.ctx.getWebSockets("guest").length >= 256 ||
+                this.ctx.getWebSockets(by).length >= 8
+              ? 4003
+              : 0
+      if (code) {
+        server.accept()
+        server.close(code)
+        return upgrade
+      }
+    }
     if (kind === "link") for (const old of this.ctx.getWebSockets("link")) old.close(4000)
-    this.ctx.acceptWebSocket(server, [kind])
-    server.serializeAttachment({ kind, session, ip })
+    this.ctx.acceptWebSocket(server, [kind, by])
+    server.serializeAttachment({ kind, session, ip, by })
     if (kind === "guest") this.store.touch(session)
-    if (kind === "guest") this.ctx.waitUntil(this.hello(server))
-    else {
+    if (kind === "guest") {
+      send(server, { type: "presence", connected: this.connected })
+      this.ctx.waitUntil(this.hello(server))
+    } else {
       for (const row of this.store.snapshot()) send(server, row)
       for (const row of this.store.pending()) send(server, row)
     }
     this.presence()
-    return new Response(null, { status: 101, webSocket: client })
+    return upgrade
   }
   private async hello(ws: WebSocket) {
     const { session } = ws.deserializeAttachment(),
@@ -266,20 +315,32 @@ export class Share extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets("guest")) {
       if (ws.readyState !== 1) continue
       const viewer = this.guests.viewer(ws.deserializeAttachment().session)
-      if (!viewer) ws.close(4001)
+      if (!viewer) ws.close(this.guests.config()?.visibility === "public" ? 4004 : 4001)
       else fn(ws, viewer.id, viewer.who)
     }
   }
+  private connected = false
+  private pendingPresence = false
   private presence() {
     if (!this.active || this.deleting) return
-    const viewers: string[] = [],
-      connected = this.ctx.getWebSockets("link").some((s) => s.readyState === 1)
-    this.each((ws, _, who) => {
-      viewers.push(who)
-      send(ws, { type: "presence", connected })
-    })
-    this.link({ type: "presence", viewers, dropped: this.store.dropped() })
+    const connected = ctxConnected(this.ctx)
+    if (connected !== this.connected) {
+      this.connected = connected
+      this.each((ws) => send(ws, { type: "presence", connected }))
+    }
+    if (!connected || this.pendingPresence) return
+    this.pendingPresence = true
+    this.ctx.waitUntil(
+      new Promise<void>((resolve) => setTimeout(resolve, 100)).then(() => {
+        this.pendingPresence = false
+        if (!this.active || this.deleting || !this.connected) return
+        const viewers: string[] = []
+        this.each((_, id, who) => viewers.push(who))
+        this.link({ type: "presence", viewers, dropped: this.store.dropped() })
+      }),
+    )
   }
+  // The 2026-07-30 compatibility date enables automatic close replies.
   webSocketClose() {
     this.presence()
   }
@@ -301,7 +362,8 @@ export class Share extends DurableObject<Env> {
       ws.readyState !== 1 ||
       typeof raw !== "string" ||
       raw.length > 300 * 1024 ||
-      new TextEncoder().encode(raw).length > 300 * 1024
+      new TextEncoder().encode(raw).length > 300 * 1024 ||
+      tooDeep(raw)
     )
       return
     let m: Input
@@ -311,7 +373,7 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!m || typeof m !== "object") return
-    const { kind, session } = ws.deserializeAttachment(),
+    const { kind, session, by } = ws.deserializeAttachment(),
       link = kind === "link"
     const v = link ? { id: "", who: "lasso" } : this.guests.viewer(session)
     if (!v) {
@@ -351,7 +413,7 @@ export class Share extends DurableObject<Env> {
     if (change) {
       if (!link && change.scope === "shared") this.link(change)
       this.each((s, id) => {
-        if (s !== ws && (change.scope === "shared" || id === v.id)) send(s, change)
+        if (s !== ws && (change.scope === "shared" || id === v.id)) send(s, { ...change, by })
       })
       if (v.who === "anonymous" || link) return this.schedule()
     }

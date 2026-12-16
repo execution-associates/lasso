@@ -32,16 +32,22 @@ function clear() {
   frame?.remove()
   frame = undefined
 }
+let attempts = 0,
+  current: WebSocket | undefined
+const send = (m: object) => {
+  if (current?.readyState === WebSocket.OPEN) current.send(JSON.stringify(m))
+}
 function connect() {
   const url = new URL("_ws", location.href)
   url.protocol = "wss:"
   const ws = new WebSocket(url)
-  const send = (m: object) => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
-  }
+  current = ws
   ws.addEventListener("message", (e) => {
     const m = JSON.parse(e.data)
     if (m.type === "hello") {
+      attempts = 0
+      const src = `_p/${m.token}/index.html${m.device ? "?d=" + m.device : ""}`
+      if (frame?.getAttribute("src") === src) return
       clear()
       form.hidden = true
       statusLine.textContent = ""
@@ -52,7 +58,6 @@ function connect() {
       next.referrerPolicy = "no-referrer"
       next.sandbox.value =
         "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
-      const src = `_p/${m.token}/index.html${m.device ? "?d=" + m.device : ""}`
       detach = listenToPage(
         next,
         { page: m.page.id, id: m.page.id, title: m.page.title, url: "/" + src },
@@ -70,14 +75,23 @@ function connect() {
       frame?.contentWindow?.postMessage({ ...m, lasso: 1 }, "*")
   })
   ws.addEventListener("close", (e) => {
-    clear()
-    if (e.code === 4001) {
-      form.hidden = false
-      statusLine.textContent = "Use the address that received the invitation."
-    } else {
-      statusLine.textContent = "Reconnecting…"
-      setTimeout(connect, 1500)
+    if (e.code === 4004) {
+      location.reload()
+      return
     }
+    if (e.code === 4001 || e.code === 4002 || e.code === 4003) {
+      clear()
+      form.hidden = e.code !== 4001
+      statusLine.textContent =
+        e.code === 4001
+          ? "Use the address that received the invitation."
+          : e.code === 4002
+            ? "Nothing here yet."
+            : "Too many connections. Close another tab and try again."
+      return
+    }
+    statusLine.textContent = "Reconnecting…"
+    setTimeout(connect, Math.min(30000, 500 * 2 ** attempts++) * (0.5 + Math.random() / 2))
   })
 }
 if (form.hidden) connect()
