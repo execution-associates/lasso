@@ -2232,17 +2232,19 @@ export const App = Html.component({
       case "LostUsage":
         return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
       case "LoadedAsks": {
-        const read = openedAsk(withWorld({
-          chat: "present",
-          asks: withOpenAsks(world.asks, message.asks, message.now),
-          ...(message.closed === undefined
-            ? {}
-            : {
-                closedAsks: message.closed
-                  .filter((ask) => ask.state !== "open")
-                  .toSorted((a, b) => closedMs(b) - closedMs(a)),
-              }),
-        }))
+        const read = openedAsk(
+          withWorld({
+            chat: "present",
+            asks: withOpenAsks(world.asks, message.asks, message.now),
+            ...(message.closed === undefined
+              ? {}
+              : {
+                  closedAsks: message.closed
+                    .filter((ask) => ask.state !== "open")
+                    .toSorted((a, b) => closedMs(b) - closedMs(a)),
+                }),
+          }),
+        )
         // A read after the first (a stream that opened again) may bring asks missed meanwhile.
         return world.chat === "present"
           ? arrive(read, freshAsks(world.asks, read.world.asks))

@@ -6,7 +6,11 @@ import type { AppModel } from "./model.ts"
 import { nowRoute } from "./routes.ts"
 
 /** Now as a notification opens it at `id`, with the world read as far as `world` says. */
-const opened = (id: string, where: "now" | "inbox", world: Partial<AppModel["world"]>): AppModel => {
+const opened = (
+  id: string,
+  where: "now" | "inbox",
+  world: Partial<AppModel["world"]>,
+): AppModel => {
   const plain = initialModel(nowRoute, 0)
   return {
     ...plain,
