@@ -22,7 +22,7 @@
 // (`windowMs`); one still busy then waits for the next day. One bot restarts
 // per minute, so a fleet behind the same version does not all go down at once.
 import type { Db } from "@lasso/chat-server/pg"
-import type { Bot } from "@lasso/protocol"
+import { idleStates, type Bot } from "@lasso/protocol"
 
 export const settingsKey = "claude_updates"
 export const defaultTime = "04:00"
@@ -215,9 +215,6 @@ export type Verdict =
   | "current" // runs what is installed
   | "stopped" // not running, stopped or held: left alone
   | "unknown" // a version could not be told
-
-/** herdr-core's word for a bot between turns. */
-export const idleStates: ReadonlySet<string> = new Set(["idle", "done"])
 
 /** The decision, on what was read: herdr-core's status, the running and the installed version. */
 export const decide = (

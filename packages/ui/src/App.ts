@@ -7,6 +7,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
   inboxTag,
+  isOmpAgent,
   lassoThemeFonts,
   type Parked,
   type Terminal,
@@ -95,6 +96,10 @@ import {
   ExchangeDraft,
   SavePane,
   openFileAsks,
+  DeliverPageMessage,
+  AccessPageState,
+  DeliverPageChange,
+  PostPageEvent,
   themeChanges,
   CopyText,
 } from "./commands.ts"
@@ -206,7 +211,6 @@ import {
   botViewKey,
   botViewOf,
   chatPrograms,
-  isOmpAgent,
 } from "./model.ts"
 import {
   emptyLive,
@@ -615,6 +619,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["notifications", "Notifications: devices, bot alerts, channels and a test"],
     ["calendar", "Calendar: the next meeting on Now"],
     ["server", "Server: Access, host names and lasso's own settings"],
+    ["cloudflare", "Cloudflare accounts and shared Pages"],
   ]
   for (const [section, label] of sections) {
     items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })
@@ -2878,6 +2883,14 @@ export const App = Html.component({
         }
         return $.set(withPane(model, message.page, change)).run(savePane(message.page, change))
       }
+      case "RequestedPageState":
+        return $.set(model).run(AccessPageState.make(message))
+      case "ReceivedPageChange":
+        return $.set(model).run(DeliverPageChange.make(message))
+      case "EmittedPageEvent":
+        return $.set(model).run(PostPageEvent.make(message))
+      case "ReceivedPageMessage":
+        return $.set(model).run(DeliverPageMessage.make(message))
       // An agent's or a bot's open_file: its own pane shows Files with the file,
       // whatever page is on screen; no other page's pane moves. Away from its
       // page a notice offers to go there (the page is never taken away).
@@ -2966,7 +2979,16 @@ export const App = Html.component({
           return saveView(next, id, "terminal")
         }
         if (action === "clear") return $.set(status === "ok" && !text ? done : conflict())
-        if (status === "unavailable") return $.set(done)
+        if (status === "unavailable")
+          return $.set(
+            notice(
+              done,
+              "Chat couldn't read the terminal prompt. Check Terminal for unsent text.",
+              {
+                error: true,
+              },
+            ),
+          )
         if (status !== "ok" || (text && current && text !== current)) return $.set(conflict())
         if (!text) return $.set(done)
         // Copy first. Only release the terminal's copy if it still matches exactly.

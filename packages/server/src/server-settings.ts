@@ -164,6 +164,25 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: false,
   },
   {
+    name: "LASSO_PAGE_PUSH",
+    section: "notifications",
+    label: "Type page events into terminals",
+    hint: "When off, agents read page events with page_events.",
+    kind: "switch",
+    localOnly: false,
+    live: false,
+  },
+  {
+    name: "LASSO_PAGE_QUIET_SECONDS",
+    section: "notifications",
+    label: "Page event quiet time (seconds)",
+    hint: "Wait this long after you type before sending page events. Defaults to 20 seconds.",
+    kind: "text",
+    localOnly: false,
+    live: false,
+    check: (value) => (validQuiet(value) ? null : "a whole number of seconds from 0 to 86400"),
+  },
+  {
     name: "LASSO_CHROME",
     section: "browsers",
     label: "Chromium",
@@ -400,3 +419,7 @@ export async function settingsView(db: Db, env: Env) {
     process: processSettings.map((name) => ({ name, value: env[name] ?? "" })),
   }
 }
+
+const validQuiet = (value: string) => /^\d+$/.test(value) && Number(value) <= 86_400
+export const pageQuietMs = (value: string | undefined) =>
+  value && validQuiet(value) ? Number(value) * 1000 : 20_000

@@ -1,3 +1,4 @@
+import { CloudflarePanel } from "./CloudflarePanel.ts"
 import type { Html } from "@effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
@@ -30,6 +31,7 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "gateway", label: "MCP gateway" },
   { id: "notifications", label: "Notifications" },
   { id: "calendar", label: "Calendar" },
+  { id: "cloudflare", label: "Cloudflare" },
   { id: "server", label: "Server" },
 ]
 
@@ -109,6 +111,8 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       )
     case "calendar":
       return CalendarPanel(h, { props: { now: model.now }, onEmit })
+    case "cloudflare":
+      return CloudflarePanel(h, { props: {} })
     case "server":
       return PanelStack(
         h,

@@ -435,19 +435,6 @@ export const streamsLive = (terminal: { readonly labels: Readonly<Record<string,
   terminal.labels["lasso.tap"] === "1" ||
   terminal.labels["lasso.ompStream"] === "1"
 
-/**
- * An agent on omp: its program, the harness lasso started it as, or the
- * stream lasso attached to it. An omp session's transcript is written at its
- * first reply's end, so until then the chat has only the live stream.
- */
-export const isOmpAgent = (terminal: {
-  readonly program: string | null
-  readonly labels: Readonly<Record<string, string>>
-}) =>
-  terminal.program === "omp" ||
-  terminal.labels["lasso.harness"] === "omp" ||
-  terminal.labels["lasso.ompStream"] === "1"
-
 /** A terminal whose conversation lasso can read as a chat: `claude`, `omp`, or an SDK agent. */
 export const hasClaudeSession = (terminal: {
   readonly program: string | null

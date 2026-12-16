@@ -73,6 +73,22 @@ test("the queue survives a reopen of the same database, and gone terminals' queu
   expect(Object.keys(await reopened.all())).toEqual(["t1"])
 })
 
+test("omp takes queued steering in order while working, never through a dialog", async () => {
+  const queue = new ChatQueue(await fresh())
+  const sent: string[] = []
+  const delivery = new QueueDelivery(queue, async (_, text) => {
+    sent.push(text)
+  })
+  await queue.add("t1", "first")
+  await queue.add("t1", "second")
+  for (const state of ["starting", "blocked", "working"]) {
+    await delivery.fleetChanged([{ ...terminal("t1", state), program: "omp" }])
+    if (state !== "working") expect(sent).toEqual([])
+  }
+  await delivery.poke()
+  expect(sent).toEqual(["first\n\nsecond"])
+})
+
 test("lasso types an idle terminal's queue in as one message, and leaves a working one's", async () => {
   const queue = new ChatQueue(await fresh())
   const sent: Array<[string, string]> = []

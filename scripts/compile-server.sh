@@ -4,6 +4,7 @@
 # DBOS (durable.ts) loads its logging and tracing packages only when they are
 # turned on, which lasso never does, so they stay out of the binary.
 set -euo pipefail
+(cd packages/share && bun run build)
 out=$1
 shift
 external=()

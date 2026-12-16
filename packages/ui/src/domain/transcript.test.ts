@@ -20,6 +20,15 @@ const assistant = (...content: ReadonlyArray<unknown>) => ({
 })
 
 describe("a session's transcript as a chat", () => {
+  it("steers a working omp session directly unless older messages are in line", () => {
+    const agent = { ...working("t1"), program: "omp" }
+    expect(shouldQueueChat(agent)).toBe(false)
+    expect(shouldQueueChat({ ...agent, program: null, labels: { "lasso.harness": "omp" } })).toBe(
+      false,
+    )
+    expect(shouldQueueChat({ ...agent, queued: [{ id: "q", text: "first", at: 3 }] })).toBe(true)
+  })
+
   it("does not send past a newer working status or a message already in line", () => {
     const ended = [
       { type: "system", subtype: "turn_duration", timestamp: new Date(5).toISOString() },
