@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "connect",
+  "description": "The bundled connect page: list the servers, open one, forget one.",
+  "windows": ["main"],
+  "permissions": ["core:default", "allow-servers", "allow-connect", "allow-forget"]
+}

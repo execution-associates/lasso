@@ -17,6 +17,7 @@ import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
+import { isDesktop, keepDesktopNotices, noticeKey, noticesOf } from "./desktop.ts"
 import { doneItems } from "./domain/done.ts"
 import { AgentView } from "./agent/Agent.ts"
 import { askPage, paneShown, paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
@@ -4259,6 +4260,14 @@ export const App = Html.component({
     Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
+    // In the desktop app, the Inbox raises native notifications (desktop.ts).
+    ...(isDesktop()
+      ? ((notices) => [
+          Subscription.make("desktop-notices", notices.map(noticeKey).join("\n"), () =>
+            keepDesktopNotices(notices),
+          ),
+        ])(noticesOf(waiting(shownWorld(model))))
+      : []),
     // Every agent's and bot's claude.ai link, read at once from the start and every
     // fifteen seconds after, so a header's menu has it before it is opened.
     Subscription.make("remotes", "live", () =>
