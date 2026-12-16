@@ -190,8 +190,13 @@ export class DocShareLink {
     }
     if (bytes[0] !== frameUpdate || m.level !== "edit") return false
     try {
-      await this.docs.apply(this.target.id, payload, m.email, peer, () =>
-        this.allowed(m.email, m.level, peer),
+      await this.docs.apply(
+        this.target.id,
+        payload,
+        m.email,
+        peer,
+        () => this.allowed(m.email, m.level, peer),
+        () => this.sockets.localClients(this.target.id),
       )
     } catch (error) {
       if (error instanceof DocError && error.status < 500 && error.status !== 429) return false

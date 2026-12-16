@@ -166,3 +166,63 @@ test("lasso refuses a stamped edit when its local grant conflicts and accepts su
   fresh.ws.send(append(fresh.doc, " accepted"))
   await wait(async () => (await docs.read(id)).text === "Start accepted")
 }, 60000)
+
+test("DocStore binds guest client IDs and protects owner and agent clocks across restarts", async () => {
+  const { memoryStore } = await import("../src/store.ts")
+  const db = await memoryStore()
+  cleanups.push(() => db.close())
+  let docs = new DocStore(db, { maxUpdates: 0 })
+  cleanups.push(() => docs.close())
+  const { id } = await docs.create({ title: "Ownership", text: "Start", by: "owner" })
+  const replica = async () => {
+    const d = new Y.Doc()
+    Y.applyUpdate(d, (await docs.connect(id)).state)
+    cleanups.push(() => d.destroy())
+    return d
+  }
+  const guest = (d: Y.Doc, by: string, value: string, reserved?: Set<number>) =>
+    docs.apply(
+      id,
+      append(d, value).subarray(1),
+      by,
+      undefined,
+      async () => true,
+      () => reserved ?? new Set(),
+    )
+  const forged = async (client: number, reserved?: Set<number>) => {
+    const d = await replica()
+    d.clientID = client
+    await expect(guest(d, second, " forged", reserved)).rejects.toThrow(/client/i)
+  }
+  // The owner's browser has written, and an agent wrote through the API.
+  const owner = await replica()
+  await docs.apply(id, append(owner, " one").subarray(1), "owner")
+  await forged(owner.clientID)
+  await docs.apply(id, append(owner, " two").subarray(1), "owner")
+  const read = await docs.read(id)
+  await docs.update(id, { text: read.text + " agent", revision: read.revision, by: "agent" })
+  for (const client of Y.decodeStateVector(Y.encodeStateVector(await replica())).keys())
+    if (client !== owner.clientID) await forged(client)
+  // A local editor that has only announced its cursor is protected too.
+  const fresh = await replica()
+  await forged(fresh.clientID, new Set([fresh.clientID]))
+  // Guests write under their own IDs, and the binding survives a restart.
+  const a = await replica()
+  await guest(a, email, " A")
+  await docs.close()
+  docs = new DocStore(db, { maxUpdates: 0 })
+  await forged(a.clientID)
+  await guest(a, email, " B")
+  // A lost acknowledgement resends the same update. Yjs applies it as a no-op.
+  const replay = append(a, " C").subarray(1)
+  await docs.apply(id, replay, email, undefined, async () => true)
+  await docs.apply(id, replay, email, undefined, async () => true)
+  // A guest reconnecting with a fresh replica gets a fresh client ID.
+  await guest(await replica(), email, " D")
+  Y.applyUpdate(owner, (await docs.connect(id)).state)
+  await docs.apply(id, append(owner, " three").subarray(1), "owner")
+  await docs.persist(id)
+  expect((await new DocStore(db, { writer: false }).read(id)).text).toBe(
+    "Start one two agent A B C D three",
+  )
+})

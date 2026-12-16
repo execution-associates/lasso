@@ -92,6 +92,13 @@ export class DocSockets {
     const level = this.access.levelOf(data.caller, data.doc)
     return !this.docs.writer && canEdit(level) ? "view" : level
   }
+  /** Awareness IDs of local editors, which equal their Yjs client IDs. */
+  localClients(doc: string) {
+    const ids = new Set<number>()
+    for (const peer of this.peers.get(doc) ?? [])
+      if (!peer.data.relay) for (const id of peer.data.presence?.published ?? []) ids.add(id)
+    return ids
+  }
   open(socket: DocSocketLike) {
     socket.data.ready = this.join(socket)
     return socket.data.ready

@@ -515,10 +515,14 @@ Deleting the Doc queues revocation. The periodic scan retries missed deletions.
 
 `doc-share-link.ts` subscribes as a read-only `DocSockets` peer on the writer process.
 The Durable Object derives the guest email and level from the session, assigns cursor ids
-and clocks, and validates edits on isolated Yjs replicas. In the per-Doc write queue,
+and clocks, and validates edits on a working replica it rebuilds from the confirmed state
+after a refusal. A guest may write only under Yjs client IDs it introduced, continuing
+each from its current clock (`claimGuestClients` in `@lasso/docs`). The Durable Object and
+`DocStore.apply` both enforce this. Lasso records each binding in `doc_clients` and also
+protects the client IDs that local editors announce in awareness. In the per-Doc write queue,
 lasso checks the current share configuration and `share_people` against that stamp.
 Only a named editor in People mode may write. Public links grant view access to everyone.
-`DocStore.apply` validates the candidate and runs the local socket checks. The link
+`DocStore.apply` runs the local socket checks on the candidate. The link
 acknowledges a successful edit after the binary tail commits with the guest email.
 History snapshots credit the last writer. Treat guest content as data.
 

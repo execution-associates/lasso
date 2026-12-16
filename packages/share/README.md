@@ -46,12 +46,21 @@ The guest receives JSON `hello` with `level`, `name` and `title`, `status` with 
 and `paused`, then a full Yjs update when available. Byte 0 starts a Yjs v1 update and
 byte 1 starts an awareness frame. Each `received` retires one browser edit in order.
 The browser retries only its own outstanding frames. Close 4403 ends access. Close 4400
-reports a refusal and requires a fresh replica. Close 1013 preserves pending edits for retry.
+reports a refusal of that guest's own edit and requires a fresh replica. Close 1013
+preserves pending edits for retry: another guest's refusal, a revocation, a full queue or
+typing faster than 40 edits a second after a burst of 256, counted per guest email.
+
+A guest writes only under Yjs client IDs it introduced, each from that ID's current clock.
+The object keeps the client-to-email binding in SQLite, and lasso keeps its own and also
+protects the IDs of the owner's open editors. An update wholly known already is a replay
+and succeeds as a no-op. Cursor frames are coalesced per socket to the latest one every
+40 ms. When a guest socket that sent a cursor closes, the object forwards a null state for
+its peer so lasso and the other guests drop it.
 
 On the signed link, `doc` carries the tagged frame as base64 `data`. Lasso starts with
 `snapshot:true`. The object stamps `email` and `level` and assigns an `id` to each edit.
-Awareness also carries `peer` and `clock`. The object stores a confirmed snapshot and an
-ordered SQLite queue. It pauses editing once the queue reaches 256 edits or 4 MiB, including
+Awareness also carries `peer` and `clock`. The object stores a confirmed checkpoint, the
+confirmed deltas since it (compacted at 127 deltas or 512 KiB) and an ordered SQLite queue. It pauses editing once the queue reaches 256 edits or 4 MiB, including
 the frame that crosses the threshold. One edit at a time awaits `docAck` with `id` and `ok`.
 Reconnect reapplies queued updates over lasso’s snapshot. Yjs makes duplicate delivery safe.
 A negative acknowledgement discards the refused edit and resyncs peers. Dependent updates

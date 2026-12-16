@@ -113,6 +113,34 @@ const utf8 = new TextEncoder()
 const maxState = 4 * 1024 * 1024
 const maxText = 512 * 1024
 
+/** Every guest holds the full state, so it knows every other writer's client
+ * ID and clock. Items it wrote under another writer's ID at that writer's next
+ * clock would make Yjs silently drop that writer's real edits. A guest may only
+ * write under client IDs it introduced (`author` returns its email for them),
+ * and only from the exact current clock. A frame that is wholly known already
+ * is a replay after a lost receipt, which Yjs applies as a no-op. Returns the
+ * client IDs this update introduces, for the caller to bind once it accepts. */
+export function claimGuestClients(
+  doc: Y.Doc,
+  update: Uint8Array,
+  email: string,
+  author: (client: number) => string | undefined,
+) {
+  const { from, to } = Y.parseUpdateMeta(update)
+  const clocks = Y.decodeStateVector(Y.encodeStateVector(doc))
+  const fresh: number[] = []
+  for (const [client, start] of from) {
+    const current = clocks.get(client) ?? 0
+    const owner = author(client)
+    if (owner === undefined ? current > 0 : owner !== email)
+      throw Error(`Doc update writes under another author's client ${client}`)
+    if (start !== current && !(start < current && (to.get(client) ?? Infinity) <= current))
+      throw Error(`Doc update does not continue client ${client} at its current clock`)
+    if (owner === undefined) fresh.push(client)
+  }
+  return fresh
+}
+
 // Budgets belong to a particular replica. A fresh snapshot or a recovery
 // starts with one exact measurement, then ordinary typing needs neither a
 // full state encoding nor a full Markdown projection.

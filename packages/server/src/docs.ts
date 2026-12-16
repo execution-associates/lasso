@@ -1,5 +1,5 @@
 import type { Db } from "@lasso/chat-server/pg"
-import { validateBlocks, markdownOf } from "@lasso/docs"
+import { validateBlocks, markdownOf, claimGuestClients } from "@lasso/docs"
 import { randomBytes } from "node:crypto"
 import * as Y from "yjs"
 import {
@@ -114,6 +114,9 @@ interface Live extends Checkpoint, Body {
   saved: number
   peers: number
   editors: number
+  /** The guest who introduced each Yjs client ID, and those not yet saved. */
+  clients: Map<number, string>
+  unsavedClients: Map<number, string>
   meta: DocMeta
   timer?: ReturnType<typeof setTimeout> | undefined
 }
@@ -258,7 +261,11 @@ export class DocStore {
   private async load(id: string): Promise<Live> {
     const existing = this.live.get(id)
     if (existing) return existing
-    const { row: stored, batches: updates } = await this.db.tx(async () => {
+    const {
+      row: stored,
+      batches: updates,
+      clients,
+    } = await this.db.tx(async () => {
       const row = await this.db.get<
         MetaRow &
           Checkpoint & {
@@ -277,7 +284,11 @@ export class DocStore {
         "SELECT data,lengths,by,at FROM doc_updates WHERE doc_id=? ORDER BY seq",
         id,
       )
-      return { row, batches }
+      const clients = await this.db.all<{ client: string | number; email: string }>(
+        "SELECT client,email FROM doc_clients WHERE doc_id=?",
+        id,
+      )
+      return { row, batches, clients }
     })
     const {
       checkpoint,
@@ -323,6 +334,8 @@ export class DocStore {
       saved: revision,
       peers: 0,
       editors: 0,
+      clients: new Map(clients.map((c) => [Number(c.client), c.email])),
+      unsavedClients: new Map(),
     }
     this.live.set(id, live)
     if (this.writer && projected !== revision) this.schedule(live, projectionMs)
@@ -490,6 +503,7 @@ export class DocStore {
         await this.claim(live)
         await this.db.run("DELETE FROM doc_updates WHERE doc_id=?", id)
         await this.db.run("DELETE FROM doc_snapshots WHERE doc_id=?", id)
+        await this.db.run("DELETE FROM doc_clients WHERE doc_id=?", id)
         await this.db.run("DELETE FROM docs WHERE id=?", id)
       })
       clearTimeout(live.timer)
@@ -553,13 +567,29 @@ export class DocStore {
     by: string,
     source?: unknown,
     authorizeGuest?: () => Promise<boolean>,
+    /** Client IDs the owner's open editors announce but may not have used yet. */
+    reserved?: () => ReadonlySet<number>,
   ) {
     this.requireWriter()
     checkBinary(update)
     return this.serial(id, async () => {
       const live = await this.load(id)
+      let fresh: number[] = []
       if (authorizeGuest) {
         if (!(await authorizeGuest())) throw new DocError("Guest access changed", 403)
+        // A guest writes only under client IDs it introduced. Every other ID
+        // in the state, and every ID a local editor holds, belongs to lasso.
+        const local = reserved?.()
+        try {
+          fresh = claimGuestClients(
+            live.doc,
+            update,
+            by,
+            (client) => live.clients.get(client) ?? (local?.has(client) ? "" : undefined),
+          )
+        } catch (error) {
+          throw new DocError(error instanceof Error ? error.message : "Invalid guest update")
+        }
       }
       const changes: Uint8Array[] = []
       const capture = (data: Uint8Array) => changes.push(data)
@@ -654,6 +684,10 @@ export class DocStore {
       } finally {
         fragment.unobserveDeep(observe)
         doc.off("update", capture)
+      }
+      for (const client of fresh) {
+        live.clients.set(client, by)
+        live.unsavedClients.set(client, by)
       }
       const data = changes.length === 1 ? changes[0]! : Y.mergeUpdates(changes)
       const at = this.stamp()
@@ -785,6 +819,13 @@ export class DocStore {
           batch.at(-1)!.at,
         )
       }
+      for (const [client, email] of live.unsavedClients)
+        await this.db.run(
+          "INSERT INTO doc_clients(doc_id,client,email) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+          id,
+          client,
+          email,
+        )
       await this.db.run(
         "UPDATE docs SET title=?,updated_at=?,revision=?,last_by=? WHERE id=?",
         title,
@@ -827,6 +868,7 @@ export class DocStore {
       live.projected = live.revision
       live.projectedAt = now
     }
+    live.unsavedClients.clear()
     live.tail.splice(0, drop)
     live.checkpoint = checkpoint
     live.checkpoint_revision = through

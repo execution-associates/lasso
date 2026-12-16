@@ -1,5 +1,5 @@
 import { DocCursors } from "./doc-cursors.ts"
-import { applyOwnerUpdate, applyGuestUpdate } from "@lasso/docs"
+import { applyOwnerUpdate, applyGuestUpdate, claimGuestClients } from "@lasso/docs"
 import * as Y from "yjs"
 import type { Guests } from "./guests.ts"
 
@@ -63,7 +63,8 @@ export class DocRoom {
     })
     this.sql.exec(`CREATE TABLE IF NOT EXISTS edits(id TEXT PRIMARY KEY,email TEXT,size INTEGER);
       CREATE TABLE IF NOT EXISTS chunks(id TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(id,part));
-      CREATE TABLE IF NOT EXISTS doc_deltas(bytes BLOB)`)
+      CREATE TABLE IF NOT EXISTS doc_deltas(bytes BLOB);
+      CREATE TABLE IF NOT EXISTS clients(client INTEGER PRIMARY KEY,email TEXT)`)
     const state = this.read("")
     if (state.length) {
       this.confirmed = replica(state)
@@ -93,6 +94,22 @@ export class DocRoom {
     if (Number(n) >= 127 || Number(size) + delta.length >= chunk)
       this.checkpoint(Y.encodeStateAsUpdate(this.confirmed!))
     else this.sql.exec("INSERT INTO doc_deltas(bytes) VALUES(?)", delta.slice().buffer)
+  }
+  // Each Yjs client ID belongs to the guest who first wrote under it. Every
+  // other ID present in the state belongs to lasso: the owner or an agent.
+  private accept(doc: Y.Doc, update: Uint8Array, email: string) {
+    const fresh = claimGuestClients(
+      doc,
+      update,
+      email,
+      (client) =>
+        this.sql
+          .exec<{ email: string }>("SELECT email FROM clients WHERE client=?", client)
+          .toArray()[0]?.email,
+    )
+    applyGuestUpdate(doc, update)
+    for (const client of fresh)
+      this.sql.exec("INSERT OR IGNORE INTO clients VALUES(?,?)", client, email)
   }
   private edits = new Map<string, { at: number; left: number }>()
   private admit(email: string) {
@@ -183,7 +200,7 @@ export class DocRoom {
       try {
         if (this.level(email, config) !== "edit") throw Error("Access changed")
         const delta = this.read(id)
-        applyGuestUpdate(this.current, delta)
+        this.accept(this.current, delta, email)
         accepted.push(delta)
       } catch {
         this.forget(id)
@@ -261,7 +278,7 @@ export class DocRoom {
     if (this.paused() || !this.current) return ws.close(1013, "Reconnecting. Retry this edit.")
     if (!this.admit(email)) return ws.close(1013, "Typing too quickly. Retry this edit.")
     try {
-      applyGuestUpdate(this.current, payload)
+      this.accept(this.current, payload, email)
     } catch {
       this.restore()
       return ws.close(4400, "Invalid document update")

@@ -367,3 +367,42 @@ test("Doc typing bursts are limited per guest even when the link acknowledges im
   b.send(insert(b.replica, "fresh"))
   await b.next("received")
 })
+
+test("Doc guests cannot advance owner or another guest clocks, including after reconstruction", async (t) => {
+  const { x, guest, link, doc, base } = await room(t)
+  const a = await guest(await x.login("doc")),
+    cookie = await x.login("doc", other)
+  const forged = async (client) => {
+    const b = await guest(cookie)
+    b.replica.clientID = client
+    b.send(insert(b.replica, "forged"))
+    const result = await until(() => b.queue.find((m) => ["received", "close"].includes(m.type)))
+    assert.equal(result.code, 4400)
+  }
+  await forged(doc.clientID)
+  const delta = insert(doc, "owner")
+  link.send({ type: "doc", data: delta.toString("base64") })
+  Y.applyUpdate(a.replica, (await a.next("update")).bytes)
+  assert.equal(a.replica.getXmlFragment("rich").toString(), "<paragraph>ownerstart</paragraph>")
+  a.send(insert(a.replica, "a"))
+  const edit = await link.next("doc")
+  link.send({ type: "docAck", id: edit.id, ok: true })
+  await x.fetch(base, { headers: { "test-reload-room": "1" } })
+  await forged(a.replica.clientID)
+  const more = insert(a.replica, "more")
+  a.send(more)
+  await a.next("received")
+  const pending = await link.next("doc")
+  assert.equal(pending.email, email)
+  // A receipt lost in transit makes the guest send the same frame again.
+  a.send(more)
+  await a.next("received")
+  assert.ok(!a.queue.some((m) => m.type === "close"))
+  link.send({ type: "docAck", id: pending.id, ok: true })
+  const owner = insert(doc, "owner")
+  link.send({ type: "doc", data: owner.toString("base64") })
+  Y.applyUpdate(a.replica, (await a.next("update")).bytes)
+  const text = a.replica.getXmlFragment("rich").toString()
+  assert.equal(text.match(/owner/g)?.length, 2)
+  assert.match(text, /more/)
+})

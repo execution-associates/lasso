@@ -252,6 +252,11 @@ const steps: readonly string[] = [
     text TEXT NOT NULL, revision BIGINT NOT NULL, by TEXT NOT NULL,
     at TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (doc_id, n)
   );`,
+  // The guest who introduced each Yjs client ID in a shared Doc (docs.ts).
+  `CREATE TABLE doc_clients (
+    doc_id TEXT NOT NULL REFERENCES docs(id), client BIGINT NOT NULL, email TEXT NOT NULL,
+    PRIMARY KEY (doc_id, client)
+  );`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */
