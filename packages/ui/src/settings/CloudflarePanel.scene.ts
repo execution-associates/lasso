@@ -10,7 +10,7 @@ describe("Settings › Cloudflare", () => {
       const s = yield* HtmlScene.make(CloudflarePanel, {})
       s.resolve(Run, CloudflareMessage.Failed({ error: "Try again." }))
       s.expect(Locator.text("Open lasso locally to manage accounts.")).toBeAbsent()
-      s.expect(Locator.text("No shared Pages.")).toBeAbsent()
+      s.expect(Locator.text("No shared Pages or Docs.")).toBeAbsent()
       const row = {
         page: "owner",
         id: "a",
@@ -32,11 +32,17 @@ describe("Settings › Cloudflare", () => {
           all: [
             { ...row, path: "/work/Board/" },
             { ...row, id: "b", slug: "two", title: "Other" },
+            { ...row, page: "@docs", id: "c", doc: "c", slug: "three", title: "Trip plan" },
           ],
         }),
       )
       s.expect(Locator.text("Board · owner")).toExist()
       s.expect(Locator.text("Other · owner")).toExist()
+      s.expect(Locator.text("Trip plan · Doc")).toExist()
+      s.click(HtmlLocator.role("button", { name: "Unshare Trip plan (Doc)" }))
+      s.expectExact(
+        Run.make({ action: "unshare", id: "c", doc: "c", host: "three", label: "", token: "" }),
+      ).resolve(Run, CloudflareMessage.Failed({ error: "Try again." }))
       s.expect(HtmlLocator.role("button", { name: "Find accounts" })).toBeDisabled()
     }),
   )
@@ -145,7 +151,7 @@ describe("Settings › Cloudflare", () => {
         Run,
         CloudflareMessage.Loaded({ ...data, all: [] }),
       )
-      s.expect(Locator.text("No shared Pages.")).toExist()
+      s.expect(Locator.text("No shared Pages or Docs.")).toExist()
     }),
   )
 })

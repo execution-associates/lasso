@@ -58,6 +58,17 @@ const index = (items: ReadonlyArray<DocSummary> = docs) =>
   })
 
 describe("DocsIndex", () => {
+  it.effect("marks shared Docs on cards and list rows", () =>
+    Effect.gen(function* () {
+      const s = yield* index([{ ...docs[0]!, shared: true }, docs[1]!])
+      s.expect(docLink(/^Trip plan, Shared · 11m ago$/)).toExist()
+      s.expect(docLink(/^Proposal, Doc · 20h ago$/)).toExist()
+      s.click(button("Show as a list"))
+      s.resolve(RememberLayout, undefined)
+      s.expect(Locator.text("Shared · 11m ago")).toExist()
+      s.expect(Locator.text("Doc · 20h ago")).toExist()
+    }),
+  )
   it.effect("renders excerpt links as text inside the doc card", () =>
     Effect.gen(function* () {
       const s = yield* index([

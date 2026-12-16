@@ -634,7 +634,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["notifications", "Notifications: devices, bot alerts, channels and a test"],
     ["calendar", "Calendar: the next meeting on Now"],
     ["server", "Server: Access, host names and lasso's own settings"],
-    ["cloudflare", "Cloudflare accounts and shared Pages"],
+    ["cloudflare", "Cloudflare accounts, shared Pages and Docs"],
   ]
   for (const [section, label] of sections) {
     items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })

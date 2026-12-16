@@ -421,7 +421,13 @@ export const DocsIndex = Html.component({
 
     const meta = (doc: DocSummary) => {
       const since = ago(now, Date.parse(doc.updatedAt))
-      return `${doc.projectionStale ? "Preview out of date" : "Doc"} · ${since === "now" ? "just now" : `${since} ago`}`
+      return [
+        doc.shared && "Shared",
+        doc.projectionStale ? "Preview out of date" : !doc.shared && "Doc",
+        since === "now" ? "just now" : `${since} ago`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     }
 
     const preview = (doc: DocSummary) => {

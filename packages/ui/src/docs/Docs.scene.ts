@@ -14,6 +14,7 @@ import {
   RenameOneDoc,
   RunRichAction,
 } from "./DocPage.ts"
+import { ShareDialog } from "../share/ShareDialog.ts"
 import { RichDoc } from "./editor.ts"
 
 const now = Date.parse("2026-12-09T12:00:00Z")
@@ -58,6 +59,22 @@ const rich = (editable: boolean, mayEdit = true, ownTitle = true) =>
 const title = HtmlLocator.role("textbox", { name: "Document title" })
 
 describe("DocPage", () => {
+  it.effect("only managers can open sharing", () =>
+    Effect.gen(function* () {
+      const s = yield* page("manage")
+      s.expect(button("Share")).toHaveAttribute("aria-haspopup", "dialog")
+      s.expectMount(rich(true))
+      s.click(button("Share"))
+      s.childEmit(ShareDialog, "d1", { _tag: "Closed" })
+      for (const level of ["view", "edit"] as const) {
+        const lower = yield* page(level)
+        lower.expectMount(rich(level === "edit", level === "edit"))
+        lower.expect(button("Share")).toBeAbsent()
+      }
+      s.mounted(RichDoc, { _tag: "Live", level: "edit" })
+      s.expect(button("Share")).toBeAbsent()
+    }),
+  )
   it.effect("Enter renames once and focuses the rich editor", () =>
     Effect.gen(function* () {
       const s = yield* page("manage", { text: "" })

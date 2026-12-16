@@ -8,6 +8,7 @@ import { Button, ButtonLink } from "../ui/Button.ts"
 import { FocusAndSelect, HeaderBar } from "../ui/HeaderBar.ts"
 import { Prose } from "../ui/Prose.ts"
 import { fieldClass } from "../ui/Field.ts"
+import { docShareTrigger, ShareDialog } from "../share/ShareDialog.ts"
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import {
   archiveDoc,
@@ -76,6 +77,7 @@ export const DocPageMessage = UiSchema.TaggedEnum({
   TypedLink: { text: Schema.String },
   SavedLink: {},
   CancelledLink: {},
+  SetSharing: { open: Schema.Boolean },
   // History.
   ClickedHistory: {},
   SucceededReadHistory: { items: Schema.Array(DocHistoryItem) },
@@ -213,6 +215,7 @@ const DocPageModel = Schema.Struct({
   link: Schema.NullOr(Schema.String),
   history: Schema.NullOr(Schema.Array(DocHistoryItem)),
   historyOpen: Schema.Boolean,
+  sharing: Schema.Boolean,
   /** A past snapshot or version shown in place of the newest. */
   viewing: Schema.NullOr(Schema.Number),
   /** A Doc's past snapshot's text, while it is shown. */
@@ -252,6 +255,7 @@ export const DocPage = Html.component({
       link: null,
       history: null,
       historyOpen: false,
+      sharing: false,
       viewing: null,
       pastText: null,
       renaming: null,
@@ -277,7 +281,9 @@ export const DocPage = Html.component({
     FailedReadDoc: ($, { status, reason }) =>
       status === 404 ? $.evolve({ missing: true }) : $.evolve({ error: reason }),
     OutlineChanged: ($, { headings, ownTitle }) => $.evolve({ headings, ownTitle }),
-    WentLive: ($, { level }) => $.evolve({ live: "live", liveLevel: level }),
+    SetSharing: ($, { open }) => $.evolve({ sharing: open }),
+    WentLive: ($, { level }) =>
+      $.evolve({ live: "live", liveLevel: level, sharing: level === "manage" && $.model.sharing }),
     WentOffline: ($) => $.evolve({ live: "offline" }),
     LostDoc: ($) => $.evolve({ missing: true }),
     RefusedChange: ($, { reason }) => $.evolve({ error: reason }),
@@ -864,6 +870,11 @@ export const DocPage = Html.component({
                 }).on("click", DocPageMessage.ClickedConfirmDelete()),
               ]
             : [
+                mayManage &&
+                  Button(h, { label: "Share" })
+                    .attr("id", docShareTrigger(id))
+                    .attr("aria-haspopup", "dialog")
+                    .on("click", DocPageMessage.SetSharing({ open: true })),
                 Button(h, {
                   kind: "icon",
                   icon: "history",
@@ -908,6 +919,13 @@ export const DocPage = Html.component({
           .class("doc-body flex min-h-0 flex-1 max-md:flex-col")
           .children(docBody(), snapshot(), historyPanel),
         menus(),
+        mayManage &&
+          model.sharing &&
+          ShareDialog(h, {
+            key: id,
+            props: { id, title: doc.title, mode: "modal" },
+            onEmit: { Closed: () => DocPageMessage.SetSharing({ open: false }) },
+          }),
       )
   },
 })
