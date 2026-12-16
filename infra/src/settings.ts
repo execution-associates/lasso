@@ -31,8 +31,10 @@ export const host: Host.Host = {
   identityFile: optional("LASSO_SSH_KEY") ?? `${me.homedir}/.ssh/alchemy_localhost`,
 }
 
-/** Where lasso is installed on the host. */
+/** Where lasso is installed on the host: a unit's ExecStart takes it unquoted, so no spaces. */
 export const installDir = optional("LASSO_INSTALL_DIR") ?? `${account.home}/.local/share/lasso`
+if (/\s/.test(installDir))
+  throw new Error(`LASSO_INSTALL_DIR ${JSON.stringify(installDir)} has a space`)
 
 /**
  * /etc/lasso.env's lines, in the order LASSO_ENV_KEYS gives, each from

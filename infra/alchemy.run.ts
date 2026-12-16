@@ -190,7 +190,12 @@ const machine = (runtime?: {
     // The env file waits on the database (its url) and on the runtime token, so
     // a database that is refused changes nothing after it.
     const database = DATABASE ? yield* IsbDatabase("Database", { host, ...DATABASE }) : undefined
-    const env = envLines()
+    // The lines, for the stack's output and to fail at plan on a missing one; the
+    // values the deploy makes (the url, the token) stand in by name.
+    const env = envLines({
+      ...(DATABASE ? { LASSO_DATABASE_URL: "-" } : {}),
+      ...(runtime ? { LASSO_CLOUDFLARE_API_TOKEN: "-", LASSO_CLOUDFLARE_ACCOUNT_ID: "-" } : {}),
+    })
     const content = Output.map(
       Output.all(
         database ? database.url : Output.literal(undefined),

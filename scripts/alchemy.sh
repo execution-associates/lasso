@@ -64,11 +64,18 @@ rsync -a --delete "$export_dir/deploy/host/" "$LASSO_UNITS/"
 (cd "$stage" && mise exec "bun@$BUN_VERSION" -- bun install --frozen-lockfile --ignore-scripts >/dev/null)
 
 # Never an older lasso over a newer one, on the machine the stack deploys to.
+# The version deployed is the commit's (no binary from the sandbox runs here);
+# the one installed, what the machine's own lasso says. A machine that cannot
+# be asked stops the deploy: it is never taken for one with nothing installed.
 if [[ $action == deploy && ${LASSO_DEPLOY_ALLOW_DOWNGRADE:-} != 1 ]]; then
-  version=$(dist/lasso --version)
+  version=$(git show HEAD:package.json | jq -r .version)
   installed=$(ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$key" ${LASSO_SSH_PORT:+-p "$LASSO_SSH_PORT"} \
-    "${LASSO_HOST_USER:-$(id -un)}@$target" "$(printf '%q' "$dest/lasso") --version" 2>/dev/null || true)
-  if [[ -n $installed && $installed != "$version" &&
+    "${LASSO_HOST_USER:-$(id -un)}@$target" \
+    "if [ -x $(printf '%q' "$dest/lasso") ]; then $(printf '%q' "$dest/lasso") --version; else echo none; fi") || {
+    echo "deploy: could not ask $target which lasso it runs; nothing was deployed" >&2
+    exit 1
+  }
+  if [[ $installed != none && $installed != "$version" &&
     $(printf '%s\n%s\n' "$installed" "$version" | sort -V | tail -1) == "$installed" ]]; then
     echo "deploy: NOT INSTALLED: lasso $installed is installed on $target, newer than $version (LASSO_DEPLOY_ALLOW_DOWNGRADE=1 installs it anyway)" >&2
     exit 0
