@@ -1376,12 +1376,12 @@ const sweepPushes = () => {
 fleet.watch(() => sweepPushes())
 setInterval(sweepPushes, 5000)
 
-// A worktree lasso made is a copy of a repository the person chose to start an
-// agent on, a bot's folder is the one the person gave it, and a resumed agent
-// goes back to the folder it ran in: in each lasso answers the trust dialog
-// itself, once per terminal (lassoAnswersTrust, which the push gate also
-// reads, so such a dialog never notifies). In any other folder it waits for
-// the person.
+// Whoever started an agent through lasso chose its folder, a bot's folder is
+// the one the person gave it, and a resumed agent goes back to the folder it
+// ran in: in each lasso answers the trust dialog itself, once per terminal
+// (lassoAnswersTrust, which the push gate also reads, so such a dialog never
+// notifies). A claude started outside lasso, or moved to another folder,
+// waits for the person.
 const trustTries = new Map<string, number>()
 fleet.watch((current) => {
   // One process presses the key, or the dialog gets it twice.
