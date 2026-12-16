@@ -20,6 +20,7 @@ import {
   isTerminal,
   endedById,
   parkable,
+  permissionAsked,
   permissionOf,
   pinnedApart,
   projectOf,
@@ -141,6 +142,52 @@ describe("an agent's dialog", () => {
     expect(asksTrust(bash)).toBe(false)
     expect(permissionOf(bash)).toBe("Bash(rm -rf build)")
     expect(statusLine(bash)).toBe("Wants to run Bash(rm -rf build)")
+  })
+
+  it("says what a permission would allow: the dialog read off its screen, the call its status names, or that it knows nothing", () => {
+    const permission = (msg: string, dialog?: { title: string; body: string; question: string }) =>
+      terminal("t1", {
+        status: {
+          state: "blocked",
+          kind: "permission",
+          msg,
+          ...(dialog ? { permission: dialog } : {}),
+        },
+      })
+    expect(permissionAsked(permission("Bash(rm -rf build)"))).toEqual({
+      question: "Allow this command?",
+      what: "",
+      detail: "rm -rf build",
+    })
+    expect(permissionAsked(permission("approve Bash: git push"))).toEqual({
+      question: "Allow this command?",
+      what: "",
+      detail: "git push",
+    })
+    expect(permissionAsked(permission("approve Write: /a/notes.txt"))).toEqual({
+      question: "Allow Write?",
+      what: "",
+      detail: "/a/notes.txt",
+    })
+    // Claude Code's status named no tool: never shown as if it were a command.
+    const blind = permission("permission prompt")
+    expect(permissionAsked(blind)).toEqual({
+      question: "Allow what it asks?",
+      what: "",
+      detail: "",
+    })
+    expect(statusLine(blind)).toBe("Asks for your permission")
+    const read = permission("permission prompt", {
+      title: "Bash command · from the general-purpose agent",
+      body: "ls -la",
+      question: "Do you want to proceed?",
+    })
+    expect(permissionAsked(read)).toEqual({
+      question: "Do you want to proceed?",
+      what: "Bash command · from the general-purpose agent",
+      detail: "ls -la",
+    })
+    expect(statusLine(read)).toBe("Asks to allow: Bash command · from the general-purpose agent")
   })
 
   it("leaves a dialog answered here out of the Inbox, its status still herdr-core's", () => {

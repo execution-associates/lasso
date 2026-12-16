@@ -39,6 +39,7 @@ import { ReplyInbox } from "./replies.ts"
 import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
+import { permissionDialog } from "./dialogs.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
 import { botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
@@ -1274,6 +1275,30 @@ fleet.watch((current) => {
   }
   if (questionTries.size > 500) questionTries.clear()
 })
+
+// A permission dialog as its screen shows it: Claude Code's status does not
+// always name the tool ("permission prompt"), and the person must see what
+// they would allow. Read again while it waits: the dialog draws a moment after
+// its status, and the next dialog can come up under the same status.
+const readingPermission = new Set<string>()
+const readPermissions = () => {
+  for (const terminal of fleet.snapshot().terminals) {
+    const status = terminal.status
+    if (!terminal.live || status?.state !== "blocked" || status.kind !== "permission") continue
+    if (status.msg === trustMessage || readingPermission.has(terminal.address)) continue
+    const msg = status.msg ?? ""
+    const since = terminal.statusMs
+    readingPermission.add(terminal.address)
+    void call<{ text?: string }>("terminal.read", { terminal: terminal.address })
+      .then((read) => {
+        const dialog = permissionDialog(read.text ?? "")
+        if (dialog) fleet.describe(terminal.address, msg, since, dialog)
+      })
+      .catch(() => undefined)
+      .finally(() => readingPermission.delete(terminal.address))
+  }
+}
+setInterval(readPermissions, 1500)
 
 // The Inbox as the server reads it, by the rule the UI lists by: what the
 // push gate lets through, and what leaving it closes on the devices.
