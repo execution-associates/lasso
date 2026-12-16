@@ -381,19 +381,22 @@ export const ShareDialog = Html.component({
       .class("text-13 text-accent hover:underline")
       .attr("href", "/settings/cloudflare")
       .children("Settings › Cloudflare")
+    // The wrapper keeps the select at its own width: a field is full width by itself.
     const permission = (role: string, email?: string) =>
-      h.select
-        .class(fieldClass("max-w-28 flex-none"))
-        .attr("aria-label", email ? `Permission for ${email}` : "Permission")
-        .value(role)
-        .disabled(busy)
-        .on("change", ({ value }) =>
-          email ? M.Permission({ email, value }) : M.Change({ field: "role", value }),
-        )
-        .children(
-          h.option.attr("value", "view").children("Can view"),
-          h.option.attr("value", "edit").children("Can edit"),
-        )
+      h.div.class("shrink-0").children(
+        h.select
+          .class(fieldClass())
+          .attr("aria-label", email ? `Permission for ${email}` : "Permission")
+          .value(role)
+          .disabled(busy)
+          .on("change", ({ value }) =>
+            email ? M.Permission({ email, value }) : M.Change({ field: "role", value }),
+          )
+          .children(
+            h.option.attr("value", "view").children("Can view"),
+            h.option.attr("value", "edit").children("Can edit"),
+          ),
+      )
     const save = (action: string) => M.Save({ action })
     const triggerId = `share-trigger-${encodeURIComponent(h.props.page)}-${h.props.id}`
     const count = Object.keys(current?.people ?? {}).length
@@ -558,7 +561,7 @@ export const ShareDialog = Html.component({
                             .on("submit", save("invite"), { preventDefault: true })
                             .children(
                               (d.visibility === "people" ? dialog.initialFocus(h.input) : h.input)
-                                .class(fieldClass())
+                                .class(fieldClass("flex-1"))
                                 .disabled(busy)
                                 .attr("type", "email")
                                 .attr("aria-label", "Email")
