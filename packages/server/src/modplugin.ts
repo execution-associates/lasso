@@ -9,6 +9,9 @@ import { join } from "node:path"
 
 const cacheMs = 60_000
 
+export const modArgs = (dir: string | null | undefined): string[] =>
+  dir ? ["--plugin-dir", dir] : []
+
 export interface ModPluginOptions {
   /** Claude Code's config folder: CLAUDE_CONFIG_DIR, else ~/.claude. */
   readonly claudeDir?: string

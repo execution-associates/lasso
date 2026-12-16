@@ -99,6 +99,7 @@ import {
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
+import { modArgs } from "./modplugin.ts"
 import { archiveLabel, withArchiveNote } from "./parked.ts"
 import {
   channelArgs,
@@ -665,11 +666,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   ) => {
     const launch: {
       env: Record<string, string>
+      mod: string[]
       claude: string[]
       fallback: string | null
       skillDirs: string[]
       run: ApiDeps["runProgram"]
-    } = { env: {}, claude: [], fallback: null, skillDirs: [], run: deps.runProgram }
+    } = { mod: [], env: {}, claude: [], fallback: null, skillDirs: [], run: deps.runProgram }
+    if (machine === null && harness !== "omp" && harness !== "claude-sdk")
+      launch.mod = modArgs(await deps.agentMod?.())
     if (machine !== null) return launch
     const browsers = deps.browsers
     const granted =
@@ -1513,14 +1517,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
         }
         const handed = await handAgent(machine, asked, harness, undefined, selected)
-        const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
         if (!sdk && args.scheme) await claudeTheme?.report(args.scheme)
         const themed = !omp && !sdk ? await themeArgs(args.scheme, machine) : []
         // In launch mode, a `claude` typed in its shell later starts on the same theme.
         Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
         const claude = [
           "claude",
-          ...(mod ? ["--plugin-dir", mod] : []),
+          ...handed.mod,
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           // The allow flag makes bypass a mode plan can exit into, without
@@ -2495,6 +2498,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
           const claude = [
             "claude",
+            ...handed.mod,
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
             ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
             ...themed,
@@ -2574,21 +2578,20 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ...(await ompBridge(machine, labels)),
               extra: (taken.params.argv as string[]).slice(1),
             })
-            taken.params.env = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
             taken.params.stay = true
           } else if (labels["lasso.gateway"] === "1" && labels["lasso.model"]) {
-            taken.params.env = {
-              LASSO_SESSION: "1",
-              ...lassoUrlFor(taken.parked.machine),
-              ...(await gatewaySessionEnv(labels["lasso.model"], taken.parked.machine)),
-            }
+            taken.params.env = await gatewaySessionEnv(labels["lasso.model"], machine)
           }
           // Its channels again, for Claude Code; omp has none.
           const channels =
             labels["lasso.harness"] === "omp"
               ? { entries: [], mcpConfig: undefined }
               : channelsFromLabels(labels)
-          const added = [...handed.claude, ...channelArgs(channels.entries, channels.mcpConfig)]
+          const added = [
+            ...handed.mod,
+            ...handed.claude,
+            ...channelArgs(channels.entries, channels.mcpConfig),
+          ]
           if (added.length) {
             const argv = taken.params.argv as string[]
             argv.splice(1, 0, ...added)
@@ -2599,6 +2602,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             const env = taken.params.env as Record<string, string>
             const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl)
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
+          }
+          taken.params.env = {
+            LASSO_SESSION: "1",
+            ...lassoUrlFor(machine),
+            ...(taken.params.env as Record<string, string>),
           }
           const ran = await handed.run({ ...taken.params, labels })
           // A resume with no conversation to continue exits at once. The agent

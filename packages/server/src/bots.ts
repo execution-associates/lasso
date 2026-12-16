@@ -9,6 +9,7 @@ import { trustedLabel } from "@lasso/protocol"
 import { claudeCodes } from "./claude-updates.ts"
 import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
+import { modArgs } from "./modplugin.ts"
 import { InvalidMcpFile } from "./provision.ts"
 import { tapEnvNames } from "./tap-client.ts"
 
@@ -144,7 +145,7 @@ export function botArgv(
   return [
     "claude",
     ...(resume ? (session ? ["--resume", session] : ["--continue"]) : []),
-    ...(mod ? ["--plugin-dir", mod] : []),
+    ...modArgs(mod),
     ...(spec.model ? ["--model", spec.model] : []),
     ...devChannelArgs(channelsOf(spec).map((name) => `server:${name}`)),
     // The bot's folder is its working directory, on whichever machine it runs.

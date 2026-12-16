@@ -1938,6 +1938,22 @@ test("chat's tools go through /api/chat as the administrator", async () => {
   expect(tools.some((one) => one.name.endsWith("thread_create"))).toBe(false)
 })
 
+test("Claude Code receives the mod on continue and on resume from Done", async () => {
+  const { tool, runs, terminals, deps } = await world({ agentMod: async () => "/opt/mod" })
+  const ended = terminal("t5", { live: false })
+  terminals.push(ended)
+  expect((await tool("resume_agent", { agent: ended.address })).error).toBe(false)
+  expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", "--continue"])
+  const parked = (await deps.parked.park(ended, { id: "own", path: "/own.jsonl", machine: null }))!
+  expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
+    false,
+  )
+  expect(runs.at(-1)).toMatchObject({
+    argv: ["claude", "--plugin-dir", "/opt/mod", "--resume", "own", "again"],
+    env: { LASSO_SESSION: "1" },
+  })
+})
+
 test("resume_agent brings a finished agent back in its folder, staying as a shell, and drops only the record", async () => {
   const w = await world()
   w.terminals.push(

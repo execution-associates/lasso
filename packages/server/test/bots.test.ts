@@ -345,7 +345,15 @@ test("a bot inherits the person's connectors only when that is turned off on pur
 
 test("a bot is launched with the lasso mod when it is installed", async () => {
   const { bots, runs } = await world()
-  await bots.save({ name: "modded", folder: "/bots/modded" })
+  const spec = await bots.save({ name: "modded", folder: "/bots/modded" })
+  expect(botArgv(spec, true, "/opt/mod", "session")).toEqual([
+    "claude",
+    "--resume",
+    "session",
+    "--plugin-dir",
+    "/opt/mod",
+    ...mine.slice(1),
+  ])
   await bots.tick()
   expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
 })
