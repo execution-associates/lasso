@@ -42,13 +42,11 @@ export async function gatewayRoute(req: Request, gateway: Gateway, caller: Calle
   if (!caller) return new Response("forbidden", { status: 403 })
   if (url.pathname !== "/gw/oauth/callback") return serveGateway(req, gateway, caller)
   if (caller.principal || req.method !== "GET") return new Response("not found", { status: 404 })
-  const ok = await gateway.credentials.callback(url.searchParams, caller.user)
+  const result = await gateway.credentials.complete(url.searchParams, caller.user)
   return new Response(
-    ok
-      ? "Connected. You can close this window."
-      : "Connection failed. Start a new connection in Lasso.",
+    result.ok ? "Connected. You can close this window." : `Connection failed. ${result.reason}`,
     {
-      status: ok ? 200 : 400,
+      status: result.ok ? 200 : 400,
       headers: {
         "cache-control": "no-store",
         "referrer-policy": "no-referrer",
