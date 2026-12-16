@@ -1,3 +1,5 @@
+import { pageActions } from "../src/pages.ts"
+import { Files } from "../src/files.ts"
 import { test, expect } from "bun:test"
 import { join } from "node:path"
 import { writeFileSync } from "node:fs"
@@ -502,3 +504,39 @@ test("owner absence holds a live share until explicit removal", async () => {
   shares.owners = async () => new Set([page])
   expect((await shares.all())[0]?.agentGone).toBe(false)
 })
+
+for (const shared of [false, true])
+  test(`reuse opens the same path without inheriting the previous owner's data (shared=${shared})`, async () => {
+    const { db, dir, id, page, shares, state, events, at } = await harness()
+    await db.run("INSERT INTO page_owners VALUES(?,?,?)", page, id, page)
+    if (shared) await shares.save(page, id, { visibility: "public" })
+    await state.set(at, "saved", 42, "owner")
+    await events.accept({ page, id, name: "pick", data: { label: "abc" }, who: "owner" }, true)
+    shares.owners = async () => new Set(["new"])
+    const tools = pageActions({
+      store: db,
+      shares,
+      events,
+      state,
+      files: new Files(async () => {
+        throw Error()
+      }),
+      ownerAt: () => ({ page, identity: "new", address: "t1", machine: null, cwd: dir }),
+      sessionTerminal: async () => undefined,
+    })
+    const open = async () =>
+      (
+        (await tools
+          .find((t) => t.name === "open_page")!
+          .run({ terminal: "t1", path: dir } as never)) as { tab: string }
+      ).tab.slice(2)
+    const key = await open()
+    expect(await open()).toBe(key)
+    expect(key === id).toBe(!shared)
+    expect((await state.get({ ...at, id: key }, "saved")).value).toBeUndefined()
+    expect(await events.read({ page, ownerRef: "new" })).toHaveLength(0)
+    if (shared) {
+      expect(await shares.list(page, page)).toHaveLength(1)
+      expect((await state.get(at, "saved")).value).toBe(42)
+    }
+  })

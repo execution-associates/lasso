@@ -173,14 +173,29 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
       )
     return owner
   }
+  // A second owner can open the same source in a reused pane. Keep using
+  // its scoped id even after the first owner resumes in a different pane.
+  const ownedId = async (owner: PageOwner, base: string) => {
+    if (!owner.identity) return base
+    const scoped = pageIdOf(null, JSON.stringify([base, owner.identity]))
+    return (await deps.store.get(
+      "SELECT 1 FROM page_owners WHERE page=? AND page_id=? AND owner_ref=?",
+      owner.page,
+      scoped,
+      owner.identity,
+    ))
+      ? scoped
+      : base
+  }
   const resolvePage = async (owner: PageOwner, id?: string, path?: string, url?: string) => {
     if ([id, path, url].filter((x) => x?.trim()).length !== 1)
       throw new ActionError("give one page id, path or url")
-    const key = id?.trim()
+    let key = id?.trim()
       ? id.trim().replace(/^p:/, "")
       : url?.trim()
         ? pageIdOf(null, `url\n${url.trim()}`)
         : pageIdOf(owner.machine, fullPath(owner, path!.trim()))
+    if (!id?.trim()) key = await ownedId(owner, key)
     await deps.shares?.checkOwner(owner.page, key, owner.identity)
     const pages = (await readUiState(deps.store)).panes?.[owner.page]?.pages
     if ((!pages || !Object.hasOwn(pages, key)) && !(await sharedPage(deps.store, owner.page, key)))
@@ -275,32 +290,76 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         const owner = await ownerOf(session, terminal)
         const host = link ? null : owner.machine
         const full = link || fullPath(owner, file)
-        const id = pageIdOf(host, link ? `url\n${link}` : full)
+        const base = pageIdOf(host, link ? `url\n${link}` : full)
         const name =
           title?.trim() || (link ? new URL(link).host : basename(full, extname(full))) || "Page"
         const detected = !link && (await deps.files.isFolder(host, full))
         if (detected && !(await deps.files.hasEntry(host, full)))
           throw new ActionError("a folder page needs an index.html")
         const source = link ? { url: link } : { path: full }
+        let id = base
         const revoke = await deps.store.tx(async () => {
+          let takeover = false
           if (owner.identity) {
-            await deps.store.run(
-              "INSERT INTO page_owners VALUES(?,?,?) ON CONFLICT DO NOTHING",
-              owner.page,
-              id,
-              owner.identity,
-            )
-            if (
-              !(await deps.store.get(
-                "SELECT 1 FROM page_owners WHERE page=? AND page_id=? AND owner_ref=?",
+            id = await ownedId(owner, base)
+            const claim = async () => {
+              await deps.store.run(
+                "INSERT INTO page_owners VALUES(?,?,?) ON CONFLICT DO NOTHING",
                 owner.page,
                 id,
                 owner.identity,
-              ))
-            )
-              throw new ActionError(shareErrors.other)
+              )
+              return (await deps.store.get<{ owner_ref: string }>(
+                "SELECT owner_ref FROM page_owners WHERE page=? AND page_id=? FOR UPDATE",
+                owner.page,
+                id,
+              ))!.owner_ref
+            }
+            const priorRef = await claim()
+            if (priorRef !== owner.identity) {
+              const owners = await deps.shares?.owners?.()
+              if (
+                !owners ||
+                owners.has(priorRef) ||
+                (await deps.store.get(
+                  "SELECT 1 FROM shares WHERE page=? AND page_id=? AND status<>'deleting'",
+                  owner.page,
+                  id,
+                ))
+              ) {
+                id = pageIdOf(null, JSON.stringify([base, owner.identity]))
+                await claim()
+              } else {
+                takeover = true
+                for (const table of [
+                  "page_events",
+                  "page_state",
+                  "page_state_revisions",
+                  "page_deletes",
+                  "share_failures",
+                ])
+                  await deps.store.run(
+                    `DELETE FROM ${table} WHERE page=? AND page_id=?`,
+                    owner.page,
+                    id,
+                  )
+                await deps.store.run(
+                  "UPDATE share_requests SET superseded=1 WHERE page=? AND page_id=?",
+                  owner.page,
+                  id,
+                )
+                await deps.store.run(
+                  "UPDATE page_owners SET owner_ref=? WHERE page=? AND page_id=?",
+                  owner.identity,
+                  owner.page,
+                  id,
+                )
+              }
+            }
           }
-          const prior = (await readUiState(deps.store)).panes?.[owner.page]?.pages?.[id]
+          const prior = takeover
+            ? undefined
+            : (await readUiState(deps.store)).panes?.[owner.page]?.pages?.[id]
           const site =
             prior && "path" in prior && prior.path === full && prior.folder ? prior : undefined
           const folder = detected ?? !!site
