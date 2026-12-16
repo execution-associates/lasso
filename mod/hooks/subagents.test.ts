@@ -83,9 +83,11 @@ test("only an explicit gateway handoff reuses the original connection", async ()
   expect(failure.value.status).toBe(503)
 })
 
-test("a model goes to lasso llm first, and to lasso's own gateway only when that does not answer", async () => {
+test("a model goes to lasso llm first, and to lasso's own gateway only when that is down", async () => {
   const service = "http://127.0.0.1:8381"
   const asked: string[] = []
+  let isDown = true
+  const fallback = { url: local, down: async () => isDown }
   const answered = await routeModel(
     service,
     models,
@@ -95,7 +97,7 @@ test("a model goes to lasso llm first, and to lasso's own gateway only when that
       if (event.url.startsWith(service)) throw new Error("connection refused")
       return { value: { status: 200 } }
     },
-    local,
+    fallback,
   )
   expect(answered.value.status).toBe(200)
   expect(asked).toEqual([
@@ -113,9 +115,25 @@ test("a model goes to lasso llm first, and to lasso's own gateway only when that
       asked.push(event.url)
       return { value: { status: 429 } }
     },
-    local,
+    fallback,
   )
   expect(refused.value.status).toBe(429)
+  expect(asked).toEqual([`${service}/llm/v1/messages?beta=true`])
+
+  // A reset from a gateway that is still up: the provider may have the request already.
+  asked.length = 0
+  isDown = false
+  const reset = await routeModel(
+    service,
+    models,
+    request,
+    async (event) => {
+      asked.push(event.url)
+      throw new Error("connection reset")
+    },
+    fallback,
+  )
+  expect(reset.value.status).toBe(503)
   expect(asked).toEqual([`${service}/llm/v1/messages?beta=true`])
 })
 

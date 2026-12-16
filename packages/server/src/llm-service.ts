@@ -7,14 +7,25 @@
 // Lasso sends sessions here while it answers, and to the gateway it still
 // serves itself at /llm when it does not (a host without the unit, the unit
 // down): both read the same providers from the same database.
+import { createHash } from "node:crypto"
+import { refuse } from "./guard.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { startSettings } from "./server-settings.ts"
-import { openStore } from "./store.ts"
+import { databaseUrl, openStore } from "./store.ts"
 
 /** Its loopback port: `LASSO_LLM_PORT`, else this. */
 export const defaultLlmPort = 8381
-/** What its /healthz answers, so lasso never mistakes another server on the port for it. */
-export const llmHealth = "lasso-llm"
+
+/**
+ * What its /healthz answers: its name and which database it reads, so lasso
+ * never sends sessions to another server on the port, nor to a gateway of
+ * another lasso's (another LASSO_DATABASE_URL) with that lasso's keys.
+ */
+export const llmHealth = (url: string | undefined = databaseUrl()): string =>
+  `lasso-llm ${createHash("sha256")
+    .update(url ?? "")
+    .digest("hex")
+    .slice(0, 16)}`
 
 export const llmServiceUrl = (): string =>
   `http://127.0.0.1:${Number(process.env.LASSO_LLM_PORT ?? defaultLlmPort)}`
@@ -25,8 +36,11 @@ export async function runLlm(): Promise<void> {
     console.error(`lasso llm: ${error instanceof Error ? error.message : error}`)
     process.exit(1)
   })
-  // The settings it reads (LASSO_LLM_LOG, LASSO_LLM_CAPTURE, env: keys) are the database's.
+  // The settings it reads (LASSO_LLM_LOG, LASSO_LLM_CAPTURE, env: keys) are the
+  // database's, read again each minute: Settings changes them while lasso runs.
   await startSettings(store, process.env, false)
+  setInterval(() => void startSettings(store, process.env, false).catch(() => undefined), 60_000)
+  const health = llmHealth()
   const url = new URL(llmServiceUrl())
   Bun.serve({
     hostname: "127.0.0.1",
@@ -34,8 +48,12 @@ export async function runLlm(): Promise<void> {
     // A reply may stream for as long as a model takes; the gateway pings it.
     idleTimeout: 0,
     fetch(request) {
+      // The local guard lasso's own listener runs first: this machine's names
+      // only, and no request a browser sends from another site.
+      const refusal = refuse(request, true)
+      if (refusal) return refusal
       const path = new URL(request.url).pathname
-      if (path === "/healthz") return new Response(llmHealth)
+      if (path === "/healthz") return new Response(health)
       if (path.startsWith("/llm/")) return serveLlm(request, path.slice(4), { db: store })
       return new Response("not found", { status: 404 })
     },
@@ -54,6 +72,8 @@ export class LlmService {
   constructor(
     readonly url: string = llmServiceUrl(),
     private readonly fetchFn: typeof fetch = fetch,
+    /** The answer of a gateway on this lasso's database. */
+    private readonly expected: string = llmHealth(),
   ) {}
 
   async check(): Promise<boolean> {
@@ -61,7 +81,7 @@ export class LlmService {
       const answer = await this.fetchFn(`${this.url}/healthz`, {
         signal: AbortSignal.timeout(1000),
       })
-      this.up = answer.ok && (await answer.text()) === llmHealth
+      this.up = answer.ok && (await answer.text()) === this.expected
     } catch {
       this.up = false
     }

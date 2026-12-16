@@ -228,15 +228,17 @@ granted to each caller.
   - `llm-service.ts`: the same gateway in its own process, `lasso llm`,
     under `lasso-llm.service`, on `127.0.0.1:8381` (`LASSO_LLM_PORT`), so a
     lasso restart or deploy never cuts a model's reply off. It reads the
-    database and settings beside lasso, as a dev server does. Lasso checks
-    its `/healthz` every 5 s; while it answers, a session started or resumed
+    database and settings beside lasso, as a dev server does, and runs
+    lasso's local guard on every request. Lasso checks its `/healthz` every
+    5 s, which names the database it reads; while it answers with lasso's own, a session started or resumed
     on this machine on a gateway model gets its address as
     `ANTHROPIC_BASE_URL`, and every local agent gets it as `LASSO_LLM_URL`,
     where the mod sends a routed subagent's model (an Astra reviewer),
-    falling back to lasso's own `/llm` when it does not answer. Without the
+    falling back to lasso's own `/llm` only when it is down (a request a
+    running gateway may have passed on is never sent twice). Without the
     unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
-    restarts it only when the sum of its bundle (`dist/llm-service.js`)
-    changed.
+    restarts it only when the sum of its bundle (`dist/llm-service.js`) or
+    of `/etc/lasso.env` changed; `install-release.sh` restarts it with lasso.
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.

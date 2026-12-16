@@ -184,7 +184,7 @@ async function givenLlm($: EngineInterface): Promise<string | null | undefined> 
 async function probeLlm($: EngineInterface): Promise<string | null> {
   try {
     const r = await $.http.fetch(`${LLM_LOOPBACK}/healthz`, { method: "GET" })
-    return r.status === 200 && r.text === "lasso-llm" ? LLM_LOOPBACK : null
+    return r.status === 200 && r.text.startsWith("lasso-llm") ? LLM_LOOPBACK : null
   } catch {
     return null
   }
@@ -1633,7 +1633,15 @@ export const register: Register = (on) => {
     const here = gatewayHere()
     if (here) {
       if (llm === undefined && workers.models.size) llm = await probeLlm($)
-      return routeModel(llm ?? here, workers.models, e, (event) => next(event), here)
+      const service = llm
+      const down = async () => {
+        try {
+          return (await $.http.fetch(`${service}/healthz`, { method: "GET" })).status !== 200
+        } catch {
+          return true
+        }
+      }
+      return routeModel(llm ?? here, workers.models, e, (event) => next(event), { url: here, down })
     }
     const gateway = relayReadAt ? relayed($).send : null
     return gateway ? routeModel(gateway, workers.models, e, (event) => next(event)) : next(e)

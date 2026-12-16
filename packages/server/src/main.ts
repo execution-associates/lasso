@@ -1069,7 +1069,7 @@ const deps: ApiDeps = {
     devtools: () => Bun.which("chrome-devtools-mcp"),
   },
   gatewayUrl,
-  llmService: () => llmService.current(),
+  llmService,
   tap,
   // The runner is this very program: the compiled binary, or bun with this file.
   sdkRunner: process.argv[1]?.startsWith("/$bunfs")

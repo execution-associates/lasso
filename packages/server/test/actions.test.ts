@@ -741,7 +741,7 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
 test("while lasso llm answers, a gateway session and the mod are pointed at it, still in bypass mode", async () => {
   const { tool, runs, deps } = await world({
     gatewayUrl: "http://127.0.0.1:8290/llm",
-    llmService: () => "http://127.0.0.1:8381",
+    llmService: { url: "http://127.0.0.1:8381", current: () => "http://127.0.0.1:8381" },
   })
   await saveProviders(deps.store, [
     {

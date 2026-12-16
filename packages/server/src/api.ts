@@ -178,8 +178,8 @@ export interface ApiDeps {
   readonly browsers?: BrowserDeps
   /** Lasso's own model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
-  /** `lasso llm`'s address while it answers (llm-service.ts): sessions go there rather than to gatewayUrl. */
-  readonly llmService?: () => string | undefined
+  /** `lasso llm` (llm-service.ts): its address, and that address while it answers, when sessions go there rather than to gatewayUrl. */
+  readonly llmService?: { readonly url: string; current(): string | undefined }
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
@@ -743,10 +743,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   /** The gateway a session on this machine is pointed at now: `lasso llm` while it answers, else lasso's own. */
-  const gatewayNow = (): string | undefined => sessionGateway(deps.gatewayUrl, deps.llmService?.())
-  /** Every address of the gateway a session may have been given. */
+  const gatewayNow = (): string | undefined =>
+    sessionGateway(deps.gatewayUrl, deps.llmService?.current())
+  /**
+   * Every address of the gateway a session may have been given, the service's
+   * whether or not it answers now: a check between building a session's
+   * environment and choosing its mode must not change the mode.
+   */
   const gatewayUrls = (): ReadonlyArray<string> =>
-    [deps.gatewayUrl, gatewayNow()].filter((one): one is string => one !== undefined)
+    deps.gatewayUrl === undefined
+      ? []
+      : [deps.gatewayUrl, ...(deps.llmService ? [`${deps.llmService.url}/llm`] : [])]
 
   /**
    * This lasso's own address for an agent on this machine, and `lasso llm`'s
@@ -755,7 +762,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
    */
   const lassoUrlFor = (machine: string | null): Record<string, string> => {
     if (machine !== null || !deps.gatewayUrl) return {}
-    const service = deps.llmService?.()
+    const service = deps.llmService?.current()
     return {
       LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, ""),
       ...(service ? { LASSO_LLM_URL: service } : {}),

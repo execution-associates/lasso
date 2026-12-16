@@ -235,7 +235,8 @@ export function throughConnector(
  * login, proxy settings or compression to the gateway, even on a retry. `gateway`
  * is an address on this machine that serves /llm (`lasso llm`, or lasso itself),
  * or the way through lasso's connector. `fallback`, lasso's own address, is asked
- * when the first address does not answer at all. */
+ * when the first gave no answer and is down: a reset from a gateway that is up
+ * may follow a request the provider took, which is never sent twice. */
 export async function routeModel<
   E extends { url: string; init?: { body?: unknown } },
   R extends { value?: { status: number; headers?: Record<string, string> }; deny?: string },
@@ -244,7 +245,7 @@ export async function routeModel<
   models: ReadonlySet<string>,
   e: E,
   next: (event: E) => Promise<R>,
-  fallback?: string,
+  fallback?: { readonly url: string; readonly down: () => Promise<boolean> },
 ) {
   const body = e.init?.body
   if (!models.size || typeof body !== "string") return next(e)
@@ -272,8 +273,9 @@ export async function routeModel<
       const ask = (base: string) =>
         next({ ...e, url: `${base}/llm${path}`, init: { method: "POST", headers, body } })
       result = await ask(gateway).catch(() => undefined)
-      // No answer at all (refused, reset, denied): lasso's own gateway, once.
-      if (!result?.value?.status && fallback && fallback !== gateway) result = await ask(fallback)
+      // No answer from a gateway that is down: lasso's own, once.
+      if (!result?.value?.status && fallback && fallback.url !== gateway && (await fallback.down()))
+        result = await ask(fallback.url)
     } else {
       const { body: left, ...answer } = await gateway(path, headers, body)
       result = answer as unknown as R
