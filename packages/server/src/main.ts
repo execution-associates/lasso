@@ -93,6 +93,10 @@ import { resolveRef } from "./secrets.ts"
 import { databaseUrl, openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
+import { DocStore } from "./docs.ts"
+import { ownerAccess } from "./doc-access.ts"
+import { docActions } from "./api-docs.ts"
+import { DocSockets, type DocSocketData } from "./docs-socket.ts"
 import { PageState } from "./page-state.ts"
 import { PageMessages, openFileStream } from "./page-messages.ts"
 import { readUiState, sharedPage, type PaneKeptPage } from "./api-settings.ts"
@@ -142,8 +146,8 @@ if (process.argv[2] === "tap") {
   await runTap()
 }
 
-/** A terminal viewer's socket, or a browser's DevTools socket (cdp.ts). */
-type Socket = Viewer | CdpSocket
+/** A terminal viewer, a browser DevTools client, or a Doc editor. */
+type Socket = Viewer | CdpSocket | DocSocketData
 
 interface Viewer {
   readonly terminal: string
@@ -387,11 +391,18 @@ const browserManager = new BrowserManager(browserStore, {
   },
   log: (line) => console.log(line),
 })
+const docs = new DocStore(store)
+const docSockets = new DocSockets(docs, ownerAccess)
 const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     shuttingDown = true
-    void Promise.allSettled([commands.stop(), browserManager.stopAll(), eventDelivery?.stop()])
+    void Promise.allSettled([
+      commands.stop(),
+      browserManager.stopAll(),
+      eventDelivery?.stop(),
+      docs.close().catch(() => console.error("Doc shutdown failed")),
+    ])
       // DBOS before the database its steps write to.
       .then(() => Promise.race([durableStarting.then((work) => work?.close()), Bun.sleep(8000)]))
       .catch(() => undefined)
@@ -1126,7 +1137,7 @@ const placeOf = (address: string) => {
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
-const localAction = new AsyncLocalStorage<boolean>()
+const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
 const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
@@ -1178,8 +1189,13 @@ const actions: ReadonlyArray<LassoAction> = [
       return undefined
     },
   }),
+  ...docActions({
+    docs,
+    access: ownerAccess,
+    caller: () => actionContext.getStore()?.caller ?? "owner",
+  }),
   ...pageActions({
-    local: () => localAction.getStore() === true,
+    local: () => actionContext.getStore()?.local === true,
     shares,
     state: pageState,
     messages: pageMessages,
@@ -1591,6 +1607,12 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         return chat.serveAdmin(request, url.pathname.slice("/api/chat".length))
       }
 
+      const docSocket = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)
+      if (docSocket) {
+        const data: DocSocketData = { doc: docSocket[1]!, caller: caller?.email || "owner" }
+        if (bunServer.upgrade(request, { data })) return undefined as unknown as Response
+        return new Response("expected a websocket", { status: 400 })
+      }
       if (url.pathname === "/ws/term") {
         const terminal = url.searchParams.get("t")
         if (!terminal) return new Response("no terminal", { status: 400 })
@@ -1623,15 +1645,16 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // Every action as a tool, for the admin: on the local listener, and
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
       // bot reaches its own tools at /bot-mcp, never with its token here.
+      const context = { local: role === "local", caller: caller?.email || "owner" }
       if (url.pathname === "/mcp") {
         if (role === "local")
           return gatewayContext.run(await resolveGatewayCaller(), () =>
-            localAction.run(role === "local", () => serveMcp(request, mcpTools(role, request))),
+            actionContext.run(context, () => serveMcp(request, mcpTools(role, request))),
           )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
           ? gatewayContext.run(await resolveGatewayCaller(), () =>
-              serveMcp(request, mcpTools(role)),
+              actionContext.run(context, () => serveMcp(request, mcpTools(role))),
             )
           : new Response("forbidden", { status: 403 })
       }
@@ -1653,7 +1676,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
         const served = await gatewayContext.run(await resolveGatewayCaller(), () =>
-          localAction.run(role === "local", () => serveAction(request, url, decoded, actions)),
+          actionContext.run(context, () => serveAction(request, url, decoded, actions)),
         )
         return served ?? json({ error: "not found" }, 404)
       }
@@ -1661,6 +1684,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
     websocket: {
       async open(ws) {
+        if ("doc" in ws.data) return docSockets.open(ws as ServerWebSocket<DocSocketData>)
         if ("cdp" in ws.data) return cdpOpen(ws as ServerWebSocket<CdpSocket>)
         const viewer = ws.data
         const hc = fleet.client()
@@ -1706,10 +1730,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         }
       },
       message(ws, message) {
+        if ("doc" in ws.data)
+          return docSockets.message(ws as ServerWebSocket<DocSocketData>, message)
         if ("cdp" in ws.data) return cdpMessage(ws as ServerWebSocket<CdpSocket>, message)
         onViewerMessage(ws.data, message)
       },
       close(ws) {
+        if ("doc" in ws.data) return docSockets.close(ws as ServerWebSocket<DocSocketData>)
         if ("cdp" in ws.data) return cdpClose(ws as ServerWebSocket<CdpSocket>)
         const { hc, channel } = ws.data
         if (hc && channel !== undefined) hc.close(channel)

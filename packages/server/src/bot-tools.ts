@@ -24,6 +24,15 @@ import { serveMcp, type Tool } from "./mcp.ts"
 export type BotAccess = "open" | "self" | "browsers" | "admin"
 
 export const botAccess: Readonly<Record<string, BotAccess>> = {
+  list_docs: "admin",
+  create_doc: "admin",
+  read_doc: "admin",
+  update_doc: "admin",
+  delete_doc: "admin",
+  archive_doc: "admin",
+  unarchive_doc: "admin",
+  list_doc_history: "admin",
+  restore_doc: "admin",
   list_gateway_skills: "admin",
   set_gateway_skill_roots: "admin",
   get_gateway_server: "admin",
