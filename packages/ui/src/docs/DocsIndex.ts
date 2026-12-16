@@ -11,6 +11,7 @@ import { fieldClass } from "../ui/Field.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Prose } from "../ui/Prose.ts"
+import { PagePreview } from "./PagePreview.ts"
 import { MoreButton } from "../ui.ts"
 import {
   archiveDoc,
@@ -45,6 +46,8 @@ export const LibraryPage = Schema.Struct({
   href: Schema.String,
   /** An https address rather than a file. */
   address: Schema.Boolean,
+  /** What its preview loads: lasso's address for its file, or the address itself. */
+  src: Schema.String,
   openedAt: Schema.NullOr(Schema.Number),
 })
 export type LibraryPage = typeof LibraryPage.Type
@@ -559,8 +562,13 @@ export const DocsIndex = Html.component({
                 .attr("aria-hidden", "true")
                 .children(
                   h.div
-                    .class("docs-card-paper library-page-paper grid place-items-center text-accent")
-                    .children(Icon(h, page.address ? "external" : "artifact")),
+                    .class("docs-card-paper library-page-paper")
+                    .onMount(PagePreview({ src: page.src, address: page.address }))
+                    .children(
+                      h.span
+                        .class("library-preview-mark grid place-items-center text-accent")
+                        .children(Icon(h, page.address ? "external" : "artifact")),
+                    ),
                 ),
               h.div
                 .class("flex min-w-0 flex-col gap-1 border-t border-line px-4 py-3")

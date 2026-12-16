@@ -189,7 +189,7 @@ describe("the app on screen", () => {
   it.effect("Docs stays selected in both navigation bars and the creation menu offers a doc", () =>
     Effect.gen(function* () {
       const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
-      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/docs")
+      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/library")
       s.expect(withClass("rail-docs")).toHaveAttribute("aria-current", "page")
       s.click(Locator.inside(withClass("rail-foot"), button("New…")))
       s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()

@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import type { DocSummary } from "./client.ts"
 import type { LibraryPage } from "./DocsIndex.ts"
+import { PagePreview } from "./PagePreview.ts"
 import {
   ChangeIndexDoc,
   CreateIndexDoc,
@@ -106,7 +107,7 @@ describe("DocsIndex", () => {
       s.expect(HtmlLocator.role("heading", { name: "Library" }))
         .toExist()
         .expect(docLink(/^Trip plan, Doc · 11m ago$/))
-        .toHaveAttribute("href", "/docs/d1")
+        .toHaveAttribute("href", "/library/d1")
         .expect(docLink(/^Proposal, Doc · 20h ago$/))
         .toExist()
         .expect(docLink(/^Budget/))
@@ -273,6 +274,7 @@ describe("DocsIndex", () => {
           owner: "Site agent",
           href: "/agent/a1",
           address: false,
+          src: "/api/pages/a1/p1",
           openedAt: now - 5 * 60_000,
         },
         {
@@ -282,10 +284,15 @@ describe("DocsIndex", () => {
           owner: "jess",
           href: "/bot/jess",
           address: true,
+          src: "https://dev.example.ts.net:5173/",
           openedAt: null,
         },
       ]
       const s = yield* index(docs, pages)
+      // Each page's card loads the page itself as its preview.
+      s.expectMount(PagePreview({ src: "/api/pages/a1/p1", address: false })).expectMount(
+        PagePreview({ src: "https://dev.example.ts.net:5173/", address: true }),
+      )
       const names = () =>
         s.all(Locator.inside(HtmlLocator.role("list", { name: "Library" }), Locator.tag("a")))
       s.expect(docLink(/^Launch mockup, Page · Site agent · 5m ago$/))

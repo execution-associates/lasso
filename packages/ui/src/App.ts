@@ -232,6 +232,7 @@ import { Creator, SaveDraft } from "./now/Creator.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
 import { DocsIndex, type LibraryPage } from "./docs/DocsIndex.ts"
+import { pageUrl } from "./agent/page-bridge.ts"
 import { NowView } from "./now/NowView.ts"
 import { MeetingDetails } from "./now/Meeting.ts"
 import {
@@ -249,6 +250,7 @@ import {
   askRoute,
   chatLinkOf,
   href,
+  libraryLinkOf,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
@@ -1061,7 +1063,7 @@ export const App = Html.component({
       return start.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
     if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
-    const chatLink = chatLinkOf($.props.route)
+    const chatLink = chatLinkOf($.props.route) ?? libraryLinkOf($.props.route)
     if (chatLink) return start.run(replace(chatLink))
     return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
   },
@@ -1600,7 +1602,7 @@ export const App = Html.component({
         if (isOldAlerts(route)) {
           return $.set({ ...model, route }).run(replace(settingsRoute("notifications")))
         }
-        const chatLink = chatLinkOf(route)
+        const chatLink = chatLinkOf(route) ?? libraryLinkOf(route)
         if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
@@ -5230,6 +5232,7 @@ const libraryPages = (model: AppModel): ReadonlyArray<LibraryPage> =>
         owner,
         href: href(route),
         address: one.url !== undefined,
+        src: one.url ?? pageUrl(page, id),
         openedAt: one.openedAt ?? null,
       }))
   })
