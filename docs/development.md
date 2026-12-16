@@ -238,7 +238,7 @@ granted to each caller.
     just before; a request is sent once, never again after a failure. Without the
     unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
     restarts it only when the sum of its bundle (`dist/llm-service.js`) or
-    of `/etc/lasso.env` changed; `install-release.sh` restarts it with lasso.
+    of `/etc/lasso.env` changed (the stack's `restartOn`, Deploying).
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.
@@ -458,9 +458,9 @@ granted to each caller.
   directory into place. Other sessions may still use earlier digests. If the
   check or transfer fails, sessions on that machine start without the flag
   for three minutes before lasso retries.
-- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
-  sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
-- `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
+- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run on the host
+  (`alchemy.run.ts`; Deploying).
+- `deploy/host`: lasso's systemd units, which the stack renders and installs.
 - `docs/spikes`: measurements behind decisions.
 
 ## Scheduled commands
@@ -1060,41 +1060,57 @@ TestFlight app on the iPhone and Lasso from it.
 
 ## Deploying
 
-Each install's settings live in `deploy.env` (git-ignored): copy
-`deploy.env.example` and fill it in with your domain, Cloudflare zone, tunnel,
-account and token, and who may sign in. A secret there may be an `op://`
-reference, and the scripts then resolve it with `op run`, so no secret sits in the
-file.
+lasso's deployment is one Alchemy stack, `infra/alchemy.run.ts`: the machine
+lasso runs on and what is in front of it. Each install's settings live in
+`deploy.env` (git-ignored), beside `mise.toml`, else the host's
+`~/.config/lasso/deploy.env`, which every checkout deploys with: copy
+`deploy.env.example` and fill it in. A secret there is an `op://` reference,
+which the scripts resolve with `op run`, so no secret sits in the file.
 
-`mise run deploy` is `alchemy deploy` in the sandbox (`scripts/alchemy.sh`, which
-hands it those settings as environment). Its exit
-status is Alchemy's. A plan with changes waits for approval; with no terminal to
-ask at, Alchemy changes nothing and the task fails (status 3). `mise run
-deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. The stack
-(`infra/alchemy.run.ts`, state in `infra/.alchemy/`, git-ignored) holds:
+`scripts/deploy.sh` (`mise run deploy:script`) builds lasso in the sandbox (the
+typechecks and tests first, unless `mise run verify` passed on this tree), then
+deploys it with `scripts/alchemy.sh deploy`, holding the host's deploy lock
+throughout. It installs nothing older than what is installed (`NOT
+INSTALLED`; `LASSO_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `mise run plan` shows
+what a deploy would change; `mise run deploy` applies the stack with whatever
+`dist/` holds.
 
-- **`Release`**: builds lasso in a snapshot of the source, as `scripts/deploy.sh`
-  does (typecheck, tests, the UI embedded in one binary, the Go relay), and writes
-  `<drop>/<version>/` (`lasso`, `lasso-chat-relay`, `mod/`, `env`, `manifest.json`
-  with a sha256 per file), then points `<drop>/current` at it. The drop folder is
-  `LASSO_RELEASE_DROP` (default `~/.local/share/lasso-drop`), outside the
-  checkout so that removing a checkout never removes the host's releases, and
-  mounted into the sandbox by `isb.release.yaml`. The version is a
-  hash of the source and the env, so an unchanged tree builds nothing. The deploy
-  waits up to 90 s (`LASSO_AWAIT_INSTALL`) for the host's report in
-  `<drop>/status.json` and fails if the install failed. Removing the resource
-  removes nothing.
-- **The database**: lasso's Postgres, an isb database on the host published on
-  loopback, declared in the stack when deploy.env names it (`LASSO_DB_NAME`;
-  `DatabaseSpec`, the rest defaulting to org `default`, project `lasso`,
-  database and user `lasso`, `127.0.0.1:5432`, each overridable as `LASSO_DB_…`;
-  unset, the deploy leaves `LASSO_DATABASE_URL` as it is) and carried in the release
-  as `database.json`, so a change to it is a new release. Before the restart
-  the host's installer, as the service user's isb, adopts the database when
-  it exists, refusing one whose settings differ without changing it, or
-  creates it; then writes its password into that user's `~/.pgpass` (never
-  printed) and `LASSO_DATABASE_URL` into `/etc/lasso.env`. Its backups are
-  the host's: titan's nightly database dump covers isb databases.
+`scripts/alchemy.sh` runs Alchemy on the host, never in a sandbox, since it
+reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
+sandbox can write runs with that power: the checkout is mounted into its
+sandbox, so the stack and the unit templates are taken from git (`git archive
+HEAD infra deploy/host`; the object store is not mounted) into
+`~/.local/share/lasso-infra/stack`, this user's only, and an edit to `infra/`
+deploys once it is committed. Its packages are installed there from
+`infra/bun.lock`, frozen and with no install scripts, by a pinned bun. The
+stack's state is there too, its secrets (the env file's content) encrypted with
+`ALCHEMY_STATE_PASSPHRASE`. Every run takes the host's deploy lock, plans too. Its exit status is Alchemy's; a plan with
+changes waits for approval, and with no terminal Alchemy changes nothing and
+the task fails (status 3); `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves
+it up front. The stack holds:
+
+- **The machine** (`@execution-associates/alchemy-host`, vendored in
+  `infra/vendor/`), over ssh: `LASSO_HOST` (this machine's loopback by default,
+  with the key `~/.ssh/alchemy_localhost`). `lasso`, `lasso-chat-relay`,
+  `lasso-ask` and `lasso-ask-wait` and the mod in `~/.local/share/lasso`
+  (`LASSO_INSTALL_DIR`), linked onto the PATH; `/etc/lasso.env`, its lines
+  from deploy.env (`LASSO_ENV_KEYS` names them in order, each
+  `LASSO_ENV_<NAME>`; those in `LASSO_ENV_SECRETS` stay `Redacted`, so only
+  the file's sha256 is in state); and `lasso.service`, `lasso-tap.service`
+  and `lasso-llm.service`, rendered from `deploy/host/*.service.in`. A unit
+  restarts only when what it runs changed: lasso for its binary, mod or
+  environment, the tap for its own code, the gateway for its bundle or
+  environment. A plan reads the machine as it is, so a file changed by hand
+  shows as a change, and a deploy puts it back.
+- **The database**: lasso's Postgres. With `LASSO_DB_NAME`, an isb database
+  on the host published on loopback (`Lasso.IsbDatabase`, the rest defaulting
+  to org `default`, project `lasso`, database and user `lasso`,
+  `127.0.0.1:5432`, each overridable as `LASSO_DB_…`): adopted when it exists,
+  refused without a change when its settings differ, created otherwise; its
+  password goes from isb into the user's `~/.pgpass` on the host, never
+  through the deploy. Without it, `LASSO_ENV_LASSO_DATABASE_URL` names a
+  Postgres anywhere, and no isb is needed. Its backups are the host's:
+  titan's nightly database dump covers isb databases.
 - **Cloudflare**: the `LASSO_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
   and the Access application in front of it, adopted when they exist
   (`LASSO_ACCESS_APP_ID`) and made otherwise, admitting `LASSO_ADMIN_EMAILS`. Only
@@ -1103,43 +1119,13 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   delete or replace them fails. The tunnel's ingress (the domain to lasso's Access
   listener) is the tunnel's own config and is not part of the stack.
 - **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
-  for lasso itself. It reaches the host only through the release's `env`, which the
-  installer writes into `/etc/lasso.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
-  `LASSO_CLOUDFLARE_ACCOUNT_ID`; lasso brings a new one into lasso's database when it
-  starts (Settings). Creating it needs a deploy token with "API Tokens
+  for lasso itself, written into `/etc/lasso.env` as `LASSO_CLOUDFLARE_API_TOKEN`
+  and `LASSO_CLOUDFLARE_ACCOUNT_ID`; lasso brings a new one into its database when
+  it starts (Settings). Creating it needs a deploy token with "API Tokens
   Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
 
-On the host, `lasso-release.path` watches `<drop>/current` and starts
-`lasso-release.service`, which runs root's copy of
-`deploy/host/install-release.sh`. It copies the release out of the drop folder into
-`~/.local/share/lasso/releases/` as the user, checks that copy against its
-manifest (plain files only, exactly the listed files, each sha256), installs the
-binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
-`lasso.service` and records the result. The previous release stays there.
-
-```sh
-sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
-sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
-sudo deploy/host/install-host.sh --service   # also lasso.service itself, lasso-tap.service and lasso-llm.service, from deploy/host/*.service.in
-/usr/local/lib/lasso/install-release.sh --status
-mise run deploy:rollback               # the previous release back, and a restart
-sudo /usr/local/lib/lasso/install-release.sh --force   # reinstall what current names
-journalctl -u lasso-release       # what the installer did
-mise run deploy:script                 # the direct path: build and install with no release; runs the typechecks and tests first unless `mise run verify` passed on this tree
-```
-
-A host installed by lasso 9.0 to 9.2 has other names: `lasso-next.service`,
-`/etc/lasso-next.env`, `~/.local/share/lasso-next` and state in `~/.lasso/next`.
-`sudo deploy/host/migrate-names.sh` renames them in place and leaves each
-earlier name as a link, so nothing that still uses one breaks; `--plan` says
-what it would do, `--rollback` undoes it, and a failed run puts everything
-back by itself. `scripts/deploy.sh` runs it when it is needed. Without it lasso
-keeps working where it is: state stays in `~/.lasso/next` while its database
-is there and `~/.lasso/state` has none.
-
-A rolled-back release is not installed again until a new one is deployed (or
-`--force`). `LASSO_INFRA_READONLY=1` makes every Cloudflare API call other than a
-read fail before it is sent, for proving that a deploy writes nothing there.
+`LASSO_INFRA_READONLY=1` makes every Cloudflare API call other than a read fail
+before it is sent, for proving that a deploy writes nothing there.
 
 ## Settings
 

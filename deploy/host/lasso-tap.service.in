@@ -1,8 +1,8 @@
 # The tap: the proxy Claude Code agents lasso starts go out through, so their
 # Chats stream (packages/server/src/tap-proxy.ts). The same binary as
 # lasso.service, `lasso tap`, under a unit of its own: a lasso restart or deploy
-# never cuts an agent's reply or its network. scripts/deploy.sh restarts it only
-# when the tap's own code changed. Rendered by install-host.sh --service.
+# never cuts an agent's reply or its network. The deploy restarts it only
+# when the tap's own code changed. Rendered and installed by infra/alchemy.run.ts.
 [Unit]
 Description=lasso tap: the proxy lasso's Claude Code agents go out through
 Wants=network-online.target
