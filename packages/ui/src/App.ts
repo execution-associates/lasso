@@ -1477,8 +1477,20 @@ export const App = Html.component({
       })
     }
 
+    // A start or restart reads starting at once, as the server reports it
+    // (bots.ts), so the bot's card leaves the Inbox when it is pressed.
     const bot = (name: string, action: "start" | "stop" | "restart") =>
-      $.set(model).run(BotAction.make({ name, action }))
+      $.set(
+        action === "stop"
+          ? model
+          : withWorld({
+              bots: world.bots.map((one) =>
+                one.name === name && one.health && one.health.state !== "ok"
+                  ? { ...one, health: { ...one.health, state: "starting", reason: null } }
+                  : one,
+              ),
+            }),
+      ).run(BotAction.make({ name, action }))
 
     /** Forks a running bot's session into a new agent nested under the bot. */
     const forkBot = (from: AppModel, name: string) => {

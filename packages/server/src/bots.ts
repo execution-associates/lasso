@@ -6,6 +6,7 @@ import { isAbsolute } from "node:path"
 import type { Db } from "@lasso/chat-server/pg"
 import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
+import { restartGraceMs } from "./alerts.ts"
 import { claudeCodes } from "./claude-updates.ts"
 import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
@@ -223,7 +224,7 @@ export class Bots {
               reason: row.hold_reason ?? null,
             }
           : null,
-        health: health.get(row.name) ?? null,
+        health: this.healthOf(row.name, health.get(row.name) ?? null),
         // Its Claude Code as the daily update check last read it (claude-updates.ts).
         claudeCode: codes.get(row.name) ?? null,
       }
@@ -433,6 +434,19 @@ export class Bots {
     } finally {
       this.ticking = false
     }
+  }
+
+  /**
+   * A bot lasso was just asked to start or restart reads starting at once, as
+   * the runner will judge it on its next pass: a card about its outage leaves
+   * the Inbox the moment Restart is pressed, not on the runner's next tick.
+   */
+  private healthOf(name: string, health: Bot["health"] | null): Bot["health"] | null {
+    const asked = this.asked.get(name)
+    if (!health || asked === undefined || this.now() - asked >= restartGraceMs) return health
+    if (health.state === "ok" || health.state === "stopped" || health.state === "starting")
+      return health
+    return { ...health, state: "starting", reason: null }
   }
 
   // The liveness the runner last saw (alerts.ts), for every lasso's views.
