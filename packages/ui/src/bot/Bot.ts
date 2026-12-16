@@ -566,19 +566,13 @@ export const claudeCodeLine = (code: NonNullable<Bot["claudeCode"]>): string =>
 const specWith = (bot: Bot, change: Partial<BotSpec>): BotSpec => ({ ...specOf(bot), ...change })
 
 /**
- * A bot's chat: its own Claude Code session, one scrolling column with the
- * composer docked at its foot (app.css). Reversed, so it opens on the newest
- * message. Its asks are the Inbox's, opened from the header's count, as an
- * agent's are.
+ * A bot's chat: its own Claude Code session, laid out as an agent's is. The
+ * chat scrolls in its own area and the composer sits below it, so nothing
+ * passes behind the box. Its asks are the Inbox's, opened from the header's
+ * count, as an agent's are.
  */
 export const BotChat = <M>(h: Html.H<M>, name: string, session: View.Input<M, never>) =>
-  h.div.class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate").children(
-    h.section
-      .class("chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto")
-      .attr("aria-label", `${name}'s session`)
-      .children(
-        h.div
-          .class("session-column flex min-h-full min-w-0 flex-none flex-col")
-          .children(h.div.class("session-chat flex min-w-0 flex-1 flex-col").children(session)),
-      ),
-  )
+  h.section
+    .class("work chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-plate")
+    .attr("aria-label", `${name}'s session`)
+    .children(session)
