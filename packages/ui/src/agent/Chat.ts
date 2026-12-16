@@ -18,6 +18,7 @@ import { sentMessage } from "../domain/sentMessage.ts"
 import { type ChatEvent, shouldQueueChat, type Todo } from "../domain/transcript.ts"
 import {
   partialInput,
+  pendingPlan,
   planOf,
   runLine,
   type ToolKind,
@@ -31,7 +32,14 @@ import { type AppModel, type ChatFile, draftOf } from "../model.ts"
 import { loadHarnesses } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
-import { agentAsks, type InboxLine, inboxLines, inboxSummary } from "../domain/agentAsks.ts"
+import {
+  agentAsks,
+  type InboxLine,
+  inboxLines,
+  inboxSummary,
+  isPlanAsk,
+  withWholePlan,
+} from "../domain/agentAsks.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
@@ -1729,6 +1737,16 @@ export const ChatView = (
       permissionOf(terminal) !== undefined ||
       asksTrust(terminal))
   const showDialog = blocked && !(ompAgent && openAsks.some((ask) => ask.agent?.source === "hook"))
+  // Plan mode's dialog, when the mod mirrored it: that ask carries the plan, read
+  // from its file when the call holds none, and takes the person's words for what
+  // to change. It stands in the dialog's card here, Asks tab beside or not, but
+  // only when it can approve: without the dialog's option it takes changes only,
+  // and the dialog's own card keeps Approve.
+  const mirrored =
+    showDialog && permissionOf(terminal)?.trim().toLowerCase() === "approve plan"
+      ? openAsks.find((ask) => isPlanAsk(ask) && ask.options.length > 0)
+      : undefined
+  const planAsk = mirrored && withWholePlan(mirrored, pendingPlan(events))
   const key = `chat:${id}`
   const draft = draftOf(model, key)
   const slash = /^\/\S*$/.test(draft)
@@ -1864,9 +1882,15 @@ export const ChatView = (
                   )
                 : false,
               reply,
-              showDialog
-                ? h.div.class("chat-card mt-2").children(AgentCard(h, model, terminal, false))
-                : false,
+              planAsk !== undefined
+                ? h.div
+                    .key(`ask-${planAsk.id}`)
+                    .class("chat-card chat-ask chat-plan mt-2")
+                    .attr("data-ask", planAsk.id)
+                    .children(AskCard(h, model, planAsk, false))
+                : showDialog
+                  ? h.div.class("chat-card mt-2").children(AgentCard(h, model, terminal, false))
+                  : false,
               // What it asked with ask_user, answerable here as in the Inbox. A
               // Claude Code hook's ask mirrors the dialog its status card above
               // draws; omp has no such card, so its hook's asks are drawn here.

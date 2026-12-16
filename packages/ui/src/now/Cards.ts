@@ -36,6 +36,7 @@ import {
 import { areaClass } from "../ui/Field.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pendingPlan } from "../domain/turns.ts"
+import { isPlanAsk } from "../domain/agentAsks.ts"
 
 /** One ref per card place, so j/k can move focus onto a card. */
 export const cardRefs = Array.from({ length: 12 }, (_, index) =>
@@ -507,13 +508,15 @@ export const AskCard = (
     ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined
   const where = agent ? (agent.source === "hook" ? "Dialog" : "Agent") : "Chat"
   const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask))
+  // A plan reads as a document: it takes the width it is given, where other asks keep a dialog's.
+  const inline = !linked && !isPlanAsk(ask)
   return CardShell(
     h,
     index,
     linked && (!agent || agent.page) ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
   )
     .key(ask.id)
-    .class(cardClass(focused, !linked), "focus:outline-none")
+    .class(cardClass(focused, inline), "focus:outline-none")
     .attr("aria-label", `${categoryLabel[ask.category]} from ${who}`)
     .attr("aria-current", focused ? "true" : undefined)
     .attr("data-minimized", minimized ? "" : undefined)
