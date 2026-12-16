@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: merge main into the branch, bump the version, review the diff with fresh context, verify, then take the wrap lock only to merge to main and tag; deploy it on this host, publish the Mac app, wait for the GitHub Release, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Wrap up a finished feature in a lasso checkout: merge main into the branch, bump the version, review the diff with a model of the other family, verify, then take the wrap lock only to merge to main and tag; deploy it on this host, publish the Mac app, wait for the GitHub Release, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
@@ -30,11 +30,16 @@ Resolve conflicts here. Read `.claude/skills/wrap/SKILL.md` again now that main 
 
 ## 2. Review with fresh eyes
 
-The session that wrote the change is the worst one to judge it, so a reviewer that never saw the work reads `git diff origin/main...HEAD`. How much review depends on what the diff touches:
+The session that wrote the change is the worst one to judge it, and so is another model of the same family, so a reviewer from the other family that never saw the work reads `git diff origin/main...HEAD`:
+
+- **Work done mostly by Anthropic models** (Claude Code, Claude in omp): review with the Astra subagent (`lasso:astra` in Claude Code).
+- **Work done mostly by other models** (Astra, GPT, Gemini): review with an Opus subagent (`model: opus` in Claude Code, an Opus model in omp's task tool).
+
+The reviewer gets only the diff, this repo's CLAUDE.md and what the change is for, never this conversation's reasoning. Tell it not to edit, build or commit. How much review depends on what the diff touches:
 
 - **Docs, copy, release notes, comments only:** no review; go on to verify.
-- **Ordinary changes:** one fresh-context review. Run the `code-review` skill at `medium` on the branch, or start a subagent that gets only the diff and this repo's CLAUDE.md, never this conversation's reasoning. Fix what it confirms, commit, and note what you dismissed and why.
-- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, database migrations (`schema.ts`, chat's `db.ts`), `deploy.sh` or `install.sh`. Review at `high`, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
+- **Ordinary changes:** one review, asked for concrete bugs with a failure scenario each. Fix what it confirms, commit, and note what you dismissed and why.
+- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, database migrations (`schema.ts`, chat's `db.ts`), `deploy.sh` or `install.sh`. Ask for a thorough review of races, failure paths and security, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
 
 ## 3. Verify
 
