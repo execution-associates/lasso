@@ -505,6 +505,12 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
     error_description: "The user denied the request",
   })
   expect(denied.text).toContain("did not approve the connection (access_denied: The user denied")
+  // A change to the server in Lasso cancels a sign-in that began before it.
+  const before = await begin()
+  await save("oauth", { auth: "oauth", mode: "shared", scopes: ["read"] })
+  expect((await page(gateway, { state: before, code: "good" })).text).toContain(
+    "unknown, was already used, or was cancelled",
+  )
   // Approved an hour later, by a lasso that restarted in between.
   const state = await begin()
   const restarted = await Gateway.open(db, {
