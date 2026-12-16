@@ -1,8 +1,9 @@
 /**
  * The notifier: sends what the store queued in `notifications` to each of the
  * person's subscribed devices, through whichever transport a subscription
- * names. Web Push (RFC 8030, 8291, 8292) is the one transport, written on
- * WebCrypto with no dependency.
+ * names. Web Push (RFC 8030, 8291, 8292) is chat's own, written on WebCrypto
+ * with no dependency; a host adds others (lasso's APNs, for its iPhone app),
+ * each reading a subscription's three fields as it defines them.
  *
  * An endpoint is a bearer capability to push to a device: it is never
  * returned, never logged, and deleted only when its push service answers 404
@@ -39,6 +40,8 @@ export interface PushOptions {
    * device (lasso's admin devices choose by kind). Every device does when unset.
    */
   deviceAccepts?: (deviceId: string, payload: PushPayload) => boolean | Promise<boolean>
+  /** Transports besides Web Push, by the name a subscription's `transport` holds. */
+  transports?: Record<string, Transport>
 }
 
 const b64url = (bytes: ArrayBuffer | Uint8Array): string =>
@@ -274,7 +277,12 @@ export class Notifier {
   ) {
     this.webpush = new WebPush(store, options)
     this.accepts = options.deviceAccepts
-    this.transports = { webpush: this.webpush }
+    this.transports = { ...options.transports, webpush: this.webpush }
+  }
+
+  /** The transport a subscription names; undefined for one this notifier does not have. */
+  transport(name: string): Transport | undefined {
+    return this.transports[name]
   }
 
   private get db() {

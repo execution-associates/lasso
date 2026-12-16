@@ -80,6 +80,7 @@ import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
+import { Apns, apnsTransport } from "./apns.ts"
 import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
 import { startBotGateway, ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
@@ -407,8 +408,11 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 const namer = new Namer({ store, log: (line) => console.log(line) })
 // Set once the fleet, chat and the bots it reads are made (below).
 let pushGate: PushGate | undefined
+// Apple's push service, for lasso's iPhone app: a transport beside Web Push (apns.ts).
+const apns = new Apns({ log: (line) => console.log(line) })
 const chat: Chat = new Chat({
   db: store,
+  transports: { [apnsTransport]: apns },
   dataDir: stateDir(),
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
   ...(process.env.LASSO_VAPID_SUBJECT ? { vapidSubject: process.env.LASSO_VAPID_SUBJECT } : {}),
