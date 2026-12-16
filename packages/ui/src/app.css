@@ -970,7 +970,7 @@ select.field {
   padding-bottom: calc(env(safe-area-inset-bottom) * 0.25);
 }
 
-/* A chat is never wider than its column (an agent's, a bot's session): prose
+/* A chat is never wider than its column (an agent's or a bot's): prose
    wraps even a long token or URL, and code, pre, tables and tool output scroll
    sideways inside their own block, so the page never pans. */
 :is(.chat-scroll, .chat-session) {
@@ -1156,44 +1156,6 @@ select.field {
   .sheet-foot {
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
-}
-
-/* A bot's session is one scrolling column (bot/Bot.ts BotChat): its chat is not a
-   scroller of its own there, and the composer stays docked at the foot. */
-.chat-session .chat-view,
-.chat-session .chat-scroll {
-  flex: none;
-  min-height: auto;
-  overflow: visible;
-}
-.chat-session .chat-view {
-  flex: 1 0 auto;
-}
-/* While its session is read, and while there is more of it above, what is
-   shown sits at the column's foot, over the composer: a page arriving above
-   (or the skeleton giving way) moves nothing the reader is looking at. A
-   conversation shown from its start reads from the top. */
-.chat-session .chat-scroll.chat-more {
-  flex: 1 0 auto;
-}
-.chat-session .chat-compose {
-  position: sticky;
-  /* Docked as it floats: its gap off the footer stays while the chat scrolls behind. */
-  bottom: 12px;
-  margin-top: auto;
-  /* No band of its own: the box is the surface (below). */
-  background-color: transparent;
-  /* Its own layer: iOS WebKit can stop painting a sticky element in a
-     reversed scroller as the content above it grows with the keyboard up,
-     leaving only the caret where the composer was. */
-  transform: translateZ(0);
-}
-
-/* Docked over the chat, the box is a raised surface like the cards: nearly
-   opaque, and what scrolls behind it blurred out. */
-.chat-session .chat-compose .compose-box {
-  background-color: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(12px);
 }
 
 /* The rail is one surface: its bands are not surfaces over it again. */
