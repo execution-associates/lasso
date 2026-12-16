@@ -132,7 +132,11 @@ export async function local(t, upload) {
     assert.equal(res.status, 303)
     return res.headers.get("set-cookie").split(";")[0]
   }
-  return { origin, mail, api, fetch, signed, setup, publish, link, guest, invite, login }
+  const mac = (purpose, payload) =>
+    createHmac("sha256", hkdfSync("sha256", key, "lasso-share-v1", purpose, 32))
+      .update(payload)
+      .digest("hex")
+  return { origin, mail, api, fetch, signed, setup, publish, link, guest, invite, login, mac }
 }
 export async function until(fn) {
   for (let n = 0; n < 500; n++) {

@@ -477,6 +477,16 @@ test("manifest rules reject invalid shapes before staging and ranges stream non-
     hello = await ws.next("hello"),
     root = base + "_p/" + hello.token + "/"
   const get = (range) => x.fetch(root + "app.js", { headers: { range } })
+  for (const range of ["bytes=0-1,3-5", "broken", "bytes=4-2", "bytes=-"]) {
+    const response = await get(range)
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), "void 0")
+  }
+  for (const path of ["app.js", "index.html"]) {
+    const r = await x.fetch(root + path, { method: "HEAD" })
+    assert.equal(r.status, 200)
+    assert.equal(await r.text(), "")
+  }
   const partial = await get("bytes=1-3")
   assert.equal(partial.status, 206)
   assert.equal(partial.headers.get("content-range"), "bytes 1-3/6")
@@ -690,4 +700,54 @@ test("stateless viewers cannot persist mine and large changes carry only the rev
   assert.equal(m.load, true)
   assert.ok(!("value" in m))
   assert.equal((await state(b, { op: "get" })).value, value)
+})
+
+test("only live and previous blobs survive publication and an old blob can be uploaded again", async (t) => {
+  const x = await local(t)
+  await x.setup("history")
+  const publish = (v) => x.publish("history", { "index.html": v, "same.txt": "same" })
+  assert.equal(await publish("a"), 2)
+  assert.equal(await publish("b"), 1)
+  assert.equal(await publish("c"), 1)
+  assert.equal(await publish("b"), 0)
+  assert.equal(await publish("a"), 1)
+})
+test("viewer ids are HKDF keyed per share, device and guest purposes are independent, presence is coalesced", async (t) => {
+  const x = await local(t),
+    ids = []
+  for (const slug of ["keyone", "keytwo"]) {
+    const { base } = await x.setup(slug, { visibility: "public" })
+    await x.publish(slug)
+    const cookie = (await x.fetch(base)).headers.get("set-cookie").split(";")[0]
+    const id = cookie.slice(cookie.indexOf("=") + 1, cookie.lastIndexOf("."))
+    assert.ok(cookie.endsWith(x.mac("device", JSON.stringify([base, id]))))
+    const forged =
+      cookie.slice(0, cookie.lastIndexOf(".") + 1) + x.mac("session", JSON.stringify([base, id]))
+    assert.equal(
+      (await state(await x.guest(base, forged), { scope: "mine", op: "set", value: 1 })).ok,
+      false,
+    )
+    const a = await x.guest(base, await x.login(slug)),
+      b = await x.guest(base, cookie)
+    const link = await x.link(slug)
+    await state(a, { op: "set", value: 3 })
+    const stamp = (await b.next("state.change")).by,
+      object = await (await x.fetch(base, { headers: { "test-object": "1" } })).text()
+    assert.equal(stamp, x.mac("viewer", JSON.stringify([object, email])))
+    ids.push(stamp)
+    await link.next("presence")
+    await Promise.all(Array.from({ length: 3 }, () => x.guest(base, "")))
+    await link.next("presence")
+    await new Promise((r) => setTimeout(r, 140))
+    assert.equal(link.queue.filter((v) => v.type === "presence").length, 0)
+  }
+  assert.notEqual(ids[0], ids[1])
+})
+test("a request within skew remains valid when the body finishes later", async (t) => {
+  const x = await local(t)
+  await x.setup("slow")
+  const path = "/_lasso/api/slow/signout",
+    init = x.signed(path, "{}")
+  init.headers["test-slow"] = "1"
+  assert.equal((await x.fetch(path, init)).status, 204)
 })

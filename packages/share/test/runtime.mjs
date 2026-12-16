@@ -21,6 +21,17 @@ export class Share extends Base {
     return this.clock ?? Date.now()
   }
   async fetch(req) {
+    if (req.headers.has("test-object")) return new Response(this.ctx.id.toString())
+    if (req.headers.has("test-slow")) {
+      const now = Date.now
+      let calls = 0
+      try {
+        Date.now = () => now() + (calls++ ? 65000 : 0)
+        return await super.fetch(req)
+      } finally {
+        Date.now = now
+      }
+    }
     if (req.headers.has("test-failure")) {
       const original = this.guests.config
       try {

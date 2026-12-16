@@ -68,7 +68,7 @@ function validEvents(events: unknown) {
 }
 function byteRange(header: string, size: number) {
   const m = /^bytes=(\d*)-(\d*)$/.exec(header)
-  if (!m || (!m[1] && !m[2])) return
+  if (!m || (!m[1] && !m[2]) || (m[1] && m[2] && Number(m[2]) < Number(m[1]))) return null
   const offset = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2])),
     end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1
   if (offset <= end) return { offset, length: end - offset + 1 }
@@ -104,7 +104,22 @@ export class Files {
         }
       : undefined
   }
+  private collecting: Promise<void> = Promise.resolve()
+  private async collect() {
+    let cursor: string | undefined
+    do {
+      const page = await this.bucket.list({ prefix: this.prefix, ...(cursor ? { cursor } : {}) })
+      const keep = new Set<string>()
+      for (const row of this.sql.exec("SELECT manifest FROM versions"))
+        for (const f of (JSON.parse(String(row.manifest)) as Manifest).files)
+          keep.add(this.prefix + f.sha256)
+      const stale = page.objects.map((o) => o.key).filter((k) => !keep.has(k))
+      if (stale.length) await this.bucket.delete(stale)
+      cursor = page.truncated ? page.cursor : undefined
+    } while (cursor)
+  }
   async stage(input: Manifest) {
+    await this.collecting
     const paths = new Set(),
       hashes = new Map<string, number>()
     let total = 0
@@ -175,6 +190,12 @@ export class Files {
     for (const [sha, size] of new Map(files.map((f) => [f.sha256, f.size])))
       if ((await this.bucket.head(this.prefix + sha))?.size !== size) throw fail(409)
     if (
+      !this.sql.exec("SELECT 1 FROM versions WHERE slot='stage' AND version=?", version).toArray()
+        .length
+    )
+      throw fail(409)
+    this.sql.exec("UPDATE OR REPLACE versions SET slot='previous' WHERE slot='live'")
+    if (
       !this.sql.exec(
         "UPDATE OR REPLACE versions SET slot='live' WHERE slot='stage' AND version=?",
         version,
@@ -182,6 +203,10 @@ export class Files {
     )
       throw fail(409)
     this.sql.exec("DELETE FROM capabilities")
+    this.collecting = this.collect().catch(() =>
+      console.warn("Page blob cleanup will retry on publication."),
+    )
+    await this.collecting
     return true
   }
   async token(base: string, version: string, session: string) {
@@ -244,7 +269,7 @@ export class Files {
       size = Number(file.size)
     const header = doc ? null : req.headers.get("range"),
       range = header ? byteRange(header, size) : undefined
-    if (header && !range)
+    if (header && range === undefined)
       return new Response(null, {
         status: 416,
         headers: { "Content-Range": `bytes */${size}`, "Access-Control-Allow-Origin": "*" },
