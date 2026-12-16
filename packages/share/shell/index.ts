@@ -28,14 +28,39 @@ form.addEventListener("submit", async (e) => {
 })
 let frame: HTMLIFrameElement | undefined, detach: (() => void) | undefined
 function clear() {
+  pending.length = 0
+  queuedBytes = 0
   detach?.()
   frame?.remove()
   frame = undefined
 }
 let attempts = 0,
   current: WebSocket | undefined
-const send = (m: object) => {
-  if (current?.readyState === WebSocket.OPEN) current.send(JSON.stringify(m))
+let ready = false,
+  queuedBytes = 0,
+  dropped = 0
+const pending: { text: string; expires: number }[] = []
+const send = (m: { type: string; id?: unknown; [key: string]: unknown }) => {
+  const text = JSON.stringify(m)
+  if (ready && current?.readyState === WebSocket.OPEN) {
+    current.send(text)
+    return
+  }
+  const size = new TextEncoder().encode(text).length
+  if (pending.length >= 200 || queuedBytes + size > 1024 * 1024) {
+    if (m.type === "state")
+      postToPage(frame, {
+        lasso: 1,
+        type: "state.result",
+        id: m.id,
+        ok: false,
+        error: "Reconnection queue is full.",
+      })
+    else dropped++
+    return
+  }
+  queuedBytes += size
+  pending.push({ text, expires: m.type === "state" ? Date.now() + 15000 : Infinity })
 }
 function connect() {
   const url = new URL("_ws", location.href)
@@ -61,7 +86,18 @@ function connect() {
     if (m.type === "hello") {
       attempts = 0
       const src = `_p/${m.token}/index.html${m.device ? "?d=" + m.device : ""}`
-      if (frame?.getAttribute("src") === src) return
+      const reconnect = !ready
+      ready = true
+      statusLine.textContent = dropped ? `${dropped} events were dropped while reconnecting.` : ""
+      dropped = 0
+      if (frame?.getAttribute("src") === src) {
+        for (const item of pending) if (item.expires > Date.now()) ws.send(item.text)
+        pending.length = 0
+        queuedBytes = 0
+        if (reconnect)
+          postToPage(frame, { lasso: 1, type: "state.change", scope: "shared", load: true })
+        return
+      }
       clear()
       form.hidden = true
       statusLine.textContent = ""
@@ -89,6 +125,7 @@ function connect() {
       postToPage(frame, { ...m, lasso: 1 })
   })
   ws.addEventListener("close", (e) => {
+    ready = false
     if (e.code === 4004) {
       location.reload()
       return

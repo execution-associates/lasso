@@ -95,7 +95,20 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     await page.evaluate(() => {
       window.previous = window.testSocket
     })
+    await frame.evaluate(() =>
+      lasso.state.on((change) => {
+        if (change.load && change.scope === "shared") window.resynced = true
+      }),
+    )
     await x.fetch(base, { headers: { "test-drop": "1" } })
+    await page.waitForFunction(() => window.previous.readyState === 3)
+    await frame.evaluate(() => {
+      lasso.emit("pick", { label: "gap" })
+      window.write = lasso.state.set("gap", 123)
+    })
+    assert.equal((await link.next("event")).data.label, "gap")
+    await frame.waitForFunction(() => window.resynced)
+    assert.ok(await frame.evaluate(() => window.write))
     await page.waitForFunction(
       () => window.testSocket !== window.previous && window.testSocket.readyState === 1,
       { polling: 50 },
