@@ -226,3 +226,79 @@ test("DocStore binds guest client IDs and protects owner and agent clocks across
     "Start one two agent A B C D three",
   )
 })
+
+test("a guest edit and its client binding commit before any local editor sees them", async () => {
+  const { memoryStore } = await import("../src/store.ts")
+  const db = await memoryStore()
+  cleanups.push(() => db.close())
+  const crashed = new DocStore(db, { flushMs: 60_000 })
+  cleanups.push(() => crashed.close().catch(() => {}))
+  const { id } = await crashed.create({ title: "Crash", text: "Start", by: "owner" })
+  const owner = new Y.Doc(),
+    guest = new Y.Doc()
+  cleanups.push(() => {
+    owner.destroy()
+    guest.destroy()
+  })
+  Y.applyUpdate(owner, (await crashed.connect(id)).state)
+  Y.applyUpdate(guest, (await crashed.connect(id)).state)
+  let seen = 0
+  crashed.onChange((_, change) => {
+    if (!change.update) return
+    seen++
+    Y.applyUpdate(owner, change.update)
+  })
+  const first = append(guest, " A").subarray(1)
+  // A failed commit rolls the replica back and reaches no editor.
+  const tx = db.tx.bind(db)
+  db.tx = (async () => {
+    db.tx = tx
+    throw Error("disk full")
+  }) as typeof db.tx
+  await expect(crashed.apply(id, first, email, undefined, async () => true)).rejects.toThrow()
+  expect(seen).toBe(0)
+  expect((await crashed.read(id)).text).toBe("Start")
+  await crashed.apply(id, first, email, undefined, async () => true)
+  expect(content(owner)).toBe("Start A")
+  // Lasso stops before its timed flush. The owner's browser reconnects first
+  // and sends back everything the new process lacks.
+  const docs = new DocStore(db)
+  cleanups.push(() => docs.close())
+  const state = (await docs.connect(id)).state
+  await docs.apply(id, Y.encodeStateAsUpdate(owner, Y.encodeStateVectorFromUpdate(state)), "owner")
+  // The Worker replays the unacknowledged edit and the guest keeps typing.
+  await docs.apply(id, first, email, undefined, async () => true)
+  await docs.apply(id, append(guest, " B").subarray(1), email, undefined, async () => true)
+  const other = new Y.Doc()
+  cleanups.push(() => other.destroy())
+  Y.applyUpdate(other, (await docs.connect(id)).state)
+  other.clientID = guest.clientID
+  await expect(
+    docs.apply(id, append(other, " C").subarray(1), second, undefined, async () => true),
+  ).rejects.toThrow(/client/i)
+  expect((await docs.read(id)).text).toBe("Start A B")
+})
+
+test("continuous guest typing still refreshes the projection and takes history snapshots", async () => {
+  const { memoryStore } = await import("../src/store.ts")
+  const db = await memoryStore()
+  cleanups.push(() => db.close())
+  let clock = Date.parse("2026-01-01T00:00:00Z")
+  const docs = new DocStore(db, { flushMs: 200, now: () => new Date(clock) })
+  cleanups.push(() => docs.close())
+  const { id } = await docs.create({ title: "Typing", text: "Start", by: "owner" })
+  const guest = new Y.Doc()
+  cleanups.push(() => guest.destroy())
+  Y.applyUpdate(guest, (await docs.connect(id)).state)
+  // A keystroke every few milliseconds of real time, fifteen seconds apart on
+  // the store's clock: ten minutes of typing without a pause or a departure.
+  for (let i = 0; i < 40; i++) {
+    clock += 15_000
+    await docs.apply(id, append(guest, " w").subarray(1), email, undefined, async () => true)
+    await docs.persist(id)
+    await Bun.sleep(10)
+  }
+  const row = await db.get<{ projected: number }>("SELECT projected FROM docs WHERE id=?", id)
+  expect(row!.projected).toBeGreaterThan(1)
+  expect((await docs.snapshots(id)).length).toBeGreaterThan(1)
+})

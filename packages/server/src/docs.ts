@@ -119,6 +119,8 @@ interface Live extends Checkpoint, Body {
   unsavedClients: Map<number, string>
   meta: DocMeta
   timer?: ReturnType<typeof setTimeout> | undefined
+  /** When the pending timer fires. A later edit never postpones it. */
+  due?: number
 }
 function fork(live: Live, revision: number) {
   const doc = new Y.Doc()
@@ -546,11 +548,16 @@ export class DocStore {
   }
   private schedule(live: Live, delay = this.options.flushMs ?? 300) {
     if (this.closing) return
+    // Keep the earliest deadline. Edits that each commit at once (a guest's)
+    // would otherwise push the flush back forever, and with it the Markdown
+    // projection and the history snapshots that only a flush writes.
+    const due = Date.now() + delay
     if (live.timer) {
-      if (live.saved !== live.revision - 1) return
+      if (live.due !== undefined && live.due <= due) return
       clearTimeout(live.timer)
     }
     const id = live.meta.id
+    live.due = due
     live.timer = setTimeout(() => {
       live.timer = undefined
       void this.serial(id, async () => {
@@ -574,6 +581,14 @@ export class DocStore {
     checkBinary(update)
     return this.serial(id, async () => {
       const live = await this.load(id)
+      const prior = {
+        stateBytes: live.stateBytes,
+        textBudget: live.textBudget,
+        text: live.text,
+        cached: live.cached,
+        last_by: live.last_by,
+        meta: live.meta,
+      }
       let fresh: number[] = []
       if (authorizeGuest) {
         if (!(await authorizeGuest())) throw new DocError("Guest access changed", 403)
@@ -695,6 +710,26 @@ export class DocStore {
       live.last_by = by
       live.meta = { ...live.meta, updatedAt: at }
       live.revision++
+      if (authorizeGuest) {
+        // A guest's change and the binding of its client IDs commit before any
+        // local editor or new reader sees them. Otherwise a crash could leave an
+        // owner's browser holding guest items that lasso no longer binds, and
+        // its next state-vector diff would bring them back unbound.
+        try {
+          await this.save(live, "binary")
+        } catch (error) {
+          live.tail.pop()
+          live.revision--
+          Object.assign(live, prior)
+          for (const client of fresh) {
+            live.clients.delete(client)
+            live.unsavedClients.delete(client)
+          }
+          live.doc = fork(live, live.revision)
+          doc.destroy()
+          throw error
+        }
+      }
       this.schedule(live)
       this.emit(id, {
         by,
