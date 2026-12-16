@@ -672,7 +672,12 @@ const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: 
       h.p.class("chat-path font-mono text-12 text-muted wrap-anywhere").children(label.detail),
     )
   if (event.diff) parts.push(DiffCard(h, event.diff))
-  if (event.output && plan === undefined && !(label.kind === "edit" && !label.failed))
+  // A plan's result repeats it, unless the person sent it back with their words.
+  if (
+    event.output &&
+    (plan === undefined || label.failed) &&
+    !(label.kind === "edit" && !label.failed)
+  )
     parts.push(Output(h, model, key, event.output))
   const shots = Thumbs(h, event.images)
   if (shots) parts.push(shots)

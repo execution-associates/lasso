@@ -329,10 +329,13 @@ export const AgentCard = (
   const questions = questionsOf(terminal)
   const permission = permissionOf(terminal)
   const trust = asksTrust(terminal)
-  // Plan mode's dialog: its plan, when the agent's chat has been read.
-  const plan = permission
-    ? pendingPlan(model.world.transcripts[terminal.address]?.events ?? [])
-    : undefined
+  // Plan mode's dialog, as herdr-core names it, with its plan when the agent's
+  // chat has been read. Only that dialog: a held chat can lag behind, and an old
+  // plan must never stand over a command's permission.
+  const plan =
+    permission?.trim().toLowerCase() === "approve plan"
+      ? pendingPlan(model.world.transcripts[terminal.address]?.events ?? [])
+      : undefined
   const kind =
     questions.length > 0 ? "Question" : trust ? "Trust" : permission ? "Permission" : "Input"
   const many = questions.length > 1
