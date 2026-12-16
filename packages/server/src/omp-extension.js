@@ -164,7 +164,7 @@ function registerPages(pi, url, terminal, sessionId) {
   register(
     "open_page",
     "Open page",
-    "Show a sandboxed HTML file or folder with index.html beside you, or give an HTTPS url. The entire folder is available to the page. Declare events from lasso.emit or forward DOM events to receive [lasso page] lines. Use ask for questions.",
+    "Show a sandboxed HTML file or folder with index.html beside you, or give an HTTPS url. The entire folder is available to the page. Declare events from lasso.emit or forward DOM events to receive [lasso page] lines. Submit never forwards passwords and only includes hidden fields named in pick. Use ask for questions.",
     {
       ...target,
       title: string,

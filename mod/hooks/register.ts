@@ -1283,7 +1283,7 @@ async function onOpenFile($: EngineInterface, e: any) {
 const OPEN_PAGE = {
   name: "open_page",
   description:
-    "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. A page never asks. Use ask_user for questions.",
+    "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
   inputSchema: {
     type: "object",
     properties: {

@@ -67,7 +67,7 @@ it("the page script delegates clicks, clips values and submits form fields as da
   const page = { parent: { postMessage }, addEventListener: vi.fn() }
   const doc = document.implementation.createHTMLDocument()
   doc.body.innerHTML =
-    '<form><input name="size" value="2"><button data-id="one" type="button"><span>OK</span></button></form>'
+    '<form><input type="password" name="pass" value="blocked"><input type="hidden" name="csrf" value="blocked"><input type="hidden" name="row" value="a"><input name="size" value="2"><button data-id="one" type="button"><span>OK</span></button></form>'
   const button = doc.querySelector("button")!
   button.value = "z".repeat(4100)
   const rules = [
@@ -77,7 +77,7 @@ it("the page script delegates clicks, clips values and submits form fields as da
       name: "pick",
       pick: ["dataset.id", "textContent", "value", "constructor.name"],
     },
-    { on: "submit", selector: "form", name: "save" },
+    { on: "submit", selector: "form", name: "save", pick: ["row", "pass"] },
   ]
   // Use the same source the server embeds, with a stand-in for the parent.
   new Function("window", "document", "rules", `${script}\nwindow.lasso.forward(rules)`)(
@@ -100,7 +100,7 @@ it("the page script delegates clicks, clips values and submits form fields as da
   doc.querySelector("form")!.dispatchEvent(submit)
   expect(submit.defaultPrevented).toBe(true)
   expect(postMessage).toHaveBeenLastCalledWith(
-    { lasso: 1, type: "event", name: "save", data: { fields: { size: "2" } } },
+    { lasso: 1, type: "event", name: "save", data: { fields: { size: "2", row: "a" } } },
     "*",
   )
 })

@@ -268,7 +268,17 @@
           if (rule.on === "submit") {
             event.preventDefault()
             data.fields = Object.create(null)
+            // FormData loses control types. Exclude the whole name on collisions.
+            const omitted = new Set()
+            for (const control of event.target.elements) {
+              if (
+                control.type === "password" ||
+                (control.type === "hidden" && !rule.pick?.includes(control.name))
+              )
+                omitted.add(control.name)
+            }
             for (const [name, value] of new FormData(event.target)) {
+              if (omitted.has(name)) continue
               if (typeof value === "string") data.fields[name] = clip(value)
             }
           }
