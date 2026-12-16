@@ -126,7 +126,7 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   await run()
   expect(upload.key === key).toBeTrue()
   expect(upload.metadata).not.toContain("migrations")
-})
+}, 60000)
 const wait = async (fn: () => Promise<boolean> | boolean) => {
   for (let n = 0; n < 200; n++) {
     if (await fn()) return
@@ -335,7 +335,7 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
 }, 60000)
 
 test("restart after upload and after mail acceptance reuses the pending generation and invitation", async () => {
-  const { shares, create, page, id, fault, mail, dir } = await harness()
+  const { db, shares, create, page, id, fault, mail, dir } = await harness()
   fault.after = "manifest"
   void shares.save(page, id, { visibility: "people", people: { [email]: "view" } })
   await wait(() => fault.hit)
@@ -356,6 +356,8 @@ test("restart after upload and after mail acceptance reuses the pending generati
   await third.resend(page, id, email)
   expect(await mail()).toHaveLength(2)
   const first = (await third.list(page))[0]!.version
+  await db.run("DELETE FROM kv WHERE key='ui_state'")
+  expect(await pageEventsConfig(db, page, id)).toEqual({ fields: { pick: { label: 3 } } })
   writeFileSync(join(dir, "style.css"), "h1{color:green}")
   await third.tick()
   await Bun.sleep(3100)

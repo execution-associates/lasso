@@ -34,7 +34,13 @@ import { basename, extname, isAbsolute, normalize, posix } from "node:path"
 import type { Db } from "@lasso/chat-server/pg"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
-import { keepOpenedPage, pageUrlOk, readUiState, setPageDelivery } from "./api-settings.ts"
+import {
+  keepOpenedPage,
+  pageUrlOk,
+  readUiState,
+  sharedPage,
+  setPageDelivery,
+} from "./api-settings.ts"
 import { openBytes } from "./file-media.ts"
 import type { Call, Files } from "./files.ts"
 
@@ -104,7 +110,9 @@ export async function pageEventsConfig(
   page: string,
   id: string,
 ): Promise<PageEventsConfig | undefined> {
-  return (await readUiState(store)).panes?.[page]?.pages?.[id]?.events
+  return (
+    (await readUiState(store)).panes?.[page]?.pages?.[id] ?? (await sharedPage(store, page, id))
+  )?.events
 }
 
 const target = {
@@ -171,7 +179,8 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         ? pageIdOf(null, `url\n${url.trim()}`)
         : pageIdOf(owner.machine, fullPath(owner, path!.trim()))
     const pages = (await readUiState(deps.store)).panes?.[owner.page]?.pages
-    if (!pages || !Object.hasOwn(pages, key)) throw new ActionError("no such page", 404)
+    if ((!pages || !Object.hasOwn(pages, key)) && !(await sharedPage(deps.store, owner.page, key)))
+      throw new ActionError("no such page", 404)
     return key
   }
   const identity = { terminal: target.terminal, session: target.session }

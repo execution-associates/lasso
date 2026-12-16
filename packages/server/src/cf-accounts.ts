@@ -153,7 +153,13 @@ export class CfAccounts {
       const { id, label, token, action } = (await request.json()) as Record<string, string>
       if (action === "inspect" && id) return Response.json(await (await this.api(id)).inspect(id))
       if (action === "remove" && id) {
+        if (await this.db.get("SELECT slug FROM shares WHERE account=?", id))
+          return Response.json(
+            { error: "Unshare this account’s Pages before removing it." },
+            { status: 409 },
+          )
         await this.db.tx(async () => {
+          await this.db.run("DELETE FROM share_hosts WHERE account=?", id)
           await this.db.run("DELETE FROM cf_accounts WHERE id=?", id)
           await writeSecret(this.db, "cf:" + id, "")
         })

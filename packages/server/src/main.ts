@@ -87,7 +87,7 @@ import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { PageState } from "./page-state.ts"
 import { PageMessages, openFileStream } from "./page-messages.ts"
-import { readUiState } from "./api-settings.ts"
+import { readUiState, sharedPage, type PaneKeptPage } from "./api-settings.ts"
 import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
@@ -819,16 +819,23 @@ const pageEvents = new PageEvents({
   db: store,
   push: pagePush,
   config: (page, id) => pageEventsConfig(store, page, id),
-  title: async (page, id) => (await readUiState(store)).panes?.[page]?.pages?.[id]?.title,
+  title: async (page, id) =>
+    ((await readUiState(store)).panes?.[page]?.pages?.[id] ?? (await sharedPage(store, page, id)))
+      ?.title,
   changed: () => eventDelivery?.poke(),
 })
 if (pagePush && runsLoops) {
   const delivery = new EventDelivery({
     provider: pageEventProvider(pageEvents, async () => {
       const { panes } = await readUiState(store)
+      const shared = new Map<string, PaneKeptPage>()
+      for (const r of await store.all<{ page: string; page_id: string; source: string }>(
+        "SELECT page,page_id,source FROM shares WHERE source IS NOT NULL AND status<>'deleting'",
+      ))
+        shared.set(JSON.stringify([r.page, r.page_id]), JSON.parse(r.source))
       const { terminals } = fleet.snapshot()
       return (page, id) => {
-        const opened = panes?.[page]?.pages?.[id]
+        const opened = panes?.[page]?.pages?.[id] ?? shared.get(JSON.stringify([page, id]))
         return {
           title: opened?.title,
           address: opened && pageAddress(terminals, page, opened.address),
@@ -979,8 +986,12 @@ const deps: ApiDeps = {
   },
   forgetPage: (page, id) => pageEvents.forget(page, id),
   forgetPageState: async (page) => {
-    await shares.remove(page)
-    await pageState.forget(page)
+    try {
+      await shares.remove(page)
+    } finally {
+      await pageEvents.forget(page)
+      await pageState.forget(page)
+    }
   },
   settings: {
     themes: themeStore,

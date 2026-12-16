@@ -287,7 +287,7 @@ export class PageEvents implements PageEventSink {
 
   async forget(page: string, id?: string): Promise<void> {
     await this.db.run(
-      "DELETE FROM page_events WHERE page = ? AND (?::text IS NULL OR page_id = ?)",
+      "DELETE FROM page_events e WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.page=e.page AND s.page_id=e.page_id AND s.status<>'deleting')",
       page,
       id,
       id,

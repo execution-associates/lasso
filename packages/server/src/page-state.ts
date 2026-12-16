@@ -41,6 +41,15 @@ export class PageState {
   }
 
   async set(at: StateAddress, key: string, value: unknown, by: string) {
+    return this.store(at, key, value, by)
+  }
+  private async store(
+    at: StateAddress,
+    key: string,
+    value: unknown,
+    by: string,
+    incoming?: number,
+  ) {
     checkKey(key)
     const text = JSON.stringify(value)
     if (text === undefined) throw new ActionError("Give a JSON value to store.")
@@ -77,20 +86,26 @@ export class PageState {
         throw new ActionError("A pane can keep at most 50 MiB across its pages.", 413)
       if (at.scope === "mine" && key.startsWith("ls:") && totals.storage + delta > storageLimit)
         throw new ActionError("localStorage can keep at most 2 MiB per viewer.", 413)
-      const row = await this.db.get<{ rev: number }>(
-        `WITH next AS (
-        INSERT INTO page_state_revisions (page,page_id,rev) VALUES (?,?,1)
-        ON CONFLICT (page,page_id) DO UPDATE SET rev=page_state_revisions.rev+1 RETURNING rev)
-        INSERT INTO page_state (page,page_id,scope,viewer,key,value,rev,at,"by")
-        VALUES (?,?,?,?,?,?,(SELECT rev FROM next),?,?)
-        ON CONFLICT (page,page_id,scope,viewer,key) DO UPDATE SET source='lasso',value=excluded.value, rev=excluded.rev, at=excluded.at, "by"=excluded."by" RETURNING rev`,
-        at.page,
-        at.id,
+      // merge() already advanced the page clock. Store that peer's exact revision.
+      const rev =
+        incoming ??
+        (await this.db.get<{ rev: number }>(
+          `INSERT INTO page_state_revisions (page,page_id,rev) VALUES (?,?,1)
+         ON CONFLICT (page,page_id) DO UPDATE SET rev=page_state_revisions.rev+1 RETURNING rev`,
+          at.page,
+          at.id,
+        ))!.rev
+      await this.db.run(
+        `INSERT INTO page_state (page,page_id,scope,viewer,key,value,rev,at,"by",source)
+        VALUES (?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT (page,page_id,scope,viewer,key) DO UPDATE SET source=excluded.source,value=excluded.value, rev=excluded.rev, at=excluded.at, "by"=excluded."by"`,
         ...args,
         key,
         text,
+        rev,
         Date.now(),
         by,
+        incoming === undefined ? "lasso" : "edge",
       )
       if (at.scope === "shared")
         await this.db.run(
@@ -99,7 +114,7 @@ export class PageState {
           at.id,
           key,
         )
-      return row!.rev
+      return rev
     })
   }
 
@@ -135,6 +150,7 @@ export class PageState {
       at.scope !== "shared" ||
       !Number.isSafeInteger(rev) ||
       rev < 1 ||
+      rev >= Number.MAX_SAFE_INTEGER ||
       typeof by !== "string" ||
       by.length > 320
     )
@@ -160,17 +176,7 @@ export class PageState {
         )
         await this.tombstone(at, key, rev, "edge")
       } else {
-        await this.set(at, key, value, by)
-        await this.db.run(
-          `UPDATE page_state SET rev=?,source='edge' WHERE page=? AND page_id=? AND key=? AND scope='shared'`,
-          rev,
-          ...args,
-        )
-        await this.db.run(
-          "UPDATE page_state_revisions SET rev=rev-1 WHERE page=? AND page_id=?",
-          at.page,
-          at.id,
-        )
+        await this.store(at, key, value, by, rev)
       }
       return true
     })

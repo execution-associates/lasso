@@ -208,6 +208,8 @@ const steps: readonly string[] = [
  CREATE TABLE share_requests(ask TEXT PRIMARY KEY,page TEXT NOT NULL,page_id TEXT NOT NULL,config TEXT NOT NULL,prior TEXT);
  ALTER TABLE shares ADD COLUMN generation TEXT;
  ALTER TABLE shares ADD COLUMN fingerprint TEXT;`,
+  `ALTER TABLE shares ADD COLUMN source TEXT;
+ ALTER TABLE share_requests ADD COLUMN source TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

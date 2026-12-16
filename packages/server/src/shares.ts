@@ -80,9 +80,25 @@ export class Shares {
   }
   private async source(page: string, id: string): Promise<Source> {
     const opened = (await readUiState(this.db)).panes?.[page]?.pages?.[id]
+    const saved = await this.db.get<{ source: string | null }>(
+      "SELECT source FROM shares WHERE page=? AND page_id=?",
+      page,
+      id,
+    )
+    const pinned = saved?.source ? (JSON.parse(saved.source) as Source) : null
+    if (!opened && pinned) return pinned
     if (!opened) throw new ActionError("Open the Page first.")
     if (!("path" in opened))
       throw new ActionError("Address Pages cannot be shared. Open an HTML file or folder.")
+    if (
+      pinned &&
+      (pinned.path !== opened.path ||
+        pinned.host !== opened.host ||
+        !!pinned.folder !== !!opened.folder)
+    )
+      throw new ActionError(
+        "The Page source changed. Unshare it before choosing a different source.",
+      )
     return opened
   }
   private async edge(r: Row) {
@@ -167,9 +183,10 @@ export class Shares {
       const stamp = await this.stamp(source)
       const version = await publish(this.call, source, edge)
       await this.db.run(
-        "UPDATE shares SET version=?,fingerprint=? WHERE slug=? AND generation=?",
+        "UPDATE shares SET version=?,fingerprint=?,source=? WHERE slug=? AND generation=?",
         version,
         stamp,
+        JSON.stringify(source),
         slug,
         generation,
       )
@@ -287,12 +304,13 @@ export class Shares {
         allow_other: false,
       })
       await this.db.run(
-        "INSERT INTO share_requests VALUES (?,?,?,?,?)",
+        "INSERT INTO share_requests VALUES (?,?,?,?,?,?)",
         ask.id,
         page,
         id,
         JSON.stringify(c),
         old?.generation ?? null,
+        JSON.stringify(source),
       )
       return { ask_id: ask.id }
     }
@@ -303,7 +321,7 @@ export class Shares {
         if ((await this.row(page, id))?.generation !== old?.generation)
           throw Error("Sharing changed. Refresh and try again.")
         await this.db.run(
-          `INSERT INTO shares(slug,page,page_id,account,host,config,generation) VALUES (?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL`,
+          `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL`,
           slug,
           page,
           id,
@@ -311,6 +329,7 @@ export class Shares {
           c.host,
           JSON.stringify(c),
           generation,
+          JSON.stringify(source),
         )
         await this.db.run("UPDATE share_people SET role=NULL WHERE slug=?", slug)
         for (const [email, role] of Object.entries(c.people))
@@ -384,7 +403,15 @@ export class Shares {
         )
         if ((await this.hosts()).some((h) => h.host === r.host && (!h.slug || h.slug === r.slug)))
           await (await this.edge(r)).post("delete")
-        await this.db.run("DELETE FROM shares WHERE slug=?", r.slug)
+        await this.db.tx(async () => {
+          await this.db.run("DELETE FROM shares WHERE slug=?", r.slug)
+          await this.db.run("DELETE FROM page_deletes WHERE page=? AND page_id=?", r.page, r.id)
+          await this.db.run(
+            "UPDATE page_state SET source='lasso' WHERE page=? AND page_id=? AND scope='shared'",
+            r.page,
+            r.id,
+          )
+        })
       })
   }
   async resend(page: string, id: string, email: string) {
@@ -414,11 +441,14 @@ export class Shares {
         page_id: string
         config: string
         prior: string | null
+        source: string
       }>("SELECT * FROM share_requests")) {
-        const ask = await this.asks.get(req.ask)
-        if (ask.state === "open") continue
+        const ask = await this.asks.get(req.ask).catch(() => undefined)
+        if (ask?.state === "open") continue
         if (
-          ask.state === "answered" &&
+          ask?.state === "answered" &&
+          JSON.stringify(await this.source(req.page, req.page_id).catch(() => null)) ===
+            req.source &&
           ask.answer?.choice === "approve" &&
           ((await this.row(req.page, req.page_id))?.generation ?? null) === req.prior
         )

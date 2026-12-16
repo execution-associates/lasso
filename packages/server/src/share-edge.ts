@@ -1,5 +1,6 @@
 import { createHash, createHmac, hkdfSync } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import { eventName } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import type { PageState } from "./page-state.ts"
 import type { PageMessages } from "./page-messages.ts"
@@ -174,6 +175,8 @@ export class ShareLink {
         if (
           !updated.changes ||
           typeof m.name !== "string" ||
+          !eventName.test(m.name) ||
+          typeof m.who !== "string" ||
           typeof m.anonymous !== "boolean" ||
           (!m.anonymous && !emailPattern.test(m.who))
         )
