@@ -2,6 +2,8 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { type KindDef, notifyKinds } from "../domain/notify.ts"
+import type { Kinds } from "@lasso/protocol"
+import { allowNotifications, desktopKinds, isDesktop, raise, saveDesktopKinds } from "../desktop.ts"
 import { remember, remembered } from "../storage.ts"
 import { Button } from "../ui/Button.ts"
 import { Skeleton } from "../ui/Loading.ts"
@@ -30,6 +32,7 @@ export const NotificationsSectionMessage = UiSchema.TaggedEnum({
   CompletedTest: { name: Schema.String, reason: Schema.NullOr(Schema.String) },
   ClickedTurnOn: {},
   TurnedOn: { device: Schema.NullOr(Schema.Any), reason: Schema.NullOr(Schema.String) },
+  CompletedDesktopTest: { allowed: Schema.Boolean },
   Failed: { reason: Schema.String },
 })
 export type NotificationsSectionMessage = typeof NotificationsSectionMessage.Type
@@ -44,6 +47,17 @@ export const LoadPush = Command.make("settings/LoadPush", {}, () =>
     return answer.ok
       ? M.SucceededLoadPush({ push: answer.value, here: remembered(hereKey) })
       : M.FailedLoadPush({ reason: answer.reason, absent: answer.absent })
+  }),
+)
+
+/** The desktop app's column: kept on this computer, not on the server (desktop.ts). */
+const desktopId = "desktop"
+
+export const TestDesktop = Command.make("settings/TestDesktop", {}, () =>
+  Effect.promise(async () => {
+    const allowed = await allowNotifications()
+    if (allowed) await raise({ title: "lasso", body: "Notifications reach this app." })
+    return M.CompletedDesktopTest({ allowed })
   }),
 )
 
@@ -190,12 +204,15 @@ const NotificationsSectionModel = Schema.Struct({
   turningOn: Schema.Boolean,
   /** The device a test is on its way to. */
   testing: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** In the desktop app: the kinds this computer takes; null in a browser. */
+  desktop: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Boolean))),
 })
 
 const addedOn = (at: number) =>
   new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
 
-const meta = (device: PushDevice) => `added ${addedOn(device.added_at)}`
+const meta = (device: PushDevice) =>
+  device.id === desktopId ? "on this computer" : `added ${addedOn(device.added_at)}`
 
 /**
  * Settings › Notifications: kinds by devices. Each browser registered for Web
@@ -212,9 +229,14 @@ export const NotificationsSection = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ push: null, here: null, absent: false, error: null, turningOn: false }).run(
-      LoadPush.make(),
-    ),
+    $.set({
+      push: null,
+      here: null,
+      absent: false,
+      error: null,
+      turningOn: false,
+      desktop: isDesktop() ? desktopKinds() : null,
+    }).run(LoadPush.make()),
   update: {
     SucceededLoadPush: ($, { push, here }) =>
       $.evolve({
@@ -225,6 +247,12 @@ export const NotificationsSection = Html.component({
     FailedLoadPush: ($, { reason, absent }) => $.evolve({ absent, error: absent ? null : reason }),
     // Shown at once, sent whole; a refusal reads the devices again.
     ToggledKind: ($, { device, kind }) => {
+      const here = $.model.desktop ?? null
+      if (device === desktopId && here !== null) {
+        const kinds = { ...here, [kind]: here[kind] !== true }
+        saveDesktopKinds(kinds as Kinds)
+        return $.evolve({ desktop: kinds })
+      }
       const push = $.model.push
       const one = push?.devices.find((each) => each.id === device)
       if (!push || !one) return $.model
@@ -253,6 +281,11 @@ export const NotificationsSection = Html.component({
       )
     },
     ClickedSendTest: ($, { id }) => {
+      if (id === desktopId) {
+        return ($.model.testing ?? null) === null
+          ? $.evolve({ error: null, testing: id }).run(TestDesktop.make())
+          : $.model
+      }
       const device = $.model.push?.devices.find((one) => one.id === id)
       return device && ($.model.testing ?? null) === null
         ? $.evolve({ error: null, testing: id }).run(TestDevice.make({ id, name: device.name }))
@@ -286,15 +319,30 @@ export const NotificationsSection = Html.component({
         },
       }).emit(SettingsSectionEvents.Noticed({ text: "Notifications are on for this browser." }))
     },
+    CompletedDesktopTest: ($, { allowed }) =>
+      allowed
+        ? $.evolve({ testing: null }).emit(
+            SettingsSectionEvents.Noticed({
+              text: "Sent a test notification to this app. If nothing appears, check your system's notification settings for Lasso (and Focus or Do Not Disturb).",
+            }),
+          )
+        : $.evolve({
+            testing: null,
+            error:
+              "Notifications are off for Lasso. Allow them in your system's notification settings.",
+          }),
     Failed: ($, { reason }) => $.evolve({ error: reason }),
   },
   view: (h, model) => {
-    const push = model.push
+    // In the desktop app "This app" stands without Web Push on the server.
+    const push =
+      model.push ??
+      ((model.desktop ?? null) !== null && model.absent ? { key: false, devices: [] } : null)
     const panel = {
       title: "Devices",
       description: "What interrupts each device. Now shows everything either way.",
       actions:
-        push !== null && model.here === null
+        push !== null && model.here === null && (model.desktop ?? null) === null
           ? [
               Button(h, {
                 kind: "primary",
@@ -318,7 +366,14 @@ export const NotificationsSection = Html.component({
         ),
       )
     }
-    const devices = push.devices
+    const desktop = model.desktop ?? null
+    // The desktop app comes first: a device of this computer's, raised by the page.
+    const devices: ReadonlyArray<PushDevice> = [
+      ...(desktop === null
+        ? []
+        : [{ id: desktopId, name: "This app", added_at: 0, kinds: desktop }]),
+      ...push.devices,
+    ]
     const name = (device: PushDevice) =>
       device.id === model.here ? `This browser · ${device.name}` : device.name
     const muted = (text: string) => h.span.class("text-12 text-muted").children(text)
@@ -371,10 +426,11 @@ export const NotificationsSection = Html.component({
           ariaLabel: `Send a test to ${name(device)}`,
           pending: model.testing === device.id,
         }).on("click", M.ClickedSendTest({ id: device.id })),
-        Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${name(device)}` }).on(
-          "click",
-          M.ClickedRemoveDevice({ id: device.id }),
-        ),
+        device.id !== desktopId &&
+          Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${name(device)}` }).on(
+            "click",
+            M.ClickedRemoveDevice({ id: device.id }),
+          ),
       )
     const head = "font-mono text-11 font-normal tracking-label text-muted"
     return PanelStack(

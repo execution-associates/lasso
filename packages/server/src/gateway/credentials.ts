@@ -20,7 +20,7 @@ import {
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
 import { boundedBody, modernParams, mirrors } from "./protocol.ts"
 import { ActionError } from "../actions.ts"
-import { resolveRef } from "../secrets.ts"
+import { resolveRef, writeSecret } from "../secrets.ts"
 import { clientKey, keyOf, metadataPath, NeedsAuth, secureURL, type Registry } from "./registry.ts"
 
 interface Registration {
@@ -44,8 +44,27 @@ interface Pending extends Registration {
   key: string
   id: string
   deadline: number
-  signal: AbortSignal
+  /** When start began: an invalidate of its server or credential since then cancels it. */
+  started: number
 }
+// A sign-in waiting for its callback is kept in the secrets table (its PKCE verifier is a
+// secret), so a restart between the link and the approval does not lose it. The link often
+// goes through a person or an agent before anyone opens it, so it lasts a day, not minutes.
+const pendingPrefix = "oauth-pending:"
+const pendingMs = 24 * 60 * 60 * 1000
+// What an upstream says about a refused callback, cut to plain words: it is shown on the
+// callback page and logged, so never a URL, markup or anything credential-like.
+const plain = (v: unknown) =>
+  typeof v === "string" &&
+  /^[\w ,.;()'-]{1,200}$/.test(v) &&
+  !/secret|bearer|password|[A-Za-z0-9_-]{32}/i.test(v)
+    ? v
+    : ""
+const errorCode = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,64}$/.test(v) ? v : "")
+// Postgres may cast before it filters by name, so the cast only ever sees a pending row.
+const pendingField = (field: string) =>
+  `CASE WHEN name LIKE '${pendingPrefix}%' THEN value::jsonb->>'${field}' END`
+export type CallbackResult = { ok: true } | { ok: false; reason: string; id?: string }
 
 // Never forward an SDK exception, HTML, URLs or credential-like fields into the catalog.
 async function registrationRefusal(response: Response) {
@@ -116,7 +135,10 @@ export class Credentials {
       ? { client_id: info.client_id, client_secret: await this.resolve(id, secret) }
       : info
   }
-  private pending = new Map<string, Pending>()
+  // Deletes of pending sign-ins that invalidate started: a callback waits for them first.
+  private dropping: Promise<void> = Promise.resolve()
+  // When each server (by id) and credential (by key) was last invalidated, in this process.
+  private invalidated = new Map<string, number>()
   private refreshing = new Map<string, Promise<string>>()
   private refusals = new Map<string, { count: number; token: string; until: number }>()
   private generations = new Map<string, AbortController>()
@@ -135,7 +157,14 @@ export class Credentials {
         controller.abort()
         this.generations.delete(key)
       }
-    for (const [state, p] of this.pending) if (matches(p.key)) this.pending.delete(state)
+    this.invalidated.set(credential ?? id, Date.now())
+    const drop = this.registry.db
+      .run(
+        `DELETE FROM secrets WHERE name LIKE '${pendingPrefix}%' AND ${pendingField(credential ? "key" : "id")} = ?`,
+        credential ?? id,
+      )
+      .catch((error) => console.warn(`gateway: ${id}: could not drop pending sign-ins: ${error}`))
+    this.dropping = Promise.all([this.dropping, drop]).then(() => {})
     for (const key of this.refreshing.keys()) if (matches(key)) this.refreshing.delete(key)
   }
   private generation(id: string) {
@@ -230,8 +259,17 @@ export class Credentials {
     await this.registry.storeSecret(key, JSON.stringify({ fingerprint, client }))
     return client
   }
+  // A pending sign-in that a change to its server or credential cancelled after it began. One in
+  // the same millisecond as the start is caught by the start's own signal instead.
+  private cancelled(p: Pending) {
+    return (
+      (this.invalidated.get(p.id) ?? -1) > p.started ||
+      (this.invalidated.get(p.key) ?? -1) > p.started
+    )
+  }
   async start(s: GatewayServer, user: string) {
     if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
+    const started = Date.now()
     const signal = this.generation(keyOf(s, user))
     const { options } = this.registry
     const settings = this.registry.settings()
@@ -327,7 +365,7 @@ export class Credentials {
       for (const [name, value] of Object.entries(s.authParams ?? {}))
         authorizationUrl.searchParams.set(name, value)
       this.problems.delete(keyOf(s, user))
-      this.pending.set(state, {
+      const pending: Pending = {
         id: s.id,
         user,
         key: keyOf(s, user),
@@ -337,10 +375,28 @@ export class Credentials {
         ...(resource ? { resource } : {}),
         redirectUri,
         codeVerifier,
-        deadline: Date.now() + 300000,
-        signal,
-      })
-      setTimeout(() => this.pending.delete(state), 300000).unref()
+        deadline: Date.now() + pendingMs,
+        started,
+      }
+      const { db } = this.registry
+      await db
+        .run(
+          `DELETE FROM secrets WHERE name LIKE '${pendingPrefix}%' AND (${pendingField("deadline")})::bigint < ?`,
+          Date.now(),
+        )
+        .catch((error) =>
+          console.warn(`gateway: ${s.id}: could not drop expired sign-ins: ${error}`),
+        )
+      await writeSecret(db, pendingPrefix + state, JSON.stringify(pending))
+      // An invalidate while the row was being written may have missed it.
+      if (signal.aborted || this.cancelled(pending)) {
+        await writeSecret(db, pendingPrefix + state, "")
+        throw new ActionError(
+          "The server's settings changed while the sign-in started. Start it again.",
+          409,
+          "changed",
+        )
+      }
       return { authorizationUrl: authorizationUrl.href }
     } catch (error) {
       if (error instanceof ActionError && error.reason) failure = error
@@ -396,36 +452,109 @@ export class Credentials {
     const { ended, ...data } = JSON.parse(raw) as Stored
     if (ended !== undefined) await this.registry.storeSecret(key, JSON.stringify(data))
   }
-  async callback(query: URLSearchParams, email?: string) {
+  async callback(query: URLSearchParams, email?: string): Promise<boolean> {
+    return (await this.complete(query, email)).ok
+  }
+  /** Finishes a sign-in from its callback, saying why when it cannot. */
+  async complete(query: URLSearchParams, email?: string): Promise<CallbackResult> {
+    const result = await this.completing(query, email)
+    if (!result.ok)
+      console.warn(`gateway: ${result.id ?? "?"}: sign-in callback failed: ${result.reason}`)
+    return result
+  }
+  private async completing(query: URLSearchParams, email?: string): Promise<CallbackResult> {
     const state = query.get("state") ?? ""
-    const p = this.pending.get(state)
-    this.pending.delete(state)
+    const again = "Start a new connection in Lasso."
+    await this.dropping
+    // Taken and removed in one statement, so a code is exchanged at most once.
+    const raw = state
+      ? (
+          await this.registry.db.get<{ value: string }>(
+            "DELETE FROM secrets WHERE name = ? RETURNING value",
+            pendingPrefix + state,
+          )
+        )?.value
+      : undefined
+    if (!raw)
+      return {
+        ok: false,
+        reason: `This sign-in link is unknown, was already used, or was cancelled by a change to the server in Lasso. ${again}`,
+      }
+    const p = JSON.parse(raw) as Pending
+    const id = p.id
+    const changed = {
+      ok: false as const,
+      id,
+      reason: `The server's settings in Lasso changed during the sign-in. ${again}`,
+    }
+    const signal = this.generation(p.key)
+    if (this.cancelled(p)) return changed
+    if (p.deadline <= Date.now())
+      return { ok: false, id, reason: `This sign-in link expired. ${again}` }
+    if (query.has("error")) {
+      const detail = [errorCode(query.get("error")), plain(query.get("error_description"))]
+        .filter(Boolean)
+        .join(": ")
+      return {
+        ok: false,
+        id,
+        reason: `The sign-in server did not approve the connection${detail ? ` (${detail})` : ""}. ${again}`,
+      }
+    }
     const authorizationCode = query.get("code")
-    if (
-      !p ||
-      p.deadline <= Date.now() ||
-      !authorizationCode ||
-      query.has("error") ||
-      (query.has("iss") && query.get("iss") !== p.issuer) ||
-      (p.user !== "local-owner" && email !== p.user)
-    )
-      return false
+    if (!authorizationCode)
+      return { ok: false, id, reason: `The sign-in server sent no authorization code. ${again}` }
+    if (query.has("iss") && query.get("iss") !== p.issuer)
+      return {
+        ok: false,
+        id,
+        reason: `The callback names a different sign-in server than the one this connection started with. ${again}`,
+      }
+    if (p.user !== "local-owner" && email !== p.user)
+      return {
+        ok: false,
+        id,
+        reason: `This sign-in was started by another person. ${again}`,
+      }
+    let tokens: OAuthTokens
     try {
-      const tokens = await exchangeAuthorization(p.issuer, {
+      tokens = await exchangeAuthorization(p.issuer, {
         ...p,
         clientInformation: await this.client(p.id, p.clientInformation),
         authorizationCode,
         fetchFn: this.fetchFn,
       })
-      p.signal.throwIfAborted()
-      await this.store(p.key, p, tokens)
-      this.invalidate(p.id, p.key)
-      this.changed(p.id, p.key)
-      return true
-    } catch {
+    } catch (error) {
       this.forgetRefs(p.id)
-      return false
+      if (error instanceof SecretResolutionError)
+        return {
+          ok: false,
+          id,
+          reason:
+            "The OAuth client secret could not be read. Check it in Settings, then start a new connection.",
+        }
+      const code = errorCode((error as { errorCode?: unknown })?.errorCode)
+      // A refusal the SDK could not parse has a message that quotes the raw body: leave it out.
+      const said = String((error as Error)?.message ?? "")
+      const message = /Invalid OAuth error response|Raw body/i.test(said) ? "" : plain(said)
+      return {
+        ok: false,
+        id,
+        reason: code
+          ? `The sign-in server refused the authorization code (${code}${message ? `: ${message}` : ""}). ${again}`
+          : `Could not exchange the authorization code with the sign-in server${message ? ` (${message})` : ""}. ${again}`,
+      }
     }
+    if (signal.aborted || this.cancelled(p)) return changed
+    try {
+      await this.store(p.key, p, tokens)
+    } catch (error) {
+      console.warn(`gateway: ${id}: could not save the sign-in: ${(error as Error)?.message}`)
+      return { ok: false, id, reason: `Lasso could not save the sign-in. ${again}` }
+    }
+    this.invalidate(p.id, p.key)
+    this.changed(p.id, p.key)
+    return { ok: true }
   }
   private async oauth(s: GatewayServer, user: string, key: string, raw: string, rejected?: string) {
     const data: Stored = JSON.parse(raw)
