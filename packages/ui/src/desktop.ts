@@ -74,22 +74,35 @@ export const toRaise = (
 
 /**
  * Raises one notification through the app; a refusal is dropped (the Inbox
- * still has it). The app opens `url`, the item's page, when it is clicked.
+ * still has it). The app opens `url`, the item's page, when it is clicked, and
+ * a notice under the same `tag` replaces the one before it. An app older than
+ * its `notify` command gets the notification plugin's, which macOS no longer
+ * shows.
  */
 export const raise = (
-  notice: Pick<Notice, "title" | "body"> & { readonly url?: string },
-): Promise<void> =>
-  (
-    internals()
-      ?.invoke("plugin:notification|notify", {
+  notice: Pick<Notice, "title" | "body"> & { readonly url?: string; readonly tag?: string },
+): Promise<void> => {
+  const bridge = internals()
+  if (!bridge) return Promise.resolve()
+  return bridge
+    .invoke("notify", {
+      title: notice.title,
+      body: notice.body,
+      url: notice.url ?? null,
+      tag: notice.tag ?? null,
+    })
+    .catch(() =>
+      bridge.invoke("plugin:notification|notify", {
         options: {
           title: notice.title,
           body: notice.body,
           ...(notice.url ? { extra: { url: notice.url } } : {}),
         },
-      })
-      .then(() => undefined) ?? Promise.resolve()
-  ).catch(() => undefined)
+      }),
+    )
+    .then(() => undefined)
+    .catch(() => undefined)
+}
 
 /** Asks the system for leave to notify, once; true when it is given. */
 export const allowNotifications = async (): Promise<boolean> => {

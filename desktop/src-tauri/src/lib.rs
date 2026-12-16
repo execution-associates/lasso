@@ -19,6 +19,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WindowEvent}
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+#[cfg(target_os = "macos")]
+mod mac_notify;
+
 const MAIN: &str = "main";
 /// How many servers the connect page offers again.
 const RECENT: usize = 8;
@@ -134,7 +137,8 @@ fn grant(app: &AppHandle, origin: &Url) -> Result<(), String> {
         .window(MAIN)
         .permission("notification:default")
         .permission("allow-desktop-info")
-        .permission("allow-switch-server");
+        .permission("allow-switch-server")
+        .permission("allow-notify");
     app.add_capability(capability).map_err(|e| e.to_string())?;
     granted.push(key);
     Ok(())
@@ -153,7 +157,7 @@ fn show(app: &AppHandle) {
 }
 
 /// Opens `path` on the current server, or the connect page when there is none.
-fn open_path(app: &AppHandle, path: &str) {
+pub(crate) fn open_path(app: &AppHandle, path: &str) {
     let current = app.state::<State>().saved.lock().unwrap().current.clone();
     let Some(window) = main_window(app) else {
         return;
@@ -243,6 +247,27 @@ fn desktop_info(app: AppHandle) -> Info {
     Info {
         version: app.package_info().version.to_string(),
         platform: std::env::consts::OS,
+    }
+}
+
+/// Raises one notification for the page; a click opens `url` on the server.
+/// macOS gets it through UserNotifications (mac_notify.rs), the others
+/// through the notification plugin, whose click `on_action` in `run` handles.
+#[tauri::command]
+#[cfg_attr(target_os = "macos", allow(unused_variables))]
+fn notify(app: AppHandle, title: String, body: String, url: Option<String>, tag: Option<String>) {
+    #[cfg(target_os = "macos")]
+    mac_notify::notify(&title, &body, url.as_deref(), tag.as_deref());
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        // The plugin has no tags: a notice that changes comes as a new one.
+        let _ = tag;
+        let mut builder = app.notification().builder().title(title).body(body);
+        if let Some(url) = url {
+            builder = builder.extra("url", url);
+        }
+        let _ = builder.show();
     }
 }
 
@@ -437,7 +462,8 @@ pub fn run() {
             connect,
             forget,
             desktop_info,
-            switch_server
+            switch_server,
+            notify
         ])
         .setup(|app| {
             let file = app.path().app_config_dir()?.join("servers.json");
@@ -474,6 +500,8 @@ pub fn run() {
                     }
                 })?;
             }
+            #[cfg(target_os = "macos")]
+            mac_notify::init(&handle);
             updates(&handle);
             Ok(())
         })

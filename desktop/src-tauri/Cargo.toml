@@ -27,6 +27,22 @@ serde_json = "1"
 url = "2"
 tokio = { version = "1", features = ["time"] }
 
+# Notifications on macOS (mac_notify.rs): UserNotifications, which macOS
+# delivers, in place of the plugin's NSUserNotification, which it no longer does.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSError", "NSObject", "NSString"] }
+objc2-user-notifications = { version = "0.3", features = [
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
+
 [profile.release]
 codegen-units = 1
 lto = true

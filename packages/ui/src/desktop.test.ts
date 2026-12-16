@@ -109,14 +109,33 @@ describe("desktop notices", () => {
           Promise.resolve()
         ),
       }
-      await raise({ title: "Fix the build asks", body: "Ship it?", url: "/agent/t1" })
+      await raise({
+        title: "Fix the build asks",
+        body: "Ship it?",
+        url: "/agent/t1",
+        tag: "ask:a1",
+      })
       expect(calls).toEqual([
         [
-          "plugin:notification|notify",
-          {
-            options: { title: "Fix the build asks", body: "Ship it?", extra: { url: "/agent/t1" } },
-          },
+          "notify",
+          { title: "Fix the build asks", body: "Ship it?", url: "/agent/t1", tag: "ask:a1" },
         ],
+      ])
+    })
+
+    it("falls back to the notification plugin in an app without notify", async () => {
+      app.__TAURI_INTERNALS__ = {
+        invoke: (command: string, args: unknown) => {
+          calls.push([command, args])
+          return command === "notify"
+            ? Promise.reject(new Error("unknown command"))
+            : Promise.resolve()
+        },
+      }
+      await raise({ title: "Fix the build asks", body: "Ship it?", url: "/agent/t1" })
+      expect(calls[1]).toEqual([
+        "plugin:notification|notify",
+        { options: { title: "Fix the build asks", body: "Ship it?", extra: { url: "/agent/t1" } } },
       ])
     })
   })
