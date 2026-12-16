@@ -24,6 +24,7 @@ interface Step {
 
 const steps = (src: string, database: string): readonly Step[] => [
   { name: "install", cwd: src, argv: ["bun", "install", "--frozen-lockfile"] },
+  { name: "build share", cwd: join(src, "packages/share"), argv: ["bun", "run", "build"] },
   { name: "typecheck server", cwd: join(src, "packages/server"), argv: ["bunx", "tsc", "-p", "."] },
   { name: "typecheck ui", cwd: join(src, "packages/ui"), argv: ["bunx", "tsc", "-p", "."] },
   { name: "build ui", cwd: join(src, "packages/ui"), argv: ["bunx", "vite", "build"] },

@@ -6,6 +6,7 @@
 // served as itself. Anything else, and any file asked for with `download`, is
 // an attachment. A file on another machine is read there through herdr-core,
 // at most 4 MB a request (a browser asks again for the rest).
+import { open, realpath, readlink } from "node:fs/promises"
 import { isAbsolute, normalize } from "node:path"
 import type { Call } from "./files.ts"
 
@@ -98,10 +99,14 @@ export const bytesAre = (type: string, head: Uint8Array): boolean => {
 
 /** One window of a file: its whole size, and the bytes from `start` to `end` inclusive. */
 export interface FileBytes {
+  /** The physical site folder when the caller requested containment. */
+  readonly root?: string
   readonly size: number
   readonly mtime: number
   read(start: number, end: number): Promise<Uint8Array>
 }
+
+const inside = (root: string, file: string) => file.startsWith(root === "/" ? root : `${root}/`)
 
 const remoteLimit = 4 * 1024 * 1024
 
@@ -110,40 +115,100 @@ export const openBytes = async (
   call: Call,
   host: string | null,
   path: string,
+  folder?: string,
 ): Promise<FileBytes | undefined> => {
   if (host === null) {
-    const file = Bun.file(path)
+    const root = folder ? await realpath(folder) : undefined
+    const resolved = root ? await realpath(path) : path
+    if (root && !inside(root, resolved)) return undefined
+    const file = Bun.file(resolved)
     const stat = await file.stat().catch(() => undefined)
     if (!stat || !stat.isFile()) return undefined
     return {
+      ...(root ? { root } : {}),
       size: stat.size,
       mtime: stat.mtimeMs,
-      read: async (start, end) => new Uint8Array(await file.slice(start, end + 1).arrayBuffer()),
+      read: async (start, end) => {
+        if (!root) return new Uint8Array(await file.slice(start, end + 1).arrayBuffer())
+        // Pin the file and check the descriptor before reading, even if a
+        // folder was replaced between the version check and the read.
+        const handle = await open(resolved, "r")
+        try {
+          const pinned = await handle.stat()
+          const actual =
+            process.platform === "linux"
+              ? await readlink(`/proc/self/fd/${handle.fd}`)
+              : await realpath(resolved)
+          if (
+            !pinned.isFile() ||
+            actual !== resolved ||
+            pinned.dev !== stat.dev ||
+            pinned.ino !== stat.ino
+          )
+            throw new Error("site file changed during read")
+          return new Uint8Array(
+            await Bun.file(handle.fd)
+              .slice(start, end + 1)
+              .arrayBuffer(),
+          )
+        } finally {
+          await handle.close()
+        }
+      },
     }
   }
   const exec = (argv: ReadonlyArray<string>) =>
     call<{ code: number | null; stdout: string }>("machine.exec", { argv, timeout: 30, on: host })
-  const stat = await exec(["stat", "-L", "-c", "%s %Y %F", "--", path]).catch(() => undefined)
+  // Resolve both names on the agent's machine in the stat round trip.
+  // NUL separators preserve spaces and newlines in either physical path.
+  const stat = await exec(
+    folder
+      ? [
+          "sh",
+          "-c",
+          'realpath -ze -- "$2" "$1" && stat -L -c "%s %Y %F" -- "$1"',
+          "sh",
+          path,
+          folder,
+        ]
+      : ["stat", "-L", "-c", "%s %Y %F", "--", path],
+  ).catch(() => undefined)
   if (!stat || stat.code !== 0) return undefined
-  const [size = "", mtime = "", ...kind] = Buffer.from(stat.stdout, "base64")
-    .toString()
-    .trim()
-    .split(" ")
+  const reply = Buffer.from(stat.stdout, "base64").toString().split("\0")
+  const root = folder ? reply.shift() : undefined
+  const resolved = folder ? reply.shift() : path
+  if (!resolved || (folder && (!root || !inside(root, resolved)))) return undefined
+  const [size = "", mtime = "", ...kind] = (reply[0] ?? "").trim().split(" ")
   if (kind.join(" ") !== "regular file" && kind.join(" ") !== "regular empty file") return undefined
   return {
+    ...(root ? { root } : {}),
     size: Number(size),
     mtime: Number(mtime) * 1000,
     read: async (start, end) => {
-      const ran = await exec([
-        "sh",
-        "-c",
-        'tail -c +"$2" -- "$1" | head -c "$3"',
-        "sh",
-        path,
-        String(start + 1),
-        String(end - start + 1),
-      ])
-      return new Uint8Array(Buffer.from(ran.stdout, "base64"))
+      // A site may need the whole file, beyond one machine.exec reply.
+      const body = new Uint8Array(end - start + 1)
+      for (let offset = start; offset <= end; offset += remoteLimit) {
+        const length = Math.min(remoteLimit, end - offset + 1)
+        const ran = await exec([
+          "sh",
+          "-c",
+          root
+            ? 'exec 3<"$1"; [ -f /proc/$$/fd/3 ] && [ "$(readlink -n /proc/$$/fd/3; printf .)" = "$1." ] || exit 1; tail -c +"$2" <&3 | head -c "$3"'
+            : 'tail -c +"$2" -- "$1" | head -c "$3"',
+          "sh",
+          resolved,
+          String(offset + 1),
+          String(length),
+        ])
+        if (root && ran.code !== 0) throw new Error("could not read file")
+        const bytes = Buffer.from(ran.stdout, "base64")
+        if (bytes.length !== length) {
+          if (root) throw new Error("short read")
+          return Buffer.concat([body.subarray(0, offset - start), bytes])
+        }
+        body.set(bytes, offset - start)
+      }
+      return body
     },
   }
 }

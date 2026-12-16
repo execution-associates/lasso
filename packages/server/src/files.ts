@@ -5,6 +5,7 @@
 // on that machine, exactly as one here. Like today's lasso, it reads and
 // writes as the person lasso runs as, behind the same door as the rest of
 // `/api` and `/mcp`; a save never goes through a symlink.
+import { stat } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { dirname, isAbsolute, normalize, posix } from "node:path"
 import { Schema } from "effect"
@@ -104,6 +105,19 @@ export class Files {
     )
     if (ran.timed_out) throw new ActionError("the machine took too long to answer", 504)
     return { code: ran.code, stdout: decode(ran.stdout) }
+  }
+
+  async hasEntry(host: string | null, path: string) {
+    return !!(await openBytes(this.call, host, posix.join(path, "index.html"), path).catch(
+      () => undefined,
+    ))
+  }
+
+  async isFolder(host: string | null, path: string) {
+    if (host === null) return (await stat(path).catch(() => undefined))?.isDirectory()
+    // A file tab can be kept even while its machine is unreachable.
+    const found = await this.find(host, path, null).catch(() => undefined)
+    return found ? found.kind === "dir" : undefined
   }
 
   /** A folder's entries, folders first, then by name. */

@@ -145,6 +145,7 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
     const tables = await db.all<{ table_name: string }>(
       `SELECT c.relname AS table_name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname NOT LIKE '%schema_migrations'
+       AND c.relname NOT IN ('page_events','page_event_sequence','page_event_notices','page_state','page_state_revisions')
        ORDER BY c.oid`,
     )
     await db.tx(async () => {

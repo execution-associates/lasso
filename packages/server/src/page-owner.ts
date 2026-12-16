@@ -1,0 +1,42 @@
+import { workingFor, type Terminal } from "@lasso/protocol"
+import { machineOf } from "./changes.ts"
+import type { PageOwner } from "./pages.ts"
+
+export function ownerIdentity(t: Terminal) {
+  return t.labels["lasso.shareOwner"] ?? JSON.stringify([t.address, t.createdMs])
+}
+export function pageOwnerAt(
+  terminals: readonly Terminal[],
+  address: string,
+): PageOwner | undefined {
+  const found = terminals.find((one) => one.live && one.address === address)
+  if (!found) return undefined
+  // A split shares its parent's pane. An agent working for another has its own.
+  const parent = workingFor(found) ? undefined : found.labels["lasso.parent"]
+  const owner = (parent && terminals.find((one) => one.live && one.address === parent)) || found
+  const bot =
+    owner.labels["lasso.kind"] === "bot" ? (owner.labels["lasso.bot"] ?? owner.name) : null
+  return {
+    page: bot ? `bot:${bot}` : (owner.name ?? owner.address.replaceAll("/", "~")),
+    address: owner.address,
+    identity: bot ? `bot:${bot}` : ownerIdentity(owner),
+    machine: machineOf(owner.address) ?? null,
+    cwd: owner.cwd ?? null,
+  }
+}
+
+export function pageAddress(
+  terminals: readonly Terminal[],
+  page: string,
+  opener?: string,
+): string | undefined {
+  const owns = (one: Terminal) => {
+    if (!one.live || (one.program !== "claude" && one.program !== "omp")) return false
+    const owner = pageOwnerAt(terminals, one.address)
+    return owner?.address === one.address && owner.page === page
+  }
+  const preferred = terminals.find((one) => one.address === opener)
+  if (preferred && owns(preferred)) return preferred.address
+  const matches = terminals.filter(owns)
+  return matches.length === 1 ? matches[0]!.address : undefined
+}

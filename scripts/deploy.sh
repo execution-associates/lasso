@@ -21,6 +21,7 @@ isb up -d >/dev/null
 isb exec dev -- bash -lc '
   set -e
   bun install --frozen-lockfile >/dev/null
+  (cd packages/share && bun run build)
   if [ "$1" != yes ]; then
     (cd packages/server && bunx tsc -p .)
     (cd packages/ui && bunx tsc -p .)

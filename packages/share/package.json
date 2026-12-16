@@ -1,0 +1,16 @@
+{
+  "name": "@lasso/share",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p . && tsc -p shell && tsc -p tsconfig.build.json",
+    "build": "bun build.ts",
+    "test": "bun run build && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "mime-db": "^1.54.0",
+    "miniflare": "4",
+    "puppeteer-core": "^26.2.0"
+  }
+}

@@ -1,3 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { Shares } from "./shares.ts"
+import { shareRoute } from "./api-shares.ts"
+import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync, realpathSync } from "node:fs"
@@ -60,7 +64,13 @@ import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
 import { refusedRoute, serverSettingActions, toolsFor } from "./api-server-settings.ts"
-import { serverSettings, setSettings, settingsView, startSettings } from "./server-settings.ts"
+import {
+  pageQuietMs,
+  serverSettings,
+  setSettings,
+  settingsView,
+  startSettings,
+} from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
 import { serveClientMetadata } from "./gateway/metadata.ts"
@@ -82,8 +92,16 @@ import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.
 import { resolveRef } from "./secrets.ts"
 import { databaseUrl, openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
-import { fileActions, Files, type OpenRequest } from "./files.ts"
-import { pageActions, servePage } from "./pages.ts"
+import { fileActions, Files } from "./files.ts"
+import { PageState } from "./page-state.ts"
+import { PageMessages, openFileStream } from "./page-messages.ts"
+import { readUiState, sharedPage, type PaneKeptPage } from "./api-settings.ts"
+import { EventDelivery } from "./event-delivery.ts"
+import { HumanInput } from "./human-input.ts"
+import { PageEvents, pageEventProvider } from "./page-events.ts"
+import { pageTokens } from "./page-assets.ts"
+import { pageAddress, pageOwnerAt } from "./page-owner.ts"
+import { pageActions, pageEventsConfig, pageRoute } from "./pages.ts"
 import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
@@ -183,31 +201,6 @@ function themeStream(request: Request): Response {
   })
 }
 
-/** Open requests (open_file) for a page, as they come, while it listens. */
-function openFileStream(request: Request): Response {
-  const encoder = new TextEncoder()
-  let stop = () => {}
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const unwatch = files.watch((one: OpenRequest) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(one)}\n\n`))
-      })
-      const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 15000)
-      stop = () => {
-        unwatch()
-        clearInterval(beat)
-      }
-      request.signal.addEventListener("abort", stop)
-    },
-    cancel() {
-      stop()
-    },
-  })
-  return new Response(body, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
-  })
-}
-
 function fleetStream(request: Request): Response {
   const encoder = new TextEncoder()
   let stop = () => {}
@@ -290,7 +283,10 @@ const store = await openStore({
 })
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
-const drafts = new Drafts()
+const assetTokens = await pageTokens(store)
+const humanInput = new HumanInput()
+const drafts = new Drafts((address, typing) => humanInput.composer(address, typing))
+let eventDelivery: EventDelivery | undefined
 fleet.queued = () => chatQueue.known()
 // Lasso's own settings live in its database (server-settings.ts): what the environment
 // holds anew comes in first, then the environment is made the database's, so
@@ -395,7 +391,7 @@ const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserT
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     shuttingDown = true
-    void Promise.allSettled([commands.stop(), browserManager.stopAll()])
+    void Promise.allSettled([commands.stop(), browserManager.stopAll(), eventDelivery?.stop()])
       // DBOS before the database its steps write to.
       .then(() => Promise.race([durableStarting.then((work) => work?.close()), Bun.sleep(8000)]))
       .catch(() => undefined)
@@ -648,9 +644,14 @@ const claudeUpdates = new ClaudeUpdates({
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
 // them by itself and the updates run on the minute below.
+const sharingReady = Promise.withResolvers<void>()
 let durable: DurableWork | undefined
 const durableStarting = runsLoops
   ? startDurable({
+      share: async (job, text) => {
+        await sharingReady.promise
+        await shares.step(job, text)
+      },
       url: databaseUrl() as string,
       jobs: chat.store.jobs,
       updates: claudeUpdates,
@@ -696,6 +697,7 @@ setInterval(() => {
         void bots.load().catch((error: unknown) => console.log(`bots: ${error}`))
         return
       }
+      eventDelivery?.poke()
       void bots.tick()
       void alerts.tick().catch((error: unknown) => console.log(`alerts: ${error}`))
     })
@@ -808,6 +810,113 @@ fleet.watch((current) => {
     await queueDelivery.fleetChanged(current.terminals)
   })().catch((error: unknown) => console.log(`chat queue: ${error}`))
 })
+const dialogTerminals = new Set<string>()
+fleet.watch((current) => {
+  if (!current.connected) return
+  dialogTerminals.clear()
+  const live = new Set<string>()
+  for (const terminal of current.terminals) {
+    if (!terminal.live) continue
+    live.add(terminal.address)
+    if (terminal.status?.state === "blocked") dialogTerminals.add(terminal.address)
+  }
+  humanInput.prune(live)
+})
+const pagePush = process.env.LASSO_PAGE_PUSH !== "0"
+const pageEvents = new PageEvents({
+  db: store,
+  push: pagePush,
+  config: (page, id) => pageEventsConfig(store, page, id),
+  title: async (page, id) =>
+    ((await readUiState(store)).panes?.[page]?.pages?.[id] ?? (await sharedPage(store, page, id)))
+      ?.title,
+  changed: () => eventDelivery?.poke(),
+})
+if (pagePush && runsLoops) {
+  const delivery = new EventDelivery({
+    provider: pageEventProvider(pageEvents, async () => {
+      const { panes } = await readUiState(store)
+      const refs = new Map(
+        (
+          await store.all<{ page: string; page_id: string; owner_ref: string }>(
+            "SELECT * FROM page_owners",
+          )
+        ).map((r) => [JSON.stringify([r.page, r.page_id]), r.owner_ref]),
+      )
+      const shared = new Map<string, { opened: PaneKeptPage; ref: string }>()
+      for (const r of await store.all<{
+        page: string
+        page_id: string
+        source: string
+        owner_ref: string
+      }>(
+        "SELECT page,page_id,source,owner_ref FROM shares WHERE source IS NOT NULL AND status<>'deleting'",
+      ))
+        shared.set(JSON.stringify([r.page, r.page_id]), {
+          opened: JSON.parse(r.source),
+          ref: r.owner_ref,
+        })
+      const { terminals } = fleet.snapshot()
+      return (page, id) => {
+        const live = shared.get(JSON.stringify([page, id]))
+        const ref = live?.ref ?? refs.get(JSON.stringify([page, id]))
+        const opened = panes?.[page]?.pages?.[id] ?? live?.opened
+        const address = opened && pageAddress(terminals, page, opened.address)
+        const owner = address ? pageOwnerAt(terminals, address) : undefined
+        return {
+          title: opened?.title,
+          address: ref && ref !== owner?.identity ? undefined : address,
+          createdMs: terminals.find((t) => t.address === address)?.createdMs,
+        }
+      }
+    }),
+    terminal: (address) => {
+      const { terminals } = fleet.snapshot()
+      const one = terminals.find((t) => t.address === address)
+      return (
+        one && {
+          program: one.program,
+          live: one.live,
+          state: one.status?.state,
+          owner: pageOwnerAt(terminals, address)?.page,
+          createdMs: one.createdMs,
+        }
+      )
+    },
+    send: (terminal, text, opts) =>
+      call("terminal.send", { terminal, text, ...(opts?.ifState ? { if: opts.ifState } : {}) }),
+    enter: (terminal) => call("terminal.keys", { terminal, keys: ["enter"] }),
+    drafts,
+    human: (address) => humanInput.read(address),
+    quietMs: pageQuietMs(process.env.LASSO_PAGE_QUIET_SECONDS),
+    active: () =>
+      !shuttingDown && runner.held() && fleet.client() !== undefined && fleet.snapshot().connected,
+    log: (line) => console.error(line),
+  })
+  eventDelivery = delivery
+  let lastFleet = ""
+  fleet.watch((current) => {
+    if (!current.connected) {
+      lastFleet = ""
+      return
+    }
+    const live = current.terminals.filter((t) => t.live)
+    const mark = JSON.stringify(
+      live.map((t) => [
+        t.address,
+        t.createdMs,
+        t.program,
+        t.status?.state,
+        t.name,
+        t.labels["lasso.bot"],
+      ]),
+    )
+    if (mark === lastFleet) return
+    lastFleet = mark
+    delivery.fleetChanged()
+  })
+  delivery.poke()
+}
 const projectList = new Projects(store)
 // Lasso's Cloudflare Access applications, and its admins: the settings' and those added.
 // Read at each use, so a change in Settings › Server applies at once.
@@ -903,6 +1012,29 @@ const deps: ApiDeps = {
     drafts,
     tap,
   },
+  resumePages: (ref, page, address) => shares.resume(ref, page, address),
+  forgetPage: (page, id, ref) => pageEvents.forget(page, id, ref ?? shares.identity(page)),
+  forgetPageState: async (page, ref) => {
+    const pages = new Set([page])
+    if (ref)
+      for (const row of await store.all<{ page: string }>(
+        "SELECT page FROM page_owners WHERE owner_ref=? UNION SELECT page FROM shares WHERE owner_ref=? UNION SELECT page FROM share_requests WHERE owner_ref=?",
+        ref,
+        ref,
+        ref,
+      ))
+        pages.add(row.page)
+    for (const key of pages) {
+      if (!key) continue
+      try {
+        await shares.remove(key, undefined, ref)
+      } catch {
+        console.warn("Could not queue share cleanup.")
+      }
+      await pageEvents.forget(key, undefined, ref)
+      await pageState.forget(key, undefined, ref)
+    }
+  },
   settings: {
     themes: themeStore,
     usage: new Usage({
@@ -964,12 +1096,53 @@ const changeSettings = async (change: Readonly<Record<string, string>>) => {
   return names
 }
 const files = new Files(call)
+const pageState = new PageState(store)
+const pageMessages = new PageMessages()
+const shares = new Shares(
+  store,
+  call,
+  agentAsks,
+  pageEvents,
+  pageState,
+  pageMessages,
+  () => durableStarting,
+)
+shares.identity = (page) => {
+  const { terminals } = fleet.snapshot()
+  const address = pageAddress(terminals, page)
+  return page.startsWith("bot:") && bots.names().includes(page.slice(4))
+    ? page
+    : address
+      ? pageOwnerAt(terminals, address)?.identity
+      : undefined
+}
+shares.owners = async () => {
+  const current = fleet.snapshot()
+  if (!current.connected) return undefined
+  const refs = new Set(bots.names().map((name) => "bot:" + name))
+  for (const t of current.terminals)
+    if (t.live) {
+      const owner = pageOwnerAt(current.terminals, t.address)
+      if (owner?.identity) refs.add(owner.identity)
+    }
+  for (const parked of await parkedAgents.list()) {
+    const ref = parked.labels["lasso.shareOwner"]
+    if (ref) refs.add(ref)
+  }
+  return refs
+}
+sharingReady.resolve()
+if (runsLoops)
+  setInterval(() => {
+    if (runner.held()) void shares.tick().catch(() => console.warn("Share update failed."))
+  }, 2000)
 const placeOf = (address: string) => {
   const found = fleet.snapshot().terminals.find((one) => one.address === address)
   return found
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
+const localAction = new AsyncLocalStorage<boolean>()
 const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
@@ -1022,26 +1195,14 @@ const actions: ReadonlyArray<LassoAction> = [
     },
   }),
   ...pageActions({
+    local: () => localAction.getStore() === true,
+    shares,
+    state: pageState,
+    messages: pageMessages,
     store,
     files,
-    ownerAt: (address) => {
-      const terminals = fleet.snapshot().terminals
-      const found = terminals.find((one) => one.live && one.address === address)
-      if (!found) return undefined
-      // A tab's terminal belongs to the agent it is a tab of; an agent working for
-      // another (create_agent's parent) has a page of its own.
-      const parent = workingFor(found) ? undefined : found.labels["lasso.parent"]
-      const owner = (parent && terminals.find((one) => one.address === parent)) || found
-      const bot =
-        owner.labels["lasso.kind"] === "bot" ? (owner.labels["lasso.bot"] ?? owner.name) : null
-      return {
-        // The page's key, as the UI's: an agent's id, or `bot:<name>`.
-        page: bot ? `bot:${bot}` : (owner.name ?? owner.address.replaceAll("/", "~")),
-        address: owner.address,
-        machine: machineOf(owner.address) ?? null,
-        cwd: owner.cwd ?? null,
-      }
-    },
+    events: pageEvents,
+    ownerAt: (address) => pageOwnerAt(fleet.snapshot().terminals, address),
     sessionTerminal: async (session) => {
       for (const one of fleet.snapshot().terminals) {
         if (!one.live) continue
@@ -1260,7 +1421,10 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
   }
   if (typeof message !== "string") {
     // The focus frame carries focus; these bytes would read as a key (hc.ts).
-    if (!viewer.observe && !isFocusReport(message)) hc.send(channel, 0, message)
+    if (!viewer.observe && !isFocusReport(message)) {
+      humanInput.keys(viewer.terminal, message, channel, dialogTerminals.has(viewer.terminal))
+      hc.send(channel, 0, message)
+    }
     return
   }
   let control: TerminalControl
@@ -1305,7 +1469,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     // for a while; Bun's default closes a response after ten idle seconds.
     idleTimeout: 0,
     async fetch(request, bunServer) {
-      const refusal = refuse(request, role === "local")
+      const refusal = refuse(request, role === "local", assetTokens)
       if (refusal) return refusal
       if (request.headers.get("accept")?.includes("text/event-stream")) {
         bunServer.timeout(request, 0)
@@ -1359,22 +1523,20 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (role === "bots") return new Response("not found", { status: 404 })
       // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
+      if (url.pathname === "/api/shares") return shareRoute(request, shares, role === "local")
+      if (url.pathname === "/api/cloudflare")
+        return new CfAccounts(store).route(request, role === "local")
       if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
       // The same, in parts, for a file bigger than one request may carry.
       if (url.pathname.startsWith("/api/paste-file/")) return pasteUploads.serve(request, url)
       // A file's bytes for the Files viewer: pictures, video and sound with Range (file-media.ts).
       if (url.pathname === "/api/file/raw") return serveFileRaw(request, url, call)
-      // A page an agent opened (open_page), from the file its pane keeps (pages.ts).
-      const paged = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)$/.exec(url.pathname)
-      if (paged) {
-        let page: string
-        try {
-          page = decodeURIComponent(paged[1]!)
-        } catch {
-          return new Response("not found", { status: 404 })
-        }
-        return servePage(request, store, call, page, paged[2]!)
-      }
+      if (url.pathname.startsWith("/api/pages/"))
+        return pageRoute(
+          request,
+          { store, call, messages: pageMessages, sink: pageEvents, state: pageState },
+          caller?.email || "owner",
+        )
       // One image of a chat, by the ref its transcript page carries (transcript-image.ts).
       const imaged = /^\/api\/(terminals|parked)\/([^/]+)\/transcript\/image$/.exec(url.pathname)
       if (imaged && request.method === "GET") {
@@ -1464,7 +1626,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       ) {
         return fleetStream(request)
       }
-      if (url.pathname === "/api/files/opened") return openFileStream(request)
+      if (url.pathname === "/api/files/opened") return openFileStream(request, files, pageMessages)
       if (url.pathname === "/api/themes/stream") return themeStream(request)
       // The model gateway: a session's requests for a model that is not
       // Anthropic's. Over HTTP it is local only; a session elsewhere reaches
@@ -1480,7 +1642,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/mcp") {
         if (role === "local")
           return gatewayContext.run(await resolveGatewayCaller(), () =>
-            serveMcp(request, mcpTools(role, request)),
+            localAction.run(role === "local", () => serveMcp(request, mcpTools(role, request))),
           )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
@@ -1507,7 +1669,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
         const served = await gatewayContext.run(await resolveGatewayCaller(), () =>
-          serveAction(request, url, decoded, actions),
+          localAction.run(role === "local", () => serveAction(request, url, decoded, actions)),
         )
         return served ?? json({ error: "not found" }, 404)
       }

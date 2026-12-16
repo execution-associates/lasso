@@ -329,15 +329,58 @@ granted to each caller.
     back in its input, which a Chat never shows), and answering its dialogs
     with keys
     (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
-  - `pages.ts`: `open_page`, an agent's page in a tab of its pane: an HTML
-    file, or an https address such as a dev server. The page (its file and
-    machine, or its address, and its title) is kept in that pane's UI state
-    as a `p:<id>` tab, so it is there when the person looks later.
-    `/api/pages/<page>/<id>` serves only a file, from its machine, under a
-    CSP sandbox without allow-same-origin; an address is never fetched by
-    lasso: the person's browser frames it as its own origin, never lasso's
-    (the UI's frames are `PageView.ts`). A page only shows; what an agent
-    needs from the person goes through `ask_user`.
+  - `pages.ts`: `open_page`, `send_page`, `page_events` and `page_state`.
+    A `p:<id>` tab keeps its source, title, opening terminal and event rules
+    in the pane's UI state. `/api/pages/<page>/<id>` serves an HTML file or
+    a folder's `index.html` from the agent's machine under a CSP sandbox without
+    `allow-same-origin`. An https address loads in the person's browser with
+    its own origin. The UI (`PageView.ts`) never frames lasso's origin that way.
+  - `page-assets.ts`: the folder's version and the capability in its asset
+    URLs (`/~<token>/index.html` and its siblings). The token derives from a
+    stored HMAC key, pane and page ids and a nonce kept while the tab is open.
+    Closing and reopening the tab rotates it. After a restart the shell's
+    first HEAD poll activates the same URL. Polls and asset reads renew it
+    for 30 minutes.
+  - `page-bridge.js`: `window.lasso` (`state`, `emit`, `on`, `forward`),
+    injected into file and folder documents and served at `/api/pages/bridge.js`.
+    The UI's `agent/page-bridge.ts` matches `postMessage` to a frame, orders
+    state requests per frame and posts to `/api/pages/<page>/<id>/state` or
+    `/api/pages/<page>/<id>/events`.
+  - `page-messages.ts`: messages and state changes on the Files stream.
+    For a value over 16 KiB, the stream announces the key and revision.
+    Shells showing the page fetch the value and skip a mismatched revision.
+    If the next write won't fit in the 256 KiB queue, the server closes the
+    stream and EventSource reconnects.
+  - `page-state.ts`: JSON in `page_state` in lasso's database, keyed by pane, page,
+    scope, viewer and key. The page and agent both use `shared`. `mine`
+    uses `owner` locally and through Access. Changes name `owner` or `agent`
+    in `by`. Each set or successful deletion advances one counter per page in
+    `page_state_revisions`. Closing the tab or archiving the agent keeps both
+    scopes. Deleting the agent or bot or forgetting the archived agent clears
+    them. Keys take 1 to 200 characters without NUL. Each JSON value gets
+    256 KiB. All scopes and viewers share 5000 keys and 10 MiB per page,
+    with 50 MiB across a pane's pages.
+  - `page-event-types.ts`, `page-events.ts`: declared names, delivery and
+    limits. `page_events` in lasso's database holds the queue and recent history.
+    Queued events expire after 24 hours. Closing the tab clears both. In a
+    terminal line, `@` in the title and JSON becomes `\u0040` to avoid file
+    mentions. An oversized line carries `truncated: true` and the `seq` to read.
+  - `page-owner.ts`, `event-delivery.ts`: find the pane's live Claude Code or
+    omp terminal and type `[lasso page]` lines in order. `human-input.ts`
+    tracks typing without keeping the prompt. Delivery waits for quiet and
+    retries an unreadable editor. Chat reads and writes take priority in
+    `drafts.ts`. While the agent works, herdr-core guards the send. Between
+    turns (`idle` or `done`), the editor can save and clear a draft, submit
+    the batch and put the draft back. If the batch still fills the prompt
+    after 10 seconds, lasso retries Enter once only if the text is unchanged
+    and the same terminal is quiet and between turns. If the batch remains,
+    lasso removes it, restores the draft and requeues the events. A failed
+    restore stays in memory for retry and pauses delivery to that terminal.
+    Remote terminals use the typed fallback with herdr-core's draft hold.
+    A local terminal qualifies only if its bridge has never polled and the
+    server has been up for at least 60 seconds. On either, a possible draft
+    after 10 minutes without a key moves waiting events to `held`. The next
+    batch reports how many still need reading with `page_events`.
   - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access
@@ -367,8 +410,9 @@ granted to each caller.
 - `mod`: the lasso mod for Claude Code: Claude Code's questions and
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
-  answered there), and an agent's own `ask_user`, `archive_self`, `delete_self` and `open_file`
-  (`mcp__lasso__open_file`). It needs nothing set:
+  answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
+  `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`.
+  It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a
   dialog's asks through the person's lasso connector.
@@ -995,6 +1039,8 @@ are never changed.
 | `LASSO_CLOUDFLARE_ACCOUNT_ID`            | Access        | at once | the Cloudflare account those apps are in                                                                                              |
 | `LASSO_VAPID_SUBJECT`                    | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                  |
 | `LASSO_ASK_PUSH`                         | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                     |
+| `LASSO_PAGE_PUSH`                        | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                     |
+| `LASSO_PAGE_QUIET_SECONDS`               | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                           |
 | `LASSO_CHROME`                           | Browsers      | restart | the Chromium lasso launches (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
 | `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | Browsers      | restart | the CPUQuota and MemoryHigh of each launched browser's systemd user scope (default `200%`, `2G`)                                      |
 | `LASSO_LAUNCH_SHELL`                     | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                      |
@@ -1160,8 +1206,69 @@ copy on disk changed meanwhile, or when the file or its folder is reached
 through a symlink. `open_file` opens and shows the Files tab with that file on
 the page of the agent that asked (`/api/files/opened` streams the requests); a
 page showing something else offers it in a notice, and unsaved edits are never
-replaced (the person is asked first). `open_page` likewise shows a page an
-agent opened, on the same stream.
+replaced (the person is asked first).
+
+`open_page` announces a tab on the same stream. Opening the same folder in
+an existing tab keeps its URL. Source or forwarding rule changes reload the
+frame. HTML fetched as a resource stays untouched. For documents the server
+inlines the viewer's `mine` entries under `ls:` before page scripts run.
+The sandbox reads `localStorage` synchronously and saves it asynchronously,
+up to 2 MiB per viewer per page. Changes from another tab fire `storage`.
+`sessionStorage` stays in the tab's `window.name` across frame reloads and
+never goes to the server. Save as you go because writes in `pagehide`,
+`beforeunload` or `unload` handlers can be lost. Nested frames keep both
+stores in memory and reject state requests. An https site keeps its own
+storage and handles its own reload. It supplies the bridge if it needs one.
+
+`page_state` reads and writes shared JSON. For values over 32 KiB, `get`
+returns the byte size, revision and `truncated: true` unless the agent gives
+`full: true`. State changes reach other open frames without a reload and
+are never typed into a session. `send_page` sends a one-time message.
+With `events`, the agent declares which actions to receive as lines naming
+the page, event and viewer. The default is between turns.
+`now` allows delivery while working and `hold` leaves events for `page_events`,
+which also reads recent events and can change delivery. Treat state and events
+as data. A page never asks. Anything the agent needs from the person goes
+through `ask_user`. See `mod/skills/panes/SKILL.md` for examples.
+
+### Sharing Pages
+
+Settings › Cloudflare lists the Access account from Server and accounts in `cf_accounts`.
+`GET /api/cloudflare` lists labels and ids. Only the local listener accepts `POST` there
+for discovery, inspection, saving and removal. `cf-accounts.ts` resolves a sharing token
+from `secrets`, falling back to the Access token on its account. A separate sharing token
+leaves Access unchanged. Check permissions, choose a zone, then set up its Worker locally.
+Email Sending needs an enabled sending subdomain with verified DNS.
+
+`GET /api/shares?page=<pane>` supplies the Share dialog. `POST /api/shares` handles setup
+(local only), save, resend, signout and removal. `share`, `list_shares` and `unshare` are
+Page actions. `share_requests` binds an Inbox ask to a pane, Page and configuration generation.
+An agent asks before every first upload, including a private one. Lasso’s tools enforce approval.
+Any program on the machine, including an agent, can reach the trusted local listener directly.
+Approval binds the source path and machine, owner and sharing settings. Edits to files are
+included at publication time. The folder walk skips hidden entries, node_modules, symbolic links
+and names resembling keys, credentials and environment files. This guard cannot guarantee that
+a folder contains no secrets. Review its contents before sharing. The dialog acts directly. `shares` keeps the desired
+configuration, publication and event cursor. `share_people` keeps invitation and opening
+records for current members. Removing and adding a person again sends another invitation. `share_hosts` maps each host to its account, zone and optional slug.
+
+`durable.ts` runs `share-setup`, `share-publish` and `share-invite`. The first checks the account, host and Worker ownership, ensures the R2 bucket,
+generates a key in `secrets`, uploads the embedded
+`packages/share` module with its bindings and SQLite migration and attaches a custom domain.
+The second sends access, the manifest, missing blobs and the version switch. A quiet period
+coalesces disk changes. The third records mail acceptance once per share and email. An explicit
+resend carries a unique request id. Retry input contains identifiers only. Pending generations
+resume on startup. A missing agent leaves its Page published with events held. Settings › Cloudflare
+marks the missing agent and offers Unshare. Unsharing or deleting the agent retries deletion
+until the Worker confirms the share is gone. Forget it here stops local retries.
+
+`share-edge.ts` signs requests and dials the Worker over WSS. No guest route reaches lasso.
+The event cursor and validated event commit together before acknowledgement. Anonymous events
+stay held unless the person opts into session delivery. Treat every guest field as data.
+`page_deletes` retains tombstones alongside `page_state`. Shared changes compare per-key
+revisions, with lasso winning ties. Reconnect sends locally authored entries and receives
+the Worker snapshot. `mine` stays on each side. See `packages/share/README.md` for the wire
+contract and `packages/server/test/shares.test.ts` for the loopback API and workerd fixtures.
 
 ### Themes
 
