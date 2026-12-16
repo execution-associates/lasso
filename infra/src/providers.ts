@@ -11,7 +11,13 @@ export class Providers extends Provider.ProviderCollection<Providers>()("Lasso")
  * The drop-folder release this stack used to build, kept only so a state that
  * still records one can let it go: removing it touches nothing on the host.
  */
-type RetiredRelease = Resource<"Lasso.Release", Record<string, unknown>, Record<string, unknown>, never, Providers>
+type RetiredRelease = Resource<
+  "Lasso.Release",
+  Record<string, unknown>,
+  Record<string, unknown>,
+  never,
+  Providers
+>
 const RetiredRelease = Resource<RetiredRelease>("Lasso.Release")
 const RetiredReleaseProvider = () =>
   Provider.succeed(

@@ -57,7 +57,9 @@ const RULES: Record<Exclude<keyof IsbDatabaseProps, "host">, RegExp> = {
 const checked = (props: IsbDatabaseProps): IsbDatabaseProps => {
   for (const [key, rule] of Object.entries(RULES))
     if (!rule.test(String(props[key as keyof typeof RULES])))
-      throw new Error(`database ${key} ${JSON.stringify(props[key as keyof typeof RULES])} is not allowed`)
+      throw new Error(
+        `database ${key} ${JSON.stringify(props[key as keyof typeof RULES])} is not allowed`,
+      )
   if (props.port > 65535) throw new Error(`database port ${props.port} is not a port`)
   return props
 }
@@ -107,7 +109,8 @@ export const IsbDatabaseProvider = () =>
           if (!isResolved(news) || output === undefined || olds === undefined) return undefined
           const { host: _a, ...was } = olds
           const { host: _b, ...now } = news
-          return JSON.stringify(was) === JSON.stringify(now) && Host.hostKey(olds.host) === Host.hostKey(news.host)
+          return JSON.stringify(was) === JSON.stringify(now) &&
+            Host.hostKey(olds.host) === Host.hostKey(news.host)
             ? ({ action: "noop" } as const)
             : ({ action: "update" } as const)
         }),
@@ -118,7 +121,9 @@ export const IsbDatabaseProvider = () =>
 
       reconcile: ({ news }) =>
         Effect.map(
-          Host.exec(news.host, ensure(checked(news)), { what: `isb database ${news.org}/${news.name}` }),
+          Host.exec(news.host, ensure(checked(news)), {
+            what: `isb database ${news.org}/${news.name}`,
+          }),
           () => ({ url: urlOf(news) }),
         ),
 

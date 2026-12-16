@@ -9,7 +9,8 @@ import * as Redacted from "effect/Redacted"
 export const optional = (name: string): string | undefined => process.env[name]?.trim() || undefined
 export const required = (name: string): string => {
   const value = optional(name)
-  if (!value) throw new Error(`${name} is not set: copy deploy.env.example to deploy.env and fill it in`)
+  if (!value)
+    throw new Error(`${name} is not set: copy deploy.env.example to deploy.env and fill it in`)
   return value
 }
 
@@ -41,12 +42,15 @@ export const installDir = optional("LASSO_INSTALL_DIR") ?? `${account.home}/.loc
  */
 export const envLines = (overrides: Record<string, string> = {}) => {
   const keys = (optional("LASSO_ENV_KEYS") ?? "").split(/[\s,]+/).filter((one) => one !== "")
-  const secrets = new Set((optional("LASSO_ENV_SECRETS") ?? "").split(/[\s,]+/).filter((one) => one !== ""))
+  const secrets = new Set(
+    (optional("LASSO_ENV_SECRETS") ?? "").split(/[\s,]+/).filter((one) => one !== ""),
+  )
   for (const name of Object.keys(overrides)) if (!keys.includes(name)) keys.push(name)
   const text = keys
     .map((name) => {
       const value = overrides[name] ?? process.env[`LASSO_ENV_${name}`]
-      if (value === undefined) throw new Error(`LASSO_ENV_${name} is not set, and LASSO_ENV_KEYS names ${name}`)
+      if (value === undefined)
+        throw new Error(`LASSO_ENV_${name} is not set, and LASSO_ENV_KEYS names ${name}`)
       if (/[\r\n]/.test(value)) throw new Error(`LASSO_ENV_${name} spans lines`)
       return `${name}=${value}\n`
     })

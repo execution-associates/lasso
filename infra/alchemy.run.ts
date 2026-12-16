@@ -145,7 +145,10 @@ const cloudflare = Effect.gen(function* () {
 })
 
 /** lasso on its machine: binaries, mod, env, units. */
-const machine = (runtime?: { token: Output.Output<Redacted.Redacted<string>>; accountId: string }) =>
+const machine = (runtime?: {
+  token: Output.Output<Redacted.Redacted<string>>
+  accountId: string
+}) =>
   Effect.gen(function* () {
     const user = { root: false, owner: account.user, group: account.user } as const
     // What a deploy installs is a deploy's to replace: these take over what is
@@ -174,7 +177,10 @@ const machine = (runtime?: { token: Output.Output<Redacted.Redacted<string>>; ac
     yield* Host.Command("PathLinks", {
       host,
       run: ["lasso", "lasso-ask", "lasso-ask-wait"]
-        .map((name) => `ln -sf ${Host.quote(`${installDir}/${name}`)} ${Host.quote(`${account.home}/.local/bin/${name}`)}`)
+        .map(
+          (name) =>
+            `ln -sf ${Host.quote(`${installDir}/${name}`)} ${Host.quote(`${account.home}/.local/bin/${name}`)}`,
+        )
         .join(" && ")
         .replace(/^/, `mkdir -p ${Host.quote(`${account.home}/.local/bin`)} && `),
       triggers: [installDir],
@@ -182,17 +188,21 @@ const machine = (runtime?: { token: Output.Output<Redacted.Redacted<string>>; ac
 
     if (DATABASE) yield* IsbDatabase("Database", { host, ...DATABASE })
     const fixed: Record<string, string> = DATABASE
-      ? { LASSO_DATABASE_URL: `postgresql://${DATABASE.user}@127.0.0.1:${DATABASE.port}/${DATABASE.database}` }
+      ? {
+          LASSO_DATABASE_URL: `postgresql://${DATABASE.user}@127.0.0.1:${DATABASE.port}/${DATABASE.database}`,
+        }
       : {}
     const env = envLines(fixed)
     // The runtime token is made in this deploy: its line is added once it exists.
     const content = runtime
-      ? Output.map(runtime.token, (token) =>
-          envLines({
-            ...fixed,
-            LASSO_CLOUDFLARE_API_TOKEN: Redacted.value(token),
-            LASSO_CLOUDFLARE_ACCOUNT_ID: runtime.accountId,
-          }).content,
+      ? Output.map(
+          runtime.token,
+          (token) =>
+            envLines({
+              ...fixed,
+              LASSO_CLOUDFLARE_API_TOKEN: Redacted.value(token),
+              LASSO_CLOUDFLARE_ACCOUNT_ID: runtime.accountId,
+            }).content,
         )
       : env.content
     const envFile = yield* Host.File("Env", {
@@ -214,7 +224,9 @@ const machine = (runtime?: { token: Output.Output<Redacted.Redacted<string>>; ac
       }).pipe(adopt(true))
     yield* service("lasso", [lasso.sha256, mod.tree, envFile.sha256])
     // The tap carries every running agent's traffic: restarted only when its own code changed.
-    yield* service("lasso-tap", [sha("packages/server/src/tap.ts", "packages/server/src/tap-proxy.ts")])
+    yield* service("lasso-tap", [
+      sha("packages/server/src/tap.ts", "packages/server/src/tap-proxy.ts"),
+    ])
     // The model gateway: only when what it runs (its bundle) or its environment changed.
     yield* service("lasso-llm", [sha("dist/llm-service.js"), envFile.sha256])
 
