@@ -231,7 +231,7 @@ import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
-import { DocsIndex } from "./docs/DocsIndex.ts"
+import { DocsIndex, type LibraryPage } from "./docs/DocsIndex.ts"
 import { NowView } from "./now/NowView.ts"
 import { MeetingDetails } from "./now/Meeting.ts"
 import {
@@ -248,6 +248,7 @@ import {
   settingsRoute,
   askRoute,
   chatLinkOf,
+  href,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
@@ -2978,11 +2979,12 @@ export const App = Html.component({
                   ...model.panes[page]?.pages,
                   [asked.id]:
                     asked.url !== undefined
-                      ? { url: asked.url, title: asked.title }
+                      ? { url: asked.url, title: asked.title, openedAt: model.now }
                       : {
                           path: message.path,
                           ...(message.host === null ? {} : { host: message.host }),
                           title: asked.title,
+                          openedAt: model.now,
                         },
                 },
               })
@@ -3369,6 +3371,12 @@ export const App = Html.component({
       }
       case "ClosedChild":
         return closeChild(message.address)
+      case "OpenedLibraryPage": {
+        const owner = libraryPageRoute(model, message.page)
+        if (owner === null) return model
+        const { next, kept } = showTab(model, message.page, pageTab(message.id))
+        return $.set(next).run(savePane(message.page, kept)).run(go(owner))
+      }
       case "PickedPaneTab": {
         if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
         const change = { selected: message.tab }
@@ -4703,8 +4711,11 @@ export const App = Html.component({
         case "docs":
           return DocsIndex(h, {
             key: "docs",
-            props: { now: model.now, narrow: model.narrow },
-            onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
+            props: { now: model.now, narrow: model.narrow, pages: libraryPages(model) },
+            onEmit: {
+              Noticed: ({ text }) => AppMessage.Noticed({ text }),
+              OpenedPage: ({ page, id }) => AppMessage.OpenedLibraryPage({ page, id }),
+            },
           })
         case "doc":
           return DocPage(h, {
@@ -5195,6 +5206,33 @@ export const App = Html.component({
       )
   },
 })
+
+/** Where a pane's page is: its agent's or its bot's route, while it is there. */
+const libraryPageRoute = (model: AppModel, page: string): AppRoute | null => {
+  if (hostOf(model.world, page) === undefined) return null
+  return page.startsWith("bot:") ? botRoute(page.slice(4)) : agentRoute(page)
+}
+
+/** The pages agents and bots have open in their panes, for the Library. */
+const libraryPages = (model: AppModel): ReadonlyArray<LibraryPage> =>
+  Object.entries(model.panes).flatMap(([page, pane]) => {
+    const route = libraryPageRoute(model, page)
+    const host = hostOf(model.world, page)
+    if (route === null || host === undefined || pane.pages === undefined) return []
+    const open = new Set(paneTabs(model, page))
+    const owner = page.startsWith("bot:") ? page.slice(4) : titleOf(host)
+    return Object.entries(pane.pages)
+      .filter(([id]) => open.has(pageTab(id)))
+      .map(([id, one]) => ({
+        page,
+        id,
+        title: one.title,
+        owner,
+        href: href(route),
+        address: one.url !== undefined,
+        openedAt: one.openedAt ?? null,
+      }))
+  })
 
 /**
  * The panes lasso keeps, read as the page loads, each merged under what this

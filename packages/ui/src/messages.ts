@@ -164,6 +164,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChangeInFiles: { path: Schema.String },
   /** The person opened a file in a page's Files (or went back to its tree: null). */
   ShowedPaneFile: { page: Schema.String, path: Schema.NullOr(Schema.String) },
+  /** A page's card in the Library: its tab shown on its owner's page. */
+  OpenedLibraryPage: { page: Schema.String, id: Schema.String },
   RequestedPageState: {
     page: Schema.String,
     id: Schema.String,

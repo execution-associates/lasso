@@ -119,3 +119,9 @@
 @utility pr-doc-actions {
   padding-right: 48px;
 }
+
+/* A page's card: its kind's mark on a blank sheet, as claude.ai draws an artifact. */
+.library-page-paper svg {
+  width: 28px;
+  height: 28px;
+}

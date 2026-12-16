@@ -839,7 +839,7 @@ export const DocPage = Html.component({
             ),
           titleText: doc.title,
           meta,
-          back: narrow ? { href: href(docsRoute), label: "Docs" } : null,
+          back: narrow ? { href: href(docsRoute), label: "Library" } : null,
           ...(mayManage
             ? {
                 rename: {

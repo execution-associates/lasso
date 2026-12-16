@@ -24,13 +24,33 @@ import {
   unarchiveDoc,
 } from "./client.ts"
 
-const Tab = Schema.Literals(["all", "archived"])
+const Tab = Schema.Literals(["all", "docs", "pages", "archived"])
 type Tab = typeof Tab.Type
 
 const Layout = Schema.Literals(["grid", "list"])
 type Layout = typeof Layout.Type
 
+/**
+ * A page an agent opened (open_page) while its tab is still open: where it
+ * shows (the agent's or bot's page) and who opened it.
+ */
+export const LibraryPage = Schema.Struct({
+  /** Its pane's key: an agent's id, or `bot:<name>`. */
+  page: Schema.String,
+  id: Schema.String,
+  title: Schema.String,
+  /** The agent or bot that opened it. */
+  owner: Schema.String,
+  /** Its owner's page, where its tab is. */
+  href: Schema.String,
+  /** An https address rather than a file. */
+  address: Schema.Boolean,
+  openedAt: Schema.NullOr(Schema.Number),
+})
+export type LibraryPage = typeof LibraryPage.Type
+
 export const DocsIndexMessage = UiSchema.TaggedEnum({
+  ClickedPage: { page: Schema.String, id: Schema.String },
   SucceededListDocs: { docs: Schema.Array(DocSummary), n: Schema.Number },
   FailedListDocs: { n: Schema.Number, reason: Schema.String },
   ChangedDocs: {},
@@ -58,6 +78,8 @@ export const DocsIndexMessage = UiSchema.TaggedEnum({
 export const DocsIndexEvents = UiSchema.TaggedEnum({
   /** A line for the shell's notice at the foot. */
   Noticed: { text: Schema.String },
+  /** A page's card: show its tab on its owner's page. */
+  OpenedPage: { page: Schema.String, id: Schema.String },
 })
 
 /**
@@ -165,14 +187,43 @@ type DocsIndexModel = typeof DocsIndexModel.Type
 
 const tabs: ReadonlyArray<readonly [Tab, string]> = [
   ["all", "All"],
+  ["docs", "Docs"],
+  ["pages", "Pages"],
   ["archived", "Archived"],
 ]
+
+/** A doc or a page, as the Library lists them. */
+type Entry =
+  | { readonly kind: "doc"; readonly doc: DocSummary; readonly at: number }
+  | { readonly kind: "page"; readonly page: LibraryPage; readonly at: number }
+
+/** What a tab lists: docs and pages together, newest first, pages matched by title. */
+export const entriesOf = (
+  tab: Tab,
+  docs: ReadonlyArray<DocSummary>,
+  pages: ReadonlyArray<LibraryPage>,
+  query: string | null,
+): ReadonlyArray<Entry> => {
+  const q = (query ?? "").trim().toLowerCase()
+  const docEntries: ReadonlyArray<Entry> =
+    tab === "pages"
+      ? []
+      : docs.map((doc) => ({ kind: "doc", doc, at: Date.parse(doc.updatedAt) || 0 }))
+  const pageEntries: ReadonlyArray<Entry> =
+    tab === "all" || tab === "pages"
+      ? pages
+          .filter((page) => q === "" || page.title.toLowerCase().includes(q))
+          .map((page) => ({ kind: "page", page, at: page.openedAt ?? 0 }))
+      : []
+  return [...docEntries, ...pageEntries].sort((a, b) => b.at - a.at)
+}
 
 export const DocsIndex = Html.component({
   name: "DocsIndex",
   props: Schema.Struct({
     now: Schema.Number,
     narrow: Schema.Boolean,
+    pages: Schema.Array(LibraryPage),
   }),
   model: DocsIndexModel,
   message: DocsIndexMessage,
@@ -194,6 +245,7 @@ export const DocsIndex = Html.component({
       deleting: null,
     }).run(RecallLayout.make(), ListAllDocs.make({ query: "", n: 0, archived: false })),
   update: {
+    ClickedPage: ($, { page, id }) => $.emit(DocsIndexEvents.OpenedPage({ page, id })),
     SucceededListDocs: ($, { docs, n }) =>
       n === $.model.asked ? $.evolve({ docs, error: null }) : $.model,
     FailedListDocs: ($, { n, reason }) =>
@@ -209,6 +261,8 @@ export const DocsIndex = Html.component({
     RecalledLayout: ($, { layout }) => $.evolve({ layout }),
     ChoseTab: ($, { tab }) => {
       if (tab === $.model.tab) return $.model
+      // All, Docs and Pages share one list; only Archived reads another.
+      if ((tab === "archived") === ($.model.tab === "archived")) return $.evolve({ tab })
       const asked = $.model.asked + 1
       return $.evolve({ tab, asked, docs: null }).run(
         ListAllDocs.make({
@@ -305,6 +359,7 @@ export const DocsIndex = Html.component({
   view: (h, model) => {
     const { now } = h.props
     const docs = model.docs ?? []
+    const entries = entriesOf(model.tab, docs, h.props.pages, model.query)
 
     const tool = (label: string, icon: Parameters<typeof Icon>[1], hook: string) =>
       h.button
@@ -474,6 +529,75 @@ export const DocsIndex = Html.component({
           actions(doc),
         )
 
+    const pageMeta = (page: LibraryPage) => {
+      const since = page.openedAt === null ? null : ago(now, page.openedAt)
+      return [
+        page.address ? "Address" : "Page",
+        page.owner,
+        since !== null && (since === "now" ? "just now" : `${since} ago`),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    }
+
+    const pageCard = (page: LibraryPage) =>
+      h.li
+        .key(`p:${page.page}:${page.id}`)
+        .class("relative min-w-0")
+        .children(
+          h.a
+            .class("doc-card docs-card library-page")
+            .attr("href", page.href)
+            .attr("aria-label", `${page.title}, ${pageMeta(page)}`)
+            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
+              preventDefault: true,
+            })
+            .children(
+              h.div
+                .class("docs-card-preview")
+                .attr("inert", "")
+                .attr("aria-hidden", "true")
+                .children(
+                  h.div
+                    .class("docs-card-paper library-page-paper grid place-items-center text-accent")
+                    .children(Icon(h, page.address ? "external" : "artifact")),
+                ),
+              h.div
+                .class("flex min-w-0 flex-col gap-1 border-t border-line px-4 py-3")
+                .children(
+                  h.span.class("truncate-1 text-14 font-medium text-strong").children(page.title),
+                  h.span.class("truncate-1 text-12 text-muted").children(pageMeta(page)),
+                ),
+            ),
+        )
+
+    const pageRow = (page: LibraryPage) =>
+      h.li
+        .key(`p:${page.page}:${page.id}`)
+        .class("relative min-w-0")
+        .children(
+          h.a
+            .class(
+              "doc-row library-page flex min-h-row items-center gap-3 rounded-control px-3 py-2 no-underline hover:bg-hover",
+            )
+            .attr("href", page.href)
+            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
+              preventDefault: true,
+            })
+            .children(
+              h.span
+                .class(
+                  "grid size-8 flex-none place-items-center rounded-control bg-accent-tint text-accent",
+                )
+                .attr("aria-hidden", "true")
+                .children(Icon(h, page.address ? "external" : "artifact")),
+              h.span
+                .class("min-w-0 flex-1 truncate-1 text-14 font-medium text-strong")
+                .children(page.title),
+              h.span.class("flex-none text-right text-12 text-muted").children(pageMeta(page)),
+            ),
+        )
+
     const row = (doc: DocSummary) =>
       h.li
         .key(doc.id)
@@ -502,8 +626,8 @@ export const DocsIndex = Html.component({
         )
 
     const empty =
-      model.docs !== null &&
-      docs.length === 0 &&
+      (model.docs !== null || model.tab === "pages") &&
+      entries.length === 0 &&
       h.p
         .class("docs-empty py-8 text-center text-13 text-muted")
         .children(
@@ -511,7 +635,11 @@ export const DocsIndex = Html.component({
             ? `Nothing matches “${model.query.trim()}”.`
             : model.tab === "archived"
               ? "No archived docs."
-              : "No docs yet. Use + to write one or ask an agent to start a draft.",
+              : model.tab === "pages"
+                ? "No pages open. Pages an agent opens show here while their tab stays open."
+                : model.tab === "docs"
+                  ? "No docs yet. Use + to write one or ask an agent to start a draft."
+                  : "Nothing here yet. Use + to write a doc, or ask an agent for a doc or a page.",
         )
 
     return h.div.class("view view-docs ground flex h-full min-h-0 flex-col").children(
@@ -519,7 +647,7 @@ export const DocsIndex = Html.component({
         h.div
           .class("docs-page mx-auto flex w-full max-w-page flex-col px-8 pb-8 max-md:px-4")
           .children(
-            h.h1.class("docs-heading").children("Docs"),
+            h.h1.class("docs-heading").children("Library"),
             h.div.class("docs-bar flex items-center gap-1 border-b border-line").children(
               h.div
                 .class(
@@ -527,7 +655,7 @@ export const DocsIndex = Html.component({
                   model.query !== null && "max-md:flex-none",
                 )
                 .attr("role", "tablist")
-                .attr("aria-label", "Docs")
+                .attr("aria-label", "Library")
                 .children(
                   tabs.map(([tab, label]) =>
                     h.button
@@ -550,7 +678,7 @@ export const DocsIndex = Html.component({
                 ? h.input
                     .class(fieldClass("docs-search w-label min-w-0 max-md:flex-1"))
                     .attr("type", "search")
-                    .attr("aria-label", "Search docs")
+                    .attr("aria-label", "Search the library")
                     .attr("placeholder", "Search titles and text")
                     .value(model.query)
                     .onMount(FocusAndSelect())
@@ -576,21 +704,29 @@ export const DocsIndex = Html.component({
             ),
             model.error !== null &&
               h.p.class("py-2 text-12 text-bad").attr("role", "alert").children(model.error),
-            h.div
-              .class("pt-6")
-              .children(
-                model.docs === null
-                  ? model.error === null &&
-                      h.p.class("py-4 text-13 text-muted").children("Loading…")
-                  : docs.length === 0
-                    ? empty
-                    : model.layout === "grid"
-                      ? h.ul.class("docs-grid").attr("aria-label", "Docs").children(docs.map(card))
-                      : h.ul
-                          .class("docs-list flex flex-col")
-                          .attr("aria-label", "Docs")
-                          .children(docs.map(row)),
-              ),
+            h.div.class("pt-6").children(
+              model.docs === null && model.tab !== "pages"
+                ? model.error === null && h.p.class("py-4 text-13 text-muted").children("Loading…")
+                : entries.length === 0
+                  ? empty
+                  : model.layout === "grid"
+                    ? h.ul
+                        .class("docs-grid")
+                        .attr("aria-label", "Library")
+                        .children(
+                          entries.map((one) =>
+                            one.kind === "doc" ? card(one.doc) : pageCard(one.page),
+                          ),
+                        )
+                    : h.ul
+                        .class("docs-list flex flex-col")
+                        .attr("aria-label", "Library")
+                        .children(
+                          entries.map((one) =>
+                            one.kind === "doc" ? row(one.doc) : pageRow(one.page),
+                          ),
+                        ),
+            ),
           ),
       ),
       menu(),

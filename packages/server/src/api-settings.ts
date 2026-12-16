@@ -164,7 +164,12 @@ export interface PaneKept {
  * A page an agent opened beside itself, and its tab's title: an HTML file on a
  * machine, or an https address (a dev server, say) the person's browser loads.
  */
-export type PaneKeptPage = { readonly address?: string; readonly events?: PageEventsConfig } & (
+export type PaneKeptPage = {
+  readonly address?: string
+  readonly events?: PageEventsConfig
+  /** When an agent last opened it (ms), for the Library's order. */
+  readonly openedAt?: number
+} & (
   | {
       readonly path: string
       readonly folder?: boolean
@@ -212,6 +217,9 @@ const keptPages = (
       const details = {
         title,
         ...(typeof o.address === "string" ? { address: o.address } : {}),
+        ...(typeof o.openedAt === "number" && Number.isFinite(o.openedAt)
+          ? { openedAt: o.openedAt }
+          : {}),
         ...(o.events && typeof o.events === "object"
           ? { events: o.events as PageEventsConfig }
           : {}),
@@ -463,7 +471,8 @@ export const keepOpenedPage = (
       ...rest,
       tabs: tabs.slice(-tabsLimit),
       selected: tab,
-      pages: { ...had.pages, [id]: opened },
+      // A move between panes keeps its time; an open is stamped now.
+      pages: { ...had.pages, [id]: { openedAt: Date.now(), ...opened } },
     })
     if (merged) panes.set(page, merged)
     const next = { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) }

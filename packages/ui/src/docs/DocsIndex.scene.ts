@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import type { DocSummary } from "./client.ts"
+import type { LibraryPage } from "./DocsIndex.ts"
 import {
   ChangeIndexDoc,
   CreateIndexDoc,
@@ -46,9 +47,9 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const tab = (name: string) => HtmlLocator.role("tab", { name })
 const docLink = (name: RegExp) => HtmlLocator.role("link", { name })
 
-const index = (items: ReadonlyArray<DocSummary> = docs) =>
+const index = (items: ReadonlyArray<DocSummary> = docs, pages: ReadonlyArray<LibraryPage> = []) =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(DocsIndex, { now, narrow: false })
+    const s = yield* HtmlScene.make(DocsIndex, { now, narrow: false, pages })
     s.resolve(RecallLayout, DocsIndexMessage.RecalledLayout({ layout: "grid" }))
     s.expectExact(ListAllDocs.make({ query: "", n: 0, archived: false })).resolve(
       ListAllDocs,
@@ -102,7 +103,7 @@ describe("DocsIndex", () => {
   it.effect("cards for every doc, each its title and kind with how long ago", () =>
     Effect.gen(function* () {
       const s = yield* index()
-      s.expect(HtmlLocator.role("heading", { name: "Docs" }))
+      s.expect(HtmlLocator.role("heading", { name: "Library" }))
         .toExist()
         .expect(docLink(/^Trip plan, Doc · 11m ago$/))
         .toHaveAttribute("href", "/docs/d1")
@@ -117,7 +118,7 @@ describe("DocsIndex", () => {
     Effect.gen(function* () {
       const s = yield* index()
       s.click(button("Search")).expectMount(FocusAndSelect())
-      s.type(HtmlLocator.role("searchbox", { name: "Search docs" }), "hotel")
+      s.type(HtmlLocator.role("searchbox", { name: "Search the library" }), "hotel")
       s.expectExact(ListAllDocs.make({ query: "hotel", n: 1, archived: false })).resolve(
         ListAllDocs,
         DocsIndexMessage.SucceededListDocs({ docs: [docs[0]!], n: 1 }),
@@ -132,10 +133,10 @@ describe("DocsIndex", () => {
   it.effect("the cards become a list and back, remembered in this browser", () =>
     Effect.gen(function* () {
       const s = yield* index()
-      s.expect(HtmlLocator.role("list", { name: "Docs" })).toHaveAttribute("class", /docs-grid/)
+      s.expect(HtmlLocator.role("list", { name: "Library" })).toHaveAttribute("class", /docs-grid/)
       s.click(button("Show as a list"))
       s.expectExact(RememberLayout.make({ layout: "list" })).resolve(RememberLayout, undefined)
-      s.expect(HtmlLocator.role("list", { name: "Docs" }))
+      s.expect(HtmlLocator.role("list", { name: "Library" }))
         .toHaveAttribute("class", /docs-list/)
         .expect(button("Show as cards"))
         .toExist()
@@ -259,6 +260,57 @@ describe("DocsIndex", () => {
       })
       s.resolve(ChangeIndexDoc, DocsIndexMessage.FailedChangeDoc({ reason: "lasso is away" }))
       s.expect(Locator.text("lasso is away")).toExist()
+    }),
+  )
+
+  it.effect("pages agents opened sit among the docs, newest first, and open on their agent", () =>
+    Effect.gen(function* () {
+      const pages: ReadonlyArray<LibraryPage> = [
+        {
+          page: "a1",
+          id: "p1",
+          title: "Launch mockup",
+          owner: "Site agent",
+          href: "/agent/a1",
+          address: false,
+          openedAt: now - 5 * 60_000,
+        },
+        {
+          page: "bot:jess",
+          id: "p2",
+          title: "Dev server",
+          owner: "jess",
+          href: "/bot/jess",
+          address: true,
+          openedAt: null,
+        },
+      ]
+      const s = yield* index(docs, pages)
+      const names = () =>
+        s.all(Locator.inside(HtmlLocator.role("list", { name: "Library" }), Locator.tag("a")))
+      s.expect(docLink(/^Launch mockup, Page · Site agent · 5m ago$/))
+        .toHaveAttribute("href", "/agent/a1")
+        .expect(docLink(/^Dev server, Address · jess$/))
+        .toExist()
+      assert.deepStrictEqual(
+        names().map((one) => String(one.attrs?.["aria-label"] ?? "").split(",")[0]),
+        ["Launch mockup", "Trip plan", "Budget", "Proposal", "Dev server"],
+      )
+
+      s.click(docLink(/^Launch mockup/)).emitted(
+        DocsIndexEvents.OpenedPage({ page: "a1", id: "p1" }),
+      )
+
+      s.click(tab("Pages"))
+      s.expect(docLink(/^Trip plan/))
+        .toBeAbsent()
+        .expect(docLink(/^Dev server/))
+        .toExist()
+      s.click(tab("Docs"))
+      s.expect(docLink(/^Launch mockup/))
+        .toBeAbsent()
+        .expect(docLink(/^Trip plan/))
+        .toExist()
     }),
   )
 })

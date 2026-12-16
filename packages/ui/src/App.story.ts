@@ -839,7 +839,7 @@ describe("the app", () => {
         assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:abc123"])
         assert.strictEqual(s.model.panes["t1"]?.selected, "p:abc123")
         assert.deepStrictEqual(s.model.panes["t1"]?.pages, {
-          abc123: { path: "/w/report.html", title: "Report" },
+          abc123: { path: "/w/report.html", title: "Report", openedAt: s.model.now },
         })
         assert.strictEqual(s.model.panes["t1"]?.file, undefined)
         s.resolve(SavePane, Component.noop)

@@ -113,6 +113,7 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
         title: "report",
         address: "t1",
         nonce: expect.any(String),
+        openedAt: expect.any(Number),
       },
     },
   })
@@ -188,6 +189,7 @@ test("open_page takes an https address: kept as one tab, told to every page, nev
     url,
     title: "titan.example.ts.net:5173",
     address: "t1",
+    openedAt: expect.any(Number),
   })
   expect(heard.at(-1)?.page).toEqual({ id, title: "titan.example.ts.net:5173", url })
   // The same address again is the same tab.
