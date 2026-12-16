@@ -62,7 +62,7 @@ git fetch origin
 git merge-base --is-ancestor origin/main HEAD && echo current
 ```
 
-When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved: `git merge origin/main` (a `package.json` conflict is expected; take main's and bump it again as step 1 says), commit, and `mise run verify` again, still holding the lock. Review again only when resolving a conflict changed code. Then:
+When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved: `git merge origin/main`, then make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted: another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists. Commit, and `mise run verify` again, still holding the lock. Review again only when resolving a conflict changed code. Then:
 
 ```bash
 cd "$MAIN"
@@ -84,7 +84,7 @@ desktop/scripts/publish-mac.sh <version>   # run_in_background
 
 It builds, signs and notarizes on minime (about ten minutes), waits for the release to exist and for the workflow's `updater-json` job to write `latest.json` for Windows and Linux, then adds the Mac. It waits its turn when another Mac build is running. It ends with `desktop/scripts/check-mac.sh <version>`, which fails unless the release carries the DMG, the update archive and the Mac in `latest.json`. The Mac app is required: without it the README's download link (`releases/latest/download/Lasso.dmg`) breaks and no Mac copy updates.
 
-Meanwhile deploy, from this checkout, now equal to main: `scripts/deploy.sh`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it says so and installs nothing: that release already holds this one. Otherwise confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
+Meanwhile deploy, from this checkout, now equal to main: `scripts/deploy.sh`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
 
 **On omp**, the script installs everything and then fails at its `sudo systemctl restart lasso` with `The "no new privileges" flag is set`. omp's bash tool puts a seccomp filter (which sets no-new-privileges) on the commands it starts, and the script's `sudo` inherits it. omp leaves the filter off a setuid program it starts itself, so run the restart as its own command, `sudo` first, then confirm as above:
 
@@ -105,4 +105,4 @@ If the Mac build fails, fix the cause and run it again. When minime is unreachab
 
 ## 6. Close
 
-The wrap is finished when `desktop/scripts/check-mac.sh <version>` passes, the release run succeeded and the deploy is done. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction, or while the Mac app is missing as step 5 says.
+Once the release run has succeeded and the Mac build has finished, run `desktop/scripts/check-mac.sh <version>` again: the workflow's `updater-json` job can write `latest.json` after the Mac build gave up waiting for it, and that drops the Mac. If it fails, run `desktop/scripts/publish-mac.sh <version>` again. The wrap is finished when that check passes, the release run succeeded and the deploy is done. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction, or while the Mac app is missing as step 5 says.

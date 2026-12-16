@@ -34,6 +34,7 @@ ssh "$MAC" "set -o pipefail; $MAC_ENV FNOX_AGE_KEY_FILE=\$HOME/.ssh/id_ed25519; 
 OUT="$ROOT/desktop/dist"
 rm -rf "$OUT" && mkdir -p "$OUT"
 rsync -a "$MAC:$REMOTE/desktop/dist/" "$OUT/"
+mac_unlock
 # The same DMG under a name without the version, so the download link the
 # README uses, releases/latest/download/Lasso.dmg, always reaches the newest.
 cp "$OUT/Lasso-$VERSION.dmg" "$OUT/Lasso.dmg"

@@ -21,7 +21,7 @@ sync_mac() {
 # One Mac build at a time: every run shares $REMOTE, and a second run's
 # rsync --delete and cleanup remove the first one's DMG mid-notarization.
 # Waits up to an hour for the holder; a lock older than 90 minutes is a run
-# that died. The lock goes away when the calling script exits.
+# that died. The lock goes away at mac_unlock or when the calling script exits.
 mac_lock() {
   local lock="$REMOTE.lock" rc
   # The folder the lock lives in: missing means the external drive is not
@@ -46,4 +46,11 @@ mac_lock() {
   done
   echo "the Mac build lock was held for an hour: giving up" >&2
   exit 1
+}
+
+# Lets go of the Mac once its files are back here, so waiting on GitHub
+# afterwards does not hold up the next Mac build.
+mac_unlock() {
+  ssh "$MAC" "rm -rf '$REMOTE.lock'" || true
+  trap - EXIT
 }
