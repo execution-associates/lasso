@@ -69,6 +69,15 @@ describe("Settings › Cloudflare", () => {
           },
         }),
       )
+      s.click(button("Refresh")).resolve(
+        Run,
+        CloudflareMessage.Loaded({
+          accounts: [{ id: "a", label: "Example", access: false }],
+          hosts: [],
+          local: true,
+          all: [],
+        }),
+      )
       s.expect(button("Set up Worker")).toBeDisabled()
       s.expect(button("Set up Worker")).toHaveAttribute("aria-busy", false)
     }),
@@ -109,6 +118,8 @@ describe("Settings › Cloudflare", () => {
           "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
         ),
       ).toExist()
+      s.expect(HtmlLocator.role("button", { name: "Unshare" })).toBeDisabled()
+      s.expect(Locator.text("Stop retries…")).toExist()
       s.click(HtmlLocator.role("button", { name: "Forget it here" })).resolve(
         Run,
         CloudflareMessage.Loaded({ ...data, all: [] }),

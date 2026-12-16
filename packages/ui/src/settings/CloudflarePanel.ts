@@ -1,7 +1,7 @@
 import { shareErrors, shareErrorText } from "@lasso/protocol"
-import { Command, UiSchema } from "@effect/ui"
+import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Stream, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -132,6 +132,15 @@ export const CloudflarePanel = Html.component({
       choices: [],
       reports: {},
     }).run(Run.make({ ...empty, action: "load" })),
+  subscriptions: ({ model }) => [
+    model.all.some((row) => row.status === "deleting") &&
+      Subscription.make("deleting", "4 seconds", (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => M.Submit({ action: "load" })),
+        ),
+      ),
+  ],
   update: {
     Loaded: ($, { all, accounts, local, hosts }) =>
       $.evolve({
@@ -140,11 +149,7 @@ export const CloudflarePanel = Html.component({
         local,
         hosts,
         busy: "",
-        choices: [],
-        token: "",
-        id: "",
-        label: "",
-        reports: {},
+        ...($.model.busy === "save" ? { choices: [], token: "", id: "", label: "" } : {}),
       }),
     Found: ($, { choices }) =>
       $.evolve({
@@ -332,20 +337,24 @@ export const CloudflarePanel = Html.component({
                         "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
                       ),
                 ),
+              r.status === "deleting" &&
+                h.details.children(
+                  h.summary.class("cursor-pointer").children("Stop retries…"),
+                  Button(h, {
+                    kind: "danger",
+                    label: "Forget it here",
+                    pending: m.busy === "forget" + r.slug,
+                  })
+                    .disabled(!!m.busy)
+                    .on("click", M.Submit({ action: "forget", id: r.id, host: r.slug })),
+                ),
               Button(h, {
                 kind: "danger",
-                label: r.status === "deleting" ? "Forget it here" : "Unshare",
-                pending: m.busy === (r.status === "deleting" ? "forget" : "unshare") + r.slug,
+                label: "Unshare",
+                pending: m.busy === "unshare" + r.slug,
               })
-                .disabled(!!m.busy)
-                .on(
-                  "click",
-                  M.Submit({
-                    action: r.status === "deleting" ? "forget" : "unshare",
-                    id: r.id,
-                    host: r.slug,
-                  }),
-                ),
+                .disabled(!!m.busy || r.status === "deleting")
+                .on("click", M.Submit({ action: "unshare", id: r.id, host: r.slug })),
             ),
         ),
       ),
