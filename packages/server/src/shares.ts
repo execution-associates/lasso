@@ -94,6 +94,12 @@ function metadata(value: string) {
 
 // Reserved outside the terminal and bot pane namespaces. Doc ownership survives the requesting agent.
 export const docScope = "@docs"
+/**
+ * The person, as the owner of a share they made from lasso's own pages of a
+ * page whose agent has ended (the Library). Outside every agent's and bot's
+ * identity. Its agent, opening the page again, takes the share back (reclaim).
+ */
+export const personOwner = "@person"
 export class Shares {
   docs?: DocStore
   docSockets?: DocSockets
@@ -224,8 +230,8 @@ export class Shares {
         canShare: !!(await this.db.get("SELECT 1 FROM docs WHERE id=? AND deleted=0", id)),
         folder: false,
       }
-    const owner = this.identity(page)
     const row = await this.row(page, id)
+    const owner = await this.ownerFor(page, id, true, row)
     const opened =
       (await readUiState(this.db)).panes?.[page]?.pages?.[id] ??
       (await libraryPage(this.db, page, id))
@@ -234,8 +240,51 @@ export class Shares {
       folder: !!(opened && "path" in opened && opened.folder),
     }
   }
+  /**
+   * Who owns a share of this page: its agent or bot while it is there. For the
+   * person in lasso's own pages (person), a page the Library keeps whose agent
+   * has ended is theirs, and so is such a page's share its ended agent left.
+   */
+  private async ownerFor(page: string, id: string, person: boolean, row?: Row) {
+    const agent = this.identity(page)
+    if (agent || !person) return agent
+    if (!(await libraryPage(this.db, page, id))) return undefined
+    if (!row || row.owner_ref === personOwner) return personOwner
+    const owners = await this.owners?.()
+    return owners && !owners.has(row.owner_ref) ? personOwner : undefined
+  }
+  /** A page's agent, there again, takes back the share the person made while it was gone. */
+  async reclaim(page: string, id: string, ref?: string) {
+    if (!ref || ref === personOwner) return
+    await this.db.tx(async () => {
+      await this.db.run(
+        "UPDATE shares SET owner_ref=? WHERE page=? AND page_id=? AND owner_ref=?",
+        ref,
+        page,
+        id,
+        personOwner,
+      )
+      await this.db.run(
+        "UPDATE share_requests SET owner_ref=? WHERE page=? AND page_id=? AND owner_ref=?",
+        ref,
+        page,
+        id,
+        personOwner,
+      )
+    })
+  }
   async checkOwner(page: string, id: string, ref?: string) {
     if (!ref) return
+    // Its own page's share, made by the person while it was gone, comes back to it.
+    if (
+      !(await this.db.get(
+        "SELECT 1 FROM page_owners WHERE page=? AND page_id=? AND owner_ref<>?",
+        page,
+        id,
+        ref,
+      ))
+    )
+      await this.reclaim(page, id, ref)
     const row = await this.row(page, id)
     if (
       (row && row.owner_ref !== ref) ||
@@ -419,6 +468,8 @@ export class Shares {
     local = false,
     approval?: Proposal,
     expected?: string | null,
+    /** Asked by the person in lasso's own pages, who may share a page whose agent has ended. */
+    person = false,
   ) {
     this.writable(page)
     const source = await this.source(page, id),
@@ -427,9 +478,10 @@ export class Shares {
     if (expected !== undefined && (old?.revision ?? null) !== expected)
       throw Error(shareErrors.revision)
     const doc = page === docScope
-    const owner = doc ? docScope : this.identity(page)
-    if (!owner || (old && old.owner_ref !== owner)) throw new ActionError(shareErrors.owner)
-    await this.checkOwner(page, id, owner)
+    const owner = doc ? docScope : await this.ownerFor(page, id, person, old)
+    if (!owner || (old && old.owner_ref !== owner && owner !== personOwner))
+      throw new ActionError(shareErrors.owner)
+    if (owner !== personOwner) await this.checkOwner(page, id, owner)
     const c: Config = {
       account: input.account ?? prior?.account ?? "",
       host: input.host ?? prior?.host ?? "",
@@ -628,7 +680,7 @@ export class Shares {
         if (current?.status === "deleting") throw Error(shareErrors.deleting)
         if (current?.revision !== old?.revision) throw Error(shareErrors.refresh)
         await this.db.run(
-          `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source,owner_ref,revision,local_setup) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL,revision=excluded.revision,local_setup=excluded.local_setup,attempts=0,retry_at=0`,
+          `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source,owner_ref,revision,local_setup) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL,revision=excluded.revision,local_setup=excluded.local_setup,attempts=0,retry_at=0,owner_ref=excluded.owner_ref`,
           slug,
           page,
           id,

@@ -11,6 +11,7 @@ import { pageEventsConfig } from "../src/pages.ts"
 import { EventDelivery } from "../src/event-delivery.ts"
 import { pageEventProvider } from "../src/page-events.ts"
 import { closeShares, fixture, harness, wait, tls, host, email, cleanups } from "./share-fixture.ts"
+import { personOwner } from "../src/shares.ts"
 afterEach(closeShares)
 const unexpectedRefresh = () => {
   throw Error("unexpected refresh")
@@ -429,6 +430,13 @@ test("Page actions gate each widening and the Access listener cannot provision a
   expect(await (await post("remove")).json()).toEqual({ error: "This Page is not shared." })
   const identity = shares.identity
   shares.identity = () => undefined
+  // No agent, and not a page the Library keeps: nobody may share it.
+  const kept = await db.get<Record<string, unknown>>(
+    "SELECT * FROM library_pages WHERE page=? AND page_id=?",
+    page,
+    id,
+  )
+  await db.run("DELETE FROM library_pages WHERE page=? AND page_id=?", page, id)
   const unavailable = await shareRoute(
     new Request(`http://localhost/api/shares?page=${page}&id=${id}`),
     shares,
@@ -438,6 +446,12 @@ test("Page actions gate each widening and the Access listener cannot provision a
   expect(await (await post("save")).json()).toMatchObject({
     error: expect.stringContaining("opened by an agent"),
   })
+  await db.run(
+    `INSERT INTO library_pages(${Object.keys(kept!).join(",")}) VALUES(${Object.keys(kept!)
+      .map(() => "?")
+      .join(",")})`,
+    ...(Object.values(kept!) as Array<string | number | boolean | null>),
+  )
   shares.identity = identity
   const privateNames = [
     "secret.txt",
@@ -749,4 +763,45 @@ test("a page whose tab closed is shared as the Library keeps it", async () => {
     )
   ).json()
   expect(saved.error).not.toBe("Open the Page first.")
+})
+
+test("the person shares a page whose agent has ended, and the agent takes it back", async () => {
+  const { db, page, id, shares } = await harness()
+  const identity = shares.identity
+  shares.identity = () => undefined
+  shares.owners = async () => new Set([personOwner])
+  const post = (body: object) =>
+    shareRoute(
+      new Request("http://localhost/api/shares", { method: "POST", body: JSON.stringify(body) }),
+      shares,
+      true,
+    )
+  const query = async () =>
+    (
+      await shareRoute(
+        new Request(`http://localhost/api/shares?page=${page}&id=${id}`),
+        shares,
+        true,
+      )
+    ).json()
+  expect(await query()).toMatchObject({ canShare: true })
+  // An agent's own share tool never gets it: only lasso's pages pass the person.
+  await expect(shares.save(page, id, { visibility: "public" })).rejects.toThrow()
+  expect(
+    await (await post({ page, id, action: "save", config: { visibility: "public" } })).json(),
+  ).not.toHaveProperty("error")
+  await shares.tick()
+  await shares.drain()
+  const owned = () =>
+    db.get<{ owner_ref: string }>(
+      "SELECT owner_ref FROM shares WHERE page=? AND page_id=?",
+      page,
+      id,
+    )
+  expect((await owned())?.owner_ref).toBe(personOwner)
+  expect((await shares.all())[0]).toMatchObject({ agentGone: false, status: "live" })
+  // Its agent is back and opens the page again: the share is its own once more.
+  shares.identity = identity
+  await shares.reclaim(page, id, page)
+  expect((await owned())?.owner_ref).toBe(page)
 })

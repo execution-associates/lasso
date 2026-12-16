@@ -352,7 +352,7 @@ describe("DocsIndex", () => {
       }),
   )
 
-  it.effect("Share… in a card's menu shares a doc, or a page while its agent is there", () =>
+  it.effect("Share… in a card's menu shares a doc the person manages, or a page", () =>
     Effect.gen(function* () {
       const mockup: StoredPage = {
         page: "a1",
@@ -384,11 +384,11 @@ describe("DocsIndex", () => {
       // The share dialog, as a doc's page opens it; it closes when it is done.
       s.childEmit(ShareDialog, JSON.stringify(["doc", "d1"]), { _tag: "Closed" })
 
-      // A doc only viewed or edited, and a page whose agent ended: no Share….
+      // A doc only viewed or edited: no Share…. A page whose agent ended: shared as the person's.
       s.fire(docLink(/^Budget/), "contextmenu", { clientX: 40, clientY: 80 })
       s.expect(share).toBeAbsent()
       s.fire(docLink(/^Old report/), "contextmenu", { clientX: 40, clientY: 80 })
-      s.expect(share).toBeAbsent()
+      s.expect(share).toExist()
 
       s.fire(docLink(/^Launch mockup/), "contextmenu", { clientX: 40, clientY: 80 })
       s.childEmit(Menu, "docs-menu-4", MenuEvents.Picked({ value: "share" }))

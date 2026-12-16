@@ -559,10 +559,10 @@ export const DocsIndex = Html.component({
         : []),
     ]
 
-    // Shared from lasso only while its agent is there (a share belongs to its agent), and never an address.
+    // An address is never shared; a page whose agent has ended is shared as the person's.
     const pageItems = (page: LibraryPage): ReadonlyArray<MenuItem> => [
       { id: "open", label: "Open", danger: false },
-      ...(page.live && !page.address ? [{ id: "share", label: "Share…", danger: false }] : []),
+      ...(page.address ? [] : [{ id: "share", label: "Share…", danger: false }]),
       { id: "remove", label: "Remove from Library", danger: true, apart: true },
     ]
 
