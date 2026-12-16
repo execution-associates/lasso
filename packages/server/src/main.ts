@@ -8,7 +8,6 @@ import { existsSync, realpathSync } from "node:fs"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
-import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import {
@@ -50,8 +49,7 @@ import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
-import { remoteMod } from "./remote-mod.ts"
-import { ModPlugin } from "./modplugin.ts"
+import { makeSessionMod } from "./session-mod.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
 import { TapClient, tapEnv } from "./tap-client.ts"
@@ -529,21 +527,7 @@ const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
   )
 }
 
-const modPlugin = new ModPlugin()
-const installRemoteMod = remoteMod(call)
-async function sessionMod(machine: string | null): Promise<string | null> {
-  const root =
-    process.env.LASSO_DEV_MOD_DIR ||
-    process.env.LASSO_MOD_DIR ||
-    (process.argv[1]?.startsWith("/$bunfs")
-      ? join(dirname(process.execPath), "mod")
-      : join(import.meta.dir, "../../../mod"))
-  const manifest = await stat(join(root, ".claude-plugin", "plugin.json")).catch(() => null)
-  if (!manifest?.isFile()) return null
-  if (machine !== null) return installRemoteMod(machine, root)
-  return (await modPlugin.installed()) ? null : root
-}
-
+const sessionMod = makeSessionMod(call)
 const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
@@ -558,7 +542,7 @@ const bots = new Bots(store, {
   keys: async (terminal, keys) => {
     await call("terminal.keys", { terminal, keys })
   },
-  mod: (bot) => sessionMod(bot.machine),
+  mod: sessionMod,
   environment: environmentOf,
   resolveOnce: resolveRef,
   // A bot on this machine goes out through the tap as an agent does, so its

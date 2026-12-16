@@ -1,3 +1,4 @@
+import { makeSessionMod } from "../src/session-mod.ts"
 import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -17,7 +18,12 @@ function target(home: string) {
     calls.push(params.input ? "install" : "probe")
     const argv = params.argv as string[]
     const proc = Bun.spawn(argv, {
-      env: { HOME: home, CLAUDE_CONFIG_DIR: join(home, "config"), PATH: "/usr/bin:/bin" },
+      env: {
+        HOME: home,
+        CLAUDE_CONFIG_DIR: join(home, "config"),
+        PATH: "/usr/bin:/bin",
+        ...(params.env as Record<string, string>),
+      },
       stdin: params.input ? Buffer.from(String(params.input), "base64") : "ignore",
       stdout: "pipe",
       stderr: "ignore",
@@ -27,7 +33,7 @@ function target(home: string) {
       stdout: Buffer.from(await new Response(proc.stdout).text()).toString("base64"),
     } as T
   }
-  return { calls, logs, install: remoteMod(call, (line) => logs.push(line)) }
+  return { call, calls, logs, install: remoteMod(call, (line) => logs.push(line)) }
 }
 
 test("concurrent starts publish one complete mod and a warm start only probes", async () => {
@@ -156,6 +162,30 @@ test("staging is private, repairs partial targets and only expires abandoned tem
     expect(await readdir(parent)).toHaveLength(3)
     expect(await readdir(parent)).toContain(".stage-live")
     expect(await readdir(parent)).toContain("a".repeat(64))
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test("sessionMod checks the remote session's own config over its login profile and honors dev", async () => {
+  const home = await mkdtemp(join(tmpdir(), "mod-session-"))
+  try {
+    const { call, logs } = target(home)
+    const env: Record<string, string> = { LASSO_MOD_DIR: root }
+    const sessionMod = makeSessionMod(call, env, (line) => logs.push(line))
+    const dir = join(home, "bot config")
+    await mkdir(join(dir, "plugins"), { recursive: true })
+    await writeFile(
+      join(dir, "plugins/installed_plugins.json"),
+      JSON.stringify({ plugins: { "lasso@project": [{ scope: "project" }] } }),
+    )
+    await writeFile(join(home, ".bash_profile"), 'export CLAUDE_CONFIG_DIR="$HOME/profile"\n')
+    const path = await sessionMod("mini")
+    expect(path).toBeTruthy()
+    expect(await sessionMod("mini", dir)).toBeNull()
+    expect(logs).toEqual(["lasso mod on mini: enabled lasso@project takes precedence"])
+    env.LASSO_DEV_MOD_DIR = root
+    expect(await sessionMod("mini", dir)).toBe(path)
   } finally {
     await rm(home, { recursive: true, force: true })
   }

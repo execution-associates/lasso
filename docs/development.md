@@ -418,7 +418,10 @@ granted to each caller.
   dialog's asks through the person's lasso connector.
   `mod/README.md` describes it. Lasso passes `--plugin-dir <mod>` when it
   starts, forks or resumes a Claude Code agent and when it starts or restarts
-  a bot. An enabled `lasso` plugin takes precedence so hooks run once.
+  a bot. An enabled `lasso` plugin takes precedence so hooks run once, except
+  when `LASSO_DEV_MOD_DIR` explicitly selects a development copy. A session's
+  `CLAUDE_CONFIG_DIR` takes precedence over the machine default, including
+  a bot's own fnox entry.
   `ModPlugin` checks local user installations and account manifests once a minute.
   On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
   check plugin settings and `~/.lasso/mod/<digest>` in one call. Any enabled
@@ -831,8 +834,8 @@ socket is in the same state folder), so an agent it starts streams when
 `lasso-tap.service` runs; `lasso tap` from the checkout stands in for it. It reads production's settings from that
 database (Settings › Server), never bringing any in, and never takes its Access
 or bots listeners. Bots keep talking to production. Claude Code agents
-started here get this checkout's `mod/` unless the person has the `lasso`
-plugin enabled. Start a new agent from the dev page to try draft handoff:
+started here use this checkout's `mod/`. The explicit `LASSO_DEV_MOD_DIR`
+overrides the installed plugin check. Start a new agent from the dev page to try draft handoff:
 existing agents still connect to the server that started them. A server
 change that production should run still needs a deploy.
 

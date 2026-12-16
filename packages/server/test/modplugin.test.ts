@@ -1,3 +1,4 @@
+import { makeSessionMod } from "../src/session-mod.ts"
 import { expect, test } from "bun:test"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -70,4 +71,30 @@ test("the answer is kept for a minute", async () => {
   now = 61_000
   expect(await plugin.installed()).toBe(true)
   await rm(dir, { recursive: true })
+})
+
+test("sessionMod checks the session config, reports a plugin once and always honors a dev override", async () => {
+  const config = await claudeDir({ plugins: { "lasso@mine": entry("user") } })
+  const root = join(import.meta.dir, "../../../mod")
+  const env: Record<string, string> = { LASSO_MOD_DIR: root, CLAUDE_CONFIG_DIR: config }
+  const logs: string[] = []
+  const sessionMod = makeSessionMod(
+    async () => {
+      throw new Error("unexpected remote")
+    },
+    env,
+    (line) => logs.push(line),
+  )
+  try {
+    expect(await sessionMod(null)).toBeNull()
+    expect(await sessionMod(null)).toBeNull()
+    expect(await sessionMod(null, join(config, "bot"))).toBe(root)
+    expect(await sessionMod(null)).toBeNull()
+    expect(logs).toEqual(["lasso mod: enabled lasso@mine takes precedence"])
+    env.LASSO_DEV_MOD_DIR = "/checkout/mod"
+    expect(await sessionMod(null)).toBe("/checkout/mod")
+    expect(logs).toHaveLength(1)
+  } finally {
+    await rm(config, { recursive: true })
+  }
 })

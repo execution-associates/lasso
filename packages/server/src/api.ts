@@ -150,7 +150,7 @@ export interface ApiDeps {
   /** Starts a program in a new terminal, from the person's login shell. */
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
   /** The bundled mod as seen by Claude Code on its machine, or null to omit it. */
-  readonly agentMod?: (machine: string | null) => Promise<string | null>
+  readonly agentMod?: (machine: string | null, configDir?: string) => Promise<string | null>
   /**
    * ~/.claude on this machine. Given, Claude Code's theme follows lasso's
    * (claude-theme.ts); absent, sessions get their theme only as they start.
@@ -653,7 +653,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   // A resumed SDK record also runs the Claude Code CLI. Only the initial SDK
   // launch uses sdk-run, which does not take plugin arguments.
-  const agentModArgs = async (machine: string | null) => modArgs(await deps.agentMod?.(machine))
+  const agentModArgs = async (machine: string | null, env?: Record<string, string>) =>
+    modArgs(await deps.agentMod?.(machine, env?.CLAUDE_CONFIG_DIR))
 
   /** One handoff for create, resume and Done. A null browser only opts out of CDP.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
@@ -1520,7 +1521,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
         const claude = [
           "claude",
-          ...(!omp && !sdk ? await agentModArgs(machine) : []),
+          ...(!omp && !sdk ? await agentModArgs(machine, env) : []),
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           // The allow flag makes bypass a mode plan can exit into, without
@@ -2495,7 +2496,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           Object.assign(env, (await claudeTheme?.shellEnv(themed)) ?? {})
           const claude = [
             "claude",
-            ...(await agentModArgs(machine)),
+            ...(await agentModArgs(machine, env)),
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
             ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
             ...themed,
@@ -2585,7 +2586,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ? { entries: [], mcpConfig: undefined }
               : channelsFromLabels(labels)
           const added = [
-            ...(labels["lasso.harness"] === "omp" ? [] : await agentModArgs(machine)),
+            ...(labels["lasso.harness"] === "omp"
+              ? []
+              : await agentModArgs(
+                  machine,
+                  taken.params.env as Record<string, string> | undefined,
+                )),
             ...handed.claude,
             ...channelArgs(channels.entries, channels.mcpConfig),
           ]

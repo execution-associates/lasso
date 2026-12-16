@@ -74,8 +74,8 @@ def installed(config):
             return
 
 home = Path.home()
-config = Path(os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude')
-keys = list(installed(config))
+config = Path(os.environ.get('LASSO_SESSION_CONFIG', os.environ.get('CLAUDE_CONFIG_DIR')) or home / '.claude')
+keys = [] if sys.argv[3] == 'dev' else list(installed(config))
 if keys:
     try:
         enabled = json.loads((config / 'settings.json').read_bytes()).get('enabledPlugins', {})
@@ -132,17 +132,30 @@ export function remoteMod(call: Call, log: (message: string) => void = console.w
   const failed = new Set<string>()
   const suppressed = new Set<string>()
   let cached: { root: string; pack: Awaited<ReturnType<typeof bundle>> } | undefined
-  return async (machine: string, root: string): Promise<string | null> => {
+  return async (
+    machine: string,
+    root: string,
+    configDir?: string,
+    dev = false,
+  ): Promise<string | null> => {
     let reason = "could not package mod"
     try {
-      if (cached?.root !== root || process.env.LASSO_DEV_MOD_DIR)
-        cached = { root, pack: await bundle(root) }
+      if (cached?.root !== root || dev) cached = { root, pack: await bundle(root) }
       const { digest, input } = cached.pack
       const run = async (mode: "probe" | "install") => {
         reason = `${mode} failed`
         const result = await call<{ code: number | null; stdout?: string }>("machine.exec", {
           on: machine,
-          argv: fromLoginShell(["python3", "-I", "-c", remote, digest, mode]),
+          argv: fromLoginShell([
+            "python3",
+            "-I",
+            "-c",
+            remote,
+            digest,
+            mode,
+            dev ? "dev" : "release",
+          ]),
+          ...(configDir !== undefined ? { env: { LASSO_SESSION_CONFIG: configDir } } : {}),
           timeout: mode === "probe" ? 15 : 20,
           ...(mode === "install" ? { input } : {}),
         })

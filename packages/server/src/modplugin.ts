@@ -31,7 +31,7 @@ async function syncedFromAccount(claudeDir: string): Promise<boolean> {
 }
 
 /** A user or account installation counts unless explicitly disabled. */
-export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
+async function pluginKey(claudeDir: string): Promise<string | undefined> {
   try {
     const installed = (await readJson(join(claudeDir, "plugins", "installed_plugins.json"))) as {
       plugins?: Record<string, ReadonlyArray<{ scope?: string }>>
@@ -42,27 +42,38 @@ export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
       )
       .map(([key]) => key)
     if (await syncedFromAccount(claudeDir)) keys.push("lasso@synced")
-    if (keys.length === 0) return false
+    if (keys.length === 0) return undefined
     const settings = (await readJson(join(claudeDir, "settings.json"))) as {
       enabledPlugins?: Record<string, boolean>
     } | null
-    return keys.some((key) => settings?.enabledPlugins?.[key] !== false)
+    return keys.find((key) => settings?.enabledPlugins?.[key] !== false)
   } catch {
-    return false
+    return undefined
   }
 }
 
+export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
+  return (await pluginKey(claudeDir)) !== undefined
+}
+
 export class ModPlugin {
-  private cached: { at: number; value: boolean } | undefined
+  private cached: { dir: string; at: number; value: string | undefined } | undefined
   constructor(private readonly options: ModPluginOptions = {}) {}
 
   async installed(): Promise<boolean> {
+    return (await this.key()) !== undefined
+  }
+
+  async key(configDir?: string): Promise<string | undefined> {
     const now = (this.options.now ?? Date.now)()
-    if (this.cached && now - this.cached.at < cacheMs) return this.cached.value
     const dir =
-      this.options.claudeDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
-    const value = await modPluginInstalled(dir)
-    this.cached = { at: now, value }
+      configDir ??
+      this.options.claudeDir ??
+      process.env.CLAUDE_CONFIG_DIR ??
+      join(homedir(), ".claude")
+    if (this.cached?.dir === dir && now - this.cached.at < cacheMs) return this.cached.value
+    const value = await pluginKey(dir)
+    this.cached = { dir, at: now, value }
     return value
   }
 }
