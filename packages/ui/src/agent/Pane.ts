@@ -24,7 +24,7 @@ import { type AppModel, shownWorld } from "../model.ts"
 import { AskCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { cx } from "../ui/cx.ts"
-import { ShareDialog } from "../share/ShareDialog.ts"
+import { ShareDialog, ShareHost } from "../share/ShareDialog.ts"
 import { PageView } from "./PageView.ts"
 import { Screen } from "./Screen.ts"
 import { Segmented } from "../ui/Segmented.ts"
@@ -237,7 +237,9 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
     selectedPage && opened
       ? ShareDialog(h, {
           key: JSON.stringify([page, selectedPage]),
+          onEmit: { Closed: () => undefined },
           props: {
+            mode: "trigger",
             page,
             id: selectedPage,
             title: opened.title,
@@ -264,6 +266,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
     .key(`pane-${page}`)
     .class("work relative flex min-h-0 min-w-0 flex-1 flex-col")
     .children(
+      selectedPage && ShareHost(h, { key: selectedPage, props: { page } }),
       phone &&
         h.nav
           .class("pane-switch flex flex-none border-b border-line bg-surface-deep")

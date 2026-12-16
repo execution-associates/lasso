@@ -21,6 +21,14 @@ const ready = {
 }
 const button = (name: string) => HtmlLocator.role("button", { name })
 describe("Share Page", () => {
+  it.effect("renders the pane modal independently of its strip trigger", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShareDialog, { ...props, mode: "modal" })
+      s.resolve(loadShares, ShareMessage.Loaded({ data: empty }))
+      s.expect(button("Share")).toBeAbsent()
+      s.expect(button("Close")).toExist()
+    }),
+  )
   it.effect("shows the saved audience and publication state before opening", () =>
     Effect.gen(function* () {
       for (const [visibility, status, label] of [

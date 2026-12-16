@@ -1,5 +1,5 @@
 import { shareErrors, shareErrorText } from "@lasso/protocol"
-import { Command, UiSchema, Subscription } from "@effect/ui"
+import { Component, Command, UiSchema, Subscription } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
@@ -155,9 +155,50 @@ export function shareRefresh(
   return { error: next === serverError(previous, id) ? error : next }
 }
 
+const pageProps = Schema.Struct({ page: S, id: S, title: S, address: B })
+const sharing = new EventTarget()
+const showShare = Command.make("share/show", { args: pageProps.fields }, (props) =>
+  Effect.sync(() => {
+    sharing.dispatchEvent(new CustomEvent("open", { detail: props }))
+    return Component.noop
+  }),
+)
+const HostMessage = UiSchema.TaggedEnum({ Show: { target: pageProps }, Hide: {} })
+export const ShareHost = Html.component({
+  name: "ShareHost",
+  props: Schema.Struct({ page: S }),
+  model: Schema.NullOr(pageProps),
+  message: HostMessage,
+  restore: false,
+}).make({
+  init: () => null,
+  subscriptions: ({ props }) => [
+    Subscription.make("share-open", props.page, (page) =>
+      Stream.fromEventListener<CustomEvent<typeof pageProps.Type>>(sharing, "open").pipe(
+        Stream.filter((e) => e.detail.page === page),
+        Stream.map((e) => HostMessage.Show({ target: e.detail })),
+      ),
+    ),
+  ],
+  update: { Show: ($, { target }) => $.set(target), Hide: ($) => $.set(null) },
+  view: (h, target) =>
+    h.div.class("contents").children(
+      target &&
+        ShareDialog(h, {
+          key: target.id,
+          props: { ...target, mode: "modal" },
+          onEmit: { Closed: () => HostMessage.Hide() },
+        }),
+    ),
+})
+const Events = UiSchema.TaggedEnum({ Closed: {} })
 export const ShareDialog = Html.component({
   name: "ShareDialog",
-  props: Schema.Struct({ page: S, id: S, title: S, address: B }),
+  props: Schema.Struct({
+    ...pageProps.fields,
+    mode: Schema.optionalKey(Schema.Literals(["trigger", "modal"])),
+  }),
+  events: Events,
   message: M,
   restore: false,
   model: Schema.Struct({
@@ -175,7 +216,7 @@ export const ShareDialog = Html.component({
 }).make({
   init: ($) =>
     $.set({
-      open: false,
+      open: $.props.mode === "modal",
       busy: "load",
       refreshing: false,
       error: "",
@@ -209,6 +250,15 @@ export const ShareDialog = Html.component({
       })
     },
     Open: ($) => {
+      if ($.props.mode === "trigger")
+        return $.run(
+          showShare.make({
+            page: $.props.page,
+            id: $.props.id,
+            title: $.props.title,
+            address: $.props.address,
+          }),
+        )
       const { data, busy } = $.model
       if (busy) return $.evolve({ open: true })
       if (!data)
@@ -224,7 +274,10 @@ export const ShareDialog = Html.component({
         error: serverError(data, $.props.id),
       })
     },
-    Close: ($) => $.evolve({ open: false }),
+    Close: ($) =>
+      $.props.mode === "modal"
+        ? $.evolve({ open: false }).emit(Events.Closed())
+        : $.evolve({ open: false }),
     Fail: ($, { error, refresh }) =>
       refresh && !$.model.refreshing ? $.model : $.evolve({ busy: "", refreshing: false, error }),
     Loaded: ($, { data }) => {
@@ -336,20 +389,22 @@ export const ShareDialog = Html.component({
             ? "Publishing…"
             : "Shared"
     const label = current ? `${state} · ${audience}` : m.error && !data ? "Check sharing" : "Share"
+    const trigger = h.button
+      .class(
+        "grid h-6 flex-none cursor-pointer place-items-center rounded-control border border-transparent px-2 text-12 hover:border-faint hover:text-accent",
+        current?.visibility === "public" || current?.status === "failed"
+          ? "text-warn"
+          : "text-muted",
+      )
+      .attr("type", "button")
+      .attr("id", triggerId)
+      .attr("aria-label", label)
+      .attr("aria-haspopup", "dialog")
+      .on("click", M.Open())
+      .children(label)
+    if (h.props.mode === "trigger") return trigger
     return h.div.class("contents").children(
-      h.button
-        .class(
-          "grid h-6 flex-none cursor-pointer place-items-center rounded-control border border-transparent px-2 text-12 hover:border-faint hover:text-accent",
-          current?.visibility === "public" || current?.status === "failed"
-            ? "text-warn"
-            : "text-muted",
-        )
-        .attr("type", "button")
-        .attr("id", triggerId)
-        .attr("aria-label", label)
-        .attr("aria-haspopup", "dialog")
-        .on("click", M.Open())
-        .children(label),
+      h.props.mode !== "modal" && trigger,
       Modal(h, {
         key: "share-" + h.props.id,
         triggerId,
@@ -378,7 +433,11 @@ export const ShareDialog = Html.component({
                 ? h.div.class("flex flex-col gap-2").children(
                     note(shareErrors.owner),
                     current &&
-                      Button(h, { kind: "danger", label: "Unshare", pending: m.busy === "remove" })
+                      Button(h, {
+                        kind: "danger",
+                        label: "Unshare",
+                        pending: m.busy === "remove",
+                      })
                         .disabled(busy)
                         .on("click", save("remove")),
                     current && settings,
