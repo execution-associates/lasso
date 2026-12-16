@@ -73,7 +73,7 @@ export interface ClaudeThemeDeps {
   readonly writeOn: (machine: string, body: string) => Promise<void>
   /** The person's own themes by id (themes.ts); the built-ins need none. */
   readonly themes?: { readonly get: (id: string) => ThemeFile | undefined }
-  /** omp's theme, which follows the same scheme and lasso theme (omp-theme.ts). */
+  /** omp uses both palettes, independently of the last reporting screen. */
   readonly omp?: OmpTheme | undefined
   readonly log?: (line: string) => void
 }
@@ -134,19 +134,22 @@ export class ClaudeTheme {
   async report(scheme: Scheme): Promise<void> {
     if ((await this.kv(schemeKey)) === scheme) return
     await this.setKv(schemeKey, scheme)
-    await this.sync()
+    await this.syncClaude()
   }
 
   /** Brings this machine (and every machine written on) in line with the choice and scheme. */
   async sync(): Promise<void> {
     try {
-      const scheme = await this.scheme()
-      await this.deps.omp?.sync(scheme, await this.themeOn(scheme))
+      await this.deps.omp?.sync(await this.themeOn("dark"), await this.themeOn("light"))
     } catch (error) {
       this.deps.log?.(
         `omp theme: ${error instanceof Error ? error.message : "could not be written"}`,
       )
     }
+    await this.syncClaude()
+  }
+
+  private async syncClaude(): Promise<void> {
     try {
       if ((await this.choice()) === "follow") {
         await this.writeLocal()
