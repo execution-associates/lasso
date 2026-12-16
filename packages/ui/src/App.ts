@@ -5298,11 +5298,11 @@ export const App = Html.component({
   },
 })
 
-/** Where a pane's page is: its agent's or its bot's route, while it is there. */
 /** The Library's index or one of its documents. */
 const isLibrary = (place: { readonly kind: string }) =>
   place.kind === "docs" || place.kind === "doc"
 
+/** Where a pane's page is: its agent's or its bot's route, while it is there. */
 const libraryPageRoute = (model: AppModel, page: string): AppRoute | null => {
   if (hostOf(model.world, page) === undefined) return null
   return page.startsWith("bot:") ? botRoute(page.slice(4)) : agentRoute(page)
