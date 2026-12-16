@@ -2713,3 +2713,15 @@ test("deleting an agent and forgetting a parked agent retire their page queues a
   expect(removed).toEqual(["board", "other"])
   expect(forgotten).toEqual(["board", "other"])
 })
+
+test("agent grants are revoked even when Page cleanup fails", async () => {
+  const { tool, registry, terminals, cwd } = await grantedWorld({
+    forgetPageState: async () => {
+      throw Error("cleanup failed")
+    },
+  })
+  terminals.push(terminal("t5", { cwd }))
+  await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
+  expect((await tool("delete_agent", { agent: "t5" })).error).toBe(true)
+  expect(registry.grants().some((g) => g.principal === "agent:t5")).toBe(false)
+})

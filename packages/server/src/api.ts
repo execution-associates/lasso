@@ -2174,9 +2174,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ agent, machine, folder }) => {
         const found = find(agent, machine)
         const closed = await close(found, folder === "delete")
+        await forgetGrants(gateway, found.address)
         await projects.release(found.address)
         await forgetOwner(found.name ?? found.address.replaceAll("/", "~"), ownerIdentity(found))
-        await forgetGrants(gateway, found.address)
         return { ...closed, closed: found.address, title: agentEntry(found).title }
       },
     }),
@@ -2667,9 +2667,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           !terminal(parked.address) &&
           (awaitingFleet.get(parked.address) ?? 0) <= parked.parkedMs
         ) {
-          await forgetOwner(parked.name ?? parked.address.replaceAll("/", "~"), ref)
           awaitingFleet.delete(parked.address)
           await forgetGrants(gateway, parked.address)
+          await forgetOwner(parked.name ?? parked.address.replaceAll("/", "~"), ref)
         }
         return { ok: true }
       },
