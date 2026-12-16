@@ -233,11 +233,20 @@ export function throughConnector(
 
 /** Only the engine's Messages requests enter here. Never forward the session's
  * login, proxy settings or compression to the gateway, even on a retry. `gateway`
- * is a lasso's address on this machine, or the way through its connector. */
+ * is an address on this machine that serves /llm (`lasso llm`, or lasso itself),
+ * or the way through lasso's connector. `fallback`, lasso's own address, takes
+ * the request instead when the first is down before it is sent. A request is
+ * sent once: a failure after sending may follow one the provider took. */
 export async function routeModel<
   E extends { url: string; init?: { body?: unknown } },
   R extends { value?: { status: number; headers?: Record<string, string> }; deny?: string },
->(gateway: string | Send<R>, models: ReadonlySet<string>, e: E, next: (event: E) => Promise<R>) {
+>(
+  gateway: string | Send<R>,
+  models: ReadonlySet<string>,
+  e: E,
+  next: (event: E) => Promise<R>,
+  fallback?: { readonly url: string; readonly up: () => Promise<boolean> },
+) {
   const body = e.init?.body
   if (!models.size || typeof body !== "string") return next(e)
   const match = /^(https?:\/\/[^/]+)(?:\/[^?]*)?(\/v1\/messages(?:\/count_tokens)?)(\?.*)?$/.exec(
@@ -261,11 +270,11 @@ export async function routeModel<
   let result
   try {
     if (typeof gateway === "string") {
-      result = await next({
-        ...e,
-        url: `${gateway}/llm${path}`,
-        init: { method: "POST", headers, body },
-      })
+      const ask = (base: string) =>
+        next({ ...e, url: `${base}/llm${path}`, init: { method: "POST", headers, body } })
+      const target =
+        fallback && fallback.url !== gateway && !(await fallback.up()) ? fallback.url : gateway
+      result = await ask(target).catch(() => undefined)
     } else {
       const { body: left, ...answer } = await gateway(path, headers, body)
       result = answer as unknown as R

@@ -225,6 +225,20 @@ granted to each caller.
     check, so `gateway-mode.ts` starts its sessions in bypass permissions
     mode: no auto mode notice holds them. A dialog herdr-core names no kind for takes Enter or Esc from
     its card (`press_dialog_key`); a permission or a question never does.
+  - `llm-service.ts`: the same gateway in its own process, `lasso llm`,
+    under `lasso-llm.service`, on `127.0.0.1:8381` (`LASSO_LLM_PORT`), so a
+    lasso restart or deploy never cuts a model's reply off. It reads the
+    database and settings beside lasso, as a dev server does, and runs
+    lasso's local guard on every request. Lasso checks its `/healthz` every
+    5 s, which names the database it reads; while it answers with lasso's own, a session started or resumed
+    on this machine on a gateway model gets its address as
+    `ANTHROPIC_BASE_URL`, and every local agent gets it as `LASSO_LLM_URL`,
+    where the mod sends a routed subagent's model (an Astra reviewer),
+    and sends it to lasso's own `/llm` when its `/healthz` does not answer
+    just before; a request is sent once, never again after a failure. Without the
+    unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
+    restarts it only when the sum of its bundle (`dist/llm-service.js`) or
+    of `/etc/lasso.env` changed; `install-release.sh` restarts it with lasso.
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.
@@ -1099,7 +1113,7 @@ binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
 ```sh
 sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
 sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
-sudo deploy/host/install-host.sh --service   # also lasso.service itself and lasso-tap.service, from deploy/host/*.service.in
+sudo deploy/host/install-host.sh --service   # also lasso.service itself, lasso-tap.service and lasso-llm.service, from deploy/host/*.service.in
 /usr/local/lib/lasso/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso/install-release.sh --force   # reinstall what current names
