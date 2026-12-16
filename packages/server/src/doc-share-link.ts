@@ -12,7 +12,7 @@ interface GuestFrame {
   level: string
   data: string
   id: string
-  peer: number
+  peer?: number
   clock: number
 }
 
@@ -55,9 +55,18 @@ export class DocShareLink {
         ws.send(
           JSON.stringify({ type: "doc", data: Buffer.from(message).toString("base64"), snapshot }),
         )
+        // Only lasso's own snapshot or an acknowledged edit proves the link
+        // works. Guest frames arrive regardless and must not reset the backoff.
+        if (snapshot) this.failures = 0
         snapshot = false
       },
     }
+    // The DO has at most one unacknowledged edit. Keep a single pending
+    // cursor per connection and one viewer list while a database write waits.
+    const pending = new Map<number | "presence" | "edit", GuestFrame>()
+    // Shares disconnects this link on access changes. Only cursor reads
+    // use this cache. Writes always recheck the grant in the Doc queue.
+    const grants = new Map<string, string>()
     let queue = Promise.resolve()
     ws.onopen = () => {
       if (this.ws !== ws) return
@@ -66,21 +75,50 @@ export class DocShareLink {
     }
     ws.onmessage = (event) => {
       if (typeof event.data !== "string" || event.data.length > 6 * 1024 * 1024) return ws.close()
+      let frame: GuestFrame
+      try {
+        frame = JSON.parse(event.data)
+      } catch {
+        return ws.close()
+      }
+      if (frame?.type !== "doc" && frame?.type !== "presence") return
+      const key = frame.type === "presence" ? "presence" : (frame.peer ?? "edit")
+      if (
+        typeof key === "number" &&
+        (!Number.isSafeInteger(key) ||
+          key < 0 ||
+          key > 0xffffffff ||
+          typeof frame.data !== "string" ||
+          frame.data.length > 22000)
+      )
+        return
+      if (typeof key !== "number" && key !== "presence" && key !== "edit") return ws.close()
+      const queued = pending.has(key)
+      if (queued && key === "edit") return ws.close()
+      if (
+        !queued &&
+        typeof key === "number" &&
+        pending.size >= 512 &&
+        !peer.data.presence?.published.has(key)
+      )
+        return
+      pending.set(key, frame)
+      if (queued) return
       queue = queue
         .then(async () => {
+          const m = pending.get(key)!
+          pending.delete(key)
           if (this.ws !== ws || peer.data.stopping) return
-          const m: GuestFrame = JSON.parse(event.data)
           if (m.type === "presence") {
             const viewers = await recordViewers(this.db, this.target.slug, m.viewers)
             if (this.ws === ws) this.viewers = viewers
             return
           }
-          if (m.type !== "doc") return
-          this.failures = 0
-          const ok = await this.receive(m, peer)
+          const ok = await this.receive(m, peer, grants)
           if (this.ws !== ws || ok === undefined) return
           ws.send(JSON.stringify({ type: "docAck", id: m.id, ok }))
-          if (!ok) {
+          if (ok) this.failures = 0
+          else {
             // Rejoin through the normal snapshot + pending delta barrier.
             await this.sockets.close(peer)
             if (this.ws !== ws) return
@@ -119,7 +157,7 @@ export class DocShareLink {
       config.people[email] === level
     )
   }
-  private async receive(m: GuestFrame, peer: DocSocketLike) {
+  private async receive(m: GuestFrame, peer: DocSocketLike, grants: Map<string, string>) {
     if (typeof m.data !== "string" || typeof m.email !== "string" || typeof m.id !== "string")
       return false
     const bytes = Buffer.from(m.data, "base64")
@@ -128,14 +166,19 @@ export class DocShareLink {
     const payload = bytes.subarray(1)
     if (bytes[0] === frameAwareness) {
       if (
+        (m.level !== "edit" && m.level !== "view") ||
+        typeof m.peer !== "number" ||
         !Number.isSafeInteger(m.peer) ||
         m.peer < 0 ||
         m.peer > 0xffffffff ||
         !Number.isSafeInteger(m.clock) ||
-        m.clock < 1 ||
-        !(await this.allowed(m.email, m.level, peer))
+        m.clock < 1
       )
         return
+      if (grants.get(m.email) !== m.level) {
+        if (!(await this.allowed(m.email, m.level, peer))) return
+        grants.set(m.email, m.level)
+      }
       let cursor: Uint8Array
       try {
         cursor = stampGuestAwareness(payload, m.email, m.peer, m.clock)

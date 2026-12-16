@@ -200,6 +200,9 @@ export class DocSockets {
             else published.delete(id)
           }
           const frame = framed(frameAwareness, encodeAwarenessUpdate(state, accepted))
+          // The DO assigns a fresh id to every socket. A departure is final,
+          // so retain no relay clock after serializing its tombstone.
+          if (data.relay) for (const id of removed) state.meta.delete(id)
           for (const peer of peers) {
             if (peer !== socket && !peer.data.pending && this.level(peer) !== "none")
               send(peer, frame)
@@ -212,9 +215,16 @@ export class DocSockets {
       presence.since = now
       presence.count = 0
     }
-    if (++presence.count > (data.relay ? awarenessRate * 64 : awarenessRate)) return
+    if (!data.relay && ++presence.count > awarenessRate) return
     try {
       applyAwarenessUpdate(presence.state, payload, socket)
+      // A coalesced departure can be the first frame for this id. Yjs
+      // records a clock without emitting a removal event in that case.
+      if (data.relay && presence.state.meta.size > presence.state.states.size + 1) {
+        for (const id of presence.state.meta.keys())
+          if (id !== presence.state.clientID && !presence.state.states.has(id))
+            presence.state.meta.delete(id)
+      }
       if (presence.state.meta.size > (data.relay ? 1025 : 9))
         stop(socket, 1009, "too many awareness clients")
     } catch {
