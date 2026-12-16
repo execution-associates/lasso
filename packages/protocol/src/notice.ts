@@ -122,6 +122,13 @@ export function agentNotice(terminal: Terminal): { kind: PushKind; notice: Notic
   return undefined
 }
 
+/**
+ * The page an ask's notification opens: Now, at that ask's card. The page
+ * reads `ask` once it loads, and opens the card in Now's carousel or the
+ * Inbox's (App.ts, `openAsk`).
+ */
+export const askLink = (id: string): string => `/now?ask=${encodeURIComponent(id)}`
+
 /** The part of an ask a notice reads. */
 export interface NoticeAsk extends InboxAsk {
   readonly question: string
@@ -167,7 +174,7 @@ export function inboxNotice(
           title: `${ask.agent.title ?? "An agent"} asks`,
           body: ask.question,
           tag,
-          url: ask.agent.page ?? "/",
+          url: askLink(ask.id),
         },
       }
     }
@@ -177,7 +184,7 @@ export function inboxNotice(
         title: ask.bot,
         body: ask.question,
         tag,
-        url: `/bot/${encodeURIComponent(ask.bot)}`,
+        url: askLink(ask.id),
       },
     }
   }

@@ -1087,7 +1087,8 @@ folder). Everything else is the server's page.
   needs the Developer ID signature (an ad-hoc signed debug build is refused);
   the notification plugin's NSUserNotification no longer reaches Notification
   Center there. Windows and Linux use the plugin. Clicking a notification
-  opens its item's page (`url`) on the server. Closing the window hides it to
+  opens its item's page (`url`) on the server; an ask's is Now with the
+  Inbox's carousel open at that ask (`askLink`, `/now?ask=<id>`). Closing the window hides it to
   the tray, so the page keeps running and notifying; Quit (tray, ⌘Q) ends it.
   `agent_notify` and `bot_recovered` are not Inbox items, so they reach phones
   and browsers only. A raised notification is not withdrawn when its item
@@ -1177,7 +1178,8 @@ taken), and its home-screen name is Lasso.
   browser: an `apns` subscription in chat's notifier, with its kinds in
   Settings › Notifications, behind the same `PushGate` (only what is in the
   Inbox, in `notice.ts`'s words, its tag as the collapse id). A tap opens the
-  notice's page on the lasso that sent it; when its thing leaves the Inbox a
+  notice's page on the lasso that sent it, an ask's at its card in Now's
+  carousel (`askLink`); when its thing leaves the Inbox a
   silent push removes it. The server sends nothing until the four
   `LASSO_APNS_*` settings are set (Settings › Server › Notifications); the key
   may be a reference, such as the `LASSO_APNS_KEY_P8` field of the 1Password
