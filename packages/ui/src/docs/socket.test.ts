@@ -381,3 +381,56 @@ it("backs off with jitter across repeated handshakes until a connection stays he
     original.mockRestore()
   }
 })
+
+it("keeps offline edits after leaving the Doc until they reach the server, and warns before unload", () => {
+  const { socket, ready, reset } = start()
+  socket.hello("edit")
+  socket.receive(Y.encodeStateAsUpdate(server))
+  const [doc] = ready.mock.calls[0]!
+  socket.close()
+  doc.getXmlFragment("rich").insert(1, [new Y.XmlText("offline")])
+  const unload = () => {
+    const event = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(unload()).toBe(true)
+  // Back to the Docs index before lasso is reachable again.
+  stop!()
+  stop = undefined
+  expect(doc.isDestroyed).toBe(false)
+  expect(reset).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(500)
+  const next = sockets[1]!
+  next.hello("edit")
+  next.receive(Y.encodeStateAsUpdate(server))
+  for (const bytes of next.writes()) Y.applyUpdate(server, bytes.subarray(1))
+  expect(server.getXmlFragment("rich").toString()).toBe("firstoffline")
+  expect(unload()).toBe(false)
+  vi.advanceTimersByTime(2000)
+  expect(next.readyState).toBe(3)
+  expect(doc.isDestroyed).toBe(true)
+  vi.advanceTimersByTime(60_000)
+  expect(sockets).toHaveLength(2)
+})
+
+it("opening the Doc again picks up the replica that still holds offline edits", () => {
+  const { socket, ready } = start()
+  socket.hello("edit")
+  socket.receive(Y.encodeStateAsUpdate(server))
+  const [doc] = ready.mock.calls[0]!
+  socket.close()
+  doc.getXmlFragment("rich").insert(1, [new Y.XmlText("offline")])
+  stop!()
+  const again = { ready: vi.fn<Parameters<typeof connectDoc>[1]["ready"]>(), status: vi.fn(), reset: vi.fn() }
+  stop = connectDoc("a", again)
+  expect(again.ready.mock.calls[0]![0]).toBe(doc)
+  expect(again.status).toHaveBeenLastCalledWith("offline")
+  expect(sockets).toHaveLength(1)
+  const next = reconnect("edit")
+  expect(next).toBe(sockets[1])
+  for (const bytes of next.writes()) Y.applyUpdate(server, bytes.subarray(1))
+  expect(server.getXmlFragment("rich").toString()).toBe("firstoffline")
+  expect(again.ready).toHaveBeenCalledTimes(1)
+  expect(again.status).toHaveBeenLastCalledWith("")
+})
