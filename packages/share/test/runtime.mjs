@@ -18,6 +18,35 @@ export class Share extends Base {
     return this.clock ?? Date.now()
   }
   async fetch(req) {
+    if (req.headers.has("test-stats")) {
+      if (!this.active)
+        return Response.json({ active: false, slug: !!this.ctx.storage.kv.get("slug") })
+      const count = (table) => this.ctx.storage.sql.exec(`SELECT count(*) n FROM ${table}`).one().n
+      return Response.json({
+        active: true,
+        sessions: count("sessions"),
+        capabilities: count("capabilities"),
+        usage: count("usage"),
+      })
+    }
+    if (req.headers.has("test-early")) {
+      const headers = new Headers(req.headers)
+      headers.set("content-length", String(26 * 1024 * 1024))
+      const request = {
+        headers,
+        method: req.method,
+        url: req.url,
+        get body() {
+          throw new Error("body accessed")
+        },
+      }
+      try {
+        await this.signer.admin(request)
+        return new Response(null, { status: 401 })
+      } catch (error) {
+        return error instanceof Response ? error : new Response(null, { status: 500 })
+      }
+    }
     if (req.headers.has("test-drop")) {
       for (const ws of this.ctx.getWebSockets("guest")) ws.close(4000)
       return new Response(null, { status: 204 })

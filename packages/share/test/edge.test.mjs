@@ -33,8 +33,8 @@ test("signature binds method, path, timestamp and bytes, survives delete and rej
   ])
     assert.equal((await x.fetch(url, bad)).status, 401)
   assert.equal((await x.fetch("/_lasso/api/b/delete", request)).status, 401)
-  for (const other of [url + "?a=1", "/_lasso/api/a/signout", "https://solo.test" + url])
-    assert.equal((await x.fetch(other, request)).status, 401)
+  for (const endpoint of [url + "?a=1", "/_lasso/api/a/signout", "https://solo.test" + url])
+    assert.equal((await x.fetch(endpoint, request)).status, 401)
   assert.deepEqual(
     await Promise.all([1, 2].map(async () => (await x.fetch(url, request)).status)).then((v) =>
       v.toSorted(),
@@ -349,6 +349,7 @@ test("link requests require JSON or form and same origin, and group IPv6 by /64"
   await until(() => x.mail.length)
   assert.equal(x.mail.length, 1)
 })
+const counts = (r) => r.results.map((s) => s.accepted)
 async function clock(t) {
   const x = await local(t),
     { base } = await x.setup("clock"),
@@ -366,7 +367,6 @@ test("sliding event and state windows survive device rotation", async (t) => {
   const run = await clock(t),
     events = { op: "event", count: 40 },
     read = { op: "get", count: 200 }
-  const counts = (r) => r.results.map((s) => s.accepted)
   assert.deepEqual(counts(await run(0, events, read)), [40, 200])
   assert.deepEqual(counts(await run(30000, events, read)), [20, 100])
   assert.deepEqual(counts(await run(59999, events, read)), [0, 0])
@@ -486,4 +486,49 @@ test("manifest rules reject invalid shapes before staging and ranges stream non-
     (await x.fetch(root + "index.html", { headers: { range: "bytes=1-3" } })).status,
     200,
   )
+})
+test("unknown shares, stateless browsing and early rejection do not allocate viewer rows", async (t) => {
+  const x = await local(t),
+    stats = async () => (await x.fetch("/read/", { headers: { "test-stats": "1" } })).json()
+  await x.fetch("/read/")
+  assert.deepEqual(await stats(), { active: false, slug: false })
+  const path = "/_lasso/api/read/blob/" + sha("x"),
+    request = x.signed(path, "x")
+  request.headers["test-early"] = "1"
+  assert.equal((await x.fetch(path, request)).status, 413)
+  request.headers["x-lasso-signature"] = "0".repeat(64)
+  assert.equal((await x.fetch(path, request)).status, 401)
+  const { base } = await x.setup("read", { visibility: "public" })
+  await x.publish("read")
+  await x.fetch(base)
+  const ws = await x.guest(base, "")
+  await ws.next("hello")
+  assert.deepEqual(await stats(), { active: true, sessions: 0, capabilities: 0, usage: 0 })
+})
+test("removing a guest forgets private data, and only 256 KiB is inlined", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("data")
+  await x.publish("data")
+  const a = await x.guest(base, await x.login("data")),
+    hello = await a.next("hello")
+  for (const key of ["ls:a", "ls:b"])
+    assert.ok((await state(a, { scope: "mine", op: "set", key, value: "x".repeat(140000) })).ok)
+  const doc = await (await x.fetch(base + "_p/" + hello.token + "/index.html")).text()
+  const snapshot = JSON.parse(doc.match(/window\.__lassoStorage=(.*);\n/)[1])
+  assert.equal(snapshot.entries.length, 1)
+  assert.equal(snapshot.omitted.length, 1)
+  await x.setup("data", { people: {} })
+  await x.setup("data")
+  const again = await x.guest(base, await x.login("data"))
+  assert.deepEqual((await state(again, { scope: "mine", op: "keys" })).keys, [])
+})
+test("a full shared byte budget leaves mine available", async (t) => {
+  const run = await clock(t),
+    value = "a".repeat(256 * 1024 - 2)
+  const r = await run(
+    0,
+    { scope: "shared", link: true, rev: 1, count: 41, distinct: true, value },
+    { value },
+  )
+  assert.deepEqual(counts(r), [40, 1])
 })
