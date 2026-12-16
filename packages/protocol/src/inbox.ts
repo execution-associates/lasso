@@ -34,6 +34,12 @@ export const attention = (terminal: Terminal): Attention => {
 
 export const isBot = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "bot"
 
+/** The running program, the harness lasso launched, or the stream it attached. */
+export const isOmpAgent = (terminal: Pick<Terminal, "program" | "labels">): boolean =>
+  terminal.program === "omp" ||
+  terminal.labels["lasso.harness"] === "omp" ||
+  terminal.labels["lasso.ompStream"] === "1"
+
 /** The programs that are coding agents, by their process name: Claude Code and Oh My Pi. */
 export const agentPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
 

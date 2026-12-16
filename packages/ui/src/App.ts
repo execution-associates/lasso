@@ -7,6 +7,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
   inboxTag,
+  isOmpAgent,
   lassoThemeFonts,
   type Parked,
   type Terminal,
@@ -206,7 +207,6 @@ import {
   botViewKey,
   botViewOf,
   chatPrograms,
-  isOmpAgent,
 } from "./model.ts"
 import {
   emptyLive,
