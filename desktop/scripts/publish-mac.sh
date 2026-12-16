@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Run ON TITAN once lasso's release v<version> exists (the wrap skill does):
+# Run ON TITAN once lasso's tag v<version> is pushed (the wrap skill does):
 # build, sign and notarize the Mac app on the Mac (release-mac.sh, over ssh),
-# attach its DMG and update archive to that release, and add the Mac to the
+# attach its DMG and update archive to that release once it exists, and add the Mac to the
 # release's latest.json, which the release workflow's desktop job wrote for
 # Windows and Linux. The updater in every copy reads
 # releases/latest/download/latest.json.
@@ -9,7 +9,7 @@
 #   desktop/scripts/publish-mac.sh [version] [--no-upload]
 #
 # The version defaults to package.json's. --no-upload stops after copying the
-# files to desktop/dist/. It ends with check-mac.sh, so it fails unless the
+# files to desktop/dist/. It ends with check-mac.sh and mark-latest.sh, so it fails unless the
 # release carries the Mac app. Only one run builds on the Mac at a time
 # (mac_lock in lib.sh); another waits for it. No runner on the Mac listens to GitHub: lasso's repo
 # is public, and a fork's workflow must never reach a logged-in Mac.
@@ -26,10 +26,6 @@ for a in "$@"; do
 done
 [ -n "$VERSION" ] || VERSION="$(jq -r .version "$ROOT/package.json")"
 TAG="v$VERSION"
-if [ "$UPLOAD" = 1 ]; then
-  gh release view "$TAG" --repo "$REPO" >/dev/null || { echo "no release $TAG on $REPO yet" >&2; exit 1; }
-fi
-
 mac_lock
 sync_mac
 # fnox decrypts with the Mac's ssh key.
@@ -38,11 +34,20 @@ ssh "$MAC" "set -o pipefail; $MAC_ENV FNOX_AGE_KEY_FILE=\$HOME/.ssh/id_ed25519; 
 OUT="$ROOT/desktop/dist"
 rm -rf "$OUT" && mkdir -p "$OUT"
 rsync -a "$MAC:$REMOTE/desktop/dist/" "$OUT/"
+mac_unlock
 # The same DMG under a name without the version, so the download link the
 # README uses, releases/latest/download/Lasso.dmg, always reaches the newest.
 cp "$OUT/Lasso-$VERSION.dmg" "$OUT/Lasso.dmg"
 echo "copied to $OUT"
 [ "$UPLOAD" = 1 ] || exit 0
+
+# A wrap starts this as soon as the tag is pushed, so the build overlaps the
+# release workflow; the release itself may not exist yet.
+for _ in $(seq 1 60); do
+  gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 && break
+  sleep 20
+done
+gh release view "$TAG" --repo "$REPO" >/dev/null || { echo "no release $TAG on $REPO after 20 minutes" >&2; exit 1; }
 
 files=("$OUT/Lasso-$VERSION.dmg" "$OUT/Lasso.dmg")
 if [ -f "$OUT/Lasso.app.tar.gz" ]; then
@@ -80,3 +85,4 @@ fi
 gh release upload "$TAG" "${files[@]}" --clobber --repo "$REPO"
 echo "attached to $REPO $TAG"
 "$(dirname "$0")/check-mac.sh" "$VERSION"
+"$(dirname "$0")/mark-latest.sh" "$VERSION"

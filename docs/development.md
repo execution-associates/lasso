@@ -912,7 +912,10 @@ Rust, WebKitGTK). Releases:
   a keychain made for the run), notarized with the App Store Connect key and
   stapled; then the DMG, signed, notarized and stapled too. It attaches
   `Lasso-<version>.dmg`, `Lasso.dmg` and the update archive, and adds the
-  Mac to the release's `latest.json` once it names Windows and Linux. The wrap skill runs it. No GitHub
+  Mac to the release's `latest.json` once it names Windows and Linux. The wrap skill runs it. The release
+  workflow creates each release without marking it Latest; `desktop/scripts/mark-latest.sh` (which
+  publish-mac.sh ends with) marks it once the DMG, the Windows and Linux installers and a `latest.json`
+  naming every platform are attached, so `releases/latest/download/` links never 404. No GitHub
   runner reaches the Mac: the repository is public.
 
 ## The iPhone app
