@@ -409,6 +409,32 @@ test("the tick: a bot lasso was asked to restart is not alerted while it comes b
   expect(w.pushed).toEqual(["bot_down:tester is gone"])
 })
 
+test("the tick: a down bot restarted that fails again is pushed again, its outage unbroken", async () => {
+  let asked: number | undefined
+  const w = await world(() => asked)
+  const hook = await w.alerts.createChannel({ kind: "webhook", secrets: { url: `${base}/again` } })
+  await w.alerts.updateSettings({ channels: [hook.id] })
+  w.terminals.push(botTerminal("tester"))
+  await w.tick()
+  w.terminals.length = 0
+  await w.tick()
+  await w.tick(125_000)
+  expect(w.pushed).toEqual(["bot_down:tester is gone"])
+  // Restart pressed: starting, out of the Inbox, its push closed.
+  asked = w.advance(0)
+  await w.tick()
+  expect((await w.alerts.stateOf("tester"))?.state).toBe("starting")
+  // It never came back: past the grace it is gone again, back in the Inbox, and pushed.
+  hits.length = 0
+  await w.tick(180_000)
+  expect((await w.alerts.stateOf("tester"))?.down).toBe(true)
+  expect(w.pushed).toEqual(["bot_down:tester is gone", "bot_down:tester is gone"])
+  // Its channels heard of one outage, not two.
+  expect(hits.filter((one) => one.path === "/again")).toEqual([])
+  await w.tick()
+  expect(w.pushed.length).toBe(2)
+})
+
 test("the tick: a delivery is retried, and its error stored scrubbed", async () => {
   const w = await world()
   const secret = "retry-secret-path"

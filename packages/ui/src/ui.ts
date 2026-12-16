@@ -99,6 +99,15 @@ export const MoreButton = <M>(
     .on("click", ({ x, y }) => open(x, y))
     .children(Dots(h))
 
+/** Search, as ⌘K: a phone's way to the palette, in Now's app bar. */
+export const SearchButton = (h: Html.H<AppMessage>) =>
+  h.button
+    .class("search-open", buttonClass("icon"))
+    .attr("type", "button")
+    .attr("aria-label", "Search")
+    .on("click", AppMessage.OpenedPalette())
+    .children(Icon(h, "search"))
+
 /** A plus drawn in CSS, for "New agent". */
 export const Plus = <M>(h: Html.H<M>) => h.span.class("plus").attr("aria-hidden", "true")
 

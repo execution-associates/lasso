@@ -1053,14 +1053,5 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
           ),
           tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
         ),
-      // Search, as ⌘K: an icon, narrower than the tabs.
-      h.button
-        .class(
-          "tabbar-search flex min-h-touch-2 flex-none cursor-pointer items-center justify-center border-l border-line px-4 text-muted hover:text-strong",
-        )
-        .attr("type", "button")
-        .attr("aria-label", "Search")
-        .on("click", AppMessage.OpenedPalette())
-        .children(Icon(h, "search")),
     )
 }

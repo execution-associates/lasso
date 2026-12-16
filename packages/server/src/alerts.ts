@@ -25,7 +25,7 @@ import type { Db } from "@lasso/chat-server/pg"
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
-import type { Fleet } from "@lasso/protocol"
+import { stillFailing, type Fleet } from "@lasso/protocol"
 
 // ---- settings ---------------------------------------------------------------
 
@@ -1555,15 +1555,32 @@ export class Alerts {
         const h = evalHealth(await this.signals(r, cfg, fleet, now))
         const held = isHeld(r.hold_until, now)
         // Read, step and save as one step, so a transition is made, and sent, once.
-        const { next, event } = await this.db.tx(async () => {
+        const { next, event, before } = await this.db.tx(async () => {
           const prev = await this.stateOf(r.name)
           // The first sighting is a baseline: nothing is sent about the past.
           const base = prev ?? { ...blankState(r.name), state: h.state, since: iso(now) }
           const stepped = stepAlert(base, h, held, cfg, now)
           if (!prev || JSON.stringify(stepped.state) !== JSON.stringify(prev))
             await this.saveState(stepped.state)
-          return { next: stepped.state, event: stepped.event }
+          return { next: stepped.state, event: stepped.event, before: prev }
         })
+        // A down bot left the Inbox while it restarted or looked well, which
+        // closed its push; failing again, it is back in the Inbox and pushed
+        // again, though its outage never ended and nothing goes to channels.
+        if (
+          !event &&
+          next.down &&
+          before?.down === true &&
+          !stillFailing(before.state) &&
+          stillFailing(next.state) &&
+          cfg.enabled &&
+          cfg.mode !== "off" &&
+          g.push &&
+          this.deps.push
+        ) {
+          const ev = this.eventFor(r, { ...next, down_reason: next.reason }, "down", now, g)
+          void this.track(this.deps.push("bot_down", noticeOf(ev)).catch(() => 0))
+        }
         if (event) {
           this.log(`alerts: ${r.name} ${event} (${h.state}): ${h.reason ?? ""}`)
           const ev = this.eventFor(r, next, event, now, g)

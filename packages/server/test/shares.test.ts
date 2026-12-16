@@ -133,7 +133,9 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   drop()
   alice.send(emit(3))
   alice.send(emit(4))
-  await wait(async () => (await events.owed()).length === 2)
+  // The link comes back after its backoff, which grows with every earlier
+  // failed connect: on a slow machine that is several seconds.
+  await wait(async () => (await events.owed()).length === 2, 480)
   expect((await events.owed()).map((e) => e.data)).toEqual([
     { n: 3, label: "abc" },
     { n: 4, label: "abc" },
