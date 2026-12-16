@@ -75,7 +75,7 @@ const paceText = (limit: UsageLimit, elapsed: number): string => {
     const projected =
       elapsed >= 10 ? Math.min(999, Math.round((limit.percent / elapsed) * 100)) : null
     return projected !== null
-      ? `Ahead of pace: on track for ${projected}% at reset`
+      ? `Ahead of pace: ${elapsed}% through, on track for ${projected}% at reset`
       : `Ahead of pace: ${limit.percent}% used at ${elapsed}% through`
   }
   return `On pace: ${elapsed}% through the window`
