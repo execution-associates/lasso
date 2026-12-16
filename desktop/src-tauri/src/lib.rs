@@ -19,6 +19,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WindowEvent}
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+#[cfg(target_os = "macos")]
+mod mac_notify;
+
 const MAIN: &str = "main";
 /// How many servers the connect page offers again.
 const RECENT: usize = 8;
@@ -134,7 +137,8 @@ fn grant(app: &AppHandle, origin: &Url) -> Result<(), String> {
         .window(MAIN)
         .permission("notification:default")
         .permission("allow-desktop-info")
-        .permission("allow-switch-server");
+        .permission("allow-switch-server")
+        .permission("allow-notify");
     app.add_capability(capability).map_err(|e| e.to_string())?;
     granted.push(key);
     Ok(())
@@ -153,7 +157,7 @@ fn show(app: &AppHandle) {
 }
 
 /// Opens `path` on the current server, or the connect page when there is none.
-fn open_path(app: &AppHandle, path: &str) {
+pub(crate) fn open_path(app: &AppHandle, path: &str) {
     let current = app.state::<State>().saved.lock().unwrap().current.clone();
     let Some(window) = main_window(app) else {
         return;
@@ -243,6 +247,27 @@ fn desktop_info(app: AppHandle) -> Info {
     Info {
         version: app.package_info().version.to_string(),
         platform: std::env::consts::OS,
+    }
+}
+
+/// Raises one notification for the page; a click opens `url` on the server.
+/// macOS gets it through UserNotifications (mac_notify.rs), the others
+/// through the notification plugin, whose click `on_action` in `run` handles.
+#[tauri::command]
+#[cfg_attr(target_os = "macos", allow(unused_variables))]
+fn notify(app: AppHandle, title: String, body: String, url: Option<String>, tag: Option<String>) {
+    #[cfg(target_os = "macos")]
+    mac_notify::notify(&title, &body, url.as_deref(), tag.as_deref());
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        // The plugin has no tags: a notice that changes comes as a new one.
+        let _ = tag;
+        let mut builder = app.notification().builder().title(title).body(body);
+        if let Some(url) = url {
+            builder = builder.extra("url", url);
+        }
+        let _ = builder.show();
     }
 }
 
@@ -373,6 +398,18 @@ fn on_deep_link(app: &AppHandle, urls: &[Url]) {
     }
 }
 
+/// The page a clicked notification opens: the `url` the page stored on it
+/// (an Inbox item's page, like /agent/t7), for a click on the notification
+/// itself. Its buttons and dismissals open nothing.
+fn clicked_path(
+    action: &str,
+    extra: &std::collections::HashMap<String, serde_json::Value>,
+) -> Option<String> {
+    (action == "tap")
+        .then(|| extra.get("url")?.as_str().map(str::to_owned))
+        .flatten()
+}
+
 /// Checks for a new version at launch and every six hours, and installs it;
 /// it runs from the next launch on.
 fn updates(app: &AppHandle) {
@@ -425,7 +462,8 @@ pub fn run() {
             connect,
             forget,
             desktop_info,
-            switch_server
+            switch_server,
+            notify
         ])
         .setup(|app| {
             let file = app.path().app_config_dir()?.join("servers.json");
@@ -449,6 +487,21 @@ pub fn run() {
                     on_deep_link(&handle, &urls);
                 }
             }
+            {
+                use tauri_plugin_notification::NotificationExt;
+                let clicks = handle.clone();
+                app.notification().on_action(move |performed| {
+                    let path = performed
+                        .notification()
+                        .and_then(|n| clicked_path(performed.action_id(), n.extra()));
+                    if let Some(path) = path {
+                        let app = clicks.clone();
+                        let _ = clicks.run_on_main_thread(move || open_path(&app, &path));
+                    }
+                })?;
+            }
+            #[cfg(target_os = "macos")]
+            mac_notify::init(&handle);
             updates(&handle);
             Ok(())
         })
@@ -479,6 +532,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_opens_the_page_the_notification_names() {
+        let extra = std::collections::HashMap::from([(
+            "url".to_owned(),
+            serde_json::Value::from("/agent/t7"),
+        )]);
+        assert_eq!(clicked_path("tap", &extra).as_deref(), Some("/agent/t7"));
+        assert_eq!(clicked_path("dismiss", &extra), None);
+        assert_eq!(clicked_path("tap", &Default::default()), None);
+    }
 
     #[test]
     fn origins() {

@@ -850,21 +850,25 @@ folder). Everything else is the server's page.
 
 - **What a page may ask of it.** The window's page is remote, so the app adds
   a capability at runtime for the chosen server's origin only (`grant` in
-  `src-tauri/src/lib.rs`): notifications and the `desktop_info` and
-  `switch_server` commands. The connect page alone may call `servers`,
+  `src-tauri/src/lib.rs`): notifications and the `desktop_info`,
+  `switch_server` and `notify` commands. The connect page alone may call `servers`,
   `connect` and `forget` (`capabilities/connect.json`). `build.rs` gives each
   app command its own permission.
 - **Notifications.** A webview has no service worker, so Web Push cannot
   reach it. The UI raises the Inbox itself there (`packages/ui/src/desktop.ts`):
   each Inbox item that entered after the page opened, of a kind chosen for
   "This app" in Settings › Notifications (kept in the page's local storage),
-  in `inboxNotice`'s words, while the window is not focused. Closing the
-  window hides it to the tray, so the page keeps running and notifying; Quit
-  (tray, ⌘Q) ends it. `agent_notify` and `bot_recovered` are not Inbox items,
-  so they reach phones and browsers only. A raised notification is not
-  withdrawn when its item leaves the Inbox, and clicking one brings the app
-  forward without opening the item (the notification plugin's desktop side
-  does neither).
+  in `inboxNotice`'s words, while the window is not focused, through the
+  app's `notify` command. On macOS that posts through UserNotifications
+  (`src-tauri/src/mac_notify.rs`), which asks for leave once at launch and
+  needs the Developer ID signature (an ad-hoc signed debug build is refused);
+  the notification plugin's NSUserNotification no longer reaches Notification
+  Center there. Windows and Linux use the plugin. Clicking a notification
+  opens its item's page (`url`) on the server. Closing the window hides it to
+  the tray, so the page keeps running and notifying; Quit (tray, ⌘Q) ends it.
+  `agent_notify` and `bot_recovered` are not Inbox items, so they reach phones
+  and browsers only. A raised notification is not withdrawn when its item
+  leaves the Inbox.
 - **Links.** A link that opens a new window goes to the default browser.
   `lasso://<path>` opens that path on the current server, and only there:
   a link that would leave the server opens its root (`on_server`). The window reports
