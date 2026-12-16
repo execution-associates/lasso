@@ -19,6 +19,8 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
     frame,
     { page: "agent", id: "abc", title: "Report", secret: "good", url: "/api/pages/agent/abc" },
     emit,
+    undefined,
+    { role: "owner", name: "person@example.org" },
   )
   const send = (data: unknown, from: Window = source) =>
     window.dispatchEvent(new MessageEvent("message", { source: from, data }))
@@ -35,7 +37,7 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
       secret: "good",
       lasso: 1,
       type: "hello",
-      viewer: { role: "owner" },
+      viewer: { role: "owner", name: "person@example.org" },
       page: { id: "abc", title: "Report" },
     })
     const event = { secret: "good", lasso: 1, type: "event", name: "pick", data: 1 }

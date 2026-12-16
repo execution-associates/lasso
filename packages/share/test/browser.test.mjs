@@ -58,6 +58,12 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
       return frame
     }
     const frame = await frameWith("Save")
+    assert.deepEqual(
+      await frame.evaluate(
+        () => new Promise((resolve) => lasso.on("hello", ({ viewer }) => resolve(viewer))),
+      ),
+      { role: "guest", name: email },
+    )
     assert.equal(await frame.evaluate(() => self.origin), "null")
     await page.evaluate(() =>
       window.postMessage(

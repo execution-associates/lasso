@@ -11,6 +11,7 @@ test("publish, sign in and load the capability document", async (t) => {
   const doc = await x.fetch(base + "_p/" + hello.token + "/index.html")
   assert.equal(doc.status, 200)
   const html = await doc.text()
+  assert.deepEqual(hello.viewer, { role: "guest", name: email })
   assert.ok(hello.secret && !hello.token.includes(hello.secret))
   assert.ok(html.includes(`window.__lassoBridge="${hello.secret}"`))
   assert.ok(html.includes("__lassoStorage"))
@@ -219,6 +220,7 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
   const a = await open(),
     b = await x.guest(base, ""),
     hello = await a.next("hello")
+  assert.deepEqual(hello.viewer, { role: "anonymous" })
   assert.ok(hello.token === (await b.next("hello")).token)
   assert.equal((await x.fetch(base + "_p/" + hello.token + "/index.html")).status, 200)
 

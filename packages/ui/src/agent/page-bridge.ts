@@ -95,12 +95,26 @@ export async function pageStateChange(
 // so the browser only accepts "*" as a target for that particular window.
 const target = (args: FramePage) => (args.url.startsWith("/") ? "*" : new URL(args.url).origin)
 
+type Viewer = { role: string; name?: string }
+export async function ownerViewer(): Promise<Viewer> {
+  try {
+    const response = await fetch("/api/pages/viewer", { signal: AbortSignal.timeout(5000) })
+    if (response.ok) {
+      const { name } = await response.json()
+      if (typeof name === "string" && name) return { role: "owner", name }
+    }
+  } catch {
+    // A missing display name must not prevent the handshake.
+  }
+  return { role: "owner" }
+}
+
 export function listenToPage(
   frame: HTMLIFrameElement,
   args: FramePage,
   emit: (body: string) => void,
   state?: (input: StateRequest) => void,
-  viewer: object = { role: "owner" },
+  viewer: Viewer | Promise<Viewer> = { role: "owner" },
 ) {
   const mounted = { ...args, token: frameIds.get(frame) ?? frameToken() }
   frameIds.set(frame, mounted.token)
@@ -145,12 +159,18 @@ export function listenToPage(
         ports.get(frame)?.close()
         ports.set(frame, event.data.port)
       }
-      postToPage(frame, {
-        lasso: 1,
-        type: "hello",
-        viewer,
-        page: { id: args.id, title: args.title },
-      })
+      const port = ports.get(frame)
+      const hello = (person: Viewer) => {
+        if (frames.get(frame) !== mounted || ports.get(frame) !== port) return
+        postToPage(frame, {
+          lasso: 1,
+          type: "hello",
+          viewer: person,
+          page: { id: args.id, title: args.title },
+        })
+      }
+      if (viewer instanceof Promise) void viewer.then(hello)
+      else hello(viewer)
     } else if (type === "event" && typeof name === "string") {
       try {
         const body = JSON.stringify({ name, data })

@@ -343,6 +343,10 @@ granted to each caller.
     for 30 minutes.
   - `page-bridge.js`: `window.lasso` (`state`, `emit`, `on`, `forward`),
     injected into file and folder documents and served at `/api/pages/bridge.js`.
+    The `hello` message includes `viewer.role` and an optional display-only `viewer.name`
+    (trimmed to 120 characters). `/api/pages/viewer` uses the event caller's email or
+    `owner`. The Worker supplies a signed-in guest's email and omits anonymous names.
+    Event attribution comes from the authenticated request or socket.
     The UI's `agent/page-bridge.ts` matches `postMessage` to a frame, orders
     state requests per frame and posts to `/api/pages/<page>/<id>/state` or
     `/api/pages/<page>/<id>/events`.

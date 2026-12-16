@@ -374,7 +374,7 @@ export class Share extends DurableObject<Env> {
       secret,
       token,
       device: pub ? (v.role === "anonymous" ? session + "." + cap : cap) : undefined,
-      viewer: { role: v.role },
+      viewer: { role: v.role, ...(v.role === "guest" ? { name: v.who.trim().slice(0, 120) } : {}) },
       page: {
         title: c.title,
         id: new URL(c.base).pathname.split("/")[1] || new URL(c.base).hostname,

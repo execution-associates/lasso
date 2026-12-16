@@ -354,7 +354,10 @@ it before your scripts. Call `lasso.forward(rules)` yourself for DOM events. Dec
 window.parent.postMessage({ lasso: 1, type: "event", name: "zoom", data: { scale: 2 } }, "*")
 ```
 
-The bridge also sends `{lasso: 1, type: "ready"}` to get a `hello` with the page's id and title.
+The bridge sends `{lasso: 1, type: "ready"}`. Use `lasso.on("hello", ({page, viewer}) => …)`
+for the page's id and title and the viewer's role. `viewer.name` is a display label (up to 120
+characters), `owner` locally or the signed-in email in lasso or on a share. Anonymous visitors
+have no name. Never authorize from it. Lasso stamps event identity itself.
 For `send_page`, listen for `{lasso: 1, type: "message", data}` from `window.parent`.
 
 ### Showing a Claude artifact
