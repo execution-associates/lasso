@@ -18,6 +18,7 @@ import { sentMessage } from "../domain/sentMessage.ts"
 import { type ChatEvent, shouldQueueChat, type Todo } from "../domain/transcript.ts"
 import {
   partialInput,
+  pendingPlan,
   planOf,
   runLine,
   type ToolKind,
@@ -37,6 +38,7 @@ import {
   inboxLines,
   inboxSummary,
   isPlanAsk,
+  withWholePlan,
 } from "../domain/agentAsks.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
@@ -1737,11 +1739,14 @@ export const ChatView = (
   const showDialog = blocked && !(ompAgent && openAsks.some((ask) => ask.agent?.source === "hook"))
   // Plan mode's dialog, when the mod mirrored it: that ask carries the plan, read
   // from its file when the call holds none, and takes the person's words for what
-  // to change. It stands in the dialog's card here, Asks tab beside or not.
-  const planAsk =
+  // to change. It stands in the dialog's card here, Asks tab beside or not, but
+  // only when it can approve: without the dialog's option it takes changes only,
+  // and the dialog's own card keeps Approve.
+  const mirrored =
     showDialog && permissionOf(terminal)?.trim().toLowerCase() === "approve plan"
-      ? openAsks.find(isPlanAsk)
+      ? openAsks.find((ask) => isPlanAsk(ask) && ask.options.length > 0)
       : undefined
+  const planAsk = mirrored && withWholePlan(mirrored, pendingPlan(events))
   const key = `chat:${id}`
   const draft = draftOf(model, key)
   const slash = /^\/\S*$/.test(draft)

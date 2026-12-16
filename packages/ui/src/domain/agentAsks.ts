@@ -28,6 +28,17 @@ export const isPlanAsk = (ask: Pick<Ask, "question" | "agent">): boolean =>
   ask.agent?.source === "hook" && ask.question === "Approve Claude's plan?"
 
 /**
+ * A plan ask with the whole plan, when the mod had to cut it (it keeps 7600
+ * characters and marks the cut with a line of "…") and the chat holds it whole.
+ */
+export const withWholePlan = (ask: Ask, plan: string | undefined): Ask => {
+  const cut = ask.why?.indexOf("\n…\n\n") ?? -1
+  return plan === undefined || ask.why === undefined || cut < 0
+    ? ask
+    : { ...ask, why: `${plan.trim()}${ask.why.slice(cut + 2)}` }
+}
+
+/**
  * The order an agent's open asks show in: a plan first, since the agent can do
  * nothing until it is answered, then oldest first.
  */
