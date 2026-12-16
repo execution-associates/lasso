@@ -16,6 +16,8 @@ interface GuestFrame {
   clock: number
 }
 
+const stableMs = 60_000
+
 // The outbound connection is a read-only local peer. Only a stamped frame
 // from its authenticated counterpart can take the separate guest write path.
 export class DocShareLink {
@@ -55,9 +57,6 @@ export class DocShareLink {
         ws.send(
           JSON.stringify({ type: "doc", data: Buffer.from(message).toString("base64"), snapshot }),
         )
-        // Only lasso's own snapshot or an acknowledged edit proves the link
-        // works. Guest frames arrive regardless and must not reset the backoff.
-        if (snapshot) this.failures = 0
         snapshot = false
       },
     }
@@ -68,8 +67,10 @@ export class DocShareLink {
     // use this cache. Writes always recheck the grant in the Doc queue.
     const grants = new Map<string, string>()
     let queue = Promise.resolve()
+    let opened = 0
     ws.onopen = () => {
       if (this.ws !== ws) return
+      opened = Date.now()
       this.peer = peer
       queue = this.sockets.open(peer).catch(() => ws.close())
     }
@@ -117,6 +118,7 @@ export class DocShareLink {
           const ok = await this.receive(m, peer, grants)
           if (this.ws !== ws || ok === undefined) return
           ws.send(JSON.stringify({ type: "docAck", id: m.id, ok }))
+          // A guest's edit that went all the way through is remote progress.
           if (ok) this.failures = 0
           else {
             // Rejoin through the normal snapshot + pending delta barrier.
@@ -135,6 +137,9 @@ export class DocShareLink {
     ws.onclose = (e) => {
       if (this.ws !== ws) return
       this.close()
+      // Sending lasso's snapshot proves nothing: a Worker can accept the socket
+      // and drop it at once. Only a connection that stayed up resets the backoff.
+      if (opened && Date.now() - opened >= stableMs) this.failures = 0
       if (e.code !== 4000)
         this.retry = setTimeout(
           () => this.connect(),

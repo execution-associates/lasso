@@ -5,6 +5,8 @@ import { DocStore } from "../src/docs.ts"
 import { DocSockets, type DocSocketLike } from "../src/docs-socket.ts"
 import { ownerAccess } from "../src/doc-access.ts"
 import { docScope } from "../src/shares.ts"
+import { DocShareLink } from "../src/doc-share-link.ts"
+import type { Edge } from "../src/share-edge.ts"
 import { closeShares, cleanups, harness, host, email, tls, wait } from "./share-fixture.ts"
 afterEach(closeShares)
 
@@ -301,4 +303,57 @@ test("continuous guest typing still refreshes the projection and takes history s
   const row = await db.get<{ projected: number }>("SELECT projected FROM docs WHERE id=?", id)
   expect(row!.projected).toBeGreaterThan(1)
   expect((await docs.snapshots(id)).length).toBeGreaterThan(1)
+})
+
+test("the Doc link backs off while a Worker accepts its snapshot and drops it", async () => {
+  const { memoryStore } = await import("../src/store.ts")
+  const db = await memoryStore()
+  cleanups.push(() => db.close())
+  const docs = new DocStore(db)
+  cleanups.push(() => docs.close())
+  const sockets = new DocSockets(docs, ownerAccess)
+  const { id } = await docs.create({ title: "Backoff", text: "Start", by: "owner" })
+  type Fake = {
+    sent: string[]
+    bufferedAmount: number
+    send(m: string): void
+    close(): void
+    onopen?: () => void
+    onclose?: (e: { code: number }) => void
+  }
+  const opened: Fake[] = []
+  const edge = {
+    socket() {
+      const ws: Fake = {
+        sent: [],
+        bufferedAmount: 0,
+        send(m) {
+          ws.sent.push(m)
+        },
+        close() {},
+      }
+      opened.push(ws)
+      return ws
+    },
+  } as unknown as Edge
+  const link = new DocShareLink({ slug: "s", id }, edge, db, docs, sockets)
+  cleanups.push(() => link.close())
+  const failures = () => (link as unknown as { failures: number }).failures
+  const cycle = async (after = 0) => {
+    link.connect()
+    const ws = opened.at(-1)!
+    ws.onopen!()
+    await wait(() => ws.sent.some((m) => JSON.parse(m).snapshot === true))
+    const now = Date.now
+    Date.now = () => now() + after
+    try {
+      ws.onclose!({ code: 1006 })
+    } finally {
+      Date.now = now
+    }
+    return failures()
+  }
+  expect([await cycle(), await cycle(), await cycle()]).toEqual([1, 2, 3])
+  // A connection that stayed up for a minute starts the backoff again.
+  expect(await cycle(61_000)).toBe(1)
 })
