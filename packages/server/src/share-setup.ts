@@ -1,3 +1,4 @@
+import { shareErrors } from "@lasso/protocol"
 import type { Db } from "@lasso/chat-server/pg"
 import { randomBytes } from "node:crypto"
 import { CloudflareError, type CfAccounts } from "./cf-accounts.ts"
@@ -14,7 +15,7 @@ export type Host = {
 export async function accountKey(db: Db, id: string) {
   const name = "share-key:" + id
   const key = await readSecret(db, name)
-  if (!key) throw Error("Set up this account locally before publishing.")
+  if (!key) throw Error(shareErrors.accountSetup)
   return key
 }
 export async function setup(
@@ -32,9 +33,9 @@ export async function setup(
       host.endsWith("." + z.name) &&
       /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host.slice(0, -z.name.length - 1)),
   )
-  if (!zone) throw Error("Choose a subdomain in a zone on this account.")
+  if (!zone) throw Error(shareErrors.zone)
   const missing = [...report.missing, ...zone.missing]
-  if (missing.length) throw Error(missing.join(" "))
+  if (missing.length) throw Error(shareErrors.permissions)
   const hosts = await db.all<Host>("SELECT * FROM share_hosts WHERE account=?", account)
   const existing = hosts.find((h) => h.host === host)
   if (
@@ -42,7 +43,7 @@ export async function setup(
     existing.slug !== slug &&
     (await db.get("SELECT slug FROM shares WHERE slug=?", existing.slug))
   )
-    throw Error("This host already has a Page.")
+    throw Error(shareErrors.taken)
   await db.run(
     "INSERT INTO kv(key,value) VALUES ('share_install',?) ON CONFLICT DO NOTHING",
     randomBytes(4).toString("hex"),
@@ -56,16 +57,12 @@ export async function setup(
       root + "/workers/domains?hostname=" + encodeURIComponent(host),
     )
   ).find((d) => d.hostname === host)
-  if (domain && domain.service !== name)
-    throw Error(`Another Worker (${domain.service}) uses ${host}. Choose a different subdomain.`)
+  if (domain && domain.service !== name) throw Error(shareErrors.worker)
   if (!domain) {
     const records = await cf.request<{ type: string }[]>(
       `/zones/${zone.id}/dns_records?name.exact=${encodeURIComponent(host)}`,
     )
-    if (records.length)
-      throw Error(
-        `${host} has an existing ${records.map((r) => r.type).join(", ")} DNS record. Choose another hostname.`,
-      )
+    if (records.length) throw Error(shareErrors.dns)
   }
   const absent = (e: unknown) => {
     if (e instanceof CloudflareError && e.status === 404) return undefined
@@ -83,13 +80,12 @@ export async function setup(
       (b) => b.type === "plain_text" && b.name === "INSTALL_ID" && b.text === install,
     )
   )
-    throw Error(`Worker ${name} belongs to another installation.`)
-  if (!settings && domain) throw Error(`${host} is attached to an unverified Worker.`)
+    throw Error(shareErrors.foreign)
+  if (!settings && domain) throw Error(shareErrors.unverified)
   const script = (
     await cf.request<{ id: string; migration_tag?: string }[]>(root + "/workers/scripts")
   ).find((s) => s.id === name)
-  if (!!settings !== !!script)
-    throw Error("The Worker changed during setup. Check its ownership again.")
+  if (!!settings !== !!script) throw Error(shareErrors.ownership)
   const bucketPath = root + "/r2/buckets/" + name
   if (!(await cf.request(bucketPath).catch(absent))) {
     try {

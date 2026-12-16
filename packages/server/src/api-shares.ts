@@ -1,3 +1,5 @@
+import { failure } from "./share-error.ts"
+import { shareErrors } from "@lasso/protocol"
 import type { Shares, Config } from "./shares.ts"
 export async function shareRoute(request: Request, shares: Shares, local: boolean) {
   try {
@@ -15,7 +17,8 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
         accounts: await shares.accounts.list(),
         local,
       })
-    if (request.method !== "POST") return new Response(null, { status: 405 })
+    if (request.method !== "POST")
+      return Response.json({ error: shareErrors.invalid }, { status: 405 })
     const { action, page, id, config, email, slug, revision } = (await request.json()) as {
       slug: string
       revision?: string | null
@@ -26,10 +29,10 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
       config: Config
     }
     if (action === "setup") {
-      if (!local) return new Response(null, { status: 403 })
+      if (!local) return Response.json({ error: shareErrors.local }, { status: 403 })
       await shares.prepare(config.account, config.host)
     } else {
-      if (!page || !id) throw Error("Choose a Page.")
+      if (!page || !id) throw Error(shareErrors.page)
       if (action === "save")
         return Response.json(
           await shares.save(page, id, config, undefined, local, undefined, revision),
@@ -38,13 +41,10 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
       else if (action === "remove") await shares.remove(page, id)
       else if (action === "resend") await shares.resend(page, id, email)
       else if (action === "signout") await shares.signout(page, id)
-      else return new Response(null, { status: 400 })
+      else return Response.json({ error: shareErrors.invalid }, { status: 400 })
     }
     return Response.json({ ok: true })
   } catch (e) {
-    return Response.json(
-      { error: e instanceof Error ? e.message : "Sharing failed." },
-      { status: 400 },
-    )
+    return Response.json({ error: failure(e) }, { status: 400 })
   }
 }

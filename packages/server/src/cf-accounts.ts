@@ -1,3 +1,5 @@
+import { failure } from "./share-error.ts"
+import { shareErrors } from "@lasso/protocol"
 import type { Db } from "@lasso/chat-server/pg"
 import { readSecret, writeSecret, resolveRef } from "./secrets.ts"
 import { settingValue } from "./server-settings.ts"
@@ -9,12 +11,8 @@ type Policy = {
   permission_groups: { name: string }[]
 }
 export class CloudflareError extends Error {
-  constructor(
-    readonly status: number,
-    path: string,
-    method: string,
-  ) {
-    super(`Cloudflare refused ${method} ${path.split("?")[0]} (${status}).`)
+  constructor(readonly status: number) {
+    super(shareErrors.cloudflare)
   }
 }
 export class CloudflareApi {
@@ -24,7 +22,7 @@ export class CloudflareApi {
   ) {}
   async request<T>(path: string, method = "GET", body?: FormData | object): Promise<T> {
     if (method !== "GET" && process.env.LASSO_INFRA_READONLY === "1")
-      throw Error("Infrastructure changes are disabled.")
+      throw Error(shareErrors.readonly)
     const form = body instanceof FormData
     const response = await fetch(this.base + path, {
       method,
@@ -36,14 +34,13 @@ export class CloudflareApi {
       },
       body: form ? body : JSON.stringify(body),
     })
-    if (!response.ok) throw new CloudflareError(response.status, path, method)
+    if (!response.ok) throw new CloudflareError(response.status)
     const data = (await response.json()) as {
       success: boolean
       result: T
       result_info?: { page: number; total_pages: number }
     }
-    if (!data.success)
-      throw Error(`Cloudflare refused ${method} ${path.split("?")[0]} (${response.status}).`)
+    if (!data.success) throw new CloudflareError(response.status)
     const info = data.result_info
     if (info && info.page > 0 && info.page < info.total_pages && Array.isArray(data.result)) {
       const url = new URL(this.base + path)
@@ -60,7 +57,7 @@ export class CloudflareApi {
       prefix = "/user/tokens"
       return verify()
     })
-    if (token.status !== "active") throw Error("Replace the inactive Cloudflare token.")
+    if (token.status !== "active") throw Error(shareErrors.inactive)
     const details = await this.request<{ policies: Policy[] }>(
       prefix + "/" + encodeURIComponent(token.id),
     ).catch(() => null)
@@ -163,25 +160,23 @@ export class CfAccounts {
   }
   async api(id: string) {
     const account = (await this.list()).find((a) => a.id === id)
-    if (!account || !/^\w+$/.test(id)) throw Error("Choose a Cloudflare account.")
+    if (!account || !/^\w+$/.test(id)) throw Error(shareErrors.account)
     const token =
       (await readSecret(this.db, "cf:" + id)) ??
       (account.access ? await settingValue(this.db, "LASSO_CLOUDFLARE_API_TOKEN") : "")
-    if (!token) throw Error("Add a Cloudflare token.")
+    if (!token) throw Error(shareErrors.token)
     return new CloudflareApi(await resolveRef(token), this.base)
   }
   async route(request: Request, local: boolean) {
     try {
       if (request.method === "GET") return Response.json(await this.list())
-      if (!local || request.method !== "POST") return new Response(null, { status: 403 })
+      if (!local || request.method !== "POST")
+        return Response.json({ error: shareErrors.local }, { status: 403 })
       const { id, label, token, action } = (await request.json()) as Record<string, string>
       if (action === "inspect" && id) return Response.json(await (await this.api(id)).inspect(id))
       if (action === "remove" && id) {
         if (await this.db.get("SELECT slug FROM shares WHERE account=?", id))
-          return Response.json(
-            { error: "Unshare this account’s Pages before removing it." },
-            { status: 409 },
-          )
+          return Response.json({ error: shareErrors.inUse }, { status: 409 })
         await this.db.tx(async () => {
           await this.db.run("DELETE FROM share_hosts WHERE account=?", id)
           await this.db.run("DELETE FROM cf_accounts WHERE id=?", id)
@@ -189,13 +184,12 @@ export class CfAccounts {
         })
         return Response.json({ ok: true })
       }
-      if (!token) throw Error("Enter a token.")
+      if (!token) throw Error(shareErrors.enterToken)
       const visible = await new CloudflareApi(await resolveRef(token), this.base).request<
         { id: string; name: string }[]
       >("/accounts")
       if (!id) return Response.json(visible.map(({ id, name }) => ({ id, name })))
-      if (!visible.some((a) => a.id === id) || !label?.trim())
-        throw Error("Choose an account and enter a label.")
+      if (!visible.some((a) => a.id === id) || !label?.trim()) throw Error(shareErrors.label)
       await this.db.tx(async () => {
         await writeSecret(this.db, "cf:" + id, token)
         await this.db.run(
@@ -205,11 +199,8 @@ export class CfAccounts {
         )
       })
       return Response.json({ ok: true })
-    } catch {
-      return Response.json(
-        { error: "Check the token, account and Account Settings Read permission." },
-        { status: 400 },
-      )
+    } catch (e) {
+      return Response.json({ error: failure(e) }, { status: 400 })
     }
   }
 }

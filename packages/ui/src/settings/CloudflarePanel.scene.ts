@@ -59,12 +59,13 @@ describe("Settings › Cloudflare", () => {
             people: 2,
             status: "failed",
             published: null,
-            error: "Could not publish.",
+            error: "Unexpected provider response",
           },
         ],
       }
       s.resolve(Run, CloudflareMessage.Loaded(data))
-      s.expect(Locator.text("Could not publish.")).toExist()
+      s.expect(Locator.text("Unexpected provider response")).toBeAbsent()
+      s.expect(Locator.text("Sharing failed. Refresh and try again.")).toExist()
       s.expect(HtmlLocator.role("button", { name: "Find accounts" })).toBeAbsent()
       s.click(HtmlLocator.role("button", { name: "Unshare" })).resolve(
         Run,

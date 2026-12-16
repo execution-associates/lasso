@@ -20,14 +20,14 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   ])
   fake.permissions.shift()
   const run = () => setup(db, accounts, "a".repeat(32), host, null)
-  await expect(run()).rejects.toThrow("Workers Scripts Edit")
+  await expect(run()).rejects.toThrow("permissions")
   fake.permissions.push("Workers Scripts Write")
   fake.taken = true
   await expect(run()).rejects.toThrow("Another Worker")
   expect(calls.some((c) => c.startsWith("PUT"))).toBeFalse()
   fake.taken = false
   fake.dns = true
-  await expect(run()).rejects.toThrow("CNAME")
+  await expect(run()).rejects.toThrow("DNS record")
   fake.dns = false
   fake.foreign = true
   await expect(run()).rejects.toThrow("another installation")
@@ -225,6 +225,12 @@ test("Page actions gate each widening and the Access listener cannot provision a
       shares,
       false,
     )
+  const bad = await shareRoute(
+    new Request("http://localhost/api/shares", { method: "POST", body: "not JSON" }),
+    shares,
+    true,
+  )
+  expect(await bad.json()).toEqual({ error: "Sharing failed. Refresh and try again." })
   const identity = shares.identity
   shares.identity = () => undefined
   const unavailable = await shareRoute(
@@ -317,6 +323,8 @@ test("Page actions gate each widening and the Access listener cannot provision a
   await db.run("UPDATE shares SET source=?", JSON.stringify({ path: "/work/Board/" }))
   expect((await shares.all())[0]?.title).toBe("Board")
   await db.run("UPDATE shares SET source='{}'")
+  await db.run("UPDATE shares SET error='provider body with private details'")
+  expect((await shares.list(page))[0]?.error).toBe("Sharing failed. Refresh and try again.")
   const untitled = (await shares.all())[0]!
   expect(untitled.title).toBe(untitled.url)
   const all = await shareRoute(new Request("http://localhost/api/shares"), shares, false)
@@ -383,7 +391,7 @@ test("failed publish is visible and retries after backoff, and Access can unshar
   await shares.save(page, id, { visibility: "public" })
   expect((await shares.all())[0]).toMatchObject({
     status: "failed",
-    error: "Interrupted after acceptance",
+    error: "Sharing failed. Refresh and try again.",
   })
   await shares.tick()
   await shares.drain()

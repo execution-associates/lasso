@@ -140,7 +140,7 @@ describe("Share Page", () => {
                   opened: ["a@example.test"],
                   held: 1,
                   status: "failed",
-                  error: "A Page file is missing.",
+                  error: "A Page file is missing. Restore it and try again.",
                   anonymousWrite: false,
                   pushAnonymous: false,
                 },
@@ -148,7 +148,7 @@ describe("Share Page", () => {
             },
           }),
         )
-      s.expect(Locator.text("A Page file is missing.")).toExist()
+      s.expect(Locator.text("A Page file is missing. Restore it and try again.")).toExist()
       s.expect(button("Publish failed · 1 person")).toExist()
       s.expect(HtmlLocator.role("textbox", { name: "Email" })).toHaveAttribute("autofocus", "")
       s.expect(Locator.text("· Opened")).toExist()

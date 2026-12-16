@@ -1,3 +1,4 @@
+import { shareErrors } from "@lasso/protocol"
 import { opendir } from "node:fs/promises"
 import { posix } from "node:path"
 import { openBytes } from "./file-media.ts"
@@ -16,8 +17,7 @@ export const excluded = (name: string) =>
     name,
   )
 async function paths(call: Call, source: Source, skipped: string[]) {
-  if (!source.folder && excluded(posix.basename(source.path)))
-    throw Error("This file looks private. Choose an HTML file.")
+  if (!source.folder && excluded(posix.basename(source.path))) throw Error(shareErrors.privateFile)
   if (!source.folder) return ["index.html"]
   const files: string[] = []
   if (source.host) {
@@ -36,7 +36,7 @@ async function paths(call: Call, source: Source, skipped: string[]) {
       if (path.startsWith("./") && !path.split("/").includes("..")) {
         const relative = path.slice(2)
         ;(relative.split("/").some(excluded) ? skipped : files).push(relative)
-        if (files.length + skipped.length > 2000) throw Error("Too many files to review safely.")
+        if (files.length + skipped.length > 2000) throw Error(shareErrors.tooMany)
       }
   } else {
     const dirs = [""]
@@ -46,17 +46,16 @@ async function paths(call: Call, source: Source, skipped: string[]) {
         const path = posix.join(dir, entry.name)
         if (excluded(entry.name) || entry.isSymbolicLink()) {
           skipped.push(path)
-          if (skipped.length > 2000) throw Error("Too many files to review safely.")
+          if (skipped.length > 2000) throw Error(shareErrors.tooMany)
           continue
         }
         if (entry.isDirectory()) dirs.push(path)
         if (entry.isFile()) files.push(path)
-        if (files.length > 500) throw Error("A Page can have up to 500 files.")
+        if (files.length > 500) throw Error(shareErrors.fileCount)
       }
     }
   }
-  if (!files.includes("index.html") || files.length > 500)
-    throw Error("Use a folder with index.html and at most 500 files.")
+  if (!files.includes("index.html") || files.length > 500) throw Error(shareErrors.index)
   return files.sort()
 }
 export async function inventory(call: Call, source: Source) {
@@ -70,10 +69,9 @@ export async function inventory(call: Call, source: Source) {
       source.folder ? posix.join(source.path, path) : source.path,
       source.folder ? source.path : undefined,
     )
-    if (!file) throw Error("A Page file is missing.")
+    if (!file) throw Error(shareErrors.missing)
     const size = file.size
-    if (size > 25 * 1024 ** 2 || (total += size) > 100 * 1024 ** 2)
-      throw Error("Keep each file under 25 MiB and the Page under 100 MiB.")
+    if (size > 25 * 1024 ** 2 || (total += size) > 100 * 1024 ** 2) throw Error(shareErrors.size)
     entries.push({ path, file, size })
   }
   return { entries, skipped, total }
@@ -84,7 +82,7 @@ export async function publish(call: Call, source: Source, edge: Edge) {
     files = []
   for (const { path, file, size } of entries) {
     const bytes = size ? await file.read(0, size - 1) : new Uint8Array()
-    if (bytes.length !== size) throw Error("A file changed while publishing. Try again.")
+    if (bytes.length !== size) throw Error(shareErrors.fileChanged)
     const sha256 = digest(bytes)
     blobs.set(sha256, bytes)
     files.push({ path, size, sha256 })
@@ -95,7 +93,7 @@ export async function publish(call: Call, source: Source, edge: Edge) {
   })
   for (const hash of missing) {
     const body = blobs.get(hash)
-    if (!body) throw Error("Invalid Worker manifest response.")
+    if (!body) throw Error(shareErrors.manifest)
     await edge.post("blob/" + hash, body)
   }
   await edge.post("publish", { version })

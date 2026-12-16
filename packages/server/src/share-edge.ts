@@ -1,3 +1,4 @@
+import { shareErrors } from "@lasso/protocol"
 import { createHash, createHmac, hkdfSync } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import { ActionError } from "./actions.ts"
@@ -46,7 +47,7 @@ export class Edge {
       signal: AbortSignal.timeout(60000),
     })
     if (!response.ok && !(action === "delete" && response.status === 404))
-      throw Error(`The share Worker refused ${action.split("/")[0]} (${response.status}).`)
+      throw Error(shareErrors.edge)
     return (
       response.headers.get("content-type")?.includes("json") ? await response.json() : null
     ) as T

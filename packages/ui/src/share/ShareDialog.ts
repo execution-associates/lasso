@@ -1,3 +1,4 @@
+import { shareErrors, shareErrorText } from "@lasso/protocol"
 import { Command, UiSchema, Subscription } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -78,7 +79,10 @@ export const loadShares = Command.make(
     Effect.promise(async () => {
       if (input.action !== "load" && input.action !== "refresh") {
         const result = await request("POST", "/api/shares", input)
-        if (!result.ok) return M.Fail({ error: result.reason })
+        if (!result.ok)
+          return M.Fail({
+            error: result.status === 0 ? shareErrors.offline : shareErrorText(result.reason),
+          })
       }
       const answer = await request(
         "GET",
@@ -87,13 +91,16 @@ export const loadShares = Command.make(
           "&id=" +
           encodeURIComponent(input.id),
       )
-      if (!answer.ok) return M.Fail({ error: answer.reason })
+      if (!answer.ok)
+        return M.Fail({
+          error: answer.status === 0 ? shareErrors.offline : shareErrorText(answer.reason),
+        })
       try {
         return (input.action === "refresh" ? M.Refreshed : M.Loaded)({
           data: Schema.decodeUnknownSync(Data)(answer.body),
         })
       } catch {
-        return M.Fail({ error: "Could not read sharing settings." })
+        return M.Fail({ error: shareErrors.settings })
       }
     }),
 )
@@ -103,7 +110,7 @@ const Copy = Command.make("share/copy", { args: { url: S } }, ({ url }) =>
       await navigator.clipboard.writeText(url)
       return M.Copied()
     } catch {
-      return M.Fail({ error: "Select the link and copy it." })
+      return M.Fail({ error: shareErrors.copy })
     }
   }),
 )
@@ -128,7 +135,7 @@ const initialDraft = (data: typeof Data.Type, id: string) => {
 
 export const ShareDialog = Html.component({
   name: "ShareDialog",
-  props: Schema.Struct({ page: S, id: S, title: S, folder: Schema.optionalKey(B), address: B }),
+  props: Schema.Struct({ page: S, id: S, title: S, address: B }),
   message: M,
   restore: false,
   model: Schema.Struct({
@@ -178,7 +185,7 @@ export const ShareDialog = Html.component({
           draft: initialDraft(data, $.props.id),
           email: "",
           subdomain: "",
-          error: "Sharing changed. Review the current settings.",
+          error: shareErrors.changed,
         })
       return $.evolve({
         data,
@@ -243,7 +250,7 @@ export const ShareDialog = Html.component({
       const people = { ...draft.people },
         zone = data?.hosts.find((h) => h.host === draft.host)?.zone
       if (action === "invite") {
-        if (!$.model.email.trim()) return $.evolve({ error: "Enter an email address." })
+        if (!$.model.email.trim()) return $.evolve({ error: shareErrors.email })
         people[$.model.email.trim().toLowerCase()] = role
       }
       if (email && action !== "resend") delete people[email]
@@ -342,16 +349,18 @@ export const ShareDialog = Html.component({
                 .children("Share " + h.props.title),
               Button(h, { label: "Close", kind: "quiet" }).on("click", M.Close()),
             ),
-          m.error && h.p.class("wrap-anywhere text-bad").attr("role", "alert").children(m.error),
+          m.error &&
+            h.p
+              .class("wrap-anywhere text-bad")
+              .attr("role", "alert")
+              .children(shareErrorText(m.error)),
           h.props.address
             ? note("Address Pages cannot be shared. Open an HTML file or folder.")
             : !data
               ? busy && note("Loading…")
               : data.canShare === false
                 ? h.div.class("flex flex-col gap-2").children(
-                    note(
-                      "Only Pages opened by an agent can be shared. Ask the agent to open this Page.",
-                    ),
+                    note(shareErrors.owner),
                     current &&
                       Button(h, { kind: "danger", label: "Unshare", pending: m.busy === "remove" })
                         .disabled(busy)

@@ -1,3 +1,5 @@
+import { failure } from "./share-error.ts"
+import { shareErrors, shareErrorText } from "@lasso/protocol"
 import type { Db } from "@lasso/chat-server/pg"
 import type { PageState } from "./page-state.ts"
 import type { PageEvents } from "./page-events.ts"
@@ -83,7 +85,7 @@ function metadata(value: string) {
     return null
   }
 }
-const failure = (e: unknown) => (e instanceof Error ? e.message : "Publishing failed.")
+
 export class Shares {
   private links = new Map<string, ShareLink>()
   private changes = new Map<string, { stamp: string; at: number }>()
@@ -96,7 +98,9 @@ export class Shares {
     this.tasks.set(
       key,
       fn()
-        .catch(() => console.warn("Share operation failed."))
+        .catch((e) => {
+          failure(e)
+        })
         .finally(() => this.tasks.delete(key)),
     )
   }
@@ -140,18 +144,15 @@ export class Shares {
     )
     const pinned = saved?.source ? (JSON.parse(saved.source) as Source) : null
     if (!opened && pinned) return pinned
-    if (!opened) throw new ActionError("Open the Page first.")
-    if (!("path" in opened))
-      throw new ActionError("Address Pages cannot be shared. Open an HTML file or folder.")
+    if (!opened) throw new ActionError(shareErrors.open)
+    if (!("path" in opened)) throw new ActionError(shareErrors.address)
     if (
       pinned &&
       (pinned.path !== opened.path ||
         pinned.host !== opened.host ||
         !!pinned.folder !== !!opened.folder)
     )
-      throw new ActionError(
-        "The Page source changed. Unshare it before choosing a different source.",
-      )
+      throw new ActionError(shareErrors.source)
     return opened
   }
   private async edge(r: Row) {
@@ -160,11 +161,12 @@ export class Shares {
   hosts() {
     return this.db.all<Host>("SELECT * FROM share_hosts ORDER BY host")
   }
-  failures(page: string) {
-    return this.db.all<{ page_id: string; reason: string }>(
+  async failures(page: string) {
+    const rows = await this.db.all<{ page_id: string; reason: string }>(
       "SELECT page_id,reason FROM share_failures WHERE page=?",
       page,
     )
+    return rows.map((r) => ({ ...r, reason: shareErrorText(r.reason) }))
   }
   async all() {
     return (await this.db.all<Row>(select + " ORDER BY page,page_id")).map((r) => ({
@@ -177,7 +179,7 @@ export class Shares {
       visibility: clean(metadata(r.config)?.visibility) || "Unknown visibility",
       people: Object.keys(metadata(r.config)?.people ?? {}).length,
       status: r.status,
-      error: r.error,
+      error: r.error ? shareErrorText(r.error) : null,
       published: r.published_at,
     }))
   }
@@ -193,7 +195,7 @@ export class Shares {
   async checkOwner(page: string, id: string, ref?: string) {
     if (!ref) return
     const row = await this.row(page, id)
-    if (row && row.owner_ref !== ref) throw new ActionError("This Page belongs to another agent.")
+    if (row && row.owner_ref !== ref) throw new ActionError(shareErrors.other)
   }
   async list(page: string, ref?: string) {
     return Promise.all(
@@ -211,7 +213,7 @@ export class Shares {
         ...config(r),
         url: base(r),
         status: r.status,
-        error: r.error,
+        error: r.error ? shareErrorText(r.error) : null,
         version: r.version,
         held: (await this.db.get<{ n: number }>(
           "SELECT coalesce(sum(coalesce(count,1)),0) AS n FROM page_events WHERE share_slug=? AND state='held' AND audience='anonymous'",
@@ -230,7 +232,7 @@ export class Shares {
   private async run(job: ShareJob, input: Input) {
     const work = await this.work(),
       text = JSON.stringify(input)
-    if (!work?.share) throw Error("Durable sharing is unavailable.")
+    if (!work?.share) throw Error(shareErrors.durable)
     await work.share(
       job,
       text,
@@ -238,7 +240,7 @@ export class Shares {
     )
   }
   async prepare(account: string, host: string) {
-    if (!host.startsWith("share.")) throw Error("Use share followed by your zone.")
+    if (!host.startsWith("share.")) throw Error(shareErrors.zonePrefix)
     await this.run("share-setup", { account, host })
   }
   async step(job: ShareJob, text: string) {
@@ -342,12 +344,9 @@ export class Shares {
       old = await this.row(page, id),
       prior = old ? config(old) : undefined
     if (expected !== undefined && (old?.revision ?? null) !== expected)
-      throw Error("Sharing changed. Reopen the dialog to review it.")
+      throw Error(shareErrors.revision)
     const owner = this.identity(page)
-    if (!owner || (old && old.owner_ref !== owner))
-      throw new ActionError(
-        "Only Pages opened by an agent can be shared. Ask the agent to open this Page.",
-      )
+    if (!owner || (old && old.owner_ref !== owner)) throw new ActionError(shareErrors.owner)
     const c: Config = {
       account: input.account ?? prior?.account ?? "",
       host: input.host ?? prior?.host ?? "",
@@ -363,7 +362,7 @@ export class Shares {
       typeof c.people !== "object" ||
       Array.isArray(c.people)
     )
-      throw new ActionError("Check the sharing options.")
+      throw new ActionError(shareErrors.options)
     const people = Object.entries(c.people)
     if (
       people.some(
@@ -371,7 +370,7 @@ export class Shares {
           !emailPattern.test(email) || /[<>,;"]/u.test(email) || !["view", "edit"].includes(role),
       )
     )
-      throw new ActionError("Enter a valid email and choose view or edit.")
+      throw new ActionError(shareErrors.person)
     c.people = Object.fromEntries(people.map(([k, v]) => [k.toLowerCase(), v]))
     const hosts = await this.hosts(),
       selected =
@@ -382,22 +381,21 @@ export class Shares {
             (!c.account || h.account === c.account) &&
             (!c.host || c.host.endsWith("." + h.zone)),
         )
-    if (!selected) throw new ActionError("Set up a host in Settings › Cloudflare.")
+    if (!selected) throw new ActionError(shareErrors.host)
     c.account = selected.account
     c.host ||= selected.host
     if (
       !c.host.endsWith("." + selected.zone) ||
       !/^[a-z0-9][a-z0-9-]{0,62}$/.test(c.host.slice(0, -selected.zone.length - 1))
     )
-      throw new ActionError("Choose a valid subdomain.")
+      throw new ActionError(shareErrors.subdomain)
     const prepared = hosts.some(
       (h) => h.account === c.account && h.host === c.host && (!h.slug || h.slug === old?.slug),
     )
-    if (!prepared && !local)
-      throw new ActionError("Choose an existing host. Set up a subdomain from local lasso.")
+    if (!prepared && !local) throw new ActionError(shareErrors.existing)
     if (old && (old.account !== c.account || old.host !== c.host))
-      throw new ActionError("Unshare before changing hosts.")
-    if (old?.status === "deleting") throw new ActionError("Unsharing is in progress.")
+      throw new ActionError(shareErrors.move)
+    if (old?.status === "deleting") throw new ActionError(shareErrors.deleting)
     const invited = new Set(
       old
         ? (
@@ -410,12 +408,7 @@ export class Shares {
     )
     const mail =
       c.visibility === "private" ? [] : Object.keys(c.people).filter((e) => !invited.has(e))
-    if (mail.length && !selected.sender)
-      throw new ActionError(
-        "Enable Email Sending for " +
-          selected.zone +
-          " and check the host in Settings › Cloudflare.",
-      )
+    if (mail.length && !selected.sender) throw new ActionError(shareErrors.sender)
     const slug = old?.slug ?? approval?.slug ?? crypto.randomUUID()
     if (
       asker &&
@@ -458,7 +451,7 @@ export class Shares {
       ]
         .filter(Boolean)
         .join("\n")
-      if (why.length > 7900) throw new ActionError("Invite fewer people at once.")
+      if (why.length > 7900) throw new ActionError(shareErrors.limit)
       const { ask } = await this.asks.create(asker, {
         question: `Share ${titleOf(source)} on ${c.host}?`,
         why,
@@ -502,9 +495,8 @@ export class Shares {
               approval.ask,
             )))
         )
-          throw Error("The source, owner or sharing request changed.")
-        if ((await this.row(page, id))?.revision !== old?.revision)
-          throw Error("Sharing changed. Refresh and try again.")
+          throw Error(shareErrors.stale)
+        if ((await this.row(page, id))?.revision !== old?.revision) throw Error(shareErrors.refresh)
         await this.db.run(
           `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source,owner_ref,revision,local_setup) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL,revision=excluded.revision,local_setup=excluded.local_setup,attempts=0,retry_at=0`,
           slug,
@@ -551,7 +543,7 @@ export class Shares {
           (h) => h.account === account && h.host === host && (!h.slug || h.slug === slug),
         )
       ) {
-        if (!r.local_setup) throw Error("Set up this host from local lasso.")
+        if (!r.local_setup) throw Error(shareErrors.setup)
         await this.run("share-setup", input)
       }
       await this.run("share-publish", input)
@@ -651,7 +643,7 @@ export class Shares {
   async resend(page: string, id: string, email: string) {
     const r = await this.row(page, id)
     if (!r || !Object.hasOwn(config(r).people, email) || config(r).visibility === "private")
-      throw Error("Choose a listed person.")
+      throw Error(shareErrors.listed)
     await this.run("share-invite", {
       account: r.account,
       host: r.host,
@@ -674,7 +666,7 @@ export class Shares {
         return
       }
       if (ask.state !== "answered" || ask.answer?.choice !== "approve") return
-      if (req.superseded) throw Error("A newer sharing request replaced this one.")
+      if (req.superseded) throw Error(shareErrors.superseded)
       const result = await this.save(
         req.page,
         req.page_id,

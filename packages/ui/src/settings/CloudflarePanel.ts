@@ -1,3 +1,4 @@
+import { shareErrors, shareErrorText } from "@lasso/protocol"
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
@@ -59,7 +60,10 @@ export const Run = Command.make(
                     config: { account: args.id, host: args.host },
                   })
                 : await request("POST", "/api/cloudflare", args)
-          if (!response.ok) return M.Failed({ error: response.reason })
+          if (!response.ok)
+            return M.Failed({
+              error: response.status === 0 ? shareErrors.offline : shareErrorText(response.reason),
+            })
           if (args.action === "inspect")
             return M.Checked({
               id: args.id,
@@ -69,7 +73,10 @@ export const Run = Command.make(
             return M.Found({ choices: Schema.decodeUnknownSync(Choices)(response.body) })
         }
         const result = await request("GET", "/api/shares")
-        if (!result.ok) return M.Failed({ error: result.reason })
+        if (!result.ok)
+          return M.Failed({
+            error: result.status === 0 ? shareErrors.offline : shareErrorText(result.reason),
+          })
         const data = Schema.decodeUnknownSync(
           Schema.Struct({
             all: Schema.Array(Schema.Unknown),
@@ -87,7 +94,7 @@ export const Run = Command.make(
           hosts: data.hosts.map((h) => h.host),
         })
       } catch {
-        return M.Failed({ error: "Could not read Cloudflare settings." })
+        return M.Failed({ error: shareErrors.settings })
       }
     }),
 )
@@ -145,7 +152,7 @@ export const CloudflarePanel = Html.component({
         busy: "",
         id: choices[0]?.id ?? "",
         label: choices[0]?.name ?? "",
-        error: choices.length ? "" : "This token sees no accounts. Grant Account Settings Read.",
+        error: choices.length ? "" : shareErrors.noAccounts,
       }),
     Checked: ($, { id, report }) =>
       $.evolve({ busy: "", reports: { ...$.model.reports, [id]: report } }),
@@ -181,7 +188,8 @@ export const CloudflarePanel = Html.component({
       Panel(
         h,
         { title: "Cloudflare", description: "Accounts for shared Pages and Access." },
-        m.error && h.p.class("text-13 text-bad").attr("role", "alert").children(m.error),
+        m.error &&
+          h.p.class("text-13 text-bad").attr("role", "alert").children(shareErrorText(m.error)),
         m.busy === "initial" && h.p.class("text-12 text-muted").children("Checking Cloudflare…"),
         m.local === false &&
           !m.busy &&
@@ -313,7 +321,7 @@ export const CloudflarePanel = Html.component({
                     .children(
                       `${r.visibility} · ${r.people} invited · ${r.status} · ${r.published ? "Last published " + new Date(r.published).toLocaleString() : "Never published"}`,
                     ),
-                  r.error && h.p.class("text-bad").children(r.error),
+                  r.error && h.p.class("text-bad").children(shareErrorText(r.error)),
                   r.status === "deleting" &&
                     h.p
                       .class("text-bad")
