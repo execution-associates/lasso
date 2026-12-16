@@ -7,6 +7,9 @@
 //   (LASSO_RELEASE_DIR, the host's LASSO_RELEASE_DROP as the sandbox sees it,
 //   outside this checkout), which the host's lasso-release.path installs
 //   (deploy/host/).
+// - Database: lasso's Postgres, an isb database on the host published on
+//   loopback. Declared here and carried in the release; the host installer
+//   adopts it, or creates it when it is missing, and points lasso at it.
 // - Cloudflare: the hostname's CNAME to your tunnel and the Access
 //   application in front of it, adopted when they exist and never recreated.
 //   The tunnel's ingress (hostname to lasso's Access listener) is the
@@ -27,7 +30,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { guardReadOnly } from "./src/readonly.ts"
 import * as Lasso from "./src/providers.ts"
-import { Release } from "./src/Release.ts"
+import { type DatabaseSpec, Release } from "./src/Release.ts"
 import { sourceHash } from "./src/tree.ts"
 
 if (process.env.LASSO_INFRA_READONLY === "1") guardReadOnly()
@@ -52,6 +55,26 @@ const required = (name: string): string => {
   return value
 }
 const optionalEnv = (name: string): string | undefined => process.env[name]?.trim() || undefined
+
+/**
+ * Lasso's database: an isb Postgres on the host (Release.ts, DatabaseSpec),
+ * declared only when deploy.env names one (LASSO_DB_NAME): a host whose
+ * LASSO_DATABASE_URL points elsewhere keeps it. The other settings default
+ * to the ones titan's `lasso-db` has.
+ */
+const DATABASE: DatabaseSpec | undefined =
+  optionalEnv("LASSO_DB_NAME") === undefined
+    ? undefined
+    : {
+        org: process.env.LASSO_DB_ORG?.trim() || "default",
+        project: process.env.LASSO_DB_PROJECT?.trim() || "lasso",
+        name: optionalEnv("LASSO_DB_NAME") as string,
+        database: process.env.LASSO_DB_DATABASE?.trim() || "lasso",
+        user: process.env.LASSO_DB_USER?.trim() || "lasso",
+        port: Number(process.env.LASSO_DB_PORT?.trim() || "5432"),
+        memory: process.env.LASSO_DB_MEMORY?.trim() || "2g",
+        cpus: Number(process.env.LASSO_DB_CPUS?.trim() || "2"),
+      }
 
 /** The hostname lasso is served on, such as lasso.example.com. */
 const DOMAIN = required("LASSO_DOMAIN")
@@ -147,11 +170,17 @@ export default Alchemy.Stack(
             LASSO_CLOUDFLARE_ACCOUNT_ID: cf.accountId,
           }
         : undefined,
+      ...(DATABASE ? { database: DATABASE } : {}),
       awaitInstallSeconds: Number(process.env.LASSO_AWAIT_INSTALL ?? 90),
     })
 
     return {
       version: release.version,
+      ...(DATABASE
+        ? {
+            database: `postgresql://${DATABASE.user}@127.0.0.1:${DATABASE.port}/${DATABASE.database} (isb ${DATABASE.org}/${DATABASE.project}/${DATABASE.name})`,
+          }
+        : {}),
       install: release.install,
       hostname: cf.hostname.name,
       tunnel: cf.tunnel.tunnelId,

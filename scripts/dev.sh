@@ -84,8 +84,8 @@ trap cleanup EXIT INT TERM
 if [ -n "$with_server" ]; then
   command -v bun >/dev/null || { echo "dev: --server needs bun on this machine" >&2; exit 1; }
   sport=$(free_port 8291 8389) || { echo "dev: no free loopback port in 8291-8389" >&2; exit 1; }
-  # Production's database: its Postgres server, when /etc/lasso.env names one
-  # (the password is in ~/.pgpass, not the URL); else its PGlite socket.
+  # Production's database: the Postgres server /etc/lasso.env names (the
+  # password is in ~/.pgpass, not the URL).
   if [ -z "${LASSO_DATABASE_URL:-}" ] && [ -r /etc/lasso.env ]; then
     url=$(sed -n 's/^LASSO_DATABASE_URL=//p' /etc/lasso.env | tail -n 1)
     url=${url#\"}

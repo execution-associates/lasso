@@ -1,18 +1,18 @@
 #!/usr/bin/env bun
 /**
  * `chat`: the admin CLI. It connects to lasso's database (chat's tables live
- * there): the Postgres server at `LASSO_DATABASE_URL`, as lasso does, else
- * the socket lasso serves its PGlite on (`LASSO_CHAT_SOCKET`, default
- * lasso's own `pg-socket`). Whoever can reach the database, which only
- * lasso's user can, is the administrator; there is no admin route to guard.
+ * there): the Postgres server at `LASSO_DATABASE_URL`, else the one
+ * `/etc/lasso.env` names, as lasso does. Whoever can reach the database,
+ * which only lasso's user can, is the administrator; there is no admin route
+ * to guard.
  * A running lasso sees every change on its next request.
  *
  * A token is printed once, on stdout, when it is made. Nothing else ever
  * shows one.
  */
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { ApiError, connectDb, type Db, Store } from "@lasso/chat-server"
 
 /** Lasso's state folder: the same default lasso uses. */
@@ -21,9 +21,32 @@ const STATE = (() => {
   const state = join(homedir(), ".lasso", "state")
   // An install whose state is still in ~/.lasso/next (store.ts in lasso's server).
   const earlier = join(homedir(), ".lasso", "next")
-  const holds = (d: string) => existsSync(join(d, "pg")) || existsSync(join(d, "lasso.db"))
+  // What lasso keeps there, whichever database it is on (store.ts in lasso's server).
+  const holds = (d: string) =>
+    ["lasso.db", "pg", "bot-keys", "attachments", "alert-secrets.key"].some((name) =>
+      existsSync(join(d, name)),
+    )
   return !holds(state) && holds(earlier) ? earlier : state
 })()
+
+/** Lasso's database: `LASSO_DATABASE_URL`, else the line in /etc/lasso.env. */
+const databaseUrl = (): string | undefined => {
+  const given = process.env.LASSO_DATABASE_URL?.trim()
+  if (given) return given
+  try {
+    const line = readFileSync("/etc/lasso.env", "utf8")
+      .split("\n")
+      .findLast((one) => one.startsWith("LASSO_DATABASE_URL="))
+    return (
+      line
+        ?.slice("LASSO_DATABASE_URL=".length)
+        .trim()
+        .replace(/^"(.*)"$/, "$1") || undefined
+    )
+  } catch {
+    return undefined
+  }
+}
 
 const USAGE = `usage: chat <command>
 
@@ -49,10 +72,9 @@ const USAGE = `usage: chat <command>
   list                                  people, bots, grants and devices (never tokens)
 
 <person> is a person's id, or their name when it is unique.
-The database is lasso's: the Postgres server at $LASSO_DATABASE_URL, else the one a running
-lasso serves on the socket in $LASSO_CHAT_SOCKET (default: lasso's, $LASSO_STATE_DIR/pg-socket,
-~/.lasso/state/pg-socket). Attachments are in $LASSO_CHAT_DATA (default: lasso's state folder,
-or the folder that holds $LASSO_CHAT_SOCKET).`
+The database is lasso's: the Postgres server at $LASSO_DATABASE_URL, else the one /etc/lasso.env
+names (its password in ~/.pgpass). Attachments are in $LASSO_CHAT_DATA (default: lasso's state
+folder, $LASSO_STATE_DIR or ~/.lasso/state).`
 
 async function main(argv: string[]): Promise<number> {
   // These take the next argument; every other flag stands alone.
@@ -80,17 +102,20 @@ async function main(argv: string[]): Promise<number> {
     if (!value) throw new UsageError()
     return value
   }
-  const url = process.env.LASSO_DATABASE_URL?.trim()
-  const socket = process.env.LASSO_CHAT_SOCKET || join(STATE, "pg-socket")
+  const url = databaseUrl()
+  if (!url) {
+    console.error("chat: LASSO_DATABASE_URL is not set, and /etc/lasso.env names no database")
+    return 1
+  }
   let db: Db
   try {
-    db = await connectDb(url || socket, 1)
+    db = await connectDb(url, 1)
   } catch (err) {
     console.error(`chat: ${err instanceof Error ? err.message : String(err)}`)
     return 1
   }
   const store = new Store(db, {
-    dataDir: process.env.LASSO_CHAT_DATA || (url ? STATE : dirname(socket)),
+    dataDir: process.env.LASSO_CHAT_DATA || STATE,
   })
   try {
     switch (`${a} ${ONE_WORD.has(a) ? "" : (b ?? "")}`.trim()) {
