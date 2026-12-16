@@ -123,7 +123,8 @@ export class Guests {
   }
   viewer(id: string) {
     if (id.startsWith("d."))
-      return (id.startsWith("d.temp.") || Number(id.split(".")[1]) > Date.now()) &&
+      return this.config()?.visibility === "public" &&
+        (id.startsWith("d.temp.") || Number(id.split(".")[1]) > Date.now()) &&
         id.endsWith("." + this.epoch())
         ? { id, who: "anonymous", role: "anonymous" }
         : undefined
@@ -164,6 +165,14 @@ export class Guests {
     this.sql.exec("INSERT INTO links VALUES(?,?,?)", id, email, expires)
     try {
       const token = await this.signer.sign(JSON.stringify(["link", c.base, id, email, expires]))
+      const current = this.config()
+      if (
+        !current ||
+        current.base !== c.base ||
+        current.visibility === "private" ||
+        !Object.hasOwn(current.people, email)
+      )
+        return
       const link = `${c.base}_auth?t=${id}.${token}`
       const subject = `${c.owner} shared ${c.title} with you`,
         note = `This link works for ${email} only and expires in 7 days.`
@@ -243,9 +252,16 @@ export class Guests {
         "DELETE FROM requests WHERE bucket=(SELECT bucket FROM requests WHERE bucket LIKE 'ip:%' GROUP BY bucket ORDER BY max(at) LIMIT 1)",
       )
     this.sql.exec("INSERT INTO requests VALUES(?,?)", ip, now)
-    if (!Object.hasOwn(c.people, email) || count("email:" + email) >= (known ? 5 : 3)) return answer
+    const current = this.config()
+    if (
+      !current ||
+      current.base !== c.base ||
+      !Object.hasOwn(current.people, email) ||
+      count("email:" + email) >= (known ? 5 : 3)
+    )
+      return answer
     this.sql.exec("INSERT INTO requests VALUES(?,?)", "email:" + email, now)
-    ctx.waitUntil(this.send(c, email, false).catch(() => {}))
+    ctx.waitUntil(this.send(current, email, false).catch(() => {}))
     return answer
   }
   async link(url: URL, c: Config) {

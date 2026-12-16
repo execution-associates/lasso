@@ -817,3 +817,16 @@ test("large documents preserve the doctype, split UTF-8 and streamed tail", asyn
   assert.ok(html.startsWith(start + "<script>"))
   assert.ok(html.endsWith(tail))
 })
+
+test("a device socket loses access when visibility changes to People", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("flip", { visibility: "public" })
+  await x.publish("flip")
+  const device = await x.guest(base, (await x.fetch(base)).headers.get("set-cookie").split(";")[0])
+  await device.next("hello")
+  await x.setup("flip", { visibility: "people" })
+  const link = await x.link("flip")
+  link.send({ type: "send_page", data: "private" })
+  await state(link, { op: "get" })
+  assert.ok(!device.queue.some((m) => m.type === "message"))
+})
