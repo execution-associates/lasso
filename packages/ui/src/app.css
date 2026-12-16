@@ -234,6 +234,11 @@
   height: 8px;
 }
 
+/* One 14px line of text: a row's title line, to centre a control on. */
+@utility h-line {
+  height: 20px;
+}
+
 @utility size-glyph {
   width: 16px;
   height: 16px;
