@@ -28,12 +28,22 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 1
 fi
 
-latest="$(gh release view --repo "$REPO" --json tagName -q .tagName 2>/dev/null || true)"
+# One at a time on this host, from the lookup to the edit: two wraps reading
+# the same Latest could otherwise mark the older one last.
+lock="${XDG_STATE_HOME:-$HOME/.local/state}/lasso-mark-latest.lock"
+mkdir -p "$(dirname "$lock")"
+exec 9>>"$lock"
+flock 9
+
+# A failed lookup stops here: an empty answer would skip the check below and
+# could mark an older release over a newer one.
+latest="$(gh release view --repo "$REPO" --json tagName -q .tagName)" ||
+  { echo "could not read $REPO's Latest release: run this again" >&2; exit 1; }
 if [ "$latest" = "$TAG" ]; then
   echo "$TAG is Latest"
   exit 0
 fi
-if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "${latest#v}" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+if [ "$(printf '%s\n%s\n' "${latest#v}" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
   echo "$latest is Latest and newer than $TAG: left as it is"
   exit 0
 fi
