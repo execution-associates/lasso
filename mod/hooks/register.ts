@@ -1462,7 +1462,7 @@ async function onOpenPage($: EngineInterface, e: any) {
   }
   if (status < 200 || status > 299) {
     return {
-      deny: `lasso did not ${state ? "access page state" : read ? "read page events" : send ? "send it" : "open it"}: ${text || `status ${status}`}`,
+      deny: `lasso did not ${sharing ? sharing.name.replace("_", " ") : state ? "access page state" : read ? "read page events" : send ? "send it" : "open it"}: ${text || `status ${status}`}`,
     }
   }
   try {
