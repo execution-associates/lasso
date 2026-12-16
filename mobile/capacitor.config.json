@@ -5,7 +5,8 @@
   "ios": {
     "contentInset": "never",
     "appendUserAgent": "Version/26.0 Mobile/15E148 Safari/604.1 Lasso",
-    "limitsNavigationsToAppBoundDomains": false
+    "limitsNavigationsToAppBoundDomains": false,
+    "handleApplicationNotifications": false
   },
   "backgroundColor": "#1b0a2c"
 }
