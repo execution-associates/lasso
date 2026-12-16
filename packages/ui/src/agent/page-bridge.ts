@@ -4,6 +4,7 @@ export interface FramePage {
   readonly id: string
   readonly title: string
   readonly url: string
+  readonly secret?: string
 }
 
 export const pageUrl = (page: string, id: string): string =>
@@ -24,6 +25,18 @@ export async function queuePageState(frame: string, run: () => Promise<void>) {
   } finally {
     if (stateQueues.get(frame) === next) stateQueues.delete(frame)
   }
+}
+const ports = new WeakMap<HTMLIFrameElement, MessagePort>()
+export function postToPage(frame: HTMLIFrameElement | undefined, message: object) {
+  if (!frame) return false
+  const args = frames.get(frame)
+  if (!args) return false
+  if (target(args) === "*") {
+    const port = ports.get(frame)
+    if (!port || !args.secret) return false
+    port.postMessage({ ...message, secret: args.secret })
+  } else frame.contentWindow?.postMessage(message, target(args))
+  return true
 }
 const frames = new Map<HTMLIFrameElement, FramePage & { token: string }>()
 export interface StateRequest {
@@ -47,10 +60,7 @@ export interface StateChange {
 export function pageStateResult(request: StateRequest, result: object) {
   for (const [frame, args] of frames) {
     if (args.token === request.frame && args.page === request.page && args.id === request.id)
-      frame.contentWindow?.postMessage(
-        { ...result, lasso: 1, type: "state.result", id: request.requestId },
-        target(args),
-      )
+      postToPage(frame, { ...result, lasso: 1, type: "state.result", id: request.requestId })
   }
 }
 export async function pageStateChange(
@@ -72,10 +82,7 @@ export async function pageStateChange(
     value = result.value
   }
   for (const [frame, args] of interested()) {
-    frame.contentWindow?.postMessage(
-      { lasso: 1, type: "state.change", scope, key, value, rev, by },
-      target(args),
-    )
+    postToPage(frame, { lasso: 1, type: "state.change", scope, key, value, rev, by })
   }
 }
 
@@ -97,7 +104,10 @@ export function listenToPage(
     const source = frame.contentWindow
     if (!source || event.source !== source || event.data?.lasso !== 1) return
     const origin = target(args)
-    if (origin !== "*" && origin !== event.origin) return
+    if (
+      origin === "*" ? !args.secret || event.data.secret !== args.secret : origin !== event.origin
+    )
+      return
     const { type, name, data } = event.data
     if (type === "state" && state) {
       const { id: requestId, op, scope, key, value, prefix } = event.data
@@ -116,27 +126,26 @@ export function listenToPage(
           throw new Error("too large")
         state({ page: args.page, id: args.id, frame: mounted.token, requestId, body })
       } catch {
-        source.postMessage(
-          {
-            lasso: 1,
-            type: "state.result",
-            id: requestId,
-            ok: false,
-            error: "State requests must be JSON up to 300 KiB.",
-          },
-          origin,
-        )
+        postToPage(frame, {
+          lasso: 1,
+          type: "state.result",
+          id: requestId,
+          ok: false,
+          error: "State requests must be JSON up to 300 KiB.",
+        })
       }
     } else if (type === "ready") {
-      source.postMessage(
-        {
-          lasso: 1,
-          type: "hello",
-          viewer,
-          page: { id: args.id, title: args.title },
-        },
-        origin,
-      )
+      if (origin === "*") {
+        if (!event.data.port?.postMessage) return
+        ports.get(frame)?.close()
+        ports.set(frame, event.data.port)
+      }
+      postToPage(frame, {
+        lasso: 1,
+        type: "hello",
+        viewer,
+        page: { id: args.id, title: args.title },
+      })
     } else if (type === "event" && typeof name === "string") {
       try {
         const body = JSON.stringify({ name, data })
@@ -151,6 +160,8 @@ export function listenToPage(
   window.addEventListener("message", receive)
   return () => {
     window.removeEventListener("message", receive)
+    ports.get(frame)?.close()
+    ports.delete(frame)
     frames.delete(frame)
   }
 }
@@ -166,8 +177,7 @@ export function sendToPage(page: string, id: string, data: unknown) {
       !frame.hasAttribute("src")
     )
       continue
-    frame.contentWindow.postMessage({ lasso: 1, type: "message", data }, target(args))
-    count++
+    if (postToPage(frame, { lasso: 1, type: "message", data })) count++
   }
   return count
 }

@@ -17,7 +17,7 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
   const emit = vi.fn()
   const stop = listenToPage(
     frame,
-    { page: "agent", id: "abc", title: "Report", url: "/api/pages/agent/abc" },
+    { page: "agent", id: "abc", title: "Report", secret: "good", url: "/api/pages/agent/abc" },
     emit,
   )
   const send = (data: unknown, from: Window = source) =>
@@ -26,12 +26,21 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
     send({ lasso: 1, type: "ready" }, window)
     send({ lasso: 2, type: "ready" })
     expect(post).not.toHaveBeenCalled()
-    send({ lasso: 1, type: "ready" })
-    expect(post).toHaveBeenCalledWith(
-      { lasso: 1, type: "hello", viewer: { role: "owner" }, page: { id: "abc", title: "Report" } },
-      "*",
-    )
-    const event = { lasso: 1, type: "event", name: "pick", data: 1 }
+    const port = { postMessage: post, close: vi.fn() }
+    send({ lasso: 1, type: "ready", port })
+    send({ lasso: 1, type: "ready", secret: "bad", port })
+    expect(post).not.toHaveBeenCalled()
+    send({ lasso: 1, type: "ready", secret: "good", port })
+    expect(post).toHaveBeenCalledWith({
+      secret: "good",
+      lasso: 1,
+      type: "hello",
+      viewer: { role: "owner" },
+      page: { id: "abc", title: "Report" },
+    })
+    const event = { secret: "good", lasso: 1, type: "event", name: "pick", data: 1 }
+    send({ ...event, secret: "bad" })
+    send({ ...event, secret: undefined })
     send(event, window)
     send({ ...event, lasso: 0 })
     send({ ...event, data: "é".repeat(4096) })
@@ -45,7 +54,7 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
     expect(emit).toHaveBeenCalledWith(JSON.stringify({ name: "pick", data: 1 }))
     expect(sendToPage("someone-else", "abc", 42)).toBe(0)
     expect(sendToPage("agent", "abc", 42)).toBe(1)
-    expect(post).toHaveBeenLastCalledWith({ lasso: 1, type: "message", data: 42 }, "*")
+    expect(post).toHaveBeenLastCalledWith({ secret: "good", lasso: 1, type: "message", data: 42 })
   } finally {
     stop()
   }
@@ -105,7 +114,7 @@ it("the shell binds state requests and responses to one frame and skips it for c
     Object.defineProperty(frame, "contentWindow", { value: source })
     const stop = listenToPage(
       frame,
-      { page: "agent", id, title: "app", url: "/api/pages/agent/app" },
+      { page: "agent", id, title: "app", url: "https://example.test/app" },
       vi.fn(),
       (req) => requests.push(req),
     )
@@ -119,6 +128,7 @@ it("the shell binds state requests and responses to one frame and skips it for c
       window.dispatchEvent(
         new MessageEvent("message", {
           source,
+          origin: "https://example.test",
           data: {
             lasso: 1,
             type: "state",
@@ -148,14 +158,14 @@ it("the shell binds state requests and responses to one frame and skips it for c
     pageStateResult(req, { ok: true, rev: 1 })
     expect(origin.postMessage).toHaveBeenCalledWith(
       { lasso: 1, type: "state.result", id: 42, ok: true, rev: 1 },
-      "*",
+      "https://example.test",
     )
     expect(peer.postMessage).not.toHaveBeenCalled()
     const change = { scope: "shared", key: "count", value: 1, rev: 1, by: "owner" }
     pageStateChange({ ...change, page: "agent", id: "app", origin: req.frame })
     expect(peer.postMessage).toHaveBeenCalledWith(
       { ...change, lasso: 1, type: "state.change" },
-      "*",
+      "https://example.test",
     )
     expect(origin.postMessage).toHaveBeenCalledTimes(1)
     expect(other.postMessage).not.toHaveBeenCalled()
@@ -167,7 +177,7 @@ it("the shell binds state requests and responses to one frame and skips it for c
     expect(load).toHaveBeenCalledTimes(1)
     expect(peer.postMessage).toHaveBeenLastCalledWith(
       { ...change, value: 2, rev: 2, lasso: 1, type: "state.change" },
-      "*",
+      "https://example.test",
     )
     await pageStateChange({ ...hint, rev: 1 }, load)
     expect(peer.postMessage).toHaveBeenCalledTimes(2)
@@ -373,4 +383,25 @@ it("address pages keep native storage and a missing state response times out", a
   } finally {
     vi.useRealTimers()
   }
+})
+
+it("the injected bridge rejects unsigned or incorrect replies", async () => {
+  const { default: script } = await import("../../../server/src/page-bridge.js?raw")
+  const page = { parent: { postMessage: vi.fn() }, __lassoBridge: "right" }
+  const port = { onmessage: vi.fn() }
+  new Function("window", "MessageChannel", script)(
+    page,
+    class {
+      port1 = port
+      port2 = {}
+    },
+  )
+  const receive = vi.fn()
+  ;(page as unknown as { lasso: { on: (type: string, fn: typeof receive) => void } }).lasso.on(
+    "message",
+    receive,
+  )
+  for (const secret of [undefined, "bad", "right"])
+    port.onmessage({ data: { lasso: 1, type: "message", secret, data: secret } })
+  expect(receive.mock.calls).toEqual([["right"]])
 })

@@ -10,7 +10,10 @@ test("publish, sign in and load the capability document", async (t) => {
     hello = await ws.next("hello")
   const doc = await x.fetch(base + "_p/" + hello.token + "/index.html")
   assert.equal(doc.status, 200)
-  assert.ok((await doc.text()).includes("__lassoStorage"))
+  const html = await doc.text()
+  assert.ok(hello.secret && !hello.token.includes(hello.secret))
+  assert.ok(html.includes(`window.__lassoBridge="${hello.secret}"`))
+  assert.ok(html.includes("__lassoStorage"))
 })
 const emit = (ws, n) =>
   ws.send({ type: "event", name: "pick", who: email, data: { n, label: "hello" } })

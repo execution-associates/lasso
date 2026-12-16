@@ -2,7 +2,10 @@
 ;(() => {
   if (window.lasso) return
   const listeners = { hello: new Set(), message: new Set() }
-  const post = (payload) => window.parent.postMessage({ lasso: 1, ...payload }, "*")
+  const secret = window.__lassoBridge
+  delete window.__lassoBridge
+  const post = (payload) =>
+    window.parent.postMessage({ lasso: 1, ...(secret ? { secret } : {}), ...payload }, "*")
   const emit = (name, data) => post({ type: "event", name, data })
   const changes = new Set()
   const pending = new Map()
@@ -210,8 +213,8 @@
     })
   }
   let hello
-  window.addEventListener("message", ({ source, data }) => {
-    if (source !== window.parent || data?.lasso !== 1) return
+  const receive = ({ data }) => {
+    if (data?.lasso !== 1 || (secret && data.secret !== secret)) return
     if (data.type === "state.result") return pending.get(data.id)?.(data)
     if (data.type === "state.change") {
       if (
@@ -227,7 +230,7 @@
     if (data.type !== "hello" && data.type !== "message") return
     if (data.type === "hello") hello = data
     for (const fn of listeners[data.type]) fn(data.type === "hello" ? data : data.data)
-  })
+  }
   const clip = (value) => (typeof value === "string" ? value.slice(0, 4000) : value)
   // DOM accessors live on prototypes. Expose these explicitly, then only
   // traverse own fields (for instance the entries in DOMStringMap).
@@ -286,5 +289,17 @@
       return () => listeners[type].delete(fn)
     },
   }
-  post({ type: "ready" })
+  if (secret) {
+    // A WindowProxy survives navigation. A port belongs to this document alone.
+    const channel = new MessageChannel()
+    channel.port1.onmessage = receive
+    window.parent.postMessage({ lasso: 1, type: "ready", secret, port: channel.port2 }, "*", [
+      channel.port2,
+    ])
+  } else {
+    window.addEventListener("message", (event) => {
+      if (event.source === window.parent) receive(event)
+    })
+    post({ type: "ready" })
+  }
 })()

@@ -343,11 +343,13 @@ export class Share extends DurableObject<Env> {
     const pub = c.visibility === "public"
     const cap = await this.files.token(c.base, live.version, session),
       token = pub ? await this.files.token(c.base, live.version, "") : cap
+    const secret = await this.files.bridgeSecret(token, session)
     const v = this.guests.viewer(session)
     if (!v || ws.readyState !== 1 || live.version !== this.files.live()?.version) return
     if (v.role !== "anonymous") this.files.remember(cap, session)
     send(ws, {
       type: "hello",
+      secret,
       token,
       device: pub ? (v.role === "anonymous" ? session + "." + cap : cap) : undefined,
       viewer: { role: v.role },

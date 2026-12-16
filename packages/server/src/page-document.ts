@@ -14,10 +14,11 @@ export function inject(
   bytes: Uint8Array,
   events: PageEventsConfig | undefined,
   entries: { entries: Array<[string, unknown, number]>; omitted: Array<[string, number, number]> },
+  secret?: string,
 ) {
   const rules = inline(events?.forward ?? [])
   const snapshot = inline(entries)
-  const script = `<script>window.__lassoStorage=${snapshot};\n${bridge}\nwindow.lasso.forward(${rules})</script>`
+  const script = `<script>window.__lassoStorage=${snapshot};\nwindow.__lassoBridge=${inline(secret ?? null)};\n${bridge}\nwindow.lasso.forward(${rules})</script>`
   const html = new TextDecoder().decode(bytes)
   // Keep the doctype first so the browser stays in standards mode.
   const start =

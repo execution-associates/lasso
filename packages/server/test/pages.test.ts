@@ -107,7 +107,14 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
   expect((await uiState(store)).panes["agent-one"]).toEqual({
     tabs: [`p:${id}`],
     selected: `p:${id}`,
-    pages: { [id]: { path: join(dir, "report.html"), title: "report", address: "t1" } },
+    pages: {
+      [id]: {
+        path: join(dir, "report.html"),
+        title: "report",
+        address: "t1",
+        nonce: expect.any(String),
+      },
+    },
   })
   expect(heard.at(-1)?.page).toEqual({ id, title: "report" })
   // The same file again, from a tab of the agent, titled: the same tab, renamed and shown.
@@ -149,7 +156,11 @@ test("an opened page is served as a private sandboxed document, and only while i
   expect(policy).toContain("sandbox allow-scripts")
   // Never the page's own origin, lasso's: it would read lasso's cookies and API.
   expect(policy).not.toContain("allow-same-origin")
-  expect(await answer.text()).toContain("<h1>hello</h1>")
+  const secret = (await get("agent-one", id, {}, "HEAD")).headers.get("Lasso-Page-Bridge")
+  expect(secret).toBeTruthy()
+  const html = await answer.text()
+  expect(html).toContain(`window.__lassoBridge="${secret}"`)
+  expect(html).toContain("<h1>hello</h1>")
   expect(answer.headers.get("cache-control")).toContain("no-store")
   const version = answer.headers.get("lasso-page-version")
   expect(version).toBeTruthy()

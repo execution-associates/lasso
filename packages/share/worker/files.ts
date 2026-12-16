@@ -209,6 +209,9 @@ export class Files {
     await this.collecting
     return true
   }
+  bridgeSecret(token: string, session: string) {
+    return this.signer.sign(JSON.stringify(["bridge", token, session]))
+  }
   async token(base: string, version: string, session: string) {
     return this.signer.sign(JSON.stringify(["asset", base, version, session]))
   }
@@ -311,6 +314,7 @@ export class Files {
         content,
         live.events,
         viewer ? store.entries(viewer.id) : { entries: [], omitted: [] },
+        await this.bridgeSecret(token!, session ?? ""),
       ),
       { headers },
     )

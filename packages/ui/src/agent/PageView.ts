@@ -68,7 +68,9 @@ const PageFrame = Mount.makeStream(
         missing.className = "page-missing p-4 text-13 text-muted"
         missing.hidden = true
         node.append(frame, missing)
-        let url = ""
+        let url = "",
+          activeSecret = ""
+        let attach: (secret: string) => void
         // The version on show; null until the frame has loaded once.
         let shown: string | null = null
         const check = () => {
@@ -88,7 +90,10 @@ const PageFrame = Mount.makeStream(
               missing.hidden = true
               const token = answer.headers.get("lasso-page-token")
               const src = pageSrc(token ? `${url}/~${token}/index.html` : url, version)
-              if (src === shown) return
+              const secret = answer.headers.get("lasso-page-bridge")
+              if (!secret || (src === shown && activeSecret === secret)) return
+              activeSecret = secret
+              attach(secret)
               shown = src
               frame.src = src
             })
@@ -102,17 +107,19 @@ const PageFrame = Mount.makeStream(
         yield* Effect.addFinalizer(() => Effect.sync(() => stop?.()))
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
-            stop?.()
-            stop = listenToPage(
-              frame,
-              args,
-              (body) =>
-                Queue.offerUnsafe(
-                  queue,
-                  AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
-                ),
-              (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
-            )
+            attach = (secret: string) => {
+              stop?.()
+              stop = listenToPage(
+                frame,
+                { ...args, secret },
+                (body) =>
+                  Queue.offerUnsafe(
+                    queue,
+                    AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                  ),
+                (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
+              )
+            }
             if (url !== args.url) shown = null
             url = args.url
             check()

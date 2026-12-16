@@ -1,4 +1,4 @@
-import { listenToPage, queuePageState } from "../../ui/src/agent/page-bridge.ts"
+import { postToPage, listenToPage, queuePageState } from "../../ui/src/agent/page-bridge.ts"
 const form = document.querySelector("form")!,
   statusLine = document.querySelector("p")!
 form.addEventListener("submit", async (e) => {
@@ -55,7 +55,7 @@ function connect() {
       const change = loads.get(m.id)
       loads.delete(m.id)
       if (change && m.ok && change.rev === m.rev)
-        frame?.contentWindow?.postMessage({ ...change, load: false, value: m.value, lasso: 1 }, "*")
+        postToPage(frame, { ...change, load: false, value: m.value, lasso: 1 })
       return
     }
     if (m.type === "hello") {
@@ -74,7 +74,7 @@ function connect() {
         "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
       detach = listenToPage(
         next,
-        { page: m.page.id, id: m.page.id, title: m.page.title, url: "/" + src },
+        { secret: m.secret, page: m.page.id, id: m.page.id, title: m.page.title, url: "/" + src },
         (body) => send({ type: "event", lasso: 1, ...JSON.parse(body) }),
         (request) => {
           void queuePageState(request.frame, async () =>
@@ -86,7 +86,7 @@ function connect() {
       next.src = src
       document.body.append(next)
     } else if (["state.result", "state.change", "message"].includes(m.type))
-      frame?.contentWindow?.postMessage({ ...m, lasso: 1 }, "*")
+      postToPage(frame, { ...m, lasso: 1 })
   })
   ws.addEventListener("close", (e) => {
     if (e.code === 4004) {

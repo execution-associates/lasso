@@ -29,7 +29,7 @@ import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import { stateViewer, storageLimit, type PageState, type StateAddress } from "./page-state.ts"
 import type { PageMessages } from "./page-messages.ts"
-import { createHash } from "node:crypto"
+import { createHash, createHmac, randomBytes } from "node:crypto"
 import { basename, extname, isAbsolute, normalize, posix } from "node:path"
 import type { Db } from "@lasso/chat-server/pg"
 import { Schema } from "effect"
@@ -294,7 +294,9 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
               ...(host === null ? {} : { host }),
               ...(folder
                 ? { folder: true, nonce: site ? (site.nonce ?? "") : crypto.randomUUID() }
-                : {}),
+                : link
+                  ? {}
+                  : { nonce: crypto.randomUUID() }),
               title: name,
               address: owner.address,
               ...(events ? { events } : {}),
@@ -402,6 +404,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
 
 const missing = () => new Response("no such page", { status: 404 })
 
+const bridgeKey = randomBytes(32)
 export async function servePage(
   request: Request,
   store: Db,
@@ -414,6 +417,9 @@ export async function servePage(
     return new Response("not allowed", { status: 405 })
   const opened = (await readUiState(store)).panes?.[page]?.pages?.[id]
   if (!opened || !("path" in opened)) return missing()
+  const secret = createHmac("sha256", bridgeKey)
+    .update(JSON.stringify([page, id, opened.nonce]))
+    .digest("hex")
   const asset = (await pageTokens(store)).asset(request)
   // A shell poll can straddle a reopen, or another process can reopen the same site.
   if (
@@ -468,6 +474,7 @@ export async function servePage(
     headers.delete("ETag")
   } else if (request.headers.get("if-none-match") === headers.get("etag"))
     return new Response(null, { status: 304, headers })
+  if (!asset && request.method === "HEAD") headers.set("Lasso-Page-Bridge", secret)
   if (request.method === "HEAD") return new Response(null, { headers })
   const body = file.size
     ? await file.read(0, file.size - 1).catch(() => undefined)
@@ -477,7 +484,7 @@ export async function servePage(
   const entries = state
     ? await state.entries({ page, id, scope: "mine", viewer: stateViewer }, "ls:", storageLimit)
     : { entries: [], omitted: [] }
-  return new Response(inject(body, opened.events, entries), { headers })
+  return new Response(inject(body, opened.events, entries, secret), { headers })
 }
 
 export interface PageRouteDeps {
