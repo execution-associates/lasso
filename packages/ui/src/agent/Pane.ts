@@ -430,7 +430,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                         o.changes !== undefined &&
                           h.div
                             .class(
-                              "pane-files-switch flex flex-none items-center border-b border-line px-2 py-1",
+                              "pane-files-switch flex flex-none items-center border-b border-line px-1 py-1",
                             )
                             .children(
                               Segmented(h, {
