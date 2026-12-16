@@ -30,7 +30,7 @@ fi
 
 sync_mac
 # fnox decrypts with the Mac's ssh key.
-ssh "$MAC" "$MAC_ENV FNOX_AGE_KEY_FILE=\$HOME/.ssh/id_ed25519; cd '$REMOTE/desktop' && scripts/release-mac.sh $VERSION"
+ssh "$MAC" "set -o pipefail; $MAC_ENV FNOX_AGE_KEY_FILE=\$HOME/.ssh/id_ed25519; cd '$REMOTE/desktop' && scripts/release-mac.sh $VERSION"
 
 OUT="$ROOT/desktop/dist"
 rm -rf "$OUT" && mkdir -p "$OUT"

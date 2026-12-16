@@ -73,7 +73,8 @@ mkdir -p dist
 rm -f dist/*.dmg dist/Lasso.app.tar.gz dist/Lasso.app.tar.gz.sig
 DMG="dist/Lasso-$VERSION.dmg"
 cp "$BUNDLE"/dmg/Lasso_*.dmg "$DMG"
-codesign --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$DMG"
+# Tauri signs the DMG too; sign it again so the copy is ours to notarize.
+codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$DMG"
 xcrun notarytool submit "$DMG" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
   --issuer "$APPLE_API_ISSUER" --wait
 xcrun stapler staple "$DMG"
