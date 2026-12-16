@@ -533,7 +533,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return made.stdout.trim()
   }
 
-  /** omp selects the palette for its terminal background. */
+  /** Keep both palettes available for standalone omp and per-screen launches. */
   const ompTheme =
     deps.ompHome === undefined
       ? undefined
@@ -579,7 +579,30 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           },
           log: (line) => console.warn(line),
         })
-  void claudeTheme?.sync()
+  const initialThemeSync = claudeTheme?.sync()
+
+  // A headless PTY can answer OSC 11 before the browser attaches. Both
+  // detection outcomes must select the launching screen's palette, without
+  // changing the shared config or the palette of another agent.
+  const ompLook = async (machine: string | null, labels: Record<string, string>) => {
+    if (!ompTheme) return undefined
+    const scheme = labels["lasso.scheme"]
+    const screen = scheme === "light" || scheme === "dark" ? scheme : await claudeTheme?.scheme()
+    if (screen) labels["lasso.scheme"] = screen
+    await initialThemeSync
+    const ready = await ompTheme.prepare(machine).then(
+      () => true,
+      () => false,
+    )
+    if (!ready) return undefined
+    if (!screen) return ompThemePin
+    const name = ompThemePin.theme[screen]
+    return { theme: { dark: name, light: name } }
+  }
+  const resumeOmpLook = async (machine: string | null, labels: Record<string, string>) => {
+    const look = await ompLook(machine, labels)
+    return look ? await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine) : undefined
+  }
   // A theme file written by anyone (an agent at the theme editor's side) may be the one in use.
   deps.settings?.themes?.watch(() => void claudeTheme?.sync())
 
@@ -1284,7 +1307,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         scheme: optional(
           S.Literals(["light", "dark"]).annotate({
             description:
-              "The scheme the screen it is created from shows: Claude Code paints with the terminal's own colours for it (light-ansi, dark-ansi), so its dim text reads on a light theme.",
+              "The creating screen's colour scheme. Selects omp's Lasso palette or Claude Code's ANSI scheme.",
           }),
         ),
         attachments: optional(
@@ -1586,7 +1609,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ? ["--resume", session.id, "--fork-session", "--session-id", forkId]
             : []),
         ]
-        if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        if (!sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
           const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine), {
@@ -1623,16 +1646,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (!omp) return undefined
           let keys: Record<string, unknown> = {}
           const what: Array<string> = []
-          // Pinned only once lasso's theme file is there: omp falls back to its own on a missing one.
-          if (ompTheme) {
-            const ready = await ompTheme.prepare(machine).then(
-              () => true,
-              () => false,
-            )
-            if (ready) {
-              keys = { ...ompThemePin }
-              what.push("lasso's theme")
-            }
+          const look = await ompLook(machine, labels)
+          if (look) {
+            keys = look
+            what.push("lasso's theme")
           }
           if (preset !== "") {
             const read = (path: string) =>
@@ -2514,6 +2531,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             skillDirs: handed.skillDirs,
             prompt: "",
             ...(await ompBridge(machine, labels)),
+            overlay: await resumeOmpLook(machine, labels),
             extra: session?.kind === "omp" ? ["--resume", session.path] : ["--continue"],
           })
         } else {
@@ -2607,6 +2625,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               skillDirs: handed.skillDirs,
               prompt: "",
               ...(await ompBridge(machine, labels)),
+              overlay: await resumeOmpLook(machine, labels),
               extra: (taken.params.argv as string[]).slice(1),
             })
             taken.params.stay = true

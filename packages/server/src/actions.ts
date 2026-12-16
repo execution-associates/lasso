@@ -11,7 +11,7 @@
 // each named in `notActions` with the reason.
 import { personActions } from "@lasso/chat-server"
 import { Schema } from "effect"
-import type { Tool } from "./mcp.ts"
+import type { Tool, ToolAnswer } from "./mcp.ts"
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
@@ -38,6 +38,8 @@ export interface LassoAction {
   /** Names the UI sends for an argument over HTTP, mapped to the input's own. */
   readonly aliases?: Readonly<Record<string, string>>
   readonly status?: number
+  /** Its result is already an MCP tool answer (an upstream's), passed on whole over MCP. */
+  readonly answer?: boolean
   readonly run: (args: never) => unknown
 }
 
@@ -50,6 +52,7 @@ export function action<S extends Schema.Top>(spec: {
   input: S
   aliases?: Record<string, string>
   status?: number
+  answer?: boolean
   run: (args: S["Type"]) => unknown
 }): LassoAction
 export function action(spec: {
@@ -269,6 +272,15 @@ export function actionTools(actions: ReadonlyArray<LassoAction>): ReadonlyArray<
       applyAliases(one, raw)
       return textOf(await runAction(one, raw))
     },
+    ...(one.answer
+      ? {
+          answer: async (args: Record<string, unknown>) => {
+            const raw = { ...args }
+            applyAliases(one, raw)
+            return (await runAction(one, raw)) as ToolAnswer
+          },
+        }
+      : {}),
   }))
 }
 

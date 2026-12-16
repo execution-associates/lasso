@@ -1540,7 +1540,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     join(ompHome, "config.yml"),
     "defaultThinkingLevel: high\r\ntodo:\r\n  enabled: true\r\ntheme:\r\n  dark: lasso\r\n  light: lasso",
   )
-  const { tool, runs } = await world({ claudeHome, ompHome })
+  const { tool, runs, terminals, deps } = await world({ claudeHome, ompHome })
   const ompFile = (scheme: string) =>
     JSON.parse(readFileSync(join(ompHome, "themes", `lasso-${scheme}.json`), "utf8")) as {
       name: string
@@ -1566,13 +1566,39 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   })
   const argv = runs.at(-1)?.argv as Array<string>
   expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
-  expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
-    theme,
+  const palette = (args: string[]) =>
+    Bun.YAML.parse(readFileSync(args[args.indexOf("--config") + 1]!, "utf8"))
+  const pinned = (name: string) => ({ theme: { dark: name, light: name } })
+  expect(palette(argv)).toEqual(pinned(theme.dark))
+  await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    checkout: "none",
+    harness: "omp",
+    scheme: "light",
   })
-  await tool("report_scheme", { scheme: "light" })
+  expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
+  // A tool launch without a browser inherits the reported scheme once.
+  await tool("create_agent", { project: "lasso", prompt: "go", checkout: "none", harness: "omp" })
+  const light = runs.at(-1)!
+  expect(light.labels).toMatchObject({ "lasso.scheme": "light" })
+  expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
   await tool("report_scheme", { scheme: "dark" })
   expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
+  expect(palette(argv)).toEqual(pinned(theme.dark))
+  const ended = terminal("t5", { live: false, labels: light.labels as Record<string, string> })
+  terminals.push(ended)
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
+  const parked = await deps.parked.park(ended, {
+    path: join(ompHome, "sessions", "first.jsonl"),
+    machine: null,
+    kind: "omp",
+    id: "first",
+  })
+  expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
+  expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {

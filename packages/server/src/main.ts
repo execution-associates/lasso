@@ -76,6 +76,7 @@ import { Namer } from "./naming.ts"
 import { serveClientMetadata } from "./gateway/metadata.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
+import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
@@ -1664,12 +1665,14 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/mcp") {
         if (role === "local")
           return gatewayContext.run(await resolveGatewayCaller(), () =>
-            localAction.run(role === "local", () => serveMcp(request, mcpTools(role, request))),
+            localAction.run(role === "local", () =>
+              serveMcp(request, mcpTools(role, request), () => gatewayInstructions(gateway)),
+            ),
           )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
           ? gatewayContext.run(await resolveGatewayCaller(), () =>
-              serveMcp(request, mcpTools(role)),
+              serveMcp(request, mcpTools(role), () => gatewayInstructions(gateway)),
             )
           : new Response("forbidden", { status: 403 })
       }
