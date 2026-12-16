@@ -60,7 +60,7 @@ import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
-import { OmpTheme, ompThemeName, ompThemePin } from "./omp-theme.ts"
+import { OmpTheme, ompThemePin } from "./omp-theme.ts"
 import { prepareOmpExtension } from "./omp-live.ts"
 import { ThemeStore } from "./themes.ts"
 import {
@@ -528,13 +528,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return made.stdout.trim()
   }
 
-  /** omp's theme, following the same scheme and lasso theme as Claude Code's (omp-theme.ts). */
+  /** omp selects the palette for its terminal background. */
   const ompTheme =
     deps.ompHome === undefined
       ? undefined
       : new OmpTheme({
           home: deps.ompHome,
-          writeOn: async (machine, body) => {
+          writeOn: async (machine, file, body) => {
             const made = await shellOn(
               machine,
               [
@@ -542,7 +542,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 "-c",
                 'mkdir -p "$HOME/.omp/agent/themes" && cat > "$HOME/.omp/agent/themes/$1.$$" && mv -f "$HOME/.omp/agent/themes/$1.$$" "$HOME/.omp/agent/themes/$1"',
                 "sh",
-                `${ompThemeName}.json`,
+                file,
               ],
               body,
             )
