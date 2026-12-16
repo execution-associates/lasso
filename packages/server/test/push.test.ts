@@ -235,6 +235,14 @@ test("an agent's question and permission are offered once each, after the first 
   )
 })
 
+test("a permission whose status names no tool says it waits, not that it wants to run something", () => {
+  const blind = noticeOf(
+    agent({ status: { state: "blocked", kind: "permission", msg: "permission prompt" } }),
+  )
+  expect(blind?.notice.title).toBe("Fix it needs your permission")
+  expect(blind?.notice.body).toBe("Open it to see what it asks.")
+})
+
 const trust = (_cwd: string) =>
   ({ state: "blocked", kind: "permission", msg: "trust this folder" }) as const
 
@@ -273,8 +281,11 @@ test("a trust dialog lasso answers itself is never a notice: worktrees, bots, re
     ),
   ).toBeUndefined()
   // Anywhere else the dialog waits for the person.
-  expect(noticeOf(agent({ cwd: "/elsewhere", status: trust("/elsewhere") }))?.notice.title).toBe(
-    "Fix it wants to run",
+  expect(noticeOf(agent({ cwd: "/elsewhere", status: trust("/elsewhere") }))?.notice).toMatchObject(
+    {
+      title: "Fix it asks to trust its folder",
+      body: "/elsewhere",
+    },
   )
 })
 

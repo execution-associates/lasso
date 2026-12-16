@@ -3,13 +3,14 @@
 // a phone and a desk say the same thing about the same Inbox item, under the
 // same tag, and close it when it leaves the Inbox.
 import type { Terminal } from "./index.ts"
-import { parseQuestion } from "./index.ts"
+import { parseQuestion, permissionCall } from "./index.ts"
 import {
   type InboxAsk,
   type InboxBot,
   type InboxItem,
   inboxTag,
   lassoAnswersTrust,
+  trustMessage,
 } from "./inbox.ts"
 
 // A finished turn is not in the Inbox, so it is never pushed: no kind for it.
@@ -98,10 +99,24 @@ export function agentNotice(terminal: Terminal): { kind: PushKind; notice: Notic
   }
   if (status.state === "blocked" && status.kind === "permission") {
     if (lassoAnswersTrust(terminal)) return undefined
-    const what = (status.msg ?? "").replace(/^approve\s+/, "")
+    if (status.msg === trustMessage) {
+      return {
+        kind: "agent_permission",
+        notice: { title: `${title} asks to trust its folder`, body: terminal.cwd ?? "", tag, url },
+      }
+    }
+    // A status that names no tool says nothing to approve: the notice says only that it waits.
+    const what = permissionCall(status.msg)
     return {
       kind: "agent_permission",
-      notice: { title: `${title} wants to run`, body: what || "a tool", tag, url },
+      notice: what
+        ? { title: `${title} wants to run`, body: what, tag, url }
+        : {
+            title: `${title} needs your permission`,
+            body: "Open it to see what it asks.",
+            tag,
+            url,
+          },
     }
   }
   return undefined

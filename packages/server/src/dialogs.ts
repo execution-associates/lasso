@@ -18,7 +18,7 @@
 //   single-select question has no review.
 // - Permission: 1 is "Yes" (once). "No" is the row whose label is No; its
 //   number varies with the dialog, so it is read off the screen.
-import type { DialogQuestion } from "@lasso/protocol"
+import type { DialogQuestion, PermissionDialog } from "@lasso/protocol"
 
 export interface DialogDeps {
   readonly keys: (key: string) => Promise<void>
@@ -145,4 +145,63 @@ export async function answerPermission(deps: DialogDeps, allow: boolean): Promis
     return
   }
   await deps.keys(denyRow(await deps.screen()) ?? "esc")
+}
+
+/** A line of `─`: the rule Claude Code draws above a dialog. */
+const ruleLine = /^\s*─{8,}\s*$/
+/** A line of `╌`: the rule around a dialog's command, file or diff. */
+const dashLine = /^\s*╌{8,}\s*$/
+/** A dialog's question: "Do you want to proceed?", "Do you want to create notes.txt?". */
+const questionLine = /^\s*(?:Do you want|Would you like)\b.*\?\s*$/
+/** The most of a dialog's body a card is sent: a long diff is cut. */
+const bodyLines = 60
+
+/**
+ * A permission dialog as its screen shows it, read between the rule above it
+ * and its question (Claude Code 2.1.348):
+ *
+ *   ────────────
+ *    Bash command · from the general-purpose agent
+ *    List all files in the perm-dialog directory
+ *   ╌╌╌╌╌╌╌╌╌╌╌╌
+ *    ls -la
+ *   ╌╌╌╌╌╌╌╌╌╌╌╌
+ *    Rule Bash from command line arguments says to ask.
+ *    /permissions to update rules
+ *    Do you want to proceed?
+ *    ❯ 1. Yes
+ *
+ * Undefined when the screen shows no such dialog.
+ */
+export function permissionDialog(screen: string): PermissionDialog | undefined {
+  const lines = screen.split("\n").map((line) => line.replace(/\s+$/, ""))
+  let asks = -1
+  for (let at = lines.length - 1; at >= 0; at -= 1) {
+    if (questionLine.test(lines[at]!)) {
+      asks = at
+      break
+    }
+  }
+  if (asks < 0) return undefined
+  let top = -1
+  for (let at = asks - 1; at >= 0; at -= 1) {
+    if (ruleLine.test(lines[at]!)) {
+      top = at
+      break
+    }
+  }
+  if (top < 0) return undefined
+  const inside = lines
+    .slice(top + 1, asks)
+    .filter((line) => !dashLine.test(line) && !/^\s*\/permissions to update rules$/.test(line))
+    // One column of indent is the dialog's margin; a `│ ` marks a quoted field.
+    .map((line) => line.replace(/^ /, "").replace(/^│ ?/, ""))
+  while (inside.length > 0 && inside[0]!.trim() === "") inside.shift()
+  while (inside.length > 0 && inside.at(-1)!.trim() === "") inside.pop()
+  const [title = "", ...rest] = inside
+  if (title.trim() === "") return undefined
+  while (rest.length > 0 && rest[0]!.trim() === "") rest.shift()
+  const cut = rest.length > bodyLines
+  const body = [...rest.slice(0, bodyLines), ...(cut ? ["…"] : [])].join("\n")
+  return { title: title.trim(), body, question: lines[asks]!.trim() }
 }

@@ -7,6 +7,7 @@ import {
   DialogError,
   denyRow,
   ownRowTicked,
+  permissionDialog,
 } from "../src/dialogs.ts"
 
 /** Records what was pressed and pasted; the screen is what the test says. */
@@ -100,4 +101,75 @@ test("a transcript's questions count only when herdr-core's status names their f
   expect(asksOnScreen("answer: Which one? (A · B)", "Another?")).toBe(false)
   // No message names no question: the transcript does not supply the dialog.
   expect(asksOnScreen("", "Which one?")).toBe(false)
+})
+
+// Screens as Claude Code 2.1.348 drew them.
+const bashDialog = [
+  "● Agent(Run ls -la)",
+  "  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)",
+  "────────────────────────────────────────────────────────────",
+  " Bash command · from the general-purpose agent                         ",
+  "",
+  "   List all files in the perm-dialog directory",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  "   ls -la",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  " Rule Bash from command line arguments says to ask.",
+  " /permissions to update rules",
+  "",
+  " Do you want to proceed?",
+  " ❯ 1. Yes",
+  "   2. No",
+  "",
+  " tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel",
+].join("\n")
+
+test("a permission dialog is read off its screen: what asks, what it would do, its question", () => {
+  expect(permissionDialog(bashDialog)).toEqual({
+    title: "Bash command · from the general-purpose agent",
+    body: "  List all files in the perm-dialog directory\n  ls -la\nRule Bash from command line arguments says to ask.",
+    question: "Do you want to proceed?",
+  })
+})
+
+test("a file's dialog and a fetch's dialog keep their own question and fields", () => {
+  const write = [
+    "────────────────────────────────────────────────────────────",
+    " Create file",
+    " notes.txt",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  1 hello",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Do you want to create notes.txt?",
+    " ❯ 1. Yes",
+    "   3. No",
+  ].join("\n")
+  expect(permissionDialog(write)).toEqual({
+    title: "Create file",
+    body: "notes.txt\n 1 hello",
+    question: "Do you want to create notes.txt?",
+  })
+  const fetch = [
+    "────────────────────────────────────────────────────────────",
+    " Fetch · from the web-fetch agent",
+    " Claude wants to fetch content from example.com",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " url: https://example.com/",
+    " │ prompt: What is the title?",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Do you want to allow Claude to fetch this content?",
+    " ❯ 1. Yes",
+  ].join("\n")
+  expect(permissionDialog(fetch)?.body).toBe(
+    "Claude wants to fetch content from example.com\nurl: https://example.com/\nprompt: What is the title?",
+  )
+})
+
+test("a screen without a permission dialog reads as none", () => {
+  expect(
+    permissionDialog(
+      "● Done.\n────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────",
+    ),
+  ).toBeUndefined()
+  expect(permissionDialog("Do you want to proceed?")).toBeUndefined()
 })

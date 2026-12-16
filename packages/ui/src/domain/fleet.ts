@@ -15,6 +15,7 @@ import {
   kindLabel,
   parentOf,
   parseQuestion,
+  permissionCall,
   type Question,
   Terminal,
   trustMessage,
@@ -321,6 +322,36 @@ export const permissionOf = (terminal: Terminal): string | undefined =>
     ? (terminal.status.msg ?? (terminal.program === "omp" ? undefined : "a tool"))
     : undefined
 
+/** What a permission dialog asks the person to allow, as the card shows it. */
+export interface PermissionAsked {
+  /** The dialog's own question: "Do you want to create notes.txt?". */
+  readonly question: string
+  /** What asks: "Bash command", "Fetch · from the web-fetch agent". Empty when unknown. */
+  readonly what: string
+  /** What it would do: the command, the file, the URL. Empty when unknown. */
+  readonly detail: string
+}
+
+/**
+ * The permission an agent waits on, as the person reads it: the dialog as
+ * its screen showed it, else the tool call its status names, else only that
+ * it asks (its status named nothing, and the screen has not been read).
+ */
+export const permissionAsked = (terminal: Terminal): PermissionAsked | undefined => {
+  if (permissionOf(terminal) === undefined) return undefined
+  const dialog = terminal.status?.permission
+  if (dialog) return { question: dialog.question, what: dialog.title, detail: dialog.body }
+  const call = permissionCall(terminal.status?.msg)
+  if (call === undefined) return { question: "Allow what it asks?", what: "", detail: "" }
+  // `Bash(rm -rf build)` or `Bash: rm -rf build`: the tool, then what it does.
+  const parts = /^([^(:]+?)(?:\((.*)\)|:\s+(.*))?$/s.exec(call)
+  const tool = parts?.[1] ?? call
+  const detail = parts?.[2] ?? parts?.[3] ?? ""
+  return tool === "Bash"
+    ? { question: "Allow this command?", what: "", detail: detail || call }
+    : { question: `Allow ${tool}?`, what: "", detail }
+}
+
 /**
  * Whether the terminal can be parked: an agent lasso started, and not in the
  * middle of a turn. A bot is kept running, and a foreign terminal is not lasso's to end.
@@ -353,7 +384,12 @@ export const statusLine = (terminal: Terminal): string => {
   if (question) return question.text
   if (asksTrust(terminal)) return "Asks to trust its folder"
   const permission = permissionOf(terminal)
-  if (permission) return `Wants to run ${permission}`
+  if (permission) {
+    const call = permissionCall(permission)
+    if (call) return `Wants to run ${call}`
+    const dialog = terminal.status?.permission
+    return dialog ? `Asks to allow: ${dialog.title}` : "Asks for your permission"
+  }
   if (attention(terminal) === "needs-you") return terminal.status?.msg ?? "Waiting for you"
   if (isTerminal(terminal) && attention(terminal) === "quiet") {
     return terminal.labels["lasso.command"] || terminal.program || "Shell"

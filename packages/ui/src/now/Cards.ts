@@ -2,9 +2,11 @@ import { Html } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import type { Bot, Terminal } from "@lasso/protocol"
 import { askerOf, optionLink, type Ask } from "../domain/chat.ts"
+import type { PermissionAsked } from "../domain/fleet.ts"
 import {
   asksTrust,
   idOf,
+  permissionAsked,
   permissionOf,
   projectOf,
   questionsOf,
@@ -317,6 +319,44 @@ const Plan = (h: Html.H<AppMessage>, plan: string) =>
     .on("keydown", stay)
     .children(Prose(h, plan))
 
+/**
+ * What a permission dialog would allow, in full: the person answers on it.
+ * Read off the screen, a dialog's body (a description, a command, a diff)
+ * shows whole, scrolling inside the card when long. When lasso knows nothing
+ * of it, the card says so rather than ask for a blind answer.
+ */
+const Permission = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  id: string,
+  asked: PermissionAsked | undefined,
+) =>
+  asked === undefined || (asked.what === "" && asked.detail === "")
+    ? Body(
+        h,
+        CardTitle(h, asked?.question ?? "Allow what it asks?"),
+        h.p
+          .class("text-sm text-muted")
+          .children(
+            "Lasso couldn’t read this dialog. Open the agent’s terminal to see what it would do before you answer.",
+          ),
+      )
+    : asked.what === ""
+      ? Body(h, CardTitle(h, asked.question), Code(h, model, `card:${id}`, asked.detail))
+      : Body(
+          h,
+          CardTitle(h, asked.question),
+          CardDetail(h, asked.what),
+          asked.detail !== "" &&
+            h.pre
+              .class(
+                "card-dialog max-h-plan min-w-0 overflow-y-auto overscroll-contain rounded-control border border-line bg-stage px-2 py-1 font-mono text-12 text-ink whitespace-pre-wrap wrap-anywhere",
+              )
+              .attr("tabindex", "0")
+              .on("keydown", stay)
+              .children(asked.detail),
+        )
+
 /** An agent blocked on the person: a question, a permission, or its folder's trust. */
 export const AgentCard = (
   h: Html.H<AppMessage>,
@@ -412,11 +452,7 @@ export const AgentCard = (
               : [
                   plan !== undefined
                     ? Body(h, CardTitle(h, "Approve this plan?"), Plan(h, plan))
-                    : Body(
-                        h,
-                        CardTitle(h, "Allow this command?"),
-                        Code(h, model, `card:${id}`, permission.replace(/^Bash\((.*)\)$/s, "$1")),
-                      ),
+                    : Permission(h, model, id, permissionAsked(terminal)),
                   CardActions(
                     h,
                     Chip(h, {

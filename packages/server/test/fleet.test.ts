@@ -110,3 +110,23 @@ test("missed starts over from its snapshot", () => {
   fleet.feed(event(50, "removed", "t9", {}))
   expect(one(fleet, "t9")).toBeDefined()
 })
+
+test("a permission dialog read off the screen rides its status, and only that status", () => {
+  const fleet = watch()
+  fleet.feed(
+    event(11, "status", "t1", {
+      status: { state: "blocked", kind: "permission", msg: "permission prompt" },
+      records: {},
+      reported: true,
+    }),
+  )
+  const since = one(fleet)?.statusMs ?? null
+  const dialog = { title: "Bash command", body: "ls -la", question: "Do you want to proceed?" }
+  fleet.describe("t1", "permission prompt", since, dialog)
+  expect(one(fleet)?.status?.permission).toEqual(dialog)
+  // A later dialog with the same words is not this one.
+  fleet.describe("t1", "permission prompt", (since ?? 0) - 1, dialog)
+  expect(one(fleet)?.status?.permission).toBeUndefined()
+  fleet.describe("t1", "approve Bash: ls", since, dialog)
+  expect(one(fleet)?.status?.permission).toBeUndefined()
+})
