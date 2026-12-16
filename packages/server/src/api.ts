@@ -22,6 +22,7 @@ import {
   type Project,
   Provider,
   type Terminal,
+  trustedLabel,
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
@@ -103,14 +104,7 @@ import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from 
 import type { SessionMod } from "./session-mod.ts"
 import { modArgs } from "./modplugin.ts"
 import { archiveLabel, withArchiveNote } from "./parked.ts"
-import {
-  channelArgs,
-  channelsFromLabels,
-  confirmDevChannels,
-  devChannelsLabel,
-  mcpConfigLabel,
-  validChannelEntry,
-} from "./dev-channels.ts"
+import { channelArgs, channelsFromLabels, confirmDevChannels } from "./dev-channels.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { botOfPin, botPin, Pins } from "./pins.ts"
 import { gatewayEndpoint, ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -1142,7 +1136,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_agent",
       description:
-        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). channels (with mcpConfig for a server its folder does not configure) loads development channels that push events into it. Returns its address, which the other tools take.",
+        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Lasso answers its folder-trust dialog itself. Returns its address, which the other tools take.",
       method: "POST",
       path: "agents",
       input: S.Struct({
@@ -1289,19 +1283,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         extraArgs: optional(
           S.String.annotate({
             description:
-              "Extra CLI flags for claude or omp, one line, split as a shell would (quotes keep spaces; nothing is expanded), before the prompt. A variadic flag in its spaced form swallows the prompt: give its value with = (--flag=value), and channels through channels, not here.",
-          }),
-        ),
-        channels: optional(
-          S.Array(S.String).annotate({
-            description:
-              "claude only: development channels to load, each server:<name> (an MCP server of its folder's config or of mcpConfig) or plugin:<name>@<marketplace>. A channel pushes events into the session, so it wakes and answers them. Each is passed as its own --dangerously-load-development-channels=<entry>, and lasso answers the warning Claude Code opens for them. Kept on the agent: list_agents and get_agent show them, and a resume loads them again. A fork does not inherit its source's channels, so one channel never wakes two sessions; give them here to load them in the fork.",
-          }),
-        ),
-        mcpConfig: optional(
-          S.String.annotate({
-            description:
-              "claude only: an absolute path, on the agent's machine, of an MCP config file to load as well (--mcp-config=<path>), such as one defining a channel's server. Kept on the agent for its resumes.",
+              "Extra CLI flags for claude or omp, one line, split as a shell would (quotes keep spaces; nothing is expanded), before the prompt. A variadic flag in its spaced form swallows the prompt: give its value with = (--flag=value).",
           }),
         ),
         scheme: optional(
@@ -1329,7 +1311,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         plan_mode: "planMode",
         archive_when_finished: "archiveWhenFinished",
         extra_args: "extraArgs",
-        mcp_config: "mcpConfig",
         auto_title: "autoTitle",
         model_preset: "preset",
       },
@@ -1435,20 +1416,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         if (sdk && extra.length > 0) {
           throw new ActionError("an API-credits agent takes no CLI flags")
-        }
-        const devChannels = [...new Set((args.channels ?? []).map((one) => one.trim()))]
-        const mcpConfig = (args.mcpConfig ?? "").trim()
-        if ((devChannels.length > 0 || mcpConfig !== "") && (omp || sdk)) {
-          throw new ActionError("channels and mcpConfig are claude's")
-        }
-        const badChannel = devChannels.find((one) => !validChannelEntry(one))
-        if (badChannel !== undefined) {
-          throw new ActionError(
-            `channel ${JSON.stringify(badChannel)}: each is server:<name> or plugin:<name>@<marketplace>`,
-          )
-        }
-        if (mcpConfig !== "" && (!isAbsolute(mcpConfig) || /[\r\n\0]/.test(mcpConfig))) {
-          throw new ActionError("mcpConfig is an absolute path")
         }
         const attachments = (args.attachments ?? []).map((one) => one.trim()).filter(Boolean)
         if (
@@ -1621,9 +1588,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // Show the launch settings until the session reports its own selection.
         if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
         if (claudeEffort || ompEffort) labels["lasso.effort"] = claudeEffort || ompEffort
-        claude.push(...handed.claude, ...channelArgs(devChannels, mcpConfig))
-        if (devChannels.length > 0) labels[devChannelsLabel] = JSON.stringify(devChannels)
-        if (mcpConfig !== "") labels[mcpConfigLabel] = mcpConfig
+        claude.push(...handed.claude)
         if (handed.fallback !== null) {
           Object.assign(env, handed.env)
           // omp reads the default's address from its environment; Claude Code gets
@@ -1724,6 +1689,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           return Object.keys(file?.mcpServers ?? {})
         }
         const launch = async (cwd: string) => {
+          // Whoever started it chose the folder: lasso answers its trust dialog.
+          labels[trustedLabel] = cwd
           if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))
           const off = await botServersOff(cwd)
           if (off.length > 0) withClaudeSettings(claude, { disabledMcpjsonServers: off })
@@ -1753,7 +1720,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           })
           const address = ran.address ?? null
           if (address) await bind(address, selected)
-          if (address && devChannels.length > 0) confirmChannels(address)
           // Named from its prompt in the background; the start never waits.
           const titling = args.autoTitle ?? (await naming.settings()).agents
           if (address && title === "" && prompt !== "" && titling) {
@@ -2324,7 +2290,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "trust_folder",
       description:
-        "Answer Claude Code's folder-trust dialog with Yes, only while an agent is blocked on it. Lasso does this itself in worktrees it made.",
+        "Answer Claude Code's folder-trust dialog with Yes, only while an agent is blocked on it. Lasso does this itself for the agents and bots it starts.",
       method: "POST",
       path: "trust",
       input: S.Struct(agentArg),

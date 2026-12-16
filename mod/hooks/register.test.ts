@@ -1106,6 +1106,14 @@ describe("an agent that starts another", () => {
     expect(w.tools.at(-1)).toMatchObject({ prompt: "help", caller: "box.example.test/t7" })
   })
 
+  test("a session with lasso's chat tools carries its caller too: lasso tells a bot from its agents", async ($, on) => {
+    const w = world(on, { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } })
+    await start($)
+    await $.tool.describe({ tool: "mcp__lasso-chat__reply", description: "d", isDeferred: true })
+    await create($)
+    expect(w.tools.at(-1)).toMatchObject({ prompt: "help", caller: "box.example.test/t7" })
+  })
+
   test("a parent it names, or parent: null, goes as it is", async ($, on) => {
     const w = world(on, { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } })
     await start($)
