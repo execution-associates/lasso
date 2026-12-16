@@ -11,7 +11,7 @@ import { afterEach, expect, spyOn, test } from "bun:test"
 import type { GatewayInput } from "@lasso/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
 import { BotToolTokens } from "../src/bot-tools.ts"
-import { gatewayActions } from "../src/gateway/actions.ts"
+import { gatewayActions, gatewayInstructions } from "../src/gateway/actions.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "../src/gateway/http.ts"
 import { type Fields, modern, modernParams, mirrors, prefix } from "../src/gateway/protocol.ts"
@@ -333,6 +333,17 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
     expect(isError).toBe(false)
     return JSON.parse(value)
   }
+  // The model learns each enabled server's name from /mcp's instructions, so it never needs telling.
+  const init = await (
+    await serveMcp(request("initialize", {}, "/mcp"), actionTools(actions), () =>
+      gatewayInstructions(gateway),
+    )
+  ).json()
+  const instructions: string = init.result.instructions
+  expect(instructions).toStartWith("Lasso runs coding agents")
+  expect(instructions).toContain("call_gateway_tool")
+  expect(instructions).toContain("\n- docs (demo)")
+  expect(instructions).not.toContain("- off")
   const listed = await json("list_gateway_tools", { id: "docs" })
   expect(listed.tools).toEqual([tool, { ...tool, name: "write" }])
   expect(listed.prompts[0].name).toBe("draft_it")

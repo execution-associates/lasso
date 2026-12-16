@@ -13,6 +13,7 @@ import { checkClientMetadata } from "./metadata.ts"
 import { RpcError } from "./protocol.ts"
 import type { Gateway } from "./catalog.ts"
 import { admin, gatewayContext } from "./http.ts"
+import { owner } from "./registry.ts"
 
 export const botTarget = (name: string, target: string) => ({
   principal: `bot:${name}`,
@@ -47,6 +48,19 @@ async function upstream<T>(work: () => Promise<T>): Promise<T> {
     throw error
   }
 }
+// Named in /mcp's instructions, so "do x in parakeep" finds parakeep without
+// being told to look in the gateway.
+export function gatewayInstructions(gateway: Gateway): string {
+  const servers = gateway.registry.all().filter((s) => s.enabled)
+  if (!servers.length) return ""
+  const lines = servers.map((s) => {
+    const status = gateway.view(s, owner.user).status
+    const about = [s.name !== s.id ? s.name : "", s.description].filter(Boolean).join(": ")
+    return `- ${s.id}${about ? ` (${about})` : ""}${status === "needs_auth" ? " [needs sign-in: connect_gateway_server]" : ""}`
+  })
+  return `\n\nMCP servers connected through lasso's gateway, usable here directly: when the person names one, or asks for what it does, call list_gateway_tools with its id for its tools and their input schemas, then call_gateway_tool with id, tool and arguments (read_gateway_resource and get_gateway_prompt for resources and prompts). Never start an agent just to reach one.\n${lines.join("\n")}`
+}
+
 const Arguments = S.optionalKey(S.Record(S.String, S.Unknown))
 
 export function gatewayActions(gateway: Gateway) {
