@@ -7,6 +7,7 @@
 # LASSO_MAC picks the Mac (default minime); LASSO_MAC_DIR the folder there.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
+mac_lock
 sync_mac
 ssh "$MAC" "$MAC_ENV; set -e; cd '$REMOTE/desktop/src-tauri'
   osascript -e 'quit app \"Lasso\"' >/dev/null 2>&1 || true

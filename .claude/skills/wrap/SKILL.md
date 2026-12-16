@@ -32,7 +32,7 @@ git fetch origin
 git merge origin/main
 ```
 
-Resolve conflicts here. Compute the next version from `package.json` and `$ARGUMENTS`. Write it into `package.json`, and add `docs/releases/v<version>.md` when the release needs notes of its own (a major always does). Commit `chore: release v<version>` on the feature branch.
+Resolve conflicts here. Read `.claude/skills/wrap/SKILL.md` again now that main is merged in, and follow that copy from here: main's wrap steps may have changed since this checkout began. Compute the next version from `package.json` and `$ARGUMENTS`. Write it into `package.json`, and add `docs/releases/v<version>.md` when the release needs notes of its own (a major always does). Commit `chore: release v<version>` on the feature branch.
 
 ## 2. Review with fresh eyes
 
@@ -93,14 +93,16 @@ It runs the mod's tests, says `nothing changed` and publishes nothing when `mod/
 
 ## 6c. Publish the Mac app
 
-The release workflow attaches the desktop app for Windows and Linux. The Mac build is signed and notarized on minime. From this checkout, once the release exists:
+Required: a release without its Mac app breaks the README's download link (`releases/latest/download/Lasso.dmg`) and stops every Mac copy from updating. The release workflow attaches the desktop app for Windows and Linux; the Mac build is signed and notarized on minime. From this checkout, once the release exists:
 
 ```bash
 desktop/scripts/publish-mac.sh <version>
 ```
 
-It takes a few minutes (two notarizations) and waits for the workflow's `updater-json` job to write `latest.json` for Windows and Linux before adding the Mac to it. When minime is unreachable, say so in the report and carry on: the release stands without the Mac build, and the script can run later.
+It takes about ten minutes (two notarizations), waits for the workflow's `updater-json` job to write `latest.json` for Windows and Linux before adding the Mac to it, and waits its turn when another Mac build is running. It ends with `desktop/scripts/check-mac.sh <version>`, which fails unless the release carries the DMG, the update archive and the Mac in `latest.json`.
+
+If it fails, fix the cause and run it again. When minime is unreachable, retry every few minutes for up to half an hour. If it is still down, release the wrap lock (step 7) so other wraps can go on, keep this agent open, file an ask (`ask_user`) saying the release lacks its Mac app, and run 6c once minime is back. The wrap is not finished until `desktop/scripts/check-mac.sh <version>` passes.
 
 ## 7. Release the lock and close
 
-Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.
+Run `desktop/scripts/check-mac.sh <version>` once more; if it fails, go back to 6c (or, with minime down past half an hour, release the lock as 6c says and stay open until it passes). Then release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.
