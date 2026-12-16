@@ -304,6 +304,7 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   expect(await shares.list(page)).toHaveLength(0)
   await asks.answer(ask_id, { choice: "approve" })
   await shares.tick()
+  await shares.drain()
   const row = (await shares.list(page))[0]!
   expect(row.error).toBeNull()
   expect(row.status).toBe("live")
@@ -375,6 +376,7 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   await wait(() => alice.ws.readyState === 3)
   expect(await mail()).toHaveLength(1)
   await shares.remove(page, id)
+  await shares.drain()
   expect((await fetch(base, { tls })).status).toBe(404)
   expect(await db.all("SELECT * FROM shares")).toHaveLength(0)
 }, 60000)
@@ -405,12 +407,33 @@ test("restart after upload and after mail acceptance reuses the pending generati
   expect(await pageEventsConfig(db, page, id)).toEqual({ fields: { pick: { label: 3 } } })
   writeFileSync(join(dir, "style.css"), "h1{color:green}")
   await third.tick()
+  await third.drain()
   await Bun.sleep(3100)
   await third.tick()
+  await third.drain()
   await third.tick()
   await wait(live)
   expect((await third.list(page))[0]!.version).not.toBe(first)
   expect(await mail()).toHaveLength(2)
   await third.remove(page)
+  await third.drain()
   expect(await third.list(page)).toHaveLength(0)
+}, 60000)
+
+test("cleanup marks every share first and retries individual failures without blocking siblings", async () => {
+  const { db, shares, page, id } = await harness()
+  await shares.save(page, id, { visibility: "private" })
+  await db.run(
+    `INSERT INTO shares(slug,page,page_id,account,host,config,generation,owner_ref) SELECT 'other',page,'other','missing','share.example.test',config,'other',owner_ref FROM shares`,
+  )
+  await shares.remove(page)
+  await shares.drain()
+  expect(await db.all("SELECT slug,status,attempts FROM shares")).toEqual([
+    { slug: "other", status: "deleting", attempts: 1 },
+  ])
+  await shares.tick()
+  await shares.drain()
+  expect((await db.get<{ attempts: number }>("SELECT attempts FROM shares"))?.attempts).toBe(1)
+  await shares.forget(page, "other", "other")
+  expect(await shares.list(page)).toHaveLength(0)
 }, 60000)

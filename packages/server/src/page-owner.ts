@@ -2,6 +2,9 @@ import { workingFor, type Terminal } from "@lasso/protocol"
 import { machineOf } from "./changes.ts"
 import type { PageOwner } from "./pages.ts"
 
+export function ownerIdentity(t: Terminal) {
+  return t.labels["lasso.shareOwner"] ?? JSON.stringify([t.address, t.createdMs])
+}
 export function pageOwnerAt(
   terminals: readonly Terminal[],
   address: string,
@@ -16,6 +19,7 @@ export function pageOwnerAt(
   return {
     page: bot ? `bot:${bot}` : (owner.name ?? owner.address.replaceAll("/", "~")),
     address: owner.address,
+    identity: bot ? `bot:${bot}` : ownerIdentity(owner),
     machine: machineOf(owner.address) ?? null,
     cwd: owner.cwd ?? null,
   }

@@ -10,7 +10,10 @@ import {
 } from "./page-event-types.ts"
 
 type Snapshot = () => Promise<
-  (page: string, id: string) => { title: string | undefined; address: string | undefined }
+  (
+    page: string,
+    id: string,
+  ) => { createdMs?: number | undefined; title: string | undefined; address: string | undefined }
 >
 
 // Db takes scalar parameters. Bind each batch as a single Postgres array literal.
@@ -318,6 +321,7 @@ export class PageEvents implements PageEventSink {
         seq: row.seq,
         key: row.page,
         address: target.address,
+        createdMs: target.createdMs,
         line: Buffer.byteLength(line) > eventBatchBytes ? shortLine : line,
         shortLine,
         mode: row.delivery === "now" ? "now" : "idle",

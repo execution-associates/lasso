@@ -2,6 +2,7 @@ import { idleStates } from "@lasso/protocol"
 import type { Drafts } from "./drafts.ts"
 
 export interface EventItem {
+  createdMs?: number | undefined
   seq: number
   key: string
   address: string | undefined
@@ -261,6 +262,8 @@ export class EventDelivery {
     const quiet = this.quiet(address)
     if (quiet) return quiet
     const original = { ...this.deps.terminal(address) }
+    if (batch.some((item) => item.createdMs !== undefined && item.createdMs !== original.createdMs))
+      return failed
     const claimed = batch.map((item) => item.seq)
     let sent = false
     const first = batch[0]!

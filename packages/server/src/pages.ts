@@ -58,6 +58,7 @@ export const pageIdOf = (host: string | null, path: string): string =>
 
 /** The agent a terminal belongs to, with its page's key (an agent's id, or `bot:<name>`). */
 export interface PageOwner {
+  readonly identity?: string
   readonly page: string
   readonly address: string
   readonly machine: string | null

@@ -25,6 +25,7 @@ export function withArchiveNote(argv: Array<string>): void {
   else argv.push("--append-system-prompt", archiveNote)
 }
 
+import { ownerIdentity } from "./page-owner.ts"
 interface Row {
   id: number
   title: string
@@ -77,7 +78,7 @@ export class ParkedAgents {
       terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
       terminal.cwd,
       slash >= 0 ? terminal.address.slice(0, slash) : null,
-      JSON.stringify(terminal.labels),
+      JSON.stringify({ ...terminal.labels, "lasso.shareOwner": ownerIdentity(terminal) }),
       terminal.status?.msg ?? null,
       this.now(),
       session?.id ?? null,

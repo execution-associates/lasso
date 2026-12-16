@@ -828,17 +828,29 @@ if (pagePush && runsLoops) {
   const delivery = new EventDelivery({
     provider: pageEventProvider(pageEvents, async () => {
       const { panes } = await readUiState(store)
-      const shared = new Map<string, PaneKeptPage>()
-      for (const r of await store.all<{ page: string; page_id: string; source: string }>(
-        "SELECT page,page_id,source FROM shares WHERE source IS NOT NULL AND status<>'deleting'",
+      const shared = new Map<string, { opened: PaneKeptPage; ref: string }>()
+      for (const r of await store.all<{
+        page: string
+        page_id: string
+        source: string
+        owner_ref: string
+      }>(
+        "SELECT page,page_id,source,owner_ref FROM shares WHERE source IS NOT NULL AND status<>'deleting'",
       ))
-        shared.set(JSON.stringify([r.page, r.page_id]), JSON.parse(r.source))
+        shared.set(JSON.stringify([r.page, r.page_id]), {
+          opened: JSON.parse(r.source),
+          ref: r.owner_ref,
+        })
       const { terminals } = fleet.snapshot()
       return (page, id) => {
-        const opened = panes?.[page]?.pages?.[id] ?? shared.get(JSON.stringify([page, id]))
+        const live = shared.get(JSON.stringify([page, id]))
+        const opened = panes?.[page]?.pages?.[id] ?? live?.opened
+        const address = opened && pageAddress(terminals, page, opened.address)
+        const owner = address ? pageOwnerAt(terminals, address) : undefined
         return {
           title: opened?.title,
-          address: opened && pageAddress(terminals, page, opened.address),
+          address: live && live.ref !== owner?.identity ? undefined : address,
+          createdMs: terminals.find((t) => t.address === address)?.createdMs,
         }
       }
     }),
@@ -1065,6 +1077,30 @@ const shares = new Shares(
   pageMessages,
   () => durableStarting,
 )
+shares.identity = (page) => {
+  const { terminals } = fleet.snapshot()
+  const address = pageAddress(terminals, page)
+  return page.startsWith("bot:") && bots.names().includes(page.slice(4))
+    ? page
+    : address
+      ? pageOwnerAt(terminals, address)?.identity
+      : undefined
+}
+shares.owners = async () => {
+  const current = fleet.snapshot()
+  if (!current.connected) return undefined
+  const refs = new Set(bots.names().map((name) => "bot:" + name))
+  for (const t of current.terminals)
+    if (t.live) {
+      const owner = pageOwnerAt(current.terminals, t.address)
+      if (owner?.identity) refs.add(owner.identity)
+    }
+  for (const parked of await parkedAgents.list()) {
+    const ref = parked.labels["lasso.shareOwner"]
+    if (ref) refs.add(ref)
+  }
+  return refs
+}
 sharingReady.resolve()
 if (runsLoops)
   setInterval(() => {

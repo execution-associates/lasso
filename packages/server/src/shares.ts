@@ -34,6 +34,13 @@ type Row = {
   version: string | null
   generation: string
   fingerprint: string | null
+  attempts: number
+  retry_at: number
+  owner_ref: string
+  revision: string
+  source: string
+  published_at: number | null
+  skipped: string
 }
 type Input = {
   account: string
@@ -50,6 +57,22 @@ const failure = (e: unknown) => (e instanceof Error ? e.message : "Publishing fa
 export class Shares {
   private links = new Map<string, ShareLink>()
   private changes = new Map<string, { stamp: string; at: number }>()
+  identity: (page: string) => string | undefined = (page) => page
+  owners?: () => Promise<Set<string> | undefined>
+  private missing = new Map<string, number>()
+  private tasks = new Map<string, Promise<void>>()
+  private background(key: string, fn: () => Promise<void>) {
+    if (this.tasks.has(key)) return
+    this.tasks.set(
+      key,
+      fn()
+        .catch(() => console.warn("Share operation failed."))
+        .finally(() => this.tasks.delete(key)),
+    )
+  }
+  async drain() {
+    await Promise.all([...this.tasks.values()])
+  }
   private busy = false
   private pending = new Map<string, Promise<unknown>>()
   constructor(
@@ -182,14 +205,23 @@ export class Shares {
         return
       }
       const source = await this.source(r.page, r.id)
+      if (
+        !(await this.db.get(
+          "SELECT 1 FROM shares WHERE slug=? AND generation=? AND status<>'deleting'",
+          slug,
+          generation,
+        ))
+      )
+        return
       await this.access(r, edge, source.title)
       const stamp = await this.stamp(source)
       const version = await publish(this.call, source, edge)
       await this.db.run(
-        "UPDATE shares SET version=?,fingerprint=?,source=? WHERE slug=? AND generation=?",
+        "UPDATE shares SET version=?,fingerprint=?,source=?,published_at=? WHERE slug=? AND generation=?",
         version,
         stamp,
         JSON.stringify(source),
+        Date.now(),
         slug,
         generation,
       )
@@ -221,6 +253,9 @@ export class Shares {
     const source = await this.source(page, id),
       old = await this.row(page, id),
       prior = old ? config(old) : undefined
+    const owner = this.identity(page)
+    if (!owner || (old && old.owner_ref !== owner))
+      throw new ActionError("The original Page owner is unavailable.")
     const c: Config = {
       account: input.account ?? prior?.account ?? "",
       host: input.host ?? prior?.host ?? "",
@@ -307,7 +342,7 @@ export class Shares {
         allow_other: false,
       })
       await this.db.run(
-        "INSERT INTO share_requests VALUES (?,?,?,?,?,?)",
+        "INSERT INTO share_requests(ask,page,page_id,config,prior,source) VALUES (?,?,?,?,?,?)",
         ask.id,
         page,
         id,
@@ -324,7 +359,7 @@ export class Shares {
         if ((await this.row(page, id))?.generation !== old?.generation)
           throw Error("Sharing changed. Refresh and try again.")
         await this.db.run(
-          `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL`,
+          `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source,owner_ref,revision) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL,revision=excluded.revision,attempts=0,retry_at=0`,
           slug,
           page,
           id,
@@ -333,8 +368,15 @@ export class Shares {
           JSON.stringify(c),
           generation,
           JSON.stringify(source),
+          owner,
+          generation,
         )
-        await this.db.run("UPDATE share_people SET role=NULL WHERE slug=?", slug)
+        for (const row of await this.db.all<{ email: string }>(
+          "SELECT email FROM share_people WHERE slug=?",
+          slug,
+        ))
+          if (!Object.hasOwn(c.people, row.email))
+            await this.db.run("DELETE FROM share_people WHERE slug=? AND email=?", slug, row.email)
         for (const [email, role] of Object.entries(c.people))
           await this.db.run(
             "INSERT INTO share_people(slug,email,role) VALUES (?,?,?) ON CONFLICT(slug,email) DO UPDATE SET role=excluded.role",
@@ -365,13 +407,12 @@ export class Shares {
       if (config(r).visibility !== "private")
         for (const email of Object.keys(config(r).people))
           await this.run("share-invite", { ...input, email })
-      await this.db.run("UPDATE shares SET status='live',error=NULL WHERE generation=?", generation)
-    } catch (e) {
       await this.db.run(
-        "UPDATE shares SET status='failed',error=? WHERE generation=?",
-        failure(e).slice(0, 400),
+        "UPDATE shares SET status='live',error=NULL,attempts=0,retry_at=0 WHERE generation=?",
         generation,
       )
+    } catch (e) {
+      await this.failed(r, e)
     } finally {
       this.active.delete(generation)
     }
@@ -384,38 +425,77 @@ export class Shares {
     this.links.delete(slug)
     this.changes.delete(slug)
   }
-  async remove(page: string, id?: string) {
+  private async failed(r: Row, e: unknown) {
+    const retry =
+      Date.now() +
+      Math.round(Math.min(300000, 2000 * 2 ** Math.min(8, r.attempts)) * (0.75 + Math.random() / 2))
     await this.db.run(
-      "DELETE FROM share_requests WHERE page=? AND (?::text IS NULL OR page_id=?)",
-      page,
-      id,
-      id,
+      "UPDATE shares SET status=?,error=?,attempts=attempts+1,retry_at=? WHERE slug=? AND generation=?",
+      r.status === "deleting" ? "deleting" : "failed",
+      failure(e).slice(0, 400),
+      retry,
+      r.slug,
+      r.generation,
     )
-    for (const r of await this.db.all<Row>(
-      select + " WHERE page=? AND (?::text IS NULL OR page_id=?)",
-      page,
-      id,
-      id,
-    ))
-      await this.serial(r.account, async () => {
-        this.disconnect(r.slug)
+  }
+  async remove(page: string, id?: string) {
+    try {
+      const rows = await this.db.tx(async () => {
         await this.db.run(
-          "UPDATE shares SET status='deleting',generation=? WHERE slug=?",
-          crypto.randomUUID(),
-          r.slug,
+          "UPDATE share_requests SET superseded=1 WHERE page=? AND (?::text IS NULL OR page_id=?)",
+          page,
+          id,
+          id,
         )
-        if ((await this.hosts()).some((h) => h.host === r.host && (!h.slug || h.slug === r.slug)))
-          await (await this.edge(r)).post("delete")
-        await this.db.tx(async () => {
-          await this.db.run("DELETE FROM shares WHERE slug=?", r.slug)
-          await this.db.run("DELETE FROM page_deletes WHERE page=? AND page_id=?", r.page, r.id)
-          await this.db.run(
-            "UPDATE page_state SET source='lasso' WHERE page=? AND page_id=? AND scope='shared'",
-            r.page,
-            r.id,
-          )
-        })
+        const rows = await this.db.all<Row>(
+          `UPDATE shares SET status='deleting',generation=slug||'-delete',retry_at=0 WHERE page=? AND (?::text IS NULL OR page_id=?) RETURNING *,page_id AS id`,
+          page,
+          id,
+          id,
+        )
+        await this.db.run(
+          "DELETE FROM page_events WHERE share_slug IN (SELECT slug FROM shares WHERE page=? AND status='deleting')",
+          page,
+        )
+        return rows
       })
+      for (const r of rows) {
+        this.disconnect(r.slug)
+        this.background("delete:" + r.slug, () => this.erase(r))
+      }
+    } catch {
+      console.warn("Could not queue share cleanup.")
+    }
+  }
+  private async erase(r: Row) {
+    try {
+      if ((await this.hosts()).some((h) => h.host === r.host && (!h.slug || h.slug === r.slug)))
+        await (await this.edge(r)).post("delete")
+      await this.forget(r.page, r.id, r.slug)
+    } catch (e) {
+      await this.failed(r, e)
+    }
+  }
+  async forget(page: string, id: string, slug: string) {
+    await this.db.tx(async () => {
+      if (
+        !(
+          await this.db.run(
+            "DELETE FROM shares WHERE page=? AND page_id=? AND slug=? AND status='deleting'",
+            page,
+            id,
+            slug,
+          )
+        ).changes
+      )
+        return
+      await this.db.run("DELETE FROM page_deletes WHERE page=? AND page_id=?", page, id)
+      await this.db.run(
+        "UPDATE page_state SET source='lasso' WHERE page=? AND page_id=? AND scope='shared'",
+        page,
+        id,
+      )
+    })
   }
   async resend(page: string, id: string, email: string) {
     const r = await this.row(page, id)
@@ -458,46 +538,77 @@ export class Shares {
           await this.save(req.page, req.page_id, JSON.parse(req.config))
         await this.db.run("DELETE FROM share_requests WHERE ask=?", req.ask)
       }
-      for (const r of await this.db.all<Row>(select)) {
-        if (r.status === "deleting") {
-          await this.remove(r.page, r.id).catch(() => {})
-          continue
-        }
-        if (r.status === "pending") {
-          void this.process(r)
-          continue
-        }
-        if (!r.version) continue
-        if (!this.links.has(r.slug)) {
-          const link = new ShareLink(
-            { ...r, pushAnonymous: config(r).pushAnonymous },
-            await this.edge(r),
-            this.db,
-            this.events,
-            this.state,
-            this.messages,
-          )
-          this.links.set(r.slug, link)
-          link.connect()
-        }
-        const source = await this.source(r.page, r.id).catch(() => null)
-        if (!source) continue
-        const stamp = await this.stamp(source).catch(() => null)
-        if (!stamp || stamp === r.fingerprint) {
-          this.changes.delete(r.slug)
-          continue
-        }
-        const change = this.changes.get(r.slug)
-        if (change?.stamp !== stamp) this.changes.set(r.slug, { stamp, at: Date.now() })
-        else if (Date.now() - change.at >= 3000 && r.status === "live")
-          await this.db.run(
-            "UPDATE shares SET generation=?,status='pending' WHERE generation=?",
-            crypto.randomUUID(),
-            r.generation,
-          )
-      }
+      await this.state.prune()
+      const owners = await this.owners?.()
+      for (const r of await this.db.all<Row>(select))
+        this.background("tick:" + r.slug, () => this.advance(r, owners))
     } finally {
       this.busy = false
     }
+  }
+  private async advance(r: Row, owners?: Set<string>) {
+    if (r.status === "deleting") {
+      this.disconnect(r.slug)
+      if (r.retry_at <= Date.now()) this.background("delete:" + r.slug, () => this.erase(r))
+      return
+    }
+    if (owners && !owners.has(r.owner_ref)) {
+      const since = this.missing.get(r.slug) ?? Date.now()
+      this.missing.set(r.slug, since)
+      this.disconnect(r.slug)
+      if (Date.now() - since >= 15000) await this.remove(r.page, r.id)
+      return
+    }
+    this.missing.delete(r.slug)
+    if (r.status === "pending") {
+      await this.process(r)
+      return
+    }
+    if (r.status === "failed" && r.retry_at <= Date.now()) {
+      await this.db.run(
+        "UPDATE shares SET status='pending',generation=? WHERE slug=? AND generation=?",
+        crypto.randomUUID(),
+        r.slug,
+        r.generation,
+      )
+      return
+    }
+    if (!r.version) return
+    if (!this.links.has(r.slug)) {
+      const edge = await this.edge(r)
+      if (
+        !(await this.db.get(
+          "SELECT 1 FROM shares WHERE slug=? AND generation=? AND status<>'deleting'",
+          r.slug,
+          r.generation,
+        ))
+      )
+        return
+      const link = new ShareLink(
+        { ...r, pushAnonymous: config(r).pushAnonymous },
+        edge,
+        this.db,
+        this.events,
+        this.state,
+        this.messages,
+      )
+      this.links.set(r.slug, link)
+      link.connect()
+    }
+    const source = await this.source(r.page, r.id).catch(() => null)
+    if (!source) return
+    const stamp = await this.stamp(source).catch(() => null)
+    if (!stamp || stamp === r.fingerprint) {
+      this.changes.delete(r.slug)
+      return
+    }
+    const change = this.changes.get(r.slug)
+    if (change?.stamp !== stamp) this.changes.set(r.slug, { stamp, at: Date.now() })
+    else if (Date.now() - change.at >= 3000 && r.status === "live")
+      await this.db.run(
+        "UPDATE shares SET generation=?,status='pending' WHERE generation=?",
+        crypto.randomUUID(),
+        r.generation,
+      )
   }
 }
