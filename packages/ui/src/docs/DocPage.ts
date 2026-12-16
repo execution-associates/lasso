@@ -411,7 +411,7 @@ export const DocPage = Html.component({
     const mayManage = rank(level) >= rank("manage")
     const meta = [
       level === "view" ? "view only" : "",
-      ...(model.live === "offline" ? ["offline"] : []),
+      ...(model.live === "offline" ? ["Reconnecting…"] : []),
       ...(model.people.length > 0 ? [`with ${model.people.join(", ")}`] : []),
     ].filter((one) => one !== "")
 
@@ -478,7 +478,7 @@ export const DocPage = Html.component({
     const preview = (text: string) =>
       text.trim() === ""
         ? h.p.class("text-14 text-muted").children("Nothing here.")
-        : h.div.class("doc-type").children(Prose(h, text))
+        : h.div.class("doc-type").children(Prose(h, text, { image: () => null }))
 
     const created = Date.parse(doc.createdAt)
     const byline = [

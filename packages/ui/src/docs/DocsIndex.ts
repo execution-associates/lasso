@@ -421,7 +421,7 @@ export const DocsIndex = Html.component({
 
     const meta = (doc: DocSummary) => {
       const since = ago(now, Date.parse(doc.updatedAt))
-      return `Doc · ${since === "now" ? "just now" : `${since} ago`}`
+      return `${doc.projectionStale ? "Preview out of date" : "Doc"} · ${since === "now" ? "just now" : `${since} ago`}`
     }
 
     const preview = (doc: DocSummary) => {
@@ -436,7 +436,8 @@ export const DocsIndex = Html.component({
             .class("docs-card-paper wrap-anywhere")
             .children(
               !titled && h.p.class("docs-card-title").children(doc.title),
-              excerpt.trim() !== "" && Prose(h, excerpt, { link: (_, _url, content) => content }),
+              excerpt.trim() !== "" &&
+                Prose(h, excerpt, { image: () => null, link: (_, _url, content) => content }),
             ),
         )
     }

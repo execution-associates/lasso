@@ -20,6 +20,7 @@ export const DocSummary = Schema.Struct({
   updatedAt: Schema.String,
   /** Out of the list, among the archived. */
   archived: Schema.Boolean,
+  projectionStale: Schema.optionalKey(Schema.Boolean),
   excerpt: Schema.optionalKey(Schema.String),
 })
 export type DocSummary = typeof DocSummary.Type

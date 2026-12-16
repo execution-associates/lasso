@@ -48,6 +48,33 @@ const rich = (editable: boolean, mayEdit = true) =>
   })
 
 describe("DocPage", () => {
+  it.effect("opens a stale projection and follows the live editor outline", () =>
+    Effect.gen(function* () {
+      const s = yield* page("manage", {
+        text: "Last known text",
+        projectionStale: true,
+        currentRevision: 7,
+      })
+      s.mounted(RichDoc, {
+        _tag: "Outline",
+        ownTitle: true,
+        headings: [{ level: 1, text: "Live title" }],
+      })
+        .expectMount(rich(true))
+        .click(button("Outline"))
+        .expect(button("Live title"))
+        .toExist()
+    }),
+  )
+  it.effect("shows quiet reconnecting status during a deploy", () =>
+    Effect.gen(function* () {
+      const s = yield* page("manage")
+      s.mounted(RichDoc, { _tag: "Offline" }).expect(Locator.text("Reconnecting…")).toExist()
+      s.mounted(RichDoc, { _tag: "Live", level: "manage" })
+        .expect(Locator.text("Reconnecting…"))
+        .toBeAbsent()
+    }),
+  )
   it.effect("a Doc opens as rich text on its paper, editing, with the toolbar", () =>
     Effect.gen(function* () {
       const s = yield* page("manage")

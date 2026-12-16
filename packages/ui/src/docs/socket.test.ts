@@ -152,7 +152,7 @@ it("announces and clears view-only presence without sending edits", () => {
   expect(socket.writes()).toHaveLength(0)
 })
 
-it("drops unsent edits on a downgrade and stops retrying a deleted Doc", () => {
+it("withholds unsent edits on a downgrade and stops retrying a deleted Doc", () => {
   const { socket, ready, status } = start()
   socket.hello()
   socket.receive(Y.encodeStateAsUpdate(server))
@@ -162,7 +162,7 @@ it("drops unsent edits on a downgrade and stops retrying a deleted Doc", () => {
   expect(next.writes()).toHaveLength(0)
   const [fresh, , level] = ready.mock.calls[1]!
   expect(level).toBe("view")
-  expect(fresh.getXmlFragment("rich").toString()).toBe("first")
+  expect(fresh).toBe(ready.mock.calls[0]![0])
   next.close(4404)
   vi.advanceTimersByTime(60_000)
   expect(status).toHaveBeenLastCalledWith("missing")
@@ -252,19 +252,6 @@ it("renders named selections, merges concurrent typing and undoes only the local
   expect(a.editor.getJSON()).toEqual(b.editor.getJSON())
 })
 
-it.each([1012, 1013])("replaces an invalidated replica on close %i", (code) => {
-  const { socket, ready, reset } = start()
-  socket.hello()
-  socket.receive(Y.encodeStateAsUpdate(server))
-  const [doc] = ready.mock.calls[0]!
-  socket.close(code)
-  expect(reset).toHaveBeenCalledOnce()
-  expect(doc.isDestroyed).toBe(true)
-  const next = reconnect()
-  expect(ready.mock.calls[1]![0]).not.toBe(doc)
-  expect(next.writes()).toHaveLength(0)
-})
-
 it("waits for socket permission and keeps a view-level editor read only", async () => {
   const { openEditor } = await import("./rich.ts")
   const { fromParsed, parseMarkdown } = await import("@lasso/docs")
@@ -285,7 +272,7 @@ it("waits for socket permission and keeps a view-level editor read only", async 
   expect(socket.writes()).toHaveLength(0)
 })
 
-it.each([1007, 1008, 1009])("reports terminal close %i without a reconnect loop", (code) => {
+it.each([1007, 1009])("reports terminal close %i without a reconnect loop", (code) => {
   const { socket, status } = start()
   socket.hello()
   socket.receive(Y.encodeStateAsUpdate(server))
@@ -325,4 +312,72 @@ it("stops oversized updates before sending and leaves the local replica availabl
   expect(status).toHaveBeenLastCalledWith(expect.stringContaining("4 MiB"))
   expect(doc.isDestroyed).toBe(false)
   expect(socket.readyState).toBe(3)
+})
+
+it.each([1012, 1013, 1008])(
+  "resends unacknowledged and disconnected typing on close %i",
+  async (code) => {
+    const { createEditor } = await import("./rich.ts")
+    const { fromParsed, parseMarkdown, toMarkdown } = await import("@lasso/docs")
+    server.destroy()
+    server = fromParsed(parseMarkdown("Hello"))
+    const { socket, ready, status, reset } = start()
+    socket.hello()
+    socket.receive(Y.encodeStateAsUpdate(server))
+    const [doc, awareness] = ready.mock.calls[0]!
+    const before = doc.clientID
+    const editor = createEditor(document.createElement("div"), doc, awareness, {
+      id: "a",
+      editable: true,
+      placeholder: "",
+      byline: "",
+    })
+    try {
+      editor.commands.insertContentAt(6, " there")
+      expect(socket.writes()).toHaveLength(1)
+      socket.close(code)
+      expect(status).toHaveBeenLastCalledWith("offline")
+      expect(reset).not.toHaveBeenCalled()
+      if (code === 1008) {
+        expect(awareness.clientID).not.toBe(before)
+        expect(doc.clientID).toBe(awareness.clientID)
+      }
+      editor.commands.insertContentAt(12, " again")
+      expect(socket.writes()).toHaveLength(1)
+      const next = reconnect()
+      for (const bytes of next.writes()) Y.applyUpdate(server, bytes.subarray(1))
+      expect(toMarkdown(server.getXmlFragment("rich"))).toBe("Hello there again")
+      expect(ready).toHaveBeenCalledTimes(1)
+      expect(status).toHaveBeenLastCalledWith("")
+    } finally {
+      editor.destroy()
+    }
+  },
+)
+
+it("backs off with jitter across repeated handshakes until a connection stays healthy", () => {
+  const { socket } = start()
+  let current = socket
+  const original = vi.spyOn(Math, "random").mockReturnValue(0.5)
+  try {
+    for (const delay of [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+      current.hello()
+      current.receive(Y.encodeStateAsUpdate(server))
+      const count = sockets.length
+      current.close(1013)
+      vi.advanceTimersByTime(Math.round(delay * 0.875) - 1)
+      expect(sockets).toHaveLength(count)
+      vi.advanceTimersByTime(1)
+      expect(sockets).toHaveLength(count + 1)
+      current = sockets.at(-1)!
+    }
+    current.hello()
+    current.receive(Y.encodeStateAsUpdate(server))
+    vi.advanceTimersByTime(15000)
+    current.close(1012)
+    vi.advanceTimersByTime(500)
+    expect(sockets.at(-1)).not.toBe(current)
+  } finally {
+    original.mockRestore()
+  }
 })

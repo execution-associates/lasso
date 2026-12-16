@@ -41,6 +41,7 @@ export const connectDoc = (id: string, hooks: Hooks) => {
   let live = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let delay = 500
+  let healthy: ReturnType<typeof setTimeout> | undefined
   const send = (tag: 0 | 1, payload: Uint8Array) => {
     if (!live || socket?.readyState !== WebSocket.OPEN) return
     if (tag === 0 && payload.length > 4 * 1024 * 1024) {
@@ -62,8 +63,9 @@ export const connectDoc = (id: string, hooks: Hooks) => {
 
   const bind = (doc: Y.Doc, level: DocLevel) => {
     const awareness = new Awareness(doc)
+    const binding = { doc, awareness, level, cancel }
     doc.on("update", (update: Uint8Array, origin: unknown) => {
-      if (origin !== awareness && level !== "view") send(0, update)
+      if (origin !== awareness && binding.level !== "view") send(0, update)
     })
     // Coalesce fast pointer drags. Announce the initial state immediately, then
     // send only this client’s latest selection at most 40 times a second.
@@ -84,16 +86,12 @@ export const connectDoc = (id: string, hooks: Hooks) => {
         publish()
       } else pending ??= setTimeout(publish, wait)
     })
-    return {
-      doc,
-      awareness,
-      level,
-      cancel() {
-        clearTimeout(pending)
-        pending = undefined
-        sentAt = -Infinity
-      },
+    function cancel() {
+      clearTimeout(pending)
+      pending = undefined
+      sentAt = -Infinity
     }
+    return binding
   }
   let replica: ReturnType<typeof bind> | undefined
   const discard = () => {
@@ -145,11 +143,10 @@ export const connectDoc = (id: string, hooks: Hooks) => {
         return
       }
       if (frame[0] !== 0) return
-      // A view-only replica must never contribute local changes, even if
-      // access is later upgraded. Rebind from server state across that boundary.
-      if (replica && (replica.level === "view") !== (level === "view")) discard()
       if (replica) {
         const { doc, awareness } = replica
+        const previous = replica.level
+        replica.level = level
         Y.applyUpdate(doc, payload, awareness)
         live = true
         if (level !== "view") {
@@ -158,9 +155,8 @@ export const connectDoc = (id: string, hooks: Hooks) => {
           send(0, Y.encodeStateAsUpdate(doc, Y.encodeStateVectorFromUpdate(payload)))
           if (!live) return
         }
-        if (replica.level !== level) {
+        if (previous !== level) {
           hooks.reset()
-          replica.level = level
           hooks.ready(doc, awareness, level)
         }
         awareness.setLocalStateField("user", identity())
@@ -172,39 +168,52 @@ export const connectDoc = (id: string, hooks: Hooks) => {
         replica.awareness.setLocalStateField("user", identity())
         hooks.ready(doc, replica.awareness, level)
       }
-      delay = 500
+      // A completed handshake alone is not evidence of a stable connection.
+      healthy = setTimeout(() => {
+        delay = 500
+      }, 15_000)
       hooks.status("")
     }
     next.onclose = ({ code }) => {
       if (socket !== next) return
       socket = undefined
       replica?.cancel()
+      clearTimeout(healthy)
       live = false
       if (code === 4404) {
         discard()
         hooks.status("missing")
         return
       }
-      if (code === 1007 || code === 1008 || code === 1009) {
+      if (code === 1007 || code === 1009) {
         hooks.blocked?.()
         const why =
           code === 1009
             ? "The update was too large. Docs allow 512 KiB of Markdown and 4 MiB per Yjs update."
-            : code === 1008
-              ? "Another connection used the same presence ID."
-              : "The server rejected invalid presence data."
+            : "The server rejected invalid presence data."
         hooks.status(`${why} Copy any unsaved text before reloading.`)
         return
       }
-      if (code === 1012 || code === 1013) discard()
+      if (code === 1008 && replica) {
+        // y-tiptap filters its own cursor by the document client ID. Rotate both
+        // together while disconnected, retaining the existing CRDT and undo history.
+        const { doc, awareness } = replica
+        const state = awareness.getLocalState()
+        awareness.setLocalState(null)
+        const fresh = crypto.getRandomValues(new Uint32Array(1))[0]!
+        doc.clientID = fresh
+        awareness.clientID = fresh
+        awareness.setLocalState(state)
+      }
       if (!refused) hooks.status("offline")
-      timer = setTimeout(connect, delay)
+      timer = setTimeout(connect, Math.round(delay * (0.75 + Math.random() * 0.25)))
       delay = Math.min(delay * 2, 30_000)
     }
   }
   connect()
   return () => {
     clearTimeout(timer)
+    clearTimeout(healthy)
     discard()
     const closing = socket
     socket = undefined

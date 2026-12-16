@@ -10,6 +10,7 @@ import { Placeholder } from "@tiptap/extensions"
 import { Plugin, PluginKey } from "@tiptap/pm/state"
 import { Decoration, DecorationSet } from "@tiptap/pm/view"
 import type * as Y from "yjs"
+import { DOMSerializer } from "@tiptap/pm/model"
 
 /** A Page in a Doc, `![Title](page:<id>)`: its id, or undefined for any other image. */
 export const pageOfSrc = (src: string): string | undefined => {
@@ -17,24 +18,39 @@ export const pageOfSrc = (src: string): string | undefined => {
   return match?.[1]
 }
 
+// Parse without a base so a relative URL can never reach a local API.
+export const externalImage = (src: string, origin = window.location.origin) => {
+  if (!/^https:\/\//i.test(src.trim())) return undefined
+  try {
+    const url = new URL(src)
+    return url.protocol === "https:" && url.origin !== origin ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const DocImage = Image.extend({
   addNodeView() {
     return ({ node }) => {
-      const page = pageOfSrc(String(node.attrs["src"] ?? ""))
-      const dom = document.createElement(page === undefined ? "span" : "div")
-      if (page === undefined) {
+      const src = String(node.attrs["src"] ?? "")
+      const alt = String(node.attrs["alt"] ?? "")
+      const page = pageOfSrc(src)
+      const url = externalImage(src)
+      const dom = document.createElement("div")
+      dom.contentEditable = "false"
+      if (url) {
         dom.className = "rich-image"
         const img = document.createElement("img")
-        img.src = String(node.attrs["src"] ?? "")
-        img.alt = String(node.attrs["alt"] ?? "")
+        img.alt = alt
         img.loading = "lazy"
+        img.referrerPolicy = "no-referrer"
+        img.src = url
         dom.append(img)
-        return { dom }
+      } else {
+        dom.className = "rich-embed"
+        dom.textContent = page ? `Page · ${alt || page}` : alt || "Image unavailable"
+        if (page) dom.title = `page:${page}`
       }
-      dom.className = "rich-embed"
-      dom.contentEditable = "false"
-      dom.textContent = `Page · ${String(node.attrs["alt"] ?? "") || page}`
-      dom.title = `page:${page}`
       return { dom }
     }
   },
@@ -188,6 +204,31 @@ interface Options {
   byline: string
   placeholder: string
 }
+const ExternalLinks = Extension.create({
+  name: "externalLinks",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          // Keep Tiptap’s URL validation. Override author-supplied target and rel
+          // on the rendered anchor, which the native shells route to the browser.
+          markViews: {
+            link(mark, view, inline) {
+              const { dom } = DOMSerializer.renderSpec(
+                view.dom.ownerDocument,
+                mark.type.spec.toDOM!(mark, inline),
+              )
+              dom.setAttribute("target", "_blank")
+              dom.setAttribute("rel", "noopener noreferrer")
+              return { dom }
+            },
+          },
+        },
+      }),
+    ]
+  },
+})
+
 export const createEditor = (
   element: HTMLElement,
   doc: Y.Doc,
@@ -208,6 +249,7 @@ export const createEditor = (
       CollaborationCaret.configure({ provider: { awareness }, user }),
       Placeholder.configure({ placeholder: options.placeholder }),
       PasteMarkdown,
+      ExternalLinks,
       Byline.configure({ text: options.byline }),
     ],
     editorProps: {

@@ -46,18 +46,36 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const tab = (name: string) => HtmlLocator.role("tab", { name })
 const docLink = (name: RegExp) => HtmlLocator.role("link", { name })
 
-const index = () =>
+const index = (items: ReadonlyArray<DocSummary> = docs) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(DocsIndex, { now, narrow: false })
     s.resolve(RecallLayout, DocsIndexMessage.RecalledLayout({ layout: "grid" }))
     s.expectExact(ListAllDocs.make({ query: "", n: 0, archived: false })).resolve(
       ListAllDocs,
-      DocsIndexMessage.SucceededListDocs({ docs, n: 0 }),
+      DocsIndexMessage.SucceededListDocs({ docs: items, n: 0 }),
     )
     return s
   })
 
 describe("DocsIndex", () => {
+  it.effect("previews stale excerpts as text without fetching images", () =>
+    Effect.gen(function* () {
+      const s = yield* index([
+        summary({
+          id: "d1",
+          title: "Trip plan",
+          projectionStale: true,
+          excerpt: "![Trail map](https://example.org/map.png)\n\n![Local](/api/file)",
+        }),
+      ])
+      s.expect(docLink(/^Trip plan, Preview out of date/))
+        .toExist()
+        .expect(Locator.tag("img"))
+        .toHaveCount(0)
+        .expect(Locator.text("Trail map"))
+        .toExist()
+    }),
+  )
   it.effect("cards for every doc, each its title and kind with how long ago", () =>
     Effect.gen(function* () {
       const s = yield* index()
