@@ -266,7 +266,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
     .key(`pane-${page}`)
     .class("work relative flex min-h-0 min-w-0 flex-1 flex-col")
     .children(
-      selectedPage && ShareHost(h, { key: selectedPage, props: { page } }),
+      ShareHost(h, { key: page, props: { page } }),
       phone &&
         h.nav
           .class("pane-switch flex flex-none border-b border-line bg-surface-deep")
