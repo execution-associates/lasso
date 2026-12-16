@@ -190,13 +190,14 @@ export class CfAccounts {
       if (action === "remove" && id) {
         if (await this.db.get("SELECT slug FROM shares WHERE account=?", id))
           return Response.json({ error: shareErrors.inUse }, { status: 409 })
-        await removeRedirects(this.db, this, id)
+        const warnings = await removeRedirects(this.db, this, id)
         await this.db.tx(async () => {
+          await this.db.run("DELETE FROM share_redirects WHERE account=?", id)
           await this.db.run("DELETE FROM share_hosts WHERE account=?", id)
           await this.db.run("DELETE FROM cf_accounts WHERE id=?", id)
           await writeSecret(this.db, "cf:" + id, "")
         })
-        return Response.json({ ok: true })
+        return Response.json({ ok: true, warnings })
       }
       if (!token) throw Error(shareErrors.enterToken)
       const visible = await new CloudflareApi(await resolveRef(token), this.base).request<

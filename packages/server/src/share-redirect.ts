@@ -119,18 +119,26 @@ export async function removeRedirects(db: Db, accounts: CfAccounts, account: str
     origin: string
     rule_id: string | null
   }>("SELECT zone_id,ref,origin,rule_id FROM share_redirects WHERE account=?", account)
+  const warnings: string[] = []
   for (const row of rows) {
-    const cf = await accounts.api(account)
-    const root = `/zones/${row.zone_id}/rulesets`
-    const set = await entrypoint(cf, root)
-    const rule = set?.rules?.find(
-      (r) =>
-        (row.rule_id ? r.id === row.rule_id : r.ref === row.ref) &&
-        r.expression === expression(row.origin),
+    try {
+      const cf = await accounts.api(account)
+      const root = `/zones/${row.zone_id}/rulesets`
+      const set = await entrypoint(cf, root)
+      const rule = set?.rules?.find((r) => (row.rule_id ? r.id === row.rule_id : r.ref === row.ref))
+      if (!set || !rule) continue
+      if (rule.expression === expression(row.origin)) {
+        await cf.request(`${root}/${set.id}/rules/${rule.id}`, "DELETE")
+        continue
+      }
+    } catch {
+      // A revoked token or unavailable zone must not prevent local removal.
+    }
+    warnings.push(
+      `Could not remove Cloudflare Single Redirect ${row.rule_id ?? row.ref} for ${row.origin}/share/ (zone ${row.zone_id}). Review it in Cloudflare and delete it manually if appropriate.`,
     )
-    if (set && rule) await cf.request(`${root}/${set.id}/rules/${rule.id}`, "DELETE")
-    await db.run("DELETE FROM share_redirects WHERE origin=? AND account=?", row.origin, account)
   }
+  return warnings
 }
 
 export async function shortLinks(db: Db) {

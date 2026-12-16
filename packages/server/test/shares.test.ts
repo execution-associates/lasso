@@ -72,6 +72,27 @@ test("teardown leaves edited rules and replacement ids alone", async () => {
   expect(fake.rules).toHaveLength(2)
 })
 
+test("account removal succeeds and names the remaining rule after permission loss", async () => {
+  const { db, accounts, fake, route } = await fixture()
+  await setSettings(
+    db,
+    {},
+    { LASSO_PUBLIC_HOSTNAME: "lasso.example.test", LASSO_CLOUDFLARE_ACCOUNT_ID: "" },
+  )
+  expect((await route({ id: account, token: "test-only", label: "Example" })).ok).toBeTrue()
+  await setup(db, accounts, account, host, null)
+  fake.redirects = false
+  const response = await route({ action: "remove", id: account })
+  expect(response.ok).toBeTrue()
+  const body = (await response.json()) as { ok: boolean; warnings: string[] }
+  expect(body.ok).toBeTrue()
+  expect(body.warnings[0]).toContain(fake.rules[0]!.id)
+  expect(body.warnings[0]).toContain("lasso.example.test/share/")
+  expect(await accounts.list()).toEqual([])
+  expect(await db.all("SELECT host FROM share_hosts")).toEqual([])
+  expect(await db.all("SELECT origin FROM share_redirects")).toEqual([])
+})
+
 test("Single Redirect permission is optional, including when token policies are unreadable", async () => {
   const { db, accounts, fake, calls } = await fixture()
   await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
