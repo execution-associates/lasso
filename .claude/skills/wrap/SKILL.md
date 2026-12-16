@@ -67,7 +67,7 @@ git fetch origin
 git merge-base --is-ancestor origin/main HEAD && echo current
 ```
 
-When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved: `git merge origin/main`, then make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted: another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists. Commit, and `mise run verify` again, still holding the lock. Review again only when resolving a conflict changed code. Then:
+When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `mise run verify`, and take the lock again from the top of this step. Review again only when resolving a conflict changed code. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
 
 ```bash
 git -C "$MAIN" merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main
