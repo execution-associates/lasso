@@ -135,7 +135,7 @@
   position: absolute;
   z-index: -1;
   inset: 0 auto calc(env(safe-area-inset-bottom) * 0.25) 0;
-  width: 25%;
+  width: 20%;
   border: 4px solid transparent;
   background-clip: padding-box;
   border-radius: calc(var(--r-surface, 0px) + 4px);
@@ -150,6 +150,10 @@
 }
 .tabbar-tabs:has(:nth-child(4).tabbar-tab-on)::before {
   transform: translateX(300%);
+}
+
+.tabbar-tabs:has(:nth-child(5).tabbar-tab-on)::before {
+  transform: translateX(400%);
 }
 
 .tabbar-icon .glyph {

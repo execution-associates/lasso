@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { Shares } from "./shares.ts"
+import { docScope, Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
@@ -19,9 +19,9 @@ import {
   terminalKind,
   workingFor,
 } from "@lasso/protocol"
-import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
+import { accessFromEnv } from "./access.ts"
 import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
-import { gateAccess, Health, serveHealth } from "./healthz.ts"
+import { Health } from "./healthz.ts"
 import { actionTools, apiSegments, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -47,7 +47,7 @@ import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } f
 import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
-import { refuse } from "./guard.ts"
+import { listenerEntry } from "./listener-entry.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { makeSessionMod } from "./session-mod.ts"
@@ -73,7 +73,6 @@ import {
 } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
-import { serveClientMetadata } from "./gateway/metadata.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
@@ -96,6 +95,10 @@ import { databaseUrl, openStore, stateDir } from "./store.ts"
 import { LlmService, sessionGateway } from "./llm-service.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
+import { DocStore } from "./docs.ts"
+import { ownerAccess } from "./doc-access.ts"
+import { docActions } from "./api-docs.ts"
+import { DocSockets, type DocSocketData } from "./docs-socket.ts"
 import { PageState } from "./page-state.ts"
 import { PageMessages, openFileStream } from "./page-messages.ts"
 import { readUiState, sharedPage, type PaneKeptPage } from "./api-settings.ts"
@@ -152,8 +155,8 @@ if (process.argv[2] === "llm") {
   await runLlm()
 }
 
-/** A terminal viewer's socket, or a browser's DevTools socket (cdp.ts). */
-type Socket = Viewer | CdpSocket
+/** A terminal viewer, a browser DevTools client, or a Doc editor. */
+type Socket = Viewer | CdpSocket | DocSocketData
 
 interface Viewer {
   readonly terminal: string
@@ -401,11 +404,18 @@ const browserManager = new BrowserManager(browserStore, {
   },
   log: (line) => console.log(line),
 })
+const docs = new DocStore(store, { writer: runsLoops })
+const docSockets = new DocSockets(docs, ownerAccess)
 const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     shuttingDown = true
-    void Promise.allSettled([commands.stop(), browserManager.stopAll(), eventDelivery?.stop()])
+    void Promise.allSettled([
+      commands.stop(),
+      browserManager.stopAll(),
+      eventDelivery?.stop(),
+      docs.close().catch(() => console.error("Doc shutdown failed")),
+    ])
       // DBOS before the database its steps write to.
       .then(() => Promise.race([durableStarting.then((work) => work?.close()), Bun.sleep(8000)]))
       .catch(() => undefined)
@@ -857,7 +867,7 @@ if (pagePush && runsLoops) {
         source: string
         owner_ref: string
       }>(
-        "SELECT page,page_id,source,owner_ref FROM shares WHERE source IS NOT NULL AND status<>'deleting'",
+        "SELECT page,page_id,source,owner_ref FROM shares WHERE page<>'@docs' AND source IS NOT NULL AND status<>'deleting'",
       ))
         shared.set(JSON.stringify([r.page, r.page_id]), {
           opened: JSON.parse(r.source),
@@ -1106,6 +1116,12 @@ const shares = new Shares(
   pageMessages,
   () => durableStarting,
 )
+shares.docs = docs
+shares.docSockets = docSockets
+docs.onChange((id, change) => {
+  if (change.origin === "delete")
+    void shares.remove(docScope, id).catch(() => console.warn("Could not queue Doc share cleanup."))
+})
 shares.identity = (page) => {
   const { terminals } = fleet.snapshot()
   const address = pageAddress(terminals, page)
@@ -1141,7 +1157,7 @@ const placeOf = (address: string) => {
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
-const localAction = new AsyncLocalStorage<boolean>()
+const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
 const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
@@ -1193,8 +1209,13 @@ const actions: ReadonlyArray<LassoAction> = [
       return undefined
     },
   }),
+  ...docActions({
+    docs,
+    access: ownerAccess,
+    caller: () => actionContext.getStore()?.caller ?? "owner",
+  }),
   ...pageActions({
-    local: () => localAction.getStore() === true,
+    local: () => actionContext.getStore()?.local === true,
     shares,
     state: pageState,
     messages: pageMessages,
@@ -1492,29 +1513,21 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     // for a while; Bun's default closes a response after ten idle seconds.
     idleTimeout: 0,
     async fetch(request, bunServer) {
-      const refusal = refuse(request, role === "local", assetTokens)
-      if (refusal) return refusal
+      const url = new URL(request.url)
+      const entry = await listenerEntry(request, url, role, {
+        assetTokens,
+        health,
+        registry: gateway.registry,
+        verify: (token) => access?.verify(token) ?? Promise.resolve(undefined),
+      })
+      if (entry instanceof Response) return entry
+      const { caller, socket } = entry
+      if (socket) {
+        if (bunServer.upgrade(request, { data: socket })) return undefined as unknown as Response
+        return new Response("expected a websocket", { status: 400 })
+      }
       if (request.headers.get("accept")?.includes("text/event-stream")) {
         bunServer.timeout(request, 0)
-      }
-      const url = new URL(request.url)
-      let caller: AccessIdentity | undefined
-      if (role === "access") {
-        const gated = await gateAccess(
-          request,
-          url,
-          (token) => access?.verify(token) ?? Promise.resolve(undefined),
-          health,
-          accessHeader,
-          gateway.registry,
-        )
-        if (gated instanceof Response) return gated
-        caller = gated
-      } else {
-        const document = role === "local" && serveClientMetadata(request, url, gateway.registry)
-        if (document) return document
-        const healthy = serveHealth(request, url, health)
-        if (healthy) return healthy
       }
       // A bot's token is read from the database before the caller is decided.
       const resolveGatewayCaller = async () => {
@@ -1662,17 +1675,20 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // Every action as a tool, for the admin: on the local listener, and
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
       // bot reaches its own tools at /bot-mcp, never with its token here.
+      const context = { local: role === "local", caller: caller?.email || "owner" }
       if (url.pathname === "/mcp") {
         if (role === "local")
           return gatewayContext.run(await resolveGatewayCaller(), () =>
-            localAction.run(role === "local", () =>
+            actionContext.run(context, () =>
               serveMcp(request, mcpTools(role, request), () => gatewayInstructions(gateway)),
             ),
           )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
           ? gatewayContext.run(await resolveGatewayCaller(), () =>
-              serveMcp(request, mcpTools(role), () => gatewayInstructions(gateway)),
+              actionContext.run(context, () =>
+                serveMcp(request, mcpTools(role), () => gatewayInstructions(gateway)),
+              ),
             )
           : new Response("forbidden", { status: 403 })
       }
@@ -1694,7 +1710,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
         const served = await gatewayContext.run(await resolveGatewayCaller(), () =>
-          localAction.run(role === "local", () => serveAction(request, url, decoded, actions)),
+          actionContext.run(context, () => serveAction(request, url, decoded, actions)),
         )
         return served ?? json({ error: "not found" }, 404)
       }
@@ -1702,6 +1718,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
     websocket: {
       async open(ws) {
+        if ("doc" in ws.data) return docSockets.open(ws as ServerWebSocket<DocSocketData>)
         if ("cdp" in ws.data) return cdpOpen(ws as ServerWebSocket<CdpSocket>)
         const viewer = ws.data
         const hc = fleet.client()
@@ -1747,10 +1764,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         }
       },
       message(ws, message) {
+        if ("doc" in ws.data)
+          return docSockets.message(ws as ServerWebSocket<DocSocketData>, message)
         if ("cdp" in ws.data) return cdpMessage(ws as ServerWebSocket<CdpSocket>, message)
         onViewerMessage(ws.data, message)
       },
       close(ws) {
+        if ("doc" in ws.data) return docSockets.close(ws as ServerWebSocket<DocSocketData>)
         if ("cdp" in ws.data) return cdpClose(ws as ServerWebSocket<CdpSocket>)
         const { hc, channel } = ws.data
         if (hc && channel !== undefined) hc.close(channel)

@@ -21,6 +21,8 @@ export class ActionError extends Error {
     message: string,
     readonly status = 400,
     readonly reason?: string,
+    /** Current state supplied by a failed optimistic write, safe to return to the caller. */
+    readonly current?: unknown,
   ) {
     super(message)
   }
@@ -35,6 +37,8 @@ export interface LassoAction {
   readonly path: string
   /** Every argument, path parameters included. None means it takes none. */
   readonly input?: Schema.Top
+  /** Reject unknown fields instead of silently discarding them. */
+  readonly strict?: boolean
   /** Names the UI sends for an argument over HTTP, mapped to the input's own. */
   readonly aliases?: Readonly<Record<string, string>>
   readonly status?: number
@@ -50,6 +54,7 @@ export function action<S extends Schema.Top>(spec: {
   method: Method
   path: string
   input: S
+  strict?: boolean
   aliases?: Record<string, string>
   status?: number
   answer?: boolean
@@ -164,7 +169,10 @@ export function decodeArgs(one: LassoAction, raw: Record<string, unknown>): unkn
   if (!one.input) return {}
   try {
     // oxlint-disable-next-line typescript/no-explicit-any -- every action schema is context-free
-    return Schema.decodeUnknownSync(one.input as any)(raw)
+    return Schema.decodeUnknownSync(
+      one.input as any,
+      one.strict ? { onExcessProperty: "error" } : undefined,
+    )(raw)
   } catch (error) {
     if (one.name === "set_gateway_server")
       throw new ActionError("invalid gateway server arguments", 400)
@@ -222,6 +230,7 @@ export async function serveAction(
       {
         error: error instanceof Error ? error.message : "failed",
         reason: error instanceof ActionError ? error.reason : undefined,
+        current: error instanceof ActionError ? error.current : undefined,
       },
       { status: statusOf(error) },
     )
@@ -270,7 +279,17 @@ export function actionTools(actions: ReadonlyArray<LassoAction>): ReadonlyArray<
     run: async (args) => {
       const raw = { ...args }
       applyAliases(one, raw)
-      return textOf(await runAction(one, raw))
+      try {
+        return textOf(await runAction(one, raw))
+      } catch (error) {
+        if (error instanceof ActionError && error.current !== undefined) {
+          throw new Error(
+            textOf({ error: error.message, status: error.status, current: error.current }),
+            { cause: error },
+          )
+        }
+        throw error
+      }
     },
     ...(one.answer
       ? {

@@ -13,7 +13,7 @@ export const shareErrors = {
   unverified: "Lasso could not verify this Worker. Check its ownership before trying again.",
   sender:
     "This host can’t send invitations. Enable Email Sending and check the host in Settings › Cloudflare.",
-  inUse: "Unshare this account’s Pages before removing it.",
+  inUse: "Unshare this account’s Pages and Docs before removing it.",
   offline: "Lasso didn’t answer. Check your connection and try again.",
   copy: "The link couldn’t be copied. Select it and copy it manually.",
   settings: "Lasso couldn’t read these settings. Refresh and try again.",
@@ -61,6 +61,11 @@ export const shareErrors = {
   token: "Add a Cloudflare token.",
   enterToken: "Enter a token.",
   label: "Choose an account and enter a label.",
+  doc: "Choose an existing Doc.",
+  workerOutdated:
+    "The sharing Worker can’t serve Docs and lasso couldn’t update it. Select Update Worker in Settings › Cloudflare, then share again.",
+  docsReadOnly:
+    "Docs are read-only on this server. Change a Doc’s sharing on the lasso that runs your Docs.",
   page: "Choose a Page.",
 }
 const known = new Set(Object.values(shareErrors))

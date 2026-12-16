@@ -11,7 +11,9 @@ const position = {
   agents: 3,
   agent: 4,
   parked: 4,
-  settings: 5,
+  docs: 5,
+  doc: 6,
+  settings: 7,
 } satisfies Record<Place["kind"], number>
 
 /** Animate the existing viewport, without remounting its terminal or taking
@@ -40,7 +42,7 @@ export const PageMotion = Mount.makeStream(
           if (settings) {
             // Settings rises from the gear. On return, the workspace comes back
             // into focus. Switching between settings sections stays a short fade.
-            const origin = phone ? "80% 100%" : "0% 100%"
+            const origin = phone ? "90% 100%" : "0% 100%"
             motion = node.animate(
               [
                 {

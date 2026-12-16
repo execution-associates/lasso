@@ -222,3 +222,124 @@ describe("Share Page", () => {
     }),
   )
 })
+
+describe("Share Doc", () => {
+  const doc = { id: "d1", title: "Trip plan", mode: "modal" } as const
+  it.effect("invites an editor on the Doc without an agent or Page", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShareDialog, doc)
+      s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+      s.expect(Locator.text("Only you can open this Doc in lasso.")).toExist()
+      s.click(button("People"))
+      s.type(HtmlLocator.role("textbox", { name: "Email" }), "Guest@example.test")
+      s.change(HtmlLocator.role("combobox", { name: "Permission" }), "edit")
+      s.submit(Locator.tag("form")).expectExact(loadShares)
+      assert.deepEqual(s.pending[0]!.command.args, {
+        doc: doc.id,
+        id: doc.id,
+        action: "save",
+        revision: null,
+        config: {
+          host: host.host,
+          account: host.account,
+          visibility: "people",
+          people: { "guest@example.test": "edit" },
+          anonymousWrite: false,
+          pushAnonymous: false,
+        },
+      })
+      s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+    }),
+  )
+  it.effect("manages an existing Doc link by its revision and Doc id", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShareDialog, doc)
+      const data = {
+        ...ready,
+        shares: [
+          {
+            id: doc.id,
+            revision: "v2",
+            account: host.account,
+            host: host.host,
+            visibility: "people",
+            people: { "guest@example.test": "edit" },
+            anonymousWrite: false,
+            pushAnonymous: false,
+            url: "https://share.example.test/item/",
+            shortUrl: "https://example.test/share/item",
+            status: "live",
+            held: 0,
+            viewers: [],
+            opened: [],
+            error: null,
+          },
+        ],
+      }
+      s.resolve(loadShares, ShareMessage.Loaded({ data }))
+      s.expect(HtmlLocator.role("textbox", { name: "Doc link" })).toHaveValue(
+        data.shares[0]!.shortUrl,
+      )
+      s.change(HtmlLocator.role("combobox", { name: "Permission for guest@example.test" }), "view")
+      s.click(button("Save changes")).expectExact(loadShares)
+      const args = s.pending[0]!.command.args as {
+        doc: string
+        revision: string
+        config: { people: object }
+      }
+      assert.equal(args.doc, doc.id)
+      assert.equal(args.revision, "v2")
+      assert.deepEqual(args.config.people, { "guest@example.test": "view" })
+      s.resolve(loadShares, ShareMessage.Loaded({ data }))
+      const inviteRole = HtmlLocator.role("combobox", { name: "Permission" })
+      const listedRole = HtmlLocator.role("combobox", { name: "Permission for guest@example.test" })
+      s.change(inviteRole, "edit").click(button("Public"))
+      for (const field of [inviteRole, listedRole]) {
+        s.expect(field).toBeDisabled()
+        s.expect(field).toHaveValue("view")
+      }
+      s.type(HtmlLocator.role("textbox", { name: "Email" }), "new@example.test")
+      s.submit(Locator.tag("form")).expectExact(loadShares)
+      assert.deepEqual(
+        (s.pending[0]!.command.args as { config: { people: object } }).config.people,
+        { "guest@example.test": "view", "new@example.test": "view" },
+      )
+      s.resolve(loadShares, ShareMessage.Loaded({ data }))
+      s.click(button("Sign everyone out")).expectExact(loadShares)
+      assert.include(s.pending[0]!.command.args, { doc: doc.id, action: "signout" })
+      s.resolve(loadShares, ShareMessage.Loaded({ data }))
+      s.click(button("Unshare")).expectExact(loadShares)
+      assert.include(s.pending[0]!.command.args, { doc: doc.id, action: "remove" })
+      s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+    }),
+  )
+  it.effect("keeps the public link read-only without Page event controls", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShareDialog, doc)
+      s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+      s.click(button("Public"))
+      s.expect(
+        Locator.text(
+          "Anyone with the link can view this Doc. Invited editors also become viewers.",
+        ),
+      ).toExist()
+      s.expect(HtmlLocator.role("switch")).toBeAbsent()
+      s.click(button("Share")).expectExact(loadShares)
+      assert.deepEqual(s.pending[0]!.command.args, {
+        doc: doc.id,
+        id: doc.id,
+        action: "save",
+        revision: null,
+        config: {
+          host: host.host,
+          account: host.account,
+          visibility: "public",
+          people: {},
+          anonymousWrite: false,
+          pushAnonymous: false,
+        },
+      })
+      s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))
+    }),
+  )
+})

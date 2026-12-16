@@ -323,7 +323,7 @@ const uiStateKey = "ui_state"
 /** Publishing survives closing the tab. The saved source also identifies the event recipient. */
 export async function sharedPage(store: Db, page: string, id: string) {
   const row = await store.get<{ source: string | null }>(
-    "SELECT source FROM shares WHERE page=? AND page_id=? AND status<>'deleting'",
+    "SELECT source FROM shares WHERE page<>'@docs' AND page=? AND page_id=? AND status<>'deleting'",
     page,
     id,
   )

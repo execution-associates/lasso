@@ -232,6 +232,31 @@ const steps: readonly string[] = [
   // The down_since of the outage the person dismissed from the Inbox.
   `ALTER TABLE bot_alert_state ADD COLUMN dismissed TEXT NOT NULL DEFAULT '';`,
   `CREATE TABLE share_redirects(origin TEXT PRIMARY KEY,host TEXT NOT NULL,account TEXT NOT NULL,zone_id TEXT NOT NULL,ref TEXT NOT NULL,ready BOOLEAN NOT NULL,rule_id TEXT,checked_at BIGINT NOT NULL DEFAULT 0);`,
+  `CREATE TABLE docs (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind = 'doc'),
+    title TEXT NOT NULL, created_by TEXT NOT NULL, agent TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+    checkpoint BYTEA NOT NULL, checkpoint_revision BIGINT NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 1, generation BIGINT NOT NULL DEFAULT 0,
+    projected BIGINT NOT NULL DEFAULT 1, excerpt TEXT NOT NULL,
+    last_by TEXT NOT NULL, text TEXT NOT NULL
+  );
+  CREATE TABLE doc_updates (
+    doc_id TEXT NOT NULL REFERENCES docs(id), seq BIGINT NOT NULL,
+    data BYTEA NOT NULL, lengths INTEGER[] NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL,
+    PRIMARY KEY (doc_id, seq)
+  );
+  CREATE TABLE doc_snapshots (
+    doc_id TEXT NOT NULL REFERENCES docs(id), n INTEGER NOT NULL,
+    text TEXT NOT NULL, revision BIGINT NOT NULL, by TEXT NOT NULL,
+    at TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (doc_id, n)
+  );`,
+  // The guest who introduced each Yjs client ID in a shared Doc (docs.ts).
+  `CREATE TABLE doc_clients (
+    doc_id TEXT NOT NULL REFERENCES docs(id), client BIGINT NOT NULL, email TEXT NOT NULL,
+    PRIMARY KEY (doc_id, client)
+  );`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

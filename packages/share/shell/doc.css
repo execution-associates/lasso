@@ -1,0 +1,103 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+:root {
+  color-scheme: light dark;
+}
+body.app {
+  --ink: light-dark(#f4f4f6, #141417);
+  --text: light-dark(#323239, #dedee3);
+  --white: light-dark(#131317, #fafafa);
+  --muted: light-dark(#63636c, #b9b9c0);
+  --rule: light-dark(#dddddf, #434348);
+  --fill: light-dark(#f2f2f4, #333338);
+  --faint: var(--rule);
+  --fx-ink: #000;
+  --peach: light-dark(#bc541c, #ffb282);
+  --peach-tint: color-mix(in srgb, var(--peach) 25%, transparent);
+  --mono: ui-monospace, monospace;
+  --doc-paper: light-dark(#fdfdfd, #242427);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font: 13px/1.5 var(--doc-sans);
+  color: var(--text);
+}
+header {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+#title {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#status {
+  text-align: right;
+  color: var(--muted);
+  flex-shrink: 0;
+  max-width: 70%;
+}
+.doc-scroll {
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.doc-end {
+  flex: auto;
+}
+.doc-pill:not([hidden]) {
+  position: fixed;
+  align-self: center;
+  display: flex;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  padding: 4px 8px;
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  gap: 2px;
+  z-index: 2;
+}
+.doc-pill :is(button, select) {
+  border: none;
+  border-radius: 999px;
+  background-color: var(--doc-paper);
+  padding: 0 8px;
+  min-height: 36px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+}
+.doc-pill :is(button, select):hover {
+  background: var(--fill);
+}
+#more {
+  width: 5em;
+  flex: none;
+}
+@media (max-width: 400px) {
+  .doc-pill :is(button, select) {
+    padding-inline: 4px;
+  }
+}
+#recovered {
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+#recovered textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--fill);
+  border: 1px solid var(--rule);
+  padding: 6px;
+}

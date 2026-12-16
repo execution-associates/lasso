@@ -1,6 +1,6 @@
 // Job firings and watch runs on DBOS (durable.ts), with a real DBOS in the
 // test's Postgres database. DBOS is one per process, so the file launches it once.
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterEach, afterAll, beforeAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
 import { DBOS } from "@dbos-inc/dbos-sdk"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
@@ -12,7 +12,8 @@ let h: Harness
 let w: Awaited<ReturnType<typeof world>>
 let work: DurableWork
 const lines: string[] = []
-import { harness as sharingHarness, email } from "./share-fixture.ts"
+import { closeShares, harness as sharingHarness, email } from "./share-fixture.ts"
+afterEach(closeShares)
 let runShare: import("../src/durable.ts").ShareStep | undefined
 const shareSteps: string[] = []
 

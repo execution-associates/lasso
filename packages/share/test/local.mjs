@@ -3,6 +3,7 @@ import { hkdfSync, randomBytes, createHash, createHmac } from "node:crypto"
 import { Miniflare, Response } from "miniflare"
 import { readFileSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
+import { docShareProtocol } from "@lasso/docs"
 export const sha = (body) => createHash("sha256").update(body).digest("hex")
 export const email = "guest@example.test"
 export async function local(t, upload) {
@@ -79,7 +80,9 @@ export async function local(t, upload) {
       people: { [email]: "edit" },
       ...extra,
     }
-    assert.equal((await api(slug, "access", config)).status, 204)
+    const response = await api(slug, "access", config)
+    if (config.kind === "doc") assert.equal((await response.json()).protocol, docShareProtocol)
+    else assert.equal(response.status, 204)
     return config
   }
   async function publish(

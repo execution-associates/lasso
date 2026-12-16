@@ -2,6 +2,7 @@ import { shareErrors, shareErrorText } from "@lasso/protocol"
 import { Component, Command, UiSchema, Subscription } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
+import { docsChanged } from "../docs/client.ts"
 import { request } from "../api.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Button } from "../ui/Button.ts"
@@ -68,7 +69,8 @@ export const loadShares = Command.make(
   "share/request",
   {
     args: {
-      page: S,
+      page: Schema.optionalKey(S),
+      doc: Schema.optionalKey(S),
       id: S,
       action: S,
       revision: Schema.optionalKey(Schema.NullOr(S)),
@@ -84,13 +86,11 @@ export const loadShares = Command.make(
           return M.Fail({
             error: result.status === 0 ? shareErrors.offline : shareErrorText(result.reason),
           })
+        if (input.doc) docsChanged()
       }
       const answer = await request(
         "GET",
-        "/api/shares?page=" +
-          encodeURIComponent(input.page) +
-          "&id=" +
-          encodeURIComponent(input.id),
+        `/api/shares?${new URLSearchParams(input.doc ? { doc: input.doc } : { page: input.page ?? "", id: input.id })}`,
       )
       if (!answer.ok)
         return M.Fail({
@@ -160,6 +160,9 @@ export function shareRefresh(
 }
 
 const pageProps = Schema.Struct({ page: S, id: S, title: S, address: B })
+export const docShareTrigger = (id: string) => `doc-share-${id}`
+const shareTarget = ({ page, id }: { page?: string; id: string }) =>
+  page === undefined ? { doc: id, id } : { page, id }
 const sharing = new EventTarget()
 const showShare = Command.make("share/show", { args: pageProps.fields }, (props) =>
   Effect.sync(() => {
@@ -208,7 +211,10 @@ const Events = UiSchema.TaggedEnum({ Closed: {} })
 export const ShareDialog = Html.component({
   name: "ShareDialog",
   props: Schema.Struct({
-    ...pageProps.fields,
+    page: Schema.optionalKey(S),
+    id: S,
+    title: S,
+    address: Schema.optionalKey(B),
     phone: Schema.optionalKey(B),
     mode: Schema.optionalKey(Schema.Literals(["trigger", "modal"])),
   }),
@@ -240,15 +246,14 @@ export const ShareDialog = Html.component({
       subdomain: "",
       data: null,
       draft: blank,
-    }).run(loadShares.make({ page: $.props.page, id: $.props.id, action: "load", config: blank })),
+    }).run(loadShares.make({ ...shareTarget($.props), action: "load", config: blank })),
   update: {
     Refresh: ($) =>
       $.props.address || $.model.busy || $.model.refreshing
         ? $.model
         : $.evolve({ refreshing: true }).run(
             loadShares.make({
-              page: $.props.page,
-              id: $.props.id,
+              ...shareTarget($.props),
               action: "refresh",
               config: blank,
             }),
@@ -264,20 +269,20 @@ export const ShareDialog = Html.component({
       })
     },
     Open: ($) => {
-      if ($.props.mode === "trigger")
+      if ($.props.mode === "trigger" && $.props.page !== undefined)
         return $.run(
           showShare.make({
             page: $.props.page,
             id: $.props.id,
             title: $.props.title,
-            address: $.props.address,
+            address: !!$.props.address,
           }),
         )
       const { data, busy } = $.model
       if (busy) return $.evolve({ open: true })
       if (!data)
         return $.evolve({ open: true, busy: "load", refreshing: false, error: "" }).run(
-          loadShares.make({ page: $.props.page, id: $.props.id, action: "load", config: blank }),
+          loadShares.make({ ...shareTarget($.props), action: "load", config: blank }),
         )
       return $.evolve({
         open: true,
@@ -338,6 +343,9 @@ export const ShareDialog = Html.component({
         people[$.model.email.trim().toLowerCase()] = role
       }
       if (email && action !== "resend") delete people[email]
+      if ($.props.page === undefined && draft.visibility === "public") {
+        for (const member of Object.keys(people)) people[member] = "view"
+      }
       const config = {
         ...audience(draft),
         people,
@@ -345,8 +353,7 @@ export const ShareDialog = Html.component({
       }
       return $.evolve({ busy: action + (email ?? ""), refreshing: false, error: "" }).run(
         loadShares.make({
-          page: $.props.page,
-          id: $.props.id,
+          ...shareTarget($.props),
           revision: data?.shares.find((r) => r.id === $.props.id)?.revision ?? null,
           action: action === "invite" ? "save" : action,
           ...(email ? { email } : {}),
@@ -359,6 +366,7 @@ export const ShareDialog = Html.component({
   },
   subscriptions: ({ model, props }) => [
     props.mode === "trigger" &&
+      props.page !== undefined &&
       Subscription.make("share-closed", props.page, (page) =>
         Stream.fromEventListener<CustomEvent<string>>(sharing, "close").pipe(
           Stream.filter((e) => e.detail === page),
@@ -383,24 +391,29 @@ export const ShareDialog = Html.component({
       .class("text-13 text-accent hover:underline")
       .attr("href", "/settings/cloudflare")
       .children("Settings › Cloudflare")
+    const isDoc = h.props.page === undefined
+    const viewOnly = isDoc && d.visibility === "public"
     // The wrapper keeps the select at its own width: a field is full width by itself.
     const permission = (role: string, email?: string) =>
       h.div.class("shrink-0").children(
         h.select
           .class(fieldClass())
           .attr("aria-label", email ? `Permission for ${email}` : "Permission")
-          .value(role)
-          .disabled(busy)
+          .value(viewOnly ? "view" : role)
+          .disabled(busy || viewOnly)
           .on("change", ({ value }) =>
             email ? M.Permission({ email, value }) : M.Change({ field: "role", value }),
           )
           .children(
             h.option.attr("value", "view").children("Can view"),
-            h.option.attr("value", "edit").children("Can edit"),
+            !viewOnly && h.option.attr("value", "edit").children("Can edit"),
           ),
       )
     const save = (action: string) => M.Save({ action })
-    const triggerId = `share-trigger-${encodeURIComponent(h.props.page)}-${h.props.id}`
+    const item = isDoc ? "Doc" : "Page"
+    const triggerId = isDoc
+      ? docShareTrigger(h.props.id)
+      : `share-trigger-${encodeURIComponent(h.props.page)}-${h.props.id}`
     const count = Object.keys(current?.people ?? {}).length
     const audience =
       current?.visibility === "public"
@@ -460,7 +473,7 @@ export const ShareDialog = Html.component({
               ? busy && note("Loading…")
               : data.canShare === false
                 ? h.div.class("flex flex-col gap-2").children(
-                    note(shareErrors.owner),
+                    note(isDoc ? "Only the owner can share this Doc." : shareErrors.owner),
                     current &&
                       Button(h, {
                         kind: "danger",
@@ -478,7 +491,7 @@ export const ShareDialog = Html.component({
                         note(
                           data.accounts.length
                             ? "Set up a share host on a Cloudflare account."
-                            : "Add a Cloudflare account to share this Page.",
+                            : `Add a Cloudflare account to share this ${item}.`,
                         ),
                         settings,
                       )
@@ -488,7 +501,7 @@ export const ShareDialog = Html.component({
                             h.div.class("flex items-center gap-2").children(
                               h.input
                                 .class(fieldClass())
-                                .attr("aria-label", "Page link")
+                                .attr("aria-label", `${item} link`)
                                 .attr("readonly", "")
                                 .value(current.shortUrl ?? current.url),
                               Button(h, {
@@ -544,10 +557,12 @@ export const ShareDialog = Html.component({
                           ),
                         note(
                           d.visibility === "private"
-                            ? "Only you can open this Page in lasso."
+                            ? `Only you can open this ${item} in lasso.`
                             : d.visibility === "people"
                               ? "Only invited people can open the link."
-                              : "Anyone with the link can view the Page and send events.",
+                              : isDoc
+                                ? "Anyone with the link can view this Doc. Invited editors also become viewers."
+                                : "Anyone with the link can view the Page and send events.",
                         ),
                       ),
                       d.visibility !== "private" &&
@@ -617,7 +632,8 @@ export const ShareDialog = Html.component({
                               ),
                           ),
                         ),
-                      d.visibility === "public" &&
+                      !isDoc &&
+                        d.visibility === "public" &&
                         h.div.class("flex flex-col gap-3 border-t border-line pt-3").children(
                           Switch(h, {
                             label: "Allow anonymous edits",
@@ -673,6 +689,7 @@ export const ShareDialog = Html.component({
                           ),
                         ),
                       !current &&
+                        !isDoc &&
                         data.folder &&
                         note(
                           "Check for private files. Sharing publishes every file in this folder except hidden files and folders, symbolic links, node_modules and names skipped for security, such as credentials.json and *.key.",

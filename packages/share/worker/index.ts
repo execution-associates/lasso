@@ -1,3 +1,6 @@
+import { DocRoom } from "./doc-room.ts"
+import { docShareProtocol } from "@lasso/docs"
+import { docShell } from "./doc-shell.ts"
 import { tooDeep } from "../depth.ts"
 import { DurableObject } from "cloudflare:workers"
 import { Signer } from "./auth.ts"
@@ -66,6 +69,7 @@ const send = (ws: WebSocket, message: unknown) => {
   if (ws.readyState === 1) ws.send(JSON.stringify(message))
 }
 export class Share extends DurableObject<Env> {
+  private room: DocRoom | undefined
   private guests!: Guests
   private store!: Store
   private files!: Files
@@ -99,13 +103,15 @@ export class Share extends DurableObject<Env> {
     )
     this.store = new Store(sql, () => this.now())
     this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"), slug + "/")
+    this.room =
+      this.guests.config()?.kind === "doc" ? new DocRoom(this.ctx, this.guests) : undefined
     this.active = true
     this.connected = ctxConnected(this.ctx)
   }
   private async remove(signature: string) {
     this.deleting = signature
     try {
-      for (const socket of this.ctx.getWebSockets()) socket.close(4001)
+      for (const socket of this.ctx.getWebSockets()) socket.close(this.room ? 4403 : 4001)
       await Promise.allSettled(this.uploads)
       await this.files.remove()
       const storage = this.ctx.storage
@@ -184,6 +190,7 @@ export class Share extends DurableObject<Env> {
         storage.kv.delete("replay")
       }
       if (kind === "link") return this.socket("link")
+      if (this.room && !["access", "invite", "delete", "signout"].includes(path)) return fail()
       if (path.startsWith("blob/")) {
         if (path !== "blob/" + signed.sha) return fail(400)
         const upload = this.files.upload(signed.sha, signed.body)
@@ -197,18 +204,24 @@ export class Share extends DurableObject<Env> {
       switch (path) {
         case "access": {
           const previous = this.guests.config()
+          if (previous && (previous.kind ?? "page") !== (input.kind ?? "page")) return fail(409)
           this.guests.configure(input)
+          if (input.kind === "doc") this.room ??= new DocRoom(this.ctx, this.guests)
           for (const email of Object.keys(previous?.people ?? {}))
             if (!Object.hasOwn(input.people, email)) this.store.forget(email)
-          this.each(() => {})
+          if (this.room) this.room.access()
+          else this.each(() => {})
           this.presence()
+          // Lasso shares a Doc only once its Worker confirms it speaks Docs.
+          if (this.room) return Response.json({ protocol: docShareProtocol })
           break
         }
         case "invite":
           return this.guests.invite(this.guests.config()!, input.email, input.resend)
         case "signout":
           this.guests.signout()
-          this.each(() => {})
+          if (this.room) this.room.access()
+          else this.each(() => {})
           this.presence()
           break
         case "delete":
@@ -237,9 +250,15 @@ export class Share extends DurableObject<Env> {
       return new Response(null, { status: response.status, headers: response.headers })
     }
     if (req.method !== "GET" && !(req.method === "POST" && path === "_auth")) return fail(405)
-    if (path === "_ws" && ws && req.headers.get("origin") === url.origin)
-      return this.socket("guest", await this.guests.socketId(req, c), address(req))
-    if (path.startsWith("_p/")) return this.files.serve(req, path, c, this.guests, this.store)
+    if (path === (this.room ? "doc" : "_ws") && ws && req.headers.get("origin") === url.origin)
+      return this.socket(
+        "guest",
+        await this.guests.socketId(req, c),
+        address(req),
+        url.searchParams.get("origin"),
+      )
+    if (!this.room && path.startsWith("_p/"))
+      return this.files.serve(req, path, c, this.guests, this.store)
     if (path === "_shell.js")
       return new Response(SHELL_JS, {
         headers: {
@@ -257,15 +276,18 @@ export class Share extends DurableObject<Env> {
       "x-content-type-options": "nosniff",
       "content-security-policy": `default-src 'none'; script-src ${base}_shell.js; style-src 'unsafe-inline'; frame-src ${base}_p/; connect-src ${base}_auth ${base}_auth/request ${base.replace("https:", "wss:")}_ws; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     })
+    const shell = this.room
+      ? SHELL_HTML.replaceAll("shared page", "shared Doc").replaceAll("Shared Page", "Shared Doc")
+      : SHELL_HTML
     if (path === "_auth") {
       if (req.method === "POST" && req.headers.get("origin") !== url.origin) return fail(403)
       const link = await this.guests.link(url, c)
       if (link && req.method === "GET")
         return new Response(
-          SHELL_HTML.replace(
+          shell.replace(
             /<main>[\s\S]*?<\/main>/,
             () =>
-              `<main><form data-confirm><h1>Open this page?</h1><p>Continue as ${escapeHtml(link.email)}</p><button>Continue</button></form></main>`,
+              `<main><form data-confirm><h1>Open this ${this.room ? "Doc" : "page"}?</h1><p>Continue as ${escapeHtml(link.email)}</p><button>Continue</button></form></main>`,
           ),
           { headers },
         )
@@ -274,18 +296,29 @@ export class Share extends DurableObject<Env> {
         if (response) return response
       }
       return new Response(
-        SHELL_HTML.replace("<form hidden>", "<form>").replace(
-          "Connecting…",
-          "This link is no longer good. Request a new one.",
-        ),
+        shell
+          .replace("<form hidden>", "<form>")
+          .replace("Connecting…", "This link is no longer good. Request a new one."),
         { headers, status: 403 },
+      )
+    }
+    if (this.room) {
+      const session = await this.guests.socketId(req, c)
+      if (!this.active || this.deleting || !this.room || this.guests.config()?.base !== base)
+        return fail()
+      if (session && this.guests.viewer(session)) return docShell()
+      return new Response(
+        shell
+          .replace("<form hidden>", "<form>")
+          .replace("Connecting…", "Use the address that received the invitation."),
+        { headers },
       )
     }
     const cookie = await this.guests.device(req, c)
     if (cookie) headers.set("set-cookie", cookie)
     return new Response(SHELL_HTML, { headers })
   }
-  private async socket(kind: "guest" | "link", session = "", ip = "") {
+  private async socket(kind: "guest" | "link", session = "", ip = "", tab: string | null = null) {
     const viewer = kind === "guest" ? this.guests.viewer(session) : undefined
     const by = viewer
       ? await this.viewerKey.sign(JSON.stringify([this.ctx.id.toString(), viewer.id]))
@@ -299,7 +332,7 @@ export class Share extends DurableObject<Env> {
           ? this.guests.config()?.visibility === "public"
             ? 4004
             : 4001
-          : !this.files.live()
+          : !this.room && !this.files.live()
             ? 4002
             : 0
       if (!code) {
@@ -319,13 +352,20 @@ export class Share extends DurableObject<Env> {
       }
       if (code) {
         server.accept()
-        server.close(code)
+        server.close(this.room && code !== 4003 ? 4403 : code)
         return upgrade
       }
     }
     if (kind === "link") for (const old of this.ctx.getWebSockets("link")) old.close(4000)
     this.ctx.acceptWebSocket(server, [kind, by])
-    server.serializeAttachment({ kind, session, ip, by, seen: Date.now() })
+    // A Doc editor tab names itself so that a refusal reaches only that tab.
+    const origin = tab && /^[A-Za-z0-9-]{8,64}$/.test(tab) ? tab : crypto.randomUUID()
+    server.serializeAttachment({ kind, session, ip, by, seen: Date.now(), origin })
+    if (this.room) {
+      this.room.open(server)
+      this.presence()
+      return upgrade
+    }
     if (kind === "guest") this.store.touch(viewer!.id)
     if (kind === "guest") {
       send(server, { type: "presence", connected: this.connected })
@@ -368,10 +408,11 @@ export class Share extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets("link")) send(ws, message)
   }
   private each(fn: (ws: WebSocket, id: string, who: string) => void, tag = "guest") {
+    const config = this.guests.config()
     for (const ws of this.ctx.getWebSockets(tag)) {
       if (ws.readyState !== 1) continue
-      const viewer = this.guests.viewer(ws.deserializeAttachment().session)
-      if (!viewer) ws.close(this.guests.config()?.visibility === "public" ? 4004 : 4001)
+      const viewer = this.guests.viewer(ws.deserializeAttachment().session, config)
+      if (!viewer) ws.close(config?.visibility === "public" ? 4004 : 4001)
       else fn(ws, viewer.id, viewer.who)
     }
   }
@@ -382,7 +423,7 @@ export class Share extends DurableObject<Env> {
     const connected = ctxConnected(this.ctx)
     if (connected !== this.connected) {
       this.connected = connected
-      this.each((ws) => send(ws, { type: "presence", connected }))
+      if (!this.room) this.each((ws) => send(ws, { type: "presence", connected }))
     }
     if (!connected || this.pendingPresence) return
     this.pendingPresence = true
@@ -397,12 +438,13 @@ export class Share extends DurableObject<Env> {
     )
   }
   // The 2026-07-30 compatibility date enables automatic close replies.
-  webSocketClose() {
+  webSocketClose(ws: WebSocket) {
+    if (this.active && !this.deleting) this.room?.close(ws)
     this.presence()
   }
   webSocketError(ws: WebSocket) {
     ws.close(1011)
-    this.presence()
+    this.webSocketClose(ws)
   }
   alarm() {
     if (!this.active) return this.ctx.storage.deleteAll()
@@ -433,6 +475,10 @@ export class Share extends DurableObject<Env> {
         ws.close(1008, "Message rate exceeded")
         return
       }
+    }
+    if (this.room) {
+      if (link) return this.room.owner(ws, raw)
+      return this.room.guest(ws, raw)
     }
     if (
       typeof raw !== "string" ||
