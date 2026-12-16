@@ -85,7 +85,14 @@ import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
 import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
-import { startBotGateway, ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
+import {
+  chatServer,
+  readMcpFile,
+  startBotGateway,
+  ProvisionError,
+  type ProvisionSettings,
+  toolsPath,
+} from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
 import { serveTranscriptImage } from "./transcript-image.ts"
@@ -597,6 +604,16 @@ const bots = new Bots(store, {
     })
   },
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
+  // Its relay's own address and token, which its channel servers push with.
+  pushEnv: async (bot: BotSpec): Promise<Record<string, string>> => {
+    const env = (await readMcpFile(folderOf(bot))).mcpServers?.[chatServer]?.env as
+      | Record<string, unknown>
+      | undefined
+    const url = env?.LASSO_CHAT_URL
+    const token = env?.LASSO_CHAT_TOKEN
+    if (typeof url !== "string" || typeof token !== "string") return {}
+    return { LASSO_URL: url, LASSO_BOT: bot.name, LASSO_CHANNEL_TOKEN: token }
+  },
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
   // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
   browsers: async (bot: BotSpec): Promise<Record<string, string>> => {

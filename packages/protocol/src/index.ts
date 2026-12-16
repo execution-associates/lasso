@@ -265,6 +265,14 @@ export const BotSpec = Schema.Struct({
    * with permissions bypassed will use them. On unless turned off.
    */
   ownMcpOnly: Schema.Boolean,
+  /**
+   * Its channel servers hand what they carry to lasso (`POST
+   * /hooks/bots/<bot>`), which passes it to the bot's own session once,
+   * instead of each notifying every session that loaded it. Lasso gives
+   * them LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN as the session starts;
+   * a server that does not know them keeps notifying. Off unless turned on.
+   */
+  pushViaLasso: Schema.optional(Schema.Boolean),
   /** Whether lasso starts it and brings it back when it is gone. */
   autostart: Schema.Boolean,
 })

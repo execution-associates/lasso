@@ -66,6 +66,7 @@ const Draft = Schema.Struct({
   /** Every other argument for claude, one a line. */
   args: Schema.String,
   ownMcpOnly: Schema.Boolean,
+  pushViaLasso: Schema.Boolean,
   autostart: Schema.Boolean,
   /** Every server its launch passes as a channel, its main one included. */
   channels: Schema.Array(Schema.String),
@@ -96,6 +97,7 @@ export const draftOf = (bot: Bot): Draft => {
     permissionMode: mode.value,
     args: mode.rest.join("\n"),
     ownMcpOnly: bot.ownMcpOnly,
+    pushViaLasso: bot.pushViaLasso ?? false,
     autostart: bot.autostart,
     channels: [...new Set([...(bot.channel ? [bot.channel] : []), ...(bot.channels ?? [])])],
   }
@@ -116,6 +118,7 @@ export const specWith = (bot: Bot, draft: Draft): BotSpec => ({
       .filter((one) => one !== ""),
   ],
   ownMcpOnly: draft.ownMcpOnly,
+  pushViaLasso: draft.pushViaLasso,
   autostart: draft.autostart,
   // Its main channel stays while it is launched; the rest are `channels`.
   channel: bot.channel !== null && draft.channels.includes(bot.channel) ? bot.channel : null,
@@ -131,6 +134,7 @@ export const BotSettingsMessage = UiSchema.TaggedEnum({
     value: Schema.String,
   },
   ToggledOwnMcp: {},
+  ToggledPushViaLasso: {},
   ToggledAutostart: {},
   ToggledChannel: { server: Schema.String },
   ClickedSave: { restart: Schema.Boolean },
@@ -319,6 +323,8 @@ export const BotSettings = Html.component({
     Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
     ToggledOwnMcp: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, ownMcpOnly: !draft.ownMcpOnly }) }),
+    ToggledPushViaLasso: ($) =>
+      $.evolve({ draft: (draft) => ({ ...draft, pushViaLasso: !draft.pushViaLasso }) }),
     ToggledAutostart: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, autostart: !draft.autostart }) }),
     ToggledChannel: ($, { server }) =>
@@ -546,6 +552,12 @@ export const BotSettings = Html.component({
             label: "Only these servers (strict)",
             hint: "Off, it also gets your claude.ai connectors and user-level MCP servers.",
             message: M.ToggledOwnMcp(),
+          }),
+          Switch(h, {
+            on: draft.pushViaLasso,
+            label: "Channels push through lasso",
+            hint: "Its mail, Mattermost and other channel servers hand each event to lasso, which gives it to this bot's own session once, never to a second session in its folder. Servers that cannot push keep working as channels.",
+            message: M.ToggledPushViaLasso(),
           }),
         ),
         section(

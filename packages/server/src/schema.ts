@@ -265,6 +265,8 @@ const steps: readonly string[] = [
     PRIMARY KEY (page, page_id)
   );
   CREATE INDEX library_pages_by_time ON library_pages(opened_at);`,
+  // A bot whose channel servers push through lasso (bots.ts, `pushViaLasso`).
+  `ALTER TABLE bots ADD COLUMN push_via_lasso BIGINT NOT NULL DEFAULT 0;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */
