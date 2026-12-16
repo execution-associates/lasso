@@ -89,7 +89,7 @@ export class Share extends DurableObject<Env> {
     return Date.now()
   }
   private active = false
-  private deleting = false
+  private deleting: string | undefined
   private uploads = new Set<Promise<Response>>()
   private init(slug: string) {
     const sql = this.ctx.storage.sql,
@@ -107,8 +107,8 @@ export class Share extends DurableObject<Env> {
     this.active = true
     this.connected = ctxConnected(this.ctx)
   }
-  private async remove() {
-    this.deleting = true
+  private async remove(signature: string) {
+    this.deleting = signature
     try {
       for (const socket of this.ctx.getWebSockets()) socket.close(4001)
       await Promise.allSettled(this.uploads)
@@ -124,7 +124,7 @@ export class Share extends DurableObject<Env> {
         await storage.setAlarm(Date.now() + 120001)
       }
     } finally {
-      this.deleting = false
+      this.deleting = undefined
     }
   }
   async fetch(req: Request) {
@@ -142,7 +142,7 @@ export class Share extends DurableObject<Env> {
       if (kind === "api" ? req.method !== "POST" : !ws || path) return fail(405)
       const signed = await this.signer.admin(req)
       if (!signed) return fail(401)
-      if (this.deleting) return fail(409)
+      if (this.deleting) return fail(this.deleting === signed.signature ? 401 : 409)
       const storage = this.ctx.storage
       const saved = storage.kv.get<{ signature: string; expires: number }[]>("replay") ?? []
       if (saved.some((r) => r.signature === signed.signature)) return fail(401)
@@ -208,7 +208,7 @@ export class Share extends DurableObject<Env> {
           this.presence()
           break
         case "delete":
-          await this.remove()
+          await this.remove(signed.signature)
           break
         case "manifest":
           return this.files.stage(input)

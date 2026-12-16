@@ -41,6 +41,7 @@ test("signature binds method, path, timestamp and bytes, survives delete and rej
     ),
     [204, 401],
   )
+  assert.equal((await x.fetch(url, request)).status, 401)
 })
 test("one-use mail, address and share binding, expiry, removal and global revocation", async (t) => {
   const x = await local(t),
