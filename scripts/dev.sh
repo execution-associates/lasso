@@ -42,6 +42,10 @@ for arg in "$@"; do
   esac
 done
 [ "$with_server" = 0 ] && with_server=""
+if [ -n "$with_server" ] && { [ ! -s packages/share/dist/manifest.json ] || [ ! -s packages/share/dist/worker.mjs ]; }; then
+  printf '%s\n' 'dev: the sharing bundle is missing. Run mise run build:share first.' >&2
+  exit 1
+fi
 
 source scripts/lib/sandbox.sh
 export LASSO_DEV_CONTAINER="$LASSO_SANDBOX-web"
