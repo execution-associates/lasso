@@ -89,7 +89,7 @@ export class Shares {
     )
   }
   async drain() {
-    await Promise.all([...this.tasks.values()])
+    await Promise.all(this.tasks.values())
   }
   private busy = false
   private pending = new Map<string, Promise<unknown>>()
@@ -390,7 +390,7 @@ export class Shares {
         (!old && c.host !== selected.host))
     ) {
       const { entries, total, skipped } = await inventory(this.call, source)
-      const why = `Publish the current files at approval time from ${JSON.stringify(source.path)} on ${JSON.stringify(source.host ?? "this machine")} to account ${c.account}. Currently ${entries.length} files, ${total} bytes. Skipped ${skipped.length ? JSON.stringify(skipped) : "nothing"}. Anonymous edits ${c.anonymousWrite ? "on" : "off"}. Anonymous session delivery ${c.pushAnonymous ? "on" : "off"}. ${c.visibility === "public" ? "Anyone with the link can view and send events." : "Visibility is " + c.visibility + "."} ${c.anonymousWrite ? "Strangers can change shared data." : ""} ${c.pushAnonymous ? "Anonymous events can enter the session." : ""} ${mail.length ? "Invite by email: " + mail.join(", ") : "No invitations."} Access: ${JSON.stringify(c.people)}. ${source.folder ? "All visible files in the folder will be published." : ""}`
+      const why = `Publish the current files at approval time from ${JSON.stringify(source.path)} on ${JSON.stringify(source.host ?? "this machine")} to account ${c.account}. Currently ${entries.length} files, ${total} bytes. Skipped ${skipped.length ? JSON.stringify(skipped) : "nothing"}. Anonymous edits ${c.anonymousWrite ? "on" : "off"}. Anonymous session delivery ${c.pushAnonymous ? "on" : "off"}. ${c.visibility === "public" ? "Anyone with the link can view and send events." : "Visibility is " + c.visibility + "."} ${c.anonymousWrite ? "Strangers can change shared data." : ""} ${c.pushAnonymous ? "Anonymous events can enter the session." : ""} ${mail.length ? "Invite by email: " + mail.join(", ") : "No invitations."} Access: ${JSON.stringify(c.people)}. ${source.folder ? "Review the current folder for private files before approving." : ""}`
       if (why.length > 7900) throw new ActionError("Invite fewer people at once.")
       const { ask } = await this.asks.create(asker, {
         question: `Share ${titleOf(source)} on ${c.host}?`,

@@ -404,6 +404,7 @@ export class Share extends DurableObject<Env> {
     const next = this.store.next()
     if (next) return this.ctx.storage.setAlarm(next)
   }
+  private eventBucket = new WeakMap<WebSocket, string>()
   private cooldown = new WeakMap<WebSocket, Record<string, number>>()
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (
@@ -429,6 +430,8 @@ export class Share extends DurableObject<Env> {
     const channel =
       m.type === "event" ? "event" : m.op === "get" || m.op === "keys" ? "read" : "write"
     if (!link && (this.cooldown.get(ws)?.[channel] ?? 0) > Date.now()) {
+      const key = this.eventBucket.get(ws)
+      if (key && m.type === "event" && m.lasso === 1) this.store.countBlocked(key)
       if (m.type === "state")
         send(ws, { type: "state.result", id: m.id, ok: false, error: "State rate exceeded" })
       return
@@ -458,7 +461,10 @@ export class Share extends DurableObject<Env> {
     ) {
       const live = this.files.live()
       if (!live) return
-      const event = this.store.event(m, v.id, v.who, live.events, ws.deserializeAttachment().ip)
+      const event = this.store.event(m, v.id, v.who, live.events, attachment.ip, (key, until) => {
+        this.cooldown.set(ws, { ...this.cooldown.get(ws), event: until })
+        this.eventBucket.set(ws, key)
+      })
       if (event) this.link(event)
       return this.schedule()
     }

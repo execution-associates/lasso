@@ -323,7 +323,18 @@ export class Store {
     if (dropped) this.sql.exec("UPDATE counters SET dropped=dropped+?", dropped)
     return { ...body, seq }
   }
-  event(m: Input, viewer: string, who: string, config: PageEventsConfig, ip: string) {
+  private overflow = new Map<string, number>()
+  countBlocked(key: string) {
+    this.overflow.set(key, Math.min(100000, (this.overflow.get(key) ?? 0) + 1))
+  }
+  event(
+    m: Input,
+    viewer: string,
+    who: string,
+    config: PageEventsConfig,
+    ip: string,
+    block?: (key: string, until: number) => void,
+  ) {
     if (typeof m.name !== "string" || !eventName.test(m.name)) return
     const checked = validatedEvent(config, m.name, m.data)
     if (!checked.accepted) return
@@ -332,6 +343,12 @@ export class Store {
     if (who === "anonymous") limits.unshift(["event:all", 300], ["ip:" + ip, 120])
     const hit = this.limit(limits)
     if (hit) {
+      block?.(hit.key, hit.until)
+      if (this.overflow.has(hit.key)) {
+        this.countBlocked(hit.key)
+        return
+      }
+      this.overflow.set(hit.key, 0)
       this.sql.exec(
         `INSERT INTO burst VALUES(?,?,?,1,?) ON CONFLICT(viewer) DO UPDATE SET n=n+1,name=CASE WHEN name=excluded.name THEN name ELSE 'events' END`,
         hit.key,
@@ -349,7 +366,11 @@ export class Store {
     return this.sql
       .exec("DELETE FROM burst WHERE until<=? RETURNING *", now)
       .toArray()
-      .map((r) => this.enqueue(String(r.who), String(r.name), null, now, Number(r.n)))
+      .map((r) => {
+        const extra = this.overflow.get(String(r.viewer)) ?? 0
+        this.overflow.delete(String(r.viewer))
+        return this.enqueue(String(r.who), String(r.name), null, now, Number(r.n) + extra)
+      })
   }
   next() {
     return this.sql
