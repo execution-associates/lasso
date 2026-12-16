@@ -129,8 +129,13 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/execution-associates/lasso/main/install.sh | sh
+export LASSO_DATABASE_URL=postgresql://lasso@127.0.0.1:5432/lasso   # your Postgres
 lasso                        # then open http://127.0.0.1:8290
 ```
+
+Lasso keeps its state in a Postgres server (16 or later) that you give it in
+`LASSO_DATABASE_URL`; put the password in `~/.pgpass` (mode 600) rather than in
+the URL. It makes its own tables on first start.
 
 It installs the newest release for Linux (x64, arm64) or macOS (Apple
 silicon): `lasso`, `lasso-chat-relay`, `lasso-ask`, `lasso-ask-wait` and the
@@ -149,6 +154,18 @@ Oh My Pi agents started or resumed on the same machine stream directly into
 Chat, without the tap. Lasso loads an extension for that run only. When omp
 asks a question, answer in the Inbox or the terminal, whichever is handy.
 Forms the Inbox can't represent stay in the terminal.
+
+### The desktop app
+
+Lasso is also a desktop app for macOS, Windows and Linux: a window on your
+lasso that stays in the tray when closed, shows the Inbox as native
+notifications, opens `lasso://` links and updates itself. It needs a lasso
+running somewhere it can reach (its Cloudflare Access address, or one on this
+machine or your tailnet); it asks which on first launch.
+
+- macOS (Apple silicon and Intel, signed and notarized): [Lasso.dmg](https://github.com/execution-associates/lasso/releases/latest/download/Lasso.dmg)
+- Windows: [Lasso-windows-x64-setup.exe](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-windows-x64-setup.exe) (not yet signed: SmartScreen asks once)
+- Linux: [AppImage](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-x86_64.AppImage) or [.deb](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-amd64.deb)
 
 ### Streaming Chat: the tap
 

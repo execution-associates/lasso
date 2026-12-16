@@ -6,7 +6,6 @@ import {
   connectDb,
   type Db,
   memoryDb,
-  ownDb,
   ownUrlDb,
   pgpassFor,
   placeholders,
@@ -100,50 +99,10 @@ test("concurrent read-modify-write transactions lose no update", async () => {
   expect(await db.get("SELECT n FROM counter")).toEqual({ n: 20 })
 })
 
-test("another process connects to the socket, and waits for an open transaction", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pg-test-"))
-  try {
-    const owned = await ownDb({ socketFolder: dir })
-    open.push(owned.db)
-    await schema(owned.db)
-    const other = await connectDb(dir)
-    open.push(other)
-    let release = () => {}
-    const held = owned.db.tx(async () => {
-      await owned.db.run("UPDATE counter SET n = 5")
-      await new Promise<void>((r) => (release = r))
-    })
-    await new Promise((r) => setTimeout(r, 50))
-    const read = other.get<{ n: number }>("SELECT n FROM counter")
-    release()
-    await held
-    expect(await read).toEqual({ n: 5 })
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test("connecting where nothing is served says so", async () => {
-  await expect(connectDb(join(tmpdir(), "nothing-here"))).rejects.toThrow("is lasso running?")
-})
-
-test("one process at a time owns a data folder: a second is refused, not let overwrite it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pg-lock-"))
-  try {
-    const first = await ownDb({ dataDir: join(dir, "pg"), socketFolder: join(dir, "a") })
-    const second = await ownDb({ dataDir: join(dir, "pg"), socketFolder: join(dir, "b") }).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-    expect(String(second)).toContain("another process has the database")
-    await first.db.close()
-    // Let go: the next owner opens it, with what the first wrote.
-    const third = await ownDb({ dataDir: join(dir, "pg"), socketFolder: join(dir, "c") })
-    expect(await third.db.get("SELECT 1 AS ok")).toEqual({ ok: 1 })
-    await third.db.close()
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+test("connecting where no server answers says so", async () => {
+  await expect(connectDb("postgresql://nobody@127.0.0.1:1/none")).rejects.toThrow(
+    "cannot reach the database",
+  )
 })
 
 test("a password comes from ~/.pgpass, matched as libpq matches it, and is never shown", () => {
@@ -180,10 +139,8 @@ test("a password comes from ~/.pgpass, matched as libpq matches it, and is never
   }
 })
 
-const server = process.env.LASSO_TEST_DATABASE_URL
-
-test.skipIf(!server)("on a Postgres server, one lasso at a time owns the database", async () => {
-  const url = server as string
+test("one lasso at a time owns the database", async () => {
+  const url = process.env.LASSO_TEST_DATABASE_URL as string
   const first = await ownUrlDb(url, () => {})
   try {
     await expect(ownUrlDb(url, () => {}, 0)).rejects.toThrow("another lasso runs the loops")
@@ -196,8 +153,8 @@ test.skipIf(!server)("on a Postgres server, one lasso at a time owns the databas
 
 test("transactions that read and write the same row lose no write", async () => {
   const db = await fresh()
-  // Each reads the counter, then writes it one higher. PGlite runs them one
-  // at a time; on a Postgres server SERIALIZABLE and the re-runs see to it.
+  // Each reads the counter, then writes it one higher: SERIALIZABLE and the
+  // re-runs see to it that none is lost.
   await Promise.all(
     Array.from({ length: 12 }, () =>
       db.tx(async () => {

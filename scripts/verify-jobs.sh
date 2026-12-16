@@ -37,20 +37,18 @@ job check tsc-server '(cd packages/server && bunx tsc -p .)'
 job check tsc-ui '(cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)'
 job check tsc-chat '(cd packages/chat && bunx tsc -p .)'
 job check tsc-panes 'bunx tsc -p mod/skills/panes'
+job check desktop '(cd desktop/src-tauri && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings)'
 job check lint 'bunx oxlint && bunx oxfmt --check && test -z "$(gofmt -l relay)" && (cd relay && go vet ./...)'
 # The first test in a run to open a database builds the template every test's
-# database is loaded from (initdb and every migration, a few seconds), and the
+# database is copied from (every migration, a few seconds), and the
 # jobs here run at once: bun's 5 s per test is too short for that one.
 job test test-share '(cd packages/share && bun run test)'
-job test test-server 'bun test --timeout 20000 packages/server'
-job test test-chat 'bun test --timeout 20000 packages/chat'
-# The same on a Postgres server (scripts/sandbox-postgres.sh), where
-# transactions overlap and conflicts are run again; PGlite runs them one at a time.
+# The server and chat suites run on a throwaway Postgres in the sandbox
+# (scripts/sandbox-postgres.sh), each test on a database of its own.
 if [ "$what" != check ]; then
-  pg_url=$(scripts/sandbox-postgres.sh) || pg_url=
-  if [ -n "$pg_url" ]; then
-    job test test-server-pg "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/server"
-    job test test-chat-pg "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/chat"
+  if pg_url=$(scripts/sandbox-postgres.sh); then
+    job test test-server "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/server"
+    job test test-chat "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/chat"
   else
     names+=(postgres)
     echo "FAILED 0" >"$logs/postgres.result"
@@ -59,6 +57,7 @@ if [ "$what" != check ]; then
 fi
 job test test-panes 'bun test mod/skills/panes'
 job test test-relay '(cd relay && go vet ./... && go test ./...)'
+job test test-desktop '(cd desktop/src-tauri && cargo test --locked)'
 job test test-ui '(cd packages/ui && bun run test)'
 wait
 

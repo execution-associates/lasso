@@ -606,6 +606,7 @@ export type Browser = typeof Browser.Type
 export * from "./theme.ts"
 export * from "./inbox.ts"
 export * from "./askurl.ts"
+export * from "./notice.ts"
 
 /**
  * The person's next meeting, read from their CalDAV calendar

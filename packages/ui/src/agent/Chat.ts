@@ -18,6 +18,7 @@ import { sentMessage } from "../domain/sentMessage.ts"
 import { type ChatEvent, shouldQueueChat, type Todo } from "../domain/transcript.ts"
 import {
   partialInput,
+  planOf,
   runLine,
   type ToolKind,
   toolLabel,
@@ -51,6 +52,8 @@ import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
 import { filePicker, uploadable, uploadFailure } from "../ui/filePicker.ts"
 import { ChatSkeleton } from "./ChatSkeleton.ts"
+import { paneShowsAsks } from "./Pane.ts"
+import { pageOf } from "../domain/pane.ts"
 import { imagePaths, withoutImagePaths } from "../domain/images.ts"
 import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
@@ -651,7 +654,9 @@ const Output = (h: Html.H<AppMessage>, model: AppModel, key: string, output: str
 const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: ChatEvent) => {
   const label = toolLabel(event)
   const parts: Array<Html.Element<AppMessage, never, any, any, any>> = []
-  if (label.kind === "command" && label.detail !== "")
+  const plan = planOf(event)
+  if (plan !== undefined) parts.push(h.div.class("chat-plan text-ink").children(Prose(h, plan)))
+  else if (label.kind === "command" && label.detail !== "")
     parts.push(h.pre.class(preClass, "chat-command text-strong").children(`$ ${label.detail}`))
   else if (
     (label.kind === "read" || label.kind === "edit" || label.kind === "write") &&
@@ -667,7 +672,12 @@ const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: 
       h.p.class("chat-path font-mono text-12 text-muted wrap-anywhere").children(label.detail),
     )
   if (event.diff) parts.push(DiffCard(h, event.diff))
-  if (event.output && !(label.kind === "edit" && !label.failed))
+  // A plan's result repeats it, unless the person sent it back with their words.
+  if (
+    event.output &&
+    (plan === undefined || label.failed) &&
+    !(label.kind === "edit" && !label.failed)
+  )
     parts.push(Output(h, model, key, event.output))
   const shots = Thumbs(h, event.images)
   if (shots) parts.push(shots)
@@ -1692,6 +1702,8 @@ export const ChatView = (
   terminalAt?: AppRoute,
   /** What the stream says while the session is read: the composer works meanwhile. */
   reading: string = `Loading ${name}'s session…`,
+  /** Drawn as its page's pane's main side: its asks can be left to the pane's Asks tab. */
+  inPane: boolean = false,
 ) => {
   const id = idOf(terminal)
   const transcript = model.world.transcripts[terminal.address]
@@ -1708,6 +1720,7 @@ export const ChatView = (
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const kind = attention(terminal)
   const openAsks = agentAsks(model.world, terminal).open
+  const asksBeside = inPane && paneShowsAsks(model, pageOf(terminal))
   const blocked =
     kind === "needs-you" &&
     !answeredHere(model.world, terminal) &&
@@ -1857,7 +1870,8 @@ export const ChatView = (
               // What it asked with ask_user, answerable here as in the Inbox. A
               // Claude Code hook's ask mirrors the dialog its status card above
               // draws; omp has no such card, so its hook's asks are drawn here.
-              ...openAsks
+              // While the pane beside shows its Asks tab, they are there instead.
+              ...(asksBeside ? [] : openAsks)
                 .filter((ask) => ask.agent?.source !== "hook" || ompAgent)
                 .map((ask) =>
                   h.div

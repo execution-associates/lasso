@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { working } from "./fleet.fixtures.ts"
-import { chatOfRecords, heldRecords, ownWords, shouldQueueChat, withNewer } from "./transcript.ts"
+import {
+  type ChatEvent,
+  chatOfRecords,
+  heldRecords,
+  ownWords,
+  shouldQueueChat,
+  withNewer,
+} from "./transcript.ts"
 
 const user = (content: unknown, extra: Record<string, unknown> = {}) => ({
   type: "user",
@@ -212,6 +219,85 @@ describe("a session's transcript as a chat", () => {
     expect(withNewer({ records }, [{ type: "lasso-agents-end" }], null).events[0]?.done).toBe(true)
   })
 
+  it("runs a Claude subagent again when SendMessage resumes it, until its new notice", () => {
+    const notice = (use: string, status: string) =>
+      user(
+        `<task-notification><task-id>a1</task-id><tool-use-id>${use}</tool-use-id><status>${status}</status></task-notification>`,
+      )
+    const records = [
+      assistant({
+        type: "tool_use",
+        id: "one",
+        name: "Agent",
+        input: { subagent_type: "lasso:astra", description: "Port stores" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "one", content: "Launched" }], {
+        toolUseResult: { status: "async_launched", agentId: "a1" },
+      }),
+      notice("one", "failed"),
+      assistant({
+        type: "tool_use",
+        id: "two",
+        name: "SendMessage",
+        input: { to: "a1", summary: "Rerun the smoke test", message: "Carry on" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "two", content: '{"success":true}' }], {
+        toolUseResult: { success: true, resumedAgentId: "a1" },
+      }),
+      assistant({
+        type: "tool_use",
+        id: "three",
+        name: "SendMessage",
+        input: { to: "teammate", summary: "Hello" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "three", content: "Delivered" }]),
+    ]
+    const running = (chat: ReadonlyArray<ChatEvent>) =>
+      chat.filter((event) => event.kind === "task" && !event.done).map((e) => [e.name, e.text])
+    expect(running(chatOfRecords(records))).toEqual([["lasso:astra", "Rerun the smoke test"]])
+    expect(chatOfRecords(records).find((e) => e.id === "three")?.kind).toBe("tool")
+    expect(running(chatOfRecords([...records, notice("two", "completed")]))).toEqual([])
+    // The earlier run's notice, recorded late, leaves the resumed run running.
+    expect(running(chatOfRecords([...records, notice("one", "completed")]))).toEqual([
+      ["lasso:astra", "Rerun the smoke test"],
+    ])
+    // The resume's result read again after its notice does not reopen it.
+    expect(running(chatOfRecords([...records, notice("two", "completed"), records[4]]))).toEqual([])
+    // A tail page without the launch still shows the resumed agent, from the result's text.
+    const tail = [
+      records[3],
+      user([
+        {
+          type: "tool_result",
+          tool_use_id: "two",
+          content: [{ type: "text", text: '{"success":true,"resumedAgentId":"a1"}' }],
+        },
+      ]),
+    ]
+    expect(running(chatOfRecords(tail))).toEqual([[undefined, "Rerun the smoke test"]])
+  })
+
+  it("ends a Claude subagent on a notice queued into a running turn, saying nothing", () => {
+    const records = [
+      assistant({ type: "tool_use", id: "one", name: "Agent", input: { description: "Docs" } }),
+      user([{ type: "tool_result", tool_use_id: "one", content: "Launched" }], {
+        toolUseResult: { status: "async_launched", agentId: "a1" },
+      }),
+      {
+        type: "attachment",
+        attachment: {
+          type: "queued_command",
+          prompt:
+            "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent finished</summary>\n</task-notification>",
+        },
+      },
+    ]
+    const chat = chatOfRecords(records)
+    expect(chat.map((event) => [event.kind, event.done, event.summary])).toEqual([
+      ["task", true, "Agent finished"],
+    ])
+  })
+
   it("keeps Claude background agents through launch until their own completion notice", () => {
     const records = [
       assistant({
@@ -387,5 +473,37 @@ describe("a chat a reply arrives in", () => {
     expect(after.base).toBe(-2)
     for (const [text, place] of places(after))
       if (before.has(text)) expect(place).toBe(before.get(text))
+  })
+})
+
+describe("plan mode's plan", () => {
+  it("comes from its plan file when ExitPlanMode is called with no input", () => {
+    const path = "/home/me/.claude/plans/a-plan.md"
+    const events = chatOfRecords([
+      assistant({
+        type: "tool_use",
+        id: "w",
+        name: "Write",
+        input: { file_path: path, content: "# Plan\n\n1. Old" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "w", content: "File created" }]),
+      assistant({
+        type: "tool_use",
+        id: "e",
+        name: "Edit",
+        input: { file_path: path, old_string: "1. Old", new_string: "1. New" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "e", content: "ok" }]),
+      assistant({ type: "tool_use", id: "x", name: "ExitPlanMode", input: {} }),
+    ])
+    const exit = events.find((event) => event.name === "ExitPlanMode")
+    expect(JSON.parse(exit?.input ?? "{}")).toEqual({ plan: "# Plan\n\n1. New" })
+  })
+
+  it("keeps the plan ExitPlanMode was given", () => {
+    const events = chatOfRecords([
+      assistant({ type: "tool_use", id: "x", name: "ExitPlanMode", input: { plan: "# Given" } }),
+    ])
+    expect(JSON.parse(events[0]?.input ?? "{}")).toEqual({ plan: "# Given" })
   })
 })

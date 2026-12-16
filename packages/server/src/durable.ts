@@ -2,15 +2,12 @@
 // each job firing is a workflow named for it, so one begun before a crash is
 // finished after it, once; each watch run is a workflow that sees it to its
 // end; and Claude Code updates are a daily schedule. When to fire stays in
-// SQL (chat's `fireDue`). On Postgres (LASSO_DATABASE_URL) DBOS keeps its
-// tables in lasso's database, in the schema `dbos`, and wakes on Postgres's
-// notifications; on PGlite it has a PGlite of its own in `state/dbos`, beside
-// lasso's, under the same lock (only the owner opens either), and polls.
+// SQL (chat's `fireDue`). DBOS keeps its tables in lasso's database, in the
+// schema `dbos`, and wakes on Postgres's notifications.
 import type { Dispatch, Fired, Firing, Jobs, RunWatcher } from "@lasso/chat-server"
-import { pgliteAssets, withPassword } from "@lasso/chat-server/pg"
+import { withPassword } from "@lasso/chat-server/pg"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
-import { pglite } from "effect-dbos/pglite"
 import { type ClaudeUpdates, windowMs } from "./claude-updates.ts"
 
 /**
@@ -167,42 +164,25 @@ export interface DurableWork {
   readonly close: () => Promise<void>
 }
 
-/**
- * Launches DBOS: in lasso's Postgres at `url` when there is one, else on a
- * PGlite of its own in `dataDir`.
- */
+/** Launches DBOS in lasso's database, the Postgres server at `url`. */
 export async function startDurable(options: {
   readonly share?: ShareStep
-  readonly database: { readonly url: string } | { readonly dataDir: string }
+  readonly url: string
   readonly jobs: Jobs
   readonly updates: ClaudeUpdates
   readonly log: (line: string) => void
 }): Promise<DurableWork> {
   const { jobs, log } = options
   const workflows = [jobFire, watchRun, claudeUpdates, ...Object.values(sharing)]
-  const worker = (
-    "url" in options.database
-      ? Durable.layer(
-          {
-            name: "lasso",
-            applicationVersion: APPLICATION_VERSION,
-            // The password from ~/.pgpass, as lasso's own pools take it (pg.ts).
-            systemDatabaseUrl: withPassword(options.database.url),
-          },
-          workflows,
-          { shutdownTimeout: "5 seconds" },
-        )
-      : pglite(
-          {
-            dataDir: options.database.dataDir,
-            name: "lasso",
-            applicationVersion: APPLICATION_VERSION,
-            // A release binary has no PGlite files on disk: it carries them (pg.ts).
-            pglite: await pgliteAssets(),
-          },
-          workflows,
-          { shutdownTimeout: "5 seconds" },
-        )
+  const worker = Durable.layer(
+    {
+      name: "lasso",
+      applicationVersion: APPLICATION_VERSION,
+      // The password from ~/.pgpass, as lasso's own pools take it (pg.ts).
+      systemDatabaseUrl: withPassword(options.url),
+    },
+    workflows,
+    { shutdownTimeout: "5 seconds" },
   ).pipe(
     Layer.provide(
       Layer.succeed(Work, {

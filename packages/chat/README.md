@@ -46,8 +46,9 @@ and spawning the relay) and the relay's `go test`; `mise run check`
 typechecks (`packages/chat/tsconfig.json`), lints, gofmts and vets the
 relay; `mise run build` writes `dist/lasso-chat-relay-<os>-<arch>` and
 `dist/lasso-chat-relay` (linux/amd64). `bun packages/chat/cli/src/main.ts` is the
-admin CLI against the database a running lasso serves (`LASSO_CHAT_SOCKET` names
-another socket folder).
+admin CLI against lasso's database (`LASSO_DATABASE_URL`, else the one
+`/etc/lasso.env` names). The tests need a Postgres server:
+`LASSO_TEST_DATABASE_URL` (`scripts/sandbox-postgres.sh` starts one in the sandbox).
 
 TypeScript is strict with `exactOptionalPropertyTypes`: an optional field with
 no value is omitted, never `undefined` or `""`, in types and on the wire.
@@ -131,13 +132,13 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   per-person stream log behind `GET /v1/stream`; `notifications` is the push
   outbox; `push_subscriptions` holds one subscription per device.
 
-Storage is lasso's Postgres database (PGlite, served on a socket: `pg.ts`),
+Storage is lasso's Postgres database (the server at `LASSO_DATABASE_URL`, `pg.ts`),
 in tables named `chat_…` beside lasso's own, plus the attachments directory
 (`<lasso state>/attachments`). `migrateChat` runs at every start: `steps` in
 `db.ts` is an ordered list, each step applied once in its own transaction and
 recorded in `chat_schema_migrations`. Add a step; never edit one. Chat on its
-own (`server/src/main.ts`) keeps PGlite, its socket and attachments in one
-folder, `LASSO_CHAT_STATE`.
+own (`server/src/main.ts`) takes `LASSO_DATABASE_URL` too, and keeps
+attachments in `LASSO_CHAT_DATA`.
 
 ## Request flow
 

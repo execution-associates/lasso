@@ -1,9 +1,10 @@
 // A view's header: one row, never two. The title takes its width and
 // ellipsizes; the mono meta after it gives way first and is dropped, not cut
 // to a few letters, when it has no room for a dozen characters (the title's
-// tooltip carries it); controls sit at the right, 28px, 8px apart. The header
-// is a container: below `fold` (520px) it folds the controls marked
-// `foldClass` into its ⋯ and shows the ones marked `unfoldClass`.
+// tooltip carries it); controls sit at the right, 28px (40px on a phone),
+// 8px apart. The header is a container: below `fold` (520px) it folds the
+// controls marked `foldClass` into its ⋯ and shows the ones marked
+// `unfoldClass`.
 import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Stream } from "effect"

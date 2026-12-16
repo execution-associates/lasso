@@ -246,6 +246,11 @@ let asksError = ""
 let wordsFor: string | null = null
 /** Whether the pane is open: the band then leaves the asks to it. */
 let asksShown = false
+/** Whether a page of lasso shows this session's asks in its Asks tab: the band is then one line. */
+let asksViewed = false
+/** Whether the long poll that follows `asksViewed` runs, and whether lasso lacks its route. */
+let viewWatch = false
+let viewRoute = true
 /** The name the band asks this plugin's row by (`e.plugin`), once it has drawn one. */
 let bandPlugin: string | null = null
 
@@ -266,7 +271,9 @@ async function reloadAsks($: EngineInterface, quiet = false): Promise<void> {
     if (look !== asksLook) return
     if (r.status === 200) {
       shownAsks = paneAsks(r.json?.asks)
+      asksViewed = r.json?.viewed === true
       if (!quiet) asksError = ""
+      if (shownAsks.length > 0) void watchViewed($)
     } else if (!quiet) {
       asksError =
         r.status === 404 ? "This lasso is older than /asks: update lasso to use it." : refusal(r)
@@ -276,6 +283,59 @@ async function reloadAsks($: EngineInterface, quiet = false): Promise<void> {
     if (!quiet) asksError = `lasso did not answer: ${message(err)}`
   }
   $.ui.invalidate("ui.render")
+}
+
+/**
+ * Follows whether a page of lasso shows this session's asks, while it has any
+ * open: one long poll at a time, answered when that changes. A lasso without
+ * the route is not asked again.
+ */
+async function watchViewed($: EngineInterface): Promise<void> {
+  if (viewWatch || !viewRoute) return
+  viewWatch = true
+  try {
+    // Only one of lasso's terminals has a page whose Asks tab shows its asks.
+    if (!(await ownTerminal($))) return
+    // A lasso that answers at once with nothing new is not holding the poll:
+    // after a few of those in a row the band stays as it is.
+    let quick = 0
+    while (local && shownAsks.length > 0 && quick < 5) {
+      const asked = Date.now()
+      let r: Answered
+      try {
+        r = await askCall(
+          $,
+          "GET",
+          `/api/agent-asks/mine/viewed?known=${asksViewed ? 1 : 0}&timeout=20`,
+        )
+      } catch {
+        await $.clock.sleep(5000)
+        continue
+      }
+      if (r.status === 404 || r.status === 405) {
+        viewRoute = false
+        return
+      }
+      if (r.status !== 200) {
+        await $.clock.sleep(5000)
+        continue
+      }
+      const viewed = r.json?.viewed === true
+      if (viewed !== asksViewed) {
+        asksViewed = viewed
+        quick = 0
+        $.ui.invalidate("ui.render")
+      } else {
+        quick = Date.now() - asked < 2000 ? quick + 1 : 0
+      }
+      // A lasso that answers at once is still asked at most once a second.
+      await $.clock.sleep(1000)
+    }
+  } catch {
+    // A reload drops this module's `$`: its sleep rejects, and the loop ends.
+  } finally {
+    viewWatch = false
+  }
 }
 
 /** The person settles one ask from the pane; the last one settled closes it. */
@@ -343,7 +403,7 @@ async function onAsksBand($: EngineInterface, e: any, next: any) {
   if (typeof e.plugin === "string") bandPlugin = e.plugin
   return drawBand(
     $.ui.resolve(e),
-    { asks: shownAsks, error: asksError },
+    { asks: shownAsks, error: asksError, viewed: asksViewed },
     {
       choose: (ask, choice) => settleAsk($, ask, "answer", { choice }),
       words: (ask) => openWords($, ask),

@@ -20,6 +20,12 @@
 # the lasso binary runs only as the service. Root's own steps are writing the
 # allowed names of the release's env into /etc/lasso.env and restarting
 # the service. Values from the env are never printed.
+#
+# A release that declares lasso's database (`database.json`, an isb Postgres
+# published on loopback) gets it before the restart: the release user's isb
+# adopts the database when it exists, refusing one whose settings differ,
+# and creates it when it does not; its password goes into that user's
+# ~/.pgpass, never printed, and LASSO_DATABASE_URL into /etc/lasso.env.
 # shellcheck disable=SC2016 # sh -c scripts take their arguments as $1
 set -euo pipefail
 umask 022
@@ -252,6 +258,70 @@ apply_env() {
   log "set ${env_names[*]} in $target"
 }
 
+# The release user's isb, which reaches its daemon through their runtime folder.
+isb_cli() {
+  as_user env HOME="$home" XDG_RUNTIME_DIR="/run/user/$(id -u "$RUN_AS")" \
+    "${ISB_BIN:-$home/.local/bin/isb}" "$@"
+}
+
+# Brings in the database a release declares ($1, database.json): adopts it or
+# creates it, writes its password into ~/.pgpass and adds LASSO_DATABASE_URL
+# to what apply_env writes. Every value is checked here: the drop folder is not
+# trusted.
+apply_database() {
+  local spec=$1 org project name database user port memory cpus shown url pw line prefix
+  [ -f "$spec" ] || return 0
+  field() { as_user jq -r --arg k "$1" '.[$k] | tostring' "$spec"; }
+  org=$(field org) project=$(field project) name=$(field name)
+  database=$(field database) user=$(field user) port=$(field port)
+  memory=$(field memory) cpus=$(field cpus)
+  [[ $org =~ ^[a-z0-9][a-z0-9-]{0,62}$ && $project =~ ^[a-z0-9][a-z0-9-]{0,62}$ &&
+    $name =~ ^[a-z0-9][a-z0-9-]{0,62}$ && $database =~ ^[a-z_][a-z0-9_]{0,62}$ &&
+    $user =~ ^[a-z_][a-z0-9_]{0,62}$ && $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 &&
+    $memory =~ ^[1-9][0-9]{0,5}[mg]$ && $cpus =~ ^[1-9][0-9]?$ ]] ||
+    die "the release's database.json has a value it may not"
+  if shown=$(isb_cli db show "$name" --org "$org" --json 2>/dev/null); then
+    # Adopted as it is: one whose settings differ is never changed here.
+    jq -e --arg project "$project" --arg database "$database" --arg user "$user" \
+      --arg publish "127.0.0.1:$port:5432" '
+        .project == $project and .connection.engine == "postgres" and
+        .connection.database == $database and .connection.user == $user and
+        (.ports | index($publish) != null)' <<<"$shown" >/dev/null ||
+      die "isb database $org/$name exists with other settings than the release declares; nothing was changed"
+    log "database: adopted isb $org/$project/$name"
+  elif [ "$dry" = 1 ]; then
+    log "dry run: would create isb database $org/$project/$name on 127.0.0.1:$port"
+  else
+    isb_cli db create "$name" --org "$org" --project "$project" --engine postgres \
+      --database "$database" --user "$user" --publish "127.0.0.1:$port" \
+      --memory "$memory" --cpus "$cpus" >/dev/null ||
+      die "isb could not create the database $org/$name"
+    log "database: created isb $org/$project/$name on 127.0.0.1:$port"
+  fi
+  url="postgresql://$user@127.0.0.1:$port/$database"
+  env_values[LASSO_DATABASE_URL]=$url
+  [[ " ${env_names[*]} " == *" LASSO_DATABASE_URL "* ]] || env_names+=(LASSO_DATABASE_URL)
+  if [ "$dry" = 1 ]; then
+    log "dry run: would write the password of $url into ~/.pgpass"
+    return 0
+  fi
+  # The password: read into this shell only, never printed or put in argv.
+  pw=$(isb_cli secret get --org "$org" "db.$name.password" 2>/dev/null) && [ -n "$pw" ] ||
+    die "isb gave no password for $org/$name"
+  pw=${pw//\\/\\\\}
+  pw=${pw//:/\\:}
+  prefix="127.0.0.1:$port:$database:$user:"
+  line="$prefix$pw"
+  # ~/.pgpass with this line first, where it wins over any wildcard line, and
+  # every other line kept; mode 600.
+  printf '%s\n' "$line" | as_user sh -c '
+    umask 077
+    f=$2/.pgpass tmp=$2/.pgpass.tmp
+    { cat; [ -f "$f" ] && awk -v p="$1" "index(\$0, p) != 1" "$f"; } >"$tmp"
+    chmod 600 "$tmp" && mv "$tmp" "$f"' _ "$prefix" "$home"
+  log "database: its password is in $home/.pgpass"
+}
+
 restart() {
   local since
   if [ "$dry" = 1 ]; then
@@ -276,6 +346,7 @@ restart() {
 # Installs $releases/$1 into $DEST, as scripts/deploy.sh does, and restarts.
 put_in_place() {
   local rel=$releases/$1
+  apply_database "$rel/database.json"
   apply_env
   as_user mkdir -p "$DEST"
   as_user install -m 755 "$rel/lasso" "$DEST/lasso.new"

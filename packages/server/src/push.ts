@@ -13,34 +13,15 @@
 // A subscription's endpoint is a bearer capability to push to that device:
 // it is never returned to a client and never logged.
 import { type Db, isConflict } from "@lasso/chat-server/pg"
-import type { Fleet, InboxItem, Terminal } from "@lasso/protocol"
-import { inboxTag, lassoAnswersTrust, parseQuestion } from "@lasso/protocol"
+import type { Fleet, InboxItem, Kinds, Notice, PushKind } from "@lasso/protocol"
+import { agentNotice, defaultKinds, inboxTag, pushKinds } from "@lasso/protocol"
 import type { Chat } from "./chat.ts"
 
-// A finished turn is not in the Inbox, so it is never pushed: no kind for it.
-export const pushKinds = [
-  "agent_question",
-  "agent_permission",
-  "bot_ask",
-  "bot_down",
-  "bot_recovered",
-  // An agent or claude.ai asking for the person with the notify tool: sent as asked, never gated.
-  "agent_notify",
-] as const
-export type PushKind = (typeof pushKinds)[number]
-export type Kinds = Record<PushKind, boolean>
-
-/** A new device's choice: everything that needs the admin, not finished work. */
-export const defaultKinds: Kinds = {
-  agent_question: true,
-  agent_permission: true,
-  bot_ask: true,
-  // A bot down when it should be running, and back (alerts.ts, which pushes
-  // a recovery only when Settings › Notifications says so).
-  bot_down: true,
-  bot_recovered: true,
-  agent_notify: true,
-}
+// The kinds, the notice and what a terminal is worth one as live in
+// @lasso/protocol (notice.ts), where the desktop app reads them too.
+export { defaultKinds, pageOf, pushKinds, titleOf } from "@lasso/protocol"
+export type { Kinds, Notice, PushKind } from "@lasso/protocol"
+export { agentNotice as noticeOf }
 
 export interface PushDevice {
   readonly id: string
@@ -48,14 +29,6 @@ export interface PushDevice {
   /** When it was added, in epoch milliseconds. */
   readonly added_at: number
   readonly kinds: Kinds
-}
-
-/** What lasso's service worker shows: a title, a body, and where a tap opens. */
-export interface Notice {
-  readonly title: string
-  readonly body: string
-  readonly tag: string
-  readonly url: string
 }
 
 export class PushError extends Error {
@@ -306,69 +279,6 @@ const appleEndpoint = (endpoint: string): boolean => {
   }
 }
 
-/** Bot terminals have a bot page, not an agent page. */
-export const pageOf = (terminal: Terminal): string => {
-  const bot = terminal.labels["lasso.bot"]
-  return bot
-    ? `/bot/${encodeURIComponent(bot)}`
-    : `/agent/${encodeURIComponent(terminal.name ?? terminal.address.replaceAll("/", "~"))}`
-}
-
-/** Programs that only start another, whose name says nothing about the session: never a title. */
-const wrappers: ReadonlySet<string> = new Set([
-  "fnox",
-  "mise",
-  "env",
-  "bash",
-  "sh",
-  "zsh",
-  "node",
-  "bun",
-])
-
-/** Who a notification is from: the bot or agent by its name, never the program that runs it. */
-export const titleOf = (terminal: Terminal): string =>
-  terminal.labels["lasso.bot"] ||
-  terminal.title ||
-  terminal.labels["lasso.title"] ||
-  terminal.name ||
-  (terminal.program && !wrappers.has(terminal.program) ? terminal.program : "") ||
-  "An agent"
-
-/**
- * What a terminal's status is worth a notification as, if anything: a
- * question or a permission request. A trust dialog lasso answers itself is
- * not one, nor a finished turn (it is not in the Inbox).
- */
-export function noticeOf(terminal: Terminal): { kind: PushKind; notice: Notice } | undefined {
-  const status = terminal.status
-  if (!terminal.live || !status) return undefined
-  const tag = `agent:${terminal.address}`
-  const url = pageOf(terminal)
-  const title = titleOf(terminal)
-  if (status.state === "blocked" && status.kind === "question") {
-    const question = parseQuestion(status.msg)
-    return {
-      kind: "agent_question",
-      notice: {
-        title: `${title} asks`,
-        body: question?.text ?? status.msg ?? "A question",
-        tag,
-        url,
-      },
-    }
-  }
-  if (status.state === "blocked" && status.kind === "permission") {
-    if (lassoAnswersTrust(terminal)) return undefined
-    const what = (status.msg ?? "").replace(/^approve\s+/, "")
-    return {
-      kind: "agent_permission",
-      notice: { title: `${title} wants to run`, body: what || "a tool", tag, url },
-    }
-  }
-  return undefined
-}
-
 /** The tags notified and not yet closed, kept where every lasso on the database reads them. */
 export interface SentTags {
   /** Reads them, lets `change` change them, and writes them back, as one step. */
@@ -518,7 +428,7 @@ export class AgentNotices {
     const live = new Set<string>()
     for (const terminal of fleet.terminals) {
       live.add(terminal.address)
-      const found = noticeOf(terminal)
+      const found = agentNotice(terminal)
       const key = found ? `${found.kind}|${terminal.status?.msg ?? ""}|${terminal.turn}` : ""
       const before = this.last.get(terminal.address)
       this.last.set(terminal.address, key)

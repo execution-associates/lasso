@@ -39,7 +39,11 @@ const BOT_ASK = {
 }
 
 /** The engine and a lasso holding `open` asks; an answered or dismissed ask leaves them. */
-function world(on: any, open: any[], o: { status?: number; refuse?: string } = {}) {
+function world(
+  on: any,
+  open: any[],
+  o: { status?: number; refuse?: string; viewed?: boolean } = {},
+) {
   const sent: Array<{ method: string; path: string; body: any }> = []
   const opened: any[] = []
   const closed: string[] = []
@@ -88,8 +92,11 @@ function world(on: any, open: any[], o: { status?: number; refuse?: string } = {
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
     if (path === "/api/agent-asks/mine/open") {
-      return o.status ? answer({ error: "not found" }, o.status) : answer({ asks: open })
+      return o.status
+        ? answer({ error: "not found" }, o.status)
+        : answer({ asks: open, viewed: o.viewed === true })
     }
+    if (path.startsWith("/api/agent-asks/mine/viewed")) return answer({ viewed: o.viewed === true })
     if (method === "POST" && /\/(answer|drop)$/.test(path)) {
       if (o.refuse) return answer({ error: o.refuse }, 409)
       const id = path.split("/").at(-2)
@@ -235,6 +242,21 @@ describe("the band above the prompt", () => {
     await ui.unmount()
     ui = await $.ui.mount(BAND)
     expect(await ui.find({ type: "Text", text: /Ship it|Send the invoice/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test("while lasso's Asks tab shows them, the band is one line and leaves the digits alone", async ($, on) => {
+    world(on, [{ ...AGENT_ASK }, { ...BOT_ASK }], { viewed: true })
+    await start($)
+    await settle()
+    const ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeDefined()
+    expect(await ui.find({ type: "Text", text: /CI is green/ })).toBeUndefined()
+    const buttons = await ui.findAll({ type: "Button" })
+    expect(buttons.map((one: any) => [one.key, one.props?.hotkey])).toEqual([
+      ["band:more", undefined],
+    ])
+    expect(await ui.find({ key: "band:more", text: /^\+1 more \(\/asks\)$/ })).toBeDefined()
     await ui.unmount()
   })
 

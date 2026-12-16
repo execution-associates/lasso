@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { join } from "node:path"
-import { connectDb, type Db, hashToken, migrateChat } from "../src/index.ts"
+import { connectDb, type Db, hashToken, migrateChat, scratchDb } from "../src/index.ts"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
@@ -105,12 +105,19 @@ describe("the server and the CLI as processes", () => {
 
   // A server and a dozen CLI processes, one after another: a process-bound budget, not 5s.
   test("the CLI prints each token once and its listing shows none; the server logs none", async () => {
-    // A real server process owns the database and serves it; the CLI connects to its socket.
-    const state = join(h.dir, "state")
-    const socket = join(state, "pg-socket")
+    // A real server process on a database of its own (it makes chat's tables); the CLI connects to it too.
+    // Dropped when its Db closes, once the server is gone.
+    const empty = await scratchDb(async () => {})
+    const database = empty.address
+    const data = join(h.dir, "chat-data")
     const server = Bun.spawn([process.execPath, "server/src/main.ts"], {
       cwd: root,
-      env: { PATH: process.env.PATH ?? "", LASSO_CHAT_STATE: state, LASSO_CHAT_PORT: "0" },
+      env: {
+        PATH: process.env.PATH ?? "",
+        LASSO_DATABASE_URL: database,
+        LASSO_CHAT_DATA: data,
+        LASSO_CHAT_PORT: "0",
+      },
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -124,7 +131,7 @@ describe("the server and the CLI as processes", () => {
       url = /listening on (http:\S+)/.exec(log)?.[1] ?? ""
     }
     const cli = (...args: string[]) =>
-      run(["cli/src/main.ts", ...args], { LASSO_CHAT_SOCKET: socket })
+      run(["cli/src/main.ts", ...args], { LASSO_DATABASE_URL: database, LASSO_CHAT_DATA: data })
 
     expect((await cli("person", "add", "Ann")).out).toMatch(/^person u_\S+ Ann\n$/)
     const bot = await cli("bot", "add", "jess")
@@ -171,11 +178,12 @@ describe("the server and the CLI as processes", () => {
       text: "secret answer",
     })
     await call("pd_bad", "GET", "/v1/bots/jess/messages")
-    const db = await connectDb(socket)
+    const db = await connectDb(database)
     const everything = await dump(db)
     await db.close()
     server.kill("SIGTERM")
     await server.exited
+    await empty.db.close()
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
@@ -200,7 +208,9 @@ describe("the server and the CLI as processes", () => {
 
   test("the server refuses to listen anywhere but loopback", async () => {
     const r = await run(["server/src/main.ts"], {
-      LASSO_CHAT_STATE: join(h.dir, "x"),
+      // Refused before it would connect: nothing listens on this one.
+      LASSO_DATABASE_URL: "postgresql://nobody@127.0.0.1:1/none",
+      LASSO_CHAT_DATA: join(h.dir, "x"),
       LASSO_CHAT_HOST: "0.0.0.0",
       LASSO_CHAT_PORT: "0",
     })

@@ -9,8 +9,6 @@
     "./pg": "./src/pg.ts"
   },
   "dependencies": {
-    "@electric-sql/pglite": "0.6.3",
-    "@electric-sql/pglite-socket": "0.3.4",
     "@lasso/chat-protocol": "workspace:*",
     "@lasso/protocol": "workspace:*",
     "@types/pg": "8.23.1",

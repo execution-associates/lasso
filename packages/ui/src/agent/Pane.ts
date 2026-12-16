@@ -115,6 +115,19 @@ export const paneShown = (model: AppModel, page: string): boolean => {
   return model.narrow ? pane?.phone === "side" : sideOpen(pane, paneTabs(model, page))
 }
 
+/** Whether a page's side area is on screen with its Asks tab shown: its chat then leaves them out. */
+export const paneShowsAsks = (model: AppModel, page: string): boolean =>
+  paneShown(model, page) && shownTab(paneTabs(model, page), model.panes[page]) === "asks"
+
+/**
+ * The terminal whose asks the page on screen shows in its Asks tab, for its
+ * session to know (asksViewed.ts): an agent's, or the one a bot runs in.
+ */
+export const asksOnScreen = (model: AppModel, page: string | undefined): string | undefined =>
+  page !== undefined && model.visible && paneShowsAsks(model, page)
+    ? (page.startsWith("bot:") ? hostOf(model.world, page) : agentById(model.world, page))?.address
+    : undefined
+
 /** A page's views: its Files, and its Asks while it has any open. */
 const viewsOf = (model: AppModel, page: string) =>
   paneAsks(model, page).length > 0 ? (["files", "asks"] as const) : (["files"] as const)

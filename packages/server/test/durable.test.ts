@@ -1,11 +1,8 @@
-// Job firings and watch runs on DBOS (durable.ts), with a real DBOS: on
-// PGlite, or in the test's Postgres database when LASSO_TEST_DATABASE_URL is
-// set. DBOS is one per process, so the file launches it once.
+// Job firings and watch runs on DBOS (durable.ts), with a real DBOS in the
+// test's Postgres database. DBOS is one per process, so the file launches it once.
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
 import { DBOS } from "@dbos-inc/dbos-sdk"
-import { isUrl } from "@lasso/chat-server/pg"
-import { join } from "node:path"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
 import { type DurableWork, startDurable } from "../src/durable.ts"
@@ -28,7 +25,7 @@ beforeAll(async () => {
       if (runShare) return runShare(job, input)
       shareSteps.push(job + input)
     },
-    database: isUrl(h.address) ? { url: h.address } : { dataDir: join(h.dir, "dbos") },
+    url: h.address,
     jobs: h.store.jobs,
     updates,
     log: (line) => lines.push(line),

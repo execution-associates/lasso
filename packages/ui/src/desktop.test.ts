@@ -1,0 +1,96 @@
+import { defaultKinds, type Terminal } from "@lasso/protocol"
+import { describe, expect, it } from "vitest"
+import { noticeKey, noticesOf, toRaise } from "./desktop.ts"
+
+const terminal = (over: Partial<Terminal>): Terminal => ({
+  address: "t1",
+  name: "t1",
+  title: "Fix the build",
+  cwd: "/work",
+  program: "claude",
+  live: true,
+  status: { state: "blocked", kind: "permission", msg: "approve Bash(rm -rf dist)" },
+  statusMs: 2_000,
+  turn: 1,
+  labels: {},
+  cols: 80,
+  rows: 24,
+  createdMs: 0,
+  ...over,
+})
+
+const ask = {
+  id: "ask_1",
+  bot: "jessica",
+  question: "Pay the invoice?",
+  state: "open",
+  category: "money",
+  created_at: new Date(3_000).toISOString(),
+}
+
+describe("desktop notices", () => {
+  it("say what the server's push says", () => {
+    const all = noticesOf([
+      { kind: "agent", terminal: terminal({}), at: 2_000 },
+      { kind: "ask", ask, at: 3_000 },
+      {
+        kind: "ask",
+        ask: {
+          ...ask,
+          id: "aask_2",
+          bot: "",
+          agent: { address: "t2", source: "tool", title: "Ship it", page: "/agent/t2" },
+        },
+        at: 3_000,
+      },
+      {
+        kind: "bot",
+        bot: {
+          name: "stub",
+          held: false,
+          health: { down: true, since: null, state: "gone", reason: "its terminal ended" },
+        },
+        at: 4_000,
+      },
+    ])
+    expect(all.map((one) => [one.kind, one.notice.title, one.notice.body, one.notice.tag])).toEqual(
+      [
+        ["agent_permission", "Fix the build wants to run", "Bash(rm -rf dist)", "agent:t1"],
+        ["bot_ask", "jessica", "Pay the invoice?", "ask:ask_1"],
+        ["agent_question", "Ship it asks", "Pay the invoice?", "ask:aask_2"],
+        ["bot_down", "stub is gone", "its terminal ended", "bot-alert:stub"],
+      ],
+    )
+  })
+
+  it("raise only what is new, arrived after the page opened, of a chosen kind", () => {
+    const [agent, bot] = noticesOf([
+      { kind: "agent", terminal: terminal({}), at: 2_000 },
+      { kind: "ask", ask, at: 3_000 },
+    ])
+    if (!agent || !bot) throw new Error("expected two notices")
+    // Waiting before the page opened: on the screen already.
+    expect(toRaise(new Set(), [agent, bot], defaultKinds, 2_500)).toEqual([bot])
+    // Shown last time: not again.
+    expect(toRaise(new Set([noticeKey(bot)]), [agent, bot], defaultKinds, 0)).toEqual([agent])
+    // A kind turned off here.
+    expect(toRaise(new Set(), [agent, bot], { ...defaultKinds, bot_ask: false }, 0)).toEqual([
+      agent,
+    ])
+  })
+
+  it("raise a dialog again when it asks something else", () => {
+    const [first] = noticesOf([{ kind: "agent", terminal: terminal({}), at: 2_000 }])
+    const [next] = noticesOf([
+      {
+        kind: "agent",
+        terminal: terminal({
+          status: { state: "blocked", kind: "permission", msg: "approve Bash(ls)" },
+        }),
+        at: 2_000,
+      },
+    ])
+    if (!first || !next) throw new Error("expected notices")
+    expect(toRaise(new Set([noticeKey(first)]), [next], defaultKinds, 0)).toEqual([next])
+  })
+})

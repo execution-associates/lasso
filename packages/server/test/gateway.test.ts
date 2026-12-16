@@ -7,7 +7,7 @@ import { checkClientMetadata } from "../src/gateway/metadata.ts"
 import { boundedBody } from "../src/gateway/protocol.ts"
 import { handoff } from "../src/gateway-handoff.ts"
 import { sandbox } from "../src/gateway/codemode.ts"
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import type { GatewayInput } from "@lasso/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
 import { BotToolTokens } from "../src/bot-tools.ts"
@@ -472,6 +472,71 @@ test("one person's OAuth callback and disconnect leave another pending connectio
   expect(await complete(1, bob)).toBe(true)
   expect(gateway.view(s, alice).secretSet).toBe(false)
   expect(gateway.view(s, bob).secretSet).toBe(true)
+})
+
+test("a pending OAuth sign-in outlives a restart and the old five minutes, and a failed callback says why", async () => {
+  const { fake, save, gateway, db } = await world()
+  const s = await save("oauth", { auth: "oauth", mode: "shared" })
+  const begin = async () => {
+    const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+      .searchParams
+    fake.state.challenge = query.get("code_challenge") ?? ""
+    return query.get("state") ?? ""
+  }
+  const page = async (target: Gateway, query: Record<string, string>) => {
+    const response = await gatewayRoute(
+      new Request(`${local}/gw/oauth/callback?${new URLSearchParams(query)}`),
+      target,
+      owner,
+    )
+    return { status: response.status, text: await response.text() }
+  }
+  // A bad code: the page names the refusal and quotes nothing the server sent back.
+  const refused = await page(gateway, { state: await begin(), code: "bad" })
+  expect(refused.status).toBe(400)
+  expect(refused.text).toContain("refused the authorization code (server_error)")
+  expect(refused.text).not.toContain("private-")
+  expect((await page(gateway, { state: "unknown", code: "good" })).text).toContain(
+    "unknown, was already used",
+  )
+  const denied = await page(gateway, {
+    state: await begin(),
+    error: "access_denied",
+    error_description: "The user denied the request",
+  })
+  expect(denied.text).toContain("did not approve the connection (access_denied: The user denied")
+  // A change to the server in Lasso cancels a sign-in that began before it.
+  const before = await begin()
+  await save("oauth", { auth: "oauth", mode: "shared", scopes: ["read"] })
+  expect((await page(gateway, { state: before, code: "good" })).text).toContain(
+    "unknown, was already used, or was cancelled",
+  )
+  // Approved an hour later, by a lasso that restarted in between.
+  const state = await begin()
+  const restarted = await Gateway.open(db, {
+    allowLocalHttp: true,
+    origins: () => [local, "https://self.example"],
+    syncMs: 500,
+    codeTimeoutMs: 60000,
+    stateDir: temporary(),
+    home: "/state/signed-in",
+  })
+  const now = Date.now()
+  const later = spyOn(Date, "now").mockImplementation(() => now + 60 * 60 * 1000)
+  try {
+    expect(await page(restarted, { state, code: "good" })).toEqual({
+      status: 200,
+      text: "Connected. You can close this window.",
+    })
+    expect((await page(restarted, { state, code: "good" })).text).toContain("already used")
+    // A day later the link has expired, and the page says so.
+    const stale = await begin()
+    later.mockImplementation(() => now + 26 * 60 * 60 * 1000)
+    expect((await page(restarted, { state: stale, code: "good" })).text).toContain("expired")
+  } finally {
+    later.mockRestore()
+  }
+  expect(restarted.view(s, owner.user).secretSet).toBe(true)
 })
 
 function temporary(parent = tmpdir()) {
@@ -1508,6 +1573,33 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
   gateway.credentials.invalidate(s.id, key)
   expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
   expect(fake.state.refreshes).toBe(1)
+})
+
+test("a sign-in that names no lasso is never refreshed, not even by a forced refresh", async () => {
+  const { gateway, fake, save, db } = await world()
+  fake.state.expire = true
+  const s = await save("oauth", { auth: "oauth" })
+  const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    .searchParams
+  fake.state.challenge = query.get("code_challenge")!
+  expect(
+    await gateway.credentials.callback(
+      new URLSearchParams({ state: query.get("state")!, code: "good" }),
+    ),
+  ).toBe(true)
+  // As stored before lasso kept its home, and as every copy of such a database holds it.
+  const key = keyOf(s, owner.user)
+  const { home: _, ...legacy } = JSON.parse((await readSecret(db, key))!)
+  await writeSecret(db, key, JSON.stringify(legacy))
+  gateway.credentials.invalidate(s.id, key)
+  await Bun.sleep(1100)
+  await gateway.catalog(s, owner.user).catch(() => undefined)
+  expect(gateway.view(s, owner.user).status).toBe("needs_auth")
+  expect(gateway.view(s, owner.user).message).toContain("Sign in again")
+  // "Refresh" and "Refresh all" force a sync: they must not claim it either.
+  expect((await gateway.refresh(s, owner.user)).status).toBe("needs_auth")
+  expect(fake.state.refreshes).toBe(0)
+  expect(await readSecret(db, key)).toBe(JSON.stringify(legacy))
 })
 
 test("a refusal after another process refreshed uses the token it stored", async () => {

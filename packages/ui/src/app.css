@@ -259,10 +259,10 @@
   min-height: 56px;
 }
 
-/* A phone's pane switch (Agent, Files, +): shorter than a touch row, the
-   whole bar still the target. */
+/* A phone's pane switch (Agent, Files, +): a touch row's height, the whole
+   bar the target. */
 @utility min-h-switch {
-  min-height: 36px;
+  min-height: 44px;
 }
 
 /* A 32px menu target, 8px on either side. */
@@ -331,6 +331,11 @@
 /* Chat input/output blocks and diff cards scroll past this. */
 @utility max-h-pre {
   max-height: 260px;
+}
+
+/* A plan awaiting approval in its card: long enough to read, the answers still in view. */
+@utility max-h-plan {
+  max-height: min(50dvh, 420px);
 }
 
 @utility tab-4 {
@@ -438,7 +443,7 @@
 
   @media (max-width: 859.98px) {
     :root {
-      /* A phone's header, the height of the pane switch under it (min-h-switch). */
+      /* A phone's panel heads and rail top; a view's header is taller (.bar below). */
       --bar: 36px;
       --pad: 12px;
     }
@@ -954,8 +959,8 @@ select.field {
    screen's rounded corners. Without an inset (a desktop, an older phone) it
    is the plain 56px row. */
 .tabbar :is(.tabbar-tab, .tabbar-search) {
-  min-height: max(56px, calc(36px + env(safe-area-inset-bottom)));
-  padding-bottom: calc(env(safe-area-inset-bottom) * 0.4);
+  min-height: max(56px, calc(34px + env(safe-area-inset-bottom)));
+  padding-bottom: calc(env(safe-area-inset-bottom) * 0.25);
 }
 
 /* A chat is never wider than its column (an agent's, a bot's session): prose
@@ -990,6 +995,26 @@ select.field {
    anchoring would correct the same move twice. */
 :is(.chat-scroll, .chat-session) {
   overflow-anchor: none;
+}
+
+/* A phone's view header: 48px, its buttons 40px, its back link and title a
+   size up, so they read and take a thumb. Unlayered, so it wins over the
+   bar's utilities. */
+@media (max-width: 859.98px) {
+  .bar {
+    --bar: 48px;
+    --control-h: 40px;
+  }
+  .bar .bar-back {
+    font-size: 15px;
+  }
+  .bar .bar-back .chevron-back {
+    width: 9px;
+    height: 9px;
+  }
+  .bar .bar-title {
+    font-size: 17px;
+  }
 }
 
 /* A row with a menu opens it on a long press (longPress.ts): never the system's

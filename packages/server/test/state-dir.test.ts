@@ -20,8 +20,10 @@ const database = (dir: string) => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, "lasso.db"), "")
 }
-/** Postgres's data folder, which the lasso that owns the database keeps there. */
-const postgres = (dir: string) => mkdirSync(join(dir, "pg"), { recursive: true })
+/** A state folder lasso has run in: its keys, attachments and the rest (the database is a server's). */
+const used = (dir: string) => {
+  mkdirSync(join(dir, "attachments"), { recursive: true })
+}
 
 test("a new install keeps its state in ~/.lasso/state", () => {
   const h = home()
@@ -45,18 +47,18 @@ test("once the database is in ~/.lasso/state, that is the state", () => {
   expect(stateDir(h)).toBe(join(h, ".lasso/state"))
 })
 
-test("an install on ~/.lasso/next keeps running on its Postgres once lasso.db is gone", () => {
+test("an install on ~/.lasso/next keeps running there once lasso.db is gone", () => {
   const h = home()
-  postgres(join(h, ".lasso/next"))
+  used(join(h, ".lasso/next"))
   expect(stateDir(h)).toBe(join(h, ".lasso/next"))
   mkdirSync(join(h, ".lasso/state"))
   expect(stateDir(h)).toBe(join(h, ".lasso/next"))
 })
 
-test("Postgres in ~/.lasso/state makes it the state, whatever ~/.lasso/next holds", () => {
+test("a ~/.lasso/state lasso has run in is the state, whatever ~/.lasso/next holds", () => {
   const h = home()
   database(join(h, ".lasso/next"))
-  postgres(join(h, ".lasso/state"))
+  used(join(h, ".lasso/state"))
   expect(stateDir(h)).toBe(join(h, ".lasso/state"))
 })
 
@@ -65,4 +67,12 @@ test("LASSO_STATE_DIR wins", () => {
   database(join(h, ".lasso/next"))
   process.env.LASSO_STATE_DIR = "/somewhere/else"
   expect(stateDir(h)).toBe("/somewhere/else")
+})
+
+test("a stray file in ~/.lasso/state does not move an install off ~/.lasso/next", () => {
+  const h = home()
+  used(join(h, ".lasso/next"))
+  mkdirSync(join(h, ".lasso/state"), { recursive: true })
+  writeFileSync(join(h, ".lasso/state/stray.lock"), "")
+  expect(stateDir(h)).toBe(join(h, ".lasso/next"))
 })

@@ -4,8 +4,8 @@
 // `<drop>/current` at it. The host's path unit installs it and writes
 // `<drop>/status.json`, which this resource reads back.
 //
-// The version is the content hash of the source (and of the runtime env), so
-// an unchanged tree is a no-op. Delete is a no-op: removing this resource
+// The version is the content hash of the source (and of the runtime env and
+// the database it declares), so an unchanged tree is a no-op. Delete is a no-op: removing this resource
 // never touches the running service or the releases already on the host.
 import { createHash } from "node:crypto"
 import {
@@ -32,6 +32,54 @@ import * as Redacted from "effect/Redacted"
 import { build } from "./build.ts"
 import { snapshot, sourceHash } from "./tree.ts"
 
+/**
+ * Lasso's database: an isb Postgres on the host, published on loopback. The
+ * host installer adopts it when it exists (and refuses to change one whose
+ * settings differ), creates it when it does not, writes its password into the
+ * service user's ~/.pgpass and `LASSO_DATABASE_URL` into /etc/lasso.env.
+ */
+export interface DatabaseSpec {
+  /** The isb org (`default` is the host's own). */
+  org: string
+  /** The isb project it is an app of. */
+  project: string
+  /** The isb database's name. */
+  name: string
+  /** The Postgres database and user. */
+  database: string
+  user: string
+  /** The loopback port it is published on. */
+  port: number
+  /** Memory and CPUs, for a database the host creates. */
+  memory: string
+  cpus: number
+}
+
+const DATABASE_RULES: Record<keyof DatabaseSpec, RegExp> = {
+  org: /^[a-z0-9][a-z0-9-]{0,62}$/,
+  project: /^[a-z0-9][a-z0-9-]{0,62}$/,
+  name: /^[a-z0-9][a-z0-9-]{0,62}$/,
+  database: /^[a-z_][a-z0-9_]{0,62}$/,
+  user: /^[a-z_][a-z0-9_]{0,62}$/,
+  port: /^[1-9][0-9]{0,4}$/,
+  memory: /^[1-9][0-9]{0,5}[mg]$/,
+  cpus: /^[1-9][0-9]?$/,
+}
+
+/** The spec, checked as the host installer checks it, in a fixed key order. */
+const databaseJson = (spec: DatabaseSpec | undefined): string | undefined => {
+  if (spec === undefined) return undefined
+  const out: Record<string, string | number> = {}
+  for (const key of Object.keys(DATABASE_RULES).toSorted() as (keyof DatabaseSpec)[]) {
+    const value = spec[key]
+    if (!DATABASE_RULES[key].test(String(value)))
+      throw new Error(`database ${key} ${JSON.stringify(value)} is not allowed`)
+    out[key] = value
+  }
+  if (spec.port > 65535) throw new Error(`database port ${spec.port} is not a port`)
+  return `${JSON.stringify(out, null, 2)}\n`
+}
+
 export interface ReleaseProps {
   /** The source tree to build, as the sandbox sees it. */
   source: string
@@ -45,6 +93,8 @@ export interface ReleaseProps {
    * allows are accepted there.
    */
   env?: Record<string, string | Redacted.Redacted<string>>
+  /** The database the host keeps lasso's state in (DatabaseSpec), written as `database.json`. */
+  database?: DatabaseSpec
   /** Releases kept in the drop folder, besides the current and the installed one. Default 3. */
   keep?: number
   /** How long to wait for the host to report the install. 0 returns at once. Default 90. */
@@ -67,6 +117,7 @@ export interface InstallReport {
 export interface ReleaseAttributes {
   version: string
   sourceHash: string
+  /** The hash of the runtime env and the database spec, part of the version. */
   envHash: string | null
   /** `<drop>/<version>`, as the sandbox sees it. */
   releaseDir: string
@@ -147,8 +198,15 @@ const envText = (env: Record<string, string>): string =>
 
 const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex")
 
-const envHashOf = (env: Record<string, string> | undefined): string | null =>
-  env === undefined ? null : sha256(envText(env))
+const envHashOf = (
+  env: Record<string, string> | undefined,
+  database: string | undefined,
+): string | null =>
+  env === undefined && database === undefined
+    ? null
+    : database === undefined
+      ? sha256(envText(env ?? {}))
+      : sha256(`${envText(env ?? {})}\0${database}`)
 
 const versionOf = (source: string, envHash: string | null): string =>
   envHash === null ? source.slice(0, 12) : `${source.slice(0, 12)}-${envHash.slice(0, 8)}`
@@ -233,6 +291,7 @@ const assemble = (options: {
   source: string
   envHash: string | null
   env: Record<string, string> | undefined
+  database: string | undefined
   binaries: string
   mod: string
 }): Manifest => {
@@ -251,6 +310,9 @@ const assemble = (options: {
   if (options.env) {
     writeFileSync(join(partial, "env"), envText(options.env), { mode: 0o600 })
     chmodSync(join(partial, "env"), 0o600)
+  }
+  if (options.database) {
+    writeFileSync(join(partial, "database.json"), options.database, { mode: 0o644 })
   }
   const files: Record<string, ManifestFile> = {}
   for (const rel of filesUnder(partial)) files[rel] = describe(partial, rel)
@@ -325,7 +387,7 @@ export const ReleaseProvider = () =>
         Effect.sync(() => {
           // An env value still being created (the runtime token) is decided at apply.
           if (!isResolved(news) || output === undefined) return undefined
-          const envHash = envHashOf(resolveEnv(news.env))
+          const envHash = envHashOf(resolveEnv(news.env), databaseJson(news.database))
           if (news.sourceHash !== output.sourceHash || envHash !== output.envHash) {
             return { action: "update" } as const
           }
@@ -359,7 +421,8 @@ export const ReleaseProvider = () =>
         }
 
         const env = yield* attempt("env", () => resolveEnv(news.env))
-        const envHash = envHashOf(env)
+        const database = yield* attempt("database", () => databaseJson(news.database))
+        const envHash = envHashOf(env, database)
         const version = versionOf(source, envHash)
         const releaseDir = join(drop, version)
         yield* attempt("drop folder", () => mkdirSync(drop, { recursive: true }))
@@ -384,7 +447,7 @@ export const ReleaseProvider = () =>
           }
           yield* session.note(`writing ${version}`)
           const manifest = yield* attempt("assemble", () =>
-            assemble({ drop, version, source, envHash, env, binaries, mod }),
+            assemble({ drop, version, source, envHash, env, database, binaries, mod }),
           )
           builtAt = manifest.builtAt
         }

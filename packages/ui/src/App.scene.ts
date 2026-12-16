@@ -1793,9 +1793,12 @@ describe("an agent's Asks tab", () => {
       )
       const tab = button(/^Asks/)
       const card = Locator.attr("data-pane-ask", "a1")
-      s.expect(tab).toExist().expect(card).toExist()
+      const inChat = Locator.attr("data-ask", "a1")
+      s.expect(tab).toExist().expect(card).toExist().expect(inChat).toExist()
       s.click(tab)
       s.resolve(SavePane, Component.noop)
+      // Its Asks shown, the chat leaves the ask to them.
+      s.expect(inChat).toBeAbsent()
       s.click(Locator.inside(card, button("Yes"))).expectHas(AnswerAsk)
       assert.deepStrictEqual(
         s.pending.find((run) => run.command.name === AnswerAsk.name)?.command.args,
