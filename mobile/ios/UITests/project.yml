@@ -1,0 +1,33 @@
+# The UI tests for Lasso for iPhone (scripts/simulator.sh test). They drive the
+# installed app by bundle ID, so the app's own project stays as Capacitor made
+# it. Runner exists only because a UI-test bundle needs a host.
+name: UITests
+options:
+  bundleIdPrefix: com.orangecountyai.Lasso.uitests
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Runner:
+    type: application
+    platform: iOS
+    sources: [Runner]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGN_IDENTITY: "-"
+  LassoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [LassoUITests]
+    dependencies:
+      - target: Runner
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      TEST_TARGET_NAME: Runner
+      CODE_SIGN_IDENTITY: "-"
+schemes:
+  LassoUITests:
+    build:
+      targets:
+        LassoUITests: [test]
+    test:
+      targets: [LassoUITests]
