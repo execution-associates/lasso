@@ -1,0 +1,25 @@
+# lasso llm: lasso's model gateway, the same binary as lasso.service, `lasso
+# llm`, under a unit of its own (packages/server/src/llm-service.ts). Sessions
+# on a gateway model, and the subagents the mod routes to one, talk to it
+# straight, so a lasso restart or deploy never cuts a reply off.
+# scripts/deploy.sh restarts it only when the gateway's own code changed.
+# It reads lasso's database and settings, so it takes the same environment as
+# lasso.service (provider keys as `op://` references need op's cache in
+# XDG_RUNTIME_DIR). Rendered by install-host.sh --service.
+[Unit]
+Description=lasso llm: the model gateway lasso's sessions use
+Wants=network-online.target user@@UID@.service
+After=network-online.target user@@UID@.service
+
+[Service]
+User=@USER@
+Environment=HOME=@HOME@
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+Environment=PATH=@HOME@/.local/bin:@HOME@/.local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/etc/lasso.env
+ExecStart=@HOME@/.local/share/lasso/lasso llm
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

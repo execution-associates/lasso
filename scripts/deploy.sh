@@ -54,6 +54,8 @@ isb exec dev -- bash -lc '
   scripts/compile-server.sh dist/lasso >/dev/null
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
+  # What `lasso llm` runs, bundled: its sum says whether the gateway changed.
+  bun build packages/server/src/llm-service.ts --target bun --outfile dist/llm-service.js >/dev/null
 ' deploy "$verified"
 
 # One install at a time on this host. The build above is this checkout's own.
@@ -92,6 +94,15 @@ if systemctl cat lasso-tap.service >/dev/null 2>&1 &&
   [ "$(cat "$dest/tap.sum" 2>/dev/null)" != "$tap_sum" ]; then
   sudo systemctl restart lasso-tap
   echo "$tap_sum" >"$dest/tap.sum"
+fi
+# The model gateway carries every gateway session's and routed subagent's
+# replies (llm-service.ts): restarted only when its own code changed, which the
+# sum of its bundle (everything it imports, and no version) tells.
+llm_sum=$(sha256sum dist/llm-service.js | cut -d" " -f1)
+if systemctl cat lasso-llm.service >/dev/null 2>&1 &&
+  [ "$(cat "$dest/llm.sum" 2>/dev/null)" != "$llm_sum" ]; then
+  sudo systemctl restart lasso-llm
+  echo "$llm_sum" >"$dest/llm.sum"
 fi
 sleep 1
 systemctl is-active lasso

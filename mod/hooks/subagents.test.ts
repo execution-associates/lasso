@@ -83,6 +83,42 @@ test("only an explicit gateway handoff reuses the original connection", async ()
   expect(failure.value.status).toBe(503)
 })
 
+test("a model goes to lasso llm first, and to lasso's own gateway only when that does not answer", async () => {
+  const service = "http://127.0.0.1:8381"
+  const asked: string[] = []
+  const answered = await routeModel(
+    service,
+    models,
+    request,
+    async (event) => {
+      asked.push(event.url)
+      if (event.url.startsWith(service)) throw new Error("connection refused")
+      return { value: { status: 200 } }
+    },
+    local,
+  )
+  expect(answered.value.status).toBe(200)
+  expect(asked).toEqual([
+    `${service}/llm/v1/messages?beta=true`,
+    `${local}/llm/v1/messages?beta=true`,
+  ])
+
+  // An answer, even a refusal, is the answer: the request is never sent twice.
+  asked.length = 0
+  const refused = await routeModel(
+    service,
+    models,
+    request,
+    async (event) => {
+      asked.push(event.url)
+      return { value: { status: 429 } }
+    },
+    local,
+  )
+  expect(refused.value.status).toBe(429)
+  expect(asked).toEqual([`${service}/llm/v1/messages?beta=true`])
+})
+
 test("with no lasso on the machine, a request goes through the connector: only its path and body, asked after until answered", async () => {
   const calls: unknown[] = []
   const answers = [

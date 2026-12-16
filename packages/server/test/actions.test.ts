@@ -738,6 +738,35 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
   expect(profiled.labels).not.toHaveProperty("lasso.gateway")
 })
 
+test("while lasso llm answers, a gateway session and the mod are pointed at it, still in bypass mode", async () => {
+  const { tool, runs, deps } = await world({
+    gatewayUrl: "http://127.0.0.1:8290/llm",
+    llmService: () => "http://127.0.0.1:8381",
+  })
+  await saveProviders(deps.store, [
+    {
+      name: "refuseless",
+      baseUrl: "http://127.0.0.1:9",
+      api: "openai-chat",
+      key: "env:REFUSELESS_KEY",
+      models: [{ id: "glm-5" }],
+    },
+  ])
+  await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    checkout: "none",
+    model: "refuseless/glm-5",
+  })
+  const run = runs[0] as { argv: Array<string>; env: Record<string, string> }
+  expect(run.env).toMatchObject({
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:8381/llm",
+    LASSO_URL: "http://127.0.0.1:8290",
+    LASSO_LLM_URL: "http://127.0.0.1:8381",
+  })
+  expect(run.argv.slice(0, 3)).toEqual(["claude", "--permission-mode", "bypassPermissions"])
+})
+
 test("a resume keeps a picked model on lasso's gateway after the pool changes, archived or not", async () => {
   const { tool, runs, terminals, deps } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
   await saveProviders(deps.store, [

@@ -27,6 +27,7 @@ import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
+import { sessionGateway } from "./llm-service.ts"
 import {
   agentEntry,
   findAgent,
@@ -175,8 +176,10 @@ export interface ApiDeps {
   readonly naming?: Namer
   /** The browsers lasso keeps for agents and bots; none in tests that need none. */
   readonly browsers?: BrowserDeps
-  /** Lasso's model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
+  /** Lasso's own model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
+  /** `lasso llm`'s address while it answers (llm-service.ts): sessions go there rather than to gatewayUrl. */
+  readonly llmService?: () => string | undefined
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
@@ -739,11 +742,25 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return { ...launch, claude }
   }
 
-  /** This lasso's own address for an agent on this machine; another machine does not reach it. */
-  const lassoUrlFor = (machine: string | null): Record<string, string> =>
-    machine === null && deps.gatewayUrl
-      ? { LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, "") }
-      : {}
+  /** The gateway a session on this machine is pointed at now: `lasso llm` while it answers, else lasso's own. */
+  const gatewayNow = (): string | undefined => sessionGateway(deps.gatewayUrl, deps.llmService?.())
+  /** Every address of the gateway a session may have been given. */
+  const gatewayUrls = (): ReadonlyArray<string> =>
+    [deps.gatewayUrl, gatewayNow()].filter((one): one is string => one !== undefined)
+
+  /**
+   * This lasso's own address for an agent on this machine, and `lasso llm`'s
+   * while it answers (the mod sends subagents' models there); another machine
+   * reaches neither.
+   */
+  const lassoUrlFor = (machine: string | null): Record<string, string> => {
+    if (machine !== null || !deps.gatewayUrl) return {}
+    const service = deps.llmService?.()
+    return {
+      LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, ""),
+      ...(service ? { LASSO_LLM_URL: service } : {}),
+    }
+  }
 
   /**
    * The environment a session with `model` — one of the pool's ids — starts
@@ -776,7 +793,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         authToken: "",
         env: {},
       },
-      { gateway: deps.gatewayUrl, db: deps.store, resolve: deps.resolve ?? resolveRef },
+      { gateway: gatewayNow(), db: deps.store, resolve: deps.resolve ?? resolveRef },
     )
   }
 
@@ -790,7 +807,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     if (profile) {
       try {
         return await profileEnv(profile, {
-          gateway: machine === null ? deps.gatewayUrl : undefined,
+          gateway: machine === null ? gatewayNow() : undefined,
           db: deps.store,
           resolve: deps.resolve ?? resolveRef,
         })
@@ -1494,7 +1511,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               env,
               await profileEnv(profile, {
                 // The gateway is on lasso's own loopback: another machine does not reach it.
-                gateway: machine === null ? deps.gatewayUrl : undefined,
+                gateway: machine === null ? gatewayNow() : undefined,
                 db: deps.store,
                 resolve: deps.resolve ?? resolveRef,
               }),
@@ -1564,7 +1581,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
-          const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+          const mode = await gatewayModeFor(deps.store, env, gatewayUrls(), {
             modeChosen: args.planMode === true,
           })
           claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
@@ -2510,7 +2527,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...channelArgs(channels.entries, channels.mcpConfig),
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          argv = withGatewayArgs(claude, await gatewayModeFor(deps.store, env, deps.gatewayUrl))
+          argv = withGatewayArgs(claude, await gatewayModeFor(deps.store, env, gatewayUrls()))
         }
         const ran = await handed.run({
           argv,
@@ -2606,7 +2623,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             argv.splice(1, 0, ...added)
           }
           if (labels["lasso.harness"] !== "omp") {
-            const mode = await gatewayModeFor(deps.store, env, deps.gatewayUrl)
+            const mode = await gatewayModeFor(deps.store, env, gatewayUrls())
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
           const ran = await handed.run({ ...taken.params, labels, env })
