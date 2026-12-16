@@ -51,6 +51,6 @@ mac_lock() {
 # Lets go of the Mac once its files are back here, so waiting on GitHub
 # afterwards does not hold up the next Mac build.
 mac_unlock() {
-  ssh "$MAC" "rm -rf '$REMOTE.lock'" || true
-  trap - EXIT
+  # When minime does not answer, the EXIT trap tries again.
+  ssh "$MAC" "rm -rf '$REMOTE.lock'" && trap - EXIT || true
 }

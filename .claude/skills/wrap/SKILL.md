@@ -70,14 +70,13 @@ git merge-base --is-ancestor origin/main HEAD && echo current
 When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved: `git merge origin/main`, then make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted: another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists. Commit, and `mise run verify` again, still holding the lock. Review again only when resolving a conflict changed code. Then:
 
 ```bash
-cd "$MAIN"
-git merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main
-git push origin main                                            # a no-op where the hook already pushed
-git tag "v<version>" && git push origin "v<version>"
-rm -rf "$LOCK"
+git -C "$MAIN" merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main
+git -C "$MAIN" push origin main                                            # a no-op where the hook already pushed
+git -C "$MAIN" tag "v<version>"
+git -C "$MAIN" push origin "v<version>"
 ```
 
-Release the lock the moment the tag is pushed, and whenever you stop before that. Everything after this runs without it: the deploy and the Mac build each have a lock of their own, and a deploy never installs over a newer release.
+Stay in this checkout: `$MAIN` moves with the next wrap, and steps 5 and 6 build this checkout's verified tree. Once `git ls-remote --tags origin "v<version>"` shows the tag, release the lock (`rm -rf "$LOCK"`) at once. Release it too whenever you stop before that, after saying what state main and the tag are in. Everything after this runs without it: the deploy and the Mac build each have a lock of their own, and a deploy never installs over a newer release.
 
 ## 5. Deploy, publish the Mac app, and check the release
 
