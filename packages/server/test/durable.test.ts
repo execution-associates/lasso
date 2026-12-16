@@ -15,12 +15,16 @@ let h: Harness
 let w: Awaited<ReturnType<typeof world>>
 let work: DurableWork
 const lines: string[] = []
+const shareSteps: string[] = []
 
 beforeAll(async () => {
   h = await harness({ jobOfflineMs: OFFLINE })
   w = await world(h)
   const updates = { passAt: async () => false } as unknown as ClaudeUpdates
   work = await startDurable({
+    share: async (job, input) => {
+      shareSteps.push(job + input)
+    },
     database: isUrl(h.address) ? { url: h.address } : { dataDir: join(h.dir, "dbos") },
     jobs: h.store.jobs,
     updates,
@@ -174,3 +178,12 @@ test("the updates' schedule follows the setting", async () => {
   await work.schedule("04:00", "America/Los_Angeles")
   await work.schedule("05:30", "UTC")
 })
+
+test("share workflows resume by generation and email without repeating completed steps", async () => {
+  for (const job of ["share-setup", "share-publish", "share-invite"] as const) {
+    const id = job + "-generation-test"
+    await work.share!(job, "input", id)
+    await work.share!(job, "input", id)
+  }
+  expect(shareSteps).toEqual(["share-setupinput", "share-publishinput", "share-inviteinput"])
+}, 30000)

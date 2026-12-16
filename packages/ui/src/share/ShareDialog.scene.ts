@@ -67,7 +67,7 @@ describe("Share Page", () => {
       s.expect(button("Sign everyone out")).toExist()
       s.click(button("Remove")).expectExact(loadShares)
       assert.deepEqual(
-        (s.pending[0]?.command.args as { config: { people: object } }).config.people,
+        (s.pending[0]!.command.args as { config: { people: object } }).config.people,
         {},
       )
       s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))

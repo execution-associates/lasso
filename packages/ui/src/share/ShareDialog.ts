@@ -389,23 +389,21 @@ export const ShareDialog = Html.component({
                               }),
                             ),
                           Object.entries(d.people).map(([email, role]) =>
-                            h.div
-                              .class("flex items-center gap-2")
-                              .children(
-                                h.span.class("min-w-0 flex-1 wrap-anywhere").children(email),
-                                note(
-                                  `${role} · ${current?.opened.includes(email) ? "Opened" : "Unopened"}`,
-                                ),
-                                Button(h, {
-                                  label: "Send again",
-                                  kind: "quiet",
-                                  pending: busy || !selected?.sender,
-                                }).on("click", M.Save({ action: "resend", email })),
-                                Button(h, { label: "Remove", kind: "quiet", pending: busy }).on(
-                                  "click",
-                                  M.Save({ action: "save", email }),
-                                ),
+                            h.div.class("flex items-center gap-2").children(
+                              h.span.class("min-w-0 flex-1 wrap-anywhere").children(email),
+                              note(
+                                `${role} · ${current?.opened.includes(email) ? "Opened" : "Unopened"}`,
                               ),
+                              Button(h, {
+                                label: "Send again",
+                                kind: "quiet",
+                                pending: busy || !selected?.sender,
+                              }).on("click", M.Save({ action: "resend", email })),
+                              Button(h, { label: "Remove", kind: "quiet", pending: busy }).on(
+                                "click",
+                                M.Save({ action: "save", email }),
+                              ),
+                            ),
                           ),
                         ),
                       d.visibility === "public" &&
