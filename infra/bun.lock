@@ -9,7 +9,7 @@
         "@alchemy.run/sql": "2.0.0-beta.88",
         "@effect/platform-bun": "^4.1.7",
         "@effect/platform-node": "^4.1.7",
-        "@execution-associates/alchemy-host": "file:./vendor/alchemy-host-0.2.0.tgz",
+        "@execution-associates/alchemy-host": "file:./vendor/alchemy-host-0.3.0.tgz",
         "alchemy": "2.0.0-beta.88",
         "effect": "^4.1.7",
       },
@@ -72,7 +72,7 @@
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
-    "@execution-associates/alchemy-host": ["@execution-associates/alchemy-host@./vendor/alchemy-host-0.2.0.tgz", { "peerDependencies": { "alchemy": "^2.0.0-beta.88", "effect": "^4.1.7" } }, "sha512-PU3X6jKDvoPG/wqM7nQdooaXEphkt1R5LiRhUs1Ti/J9qvVk0TFihlxCwG7KhXqB9SJbmhYWcCrCqwBFdnU8+Q=="],
+    "@execution-associates/alchemy-host": ["@execution-associates/alchemy-host@./vendor/alchemy-host-0.3.0.tgz", { "peerDependencies": { "alchemy": "^2.0.0-beta.88", "effect": "^4.1.7" } }, "sha512-eLG19vnbVXEcM4Ql8424q/M1GyKEmrp0a/08DDXnn16+dtd/1e7t9Tk3UKwAUetTo5Z/W+DVnHIWrrqsIV7qgQ=="],
 
     "@img/colour": ["@img/colour@1.1.0", "", {}, "sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ=="],
 

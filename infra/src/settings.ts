@@ -44,17 +44,23 @@ export const envLines = (overrides: Record<string, string> = {}) => {
   const keys = (optional("LASSO_ENV_KEYS") ?? "").split(/[\s,]+/).filter((one) => one !== "")
   // An empty list would write an /etc/lasso.env without where lasso listens or its database.
   if (keys.length === 0)
-    throw new Error("LASSO_ENV_KEYS is not set: it names /etc/lasso.env's lines (deploy.env.example)")
+    throw new Error(
+      "LASSO_ENV_KEYS is not set: it names /etc/lasso.env's lines (deploy.env.example)",
+    )
   for (const name of Object.keys(overrides)) if (!keys.includes(name)) keys.push(name)
   const text = keys
     .map((name) => {
-      if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) throw new Error(`${name} is not an environment variable name`)
+      if (!/^[A-Z_][A-Z0-9_]*$/.test(name))
+        throw new Error(`${name} is not an environment variable name`)
       const value = overrides[name] ?? process.env[`LASSO_ENV_${name}`]
-      if (value === undefined) throw new Error(`LASSO_ENV_${name} is not set, and LASSO_ENV_KEYS names ${name}`)
+      if (value === undefined)
+        throw new Error(`LASSO_ENV_${name} is not set, and LASSO_ENV_KEYS names ${name}`)
       // systemd's EnvironmentFile would read these as something else: a line
       // continued, quotes taken away, spaces trimmed.
       if (/[\r\n\\]/.test(value) || /^\s|\s$/.test(value) || /^["']/.test(value))
-        throw new Error(`LASSO_ENV_${name} has a newline, a backslash, edge spaces or a leading quote`)
+        throw new Error(
+          `LASSO_ENV_${name} has a newline, a backslash, edge spaces or a leading quote`,
+        )
       return `${name}=${value}\n`
     })
     .join("")
