@@ -44,6 +44,16 @@ isb exec dev -- bash -lc '
 # One install at a time on this host. The build above is this checkout's own.
 deploy_lock
 
+# Wraps deploy outside the wrap lock, so an older release's deploy can reach
+# this point after a newer one installed. The newer one already holds it.
+version=$(jq -r .version package.json)
+installed=$("$dest/lasso" --version 2>/dev/null || true)
+if [ -n "$installed" ] && [ "$installed" != "$version" ] &&
+  [ "$(printf '%s\n%s\n' "$installed" "$version" | sort -V | tail -1)" = "$installed" ]; then
+  echo "deploy: lasso $installed is installed, newer than $version: nothing to install" >&2
+  exit 0
+fi
+
 # A host still under the names lasso 9.0 to 9.2 installed (lasso-next.service,
 # ~/.lasso/next) is moved to today's first; it puts everything back if that fails.
 if ! deploy/host/migrate-names.sh --check >/dev/null; then

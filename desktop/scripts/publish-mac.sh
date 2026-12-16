@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Run ON TITAN once lasso's release v<version> exists (the wrap skill does):
+# Run ON TITAN once lasso's tag v<version> is pushed (the wrap skill does):
 # build, sign and notarize the Mac app on the Mac (release-mac.sh, over ssh),
-# attach its DMG and update archive to that release, and add the Mac to the
+# attach its DMG and update archive to that release once it exists, and add the Mac to the
 # release's latest.json, which the release workflow's desktop job wrote for
 # Windows and Linux. The updater in every copy reads
 # releases/latest/download/latest.json.
@@ -26,10 +26,6 @@ for a in "$@"; do
 done
 [ -n "$VERSION" ] || VERSION="$(jq -r .version "$ROOT/package.json")"
 TAG="v$VERSION"
-if [ "$UPLOAD" = 1 ]; then
-  gh release view "$TAG" --repo "$REPO" >/dev/null || { echo "no release $TAG on $REPO yet" >&2; exit 1; }
-fi
-
 mac_lock
 sync_mac
 # fnox decrypts with the Mac's ssh key.
@@ -43,6 +39,14 @@ rsync -a "$MAC:$REMOTE/desktop/dist/" "$OUT/"
 cp "$OUT/Lasso-$VERSION.dmg" "$OUT/Lasso.dmg"
 echo "copied to $OUT"
 [ "$UPLOAD" = 1 ] || exit 0
+
+# A wrap starts this as soon as the tag is pushed, so the build overlaps the
+# release workflow; the release itself may not exist yet.
+for _ in $(seq 1 60); do
+  gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 && break
+  sleep 20
+done
+gh release view "$TAG" --repo "$REPO" >/dev/null || { echo "no release $TAG on $REPO after 20 minutes" >&2; exit 1; }
 
 files=("$OUT/Lasso-$VERSION.dmg" "$OUT/Lasso.dmg")
 if [ -f "$OUT/Lasso.app.tar.gz" ]; then
