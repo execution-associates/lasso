@@ -1418,12 +1418,58 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   })
 })
 
-test("a Claude Code agent here starts with the lasso mod first; omp and other machines do not", async () => {
+test("a Claude Code agent here starts with the lasso mod first; omp does not", async () => {
   const { tool, runs } = await world({ agentMod: async () => "/opt/lasso-mod" })
   await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none" })
   expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/lasso-mod", "x"])
   await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", harness: "omp" })
   expect(runs.at(-1)?.argv).not.toContain("--plugin-dir")
+})
+
+test("create, fork and both resumes check the mod with the launch folder and profile config", async () => {
+  const checked: unknown[] = []
+  const { tool, runs, terminals, deps } = await world({
+    terminals: {
+      transcripts: { session: async () => ({ id: "own", path: "/own.jsonl", machine: "mini" }) },
+    } as unknown as ApiDeps["terminals"],
+    agentMod: async (machine, session) => {
+      checked.push({ machine, ...session })
+      return "/remote/mod"
+    },
+  })
+  const configDir = "/config/custom"
+  const env = { CLAUDE_CONFIG_DIR: configDir }
+  expect(
+    (await tool("set_profile", { name: "custom", baseUrl: "", model: "opus", env })).error,
+  ).toBe(false)
+  await tool("create_agent", {
+    host: "mini",
+    cwd: "/work",
+    checkout: "none",
+    prompt: "hi",
+    profile: "custom",
+  })
+  const labels = { "lasso.kind": "agent", "lasso.profile": "custom" }
+  terminals.push(terminal("mini/t4", { cwd: "/parent", labels }))
+  await tool("create_agent", { fork: true, parent: "mini/t4", cwd: "/fork", prompt: "go" })
+  const ended = terminal("mini/t5", { live: false, cwd: "/finished", labels })
+  terminals.push(ended)
+  await tool("resume_agent", { agent: ended.address })
+  const parked = (await deps.parked.park({ ...ended, cwd: "/archived" }))!
+  await tool("resume_archived", { id: String(parked.id) })
+  expect(checked).toEqual(
+    ["/work", "/fork", "/finished", "/archived"].map((cwd) => ({
+      machine: "mini",
+      cwd,
+      configDir,
+    })),
+  )
+  expect(runs).toHaveLength(4)
+  for (const run of runs) {
+    expect(run.on).toBe("mini")
+    expect(run.env).toMatchObject(env)
+    expect((run.argv as string[]).slice(0, 3)).toEqual(["claude", "--plugin-dir", "/remote/mod"])
+  }
 })
 
 test("with Claude Code's home given, its theme follows lasso's: agents, the reported scheme, and launch mode", async () => {
@@ -1681,6 +1727,7 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
 
 test("an API-credits agent needs the key set, runs lasso's runner in its folder, and is labelled so", async () => {
   const { tool, runs, terminals } = await world({
+    agentMod: async () => "/opt/mod",
     terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
   })
   process.env.LASSO_SDK_DIR = mkdtempSync(join(tmpdir(), "lasso-sdk-actions-"))
@@ -1712,6 +1759,7 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   expect(started.json()).toMatchObject({ address: "t9" })
   const run = runs.at(-1) as { argv: Array<string>; labels: Record<string, string> }
   expect(run.argv.at(-2)).toBe("sdk-run")
+  expect(run.argv).not.toContain("--plugin-dir")
   const dir = run.argv.at(-1)!
   expect(JSON.parse(readFileSync(join(dir, "spec.json"), "utf8"))).toEqual({
     cwd: "/p/exa/lasso",
@@ -1727,6 +1775,11 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   })
   terminals.push(terminal("t5", { live: false, labels: run.labels }))
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect((runs.at(-1)!.argv as string[]).slice(0, 3)).toEqual([
+    "claude",
+    "--plugin-dir",
+    "/opt/mod",
+  ])
   expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "sdk" })
   expect(runs.at(-1)?.env).toMatchObject({
     LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/sdk/"),
@@ -1936,6 +1989,22 @@ test("chat's tools go through /api/chat as the administrator", async () => {
   expect(missing.error).toBe(true)
   // A conversation is a bot's: there is no tool to open another.
   expect(tools.some((one) => one.name.endsWith("thread_create"))).toBe(false)
+})
+
+test("Claude Code receives the mod on continue and on resume from Done", async () => {
+  const { tool, runs, terminals, deps } = await world({ agentMod: async () => "/opt/mod" })
+  const ended = terminal("t5", { live: false })
+  terminals.push(ended)
+  expect((await tool("resume_agent", { agent: ended.address })).error).toBe(false)
+  expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", "--continue"])
+  const parked = (await deps.parked.park(ended, { id: "own", path: "/own.jsonl", machine: null }))!
+  expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
+    false,
+  )
+  expect(runs.at(-1)).toMatchObject({
+    argv: ["claude", "--plugin-dir", "/opt/mod", "--resume", "own", "again"],
+    env: { LASSO_SESSION: "1" },
+  })
 })
 
 test("resume_agent brings a finished agent back in its folder, staying as a shell, and drops only the record", async () => {

@@ -1,7 +1,7 @@
 // lasso: Claude Code's dialogs in lasso's Inbox, and a lasso agent's own tools.
 //
-// The mod is installed for every session (the Execution Associates marketplace,
-// or claude.ai's plugins), so it finds its lasso by itself, with nothing set:
+// Lasso hands Claude Code its bundled mod unless the person has the plugin
+// enabled. The mod finds lasso on its own:
 //
 // - A lasso on this machine: the address lasso gave the session it started
 //   (LASSO_URL), else lasso's loopback, asked once at session start. Such a

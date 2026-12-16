@@ -52,16 +52,9 @@ A session started with `LASSO_ASKS_QUIET=1` files every ask without a push (test
 
 ## Install
 
-In claude.ai: **Plugins › Add › Add marketplace › Add from a repository**, `execution-associates/claude-plugins`, then install lasso. Every Claude Code session signed in to that account has it. Connect lasso under **Connectors** too, so sessions away from lasso's machine reach it.
+Lasso passes its bundled mod to Claude Code with `--plugin-dir` when it starts, forks or resumes an agent or starts or restarts a bot. If you have the `lasso` plugin enabled, Claude Code loads your copy. Disable it to use the copy that ships with lasso.
 
-Or in Claude Code:
-
-```
-/plugin marketplace add execution-associates/claude-plugins
-/plugin install lasso --marketplace execution-associates/claude-plugins
-```
-
-Lasso also loads this folder into the agents it starts (`--plugin-dir`) when the person has the plugin neither installed nor synced.
+On another machine, lasso uses Python 3 to check for the plugin and cache the bundled mod. If either step fails, the session starts without the flag. Connect lasso under **Connectors** so sessions away from the server can reach it.
 
 ## Developing
 
