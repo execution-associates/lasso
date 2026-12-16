@@ -24,7 +24,7 @@ const settle = "transform 180ms ease-out"
 const standalone = () =>
   window.matchMedia?.("(display-mode: standalone)").matches === true ||
   (navigator as { standalone?: boolean }).standalone === true ||
-  / Lasso$/.test(navigator.userAgent)
+  navigator.userAgent.endsWith(" Lasso")
 
 const android = () => /Android/i.test(navigator.userAgent)
 
