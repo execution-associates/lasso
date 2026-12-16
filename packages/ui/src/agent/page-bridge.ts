@@ -212,7 +212,7 @@ export function listenToPage(
         postToPage(frame, {
           lasso: 1,
           type: "hello",
-          viewer: person,
+          viewer: origin === "*" ? person : { role: person.role },
           page: { id: args.id, title: args.title },
         })
       }

@@ -266,7 +266,6 @@ export const AddressFrame = Mount.makeStream(
                   }),
                 ),
               (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
-              ownerViewer(),
             )
             const own = (() => {
               try {

@@ -345,14 +345,16 @@ granted to each caller.
     injected into file and folder documents and served at `/api/pages/bridge.js`.
     The `hello` message includes `viewer.role` and an optional display-only `viewer.name`
     (trimmed to 120 characters). `/api/pages/viewer` uses the event caller's email or
-    `owner`. The Worker supplies a signed-in guest's email and omits anonymous names.
+    `owner` for file and folder Pages. Address Pages receive only the role.
+    The Worker supplies a signed-in guest's email and omits anonymous names.
     Event attribution comes from the authenticated request or socket.
     The UI's `agent/page-bridge.ts` matches `postMessage` to a frame, orders
     state requests per frame and posts to `/api/pages/<page>/<id>/state` or
     `/api/pages/<page>/<id>/events`. `await lasso.emit(name, data)` resolves to
     `{accepted: true}` on local or edge acceptance, or `{accepted: false, reason}`
     (`undeclared`, `no-page`, `too-large`, `rate-limited`, `offline` or `timeout` after
-    15 seconds). The shell correlates `event.result` with the sending frame and request.
+    15 seconds). The same timeout applies to emits queued during a share reconnect.
+    The shell correlates `event.result` with the sending frame and request.
     Forwarded DOM events omit the request id and get no reply.
   - `page-messages.ts`: messages and state changes on the Files stream.
     For a value over 16 KiB, the stream announces the key and revision.

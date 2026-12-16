@@ -538,3 +538,29 @@ it("the shell returns only the sending frame's outcome, even for identical Page 
     vi.unstubAllGlobals()
   }
 })
+
+it("an address Page receives only the role even if its caller supplies a name", () => {
+  const frame = document.createElement("iframe"),
+    postMessage = vi.fn()
+  const source = { postMessage } as unknown as Window
+  Object.defineProperty(frame, "contentWindow", { value: source })
+  const origin = "https://example.test"
+  const stop = listenToPage(
+    frame,
+    { page: "agent", id: "app", title: "App", url: origin + "/app" },
+    vi.fn(),
+    undefined,
+    { role: "owner", name: "private@example.test" },
+  )
+  try {
+    window.dispatchEvent(
+      new MessageEvent("message", { source, origin, data: { lasso: 1, type: "ready" } }),
+    )
+    expect(postMessage).toHaveBeenCalledWith(
+      { lasso: 1, type: "hello", viewer: { role: "owner" }, page: { id: "app", title: "App" } },
+      origin,
+    )
+  } finally {
+    stop()
+  }
+})
