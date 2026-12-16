@@ -6,6 +6,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 
 - Installs, checks, tests and builds run in this checkout's isb sandbox through the mise tasks (`mise run check`, `mise run test`, `mise run build`), never on the host. The server runs on the host, where herdr-core's socket is.
 - Each checkout has its own sandbox (`LASSO_SANDBOX`, from `scripts/lib/sandbox.sh`). A bare isb command is `scripts/isb.sh exec dev -- …`. A new checkout needs `mise run install` once.
+- After a change that affects the UI, start `mise run dev` in the background (no need to ask) and give the person its URL, so they can see it.
 - The UI's tests are vitest (`cd packages/ui && bun run test`). `bun test` there runs them without their DOM and fails.
 - `mise run verify` is check and test together, each job at once (`scripts/verify-jobs.sh` lists them). A pass on a checkout with nothing uncommitted stamps that tree, and `scripts/deploy.sh` then builds it without running its typechecks and tests again.
 - `tsc` here is ts-rust (`typescript` in `package.json` is `@tsc-rs/typescript`, pinned), a Rust port of the TypeScript 7 compiler: the code is checked by TypeScript 7's rules.

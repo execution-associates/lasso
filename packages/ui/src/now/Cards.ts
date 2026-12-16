@@ -32,6 +32,8 @@ import {
   codeTextClass,
 } from "../ui/Card.ts"
 import { areaClass } from "../ui/Field.ts"
+import { Prose } from "../ui/Prose.ts"
+import { pendingPlan } from "../domain/turns.ts"
 
 /** One ref per card place, so j/k can move focus onto a card. */
 export const cardRefs = Array.from({ length: 12 }, (_, index) =>
@@ -300,6 +302,21 @@ const Questions = (
   )
 }
 
+/**
+ * The plan an agent asks to approve, as the chat draws Markdown, in a scroll
+ * area of its own: a long plan scrolls inside the card, and its answers stay in view.
+ */
+const Plan = (h: Html.H<AppMessage>, plan: string) =>
+  h.div
+    .class(
+      "card-plan max-h-plan min-w-0 overflow-y-auto overscroll-contain rounded-control border border-line bg-fill px-3 py-2 text-13 text-ink",
+    )
+    .attr("role", "region")
+    .attr("aria-label", "Plan")
+    .attr("tabindex", "0")
+    .on("keydown", stay)
+    .children(Prose(h, plan))
+
 /** An agent blocked on the person: a question, a permission, or its folder's trust. */
 export const AgentCard = (
   h: Html.H<AppMessage>,
@@ -312,6 +329,13 @@ export const AgentCard = (
   const questions = questionsOf(terminal)
   const permission = permissionOf(terminal)
   const trust = asksTrust(terminal)
+  // Plan mode's dialog, as herdr-core names it, with its plan when the agent's
+  // chat has been read. Only that dialog: a held chat can lag behind, and an old
+  // plan must never stand over a command's permission.
+  const plan =
+    permission?.trim().toLowerCase() === "approve plan"
+      ? pendingPlan(model.world.transcripts[terminal.address]?.events ?? [])
+      : undefined
   const kind =
     questions.length > 0 ? "Question" : trust ? "Trust" : permission ? "Permission" : "Input"
   const many = questions.length > 1
@@ -386,22 +410,24 @@ export const AgentCard = (
                   ),
                 ]
               : [
-                  Body(
-                    h,
-                    CardTitle(h, "Allow this command?"),
-                    Code(h, model, `card:${id}`, permission.replace(/^Bash\((.*)\)$/s, "$1")),
-                  ),
+                  plan !== undefined
+                    ? Body(h, CardTitle(h, "Approve this plan?"), Plan(h, plan))
+                    : Body(
+                        h,
+                        CardTitle(h, "Allow this command?"),
+                        Code(h, model, `card:${id}`, permission.replace(/^Bash\((.*)\)$/s, "$1")),
+                      ),
                   CardActions(
                     h,
                     Chip(h, {
-                      label: "Allow once",
+                      label: plan !== undefined ? "Approve" : "Allow once",
                       message: AppMessage.AllowedPermission({ id }),
                       primary: true,
                       key: "y",
                       live: focused,
                     }),
                     Chip(h, {
-                      label: "Deny",
+                      label: plan !== undefined ? "Keep planning" : "Deny",
                       message: AppMessage.DeniedPermission({ id }),
                       key: "d",
                       live: focused,

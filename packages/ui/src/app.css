@@ -333,6 +333,11 @@
   max-height: 260px;
 }
 
+/* A plan awaiting approval in its card: long enough to read, the answers still in view. */
+@utility max-h-plan {
+  max-height: min(50dvh, 420px);
+}
+
 @utility tab-4 {
   tab-size: 4;
 }
