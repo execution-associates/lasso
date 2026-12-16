@@ -80,7 +80,7 @@ export async function setup(
           : b.name === "FROM"
             ? { text: "share@" + (sender ?? "invalid.invalid") }
             : b.name === "HOSTS"
-              ? { json: JSON.stringify(dedicated) }
+              ? { json: dedicated }
               : {}),
       })),
     }),

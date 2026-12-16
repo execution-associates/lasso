@@ -1,6 +1,6 @@
-import { Command, UiSchema } from "@effect/ui"
+import { Command, UiSchema, Subscription } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Button } from "../ui/Button.ts"
@@ -42,8 +42,10 @@ const Data = Schema.Struct({
   shares: Schema.Array(Share),
   local: B,
 })
-const M = UiSchema.TaggedEnum({
+export const ShareMessage = UiSchema.TaggedEnum({
   Open: {},
+  Refresh: {},
+  Refreshed: { data: Data },
   Close: {},
   Loaded: { data: Data },
   Fail: { error: S },
@@ -53,19 +55,22 @@ const M = UiSchema.TaggedEnum({
   Copy: { url: S },
   Copied: {},
 })
+const M = ShareMessage
 export const loadShares = Command.make(
   "share/request",
   { args: { page: S, id: S, action: S, config: Schema.Struct(draft) } },
   (input) =>
     Effect.promise(async () => {
-      if (input.action !== "load") {
+      if (input.action !== "load" && input.action !== "refresh") {
         const result = await request("POST", "/api/shares", input)
         if (!result.ok) return M.Fail({ error: result.reason })
       }
       const answer = await request("GET", "/api/shares?page=" + encodeURIComponent(input.page))
       if (!answer.ok) return M.Fail({ error: answer.reason })
       try {
-        return M.Loaded({ data: Schema.decodeUnknownSync(Data)(answer.body) })
+        return (input.action === "refresh" ? M.Refreshed : M.Loaded)({
+          data: Schema.decodeUnknownSync(Data)(answer.body),
+        })
       } catch {
         return M.Fail({ error: "Could not read sharing settings." })
       }
@@ -119,6 +124,18 @@ export const ShareDialog = Html.component({
       draft: blank,
     }),
   update: {
+    Refresh: ($) =>
+      !$.model.open || $.model.busy || !$.model.data
+        ? $.model
+        : $.run(
+            loadShares.make({
+              page: $.props.page,
+              id: $.props.id,
+              action: "refresh",
+              config: blank,
+            }),
+          ),
+    Refreshed: ($, { data }) => ($.model.busy ? $.model : $.evolve({ data })),
     Open: ($) =>
       $.evolve({
         open: true,
@@ -188,6 +205,14 @@ export const ShareDialog = Html.component({
     Copy: ($, { url }) => $.run(Copy.make({ url })),
     Copied: ($) => $.evolve({ copied: true }),
   },
+  subscriptions: () => [
+    Subscription.make("share-presence", "4 seconds", (every) =>
+      Stream.tick(every).pipe(
+        Stream.drop(1),
+        Stream.map(() => M.Refresh()),
+      ),
+    ),
+  ],
   view: (h, m) => {
     const { draft: d, data, busy } = m,
       current = data?.shares.find((r) => r.id === h.props.id),
@@ -376,22 +401,20 @@ export const ShareDialog = Html.component({
                           ),
                         ),
                       d.visibility === "public" &&
-                        h.div
-                          .class("flex flex-col gap-3 border-t border-line pt-3")
-                          .children(
-                            Switch(h, {
-                              label: "Allow anonymous edits",
-                              hint: "A stranger can change or delete shared data.",
-                              on: d.anonymousWrite,
-                              message: M.Toggle({ field: "anonymousWrite" }),
-                            }),
-                            Switch(h, {
-                              label: "Send anonymous events to the agent",
-                              hint: "A stranger can put text directly into the agent’s session.",
-                              on: d.pushAnonymous,
-                              message: M.Toggle({ field: "pushAnonymous" }),
-                            }),
-                          ),
+                        h.div.class("flex flex-col gap-3 border-t border-line pt-3").children(
+                          Switch(h, {
+                            label: "Allow anonymous edits",
+                            hint: "A stranger can change or delete shared data.",
+                            on: d.anonymousWrite,
+                            message: M.Toggle({ field: "anonymousWrite" }),
+                          }),
+                          Switch(h, {
+                            label: "Send anonymous events to the agent",
+                            hint: "A stranger can put text directly into the agent’s session.",
+                            on: d.pushAnonymous,
+                            message: M.Toggle({ field: "pushAnonymous" }),
+                          }),
+                        ),
                       h.div
                         .class("flex flex-wrap justify-end gap-2 border-t border-line pt-3")
                         .children(
