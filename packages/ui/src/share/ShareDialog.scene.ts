@@ -21,6 +21,18 @@ const ready = {
 }
 const button = (name: string) => HtmlLocator.role("button", { name })
 describe("Share Page", () => {
+  it.effect("matches each tab strip's control height", () =>
+    Effect.gen(function* () {
+      for (const phone of [false, true]) {
+        const s = yield* HtmlScene.make(ShareDialog, { ...props, mode: "trigger", phone })
+        s.resolve(loadShares, ShareMessage.Loaded({ data: empty }))
+        s.expect(button("Share")).toHaveAttribute(
+          "class",
+          phone ? /min-h-switch text-13/ : /h-6 text-12/,
+        )
+      }
+    }),
+  )
   it.effect("renders the pane modal independently of its strip trigger", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, { ...props, mode: "modal" })

@@ -240,6 +240,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
           onEmit: { Closed: () => undefined },
           props: {
             mode: "trigger",
+            phone: model.narrow,
             page,
             id: selectedPage,
             title: opened.title,

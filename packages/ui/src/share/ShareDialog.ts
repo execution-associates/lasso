@@ -208,6 +208,7 @@ export const ShareDialog = Html.component({
   name: "ShareDialog",
   props: Schema.Struct({
     ...pageProps.fields,
+    phone: Schema.optionalKey(B),
     mode: Schema.optionalKey(Schema.Literals(["trigger", "modal"])),
   }),
   events: Events,
@@ -417,7 +418,8 @@ export const ShareDialog = Html.component({
     const label = current ? `${state} · ${audience}` : m.error && !data ? "Check sharing" : "Share"
     const trigger = h.button
       .class(
-        "grid h-6 flex-none cursor-pointer place-items-center rounded-control border border-transparent px-2 text-12 hover:border-faint hover:text-accent",
+        "grid flex-none cursor-pointer place-items-center rounded-control border border-transparent px-2 hover:border-faint hover:text-accent",
+        h.props.phone ? "min-h-switch text-13" : "h-6 text-12",
         current?.visibility === "public" || current?.status === "failed"
           ? "text-warn"
           : "text-muted",
