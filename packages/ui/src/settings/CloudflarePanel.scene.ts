@@ -1,0 +1,50 @@
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
+import { describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { CloudflareMessage, CloudflarePanel, Run } from "./CloudflarePanel.ts"
+
+describe("Settings › Cloudflare", () => {
+  it.effect("shows closed Pages through Access and warns before abandoning an edge delete", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CloudflarePanel, {})
+      const data = {
+        accounts: [],
+        local: false,
+        hosts: [],
+        all: [
+          {
+            page: "owner",
+            id: "abc",
+            slug: "item",
+            host: "share.example.test",
+            title: "Closed board",
+            url: "https://share.example.test/item/",
+            visibility: "people",
+            people: 2,
+            status: "failed",
+            published: null,
+            error: "Could not publish.",
+          },
+        ],
+      }
+      s.resolve(Run, CloudflareMessage.Loaded(data))
+      s.expect(Locator.text("Could not publish.")).toExist()
+      s.expect(HtmlLocator.role("button", { name: "Find accounts" })).toBeAbsent()
+      s.click(HtmlLocator.role("button", { name: "Unshare" })).resolve(
+        Run,
+        CloudflareMessage.Loaded({ ...data, all: [{ ...data.all[0]!, status: "deleting" }] }),
+      )
+      s.expect(
+        Locator.text(
+          "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
+        ),
+      ).toExist()
+      s.click(HtmlLocator.role("button", { name: "Forget it here" })).resolve(
+        Run,
+        CloudflareMessage.Loaded({ ...data, all: [] }),
+      )
+      s.expect(Locator.text("No shared Pages.")).toExist()
+    }),
+  )
+})

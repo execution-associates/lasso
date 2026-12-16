@@ -281,3 +281,82 @@ test("Page actions gate each widening and the Access listener cannot provision a
   await shares.drain()
   expect(await shares.list(page)).toHaveLength(0)
 }, 60000)
+
+test("unverified guest events stay held, absurd sequences are ignored and rejected state does not break later frames", async () => {
+  const { shares, db, page, id, events, state, messages, at } = await harness()
+  await shares.save(page, id, { visibility: "public" })
+  const { slug } = (await shares.all())[0]!
+  const { ShareLink, Edge } = await import("../src/share-edge.ts")
+  const link = new ShareLink(
+    { slug, page, id, pushAnonymous: false },
+    new Edge(slug, host, "00".repeat(32)),
+    db,
+    events,
+    state,
+    messages,
+  )
+  const sent: object[] = []
+  link.send = (m) => sent.push(m)
+  const receive = (m: object) => link.receive(m as never)
+  const event = {
+    type: "event",
+    who: "unknown@example.test",
+    anonymous: false,
+    name: "pick",
+    data: { label: "abcdef" },
+  }
+  await receive({ ...event, seq: Number.MAX_SAFE_INTEGER })
+  await receive({ ...event, seq: 1 })
+  await receive({ ...event, seq: 1 })
+  await receive({ ...event, seq: 2, anonymous: true })
+  expect(await events.owed()).toHaveLength(0)
+  expect((await shares.list(page))[0]?.held).toBe(1)
+  expect(await events.read({ page, id })).toMatchObject([
+    { who: "unverified guest", state: "held" },
+    { who: "anonymous", state: "held" },
+  ])
+  expect((await shares.list(page))[0]?.held).toBe(0)
+  const m = {
+    type: "state.change",
+    scope: "shared",
+    source: "edge",
+    key: "color",
+    rev: 1,
+    by: "guest",
+  }
+  await receive({ ...m, value: "x".repeat(300000) })
+  expect(sent.at(-1)).toEqual({ type: "state.reject", key: "color", rev: 1 })
+  await receive({ ...m, rev: 2, value: "green" })
+  expect(await state.get(at, "color")).toEqual({ value: "green", rev: 2 })
+}, 60000)
+
+test("failed publish is visible and retries after backoff, and Access can unshare it", async () => {
+  const { shares, db, page, id, fault } = await harness()
+  fault.fail = "publish"
+  await shares.save(page, id, { visibility: "public" })
+  expect((await shares.all())[0]).toMatchObject({
+    status: "failed",
+    error: "Interrupted after acceptance",
+  })
+  await shares.tick()
+  await shares.drain()
+  expect(fault.attempts).toBe(1)
+  await db.run("UPDATE shares SET retry_at=0")
+  await shares.tick()
+  await shares.drain()
+  await shares.tick()
+  await shares.drain()
+  expect((await shares.all())[0]?.status).toBe("live")
+  expect(fault.attempts).toBe(2)
+  const response = await shareRoute(
+    new Request("http://localhost/api/shares", {
+      method: "POST",
+      body: JSON.stringify({ page, id, action: "remove" }),
+    }),
+    shares,
+    false,
+  )
+  expect(response.status).toBe(200)
+  await shares.drain()
+  expect(await shares.all()).toEqual([])
+}, 60000)
