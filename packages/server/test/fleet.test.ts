@@ -124,9 +124,12 @@ test("a permission dialog read off the screen rides its status, and only that st
   const dialog = { title: "Bash command", body: "ls -la", question: "Do you want to proceed?" }
   fleet.describe("t1", "permission prompt", since, dialog)
   expect(one(fleet)?.status?.permission).toEqual(dialog)
-  // A later dialog with the same words is not this one.
-  fleet.describe("t1", "permission prompt", (since ?? 0) - 1, dialog)
-  expect(one(fleet)?.status?.permission).toBeUndefined()
-  fleet.describe("t1", "approve Bash: ls", since, dialog)
-  expect(one(fleet)?.status?.permission).toBeUndefined()
+  // A read about another status, come back late, leaves the dialog shown as it is.
+  fleet.describe("t1", "permission prompt", (since ?? 0) - 1, { ...dialog, body: "rm -rf build" })
+  fleet.describe("t1", "approve Bash: ls", since, { ...dialog, body: "rm -rf build" })
+  expect(one(fleet)?.status?.permission).toEqual(dialog)
+  // A newer read of the same status replaces it: the next dialog came up under it.
+  const next = { ...dialog, body: "git push" }
+  fleet.describe("t1", "permission prompt", since, next)
+  expect(one(fleet)?.status?.permission).toEqual(next)
 })

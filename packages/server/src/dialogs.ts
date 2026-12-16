@@ -175,9 +175,13 @@ const bodyLines = 60
  */
 export function permissionDialog(screen: string): PermissionDialog | undefined {
   const lines = screen.split("\n").map((line) => line.replace(/\s+$/, ""))
+  // The question is the one its numbered options follow: a question in the
+  // chat above ("Would you like me to…?") has none under it.
   let asks = -1
   for (let at = lines.length - 1; at >= 0; at -= 1) {
-    if (questionLine.test(lines[at]!)) {
+    if (!questionLine.test(lines[at]!)) continue
+    const next = lines.slice(at + 1).find((line) => line.trim() !== "")
+    if (next !== undefined && /^\s*❯?\s*1\.\s/.test(next)) {
       asks = at
       break
     }

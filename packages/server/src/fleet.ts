@@ -88,6 +88,11 @@ export class FleetWatch {
    * with message `msg`.
    */
   describe(address: string, msg: string, since: number | null, dialog: PermissionDialog): void {
+    // A read that comes back after the status moved on is not about this dialog.
+    const raw = this.records.get(address)
+    const status = raw?.status as { msg?: string } | null | undefined
+    const statusMs = typeof raw?.status_ms === "number" ? raw.status_ms : null
+    if (status?.msg !== msg || statusMs !== since) return
     const known = this.permissions.get(address)
     if (
       known?.msg === msg &&

@@ -385,6 +385,7 @@ export const statusLine = (terminal: Terminal): string => {
   if (asksTrust(terminal)) return "Asks to trust its folder"
   const permission = permissionOf(terminal)
   if (permission) {
+    if (permission.trim().toLowerCase() === "approve plan") return "Asks to approve its plan"
     const call = permissionCall(permission)
     if (call) return `Wants to run ${call}`
     const dialog = terminal.status?.permission

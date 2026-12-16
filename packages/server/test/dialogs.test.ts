@@ -172,4 +172,13 @@ test("a screen without a permission dialog reads as none", () => {
     ),
   ).toBeUndefined()
   expect(permissionDialog("Do you want to proceed?")).toBeUndefined()
+  // A question in the chat, under a Markdown rule, has no numbered options below it.
+  const chat = [
+    "─".repeat(40),
+    "● Fixed it.",
+    "  Would you like me to also update the tests?",
+    "",
+    "❯ ",
+  ]
+  expect(permissionDialog(chat.join("\n"))).toBeUndefined()
 })
