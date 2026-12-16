@@ -14,21 +14,21 @@ const Report = Schema.Struct({
   missing: strings,
   zones: Schema.Array(Schema.Struct({ name: S, missing: strings, mail: Schema.optionalKey(S) })),
 })
-const All = Schema.Array(
-  Schema.Struct({
-    page: S,
-    id: S,
-    slug: S,
-    title: S,
-    host: S,
-    url: S,
-    visibility: S,
-    people: Schema.Number,
-    status: S,
-    error: Schema.NullOr(S),
-    published: Schema.NullOr(Schema.Number),
-  }),
-)
+const Row = Schema.Struct({
+  page: S,
+  id: S,
+  slug: S,
+  title: Schema.optionalKey(Schema.NullOr(S)),
+  path: Schema.optionalKey(S),
+  host: S,
+  url: S,
+  visibility: S,
+  people: Schema.Number,
+  status: S,
+  error: Schema.NullOr(S),
+  published: Schema.NullOr(Schema.Number),
+})
+const All = Schema.Array(Row)
 export const CloudflareMessage = UiSchema.TaggedEnum({
   Loaded: { all: All, accounts: Accounts, local: Schema.Boolean, hosts: strings },
   Found: { choices: Choices },
@@ -72,13 +72,20 @@ export const Run = Command.make(
         if (!result.ok) return M.Failed({ error: result.reason })
         const data = Schema.decodeUnknownSync(
           Schema.Struct({
-            all: All,
+            all: Schema.Array(Schema.Unknown),
             accounts: Accounts,
             local: Schema.Boolean,
             hosts: Schema.Array(Schema.Struct({ host: S })),
           }),
         )(result.body)
-        return M.Loaded({ ...data, hosts: data.hosts.map((h) => h.host) })
+        return M.Loaded({
+          ...data,
+          all: data.all.flatMap((value) => {
+            const row = Schema.decodeUnknownOption(Row)(value)
+            return row._tag === "Some" ? [row.value] : []
+          }),
+          hosts: data.hosts.map((h) => h.host),
+        })
       } catch {
         return M.Failed({ error: "Could not read Cloudflare settings." })
       }
@@ -93,7 +100,7 @@ export const CloudflarePanel = Html.component({
   model: Schema.Struct({
     all: All,
     accounts: Accounts,
-    local: Schema.Boolean,
+    local: Schema.NullOr(Schema.Boolean),
     hosts: strings,
     token: S,
     id: S,
@@ -108,7 +115,7 @@ export const CloudflarePanel = Html.component({
     $.set({
       all: [],
       accounts: [],
-      local: false,
+      local: null,
       hosts: [],
       id: "",
       label: "",
@@ -176,7 +183,7 @@ export const CloudflarePanel = Html.component({
         { title: "Cloudflare", description: "Accounts for shared Pages and Access." },
         m.error && h.p.class("text-13 text-bad").attr("role", "alert").children(m.error),
         m.busy && h.p.class("text-12 text-muted").children("Checking Cloudflare…"),
-        !m.local &&
+        m.local === false &&
           !m.busy &&
           h.p.class("text-13 text-muted").children("Open lasso locally to manage accounts."),
         ...m.accounts.map((a) => {
@@ -279,7 +286,10 @@ export const CloudflarePanel = Html.component({
             ),
           ],
         },
-        !m.all.length && !m.busy && h.p.class("text-13 text-muted").children("No shared Pages."),
+        m.local !== null &&
+          !m.all.length &&
+          !m.busy &&
+          h.p.class("text-13 text-muted").children("No shared Pages."),
         ...m.all.map((r) =>
           h.div
             .key(r.slug)
@@ -288,7 +298,13 @@ export const CloudflarePanel = Html.component({
               h.div
                 .class("min-w-0 flex-1 wrap-anywhere")
                 .children(
-                  h.h3.class("font-medium text-strong").children(r.title, " · ", r.page),
+                  h.h3
+                    .class("font-medium text-strong")
+                    .children(
+                      r.title?.trim() || r.path?.split("/").filter(Boolean).at(-1) || r.url,
+                      " · ",
+                      r.page,
+                    ),
                   h.a
                     .class("text-accent hover:underline")
                     .attr("href", r.url)

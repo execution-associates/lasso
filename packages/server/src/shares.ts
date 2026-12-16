@@ -66,11 +66,23 @@ type Proposal = {
   superseded: number
 }
 const location = (s: Source) => JSON.stringify([s.host ?? null, s.path, !!s.folder])
-const titleOf = (s: Source) =>
-  s.title
+const clean = (value: unknown) =>
+  (typeof value === "string" ? value : "")
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")
     .trim()
-    .slice(0, 160) || "Page"
+    .slice(0, 160)
+const titleOf = (s: Partial<Source> | null, fallback = "Page") =>
+  clean(s?.title) ||
+  clean(typeof s?.path === "string" ? s.path.split("/").filter(Boolean).at(-1) : "") ||
+  fallback
+// The management list must still allow deletion when saved metadata is damaged.
+function metadata(value: string) {
+  try {
+    return JSON.parse(value) as Partial<Source & Config> | null
+  } catch {
+    return null
+  }
+}
 const failure = (e: unknown) => (e instanceof Error ? e.message : "Publishing failed.")
 export class Shares {
   private links = new Map<string, ShareLink>()
@@ -159,11 +171,11 @@ export class Shares {
       page: r.page,
       id: r.id,
       slug: r.slug,
-      title: r.source ? titleOf(JSON.parse(r.source)) : r.id,
+      title: titleOf(metadata(r.source), base(r)),
       host: r.host,
       url: base(r),
-      visibility: config(r).visibility,
-      people: Object.keys(config(r).people).length,
+      visibility: clean(metadata(r.config)?.visibility) || "Unknown visibility",
+      people: Object.keys(metadata(r.config)?.people ?? {}).length,
       status: r.status,
       error: r.error,
       published: r.published_at,

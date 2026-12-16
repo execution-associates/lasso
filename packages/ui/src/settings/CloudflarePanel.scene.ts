@@ -5,6 +5,41 @@ import { Effect } from "effect"
 import { CloudflareMessage, CloudflarePanel, Run } from "./CloudflarePanel.ts"
 
 describe("Settings › Cloudflare", () => {
+  it.effect("keeps local management and other shares available without a title", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CloudflarePanel, {})
+      s.resolve(Run, CloudflareMessage.Failed({ error: "Try again." }))
+      s.expect(Locator.text("Open lasso locally to manage accounts.")).toBeAbsent()
+      s.expect(Locator.text("No shared Pages.")).toBeAbsent()
+      const row = {
+        page: "owner",
+        id: "a",
+        slug: "one",
+        host: "example.test",
+        url: "https://example.test/",
+        visibility: "private",
+        people: 0,
+        status: "live",
+        error: null,
+        published: null,
+      }
+      s.click(HtmlLocator.role("button", { name: "Refresh" })).resolve(
+        Run,
+        CloudflareMessage.Loaded({
+          local: true,
+          hosts: [],
+          accounts: [],
+          all: [
+            { ...row, path: "/work/Board/" },
+            { ...row, id: "b", slug: "two", title: "Other" },
+          ],
+        }),
+      )
+      s.expect(Locator.text("Board · owner")).toExist()
+      s.expect(Locator.text("Other · owner")).toExist()
+      s.expect(HtmlLocator.role("button", { name: "Find accounts" })).toBeDisabled()
+    }),
+  )
   it.effect("shows closed Pages through Access and warns before abandoning an edge delete", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CloudflarePanel, {})

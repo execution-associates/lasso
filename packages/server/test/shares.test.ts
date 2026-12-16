@@ -280,6 +280,11 @@ test("Page actions gate each widening and the Access listener cannot provision a
   await approve(changed)
   expect((await asks.get(changed)).answer?.label).toContain("not changed")
   expect((await shares.list(page))[0]?.visibility).toBe("people")
+  await db.run("UPDATE shares SET source=?", JSON.stringify({ path: "/work/Board/" }))
+  expect((await shares.all())[0]?.title).toBe("Board")
+  await db.run("UPDATE shares SET source='{}'")
+  const untitled = (await shares.all())[0]!
+  expect(untitled.title).toBe(untitled.url)
   const all = await shareRoute(new Request("http://localhost/api/shares"), shares, false)
   expect(((await all.json()) as { all: unknown[] }).all).toHaveLength(1)
   await act("unshare", { page: id })
