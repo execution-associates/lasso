@@ -95,16 +95,77 @@ export async function pageStateChange(
 // so the browser only accepts "*" as a target for that particular window.
 const target = (args: FramePage) => (args.url.startsWith("/") ? "*" : new URL(args.url).origin)
 
+type Viewer = { role: string; name?: string }
+export async function ownerViewer(): Promise<Viewer> {
+  try {
+    const response = await fetch("/api/pages/viewer", { signal: AbortSignal.timeout(5000) })
+    if (response.ok) {
+      const { name } = await response.json()
+      if (typeof name === "string" && name) return { role: "owner", name }
+    }
+  } catch {
+    // A missing display name must not prevent the handshake.
+  }
+  return { role: "owner" }
+}
+
+// The shell assigns an opaque transport id. A Page's own id never selects a
+// frame, and the receiver is retired when its document or mount changes.
+const eventReplies = new Map<string, (result: object) => void>()
+export function pageEventResult(id: string | undefined, result: unknown) {
+  if (!id) return
+  const answer = result as { accepted?: unknown; reason?: unknown } | null
+  const reason = answer?.reason
+  eventReplies.get(id)?.(
+    answer?.accepted === true
+      ? { accepted: true }
+      : {
+          accepted: false,
+          reason:
+            typeof reason === "string" &&
+            ["no-page", "undeclared", "too-large", "rate-limited"].includes(reason)
+              ? reason
+              : "offline",
+        },
+  )
+}
+
+export async function postPageEvent({
+  page,
+  id,
+  body,
+  eventId,
+}: {
+  page: string
+  id: string
+  body: string
+  eventId?: string
+}) {
+  try {
+    const response = await fetch(`${pageUrl(page, id)}/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+      signal: AbortSignal.timeout(15000),
+    })
+    const result = await response.json()
+    pageEventResult(eventId, response.ok || result?.accepted === false ? result : null)
+  } catch {
+    pageEventResult(eventId, null)
+  }
+}
+
 export function listenToPage(
   frame: HTMLIFrameElement,
   args: FramePage,
-  emit: (body: string) => void,
+  emit: (body: string, eventId?: string) => void,
   state?: (input: StateRequest) => void,
-  viewer: object = { role: "owner" },
+  viewer: Viewer | Promise<Viewer> = { role: "owner" },
 ) {
   const mounted = { ...args, token: frameIds.get(frame) ?? frameToken() }
   frameIds.set(frame, mounted.token)
   frames.set(frame, mounted)
+  let documentVersion = 0
   const receive = (event: MessageEvent) => {
     const source = frame.contentWindow
     if (!source || event.source !== source || event.data?.lasso !== 1) return
@@ -145,20 +206,55 @@ export function listenToPage(
         ports.get(frame)?.close()
         ports.set(frame, event.data.port)
       }
-      postToPage(frame, {
-        lasso: 1,
-        type: "hello",
-        viewer,
-        page: { id: args.id, title: args.title },
-      })
-    } else if (type === "event" && typeof name === "string") {
+      const version = ++documentVersion
+      const hello = (person: Viewer) => {
+        if (frames.get(frame) !== mounted || documentVersion !== version) return
+        postToPage(frame, {
+          lasso: 1,
+          type: "hello",
+          viewer: origin === "*" ? person : { role: person.role },
+          page: { id: args.id, title: args.title },
+        })
+      }
+      if (viewer instanceof Promise) void viewer.then(hello)
+      else hello(viewer)
+    } else if (type === "event") {
+      const id = event.data.id
+      const version = documentVersion
+      const reply = (result: object) => {
+        if (
+          typeof id === "string" &&
+          id.length <= 128 &&
+          frames.get(frame) === mounted &&
+          documentVersion === version
+        )
+          postToPage(frame, { lasso: 1, type: "event.result", id, ...result })
+      }
+      if (typeof name !== "string") return reply({ accepted: false, reason: "undeclared" })
+      let body: string
       try {
-        const body = JSON.stringify({ name, data })
-        // Match the store's data budget and leave room for the envelope.
-        if (body.length > 9 * 1024 || encoder.encode(body).length > 9 * 1024) return
-        if (encoder.encode(JSON.stringify(data ?? null)).length <= 8 * 1024) emit(body)
+        body = JSON.stringify({ name, data })
+        if (
+          body.length > 9 * 1024 ||
+          encoder.encode(body).length > 9 * 1024 ||
+          encoder.encode(JSON.stringify(data ?? null)).length > 8 * 1024
+        )
+          throw Error("too large")
       } catch {
-        // postMessage also carries cyclic values and BigInt. The API takes JSON.
+        return reply({ accepted: false, reason: "too-large" })
+      }
+      if (typeof id !== "string" || id.length > 128) return emit(body)
+      const eventId = frameToken()
+      const timer = setTimeout(() => eventReplies.delete(eventId), 15000)
+      eventReplies.set(eventId, (result) => {
+        clearTimeout(timer)
+        eventReplies.delete(eventId)
+        reply(result)
+      })
+      try {
+        emit(body, eventId)
+      } catch {
+        pageEventResult(eventId, null)
       }
     }
   }

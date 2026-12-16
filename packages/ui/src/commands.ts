@@ -7,6 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import {
   pageUrl,
   sendToPage,
+  postPageEvent,
   pageStateResult,
   pageStateChange,
   queuePageState,
@@ -756,6 +757,19 @@ export const BotAction = Command.make(
     }),
 )
 
+/** A down card's Dismiss: this outage out of the Inbox and off the devices. */
+export const DismissBotAlert = Command.make(
+  "app/DismissBotAlert",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const done = await client.request("POST", `/api/bots/${encodeURIComponent(name)}/dismiss`)
+      return done.ok
+        ? AppMessage.ChangedBot()
+        : message(`Could not dismiss ${name}'s outage: ${done.reason}`, true)
+    }),
+)
+
 /** The one dialog's Delete: lasso stops the bot if it runs, then forgets it. */
 export const DeleteBot = Command.make(
   "app/DeleteBot",
@@ -1053,10 +1067,17 @@ export const DeliverPageChange = Command.make(
 
 export const PostPageEvent = Command.make(
   "app/PostPageEvent",
-  { args: { page: Schema.String, id: Schema.String, body: Schema.String } },
-  ({ page, id, body }) =>
+  {
+    args: {
+      page: Schema.String,
+      id: Schema.String,
+      body: Schema.String,
+      eventId: Schema.optionalKey(Schema.String),
+    },
+  },
+  (input) =>
     Effect.promise(async () => {
-      await request("POST", `${pageUrl(page, id)}/events`, JSON.parse(body))
+      await postPageEvent(input)
       return Component.noop
     }),
 )

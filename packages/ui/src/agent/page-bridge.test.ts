@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest"
 import {
   listenToPage,
+  postPageEvent,
+  pageEventResult,
   sendToPage,
   pageStateChange,
   pageStateResult,
@@ -19,6 +21,8 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
     frame,
     { page: "agent", id: "abc", title: "Report", secret: "good", url: "/api/pages/agent/abc" },
     emit,
+    undefined,
+    { role: "owner", name: "person@example.org" },
   )
   const send = (data: unknown, from: Window = source) =>
     window.dispatchEvent(new MessageEvent("message", { source: from, data }))
@@ -35,7 +39,7 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
       secret: "good",
       lasso: 1,
       type: "hello",
-      viewer: { role: "owner" },
+      viewer: { role: "owner", name: "person@example.org" },
       page: { id: "abc", title: "Report" },
     })
     const event = { secret: "good", lasso: 1, type: "event", name: "pick", data: 1 }
@@ -432,5 +436,131 @@ it("limits each frame to 32 outstanding requests and skips expired writes", asyn
     expect(run).toHaveBeenCalledTimes(2)
   } finally {
     now.mockRestore()
+  }
+})
+
+it("emit resolves matching parent replies out of order and times out without one", async () => {
+  const { default: script } = await import("../../../server/src/page-bridge.js?raw")
+  const parent = { postMessage: vi.fn() }
+  const page = { parent, addEventListener: vi.fn() }
+  new Function("window", script)(page)
+  const { emit } = (page as unknown as { lasso: { emit: (name: string) => Promise<unknown> } })
+    .lasso
+  const receive = page.addEventListener.mock.calls[0]![1]
+  vi.useFakeTimers()
+  try {
+    const first = emit("a"),
+      second = emit("b"),
+      lost = emit("c")
+    const answer = (n: number, source: object, accepted: boolean) =>
+      receive({
+        source,
+        data: {
+          lasso: 1,
+          type: "event.result",
+          id: parent.postMessage.mock.calls[n]![0].id,
+          accepted,
+          reason: "undeclared",
+          extra: "private",
+        },
+      })
+    answer(1, {}, false)
+    answer(2, parent, false)
+    answer(1, parent, true)
+    await vi.advanceTimersByTimeAsync(15001)
+    expect(await Promise.all([first, second, lost])).toEqual([
+      { accepted: true },
+      { accepted: false, reason: "undeclared" },
+      { accepted: false, reason: "timeout" },
+    ])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("the shell returns only the sending frame's outcome, even for identical Page ids", async () => {
+  const attach = () => {
+    const frame = document.createElement("iframe"),
+      postMessage = vi.fn(),
+      emit = vi.fn()
+    const source = { postMessage } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { value: source })
+    const args = { page: "agent", id: "abc", title: "App", url: "https://example.test/app" }
+    const stop = listenToPage(frame, args, emit)
+    const send = (data: unknown) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source,
+          origin: "https://example.test",
+          data: { lasso: 1, type: "event", id: "1", name: "pick", data },
+        }),
+      )
+    const post = async () => {
+      send(1)
+      const [body, eventId] = emit.mock.calls.at(-1)!
+      await postPageEvent({ ...args, body, eventId })
+    }
+    return { send, post, stop, postMessage, emit }
+  }
+  const a = attach(),
+    b = attach()
+  const fetch = vi.fn()
+  vi.stubGlobal("fetch", fetch)
+  try {
+    b.send(2)
+    const check = (result: object) =>
+      expect(a.postMessage).toHaveBeenLastCalledWith(
+        { lasso: 1, type: "event.result", id: "1", ...result },
+        "https://example.test",
+      )
+    a.send("é".repeat(4096))
+    check({ accepted: false, reason: "too-large" })
+    expect(a.emit).not.toHaveBeenCalled()
+    for (const [status, result] of [
+      [200, { accepted: true }],
+      [400, { accepted: false, reason: "undeclared" }],
+      [404, { accepted: false, reason: "no-page" }],
+    ] as const) {
+      fetch.mockResolvedValueOnce(Response.json({ ...result, secret: "hidden" }, { status }))
+      await a.post()
+      check(result)
+    }
+    fetch.mockRejectedValueOnce(Error("private"))
+    await a.post()
+    check({ accepted: false, reason: "offline" })
+    expect(b.postMessage).not.toHaveBeenCalled()
+    b.stop()
+    pageEventResult(b.emit.mock.calls[0]![1], { accepted: true })
+    expect(b.postMessage).not.toHaveBeenCalled()
+  } finally {
+    a.stop()
+    b.stop()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("an address Page receives only the role even if its caller supplies a name", () => {
+  const frame = document.createElement("iframe"),
+    postMessage = vi.fn()
+  const source = { postMessage } as unknown as Window
+  Object.defineProperty(frame, "contentWindow", { value: source })
+  const origin = "https://example.test"
+  const stop = listenToPage(
+    frame,
+    { page: "agent", id: "app", title: "App", url: origin + "/app" },
+    vi.fn(),
+    undefined,
+    { role: "owner", name: "private@example.test" },
+  )
+  try {
+    window.dispatchEvent(
+      new MessageEvent("message", { source, origin, data: { lasso: 1, type: "ready" } }),
+    )
+    expect(postMessage).toHaveBeenCalledWith(
+      { lasso: 1, type: "hello", viewer: { role: "owner" }, page: { id: "app", title: "App" } },
+      origin,
+    )
+  } finally {
+    stop()
   }
 })

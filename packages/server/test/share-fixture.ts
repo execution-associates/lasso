@@ -24,12 +24,23 @@ afterEach(async () => {
 })
 export const host = "share.example.test",
   email = "guest@example.test"
-export async function fixture() {
+type Rule = {
+  id: string
+  ref?: string
+  expression: string
+  enabled?: boolean
+  action_parameters?: { from_value: { target_url: { expression: string } } }
+}
+export async function fixture(now = Date.now) {
   const db = await memoryStore()
   cleanups.push(() => db.close())
   const calls: string[] = [],
     upload = { key: "", worker: "", metadata: "" },
     fake = {
+      entry: false,
+      delay: undefined as Promise<void> | undefined,
+      redirects: true,
+      rules: [] as Rule[],
       taken: false,
       dns: false,
       foreign: false,
@@ -66,7 +77,10 @@ export async function fixture() {
                   "com.cloudflare.api.account.zone.*": "*",
                 },
               },
-              permission_groups: [{ name: "DNS Write" }],
+              permission_groups: [
+                { name: "DNS Write" },
+                ...(fake.redirects ? [{ name: "Dynamic URL Redirects Write" }] : []),
+              ],
             },
             {
               effect: "allow",
@@ -75,6 +89,40 @@ export async function fixture() {
             },
           ],
         })
+      if (path.startsWith("/zones/zone/rulesets")) {
+        if (fake.delay) await fake.delay
+        if (!fake.redirects) return new Response(null, { status: 403 })
+        const root = "/zones/zone/rulesets"
+        const rules = fake.rules
+        const result = () => ok({ id: "entry", rules })
+        if (
+          path === root + "/phases/http_request_dynamic_redirect/entrypoint" &&
+          req.method === "GET"
+        )
+          return fake.entry ? result() : new Response(null, { status: 404 })
+        if (path === root && req.method === "POST" && !fake.entry) {
+          const body = (await req.json()) as { rules: Rule[]; phase: string; kind: string }
+          if (body.phase !== "http_request_dynamic_redirect" || body.kind !== "zone")
+            return new Response(null, { status: 400 })
+          fake.entry = true
+          rules.push(...body.rules.map((r) => ({ ...r, id: crypto.randomUUID() })))
+          return result()
+        }
+        if (path === root + "/entry/rules" && req.method === "POST") {
+          rules.push({ ...((await req.json()) as Rule), id: crypto.randomUUID() })
+          return result()
+        }
+        const index = rules.findIndex((r) => path === root + "/entry/rules/" + r.id)
+        if (index >= 0 && req.method === "PATCH") {
+          const { ref: _ignored, ...patch } = (await req.json()) as Rule
+          Object.assign(rules[index]!, patch)
+          return result()
+        }
+        if (index >= 0 && req.method === "DELETE") {
+          rules.splice(index, 1)
+          return result()
+        }
+      }
       if (path === "/zones") return ok([{ name: "example.test", id: "zone" }])
       if (path.endsWith("/subdomains"))
         return ok([{ name: "mail.example.test", enabled: fake.mail }])
@@ -119,7 +167,7 @@ export async function fixture() {
     },
   })
   cleanups.push(() => server.stop(true))
-  const accounts = new CfAccounts(db, server.url.origin)
+  const accounts = new CfAccounts(db, server.url.origin, now)
   const route = (body: object, local = true) =>
     accounts.route(
       new Request("http://localhost/api/cloudflare", {
@@ -146,8 +194,8 @@ export const wait = async (fn: () => Promise<boolean> | boolean, tries = 200) =>
   throw Error("Local share timed out")
 }
 export const tls = { rejectUnauthorized: false }
-export async function harness(work?: DurableWork) {
-  const { db, accounts, upload } = await fixture()
+export async function harness(work?: DurableWork, now = Date.now) {
+  const { db, accounts, upload, fake, calls } = await fixture(now)
   await setup(db, accounts, "a".repeat(32), host, null)
   const child = spawn("node", ["test/server.mjs"], {
     cwd: join(import.meta.dir, "../../share"),
@@ -246,6 +294,8 @@ export async function harness(work?: DurableWork) {
   })
   return {
     tools,
+    fake,
+    calls,
     db,
     origin,
     fault,

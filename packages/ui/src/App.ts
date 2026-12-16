@@ -36,6 +36,7 @@ import {
   AnswerQuestions,
   AnswerQuestionText,
   BotAction,
+  DismissBotAlert,
   CloseTerminal,
   DeleteBot,
   fleetChanges,
@@ -1519,6 +1520,21 @@ export const App = Html.component({
               ),
             }),
       ).run(BotAction.make({ name, action }))
+
+    /** Takes a bot's outage out of the Inbox now; lasso's next list agrees. */
+    const dismissBot = (name: string) =>
+      $.set(
+        notice(
+          withWorld({
+            bots: world.bots.map((one) =>
+              one.name === name && one.health
+                ? { ...one, health: { ...one.health, dismissed: true } }
+                : one,
+            ),
+          }),
+          `Dismissed ${name}'s outage. A new one will show again.`,
+        ),
+      ).run(DismissBotAlert.make({ name }))
 
     /** Forks a running bot's session into a new agent nested under the bot. */
     const forkBot = (from: AppModel, name: string) => {
@@ -3598,7 +3614,11 @@ export const App = Html.component({
       case "PressedDrop": {
         const all = waiting(shownWorld(model))
         const one = all[Math.min(model.focusCard, all.length - 1)]
-        return one?.kind === "ask" ? dropAsk(one.ask.id) : model
+        return one?.kind === "ask"
+          ? dropAsk(one.ask.id)
+          : one?.kind === "bot"
+            ? dismissBot(one.bot.name)
+            : model
       }
       case "ClickedStartBot":
         return bot(message.name, "start")
@@ -3606,6 +3626,8 @@ export const App = Html.component({
         return bot(message.name, "stop")
       case "ClickedRestartBot":
         return bot(message.name, "restart")
+      case "DismissedBotAlert":
+        return dismissBot(message.name)
       case "ChangedBot":
         return $.run(LoadBots.make())
       case "PressedForkBot":

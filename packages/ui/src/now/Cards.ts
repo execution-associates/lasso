@@ -636,6 +636,16 @@ export const BotDownCard = (
         where: bot.machine ?? "this machine",
         link: href(botRoute(bot.name)),
         age: Number.isNaN(since) ? "" : elapsed(model.now - since),
+        // Out of the Inbox without a restart: lasso still judges it, and a new outage shows again.
+        aside: Button(h, {
+          kind: "link",
+          label: "Dismiss",
+          hook: "bot-dismiss text-12",
+          ariaLabel: `Dismiss ${bot.name}'s outage`,
+        })
+          .attr("aria-keyshortcuts", focused ? "x" : undefined)
+          .on("click", AppMessage.DismissedBotAlert({ name: bot.name }))
+          .on("keydown", stay),
       }),
       CardTitle(h, `${bot.name} is ${state === "ok" || state === "starting" ? "down" : state}`),
       bot.health?.reason ? CardDetail(h, bot.health.reason) : false,

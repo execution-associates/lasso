@@ -11,6 +11,7 @@ test("publish, sign in and load the capability document", async (t) => {
   const doc = await x.fetch(base + "_p/" + hello.token + "/index.html")
   assert.equal(doc.status, 200)
   const html = await doc.text()
+  assert.deepEqual(hello.viewer, { role: "guest", name: email })
   assert.ok(hello.secret && !hello.token.includes(hello.secret))
   assert.ok(html.includes(`window.__lassoBridge="${hello.secret}"`))
   assert.ok(html.includes("__lassoStorage"))
@@ -219,13 +220,34 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
   const a = await open(),
     b = await x.guest(base, ""),
     hello = await a.next("hello")
+  assert.deepEqual(hello.viewer, { role: "anonymous" })
   assert.ok(hello.token === (await b.next("hello")).token)
   assert.equal((await x.fetch(base + "_p/" + hello.token + "/index.html")).status, 200)
 
-  a.send({ type: "event", name: "undeclared" })
-  a.send({ type: "event", name: "pick", data: "x".repeat(8192) })
+  for (const [name, reason] of [
+    ["undeclared", "undeclared"],
+    ["pick", "too-large"],
+  ]) {
+    a.send({ type: "event", id: "same", name, data: "x".repeat(8192) })
+    assert.deepEqual(await a.next("event.result"), {
+      type: "event.result",
+      id: "same",
+      accepted: false,
+      reason,
+    })
+  }
   a.send({ lasso: 2, type: "event", name: "pick" })
-  for (let n = 0; n < 62; n++) emit(a, n)
+  for (let n = 0; n < 60; n++) emit(a, n)
+  for (const id of ["limit", "cooldown"]) {
+    a.send({ type: "event", id, name: "pick" })
+    assert.deepEqual(await a.next("event.result"), {
+      type: "event.result",
+      id,
+      accepted: false,
+      reason: "rate-limited",
+    })
+  }
+  assert.ok(!b.queue.some((m) => m.type === "event.result"))
   await state(a, { op: "get" })
   emit(b, 100)
   await state(b, { op: "get" })
@@ -869,4 +891,11 @@ test("ten earlier requests block a listed email for the day with an identical re
     x.mail.map((m) => m.to),
     [other],
   )
+})
+test("shared hosts canonicalize any slug without checking existence", async (t) => {
+  const x = await local(t)
+  const r = await x.fetch("https://shared.test/unknown?q=1", { redirect: "manual" })
+  assert.equal(r.status, 308)
+  assert.equal(r.headers.get("location"), "https://shared.test/unknown/?q=1")
+  assert.notEqual((await x.fetch("https://solo.test/unknown", { redirect: "manual" })).status, 308)
 })

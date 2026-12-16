@@ -88,6 +88,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   // The rest is the admin's.
   create_alert_channel: "admin",
   delete_alert_channel: "admin",
+  dismiss_bot_alert: "admin",
   get_alert_settings: "admin",
   hold_bot: "admin",
   list_alert_channels: "admin",

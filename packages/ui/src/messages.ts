@@ -182,7 +182,12 @@ export const AppMessage = UiSchema.TaggedEnum({
     by: Schema.String,
     origin: Schema.optionalKey(Schema.String),
   },
-  EmittedPageEvent: { page: Schema.String, id: Schema.String, body: Schema.String },
+  EmittedPageEvent: {
+    eventId: Schema.optionalKey(Schema.String),
+    page: Schema.String,
+    id: Schema.String,
+    body: Schema.String,
+  },
   ReceivedPageMessage: {
     page: Schema.String,
     id: Schema.String,
@@ -457,6 +462,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedStartBot: { name: Schema.String },
   ClickedStopBot: { name: Schema.String },
   ClickedRestartBot: { name: Schema.String },
+  /** Dismiss on a down card (or x on it): that outage leaves the Inbox; the next one shows. */
+  DismissedBotAlert: { name: Schema.String },
   ChangedBot: {},
   /** Delete… on a bot's row menu, or Delete bot… in its Settings: the one dialog asks. */
   AskedDeleteBot: { name: Schema.String },

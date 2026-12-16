@@ -1,4 +1,10 @@
-import { postToPage, listenToPage, queuePageState } from "../../ui/src/agent/page-bridge.ts"
+import { tooDeep } from "../depth.ts"
+import {
+  pageEventResult,
+  postToPage,
+  listenToPage,
+  queuePageState,
+} from "../../ui/src/agent/page-bridge.ts"
 const form = document.querySelector("form")!,
   statusLine = document.querySelector("p")!
 form.addEventListener("submit", async (e) => {
@@ -39,11 +45,22 @@ let attempts = 0,
 let ready = false,
   queuedBytes = 0,
   dropped = 0
-const pending: { text: string; expires: number }[] = []
+const pending: { text: string; expires: number; eventId?: string }[] = []
+const inflight = new Set<string>()
+function transmit(ws: WebSocket, text: string, eventId?: string) {
+  ws.send(text)
+  if (eventId) {
+    inflight.add(eventId)
+    setTimeout(() => inflight.delete(eventId), 15000)
+  }
+}
 const send = (m: { type: string; id?: unknown; [key: string]: unknown }) => {
   const text = JSON.stringify(m)
+  const eventId = m.type === "event" && typeof m.id === "string" ? m.id : undefined
+  if (eventId && tooDeep(text))
+    return pageEventResult(eventId, { accepted: false, reason: "too-large" })
   if (ready && current?.readyState === WebSocket.OPEN) {
-    current.send(text)
+    transmit(current, text, eventId)
     return
   }
   const size = new TextEncoder().encode(text).length
@@ -56,11 +73,18 @@ const send = (m: { type: string; id?: unknown; [key: string]: unknown }) => {
         ok: false,
         error: "Reconnection queue is full.",
       })
-    else dropped++
+    else {
+      dropped++
+      pageEventResult(eventId, null)
+    }
     return
   }
   queuedBytes += size
-  pending.push({ text, expires: m.type === "state" ? Date.now() + 15000 : Infinity })
+  pending.push({
+    text,
+    ...(eventId ? { eventId } : {}),
+    expires: m.type === "state" || eventId ? Date.now() + 15000 : Infinity,
+  })
 }
 function connect() {
   const url = new URL("_ws", location.href)
@@ -70,6 +94,10 @@ function connect() {
   const loads = new Map<string, { key: string; scope: string; rev: number; by: string }>()
   ws.addEventListener("message", (e) => {
     const m = JSON.parse(e.data)
+    if (m.type === "event.result") {
+      if (inflight.delete(m.id)) pageEventResult(m.id, m)
+      return
+    }
     if (m.type === "state.change" && m.load) {
       const id = "load:" + crypto.randomUUID()
       loads.set(id, m)
@@ -91,7 +119,8 @@ function connect() {
       statusLine.textContent = dropped ? `${dropped} events were dropped while reconnecting.` : ""
       dropped = 0
       if (frame?.getAttribute("src") === src) {
-        for (const item of pending) if (item.expires > Date.now()) ws.send(item.text)
+        for (const item of pending)
+          if (item.expires > Date.now()) transmit(ws, item.text, item.eventId)
         pending.length = 0
         queuedBytes = 0
         if (reconnect)
@@ -111,7 +140,7 @@ function connect() {
       detach = listenToPage(
         next,
         { secret: m.secret, page: m.page.id, id: m.page.id, title: m.page.title, url: "/" + src },
-        (body) => send({ type: "event", lasso: 1, ...JSON.parse(body) }),
+        (body, id) => send({ type: "event", id, lasso: 1, ...JSON.parse(body) }),
         (request) => {
           void queuePageState(request.frame, async () =>
             send({ ...JSON.parse(request.body), id: request.requestId, type: "state", lasso: 1 }),
@@ -126,6 +155,8 @@ function connect() {
   })
   ws.addEventListener("close", (e) => {
     ready = false
+    for (const id of inflight) pageEventResult(id, null)
+    inflight.clear()
     if (e.code === 4004) {
       location.reload()
       return

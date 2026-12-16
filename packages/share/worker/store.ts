@@ -335,9 +335,10 @@ export class Store {
     ip: string,
     block?: (key: string, until: number) => void,
   ) {
-    if (typeof m.name !== "string" || !eventName.test(m.name)) return
+    if (typeof m.name !== "string" || !eventName.test(m.name))
+      return { accepted: false, reason: "undeclared" } as const
     const checked = validatedEvent(config, m.name, m.data)
-    if (!checked.accepted) return
+    if (!checked.accepted) return checked
     const now = this.now(),
       limits: [string, number][] = [["event:" + viewer, 60]]
     if (who === "anonymous") limits.unshift(["event:all", 300], ["ip:" + ip, 120])
@@ -346,7 +347,7 @@ export class Store {
       block?.(hit.key, hit.until)
       if (this.overflow.has(hit.key)) {
         this.countBlocked(hit.key)
-        return
+        return { accepted: false, reason: "rate-limited" } as const
       }
       this.overflow.set(hit.key, 0)
       this.sql.exec(
@@ -356,10 +357,10 @@ export class Store {
         m.name,
         hit.until,
       )
-      return
+      return { accepted: false, reason: "rate-limited" } as const
     }
     this.touch(viewer)
-    return this.enqueue(who, m.name, checked.data, now)
+    return { accepted: true, event: this.enqueue(who, m.name, checked.data, now) } as const
   }
   flush() {
     const now = this.now()

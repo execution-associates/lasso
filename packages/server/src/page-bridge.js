@@ -6,7 +6,27 @@
   delete window.__lassoBridge
   const post = (payload) =>
     window.parent.postMessage({ lasso: 1, ...(secret ? { secret } : {}), ...payload }, "*")
-  const emit = (name, data) => post({ type: "event", name, data })
+  const events = new Map()
+  const emit = (name, data) =>
+    new Promise((resolve) => {
+      const id = `${documentId}:${++nextId}`
+      const finish = (result) => {
+        clearTimeout(timer)
+        events.delete(id)
+        resolve(
+          result.accepted === true
+            ? { accepted: true }
+            : { accepted: false, reason: result.reason },
+        )
+      }
+      const timer = setTimeout(() => finish({ reason: "timeout" }), 15000)
+      events.set(id, finish)
+      try {
+        post({ type: "event", id, name, data })
+      } catch {
+        finish({ reason: "too-large" })
+      }
+    })
   const changes = new Set()
   const pending = new Map()
   const latest = new Map()
@@ -215,6 +235,7 @@
   let hello
   const receive = ({ data }) => {
     if (data?.lasso !== 1 || (secret && data.secret !== secret)) return
+    if (data.type === "event.result") return events.get(data.id)?.(data)
     if (data.type === "state.result") return pending.get(data.id)?.(data)
     if (data.type === "state.change") {
       if (
@@ -282,7 +303,7 @@
               if (typeof value === "string") data.fields[name] = clip(value)
             }
           }
-          emit(rule.name, data)
+          post({ type: "event", name: rule.name, data })
         },
         true,
       )
