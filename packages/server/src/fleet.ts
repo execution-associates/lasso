@@ -1,6 +1,12 @@
 // The live list of terminals, kept from herdr-core's event stream and handed
 // to every watcher whole on each change.
-import type { DialogQuestion, Fleet, QueuedMessage, Terminal } from "@lasso/protocol"
+import type {
+  DialogQuestion,
+  Fleet,
+  PermissionDialog,
+  QueuedMessage,
+  Terminal,
+} from "@lasso/protocol"
 import { HcClient } from "./hc.ts"
 import { GitProjects, projectFromPath } from "./project-of.ts"
 
@@ -15,6 +21,14 @@ export class FleetWatch {
   private line = ""
   private flush: ReturnType<typeof setTimeout> | undefined
   private retryMs = 500
+  /**
+   * A permission dialog read off its screen, with the status it belongs to:
+   * its message and when it was reported, as two dialogs can share a message.
+   */
+  private readonly permissions = new Map<
+    string,
+    { msg: string; since: number | null; dialog: PermissionDialog }
+  >()
   /** A dialog's questions, read from its transcript, with the status message they belong to. */
   private readonly questions = new Map<
     string,
@@ -43,7 +57,13 @@ export class FleetWatch {
     const queued = this.queued()
     const terminals = [...this.records.values()]
       .map((raw) => {
-        const terminal = toTerminal(raw, this.questions.get(String(raw.address)), this.git)
+        const address = String(raw.address)
+        const terminal = toTerminal(
+          raw,
+          this.questions.get(address),
+          this.git,
+          this.permissions.get(address),
+        )
         const waiting = queued[terminal.address]
         return waiting && waiting.length > 0 ? { ...terminal, queued: waiting } : terminal
       })
@@ -59,6 +79,28 @@ export class FleetWatch {
     const known = this.questions.get(address)
     if (known?.msg === msg && JSON.stringify(known.questions) === JSON.stringify(questions)) return
     this.questions.set(address, { msg, questions })
+    this.changed()
+  }
+
+  /**
+   * Records the permission dialog a terminal is blocked on, as its screen
+   * showed it, for as long as its status is still the one reported at `since`
+   * with message `msg`.
+   */
+  describe(address: string, msg: string, since: number | null, dialog: PermissionDialog): void {
+    // A read that comes back after the status moved on is not about this dialog.
+    const raw = this.records.get(address)
+    const status = raw?.status as { msg?: string } | null | undefined
+    const statusMs = typeof raw?.status_ms === "number" ? raw.status_ms : null
+    if (status?.msg !== msg || statusMs !== since) return
+    const known = this.permissions.get(address)
+    if (
+      known?.msg === msg &&
+      known.since === since &&
+      JSON.stringify(known.dialog) === JSON.stringify(dialog)
+    )
+      return
+    this.permissions.set(address, { msg, since, dialog })
     this.changed()
   }
 
@@ -156,6 +198,7 @@ export class FleetWatch {
       case "removed":
         this.records.delete(address)
         this.questions.delete(address)
+        this.permissions.delete(address)
         break
       case "finished":
         if (current)
@@ -226,6 +269,7 @@ export function toTerminal(
   raw: Raw,
   dialog?: { msg: string; questions: ReadonlyArray<DialogQuestion> },
   git?: GitProjects,
+  permission?: { msg: string; since: number | null; dialog: PermissionDialog },
 ): Terminal {
   const status = raw.status as { state?: string; kind?: string | null; msg?: string } | null
   const foreground = raw.foreground as { name?: string; cwd?: string } | null
@@ -236,6 +280,13 @@ export function toTerminal(
     status?.state === "blocked" &&
     status.kind === "question" &&
     status.msg === dialog.msg
+  const statusMs = typeof raw.status_ms === "number" ? raw.status_ms : null
+  const shown =
+    permission !== undefined &&
+    status?.state === "blocked" &&
+    status.kind === "permission" &&
+    status.msg === permission.msg &&
+    statusMs === permission.since
   const cwd = foreground?.cwd ?? (typeof raw.cwd === "string" ? raw.cwd : null)
   const local = !address.includes("/")
   const project =
@@ -256,9 +307,10 @@ export function toTerminal(
           kind: status.kind ?? null,
           msg: status.msg ?? null,
           ...(asked ? { questions: dialog.questions } : {}),
+          ...(shown ? { permission: permission.dialog } : {}),
         }
       : null,
-    statusMs: typeof raw.status_ms === "number" ? raw.status_ms : null,
+    statusMs,
     turn: Number(raw.turn ?? 0),
     labels,
     cols: Number(raw.cols ?? 0),

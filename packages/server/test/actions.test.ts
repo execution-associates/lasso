@@ -2856,3 +2856,47 @@ test("archived resume stays live and bound when moving Pages fails", async () =>
   expect(await deps.parked.list()).toHaveLength(0)
   expect(registry.grants().some((g) => g.principal === "agent:t9")).toBe(true)
 })
+
+test("a permission is answered only while its screen shows the dialog the card showed", async () => {
+  const rule = "─".repeat(40)
+  const screenOf = (command: string) =>
+    [
+      rule,
+      " Bash command",
+      "   " + command,
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      "   2. No",
+    ].join("\n")
+  let screen = screenOf("rm -rf build")
+  const pressed: Array<unknown> = []
+  const { tool, terminals } = await world({
+    call: async <T>(method: string, params: Record<string, unknown>) => {
+      if (method === "terminal.read") return { text: screen } as T
+      if (method === "terminal.keys") pressed.push(params.keys)
+      return {} as T
+    },
+  })
+  const shown = { title: "Bash command", body: "  ls -la", question: "Do you want to proceed?" }
+  terminals.push(
+    terminal("t3", {
+      status: { state: "blocked", kind: "permission", msg: "permission prompt", permission: shown },
+    }),
+  )
+  // A later dialog under the same status: never answered for the one shown.
+  const refused = await tool("answer_permission", {
+    agent: "t3",
+    allow: true,
+    expect: "permission prompt",
+  })
+  expect(refused.error).toBe(true)
+  expect(pressed).toEqual([])
+  screen = screenOf("ls -la")
+  const allowed = await tool("answer_permission", {
+    agent: "t3",
+    allow: true,
+    expect: "permission prompt",
+  })
+  expect(allowed.error).not.toBe(true)
+  expect(pressed).toEqual([["1"]])
+})
