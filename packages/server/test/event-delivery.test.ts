@@ -749,9 +749,22 @@ test("shutdown restores a held draft before Enter times out without submitting a
   add("event")
   await pass()
   editor.text += " suffix"
+  await pass(1100)
   await delivery.stop()
   expect(editor.text).toBe("draft suffix")
   expect(queue.map((item) => item.line)).toEqual(["event"])
   expect(presses).toBe(1)
+  expect(logs).toHaveLength(0)
+})
+
+test("shutdown leaves a recent Enter alone and requeues its event", async () => {
+  const { add, pass, editor, deps, delivery, queue, logs } = setup()
+  editor.text = "draft"
+  deps.enter = async () => {}
+  add("event")
+  await pass()
+  await delivery.stop()
+  expect(editor.text).toBe("event")
+  expect(queue.map((item) => item.line)).toEqual(["event"])
   expect(logs).toHaveLength(0)
 })

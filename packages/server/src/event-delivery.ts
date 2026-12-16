@@ -400,7 +400,7 @@ export class EventDelivery {
       try {
         if (attempt) await (this.deps.sleep ?? Bun.sleep)(100 * attempt)
         if (!sameTerminal()) {
-          if (this.deps.active?.() === false) break
+          if (!this.stopped && this.deps.active?.() === false) break
           return await finish()
         }
         const current = await drafts.read(address, delivery)
@@ -408,6 +408,11 @@ export class EventDelivery {
         const expected = current.text
         const submission = owed.submitted
         if (submission && expected.startsWith(submission.text)) {
+          // Enter may still be in transit. Never put the draft in front of it.
+          if (this.stopped && this.now() < submission.deadline - enterWait + 1000) {
+            owed.requeue = submission.seqs
+            return await finish()
+          }
           if (!this.stopped && this.now() < submission.deadline) {
             waitingForEnter = true
             continue
@@ -448,7 +453,7 @@ export class EventDelivery {
         else if (!owed.saved || expected.startsWith(owed.saved)) return await finish()
         const text = owed.saved + rest
         if (!sameTerminal()) {
-          if (this.deps.active?.() === false) break
+          if (!this.stopped && this.deps.active?.() === false) break
           return await finish()
         }
         const reply = await drafts.write(
@@ -468,7 +473,7 @@ export class EventDelivery {
         // Bridge errors can include the prompt. Never log the exception.
       }
     }
-    if (!owed.delay && !waitingForEnter) {
+    if (!owed.delay && !waitingForEnter && (!this.stopped || sameTerminal())) {
       const log = this.deps.log ?? console.error
       log(
         `ERROR: could not restore the unsent draft in ${address}. Delivery paused until recovery.`,
