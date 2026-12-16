@@ -231,27 +231,41 @@ function registerPages(pi, url, terminal, sessionId) {
   )
 }
 
+const validDocRevision = ({ text, revision }) =>
+  (text === undefined && revision === undefined) || (Number.isSafeInteger(revision) && revision > 0)
+const docRevisionHint =
+  "Read the Doc first with read_doc and pass its positive integer revision with text"
+
 // DOC_TOOLS is embedded alongside this source by prepareOmpExtension.
 function registerDocs(pi, url, terminal) {
   const z = pi.zod
   for (const { name, description, inputSchema, method, path } of DOC_TOOLS) {
     const shape = {}
     for (const [key, field] of Object.entries(inputSchema.properties)) {
-      const schema = field.enum
+      let schema = field.enum
         ? z.enum(field.enum)
         : field.type === "integer"
           ? z.number()
           : z[field.type]()
+      if (field.type === "integer" && schema.int) {
+        schema = schema.int()
+        if (field.minimum && schema.min) schema = schema.min(field.minimum)
+      }
       shape[key] = inputSchema.required.includes(key) ? schema : schema.optional()
     }
+    const parameters = z.object(shape)
     pi.registerTool({
       name,
       label: name.replaceAll("_", " "),
       description,
-      parameters: z.object(shape),
+      parameters:
+        name === "update_doc" && parameters.refine
+          ? parameters.refine(validDocRevision, docRevisionHint)
+          : parameters,
       loadMode: "essential",
       ...(method === "GET" ? { approval: "read" } : {}),
       async execute(_id, params, signal) {
+        if (name === "update_doc" && !validDocRevision(params)) throw new Error(docRevisionHint)
         const id = String(params.id ?? "").trim()
         if (path.includes(":id") && !/^doc_[A-Za-z0-9_-]{1,64}$/.test(id))
           throw new Error("Expected a Doc id from list_docs")
@@ -263,7 +277,7 @@ function registerDocs(pi, url, terminal) {
           else fields[key] = params[key]
         }
         if (name === "create_doc" || name === "update_doc") fields.terminal = terminal
-        const timeout = AbortSignal.timeout(15000)
+        const timeout = AbortSignal.timeout(60000)
         const response = await fetch(target, {
           method,
           redirect: "error",

@@ -5,7 +5,7 @@ const title = { type: "string" }
 const text = { type: "string", description: "The whole Markdown document." }
 const at = { type: "integer", description: "Snapshot number from list_doc_history." }
 const markdown =
-  "Inline HTML stays literal text. Put images on separate lines, including ![Title](page:<id>)."
+  "Markdown is limited to 512 KiB and encoded Yjs state to 4 MiB. Inline HTML stays literal text. Separate images from text with blank lines, including ![Title](page:<id>)."
 
 function tool(
   name: string,
@@ -20,7 +20,13 @@ function tool(
     method,
     path,
     description,
-    inputSchema: { type: "object" as const, properties, required, additionalProperties: false },
+    inputSchema: {
+      type: "object" as const,
+      properties,
+      required,
+      ...(name === "update_doc" ? { dependentRequired: { text: ["revision"] } } : {}),
+      additionalProperties: false,
+    },
   }
 }
 
@@ -45,21 +51,30 @@ export const DOC_TOOLS = [
     "read_doc",
     "GET",
     "docs/:id",
-    "Read canonical Markdown and revision. Use at for a historical snapshot. Pass the live revision to update_doc.",
+    "Read canonical Markdown and revision. With at, revision identifies a historical snapshot and currentRevision identifies the live Doc. Use restore_doc to restore a snapshot.",
     { id, at },
   ),
   tool(
     "update_doc",
     "PATCH",
     "docs/:id",
-    `Rename a Doc or submit its whole Markdown with the revision from read_doc. Changes to separate blocks merge. On conflict, reapply your changes to the returned current text and retry with its revision. ${markdown}`,
-    { id, title, text, revision: { type: "integer" } },
+    `Rename a Doc or submit its whole Markdown. For text, read_doc first and supply its positive integer revision. A title alone needs no revision. Changes to separate blocks merge. On conflict, reapply your changes to the returned current text and retry with its revision. ${markdown}`,
+    {
+      id,
+      title,
+      text,
+      revision: {
+        type: "integer",
+        minimum: 1,
+        description: "Required with text. Read the live Doc first with read_doc.",
+      },
+    },
   ),
   tool(
     "delete_doc",
     "DELETE",
     "docs/:id",
-    "Delete a Doc. Use archive_doc to keep it accessible by id.",
+    "Permanently delete a Doc and its history. Use archive_doc to keep it accessible by id.",
   ),
   tool(
     "archive_doc",
@@ -90,6 +105,14 @@ export function docRequest(
   args: Record<string, unknown>,
   terminal: string | null,
 ) {
+  if (
+    spec.name === "update_doc" &&
+    (args.text !== undefined || args.revision !== undefined) &&
+    (!Number.isSafeInteger(args.revision) || Number(args.revision) < 1)
+  )
+    throw new Error(
+      "Read the Doc first with read_doc and pass its positive integer revision with text",
+    )
   const fields: Record<string, unknown> = {}
   const query: string[] = []
   for (const key of Object.keys(spec.inputSchema.properties)) {

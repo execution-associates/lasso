@@ -452,7 +452,9 @@ pass its own extended Image to `richExtensions` for a `page:` node view.
 
 Open `/ws/docs/<id>` on the same origin as `/api`. The local and Access
 listeners check the request before the upgrade. `doc-access.ts` gives the
-admitted owner `manage`. A peer with `view` can send awareness. Only `edit`
+admitted owner `manage` on the database owner. A process with `LASSO_RUNNER=0`
+serves persisted Docs read-only, advertises `view`, and refuses mutations.
+A peer with `view` can send awareness. Only `edit`
 and `manage` can submit document changes. The server sends JSON
 `{"type":"hello","level":"manage","revision":1}` with the actual level and
 revision, then a binary frame containing the full state. Each binary frame
@@ -472,7 +474,15 @@ starts with one byte, followed directly by the payload.
   `encodeAwarenessUpdate` and apply incoming bytes with `applyAwarenessUpdate`
   using the same origin guard. Announce local state on connection, clear it
   on departure and destroy the awareness instance on teardown. The server
-  only relays these frames. Peers expire stale presence locally.
+  caches each connection's awareness in memory, replays it to new peers and
+  announces removals when a peer leaves. Each socket may announce up to eight
+  client IDs, 16 KiB of state and 60 awareness updates per second. The server
+  drops updates above the rate limit.
+
+The maximum binary frame is 4 MiB plus the leading tag. Close codes include
+1009 for oversize, 1007 for malformed awareness, 1008 for duplicate client
+IDs, 1012 for an invalidated replica and 1013 for backpressure. Reconnect
+with a fresh replica on 1012 or 1013.
 
 Use one copy of Yjs 13.6.33 with y-protocols 1.0.7, Tiptap 3.35.2 and
 `@tiptap/y-tiptap` 3.3.2. The shared schema disables StarterKit undo/redo so
@@ -500,22 +510,32 @@ Single-Doc responses are `{doc}` with `id`, `kind`, `title`, `createdBy`,
 `owner`, `level`, `url`, canonical Markdown `text` and `revision`. The list
 returns `{docs}` with `excerpt` in place of `text` and `revision`. Every query
 word must occur in the title or body. `archived=true` selects only archived
-Docs, which remain accessible by id. Delete returns `{ok:true}` and keeps
-rows for history. History returns `{kind:"doc",snapshots:[{n,revision,by,at,reason}]}`
+Docs, which remain accessible by id. Delete returns `{ok:true}` and purges the Doc, its
+updates and snapshots. History returns `{kind:"doc",snapshots:[{n,revision,by,at,reason}]}`
 oldest first. Restore writes the snapshot's Markdown as a new edit.
 
-Submit the entire Markdown with the revision read. Omitting the revision
-uses the latest state. An identical projection leaves the body untouched.
+Historical reads include both the snapshot's `revision` and the live
+`currentRevision`. Use `restore_doc` to reinstate the snapshot. Every
+`update_doc` carrying `text` requires the positive integer `revision` from a
+live read, including when clearing the Doc. A rename alone needs no revision.
+An identical projection leaves the body untouched.
 `docs-merge.ts` aligns equal top-level blocks, preserving attributes such as
 image width. It reconciles changes on a fork at the supplied revision with
 `updateYFragment` and applies the transaction's update to the current state.
 Separate blocks merge. Two edits in one block, including a type change or
-deletion against an edit, conflict. A future revision or one older than the
+deletion against an edit, conflict. Replacing text with identical characters
+changes its Yjs items and also counts as an edit. A future revision or one older than the
 checkpoint also conflicts. HTTP 409 includes `{error,current:{text,revision}}`.
 Reapply the intended change to that text and retry with its revision.
 
-Markdown is limited to 4 MiB. Parsing runs in `docs-worker.ts` from 32 KiB
-upward. Empty input yields one empty paragraph. Inline HTML stays literal.
+Markdown is limited to 512 KiB and encoded Yjs state to 4 MiB. A richly
+formatted Doc can reach the binary limit first. Parsing runs before joining
+the Doc's edit queue. From 32 KiB, parsing, projection and reconciliation use
+`docs-worker.ts` with at most four concurrent workers. Retry a busy response.
+The store captures a revision under the Doc queue, releases it while the
+worker replays and reconciles, then checks the revision again before saving.
+If the state changes on all three attempts, read again after the 409.
+Empty input yields one empty paragraph. Inline HTML stays literal.
 Put images in their own blocks separated by blank lines. `![Title](page:<id>)`
 represents a Page reference. Data URIs are refused.
 
@@ -526,14 +546,25 @@ checkpoint and its revision), `doc_updates` (ordered bytea batches with lengths
 for each revision) and `doc_snapshots` (numbered canonical Markdown). `docs.ts`
 serializes work per Doc. Socket updates take effect immediately and flush in
 one transaction about every 300 ms, on last editor departure and on graceful
-shutdown. A crash can lose unflushed changes. Above 256 tail updates the
-store checkpoints all but the latest 128. Snapshot history survives compaction.
+shutdown. A crash can lose unflushed changes. Each save checks the persisted
+revision, checkpoint, generation and update tail in its transaction. A stale
+writer drops its replica, disconnects peers and reloads on the next read.
+The update tail keeps 30 minutes of edits up to 50,000 revisions. Compaction
+advances the binary checkpoint and trims only the covered part of the tail.
+
+Socket edits validate changed blocks. The server computes Markdown on demand
+and refreshes the stored projection and excerpt about every five seconds during
+continuous edits, at snapshot boundaries and on last editor departure. The
+list reads excerpts and filters by title and body in Postgres. Live edits
+supplement the persisted search results. History keeps all snapshots from
+the past day, then one per hour for a week and one per day thereafter, with
+a hard limit of 512 per Doc.
 Snapshots cover creation, restores, changed content before and after writes,
 five-minute intervals during editing and the last editor leaving.
 
 `DocStore.onChange((id, event) => ...)` returns an unsubscribe function.
 `event.by` identifies the writer, `origin` is `create`, `socket`, `api`,
-`restore` or `delete`, and `revision` names the state. Read
+`restore`, `delete` or `invalidate`, and `revision` names the state. Read
 `blocksOf(event.fragment)` synchronously. `source` identifies the sending
 socket for echo suppression. Agent authorship is metadata and grants no access.
 

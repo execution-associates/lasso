@@ -346,3 +346,18 @@ test("the shipped omp extension routes each Docs tool and attributes writes to t
     expect(posts.at(-1)).toEqual({ path: `/api/docs${path}`, method, body, terminal: "t77" })
   }
 })
+
+test("omp blocks text edits without an integer revision before sending a request", async () => {
+  const { posts, tools, ctx } = await boot({ text: "" })
+  const update = tools.get("update_doc")!
+  for (const revision of [undefined, 0, -1, 1.5])
+    await expect(
+      update.execute("id", { id: "doc_A", text: "", revision }, undefined, undefined, ctx),
+    ).rejects.toThrow(/read_doc/)
+  expect(posts).toHaveLength(0)
+  await update.execute("id", { id: "doc_A", title: "Rename" }, undefined, undefined, ctx)
+  expect(posts.at(-1)).toMatchObject({
+    method: "PATCH",
+    body: { title: "Rename", terminal: "t77" },
+  })
+})
