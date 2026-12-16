@@ -92,7 +92,9 @@ test("sessionMod checks the session config, reports a plugin once and always hon
     expect(await sessionMod(null)).toBeNull()
     expect(logs).toEqual(["lasso mod: enabled lasso@mine takes precedence"])
     env.LASSO_DEV_MOD_DIR = "/checkout/mod"
-    expect(await sessionMod(null)).toBe("/checkout/mod")
+    expect(await sessionMod(null)).toBeNull()
+    env.LASSO_DEV_MOD_DIR = root
+    expect(await sessionMod(null)).toBe(root)
     expect(logs).toHaveLength(1)
   } finally {
     await rm(config, { recursive: true })

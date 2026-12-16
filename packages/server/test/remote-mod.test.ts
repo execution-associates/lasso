@@ -43,7 +43,8 @@ test("concurrent starts publish one complete mod and a warm start only probes", 
     const [a, b] = await Promise.all([install("mini", root), install("mini", root)])
     expect(a).toBeTruthy()
     expect(a).toBe(b)
-    expect(await readdir(join(home, ".lasso/mod"))).toHaveLength(1)
+    expect(await readdir(join(home, ".lasso/mod"))).toHaveLength(2)
+    expect((await stat(join(home, ".lasso/mod/.install.lock"))).mode & 0o777).toBe(0o600)
     expect(await readFile(join(a!, "hooks/register.ts"))).toEqual(
       await readFile(join(root, "hooks/register.ts")),
     )
@@ -91,15 +92,18 @@ test("an enabled plugin on the target wins even on cache hits, and ambiguous rea
 
 test("a failed upload leaves the session free to start without a mod", async () => {
   const logs: string[] = []
+  let attempts = 0
   const install = remoteMod(
     async <T>(_: string, params: Record<string, unknown>) => {
+      attempts++
       if (params.input) throw new Error("offline")
-      return { code: 0, stdout: Buffer.from("lasso-mod-result:missing").toString("base64") } as T
+      return { code: 0, stdout: Buffer.from('lasso-mod-result:"missing"').toString("base64") } as T
     },
     (line) => logs.push(line),
   )
   expect(await install("mini", root)).toBeNull()
   expect(await install("mini", root)).toBeNull()
+  expect(attempts).toBe(2)
   expect(logs).toEqual(["lasso mod on mini: install failed"])
 })
 
@@ -159,7 +163,7 @@ test("staging is private, repairs partial targets and only expires abandoned tem
     expect(await install("mini", root)).toBe(dir)
     expect(await readdir(dir)).not.toContain("junk")
     expect(await readdir(join(dir, ".claude-plugin"))).toContain("plugin.json")
-    expect(await readdir(parent)).toHaveLength(3)
+    expect(await readdir(parent)).toHaveLength(4)
     expect(await readdir(parent)).toContain(".stage-live")
     expect(await readdir(parent)).toContain("a".repeat(64))
   } finally {
@@ -186,6 +190,78 @@ test("sessionMod checks the remote session's own config over its login profile a
     expect(logs).toEqual(["lasso mod on mini: enabled lasso@project takes precedence"])
     env.LASSO_DEV_MOD_DIR = root
     expect(await sessionMod("mini", dir)).toBe(path)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test("failures back off per machine, report changed reasons and reset on success", async () => {
+  let clock = 0
+  let calls = 0
+  let code: number | null = null
+  const logs: string[] = []
+  const install = remoteMod(
+    async <T>(_: string, params: Record<string, unknown>) => {
+      calls++
+      const digest = (params.argv as string[]).at(-3)
+      return {
+        code,
+        stdout: Buffer.from(
+          `lasso-mod-result:{"home":"/remote","path":"/remote/.lasso/mod/${digest}"}`,
+        ).toString("base64"),
+      } as T
+    },
+    (line) => logs.push(line),
+    () => clock,
+  )
+  expect(await install("mini", root)).toBeNull()
+  clock += 60_000
+  expect(await install("mini", root)).toBeNull()
+  expect(calls).toBe(1)
+  code = 0
+  expect(await install("other", root)).toBeTruthy()
+  clock += 120_000
+  code = 1
+  expect(await install("mini", root)).toBeNull()
+  expect(logs).toEqual(["lasso mod on mini: probe timed out", "lasso mod on mini: probe exited 1"])
+  clock += 180_000
+  expect(await install("mini", root)).toBeNull()
+  expect(logs).toHaveLength(2)
+  clock += 180_000
+  code = 0
+  expect(await install("mini", root)).toBeTruthy()
+  code = 1
+  expect(await install("mini", root)).toBeNull()
+  expect(logs).toHaveLength(3)
+  expect(calls).toBe(6)
+})
+
+test("a plugin key cannot inject a second result line and the response must match the reported home", async () => {
+  const home = await mkdtemp(join(tmpdir(), "mod-result-"))
+  try {
+    const { install, logs } = target(home)
+    const path = await install("mini", root)
+    expect(path).toBeTruthy()
+    const key = `lasso@odd\nlasso-mod-result:${JSON.stringify({ home, path })}`
+    await mkdir(join(home, "config/plugins"), { recursive: true })
+    await writeFile(
+      join(home, "config/plugins/installed_plugins.json"),
+      JSON.stringify({ plugins: { [key]: [{ scope: "user" }] } }),
+    )
+    expect(await install("mini", root)).toBeNull()
+    expect(logs).toEqual(["lasso mod on mini: enabled lasso plugin takes precedence"])
+    const invalid = remoteMod(
+      async <T>() =>
+        ({
+          code: 0,
+          stdout: Buffer.from(
+            `lasso-mod-result:${JSON.stringify({ home: "/other", path })}`,
+          ).toString("base64"),
+        }) as T,
+      (line) => logs.push(line),
+    )
+    expect(await invalid("mini", root)).toBeNull()
+    expect(logs.at(-1)).toBe("lasso mod on mini: invalid probe response")
   } finally {
     await rm(home, { recursive: true, force: true })
   }

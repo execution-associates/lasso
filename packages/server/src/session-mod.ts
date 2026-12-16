@@ -21,7 +21,6 @@ export function makeSessionMod(
   const reported = new Set<string>()
   return async (machine, config) => {
     const dev = env.LASSO_DEV_MOD_DIR
-    if (dev && machine === null) return dev
     const root =
       dev ||
       env.LASSO_MOD_DIR ||
@@ -30,6 +29,7 @@ export function makeSessionMod(
         : join(import.meta.dir, "../../../mod"))
     const manifest = await stat(join(root, ".claude-plugin", "plugin.json")).catch(() => null)
     if (!manifest?.isFile()) return null
+    if (dev && machine === null) return dev
     let dir: string | undefined
     try {
       if (!dev) dir = typeof config === "function" ? await config() : config

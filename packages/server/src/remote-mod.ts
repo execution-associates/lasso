@@ -43,7 +43,7 @@ import json, os, sys
 from pathlib import Path
 
 def result(value):
-    print('\n${marker}' + value)
+    print('\n${marker}' + json.dumps(value))
     sys.exit(0)
 
 def read(path):
@@ -83,7 +83,7 @@ if keys:
         enabled = {}
     for key in keys:
         if enabled.get(key) is not False:
-            result('plugin ' + key)
+            result({"plugin": key})
 
 digest = sys.argv[1]
 target = home / '.lasso' / 'mod' / digest
@@ -119,17 +119,21 @@ if not (target / manifest).is_file():
             sys.exit(1)
         # Serialize the recheck and replacement so a late writer cannot
         # move a concurrent winner's complete directory out of the way.
-        lock = os.open(target.parent, os.O_RDONLY)
+        lock = os.open(target.parent / '.install.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not (target / manifest).is_file():
             if os.path.lexists(target):
                 os.rename(target, Path(tmp) / 'incomplete')
             os.rename(ready, target)
-result(str(target))
+result({"home": str(home), "path": str(target)})
 `
 
-export function remoteMod(call: Call, log: (message: string) => void = console.warn) {
-  const failed = new Set<string>()
+export function remoteMod(
+  call: Call,
+  log: (message: string) => void = console.warn,
+  now: () => number = Date.now,
+) {
+  const failed = new Map<string, { retryAt: number; reason: string }>()
   const suppressed = new Set<string>()
   let cached: { root: string; pack: Awaited<ReturnType<typeof bundle>> } | undefined
   return async (
@@ -138,6 +142,8 @@ export function remoteMod(call: Call, log: (message: string) => void = console.w
     configDir?: string,
     dev = false,
   ): Promise<string | null> => {
+    const previous = failed.get(machine)
+    if (previous && previous.retryAt > now()) return null
     let reason = "could not package mod"
     try {
       if (cached?.root !== root || dev) cached = { root, pack: await bundle(root) }
@@ -164,16 +170,20 @@ export function remoteMod(call: Call, log: (message: string) => void = console.w
           throw new Error(reason)
         }
         reason = `invalid ${mode} response`
-        return Buffer.from(result.stdout ?? "", "base64")
+        const line = Buffer.from(result.stdout ?? "", "base64")
           .toString()
           .split(/\r?\n/)
           .findLast((line) => line.startsWith(marker))
           ?.slice(marker.length)
+        if (!line) throw new Error(reason)
+        return JSON.parse(line) as "missing" | { plugin?: unknown; home?: unknown; path?: unknown }
       }
       const found = await run("probe")
-      const path = found === "missing" ? await run("install") : found
-      if (path?.startsWith("plugin ")) {
-        const key = path.slice(7)
+      const reply = found === "missing" ? await run("install") : found
+      if (reply === "missing") throw new Error(reason)
+      if (typeof reply.plugin === "string") {
+        failed.delete(machine)
+        const key = reply.plugin
         if (!suppressed.has(machine)) {
           suppressed.add(machine)
           log(
@@ -182,14 +192,22 @@ export function remoteMod(call: Call, log: (message: string) => void = console.w
         }
         return null
       }
-      if (!path || !isAbsolute(path) || !path.endsWith(`/.lasso/mod/${digest}`))
+      const { home, path } = reply
+      if (
+        typeof home !== "string" ||
+        !isAbsolute(home) ||
+        /\p{Cc}/u.test(home) ||
+        join(home, ".") !== home ||
+        path !== join(home, ".lasso", "mod", digest)
+      )
         throw new Error(reason)
+      failed.delete(machine)
       return path
     } catch {
-      if (!failed.has(machine)) {
-        failed.add(machine)
+      if (failed.get(machine)?.reason !== reason) {
         log(`lasso mod on ${machine}: ${reason}`)
       }
+      failed.set(machine, { retryAt: now() + 3 * 60_000, reason })
       return null
     }
   }

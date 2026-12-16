@@ -614,7 +614,9 @@ test("a remote bot selects its mod using its own fnox config on start and restar
       const digest = (params.argv as string[]).at(-3)
       return {
         code: 0,
-        stdout: Buffer.from(`lasso-mod-result:/remote/.lasso/mod/${digest}`).toString("base64"),
+        stdout: Buffer.from(
+          `lasso-mod-result:{"home":"/remote","path":"/remote/.lasso/mod/${digest}"}`,
+        ).toString("base64"),
       } as T
     },
     { LASSO_MOD_DIR: `${import.meta.dir}/../../../mod` },
