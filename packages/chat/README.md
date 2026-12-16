@@ -18,7 +18,7 @@ architecture and the rules its code keeps.
   Settings › Server's Administrator in chat, `LASSO_ADMIN_PERSON`, when several do), else made. Lasso calls in on a device
   of theirs labelled `lasso` (`lasso_admin_device`), whose token nobody holds.
 - What a bot reaches with its own token (`/relay/v1`, `/bot/v1`,
-  `/hooks/jobs/<id>`, and `/mcp` when the bearer is a bot token) is served on
+  `/hooks/jobs/<id>`, `/hooks/bots/<bot>`, and `/mcp` when the bearer is a bot token) is served on
   lasso's local listener and on its bots listener (`LASSO_LISTEN_BOTS`), the
   only port forwarded into a bot's sandbox, which serves nothing else. `/mcp`
   with any other credential is lasso's own agent tools.
@@ -360,6 +360,31 @@ them when changing the code they name.
   `replaced`), its unconfirmed events are queued again by the next claim, and
   it asks again only after 30 s. Any session with the bot's token may still
   call tools.
+- **Only the bot's own terminal holds its events.** The relay names its
+  terminal (`Lasso-Chat-Relay-Terminal`, its `$HC_TERMINAL_ID`), and lasso
+  says which terminal the bot runs in (`botTerminal`). A relay in another
+  terminal, or in none (a session started over ssh), is a second Claude Code
+  session in the bot's folder, such as a fork started by hand: it loaded the
+  bot's .mcp.json, relay and all, but not its channel, so what it was handed
+  would be acked and never seen. Its stream is closed with `not_bot_session`
+  before it can take over. While lasso cannot tell where the bot runs
+  (herdr-core not reached yet) it is closed with `terminal_unknown` and the
+  relay asks again in 3 s. A relay older than protocol 1.1 names no terminal
+  and is let through, as is any relay of a bot that runs in no terminal lasso
+  knows. A `claude -p` the bot runs inside its own terminal shares its
+  terminal and is not told apart. The check is on the relay's stream only;
+  `/mcp`'s stream and the Bot API's claim, which bots without a relay use, do
+  not make it.
+- **What the bot's other servers push reaches it once.** `POST
+  /hooks/bots/<bot>` with the bot's token takes `{content, source, id, meta}`
+  from its Gmail, Mattermost or hotline server and queues an `external`
+  event, unique on `(bot, source, id)`: every session that loaded the server
+  pushes the same event, the first is `queued` and the rest are `duplicate`.
+  The session sees it as `event="external" origin="<source>"` with the
+  server's meta beside it; a meta key chat's own events use (`is_owner`,
+  `reply_token`, `person` and the rest) is kept as `src_<key>`. An id must
+  stay unique for its source for good: one used again within the 30 days the
+  row is kept is answered `duplicate` and never delivered.
 - **A relay of another major protocol is refused where the bot can read it.**
   `Lasso-Chat-Relay-Protocol` is `major.minor` (`RELAY_PROTOCOL` in `relay.ts`,
   `protocol` in `relay/relay.go`). The same major is accepted whatever the
