@@ -25,7 +25,7 @@ import { agentRoute, href, parkedRoute } from "../routes.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
 import { doneAskRoute, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
-import { countWord, Mark, MoreButton, NewAgentButton, NewTerminalButton } from "../ui.ts"
+import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
 import { Skeleton } from "../ui/Loading.ts"
@@ -187,6 +187,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
         MoreButton(h, `More for ${parked.title}`, menuAt(`parked:${parked.id}`), "row-more"),
       ],
       inset: "page",
+      wide: true,
       context: menuAt(`parked:${parked.id}`),
     })
   }
@@ -219,6 +220,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
     meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
     actions: [back],
     inset: "page",
+    wide: true,
   })
 }
 
@@ -404,7 +406,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         label: "Pinned",
         items: pinned.map((one) => StripPin(h, model, one, { kind: "now" }, "now")),
       },
-      controls: [NewTerminalButton(h, model.tip, "now"), NewAgentButton(h, model.tip, "now")],
+      controls: [NewAgentButton(h, model.tip, "now")],
     }),
     // With a calendar set up, one row: the next meeting (what is pinned is the
     // sidebar's on a wide screen; a phone has both in its app bar, above).
