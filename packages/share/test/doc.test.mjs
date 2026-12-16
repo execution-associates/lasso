@@ -132,7 +132,7 @@ test("Doc role changes, removal and global signout close active sessions immedia
   assert.equal(await sockets(), 2)
   assert.equal(
     (await x.api("doc", "access", { ...config, people: { [email]: "view" } })).status,
-    204,
+    200,
   )
   assert.equal(await sockets(), 0)
   await guest(cookie, "view")

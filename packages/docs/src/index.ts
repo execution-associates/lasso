@@ -109,6 +109,11 @@ export function validateBlocks(nodes: Y.XmlElement[]) {
 
 export { validPresence, stampGuestAwareness } from "./presence.ts"
 
+/** The Doc protocol between lasso and its share Worker. The Worker reports it
+ * when it accepts a Doc's access; lasso shares a Doc only through a Worker
+ * that reports exactly the version built into it. */
+export const docShareProtocol = 1
+
 const utf8 = new TextEncoder()
 const maxState = 4 * 1024 * 1024
 const maxText = 512 * 1024

@@ -62,6 +62,8 @@ export const shareErrors = {
   enterToken: "Enter a token.",
   label: "Choose an account and enter a label.",
   doc: "Choose an existing Doc.",
+  workerOutdated:
+    "The sharing Worker can’t serve Docs and lasso couldn’t update it. Select Update Worker in Settings › Cloudflare, then share again.",
   docsReadOnly:
     "Docs are read-only on this server. Change a Doc’s sharing on the lasso that runs your Docs.",
   page: "Choose a Page.",

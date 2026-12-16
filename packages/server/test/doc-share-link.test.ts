@@ -403,3 +403,45 @@ test("Doc sharing changes only on the Docs writer, and the relay follows every c
     return !!now && now !== before
   })
 })
+
+test("lasso upgrades its own Worker that predates Docs before it invites anyone or reports live", async () => {
+  const { db, shares, mail, calls } = await harness()
+  const docs = (shares.docs = new DocStore(db))
+  shares.docSockets = new DocSockets(docs, ownerAccess)
+  cleanups.push(async () => {
+    shares.close()
+    await docs.close()
+  })
+  const uploads = () => calls.filter((c) => /^PUT .*\/workers\/scripts\/lasso-share-/.test(c)).length
+  // The deployed Worker accepts a Doc's access but cannot serve it, until lasso
+  // uploads its own bundle again.
+  let outdated = () => uploads() < 2
+  const internals = shares as unknown as {
+    edgeFor: (slug: string, host: string, key: string) => Edge
+  }
+  const edgeFor = internals.edgeFor
+  internals.edgeFor = (...args) => {
+    const edge = edgeFor(...args)
+    const post = edge.post.bind(edge)
+    edge.post = (async (action: string, input?: object) => {
+      const reply = await post(action, input)
+      return action === "access" && outdated() ? null : reply
+    }) as Edge["post"]
+    return edge
+  }
+  const { id } = await docs.create({ title: "Draft", text: "Start", by: "owner" })
+  expect(uploads()).toBe(1)
+  await shares.save(docScope, id, { host, visibility: "people", people: { [email]: "edit" } })
+  expect((await shares.list(docScope, undefined, id))[0]).toMatchObject({ status: "live" })
+  expect(uploads()).toBe(2)
+  expect(await mail()).toHaveLength(1)
+  // A Worker that still cannot serve Docs is never reported live.
+  outdated = () => true
+  const { id: other } = await docs.create({ title: "Other", text: "Start", by: "owner" })
+  await shares.save(docScope, other, { host, visibility: "people", people: { [second]: "edit" } })
+  expect((await shares.list(docScope, undefined, other))[0]).toMatchObject({
+    status: "failed",
+    error: shareErrors.workerOutdated,
+  })
+  expect(await mail()).toHaveLength(1)
+})

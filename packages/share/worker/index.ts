@@ -1,4 +1,5 @@
 import { DocRoom } from "./doc-room.ts"
+import { docShareProtocol } from "@lasso/docs"
 import { docShell } from "./doc-shell.ts"
 import { tooDeep } from "../depth.ts"
 import { DurableObject } from "cloudflare:workers"
@@ -211,6 +212,8 @@ export class Share extends DurableObject<Env> {
           if (this.room) this.room.access()
           else this.each(() => {})
           this.presence()
+          // Lasso shares a Doc only once its Worker confirms it speaks Docs.
+          if (this.room) return Response.json({ protocol: docShareProtocol })
           break
         }
         case "invite":

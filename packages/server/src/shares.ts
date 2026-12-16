@@ -2,6 +2,7 @@ import type { DocStore } from "./docs.ts"
 import type { DocSockets } from "./docs-socket.ts"
 import { DocShareLink } from "./doc-share-link.ts"
 import { failure } from "./share-error.ts"
+import { docShareProtocol } from "@lasso/docs"
 import { shareErrors, shareErrorText } from "@lasso/protocol"
 import type { Db } from "@lasso/chat-server/pg"
 import type { PageState } from "./page-state.ts"
@@ -339,7 +340,24 @@ export class Shares {
         ))
       )
         return
-      await this.access(r, edge, titleOf(source))
+      if (!(await this.access(r, edge, titleOf(source))) && r.page === docScope) {
+        // A Worker deployed before Docs accepts a Doc's access but serves only
+        // the Page shell. Upgrade lasso's own Worker (setup checks INSTALL_ID)
+        // and ask again. Page shares on it keep their storage through the update.
+        try {
+          await setup(
+            this.db,
+            this.accounts,
+            account,
+            r.host,
+            r.host.startsWith("share.") ? null : r.slug,
+          )
+        } catch (e) {
+          const known = failure(e)
+          throw Error(known === shareErrors.unknown ? shareErrors.workerOutdated : known)
+        }
+        if (!(await this.access(r, edge, titleOf(source)))) throw Error(shareErrors.workerOutdated)
+      }
       // A delete can overtake a slow first access request. Compensate for a late creation.
       if (!(await this.db.get("SELECT 1 FROM shares WHERE slug=? AND status<>'deleting'", slug))) {
         await edge.post("delete")
@@ -362,9 +380,10 @@ export class Shares {
       )
     })
   }
+  /** True when the Worker confirms it speaks this lasso's Doc protocol. */
   private async access(r: Row, edge: Edge, title: string) {
     const { visibility, people, anonymousWrite } = config(r)
-    await edge.post("access", {
+    const reply = await edge.post<{ protocol?: unknown } | null>("access", {
       base: base(r),
       ...(r.page === docScope ? { kind: "doc" } : {}),
       title,
@@ -373,6 +392,7 @@ export class Shares {
       people,
       anonymousWrite,
     })
+    return reply?.protocol === docShareProtocol
   }
   private async stamp(s: Source) {
     const host = s.host ?? null
