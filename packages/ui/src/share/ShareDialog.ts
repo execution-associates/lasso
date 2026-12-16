@@ -54,7 +54,7 @@ export const ShareMessage = UiSchema.TaggedEnum({
   Refreshed: { data: Data },
   Close: {},
   Loaded: { data: Data },
-  Fail: { error: S },
+  Fail: { error: S, refresh: Schema.optionalKey(B) },
   Change: { field: S, value: S },
   Permission: { email: S, value: S },
   Toggle: { field: Schema.Literals(["anonymousWrite", "pushAnonymous"]) },
@@ -93,6 +93,7 @@ export const loadShares = Command.make(
       )
       if (!answer.ok)
         return M.Fail({
+          refresh: input.action === "refresh",
           error: answer.status === 0 ? shareErrors.offline : shareErrorText(answer.reason),
         })
       try {
@@ -100,7 +101,7 @@ export const loadShares = Command.make(
           data: Schema.decodeUnknownSync(Data)(answer.body),
         })
       } catch {
-        return M.Fail({ error: shareErrors.settings })
+        return M.Fail({ error: shareErrors.settings, refresh: input.action === "refresh" })
       }
     }),
 )
@@ -141,6 +142,7 @@ export const ShareDialog = Html.component({
   model: Schema.Struct({
     open: B,
     busy: S,
+    refreshing: B,
     error: S,
     copied: B,
     email: S,
@@ -154,6 +156,7 @@ export const ShareDialog = Html.component({
     $.set({
       open: false,
       busy: "load",
+      refreshing: false,
       error: "",
       copied: false,
       email: "",
@@ -164,9 +167,9 @@ export const ShareDialog = Html.component({
     }).run(loadShares.make({ page: $.props.page, id: $.props.id, action: "load", config: blank })),
   update: {
     Refresh: ($) =>
-      $.props.address || $.model.busy
+      $.props.address || $.model.busy || $.model.refreshing
         ? $.model
-        : $.run(
+        : $.evolve({ refreshing: true }).run(
             loadShares.make({
               page: $.props.page,
               id: $.props.id,
@@ -175,13 +178,15 @@ export const ShareDialog = Html.component({
             }),
           ),
     Refreshed: ($, { data }) => {
-      if ($.model.busy) return $.model
-      if (!$.model.open) return $.evolve({ data, error: "" })
+      // A save supersedes a poll even if its response arrives first.
+      if (!$.model.refreshing) return $.model
+      if (!$.model.open) return $.evolve({ data, refreshing: false, error: "" })
       const prior = $.model.data?.shares.find((r) => r.id === $.props.id),
         current = data.shares.find((r) => r.id === $.props.id)
       if (current?.revision !== prior?.revision)
         return $.evolve({
           data,
+          refreshing: false,
           draft: initialDraft(data, $.props.id),
           email: "",
           subdomain: "",
@@ -189,6 +194,7 @@ export const ShareDialog = Html.component({
         })
       return $.evolve({
         data,
+        refreshing: false,
         error: current?.error ?? data.failures?.find((r) => r.page_id === $.props.id)?.reason ?? "",
       })
     },
@@ -196,7 +202,7 @@ export const ShareDialog = Html.component({
       const { data, busy } = $.model
       if (busy) return $.evolve({ open: true })
       if (!data)
-        return $.evolve({ open: true, busy: "load", error: "" }).run(
+        return $.evolve({ open: true, busy: "load", refreshing: false, error: "" }).run(
           loadShares.make({ page: $.props.page, id: $.props.id, action: "load", config: blank }),
         )
       return $.evolve({
@@ -212,7 +218,8 @@ export const ShareDialog = Html.component({
       })
     },
     Close: ($) => $.evolve({ open: false }),
-    Fail: ($, { error }) => $.evolve({ busy: "", error }),
+    Fail: ($, { error, refresh }) =>
+      refresh && !$.model.refreshing ? $.model : $.evolve({ busy: "", refreshing: false, error }),
     Loaded: ($, { data }) => {
       const current = data.shares.find((r) => r.id === $.props.id)
       return $.evolve({
@@ -259,7 +266,7 @@ export const ShareDialog = Html.component({
         people,
         host: subdomain.trim() ? subdomain.trim().toLowerCase() + "." + zone : draft.host,
       }
-      return $.evolve({ busy: action + (email ?? ""), error: "" }).run(
+      return $.evolve({ busy: action + (email ?? ""), refreshing: false, error: "" }).run(
         loadShares.make({
           page: $.props.page,
           id: $.props.id,
@@ -270,7 +277,7 @@ export const ShareDialog = Html.component({
         }),
       )
     },
-    Copy: ($, { url }) => $.evolve({ busy: "copy" }).run(Copy.make({ url })),
+    Copy: ($, { url }) => $.evolve({ busy: "copy", refreshing: false }).run(Copy.make({ url })),
     Copied: ($) => $.evolve({ copied: true, busy: "" }),
   },
   subscriptions: () => [
@@ -294,7 +301,7 @@ export const ShareDialog = Html.component({
       .children("Settings › Cloudflare")
     const permission = (role: string, email?: string) =>
       h.select
-        .class(fieldClass("w-28 flex-none"))
+        .class(fieldClass("max-w-28 flex-none"))
         .attr("aria-label", email ? `Permission for ${email}` : "Permission")
         .value(role)
         .disabled(busy)
@@ -429,10 +436,12 @@ export const ShareDialog = Html.component({
                               const button = Button(h, {
                                 label,
                                 pressed: d.visibility === label.toLowerCase(),
-                              }).on(
-                                "click",
-                                M.Change({ field: "visibility", value: label.toLowerCase() }),
-                              )
+                              })
+                                .disabled(busy)
+                                .on(
+                                  "click",
+                                  M.Change({ field: "visibility", value: label.toLowerCase() }),
+                                )
                               return d.visibility !== "people" &&
                                 d.visibility === label.toLowerCase()
                                 ? dialog.initialFocus(button)
@@ -462,6 +471,7 @@ export const ShareDialog = Html.component({
                             .children(
                               (d.visibility === "people" ? dialog.initialFocus(h.input) : h.input)
                                 .class(fieldClass())
+                                .disabled(busy)
                                 .attr("type", "email")
                                 .attr("aria-label", "Email")
                                 .attr("placeholder", "Email address")
@@ -516,12 +526,14 @@ export const ShareDialog = Html.component({
                           Switch(h, {
                             label: "Allow anonymous edits",
                             hint: "A stranger can change or delete shared data.",
+                            disabled: busy,
                             on: d.anonymousWrite,
                             message: M.Toggle({ field: "anonymousWrite" }),
                           }),
                           Switch(h, {
                             label: "Send anonymous events to the agent",
                             hint: "A stranger can put text directly into the agent’s session.",
+                            disabled: busy,
                             on: d.pushAnonymous,
                             message: M.Toggle({ field: "pushAnonymous" }),
                           }),
@@ -532,6 +544,7 @@ export const ShareDialog = Html.component({
                             "Account and host",
                             h.select
                               .class(fieldClass())
+                              .disabled(busy)
                               .value(d.host)
                               .on("change", ({ value }) => M.Change({ field: "host", value }))
                               .children(
@@ -550,6 +563,7 @@ export const ShareDialog = Html.component({
                                 .class(fieldClass())
                                 .attr("placeholder", "Optional subdomain")
                                 .attr("aria-label", "Dedicated subdomain")
+                                .disabled(busy)
                                 .value(m.subdomain)
                                 .on("input", ({ value }) =>
                                   M.Change({ field: "subdomain", value }),

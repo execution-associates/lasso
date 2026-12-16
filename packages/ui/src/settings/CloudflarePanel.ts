@@ -247,6 +247,7 @@ export const CloudflarePanel = Html.component({
                 "Add or update a sharing token",
                 h.input
                   .class(fieldClass())
+                  .disabled(!!m.busy)
                   .attr("type", "password")
                   .attr("autocomplete", "new-password")
                   .attr("placeholder", "API token, op://… or env:NAME")
@@ -258,6 +259,7 @@ export const CloudflarePanel = Html.component({
                   h.select
                     .class(fieldClass())
                     .attr("aria-label", "Account")
+                    .disabled(!!m.busy)
                     .value(m.id)
                     .on("change", ({ value }) => M.Edit({ field: "id", value }))
                     .children(
@@ -268,6 +270,7 @@ export const CloudflarePanel = Html.component({
                   h.input
                     .class(fieldClass())
                     .attr("aria-label", "Label")
+                    .disabled(!!m.busy)
                     .value(m.label)
                     .on("input", ({ value }) => M.Edit({ field: "label", value })),
                 ),
