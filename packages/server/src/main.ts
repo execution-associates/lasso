@@ -23,6 +23,7 @@ import { actionTools, apiSegments, chatTools, type LassoAction, serveAction } fr
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskOrphans } from "./ask-orphans.ts"
+import { AskViews } from "./ask-views.ts"
 import {
   agentAskTools,
   type AgentAskDeps,
@@ -447,6 +448,7 @@ const agentAsks = new AgentAsks(store, {
 })
 const agentAskDeps: AgentAskDeps = {
   asks: agentAsks,
+  views: new AskViews(),
   terminals: () => fleet.snapshot().terminals,
   filed: (id) => {
     if (!runner.held()) return

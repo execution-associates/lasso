@@ -475,3 +475,35 @@ describe("a chat a reply arrives in", () => {
       if (before.has(text)) expect(place).toBe(before.get(text))
   })
 })
+
+describe("plan mode's plan", () => {
+  it("comes from its plan file when ExitPlanMode is called with no input", () => {
+    const path = "/home/me/.claude/plans/a-plan.md"
+    const events = chatOfRecords([
+      assistant({
+        type: "tool_use",
+        id: "w",
+        name: "Write",
+        input: { file_path: path, content: "# Plan\n\n1. Old" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "w", content: "File created" }]),
+      assistant({
+        type: "tool_use",
+        id: "e",
+        name: "Edit",
+        input: { file_path: path, old_string: "1. Old", new_string: "1. New" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "e", content: "ok" }]),
+      assistant({ type: "tool_use", id: "x", name: "ExitPlanMode", input: {} }),
+    ])
+    const exit = events.find((event) => event.name === "ExitPlanMode")
+    expect(JSON.parse(exit?.input ?? "{}")).toEqual({ plan: "# Plan\n\n1. New" })
+  })
+
+  it("keeps the plan ExitPlanMode was given", () => {
+    const events = chatOfRecords([
+      assistant({ type: "tool_use", id: "x", name: "ExitPlanMode", input: { plan: "# Given" } }),
+    ])
+    expect(JSON.parse(events[0]?.input ?? "{}")).toEqual({ plan: "# Given" })
+  })
+})

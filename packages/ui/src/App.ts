@@ -17,10 +17,11 @@ import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
+import { keepAsksViewed } from "./domain/asksViewed.ts"
 import { isDesktop, keepDesktopNotices, noticeKey, noticesOf } from "./desktop.ts"
 import { doneItems } from "./domain/done.ts"
 import { AgentView } from "./agent/Agent.ts"
-import { askPage, paneShown, paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
+import { askPage, asksOnScreen, paneShown, paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
 import { Screen } from "./agent/Screen.ts"
 import { BotChat, BotPage } from "./bot/Bot.ts"
 import {
@@ -4258,6 +4259,13 @@ export const App = Html.component({
     Subscription.make("open-file", "live", () => openFileAsks),
     Subscription.make("themes", "live", () => themeChanges),
     Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
+    // The agent whose asks the pane shows keeps its terminal's ask band to one line.
+    (() => {
+      const terminal = asksOnScreen(model, panePage(model))
+      return terminal !== undefined
+        ? Subscription.make("asks-viewed", terminal, (address) => keepAsksViewed(address))
+        : false
+    })(),
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
     // In the desktop app, the Inbox raises native notifications (desktop.ts).
