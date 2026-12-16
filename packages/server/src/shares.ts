@@ -467,7 +467,8 @@ export class Shares {
         .filter(Boolean)
         .join("\n")
       if (why.length > 7900) throw new ActionError(shareErrors.limit)
-      const { ask } = await this.asks.create(asker, {
+      const { ask, created } = await this.asks.create(asker, {
+        dedupe_key: "share:" + digest(JSON.stringify([owner, page, id])),
         question: `Share ${titleOf(source)} on ${c.host}?`,
         why,
         options: [
@@ -476,6 +477,8 @@ export class Shares {
         ],
         allow_other: false,
       })
+      // An existing approval must retain exactly the options the person saw.
+      if (!created) return { ask_id: ask.id }
       await this.db.tx(async () => {
         await this.db.run(
           "UPDATE share_requests SET superseded=1 WHERE page=? AND page_id=?",
