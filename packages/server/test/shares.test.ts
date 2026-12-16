@@ -198,6 +198,7 @@ test("cleanup marks every share first and retries individual failures without bl
   expect(await db.all("SELECT slug,status,attempts FROM shares")).toEqual([
     { slug: "other", status: "deleting", attempts: 1 },
   ])
+  expect((await db.get<{ revision: string }>("SELECT revision FROM shares"))?.revision).toBeTruthy()
   await shares.tick()
   await shares.drain()
   expect((await db.get<{ attempts: number }>("SELECT attempts FROM shares"))?.attempts).toBe(1)

@@ -511,7 +511,13 @@ export class Shares {
             )))
         )
           throw Error(shareErrors.stale)
-        if ((await this.row(page, id))?.revision !== old?.revision) throw Error(shareErrors.refresh)
+        const current = await this.db.get<Row>(
+          select + " WHERE page=? AND page_id=? FOR UPDATE",
+          page,
+          id,
+        )
+        if (current?.status === "deleting") throw Error(shareErrors.deleting)
+        if (current?.revision !== old?.revision) throw Error(shareErrors.refresh)
         await this.db.run(
           `INSERT INTO shares(slug,page,page_id,account,host,config,generation,source,owner_ref,revision,local_setup) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET config=excluded.config,generation=excluded.generation,status='pending',error=NULL,revision=excluded.revision,local_setup=excluded.local_setup,attempts=0,retry_at=0`,
           slug,
@@ -640,7 +646,7 @@ export class Shares {
         ref,
       )
       const rows = await this.db.all<Row>(
-        `UPDATE shares SET status='deleting',generation=slug||'-delete',retry_at=0 WHERE page=? AND (?::text IS NULL OR page_id=?) AND (?::text IS NULL OR owner_ref=?) RETURNING *,page_id AS id`,
+        `UPDATE shares SET status='deleting',revision=gen_random_uuid()::text,generation=slug||'-delete',retry_at=0 WHERE page=? AND (?::text IS NULL OR page_id=?) AND (?::text IS NULL OR owner_ref=?) RETURNING *,page_id AS id`,
         page,
         id,
         id,
