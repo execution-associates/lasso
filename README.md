@@ -167,6 +167,13 @@ machine or your tailnet); it asks which on first launch.
 - Windows: [Lasso-windows-x64-setup.exe](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-windows-x64-setup.exe) (not yet signed: SmartScreen asks once)
 - Linux: [AppImage](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-x86_64.AppImage) or [.deb](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-amd64.deb)
 
+### The iPhone app
+
+Lasso for iPhone (`mobile/`) is the same window on your lasso, built for
+TestFlight: it asks which lasso to open on first launch and opens it from then
+on, and its icon's Switch Server quick action picks another. It does not
+notify yet. Building and signing it: [The iPhone app](docs/development.md#the-iphone-app).
+
 ### Streaming Chat: the tap
 
 Claude Code writes a reply to its transcript only once the reply is whole, so

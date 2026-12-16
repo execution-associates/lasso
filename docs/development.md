@@ -15,6 +15,8 @@ granted to each caller.
   server's Web Push and the desktop app alike.
 - `desktop`: the desktop app (Tauri 2, Rust in `src-tauri`), a window on a
   lasso server; see [The desktop app](#the-desktop-app).
+- `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
+  on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It
   uses the Claude Agent SDK for agents on API credits and the MCP SDK for
   upstream OAuth.
@@ -853,6 +855,101 @@ Rust, WebKitGTK). Releases:
   `Lasso-<version>.dmg`, `Lasso.dmg` and the update archive, and adds the
   Mac to the release's `latest.json` once it names Windows and Linux. The wrap skill runs it. No GitHub
   runner reaches the Mac: the repository is public.
+
+## The iPhone app
+
+`mobile/` is a Capacitor app for iPhone that does what the desktop app does
+there: it shows a lasso server's own UI. Its only page is
+`mobile/connect/index.html`, the desktop's connect page at phone size (16 px
+fields, so iOS never zooms): it asks which lasso to open, under the
+desktop's rules (`https`, or `http` on loopback, `.local` or the tailnet),
+remembers the recent ones in `UserDefaults` and opens the last one at launch.
+The app record in App Store Connect is **Lasso Bots** (bundle
+`com.orangecountyai.Lasso.ios`, Apple ID `6832812337`; the name Lasso was
+taken), and its home-screen name is Lasso.
+
+- **The shell** (`ios/App/App`). `Shell.swift` puts Capacitor's web view below
+  the status bar and down to the bottom edge, as iOS lays out lasso's Home
+  Screen web app (status bar style `default`), so the UI's safe-area padding
+  and its keyboard handling work unchanged; the web view is not resized for the
+  keyboard, as in Safari. The status bar's strip, and what shows behind the
+  keyboard, take the page's `theme-color` (KVO on `WKWebView.themeColor`), with
+  light or dark status bar text to match. A server that does not load at all
+  (no network, a wrong address, lasso down) returns to the connect page,
+  which says so.
+- **The plugin** (`LassoShellPlugin.swift`, `LassoShell` in JavaScript):
+  `servers`, `connect` and `forget`, as the desktop's commands, answered only
+  for the bundled page. It also decides where a navigation goes: the server
+  and anything a redirect reaches (Cloudflare Access, its identity provider)
+  stay in the app; a new window, a non-web scheme, or a link tapped on lasso's
+  page that leaves the server opens in Safari. The web view appends a Safari
+  user agent (`appendUserAgent` in `capacitor.config.json`) so identity
+  providers do not refuse it as an embedded view.
+- **From outside.** `lasso://<path>` opens that path on the current server
+  (`onServer`, as the desktop's `on_server`). The icon's **Switch Server**
+  quick action returns to the connect page.
+- **Not yet.** No notifications: a web view has no Web Push, and native push
+  needs the server to send APNs.
+- **Version.** `release-ios.sh` sets `MARKETING_VERSION` from `package.json`
+  and the build number from the UTC time (`YYYYMMDDHHMM`), on the command line.
+
+```sh
+mise run mobile:dev        # a Debug build in minime's simulator, opened there
+mise run mobile:test       # the UI tests (mobile/ios/UITests) on that simulator
+LASSO_TEST_SERVER=<tailnet address> mise run mobile:test   # also opens a real lasso (mise run dev serves one)
+mise run mobile:release    # build, sign, upload to TestFlight, wait until Apple has processed it
+mobile/scripts/publish-ios.sh --no-upload   # a signed archive only
+mobile/scripts/publish-ios.sh builds        # the app's recent builds and their state
+```
+
+Capacitor's packages and `cap sync` run on the Mac, which builds: the sync
+copies `package.json` and `mobile/` to minime
+(`/Volumes/External/minime/src/lasso-mobile`, on the external drive) without
+`node_modules` or build output. Xcode is the newest under
+`/Volumes/External/Applications` or `/Applications` (`DEVELOPER_DIR`;
+`xcode-select` there points at the Command Line Tools and is left alone), and
+bun is `~/.bun/bin/bun`. Simulator builds go to the Mac's internal disk
+(`~/Library/Caches/lasso-mobile`), because a simulator cannot open an app on
+the external drive. The UI tests drive the installed app by bundle ID from a
+separate XcodeGen project (`ios/UITests/project.yml`; XcodeGen 2.46.0 is
+fetched into `mobile/build/tools` and checked against its SHA-256), with the
+hardware keyboard disconnected so the software keyboard appears: the connect
+page's field and Open stay above it, and with `LASSO_TEST_SERVER` a real
+lasso opens below the status bar and an agent's composer stays above the
+keyboard. They focus fields and type nothing into lasso.
+
+**Signing** is manual, with what is on minime: the identity `Apple
+Distribution: Stephan Fitzpatrick (JF4UNR89NW)` in
+`~/Library/Keychains/lasso-ios-signing.keychain-db` (in the user keychain
+search list), and the App Store profile `Lasso iOS App Store` (UUID
+`c1d1d347-466d-4675-8a58-5e8ed427177e`) installed in both
+`~/Library/MobileDevice/Provisioning Profiles` and
+`~/Library/Developer/Xcode/UserData/Provisioning Profiles`. The App target's
+Release configuration names them in `App.xcodeproj`; they are not given on the
+`xcodebuild` command line, which would reach Capacitor's Swift packages too.
+`publish-ios.sh` streams the keychain's password (1Password
+`op://titan/a6a2t5ez6pao5zzwmvbea4tbyu/LASSO_IOS_SIGNING_KEYCHAIN`) over ssh
+stdin to `release-ios.sh`, which unlocks the keychain, checks the profile
+(App Store, this bundle, this certificate, days left), archives and uploads.
+The upload uses the App Store Connect API key from minime's fnox
+(`RECAP_ASC_KEY_ID`, `RECAP_ASC_ISSUER_ID`, `RECAP_ASC_KEY_P8`, the key the
+desktop app notarizes with), written to a mode-600 file for the run; titan's
+read-only checks (`asc.py`) read the same key from that 1Password item. The
+key's role can upload and read, not create certificates or profiles.
+
+**Renewal.** The certificate (to 2027-11-09) and profile (to 2027-11-10) last
+a year; `release-ios.sh` warns under 30 days. Renew on
+https://developer.apple.com/account/resources: a CSR from the existing private
+key in `~/.lasso-ios-signing/` on minime (`openssl req -new -key <key> -subj
+"/CN=Stephan Fitzpatrick"`), a new Apple Distribution certificate from it
+imported into the signing keychain, then a new App Store profile named `Lasso
+iOS App Store` for `com.orangecountyai.Lasso.ios` with it, installed under its
+UUID in both folders. The profile also grants Siri, push and an App Group; the
+app claims none of them, which signing allows.
+
+**Testers.** Builds reach the people in the app's internal TestFlight group
+in App Store Connect (Apps › Lasso Bots › TestFlight). They install the
+TestFlight app on the iPhone and Lasso from it.
 
 ## Deploying
 

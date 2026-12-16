@@ -43,6 +43,18 @@ run = "desktop/scripts/dev-mac.sh"
 description = "Build, Developer ID sign and notarize the Mac app on minime and attach it to lasso's release v<version> (`-- <version> [--no-upload]`)"
 run = "desktop/scripts/publish-mac.sh"
 
+[tasks."mobile:dev"]
+description = "The iPhone app (mobile/) in minime's simulator: synced there, built for the Simulator and opened"
+run = "mobile/scripts/dev-ios.sh open"
+
+[tasks."mobile:test"]
+description = "The iPhone app's UI tests on minime's simulator, with the software keyboard (LASSO_TEST_SERVER=<address> also opens a real lasso)"
+run = "mobile/scripts/dev-ios.sh test"
+
+[tasks."mobile:release"]
+description = "Build, sign and upload the iPhone app to TestFlight from minime, then wait until Apple has processed it"
+run = "mobile/scripts/publish-ios.sh"
+
 [tasks."build:relay"]
 description = "Build lasso-chat-relay (Go, static) for linux/amd64, linux/arm64 and darwin/arm64 into dist/"
 run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc 'scripts/build-relay.sh'"
