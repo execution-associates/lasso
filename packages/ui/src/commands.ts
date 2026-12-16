@@ -757,6 +757,19 @@ export const BotAction = Command.make(
     }),
 )
 
+/** A down card's Dismiss: this outage out of the Inbox and off the devices. */
+export const DismissBotAlert = Command.make(
+  "app/DismissBotAlert",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const done = await client.request("POST", `/api/bots/${encodeURIComponent(name)}/dismiss`)
+      return done.ok
+        ? AppMessage.ChangedBot()
+        : message(`Could not dismiss ${name}'s outage: ${done.reason}`, true)
+    }),
+)
+
 /** The one dialog's Delete: lasso stops the bot if it runs, then forgets it. */
 export const DeleteBot = Command.make(
   "app/DeleteBot",

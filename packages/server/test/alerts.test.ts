@@ -3,7 +3,7 @@ import type { Db } from "@lasso/chat-server/pg"
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Fleet, Terminal } from "@lasso/protocol"
+import { type Fleet, inboxItems, type Terminal } from "@lasso/protocol"
 import {
   type AlertConfig,
   Alerts,
@@ -565,4 +565,55 @@ test("a bot whose relaunches keep failing is gone, not starting, and pages", asy
   clock += 65_000
   await alerts.tick()
   expect((await alerts.stateOf("loop"))?.down).toBe(true)
+})
+
+test("dismiss: takes the current outage out of the Inbox; the next one shows again", async () => {
+  const w = await world()
+  const inbox = async () => {
+    const st = await w.alerts.stateOf("tester")
+    const row = await w.db.get<{ dismissed: string }>(
+      "SELECT dismissed FROM bot_alert_state WHERE bot = 'tester'",
+    )
+    const bot = {
+      name: "tester",
+      held: false,
+      health: {
+        down: st?.down === true,
+        since: st?.since ?? null,
+        state: st?.state ?? "",
+        dismissed: st?.down === true && row?.dismissed === st.down_since,
+      },
+    }
+    return inboxItems({ terminals: [], asks: [], bots: [bot] }).map((one) => one.kind)
+  }
+  w.terminals.push(botTerminal("tester"))
+  await w.tick()
+  // Not down: nothing to dismiss.
+  expect(await w.alerts.dismiss("tester")).toEqual({ dismissed: false })
+  await expect(w.alerts.dismiss("nobody")).rejects.toMatchObject({ status: 404 })
+  w.terminals.length = 0
+  await w.tick()
+  await w.tick(60_000)
+  await w.tick(60_000)
+  expect(await inbox()).toEqual(["bot"])
+  expect(await w.alerts.dismiss("tester")).toEqual({ dismissed: true })
+  expect(await inbox()).toEqual([])
+  // Still down and still judged: dismissing hides it, it does not resolve it.
+  await w.tick(60_000)
+  expect((await w.alerts.stateOf("tester"))?.down).toBe(true)
+  expect(await inbox()).toEqual([])
+  // Back, then down again: a new outage, in the Inbox. Its recovery is not
+  // pushed even when recoveries are: the person dismissed that outage.
+  await w.alerts.updateSettings({ push_recovered: true })
+  const pushes = w.pushed.length
+  w.terminals.push(botTerminal("tester"))
+  await w.tick()
+  await w.tick(65_000)
+  expect((await w.alerts.stateOf("tester"))?.down).toBe(false)
+  expect(w.pushed.length).toBe(pushes)
+  w.terminals.length = 0
+  await w.tick()
+  await w.tick(60_000)
+  await w.tick(60_000)
+  expect(await inbox()).toEqual(["bot"])
 })
