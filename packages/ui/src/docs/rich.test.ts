@@ -1,7 +1,7 @@
 import { fromParsed, parseMarkdown, schema, toMarkdown } from "@lasso/docs"
 import { Awareness } from "y-protocols/awareness"
 import { expect, it } from "vitest"
-import { createEditor, externalImage } from "./rich.ts"
+import { createEditor, externalImage, runAction } from "./rich.ts"
 
 const options = { id: "doc", editable: false, byline: "", placeholder: "" }
 it("renders only off-origin HTTPS images and preserves blocked Markdown", () => {
@@ -62,6 +62,25 @@ it("read-only links open outside Lasso even when a mark requests the same tab", 
     )
     anchor.dispatchEvent(click)
     expect(handled).toBe(false)
+  } finally {
+    editor.destroy()
+    doc.destroy()
+  }
+})
+
+it("clicking below the body puts the caret after the final paragraph's text without adding a block", () => {
+  const doc = fromParsed(parseMarkdown("First\n\nLast"))
+  const editor = createEditor(document.createElement("div"), doc, new Awareness(doc), {
+    ...options,
+    editable: true,
+  })
+  try {
+    editor.commands.setTextSelection(1)
+    const before = editor.state.doc
+    runAction(editor, { _tag: "FocusEnd" })
+    expect(editor.state.selection.empty).toBe(true)
+    expect(editor.state.selection.from).toBe(before.content.size - 1)
+    expect(editor.state.doc.eq(before)).toBe(true)
   } finally {
     editor.destroy()
     doc.destroy()

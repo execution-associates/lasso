@@ -23,9 +23,7 @@
 
 /* ----------------------------------------------------------------- docs */
 
-/* A Doc's paper (docs/DocPage.ts): one solid surface in a reading column,
-   light in a light theme and dark in a dark one, so the theme's picture shows
-   only around it, never through the text. */
+/* A continuous paper surface with a centered reading column. */
 .app {
   --doc-paper: color-mix(in srgb, var(--ink) 93%, #fff);
 }
@@ -33,27 +31,32 @@
   --doc-paper: color-mix(in srgb, var(--ink) 25%, #fff);
 }
 
+.doc-pane,
+.doc-scroll,
+.doc-pill {
+  background-color: var(--doc-paper);
+}
+.doc-pill {
+  box-shadow:
+    0 1px 3px color-mix(in srgb, var(--fx-ink) 12%, transparent),
+    0 4px 16px color-mix(in srgb, var(--fx-ink) 14%, transparent);
+}
 .doc-paper {
   position: relative;
   width: 100%;
   max-width: 760px;
   margin: 8px auto 0;
   padding: 56px 72px 64px;
-  background-color: var(--doc-paper);
   color: var(--text);
-  border: 1px solid var(--rule);
-  border-radius: max(var(--r-surface, 0px), 6px);
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--fx-ink) 18%, transparent),
-    0 18px 48px -24px color-mix(in srgb, var(--fx-ink) 55%, transparent);
 }
 @media (max-width: 859.98px) {
   .doc-paper {
     margin-top: 4px;
     padding: 28px 20px 40px;
-    border-inline: 0;
-    border-radius: 0;
   }
+}
+.doc-paper-editing {
+  padding-bottom: 0;
 }
 
 /* A Doc's type: a sans at a reading size, a generous measure and leading. */
@@ -259,8 +262,11 @@
   bottom: var(--toolbar-gap);
 }
 .doc-scroll-editing {
-  padding-bottom: var(--toolbar-space);
   scroll-padding-bottom: var(--toolbar-space);
+}
+/* This hit target supplies the bottom clearance even for a long document. */
+.doc-end {
+  min-height: var(--toolbar-space);
 }
 .doc-byline,
 .rich-byline {
@@ -278,10 +284,6 @@
   word-wrap: break-word;
   font-variant-ligatures: none;
   font-variant-numeric: normal;
-  min-height: 8em;
-}
-.rich-doc[contenteditable="false"] {
-  min-height: 0;
 }
 .rich-doc .is-editor-empty:first-child::before {
   content: attr(data-placeholder);

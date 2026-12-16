@@ -32,6 +32,7 @@ type Block = typeof Block.Type
 /** What the toolbar and the outline ask the rich editor for (rich.ts RichAction). */
 export const Action = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal("Focus") }),
+  Schema.Struct({ _tag: Schema.Literal("FocusEnd") }),
   Schema.Struct({ _tag: Schema.Literal("Block"), block: Block }),
   Schema.Struct({ _tag: Schema.Literal("Table") }),
   Schema.Struct({ _tag: Schema.Literal("Checklist") }),
@@ -536,7 +537,8 @@ export const DocPage = Html.component({
       h.button
         .class(
           options.hook,
-          "doc-tool inline-flex h-control flex-none cursor-pointer items-center gap-1 rounded-control px-2 text-13 text-muted hover:bg-hover hover:text-strong",
+          "doc-tool inline-flex h-control flex-none cursor-pointer items-center gap-1 rounded-control px-2 text-13 hover:bg-hover hover:text-strong",
+          target === "mode" ? "text-muted" : "text-ink",
           model.menu?.target === target && "bg-here text-strong",
         )
         .attr("type", "button")
@@ -563,7 +565,7 @@ export const DocPage = Html.component({
       h.button
         .class(
           hook,
-          "doc-tool grid size-control flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
+          "doc-tool grid size-control flex-none cursor-pointer place-items-center rounded-control text-ink hover:bg-hover hover:text-strong",
         )
         .attr("type", "button")
         .attr("aria-label", label)
@@ -579,13 +581,13 @@ export const DocPage = Html.component({
         .children(
           h.div
             .class(
-              "doc-pill flex items-center gap-1 rounded-chip border border-faint bg-surface-deep p-1 shadow-float",
+              "doc-pill flex max-w-full items-center gap-1 rounded-full border border-line p-1",
             )
             .children(
               model.link !== null
                 ? [
                     h.input
-                      .class(fieldClass("doc-link-field w-link"))
+                      .class(fieldClass("doc-link-field min-w-0 w-link"))
                       .attr("type", "url")
                       .attr("aria-label", "Link address")
                       .attr("placeholder", "https://")
@@ -732,7 +734,7 @@ export const DocPage = Html.component({
     const snapshot = () => {
       if (model.viewing === null) return false
       return h.div
-        .class("doc-scroll ground min-h-0 min-w-0 flex-1 overflow-y-auto px-6 max-md:px-0")
+        .class("doc-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-6 max-md:px-0")
         .children(
           h.p
             .class("doc-note mx-auto flex max-w-doc items-center px-4 pt-4 text-12 text-muted")
@@ -753,12 +755,14 @@ export const DocPage = Html.component({
     const docBody = () => {
       const scroll = h.div
         .class(
-          "doc-scroll ground relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 max-md:px-0",
+          "doc-scroll relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto",
           editing && "doc-scroll-editing",
         )
         .children(
           h.div
-            .class("doc-tools mx-auto flex max-w-doc items-center justify-between px-2 pt-3")
+            .class(
+              "doc-tools mx-auto flex w-full max-w-doc flex-none items-center justify-between px-2 pt-3",
+            )
             .children(
               h.button
                 .class(
@@ -783,7 +787,7 @@ export const DocPage = Html.component({
                     .children(Icon(h, "eye"), "Viewing"),
             ),
           outline(),
-          h.article.class("doc-paper", editing && "doc-paper-editing").children(
+          h.article.class("doc-paper flex-none", editing && "doc-paper-editing").children(
             !ownTitle && paperTitle(editing && mayManage),
             h.div
               .key(id)
@@ -797,7 +801,11 @@ export const DocPage = Html.component({
                 }).pipe(Mount.map(editorMessage)),
               ),
           ),
-          !editing && h.div.class("h-8 flex-none"),
+          editing &&
+            h.div
+              .class("doc-end flex-auto cursor-text")
+              .attr("aria-hidden", "true")
+              .on("click", DocPageMessage.ClickedTool({ action: { _tag: "FocusEnd" } })),
         )
       return h.div
         .key("live")

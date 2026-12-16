@@ -123,28 +123,39 @@ describe("DocPage", () => {
       }
     }),
   )
-  it.effect("the pane anchors formatting outside its padded scroller at both widths", () =>
-    Effect.gen(function* () {
-      for (const narrow of [false, true]) {
-        const s = yield* HtmlScene.make(DocPage, { id: "d1", narrow, now })
-        s.resolve(ReadOneDoc, DocPageMessage.SucceededReadDoc({ doc: read }))
-        const pane: Locator.Locator = {
-          description: "pane containing the scroller and toolbar as siblings",
-          all: (root) =>
-            Locator.elements(root).filter(
-              (node) =>
-                node.attrs?.class?.includes("doc-pane relative") &&
-                node.children?.some((child) =>
-                  child.attrs?.class?.includes("doc-scroll-editing"),
-                ) &&
-                node.children?.some((child) =>
-                  child.attrs?.class?.includes("doc-toolbar absolute"),
-                ),
-            ),
+  it.effect(
+    "the paper fills the pane with formatting above its scrollable end at both widths",
+    () =>
+      Effect.gen(function* () {
+        for (const narrow of [false, true]) {
+          const s = yield* HtmlScene.make(DocPage, { id: "d1", narrow, now })
+          s.resolve(ReadOneDoc, DocPageMessage.SucceededReadDoc({ doc: read }))
+          const pane: Locator.Locator = {
+            description: "pane containing the scroller and toolbar as siblings",
+            all: (root) =>
+              Locator.elements(root).filter(
+                (node) =>
+                  node.attrs?.class?.includes("doc-pane relative") &&
+                  node.children?.some(
+                    (child) =>
+                      child.attrs?.class?.includes("doc-scroll-editing") &&
+                      child.attrs.class.includes("flex-col") &&
+                      child.children?.at(-1)?.attrs?.class?.includes("doc-end flex-auto"),
+                  ) &&
+                  node.children?.some((child) =>
+                    child.attrs?.class?.includes("doc-toolbar absolute"),
+                  ),
+              ),
+          }
+          s.expectMount(rich(true)).expect(pane).toExist()
+          s.click(Locator.attr("class", "doc-end flex-auto cursor-text")).expectExact(RunRichAction)
+          assert.deepStrictEqual(s.pending[0]?.command.args, {
+            id: "d1",
+            action: { _tag: "FocusEnd" },
+          })
+          s.resolve(RunRichAction, undefined)
         }
-        s.expectMount(rich(true)).expect(pane).toExist()
-      }
-    }),
+      }),
   )
 
   it.effect("opens a stale projection and follows the live editor outline", () =>
@@ -195,6 +206,8 @@ describe("DocPage", () => {
       s.expectMount(rich(true)).click(button("Editing"))
       s.childEmit(Menu, "doc-menu-1", MenuEvents.Picked({ value: "viewing" }))
       s.expectMount(rich(false))
+        .expect(Locator.attr("class", "doc-end flex-auto cursor-text"))
+        .toBeAbsent()
         .expect(HtmlLocator.role("toolbar", { name: "Formatting" }))
         .toBeAbsent()
         .expect(button("Viewing"))
