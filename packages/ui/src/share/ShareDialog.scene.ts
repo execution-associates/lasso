@@ -3,7 +3,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { ShareDialog, ShareMessage, loadShares } from "./ShareDialog.ts"
+import { ShareDialog, ShareMessage, shareRefresh, loadShares } from "./ShareDialog.ts"
 const props = { page: "agent", id: "abc", address: false, title: "Board" }
 const empty = { accounts: [], hosts: [], shares: [], local: true }
 const host = {
@@ -45,7 +45,23 @@ describe("Share Page", () => {
           anonymousWrite: false,
           pushAnonymous: false,
         }
-        s.resolve(loadShares, ShareMessage.Loaded({ data: { ...ready, shares: [row] } }))
+        const data = { ...ready, shares: [{ ...row, revision: "one" }] }
+        assert.equal(shareRefresh(data, data, props.id, "Save failed").error, "Save failed")
+        assert.equal(
+          shareRefresh(
+            data,
+            {
+              ...ready,
+              failures: [{ page_id: props.id, reason: "Publish failed" }],
+              shares: data.shares,
+            },
+            props.id,
+            "Save failed",
+          ).error,
+          "Publish failed",
+        )
+        if (status === "deleting") assert.equal(shareRefresh(data, ready, props.id, "").error, "")
+        s.resolve(loadShares, ShareMessage.Loaded({ data }))
         s.expect(button(label)).toExist()
         if (status === "live" && visibility === "public") {
           s.click(button(label))

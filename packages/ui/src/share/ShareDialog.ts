@@ -134,6 +134,27 @@ const initialDraft = (data: typeof Data.Type, id: string) => {
   )
 }
 
+const serverError = (data: typeof Data.Type | null, id: string) =>
+  data?.shares.find((r) => r.id === id)?.error ??
+  data?.failures?.find((r) => r.page_id === id)?.reason ??
+  ""
+
+export function shareRefresh(
+  previous: typeof Data.Type | null,
+  data: typeof Data.Type,
+  id: string,
+  error: string,
+) {
+  const prior = previous?.shares.find((r) => r.id === id),
+    current = data.shares.find((r) => r.id === id)
+  const next = serverError(data, id)
+  if (prior?.status === "deleting" && !current)
+    return { draft: initialDraft(data, id), error: next }
+  if (prior?.status !== "deleting" && current?.revision !== prior?.revision)
+    return { draft: initialDraft(data, id), email: "", subdomain: "", error: shareErrors.changed }
+  return { error: next === serverError(previous, id) ? error : next }
+}
+
 export const ShareDialog = Html.component({
   name: "ShareDialog",
   props: Schema.Struct({ page: S, id: S, title: S, address: B }),
@@ -181,21 +202,10 @@ export const ShareDialog = Html.component({
       // A save supersedes a poll even if its response arrives first.
       if (!$.model.refreshing) return $.model
       if (!$.model.open) return $.evolve({ data, refreshing: false, error: "" })
-      const prior = $.model.data?.shares.find((r) => r.id === $.props.id),
-        current = data.shares.find((r) => r.id === $.props.id)
-      if (current?.revision !== prior?.revision)
-        return $.evolve({
-          data,
-          refreshing: false,
-          draft: initialDraft(data, $.props.id),
-          email: "",
-          subdomain: "",
-          error: shareErrors.changed,
-        })
       return $.evolve({
         data,
         refreshing: false,
-        error: current?.error ?? data.failures?.find((r) => r.page_id === $.props.id)?.reason ?? "",
+        ...shareRefresh($.model.data, data, $.props.id, $.model.error),
       })
     },
     Open: ($) => {
@@ -211,24 +221,20 @@ export const ShareDialog = Html.component({
         subdomain: "",
         email: "",
         draft: initialDraft(data, $.props.id),
-        error:
-          data.shares.find((r) => r.id === $.props.id)?.error ??
-          data.failures?.find((r) => r.page_id === $.props.id)?.reason ??
-          "",
+        error: serverError(data, $.props.id),
       })
     },
     Close: ($) => $.evolve({ open: false }),
     Fail: ($, { error, refresh }) =>
       refresh && !$.model.refreshing ? $.model : $.evolve({ busy: "", refreshing: false, error }),
     Loaded: ($, { data }) => {
-      const current = data.shares.find((r) => r.id === $.props.id)
       return $.evolve({
         data,
         busy: "",
         email: "",
         subdomain: "",
         draft: initialDraft(data, $.props.id),
-        error: current?.error ?? data.failures?.find((r) => r.page_id === $.props.id)?.reason ?? "",
+        error: serverError(data, $.props.id),
       })
     },
     Change: ($, { field, value }) => {
