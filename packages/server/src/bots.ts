@@ -10,7 +10,7 @@ import { claudeCodes } from "./claude-updates.ts"
 import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
 import { modArgs } from "./modplugin.ts"
-import { InvalidMcpFile } from "./provision.ts"
+import { chatServer, InvalidMcpFile } from "./provision.ts"
 import type { SessionMod } from "./session-mod.ts"
 import { tapEnvNames } from "./tap-client.ts"
 
@@ -583,14 +583,23 @@ export class Bots {
     if (machine) params.on = machine
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
     // Without it its channel servers notify as before: it costs the push, never the launch.
-    const pushEnv = spec.pushViaLasso
-      ? await this.core.pushEnv?.(spec).catch((error: unknown) => {
-          console.warn(
-            `Bot ${row.name}: its channel servers cannot push through lasso: ${String(error)}`,
-          )
-          return {}
+    // Only while lasso-chat is launched as its channel, which is how a pushed event reaches it.
+    let pushEnv: Record<string, string> | undefined
+    if (spec.pushViaLasso) {
+      const cannot = (why: string) =>
+        console.warn(`Bot ${row.name}: its channel servers cannot push through lasso: ${why}`)
+      if (!channelsOf(spec).includes(chatServer))
+        cannot(`${chatServer} is not launched as its channel`)
+      else {
+        pushEnv = await this.core.pushEnv?.(spec).catch((error: unknown) => {
+          cannot(String(error))
+          return undefined
         })
-      : undefined
+        if (pushEnv !== undefined && Object.keys(pushEnv).length === 0) {
+          cannot(`its .mcp.json has no ${chatServer} entry: connect it`)
+        }
+      }
+    }
     try {
       const gatewayServers = await this.core.gatewayServers?.(spec)
       if (gatewayServers?.length)

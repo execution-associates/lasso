@@ -162,7 +162,10 @@ granted to each caller.
     its channel servers that read them POST each event to
     `/hooks/bots/<bot>`, and lasso hands it to the bot's own session once
     through lasso-chat, never to a second session in its folder. A server
-    that does not read them keeps notifying as a channel.
+    that does not read them keeps notifying as a channel. It is handed them
+    only while lasso-chat is launched as its channel. The token is then in
+    the session's environment, where every process it starts can read it, as
+    each could already read it in the bot's `.mcp.json`.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential for a direct connection is a

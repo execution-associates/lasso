@@ -678,8 +678,11 @@ test("a bot checks the default configuration if fnox cannot list or read the con
 test("a bot whose channels push through lasso hands them its relay's address and token as it starts", async () => {
   const { bots, runs } = await world()
   await bots.save({ name: "plain", folder: "/bots/plain" })
-  await bots.save({ name: "pushing", folder: "/bots/pushing", pushViaLasso: true })
-  await bots.save({ name: "unprovisioned", folder: "/bots/u", pushViaLasso: true })
+  const chat = { channel: "lasso-chat", pushViaLasso: true }
+  await bots.save({ name: "pushing", folder: "/bots/pushing", ...chat })
+  await bots.save({ name: "unprovisioned", folder: "/bots/u", ...chat })
+  // Without lasso-chat as its channel a pushed event would reach no session.
+  await bots.save({ name: "chatless", folder: "/bots/c", pushViaLasso: true })
   await bots.tick()
   const env = (name: string) =>
     runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
@@ -692,6 +695,7 @@ test("a bot whose channels push through lasso hands them its relay's address and
   })
   // What it cannot be handed costs the push, never the launch.
   expect(env("unprovisioned")).toEqual({ LASSO_SESSION: "1" })
+  expect(env("chatless")).toEqual({ LASSO_SESSION: "1" })
   expect((await bots.spec("pushing")).pushViaLasso).toBe(true)
   expect((await bots.spec("plain")).pushViaLasso).toBe(false)
 })
