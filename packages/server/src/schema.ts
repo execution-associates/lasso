@@ -198,6 +198,7 @@ const steps: readonly string[] = [
     PRIMARY KEY (page,page_id)
   );
   `,
+  `CREATE TABLE cf_accounts(id TEXT PRIMARY KEY,label TEXT NOT NULL);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

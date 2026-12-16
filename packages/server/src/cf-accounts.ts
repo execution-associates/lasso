@@ -1,0 +1,185 @@
+import type { Db } from "@lasso/chat-server/pg"
+import { readSecret, writeSecret, resolveRef } from "./secrets.ts"
+import { settingValue } from "./server-settings.ts"
+
+type Account = { id: string; label: string; access: boolean }
+type Policy = {
+  effect: string
+  resources: Record<string, string>
+  permission_groups: { name: string }[]
+}
+export class CloudflareApi {
+  constructor(
+    private token: string,
+    private base = "https://api.cloudflare.com/client/v4",
+  ) {}
+  async request<T>(path: string, method = "GET", body?: FormData | object): Promise<T> {
+    if (method !== "GET" && process.env.LASSO_INFRA_READONLY === "1")
+      throw Error("Infrastructure changes are disabled.")
+    const form = body instanceof FormData
+    const response = await fetch(this.base + path, {
+      method,
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        ...(form ? {} : { "Content-Type": "application/json" }),
+      },
+      body: form ? body : JSON.stringify(body),
+    })
+    const data = (await response.json()) as {
+      success: boolean
+      result: T
+      result_info?: { page: number; total_pages: number }
+    }
+    if (!response.ok || !data.success)
+      throw Error(`Cloudflare refused ${method} ${path.split("?")[0]} (${response.status}).`)
+    const info = data.result_info
+    if (info && info.page > 0 && info.page < info.total_pages && Array.isArray(data.result)) {
+      const url = new URL(this.base + path)
+      url.searchParams.set("page", String(info.page + 1))
+      return data.result.concat(await this.request(path.split("?")[0] + url.search)) as T
+    }
+    return data.result
+  }
+  async inspect(id: string) {
+    const root = `/accounts/${id}`
+    let prefix = root + "/tokens"
+    const verify = () => this.request<{ id: string; status: string }>(prefix + "/verify")
+    const token = await verify().catch(() => {
+      prefix = "/user/tokens"
+      return verify()
+    })
+    if (token.status !== "active") throw Error("Replace the inactive Cloudflare token.")
+    const details = await this.request<{ policies: Policy[] }>(
+      prefix + "/" + encodeURIComponent(token.id),
+    ).catch(() => null)
+    const missing: string[] = []
+    const check = (resource: string, permissions: string[], label: string) => {
+      if (!details) return
+      const matches = details.policies.filter(
+        (p) =>
+          Object.keys(p.resources).some(
+            (k) => k === resource || k === resource.replace(/[^.]+$/, "*") || k === "*",
+          ) && p.permission_groups.some((g) => permissions.includes(g.name)),
+      )
+      if (!matches.some((p) => p.effect === "allow") || matches.some((p) => p.effect === "deny"))
+        missing.push("Grant " + label + ".")
+    }
+    if (!details) missing.push("Grant API Tokens Read to check permissions.")
+    check(
+      "com.cloudflare.api.account." + id,
+      ["Workers Scripts Write", "Workers Admin", "Workers Editor"],
+      "Workers Scripts Edit for uploads and custom domains",
+    )
+    check(
+      "com.cloudflare.api.account." + id,
+      ["Workers R2 Storage Write"],
+      "Workers R2 Storage Edit",
+    )
+    const zones = await this.request<{ id: string; name: string }[]>(
+      "/zones?account.id=" + id,
+    ).catch(() => [])
+    if (!zones.length) missing.push("Grant Zone Read for at least one zone.")
+    const result = []
+    for (const zone of zones) {
+      const start = missing.length
+      check(
+        "com.cloudflare.api.account.zone." + zone.id,
+        ["DNS Write", "Zone DNS Edit"],
+        "DNS Edit on " + zone.name,
+      )
+      const senders = await this.request<{ name: string; enabled: boolean }[]>(
+        `/zones/${zone.id}/email/sending/subdomains`,
+      ).catch(() => {
+        missing.push("Grant Email Sending Read on " + zone.name + ".")
+        return []
+      })
+      const sender = senders.find((s) => s.enabled && !s.name.includes("*"))?.name
+      result.push({
+        id: zone.id,
+        name: zone.name,
+        sender,
+        missing: missing.splice(start),
+        ...(!sender
+          ? {
+              mail:
+                "In Cloudflare Email Sending, enable a sending subdomain for " +
+                zone.name +
+                " and verify its DNS records.",
+            }
+          : {}),
+      })
+    }
+    return { zones: result, missing }
+  }
+}
+export class CfAccounts {
+  constructor(
+    private db: Db,
+    private base?: string,
+  ) {}
+  async list(): Promise<Account[]> {
+    const access = await settingValue(this.db, "LASSO_CLOUDFLARE_ACCOUNT_ID")
+    const rows = await this.db.all<{ id: string; label: string }>(
+      "SELECT id,label FROM cf_accounts ORDER BY label",
+    )
+    return [
+      ...(access
+        ? [
+            {
+              id: access,
+              label: rows.find((r) => r.id === access)?.label ?? "Access",
+              access: true,
+            },
+          ]
+        : []),
+      ...rows.filter((r) => r.id !== access).map((r) => ({ ...r, access: false })),
+    ]
+  }
+  async api(id: string) {
+    const account = (await this.list()).find((a) => a.id === id)
+    if (!account || !/^\w+$/.test(id)) throw Error("Choose a Cloudflare account.")
+    const token =
+      (await readSecret(this.db, "cf:" + id)) ??
+      (account.access ? await settingValue(this.db, "LASSO_CLOUDFLARE_API_TOKEN") : "")
+    if (!token) throw Error("Add a Cloudflare token.")
+    return new CloudflareApi(await resolveRef(token), this.base)
+  }
+  async route(request: Request, local: boolean) {
+    try {
+      if (request.method === "GET") return Response.json(await this.list())
+      if (!local || request.method !== "POST") return new Response(null, { status: 403 })
+      const { id, label, token, action } = (await request.json()) as Record<string, string>
+      if (action === "inspect" && id) return Response.json(await (await this.api(id)).inspect(id))
+      if (action === "remove" && id) {
+        await this.db.tx(async () => {
+          await this.db.run("DELETE FROM cf_accounts WHERE id=?", id)
+          await writeSecret(this.db, "cf:" + id, "")
+        })
+        return Response.json({ ok: true })
+      }
+      if (!token) throw Error("Enter a token.")
+      const visible = await new CloudflareApi(await resolveRef(token), this.base).request<
+        { id: string; name: string }[]
+      >("/accounts")
+      if (!id) return Response.json(visible.map(({ id, name }) => ({ id, name })))
+      if (!visible.some((a) => a.id === id) || !label?.trim())
+        throw Error("Choose an account and enter a label.")
+      await this.db.tx(async () => {
+        await writeSecret(this.db, "cf:" + id, token)
+        await this.db.run(
+          "INSERT INTO cf_accounts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label",
+          id,
+          label.trim(),
+        )
+      })
+      return Response.json({ ok: true })
+    } catch {
+      return Response.json(
+        { error: "Check the token, account and Account Settings Read permission." },
+        { status: 400 },
+      )
+    }
+  }
+}

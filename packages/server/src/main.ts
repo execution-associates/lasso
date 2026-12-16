@@ -1,3 +1,4 @@
+import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync, realpathSync } from "node:fs"
@@ -1416,6 +1417,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (role === "bots") return new Response("not found", { status: 404 })
       // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
+      if (url.pathname === "/api/cloudflare")
+        return new CfAccounts(store).route(request, role === "local")
       if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
       // The same, in parts, for a file bigger than one request may carry.
       if (url.pathname.startsWith("/api/paste-file/")) return pasteUploads.serve(request, url)
