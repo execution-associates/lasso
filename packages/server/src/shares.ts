@@ -553,7 +553,13 @@ export class Shares {
       }),
     )
     this.disconnect(slug)
-    await this.process((await this.row(page, id))!)
+    const pending = await this.row(page, id)
+    if (!pending || pending.generation !== generation) throw Error(shareErrors.refresh)
+    if (asker) {
+      this.background("publish:" + generation, () => this.process(pending))
+      return { status: "pending", page: id, url: base(pending) }
+    }
+    await this.process(pending)
     return this.list(page)
   }
   private active = new Set<string>()

@@ -353,7 +353,11 @@ test("Page actions gate each widening and the Access listener cannot provision a
   await shares.drain()
   expect((await asks.get(expired)).state).toBe("expired")
   const stale = await propose({ visibility: "public" })
-  expect(await act("share", { page: id, people: {} })).toBeArray()
+  expect(await act("share", { page: id, people: {} })).toMatchObject({
+    status: "pending",
+    page: id,
+  })
+  await shares.drain()
   await approve(stale)
   expect((await asks.get(stale)).answer?.label).toContain("not changed")
   await approve(await propose({ people: { [email]: "view" } }))
