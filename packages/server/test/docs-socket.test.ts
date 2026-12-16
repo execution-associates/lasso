@@ -12,12 +12,14 @@ import {
 } from "../src/docs-socket.ts"
 import { memoryStore } from "../src/store.ts"
 
+const user = (name: string) => ({ name, color: "#1234ab" })
 function peer(doc: string, caller: string) {
   const received: Array<string | Uint8Array> = []
   return {
     data: { doc, caller },
     received,
     closed: 0,
+    getBufferedAmount: () => 0,
     send(message: string | Uint8Array) {
       received.push(message)
     },
@@ -87,7 +89,7 @@ test("Doc hello, editor updates, viewer refusal, ephemeral awareness and API fan
     expect(JSON.parse(reader.received.at(-1) as string)).toMatchObject({ type: "refused" })
     expect(editor.received).toHaveLength(2)
     const presence = new Awareness(remote)
-    presence.setLocalStateField("user", "reader")
+    presence.setLocalStateField("user", user("reader"))
     const awareness = presenceFrame(presence)
     remote.destroy()
     await hub.message(reader, awareness)
@@ -158,10 +160,10 @@ test("presence replays on join and removes only the departing socket's clients",
       c = peer(id, "view")
     await hub.open(a)
     await hub.open(b)
-    alice.setLocalStateField("name", "Alice")
-    bob.setLocalStateField("name", "Bob")
+    alice.setLocalStateField("user", user("Alice"))
+    bob.setLocalStateField("user", user("Bob"))
     await hub.message(a, presenceFrame(alice))
-    alice.setLocalStateField("name", "Alice II")
+    alice.setLocalStateField("user", user("Alice II"))
     await hub.message(a, presenceFrame(alice))
     await hub.message(b, presenceFrame(bob))
     await hub.open(c)
@@ -172,8 +174,8 @@ test("presence replays on join and removes only the departing socket's clients",
     }
     expect(c.received).toHaveLength(4)
     c.received.slice(2).forEach(receive)
-    expect(view.states.get(alice.clientID)).toEqual({ name: "Alice II" })
-    expect(view.states.get(bob.clientID)).toEqual({ name: "Bob" })
+    expect(view.states.get(alice.clientID)).toEqual({ user: user("Alice II") })
+    expect(view.states.get(bob.clientID)).toEqual({ user: user("Bob") })
     await hub.close(a)
     receive(c.received.at(-1))
     expect(view.states.has(alice.clientID)).toBe(false)
@@ -202,7 +204,8 @@ test("socket caps, presence throttling and backpressure isolate a slow or noisy 
       c = peer(id, "c"),
       slow = peer(id, "slow")
     await Promise.all([a, b, c, slow].map((s) => hub.open(s)))
-    slow.send = () => -1
+    slow.send = () => 0
+    local.setLocalStateField("user", user("Writer"))
     for (let i = 0; i < awarenessRate + 3; i++) {
       local.setLocalStateField("n", i)
       await hub.message(a, presenceFrame(local))
@@ -267,16 +270,161 @@ test("a foreign write disconnects stale replicas so reconnect fetches the author
       docs.update(initial.id, { text: "Stale", revision: initial.revision, by: "owner" }),
     ).rejects.toThrow()
     expect(stale.closed).toBe(1012)
-    await hub.close(stale)
     const fresh = peer(initial.id, "owner")
     await hub.open(fresh)
+    // The stale close must not release the replacement editor's session.
+    await hub.close(stale)
     const doc = new Y.Doc()
     apply(doc, fresh.received[1])
     expect(toMarkdown(doc.getXmlFragment("rich"))).toBe("Authoritative")
+    await hub.message(fresh, append(doc, "!"))
     await hub.close(fresh)
+    expect((await other.read(initial.id)).text).toBe("Authoritative!")
   } finally {
     await docs.close()
     await other.close()
+    await db.close()
+  }
+})
+
+test("a queued initial frame stays connected until the actual buffer limit is exceeded", async () => {
+  const db = await memoryStore(),
+    docs = new DocStore(db)
+  try {
+    const { id, revision } = await docs.create({ title: "Slow", text: "Hi", by: "owner" })
+    const hub = new DocSockets(docs, ownerAccess),
+      socket = peer(id, "slow")
+    socket.send = (message) => {
+      socket.received.push(message)
+      return -1
+    }
+    socket.getBufferedAmount = () => docStateLimit + 1
+    await hub.open(socket)
+    expect(socket.received).toHaveLength(2)
+    expect(socket.closed).toBe(0)
+    socket.getBufferedAmount = () => 2 * docStateLimit + 1
+    await docs.update(id, { text: "Hi there", revision, by: "agent" })
+    expect(socket.closed).toBe(1013)
+    await hub.close(socket)
+  } finally {
+    await docs.close()
+    await db.close()
+  }
+})
+
+test("deployment shutdown asks a socket to retry without refusing its edit", async () => {
+  const db = await memoryStore(),
+    docs = new DocStore(db)
+  try {
+    const { id } = await docs.create({ title: "Deploy", text: "Hi", by: "owner" })
+    const hub = new DocSockets(docs, ownerAccess),
+      socket = peer(id, "editor")
+    await hub.open(socket)
+    const doc = new Y.Doc()
+    apply(doc, socket.received[1])
+    await docs.close()
+    await hub.message(socket, append(doc, "!"))
+    expect(socket.received).toHaveLength(2)
+    expect(socket.closed).toBe(1012)
+    const retry = peer(id, "editor")
+    await hub.open(retry)
+    expect(retry.closed).toBe(1012)
+    await hub.close(retry)
+    doc.destroy()
+  } finally {
+    await docs.close()
+    await db.close()
+  }
+})
+
+test("a reconnect claims its client ID before an old connection finishes closing", async () => {
+  const db = await memoryStore(),
+    docs = new DocStore(db)
+  const local = new Awareness(new Y.Doc()),
+    view = new Awareness(new Y.Doc())
+  try {
+    const { id } = await docs.create({ title: "Room", by: "owner" })
+    const hub = new DocSockets(docs, ownerAccess),
+      older = peer(id, "owner"),
+      newer = peer(id, "owner"),
+      observer = peer(id, "observer")
+    await hub.open(older)
+    await hub.open(observer)
+    local.setLocalStateField("user", user("Old"))
+    await hub.message(older, presenceFrame(local))
+    await hub.open(newer)
+    local.setLocalStateField("user", user("New"))
+    await hub.message(newer, presenceFrame(local))
+    expect(older.closed).toBe(1000)
+    expect(newer.closed).toBe(0)
+    await hub.close(older)
+    const replay = peer(id, "replay")
+    await hub.open(replay)
+    for (const socket of [observer, replay]) {
+      const frame = socket.received.at(-1)
+      if (!(frame instanceof Uint8Array)) throw new Error("missing awareness frame")
+      applyAwarenessUpdate(view, frame.subarray(1), socket)
+      expect(view.states.get(local.clientID)).toEqual({ user: user("New") })
+    }
+    expect(observer.received).toHaveLength(4)
+    await Promise.all([observer, replay, newer].map((socket) => hub.close(socket)))
+  } finally {
+    local.doc.destroy()
+    view.doc.destroy()
+    await docs.close()
+    await db.close()
+  }
+})
+
+test("only valid identities and Yjs selections reach peers and the join cache", async () => {
+  const db = await memoryStore(),
+    docs = new DocStore(db)
+  const local = new Awareness(new Y.Doc())
+  try {
+    const { id } = await docs.create({ title: "Presence", text: "Hi", by: "owner" })
+    const hub = new DocSockets(docs, ownerAccess),
+      observer = peer(id, "observer")
+    await hub.open(observer)
+    const pos = Y.createRelativePositionFromTypeIndex(local.doc.getXmlFragment("rich"), 0)
+    const identity = user("Reader")
+    for (const bad of [
+      { user: "Reader" },
+      { user: user("x".repeat(101)) },
+      { user: { ...identity, color: "red;display:none" } },
+      { user: identity, cursor: { anchor: null, head: pos } },
+      { user: identity, cursor: { anchor: pos } },
+      { user: identity, cursor: { anchor: pos, head: { type: { client: 2, clock: -1 } } } },
+      { user: identity, cursor: { anchor: { tname: "other" }, head: pos } },
+      { user: identity, cursor: { anchor: pos, head: { tname: "rich", item: 1 } } },
+    ]) {
+      const socket = peer(id, "invalid")
+      await hub.open(socket)
+      local.setLocalState(bad)
+      await hub.message(socket, presenceFrame(local))
+      expect(socket.closed).toBe(1007)
+      const joiner = peer(id, "joiner")
+      await hub.open(joiner)
+      expect(joiner.received).toHaveLength(2)
+      await hub.close(joiner)
+      await hub.close(socket)
+    }
+    expect(observer.received).toHaveLength(2)
+    const editor = peer(id, "valid")
+    await hub.open(editor)
+    apply(local.doc, editor.received[1])
+    const paragraph = local.doc.getXmlFragment("rich").get(0) as Y.XmlElement
+    const head = Y.createRelativePositionFromTypeIndex(paragraph.get(0) as Y.XmlText, 1)
+    local.setLocalState({ user: identity, cursor: { anchor: pos, head } })
+    await hub.message(editor, presenceFrame(local))
+    local.setLocalStateField("cursor", null)
+    await hub.message(editor, presenceFrame(local))
+    expect(editor.closed).toBe(0)
+    expect(observer.received).toHaveLength(4)
+    await hub.close(editor)
+    await hub.close(observer)
+  } finally {
+    local.doc.destroy()
+    await docs.close()
     await db.close()
   }
 })

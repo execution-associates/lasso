@@ -19,14 +19,16 @@ export interface DocSocketData {
   // Bun can deliver a message or a close while the initial database read is pending.
   ready?: Promise<void>
   editor?: boolean
+  session?: symbol
   pending?: Array<{ revision: number; frame: Uint8Array }>
   pendingBytes?: number
-  presence?: { state: Awareness; since: number; count: number }
+  presence?: { published: Set<number>; state: Awareness; since: number; count: number }
   stopping?: boolean
 }
 export interface DocSocketLike {
   readonly data: DocSocketData
   send(message: string | Uint8Array): unknown
+  getBufferedAmount?(): number
   close(code?: number, reason?: string): unknown
 }
 const framed = (tag: number, payload: Uint8Array) => {
@@ -47,11 +49,43 @@ function send(peer: DocSocketLike, message: string | Uint8Array) {
   if (peer.data.stopping) return
   try {
     const result = peer.send(message)
-    if (result === 0 || result === -1) stop(peer, 1013, "slow connection, reconnect")
+    if (result === 0 || (peer.getBufferedAmount?.() ?? 0) > 2 * docStateLimit)
+      stop(peer, 1013, "slow connection, reconnect")
   } catch {
-    stop(peer, 1011, "send failed")
+    stop(peer, 1012, "send failed, reconnect")
   }
 }
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+const natural = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+const validId = (value: unknown) =>
+  record(value) && natural(value.client) && value.client <= 0xffffffff && natural(value.clock)
+function position(value: unknown) {
+  return (
+    record(value) &&
+    (value.type == null ? value.tname === "rich" : value.tname == null && validId(value.type)) &&
+    (value.item == null || validId(value.item)) &&
+    (value.assoc === undefined || Number.isSafeInteger(value.assoc))
+  )
+}
+function validPresence(value: unknown) {
+  if (!record(value)) return false
+  const { user, cursor } = value
+  if (
+    !record(user) ||
+    typeof user.name !== "string" ||
+    user.name.length > 100 ||
+    !user.name.trim() ||
+    typeof user.color !== "string" ||
+    !/^#[0-9a-f]{6}$/i.test(user.color)
+  )
+    return false
+  // y-tiptap publishes null on blur. Both ends of a visible selection must
+  // be complete relative positions before another editor can render it.
+  return cursor == null || (record(cursor) && position(cursor.anchor) && position(cursor.head))
+}
+
 export class DocSockets {
   private readonly peers = new Map<string, Set<DocSocketLike>>()
   constructor(
@@ -103,7 +137,8 @@ export class DocSockets {
     data.pending = []
     peers.add(socket)
     try {
-      const { revision, state } = await this.docs.connect(data.doc, canEdit(level))
+      const { revision, state, session } = await this.docs.connect(data.doc, canEdit(level))
+      data.session = session
       data.editor = canEdit(level)
       if (this.level(socket) !== level) {
         stop(socket, 4403, "access changed")
@@ -124,7 +159,7 @@ export class DocSockets {
       }
     } catch (error) {
       if (error instanceof DocError && error.status === 404) stop(socket, 4404, "no such doc")
-      else stop(socket, 1011, "could not open doc")
+      else stop(socket, 1012, "Doc temporarily unavailable, reconnect")
     }
   }
   private presence(socket: DocSocketLike, payload: Uint8Array) {
@@ -134,10 +169,10 @@ export class DocSockets {
     if (!data.presence) {
       const state = new Awareness(new Y.Doc())
       state.setLocalState(null)
-      data.presence = { state, since: now, count: 0 }
       // Each socket owns an independent clock map. Re-encode only accepted
       // updates, including the protocol's expiry and disconnect tombstones.
       const published = new Set<number>()
+      data.presence = { state, published, since: now, count: 0 }
       state.on(
         "update",
         ({
@@ -156,21 +191,42 @@ export class DocSockets {
           const peers = this.peers.get(data.doc)
           if (!peers) return
           if (added.length || updated.length) {
+            if ([...state.states.values()].some((value) => !validPresence(value)))
+              return stop(socket, 1007, "invalid awareness state")
             if (
               state.meta.size > 9 ||
               encodeAwarenessUpdate(state, [...state.states.keys()]).length > awarenessLimit
             )
               return stop(socket, 1009, "too much awareness state")
+            // Set order is connection order. The newer stream owns the ID,
+            // even when an older stream delivers a delayed packet. Forget the
+            // old entry silently so close cannot erase the replacement cursor.
+            let older = true
             for (const peer of peers) {
-              if (peer !== socket && ids.some((id) => peer.data.presence?.state.states.has(id)))
-                return stop(socket, 1008, "duplicate awareness client")
+              if (peer === socket) {
+                older = false
+                continue
+              }
+              const other = peer.data.presence?.state
+              if (!other) continue
+              for (const id of [...added, ...updated]) {
+                if (!other.states.has(id)) continue
+                const displaced = older ? other : state
+                displaced.states.delete(id)
+                if (older) peer.data.presence?.published.delete(id)
+                else published.delete(id)
+                if (!displaced.states.size)
+                  stop(older ? peer : socket, 1000, "presence moved to newer connection")
+              }
             }
           }
-          for (const id of ids) {
+          const accepted = ids.filter((id) => state.states.has(id) || removed.includes(id))
+          if (!accepted.length) return
+          for (const id of accepted) {
             if (state.states.has(id)) published.add(id)
             else published.delete(id)
           }
-          const frame = framed(frameAwareness, encodeAwarenessUpdate(state, ids))
+          const frame = framed(frameAwareness, encodeAwarenessUpdate(state, accepted))
           for (const peer of peers) {
             if (peer !== socket && !peer.data.pending && this.level(peer) !== "none")
               send(peer, frame)
@@ -220,7 +276,11 @@ export class DocSockets {
     try {
       await this.docs.apply(data.doc, bytes.subarray(1), data.caller, socket)
     } catch (error) {
-      refuse(error instanceof DocError ? error.message : "the change was not kept")
+      if (error instanceof DocError && error.status === 404)
+        return stop(socket, 4404, "no such doc")
+      if (!(error instanceof DocError) || error.status >= 500 || error.status === 429)
+        return stop(socket, 1012, "Doc temporarily unavailable, reconnect")
+      refuse(error.message)
     }
   }
   async close(socket: DocSocketLike) {
@@ -237,7 +297,9 @@ export class DocSockets {
       delete data.presence
     }
     if (data.editor !== undefined) {
-      await this.docs.leave(data.doc, data.editor).catch(() => console.error("Doc leave failed"))
+      await this.docs
+        .leave(data.doc, data.editor, data.session)
+        .catch(() => console.error("Doc leave failed"))
     }
   }
 }
