@@ -622,27 +622,51 @@ export class Shares {
       )
       for (const { page: from, page_id: id } of rows) {
         if (from === page) continue
-        await this.checkOwner(page, id, owner)
-        await this.checkOwner(from, id, owner)
-        for (const table of [
+        const tables = [
           "page_events",
           "page_state",
           "page_state_revisions",
           "page_deletes",
           "share_failures",
           "page_owners",
-        ])
+        ]
+        const conflict = await this.db.get(
+          `SELECT 1 FROM (${[...tables, "shares", "share_requests"].map((table) => `SELECT page,page_id FROM ${table}`).join(" UNION ALL ")}) dest WHERE page=? AND page_id=? LIMIT 1`,
+          page,
+          id,
+        )
+        if (conflict || (await readUiState(this.db)).panes?.[page]?.pages?.[id]) continue
+        if (
+          await this.db.get(
+            "SELECT 1 FROM page_owners WHERE page=? AND page_id=? AND owner_ref<>? UNION ALL SELECT 1 FROM shares WHERE page=? AND page_id=? AND owner_ref<>?",
+            from,
+            id,
+            owner,
+            from,
+            id,
+            owner,
+          )
+        )
+          continue
+        for (const table of tables)
           await this.db.run(`UPDATE ${table} SET page=? WHERE page=? AND page_id=?`, page, from, id)
         await movePageTab(this.db, from, page, id, address)
+        await this.db.run(
+          "UPDATE share_requests SET page=? WHERE owner_ref=? AND page=? AND page_id=?",
+          page,
+          owner,
+          from,
+          id,
+        )
+        const moved = await this.db.get<{ slug: string }>(
+          "UPDATE shares SET page=? WHERE owner_ref=? AND page=? AND page_id=? RETURNING slug",
+          page,
+          owner,
+          from,
+          id,
+        )
+        if (moved) this.db.afterCommit(() => this.disconnect(moved.slug))
       }
-      await this.db.run("UPDATE share_requests SET page=? WHERE owner_ref=?", page, owner)
-      for (const { slug } of await this.db.all<{ slug: string }>(
-        "UPDATE shares SET page=? WHERE owner_ref=? AND page<>? RETURNING slug",
-        page,
-        owner,
-        page,
-      ))
-        this.db.afterCommit(() => this.disconnect(slug))
     })
   }
   async remove(page: string, id?: string, ref?: string) {

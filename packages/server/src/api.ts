@@ -978,6 +978,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   // Closing a tab forgets its queued events. Only deleting its owner also
   // removes the data that should survive reopening the same page.
+  const resumePages = async (ref: string | undefined, address: string) => {
+    if (!ref) return
+    try {
+      await deps.resumePages?.(
+        ref,
+        terminal(address)?.name ?? address.replaceAll("/", "~"),
+        address,
+      )
+    } catch {
+      console.warn("Agent resumed but its Pages could not be restored.")
+    }
+  }
   const forgetOwner = async (page: string, ref?: string) => {
     await deps.forgetPage?.(page, undefined, ref)
     await deps.forgetPageState?.(page, ref)
@@ -2504,11 +2516,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!ran.address) throw new ActionError("No terminal address returned")
         if (labels["lasso.harness"] !== "omp" && channels.entries.length > 0)
           confirmChannels(ran.address)
-        await deps.resumePages?.(
-          ownerIdentity(found),
-          terminal(ran.address)?.name ?? ran.address.replaceAll("/", "~"),
-          ran.address,
-        )
         if (ran.address !== found.address) {
           await bind(ran.address, selected)
           await projects.release(found.address)
@@ -2520,6 +2527,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             () => undefined,
           )
         }
+        await resumePages(ownerIdentity(found), ran.address)
         return { address: ran.address ?? null }
       },
     }),
@@ -2598,12 +2606,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           // seconds, it goes back on the parked list.
           if (!ran.address) throw new ActionError("No terminal address returned")
           const address = ran.address
-          if (labels["lasso.shareOwner"])
-            await deps.resumePages?.(
-              labels["lasso.shareOwner"],
-              terminal(address)?.name ?? address.replaceAll("/", "~"),
-              address,
-            )
           await bind(address, selected ?? undefined)
           if (channels.entries.length > 0) confirmChannels(address)
           setTimeout(() => {
@@ -2611,6 +2613,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               void deps.parked.restore(taken.row).catch(() => {})
             }
           }, 8000)
+          await resumePages(labels["lasso.shareOwner"], address)
           return { address }
         } catch (error) {
           await deps.parked.restore(taken.row)

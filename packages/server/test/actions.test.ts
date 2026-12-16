@@ -2216,7 +2216,11 @@ test("only admins can choose grants on create. Individual grants follow the agen
 })
 
 test("resume transfers filtered grants to the new address, forget drops archived grants", async () => {
-  const { tool, config, cwd, registry, terminals, deps } = await grantedWorld()
+  const { tool, config, cwd, registry, terminals, deps } = await grantedWorld({
+    resumePages: async () => {
+      throw Error("conflict")
+    },
+  })
   await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
   terminals.push(terminal("t5", { cwd, live: false }))
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
@@ -2764,4 +2768,22 @@ test("agent grants are revoked even when Page cleanup fails", async () => {
   await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
   expect((await tool("delete_agent", { agent: "t5" })).error).toBe(true)
   expect(registry.grants().some((g) => g.principal === "agent:t5")).toBe(false)
+})
+
+test("archived resume stays live and bound when moving Pages fails", async () => {
+  let attempted = false
+  const { tool, deps, cwd, registry } = await grantedWorld({
+    resumePages: async () => {
+      attempted = true
+      throw Error("conflict")
+    },
+  })
+  await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
+  const parked = await deps.parked.park(
+    terminal("t5", { cwd, labels: { "lasso.kind": "agent", "lasso.shareOwner": "old" } }),
+  )
+  expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
+  expect(attempted).toBe(true)
+  expect(await deps.parked.list()).toHaveLength(0)
+  expect(registry.grants().some((g) => g.principal === "agent:t9")).toBe(true)
 })
