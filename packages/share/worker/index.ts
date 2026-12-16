@@ -22,12 +22,31 @@ function route(url: URL, env: Env) {
   if (!url.pathname.startsWith(prefix)) return
   return { slug, path: url.pathname.slice(prefix.length), kind: "guest", base: url.origin + prefix }
 }
+function internal(error: unknown) {
+  const id = crypto.randomUUID().slice(0, 12)
+  // Runtime messages can embed URLs or headers. Only allow constant diagnostics.
+  const name =
+    error instanceof Error &&
+    ["Error", "TypeError", "RangeError", "SyntaxError"].includes(error.name)
+      ? error.name
+      : "Error"
+  const message =
+    error instanceof Error && ["Invalid key binding", "Mail unavailable"].includes(error.message)
+      ? error.message
+      : "Share operation failed"
+  console.error({ id, name, message })
+  return Response.json({ error: id }, { status: 500 })
+}
 export default {
-  fetch(req, env) {
-    const url = new URL(req.url),
-      target = route(url, env)
-    if (!target || url.protocol !== "https:") return fail()
-    return env.SHARES.getByName(target.slug).fetch(req)
+  async fetch(req, env) {
+    try {
+      const url = new URL(req.url),
+        target = route(url, env)
+      if (!target || url.protocol !== "https:") return fail()
+      return await env.SHARES.getByName(target.slug).fetch(req)
+    } catch (error) {
+      return internal(error)
+    }
   },
 } satisfies ExportedHandler<Env>
 const ctxConnected = (ctx: DurableObjectState) =>
@@ -112,7 +131,7 @@ export class Share extends DurableObject<Env> {
     try {
       return await this.handle(req)
     } catch (error) {
-      return error instanceof Response ? error : fail(400)
+      return error instanceof Response ? error : internal(error)
     }
   }
   private async handle(req: Request) {
@@ -153,9 +172,18 @@ export class Share extends DurableObject<Env> {
           this.uploads.delete(upload)
         }
       }
-      const input = JSON.parse(new TextDecoder().decode(signed.body) || "{}")
+      let input
+      try {
+        const text = new TextDecoder().decode(signed.body) || "{}"
+        if (tooDeep(text)) return fail(400)
+        input = JSON.parse(text)
+      } catch {
+        return fail(400)
+      }
+      if (!input || typeof input !== "object" || Array.isArray(input)) return fail(400)
       switch (path) {
         case "access": {
+          if (typeof input.base !== "string" || !URL.canParse(input.base)) return fail(400)
           const target = route(new URL(input.base), this.env)
           if (
             !target ||
@@ -185,6 +213,7 @@ export class Share extends DurableObject<Env> {
         case "manifest":
           return this.files.stage(input)
         case "publish":
+          if (typeof input.version !== "string") return fail(400)
           if (await this.files.publish(input.version))
             await Promise.all(this.ctx.getWebSockets("guest").map((s) => this.hello(s)))
           break

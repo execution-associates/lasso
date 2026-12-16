@@ -69,7 +69,7 @@ export class Guests {
       typeof c.people !== "object" ||
       Array.isArray(c.people)
     )
-      throw new Error()
+      throw new Response(null, { status: 400 })
     for (const [email, role] of Object.entries(c.people))
       if (
         !["view", "edit"].includes(role) ||
@@ -78,7 +78,7 @@ export class Guests {
         !/^[^@\s]+@[^@\s]+$/.test(email) ||
         /[<>,;"\p{Cc}]/u.test(email)
       )
-        throw new Error()
+        throw new Response(null, { status: 400 })
     const old = this.config()
     if (old?.base !== c.base || old.visibility !== c.visibility) this.signout()
     for (const email of Object.keys(old?.people ?? {}))

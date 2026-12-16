@@ -450,3 +450,40 @@ test("socket limits, missing publication, presence flips and depth guard", async
   emit(a, 123)
   assert.equal((await link.next("event")).data.n, 123)
 })
+test("manifest rules reject invalid shapes before staging and ranges stream non-documents", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("files", { visibility: "public" }),
+    file = { path: "index.html", size: 1, sha256: sha("x") }
+  for (const events of [
+    null,
+    [],
+    { forward: [null] },
+    { forward: [{ on: "click", selector: "*", name: "pick", pick: [1] }] },
+    { fields: { pick: { label: 0 } } },
+    { deliver: { pick: "never" } },
+    { deliver: { "bad name": "hold" } },
+  ])
+    assert.equal((await x.api("files", "manifest", { files: [file], events })).status, 400)
+  for (const files of [
+    [null],
+    [file, file],
+    [file, { ...file, path: "%2e%2e/a" }],
+    Array.from({ length: 501 }, (_, i) => ({ ...file, path: i ? String(i) : "index.html" })),
+  ])
+    assert.equal((await x.api("files", "manifest", { files })).status, 400)
+  await x.publish("files")
+  const ws = await x.guest(base, ""),
+    hello = await ws.next("hello"),
+    root = base + "_p/" + hello.token + "/"
+  const get = (range) => x.fetch(root + "app.js", { headers: { range } })
+  const partial = await get("bytes=1-3")
+  assert.equal(partial.status, 206)
+  assert.equal(partial.headers.get("content-range"), "bytes 1-3/6")
+  assert.equal(await partial.text(), "oid")
+  assert.equal(await (await get("bytes=-1")).text(), "0")
+  assert.equal((await get("bytes=9-")).status, 416)
+  assert.equal(
+    (await x.fetch(root + "index.html", { headers: { range: "bytes=1-3" } })).status,
+    200,
+  )
+})

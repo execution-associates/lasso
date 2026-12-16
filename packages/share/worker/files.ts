@@ -1,5 +1,5 @@
 import { inject, isDocument, pageHeaders } from "../../server/src/page-document.ts"
-import type { PageEventsConfig } from "../../server/src/page-event-types.ts"
+import { eventName, type PageEventsConfig } from "../../server/src/page-event-types.ts"
 import { digest, Signer } from "./auth.ts"
 import type { Guests, Config } from "./guests.ts"
 import type { Store } from "./store.ts"
@@ -17,9 +17,61 @@ interface Manifest {
 function safe(path: string) {
   return (
     typeof path === "string" &&
-    !/[\\\0]/.test(path) &&
+    path.length <= 1024 &&
+    !/[\\?#\p{Cc}]/u.test(path) &&
+    !/%(?:2e|2f|5c)/i.test(path) &&
     path.split("/").every((part) => part && part !== "." && part !== "..")
   )
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value)
+}
+function validEvents(events: unknown) {
+  if (
+    !record(events) ||
+    Object.keys(events).some((k) => !["fields", "deliver", "forward"].includes(k))
+  )
+    return false
+  const { forward = [], deliver = {}, fields = {} } = events
+  return (
+    Array.isArray(forward) &&
+    forward.length <= 32 &&
+    forward.every(
+      (r) =>
+        record(r) &&
+        typeof r.on === "string" &&
+        ["click", "submit", "change", "input"].includes(r.on) &&
+        typeof r.selector === "string" &&
+        r.selector.length <= 256 &&
+        typeof r.name === "string" &&
+        eventName.test(r.name) &&
+        (r.pick === undefined ||
+          (Array.isArray(r.pick) && r.pick.every((k: unknown) => typeof k === "string"))),
+    ) &&
+    record(deliver) &&
+    Object.entries(deliver).every(
+      ([k, v]) =>
+        (k === "*" || eventName.test(k)) &&
+        typeof v === "string" &&
+        ["now", "idle", "hold"].includes(v),
+    ) &&
+    record(fields) &&
+    Object.entries(fields).every(
+      ([k, v]) =>
+        eventName.test(k) &&
+        record(v) &&
+        Object.values(v).every(
+          (n) => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 4000,
+        ),
+    )
+  )
+}
+function byteRange(header: string, size: number) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header)
+  if (!m || (!m[1] && !m[2])) return
+  const offset = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2])),
+    end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1
+  if (offset <= end) return { offset, length: end - offset + 1 }
 }
 export const fail = (status = 404) => new Response(null, { status })
 export class Files {
@@ -58,7 +110,9 @@ export class Files {
     let total = 0
     if (
       !Array.isArray(input.files) ||
-      (input.events?.forward && !Array.isArray(input.events.forward))
+      input.files.length > 500 ||
+      !input.files.every(record) ||
+      (input.events !== undefined && !validEvents(input.events))
     )
       return fail(400)
     for (const { path, size, sha256 } of input.files) {
@@ -73,7 +127,12 @@ export class Files {
       )
         return fail(400)
       total += size
-      if (size > 25 * 1024 * 1024 || total > 100 * 1024 * 1024) return fail(413)
+      if (size > 25 * 1024 * 1024)
+        return new Response("Each file, including an HTML document, must fit in 25 MiB.", {
+          status: 413,
+        })
+      if (total > 100 * 1024 * 1024)
+        return new Response("A Page must fit in 100 MiB.", { status: 413 })
       hashes.set(sha256, size)
       paths.add(path)
     }
@@ -135,8 +194,13 @@ export class Files {
     const match = /^_p\/([0-9a-f]{64})\/(.+)$/.exec(route),
       live = this.live()
     if (!match || !live) return fail()
-    const [, token, raw] = match,
+    const [, token, raw] = match
+    let path: string
+    try {
       path = decodeURIComponent(raw!)
+    } catch {
+      return fail()
+    }
     if (!safe(path) || /%2f/i.test(raw!)) return fail()
     const pub = c.visibility === "public",
       cookie = await guests.session(req, c),
@@ -169,13 +233,23 @@ export class Files {
       return fail()
     const file = this.sql
       .exec(
-        `SELECT json_extract(f.value,'$.sha256') sha FROM versions,json_each(manifest,'$.files') f WHERE slot='live' AND version=? AND json_extract(f.value,'$.path')=? LIMIT 1`,
+        `SELECT json_extract(f.value,'$.sha256') sha,json_extract(f.value,'$.size') size FROM versions,json_each(manifest,'$.files') f WHERE slot='live' AND version=? AND json_extract(f.value,'$.path')=? LIMIT 1`,
         live.version,
         path,
       )
       .toArray()[0]
     if (!file) return fail()
-    const object = await this.bucket.get(this.prefix + String(file.sha))
+    const html = /\.html?$/i.test(path),
+      doc = html && isDocument(req),
+      size = Number(file.size)
+    const header = doc ? null : req.headers.get("range"),
+      range = header ? byteRange(header, size) : undefined
+    if (header && !range)
+      return new Response(null, {
+        status: 416,
+        headers: { "Content-Range": `bytes */${size}`, "Access-Control-Allow-Origin": "*" },
+      })
+    const object = await this.bucket.get(this.prefix + String(file.sha), range ? { range } : {})
     const viewer = guests.viewer(session ?? "")
     if (
       !object ||
@@ -185,8 +259,7 @@ export class Files {
       ((!pub || device) && !viewer)
     )
       return fail()
-    const html = /\.html?$/i.test(path),
-      ext = path.split(".").pop()!.toLowerCase()
+    const ext = path.split(".").pop()!.toLowerCase()
     const headers = new Headers({
       ...pageHeaders,
       "Access-Control-Allow-Origin": "*",
@@ -198,7 +271,15 @@ export class Files {
         "Content-Type",
         Object.hasOwn(types, ext) ? types[ext]! : "application/octet-stream",
       )
-    if (!html || !isDocument(req)) return new Response(object.body, { headers })
+    if (!doc) {
+      headers.set("Accept-Ranges", "bytes")
+      if (range)
+        headers.set(
+          "Content-Range",
+          `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`,
+        )
+      return new Response(object.body, { headers, status: range ? 206 : 200 })
+    }
     const content = new Uint8Array(await object.arrayBuffer())
     return new Response(
       inject(
