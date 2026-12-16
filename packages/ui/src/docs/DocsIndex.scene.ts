@@ -58,6 +58,18 @@ const index = (items: ReadonlyArray<DocSummary> = docs) =>
   })
 
 describe("DocsIndex", () => {
+  it.effect("renders excerpt links as text inside the doc card", () =>
+    Effect.gen(function* () {
+      const s = yield* index([
+        summary({
+          id: "d1",
+          title: "Reference material",
+          excerpt: "[Visit the guide](https://example.org)",
+        }),
+      ])
+      s.expect(Locator.tag("a")).toHaveCount(1).expect(Locator.text("Visit the guide")).toExist()
+    }),
+  )
   it.effect("previews stale excerpts as text without fetching images", () =>
     Effect.gen(function* () {
       const s = yield* index([

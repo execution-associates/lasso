@@ -437,7 +437,10 @@ export const DocsIndex = Html.component({
             .children(
               !titled && h.p.class("docs-card-title").children(doc.title),
               excerpt.trim() !== "" &&
-                Prose(h, excerpt, { image: () => null, link: (_, _url, content) => content }),
+                Prose(h, excerpt, {
+                  image: () => null,
+                  link: (inner, _url, content) => inner.span.children(content as never),
+                }),
             ),
         )
     }
