@@ -320,9 +320,9 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
         if (kind === "web")
           return (
             inner.a
-              // A bare address breaks anywhere, so its glyph stays on its first line
+              // A bare artifact address breaks anywhere, so its glyph stays on its first line
               // instead of waiting alone above an address too long to share it.
-              .class("prose-link", bareUrl(link) && "break-all")
+              .class("prose-link", isArtifactLink(link.url) && bareUrl(link) && "break-all")
               .attr("href", link.url)
               .attr("target", "_blank")
               .attr("rel", "noopener noreferrer")

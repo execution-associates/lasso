@@ -112,8 +112,8 @@ export const Linked = <M>(h: Html.H<M>, text: string) => {
     if (start > at) out.push(text.slice(at, start))
     out.push(
       h.a
-        // Breaks anywhere, so the artifact glyph stays on the address's first line.
-        .class("prose-link break-all")
+        // An artifact's breaks anywhere, so its glyph stays on the address's first line.
+        .class("prose-link", isArtifactLink(url) ? "break-all" : "wrap-anywhere")
         .attr("href", url)
         .attr("target", "_blank")
         .attr("rel", "noopener noreferrer")

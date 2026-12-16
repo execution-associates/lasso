@@ -76,7 +76,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
   const hasActions = o.actions !== undefined && o.actions.length > 0
   const wide = hasActions && o.wide === true
   // On touch a page's two-line row puts its actions on the title line (8px down, 20px tall).
-  const onTitle = hasActions && two && page
+  const onTitle = hasActions && two && page && o.child !== true
   const linkClass = cx(
     "row-link grid items-center gap-x-2 no-underline",
     nested ? "grid-row-nested" : gutter && !grouped ? "grid-row" : "grid-row-bare",
