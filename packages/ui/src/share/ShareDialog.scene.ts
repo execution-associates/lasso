@@ -74,6 +74,12 @@ describe("Share Page", () => {
         if (status === "live" && visibility === "public") {
           s.click(button(label))
           s.expect(Locator.text("· Not opened yet")).toExist()
+          const field = HtmlLocator.role("textbox", { name: "Email" })
+          s.type(field, "new@example.test").click(button("Save changes"))
+          s.expect(
+            Locator.text("Choose Invite to add this email address, or clear it before saving."),
+          ).toExist()
+          s.type(field, "")
           s.change(HtmlLocator.role("combobox", { name: "Permission for a@example.test" }), "edit")
           s.expect(button("Public")).toHaveAttribute("autofocus", "")
           s.click(button("Save changes")).expectExact(loadShares)

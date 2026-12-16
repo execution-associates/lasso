@@ -115,6 +115,7 @@ const Copy = Command.make("share/copy", { args: { url: S } }, ({ url }) =>
     }
   }),
 )
+const pendingEmail = "Choose Invite to add this email address, or clear it before saving."
 const blank = {
   host: "",
   account: "",
@@ -313,6 +314,10 @@ export const ShareDialog = Html.component({
     Save: ($, { action, email }) => {
       const { busy, draft, data, role, subdomain } = $.model
       if (busy) return $.model
+      if (action === "save" && !email && $.model.email.trim())
+        return $.evolve({
+          error: pendingEmail,
+        })
       const people = { ...draft.people },
         zone = data?.hosts.find((h) => h.host === draft.host)?.zone
       if (action === "invite") {
@@ -424,7 +429,7 @@ export const ShareDialog = Html.component({
             h.p
               .class("wrap-anywhere text-bad")
               .attr("role", "alert")
-              .children(shareErrorText(m.error)),
+              .children(m.error === pendingEmail ? pendingEmail : shareErrorText(m.error)),
           h.props.address
             ? note("Address Pages cannot be shared. Open an HTML file or folder.")
             : !data
