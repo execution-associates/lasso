@@ -31,6 +31,8 @@ export interface ModalOptions<Msg> {
   readonly place?: "center" | "top" | "sheet"
   /** False leaves focus where it is on open (the field inside autofocuses itself). */
   readonly initialFocus?: boolean
+  /** The control to return focus to, including when a pointer press did not focus it. */
+  readonly triggerId?: string
   readonly content: (dialog: DialogParts) => View.Content<Msg, never> | ReadonlyArray<unknown>
 }
 
@@ -39,6 +41,7 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
     key: options.key,
     props: {
       open: options.open,
+      ...(options.triggerId ? { triggerId: options.triggerId } : {}),
       ...(options.initialFocus === undefined ? {} : { initialFocus: options.initialFocus }),
     },
     onEmit: {

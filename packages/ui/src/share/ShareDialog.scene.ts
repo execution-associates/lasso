@@ -1,3 +1,4 @@
+import { Dialog } from "@effect/ui-kit"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -82,6 +83,9 @@ describe("Share Page", () => {
         .click(button("Share"))
         .resolve(loadShares, ShareMessage.Loaded({ data: empty }))
       s.expect(Locator.text("Settings › Cloudflare")).toExist()
+      s.childEmit(Dialog, "share-abc", { _tag: "RequestedClose", reason: "escape-key" })
+      s.expect(button("Close")).toBeAbsent()
+      s.expect(button("Share")).toHaveAttribute("id", "share-trigger-agent-abc")
     }),
   )
   it.effect("explains why invitations are disabled without a sender", () =>
@@ -95,6 +99,7 @@ describe("Share Page", () => {
         )
       s.click(button("People"))
       s.expect(button("Invite")).toBeDisabled()
+      s.expect(button("Invite")).toHaveAttribute("aria-busy", false)
       s.expect(
         Locator.text(
           "This host can’t send invitations. Enable Email Sending and verify DNS in Cloudflare.",
@@ -156,6 +161,7 @@ describe("Share Page", () => {
       s.click(button("Remove")).expectExact(loadShares)
       s.expect(button("Remove")).toHaveAttribute("aria-busy", "true")
       s.expect(button("Save changes")).toBeDisabled()
+      s.expect(button("Save changes")).toHaveAttribute("aria-busy", false)
       assert.deepEqual(
         (s.pending[0]!.command.args as { config: { people: object } }).config.people,
         {},

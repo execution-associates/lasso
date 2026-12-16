@@ -40,6 +40,39 @@ describe("Settings › Cloudflare", () => {
       s.expect(HtmlLocator.role("button", { name: "Find accounts" })).toBeDisabled()
     }),
   )
+  it.effect("spins only the account being checked and leaves unavailable setup idle", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CloudflarePanel, {})
+      const button = (name: string) => HtmlLocator.role("button", { name })
+      s.resolve(
+        Run,
+        CloudflareMessage.Loaded({
+          accounts: [{ id: "a", label: "Example", access: false }],
+          hosts: [],
+          local: true,
+          all: [],
+        }),
+      )
+      s.expect(button("Find accounts")).toHaveAttribute("aria-busy", false)
+      s.click(button("Check permissions"))
+      s.expect(button("Check permissions")).toHaveAttribute("aria-busy", "true")
+      s.expect(button("Refresh")).toHaveAttribute("aria-busy", false)
+      s.expect(button("Remove")).toBeDisabled()
+      s.resolve(
+        Run,
+        CloudflareMessage.Checked({
+          id: "a",
+          report: {
+            warnings: [],
+            missing: [],
+            zones: [{ name: "example.test", missing: ["Grant DNS Edit."] }],
+          },
+        }),
+      )
+      s.expect(button("Set up Worker")).toBeDisabled()
+      s.expect(button("Set up Worker")).toHaveAttribute("aria-busy", false)
+    }),
+  )
   it.effect("shows closed Pages through Access and warns before abandoning an edge delete", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CloudflarePanel, {})

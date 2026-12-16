@@ -306,6 +306,7 @@ export const ShareDialog = Html.component({
           h.option.attr("value", "edit").children("Can edit"),
         )
     const save = (action: string) => M.Save({ action })
+    const triggerId = `share-trigger-${encodeURIComponent(h.props.page)}-${h.props.id}`
     const count = Object.keys(current?.people ?? {}).length
     const audience =
       current?.visibility === "public"
@@ -331,12 +332,14 @@ export const ShareDialog = Html.component({
             : "text-muted",
         )
         .attr("type", "button")
+        .attr("id", triggerId)
         .attr("aria-label", label)
         .attr("aria-haspopup", "dialog")
         .on("click", M.Open())
         .children(label),
       Modal(h, {
         key: "share-" + h.props.id,
+        triggerId,
         open: m.open && m.busy !== "load",
         onClose: M.Close(),
         popupClass: "flex max-h-5/6 flex-col gap-4 overflow-y-auto p-panel text-13",
