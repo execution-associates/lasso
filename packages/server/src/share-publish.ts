@@ -13,7 +13,7 @@ export type Source = {
   title: string
 }
 export const excluded = (name: string) =>
-  /^(?:\.|node_modules$|.*\.(?:env|pem|key|p12|kdbx)$|id_(?:rsa|ed25519)|credentials.*\.json$|secrets\.)/i.test(
+  /^(?:\.|node_modules$|.*\.(?:env|pem|key|p12|pfx|jks|keystore|tfstate|tfvars|sqlite3?|db|kdbx)$|id_(?:rsa|ed25519|ecdsa|dsa)|credentials.*\.json$|secrets?\.|(?:credentials|token|npmrc)$)/i.test(
     name,
   )
 async function paths(call: Call, source: Source, skipped: string[]) {

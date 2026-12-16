@@ -246,6 +246,27 @@ test("Page actions gate each widening and the Access listener cannot provision a
     error: expect.stringContaining("opened by an agent"),
   })
   shares.identity = identity
+  const privateNames = [
+    "secret.txt",
+    "id_ecdsa",
+    "id_dsa",
+    "data.pfx",
+    "data.p12",
+    "data.jks",
+    "data.keystore",
+    "data.tfstate",
+    "data.tfvars",
+    "data.sqlite",
+    "data.sqlite3",
+    "data.db",
+    "npmrc",
+    ".npmrc",
+    ".netrc",
+    ".pgpass",
+    "credentials",
+    "token",
+  ]
+  for (const name of privateNames) writeFileSync(join(dir, name), "excluded")
   writeFileSync(join(dir, "credentials-test.json"), "excluded")
   writeFileSync(join(dir, "id_ed25519.pub"), "excluded")
   const first = await propose({ visibility: "private" })
@@ -258,6 +279,7 @@ test("Page actions gate each widening and the Access listener cannot provision a
   expect(ask.why).not.toContain("a".repeat(32))
   expect(ask.why).not.toContain("approval time")
   expect(ask.why).not.toContain("delete shared data")
+  for (const name of privateNames) expect(ask.why).toContain(`“${name}”`)
   expect(ask.why).toContain("credentials-test.json")
   expect(ask.why).toContain("id_ed25519.pub")
   expect(await act("list_shares")).toEqual([])
