@@ -243,6 +243,34 @@ const queuedPrompt = (record: Json): Json | undefined => {
   return own ? attachment : undefined
 }
 
+/** A task's notice Claude Code queued into a running turn, as its text. */
+const queuedNotice = (record: Json): string | undefined => {
+  if (record.type !== "attachment" || !isObject(record.attachment)) return undefined
+  const { type, prompt } = record.attachment
+  return type === "queued_command" &&
+    typeof prompt === "string" &&
+    prompt.trimStart().startsWith("<task-notification>")
+    ? prompt
+    : undefined
+}
+
+/**
+ * The subagent a SendMessage result resumed, from its tool result or, when a
+ * record lacks that, the JSON its text carries.
+ */
+const resumedAgent = (result: Json | undefined, content: unknown): string | undefined => {
+  const named = str(result?.resumedAgentId)
+  if (named !== undefined) return named
+  const text = textOf(content).trim()
+  if (!text.startsWith("{") || !text.includes("resumedAgentId")) return undefined
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return isObject(parsed) ? str(parsed.resumedAgentId) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The chat a session's records make, oldest first. A tool's result is joined
  * to its call; a subagent's own records (side chains) and Claude Code's meta
@@ -259,9 +287,27 @@ export const chatOfRecords = (
   // A background launch returns before its work ends. Each child of one
   // omp call has its own job id; Claude also names the original tool use.
   const jobs = new Map<string, number>()
+  // Claude's subagents by agent id, and what each SendMessage asked: a
+  // SendMessage that resumes a finished subagent starts it running again.
+  const agents = new Map<string, { readonly name?: string; readonly text?: string }>()
+  const sends = new Map<string, string>()
   const finish = (at: number | undefined, summary: string) => {
     if (at === undefined || events[at]?.kind !== "task") return
     events[at] = { ...events[at], done: true, summary }
+  }
+  // A task's notice ends the subagent (or shell) it names, unless it says it still runs.
+  const ended = (whole: string, notice: string) => {
+    const job = taskTag(whole, "task-id")
+    const status = taskTag(whole, "status")
+    if (status === "running" || status === "in_progress") return
+    // A resumed subagent keeps its agent id: a notice naming an earlier call
+    // ends that call's row, never the run going on now.
+    const use = taskTag(whole, "tool-use-id")
+    const at = jobs.get(job)
+    if (at !== undefined && (use === "" || events[at]?.id === use)) {
+      finish(at, notice)
+      jobs.delete(job)
+    } else finish(calls.get(use), notice)
   }
   for (const record of records) {
     if (!isObject(record) || record.isSidechain === true) continue
@@ -286,6 +332,13 @@ export const chatOfRecords = (
         ...(Number.isFinite(stamp) ? { at: stamp } : {}),
         ...(said === undefined ? {} : { message: said }),
       })
+    // A notice that arrived mid-turn is absorbed into it as a queued command:
+    // it says nothing in the chat, but what it names has ended.
+    const absorbed = queuedNotice(record)
+    if (absorbed !== undefined) {
+      ended(absorbed, taskNote(record, absorbed) ?? "finished")
+      continue
+    }
     const queued = queuedPrompt(record)
     if (queued !== undefined) {
       const prompt = queued.prompt
@@ -319,12 +372,7 @@ export const chatOfRecords = (
       }
       const notice = taskNote(record, whole)
       if (notice !== undefined) {
-        const job = taskTag(whole, "task-id")
-        const status = taskTag(whole, "status")
-        if (status !== "running" && status !== "in_progress") {
-          finish(jobs.get(job) ?? calls.get(taskTag(whole, "tool-use-id")), notice)
-          jobs.delete(job)
-        }
+        ended(whole, notice)
         push({ kind: "note", text: notice })
         continue
       }
@@ -401,10 +449,47 @@ export const chatOfRecords = (
             } else if (at !== undefined && events[at]?.kind === "task") {
               jobs.set(result.agentId, at)
             }
+            const task = events[jobs.get(result.agentId) ?? -1]
+            agents.set(result.agentId, {
+              ...(task?.name ? { name: task.name } : {}),
+              ...(task?.text ? { text: task.text } : {}),
+            })
+            continue
+          }
+          const resumed = failed ? undefined : resumedAgent(result, block.content)
+          if (resumed !== undefined) {
+            // A result read again must not reopen the run its notice ended.
+            if (at !== undefined && events[at]?.kind === "task") continue
+            const known = agents.get(resumed)
+            const call = at === undefined ? undefined : events[at]
+            const task: ChatEvent = {
+              kind: "task",
+              id,
+              ...(known?.name ? { name: known.name } : {}),
+              text: sends.get(id) || known?.text || "a subagent",
+              summary: "working",
+              ...(call?.at === undefined ? {} : { at: call.at }),
+              ...(call?.message === undefined ? {} : { message: call.message }),
+            }
+            // Only a stopped subagent is resumed: whatever row it had is over.
+            const before = jobs.get(resumed)
+            if (before !== undefined && events[before]?.done !== true) finish(before, "finished")
+            if (at === undefined) {
+              jobs.set(resumed, events.length)
+              push(task)
+            } else {
+              jobs.set(resumed, at)
+              events[at] = task
+            }
             continue
           }
           if (at === undefined) continue
           const call = events[at]!
+          if (call.kind === "task" && typeof result?.agentId === "string")
+            agents.set(result.agentId, {
+              ...(call.name ? { name: call.name } : {}),
+              ...(call.text ? { text: call.text } : {}),
+            })
           const output = textOf(block.content)
           if (call.kind === "task") {
             const summary = firstLine(output) || (failed ? "failed" : "done")
@@ -469,6 +554,10 @@ export const chatOfRecords = (
               })
             }
             continue
+          }
+          if (name === "SendMessage") {
+            const summary = str(input.summary)
+            if (summary) sends.set(id, summary)
           }
           const command = str(input.command) ?? ""
           const spawned = /\bhc run --bg\b(?:\s+--)?\s+(.+)$/.exec(command)
