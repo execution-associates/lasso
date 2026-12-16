@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { agentAsks, inboxLines, inboxSummary } from "./agentAsks.ts"
+import { agentAsks, inboxLines, inboxSummary, withWholePlan } from "./agentAsks.ts"
 import { ask, at, epoch } from "./chat.fixtures.ts"
 
 const of = (address: string, source: "tool" | "hook" = "tool") => ({
@@ -42,6 +42,32 @@ describe("an agent's asks", () => {
     )
     expect(open.map((one) => one.id)).toEqual(["h"])
     expect(closed.map((one) => one.reopen_until)).toEqual([at(900)])
+  })
+
+  it("puts a plan to approve first, however late it came", () => {
+    const { open } = agentAsks(
+      {
+        asks: [
+          ask("q1", 200, of("t7")),
+          ask("plan", 400, { ...of("t7", "hook"), question: "Approve Claude's plan?" }),
+          ask("q2", 300, of("t7", "hook")),
+        ],
+        closedAsks: [],
+      },
+      terminal,
+    )
+    expect(open.map((one) => one.id)).toEqual(["plan", "q1", "q2"])
+  })
+
+  it("shows a plan the mod cut short whole when the chat holds it", () => {
+    const how = "Pick the dialog's first option, or say what to change and Claude plans again."
+    const cut = ask("plan", 400, { why: `# Plan\nfirst part\n…\n\n${how}` })
+    expect(withWholePlan(cut, "# Plan\nfirst part, then the rest\n").why).toBe(
+      `# Plan\nfirst part, then the rest\n\n${how}`,
+    )
+    const whole = ask("plan", 400, { why: `# Plan\n\n${how}` })
+    expect(withWholePlan(whole, "# Plan").why).toBe(whole.why)
+    expect(withWholePlan(cut, undefined).why).toBe(cut.why)
   })
 })
 
