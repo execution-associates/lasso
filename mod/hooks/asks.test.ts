@@ -10,6 +10,8 @@ import {
   dialogAsks,
   dialogResult,
   permissionQuestion,
+  planAsk,
+  planFirstOption,
   blockedAsk,
   blockedAnswer,
   blockedReason,
@@ -138,4 +140,29 @@ test("a block's reason: its category, or nothing for Claude Code's own wording",
     ),
   ).toBe("")
   expect(blockedReason("Destructive or Unwanted Actions.")).toBe("Destructive or Unwanted Actions")
+})
+
+test("a plan dialog's first option is read off its screen, wrapped lines joined; no dialog is null", () => {
+  const screen = [
+    " Here is Claude's plan:",
+    " 1. Confirm the folder",
+    " Would you like to proceed?",
+    "",
+    " ❯ 1. Yes, and switch to BYPASS PERMISSIONS (no further",
+    "      prompts) for this session",
+    "   2. Yes, manually approve edits",
+  ].join("\n")
+  expect(planFirstOption(screen)).toBe(
+    "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session",
+  )
+  expect(planFirstOption(" ❯ 1. Yes\n   2. No")).toBeNull()
+  expect(planFirstOption("")).toBeNull()
+})
+
+test("a plan's ask offers the dialog's first option only where lasso can press it, and keeps lasso's length", () => {
+  const long = "x".repeat(9000)
+  const pressable = planAsk(long, "Yes, auto mode")
+  expect(pressable.options).toEqual([{ id: "approve", label: "Yes, auto mode" }])
+  expect(String(pressable.why).length).toBeLessThan(8000)
+  expect(planAsk("", null)).toMatchObject({ options: [], allow_other: true })
 })

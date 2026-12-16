@@ -221,28 +221,47 @@ export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unk
 
 // ---- ExitPlanMode
 
-/** The option that approves a plan from lasso: the dialog's first, as its terminal shows it. */
-export const PLAN_APPROVE = "Approve"
-
 /** How much of a plan an ask carries: lasso keeps 8000 characters of its why. */
 const PLAN_CHARS = 7600
 
 /**
- * The ask a plan's approval becomes. Where lasso can press the dialog's keys
- * (one of its terminals on this machine), it is approved from there too;
- * elsewhere lasso takes only the person's changes, and approval stays in the
- * terminal. The person's own words are "Tell Claude what to change".
+ * The plan dialog's first option as the screen shows it, its wrapped lines
+ * joined ("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this
+ * session"), or null when the screen shows no plan dialog. Approving from lasso
+ * presses this option, so the ask names it: which it is depends on the session.
  */
-export function planAsk(plan: string, approvable: boolean): Record<string, unknown> {
+export function planFirstOption(screen: string): string | null {
+  const lines = screen.split("\n")
+  const asked = lines.findLastIndex((line) => /Would you like to proceed\?/.test(line))
+  if (asked < 0) return null
+  const at = lines.findIndex((line, index) => index > asked && /^\s*❯?\s*1\.\s+\S/.test(line))
+  if (at < 0) return null
+  const parts = [(lines[at] ?? "").replace(/^\s*❯?\s*1\.\s+/, "").trim()]
+  for (const line of lines.slice(at + 1)) {
+    if (/^\s*❯?\s*\d\.\s/.test(line) || line.trim() === "") break
+    parts.push(line.trim())
+  }
+  const label = parts.join(" ").replace(/\s+/g, " ").trim()
+  return label === "" ? null : label.slice(0, 200)
+}
+
+/**
+ * The ask a plan's approval becomes. With `approve`, the dialog's first option
+ * as the screen shows it, lasso can press it (one of its terminals on this
+ * machine), so the ask offers it under its own words; without, lasso takes only
+ * the person's changes and approval stays in the terminal. The person's own
+ * words are the dialog's "Tell Claude what to change".
+ */
+export function planAsk(plan: string, approve: string | null): Record<string, unknown> {
   const text = plan.trim()
   const shown = text.length > PLAN_CHARS ? `${text.slice(0, PLAN_CHARS)}\n…` : text
-  const how = approvable
-    ? "Approve it, or say what to change and Claude plans again."
+  const how = approve
+    ? "Pick the dialog's first option, or say what to change and Claude plans again."
     : "Say what to change and Claude plans again; approve it in the terminal."
   return {
     question: "Approve Claude's plan?",
     why: shown ? `${shown}\n\n${how}` : how,
-    options: approvable ? [{ id: "approve", label: PLAN_APPROVE }] : [],
+    options: approve ? [{ id: "approve", label: approve }] : [],
     allow_other: true,
   }
 }
