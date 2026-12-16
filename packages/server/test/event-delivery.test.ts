@@ -464,7 +464,7 @@ test("a slow Enter leaves the restore owed and blocks later events on that termi
   await pass(500)
   expect(sent).toEqual(["one"])
   await pass(500)
-  expect(logs).toHaveLength(1)
+  expect(logs).toHaveLength(0)
   editor.text = "theirs"
   deps.enter = enter
   delivery.fleetChanged()
@@ -736,4 +736,22 @@ test("working or blocked sessions never receive a recovery Enter", async () => {
   await pass(10000)
   expect(presses).toBe(1)
   expect(editor.text).toBe("draft")
+})
+
+test("shutdown restores a held draft before Enter times out without submitting a suffix", async () => {
+  const { add, pass, editor, deps, delivery, queue, logs } = setup()
+  editor.text = "draft"
+  editor.cursor = 2
+  let presses = 0
+  deps.enter = async () => {
+    presses++
+  }
+  add("event")
+  await pass()
+  editor.text += " suffix"
+  await delivery.stop()
+  expect(editor.text).toBe("draft suffix")
+  expect(queue.map((item) => item.line)).toEqual(["event"])
+  expect(presses).toBe(1)
+  expect(logs).toHaveLength(0)
 })

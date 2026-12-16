@@ -108,6 +108,9 @@ export class EventDelivery {
   async stop(): Promise<void> {
     this.stopped = true
     clearTimeout(this.timer)
+    await Promise.race([this.restoreOnStop(), Bun.sleep(1800)])
+  }
+  private async restoreOnStop() {
     // Let a cleared prompt reach its restore before shutdown.
     await Promise.allSettled(this.pending)
     await Promise.allSettled(
@@ -392,6 +395,7 @@ export class EventDelivery {
     }
     // On later passes retry once. A slow editor can take seconds for each poll.
     const attempts = owed.delay ? 1 : 5
+    let waitingForEnter = false
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         if (attempt) await (this.deps.sleep ?? Bun.sleep)(100 * attempt)
@@ -404,18 +408,22 @@ export class EventDelivery {
         const expected = current.text
         const submission = owed.submitted
         if (submission && expected.startsWith(submission.text)) {
-          if (this.now() < submission.deadline) continue
+          if (!this.stopped && this.now() < submission.deadline) {
+            waitingForEnter = true
+            continue
+          }
           const terminal = this.deps.terminal(address)
           if (
             !sameTerminal() ||
             !terminal ||
             terminal.program !== submission.program ||
             (terminal.owner !== undefined && terminal.owner !== submission.key) ||
-            !this.active()
+            (!this.stopped && !this.active())
           )
             continue
           // A changed suffix belongs to the person. Never submit it for them.
           if (
+            !this.stopped &&
             !submission.retried &&
             expected === submission.text &&
             idleStates.has(terminal.state ?? "") &&
@@ -460,7 +468,7 @@ export class EventDelivery {
         // Bridge errors can include the prompt. Never log the exception.
       }
     }
-    if (!owed.delay) {
+    if (!owed.delay && !waitingForEnter) {
       const log = this.deps.log ?? console.error
       log(
         `ERROR: could not restore the unsent draft in ${address}. Delivery paused until recovery.`,
