@@ -104,10 +104,43 @@ export const raise = (
     .catch(() => undefined)
 }
 
+/**
+ * What the system lets the app do. "blocked" means notifications are turned
+ * off in the system's settings, where no prompt can turn them back on; an
+ * app older than its `notify_permission` command says "unknown".
+ */
+export type DesktopPermission = "allowed" | "blocked" | "unasked" | "unknown"
+
+export const notificationPermission = async (): Promise<DesktopPermission> => {
+  const bridge = internals()
+  if (!bridge) return "unknown"
+  try {
+    const state = await bridge.invoke("notify_permission")
+    return state === "allowed" || state === "blocked" || state === "unasked" ? state : "unknown"
+  } catch {
+    return "unknown"
+  }
+}
+
+/** Opens the system's notification settings at the app; false when it cannot. */
+export const openNotificationSettings = async (): Promise<boolean> => {
+  const bridge = internals()
+  if (!bridge) return false
+  try {
+    await bridge.invoke("open_notification_settings")
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Asks the system for leave to notify, once; true when it is given. */
 export const allowNotifications = async (): Promise<boolean> => {
   const bridge = internals()
   if (!bridge) return false
+  const state = await notificationPermission()
+  if (state === "allowed") return true
+  if (state === "blocked") return false
   try {
     if ((await bridge.invoke("plugin:notification|is_permission_granted")) === true) return true
     return (await bridge.invoke("plugin:notification|request_permission")) === "granted"

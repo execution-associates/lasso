@@ -3,7 +3,15 @@ import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { type KindDef, notifyKinds } from "../domain/notify.ts"
 import type { Kinds } from "@lasso/protocol"
-import { allowNotifications, desktopKinds, isDesktop, raise, saveDesktopKinds } from "../desktop.ts"
+import {
+  allowNotifications,
+  desktopKinds,
+  isDesktop,
+  notificationPermission,
+  openNotificationSettings,
+  raise,
+  saveDesktopKinds,
+} from "../desktop.ts"
 import { remember, remembered } from "../storage.ts"
 import { Button } from "../ui/Button.ts"
 import { Skeleton } from "../ui/Loading.ts"
@@ -33,6 +41,9 @@ export const NotificationsSectionMessage = UiSchema.TaggedEnum({
   ClickedTurnOn: {},
   TurnedOn: { device: Schema.NullOr(Schema.Any), reason: Schema.NullOr(Schema.String) },
   CompletedDesktopTest: { allowed: Schema.Boolean },
+  CheckedDesktop: { blocked: Schema.Boolean },
+  ClickedOpenSettings: {},
+  OpenedSettings: { opened: Schema.Boolean },
   Failed: { reason: Schema.String },
 })
 export type NotificationsSectionMessage = typeof NotificationsSectionMessage.Type
@@ -60,6 +71,30 @@ export const TestDesktop = Command.make("settings/TestDesktop", {}, () =>
     return M.CompletedDesktopTest({ allowed })
   }),
 )
+
+/** Whether the system has notifications for the app turned off. */
+export const CheckDesktop = Command.make("settings/CheckDesktop", {}, () =>
+  Effect.promise(async () =>
+    M.CheckedDesktop({ blocked: (await notificationPermission()) === "blocked" }),
+  ),
+)
+
+export const OpenSettings = Command.make("settings/OpenNotificationSettings", {}, () =>
+  Effect.promise(async () => M.OpenedSettings({ opened: await openNotificationSettings() })),
+)
+
+/** What the system's settings are called, for the words around "This app". */
+const system = (): string =>
+  /Mac OS X/.test(navigator.userAgent)
+    ? "macOS"
+    : /Windows/.test(navigator.userAgent)
+      ? "Windows"
+      : "the system"
+
+const blockedText = (): string =>
+  system() === "macOS"
+    ? "macOS blocks Lasso's notifications. Turn on Allow Notifications in System Settings › Notifications › Lasso."
+    : `${system()} blocks Lasso's notifications. Allow them in its notification settings.`
 
 export const SaveKinds = Command.make(
   "settings/SaveKinds",
@@ -206,13 +241,19 @@ const NotificationsSectionModel = Schema.Struct({
   testing: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** In the desktop app: the kinds this computer takes; null in a browser. */
   desktop: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Boolean))),
+  /** In the desktop app: the system has its notifications turned off. */
+  blocked: Schema.optionalKey(Schema.Boolean),
 })
 
 const addedOn = (at: number) =>
   new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
 
-const meta = (device: PushDevice) =>
-  device.id === desktopId ? "on this computer" : `added ${addedOn(device.added_at)}`
+const meta = (device: PushDevice, blocked: boolean) =>
+  device.id !== desktopId
+    ? `added ${addedOn(device.added_at)}`
+    : blocked
+      ? `Blocked by ${system()}`
+      : "on this computer"
 
 /**
  * Settings › Notifications: kinds by devices. Each browser registered for Web
@@ -228,15 +269,18 @@ export const NotificationsSection = Html.component({
   events: SettingsSectionEvents,
   restore: false,
 }).make({
-  init: ($) =>
-    $.set({
+  init: ($) => {
+    const loading = $.set({
       push: null,
       here: null,
       absent: false,
       error: null,
       turningOn: false,
       desktop: isDesktop() ? desktopKinds() : null,
-    }).run(LoadPush.make()),
+      blocked: false,
+    }).run(LoadPush.make())
+    return isDesktop() ? loading.run(CheckDesktop.make()) : loading
+  },
   update: {
     SucceededLoadPush: ($, { push, here }) =>
       $.evolve({
@@ -319,18 +363,19 @@ export const NotificationsSection = Html.component({
         },
       }).emit(SettingsSectionEvents.Noticed({ text: "Notifications are on for this browser." }))
     },
+    CheckedDesktop: ($, { blocked }) => $.evolve({ blocked }),
+    ClickedOpenSettings: ($) => $.run(OpenSettings.make()),
+    // Settings may change while the page is away: the next test checks again.
+    OpenedSettings: ($, { opened }) =>
+      opened ? $.model : $.evolve({ error: "Could not open the notification settings." }),
     CompletedDesktopTest: ($, { allowed }) =>
       allowed
-        ? $.evolve({ testing: null }).emit(
+        ? $.evolve({ testing: null, blocked: false }).emit(
             SettingsSectionEvents.Noticed({
               text: "Sent a test notification to this app. If nothing appears, check your system's notification settings for Lasso (and Focus or Do Not Disturb).",
             }),
           )
-        : $.evolve({
-            testing: null,
-            error:
-              "Notifications are off for Lasso. Allow them in your system's notification settings.",
-          }),
+        : $.evolve({ testing: null, blocked: true, error: blockedText() }),
     Failed: ($, { reason }) => $.evolve({ error: reason }),
   },
   view: (h, model) => {
@@ -367,6 +412,9 @@ export const NotificationsSection = Html.component({
       )
     }
     const desktop = model.desktop ?? null
+    const blocked = desktop !== null && model.blocked === true
+    const metaClass = (device: PushDevice) =>
+      device.id === desktopId && blocked ? "text-bad" : "text-muted"
     // The desktop app comes first: a device of this computer's, raised by the page.
     const devices: ReadonlyArray<PushDevice> = [
       ...(desktop === null
@@ -426,6 +474,13 @@ export const NotificationsSection = Html.component({
           ariaLabel: `Send a test to ${name(device)}`,
           pending: model.testing === device.id,
         }).on("click", M.ClickedSendTest({ id: device.id })),
+        device.id === desktopId &&
+          blocked &&
+          Button(h, {
+            kind: "link",
+            label: "Open settings",
+            ariaLabel: `Open ${system()}'s notification settings for Lasso`,
+          }).on("click", M.ClickedOpenSettings()),
         device.id !== desktopId &&
           Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${name(device)}` }).on(
             "click",
@@ -476,8 +531,11 @@ export const NotificationsSection = Html.component({
                                     )
                                     .children(name(device)),
                                   h.span
-                                    .class("notif-device-meta w-full truncate-1 text-12 text-muted")
-                                    .children(meta(device)),
+                                    .class(
+                                      "notif-device-meta w-full truncate-1 text-12",
+                                      metaClass(device),
+                                    )
+                                    .children(meta(device, blocked)),
                                   actions(device, true),
                                 ),
                             ),
@@ -521,8 +579,8 @@ export const NotificationsSection = Html.component({
                       .class("notif-device-name truncate-1 text-14 font-medium text-strong")
                       .children(name(device)),
                     h.span
-                      .class("notif-device-meta truncate-1 text-12 text-muted")
-                      .children(meta(device)),
+                      .class("notif-device-meta truncate-1 text-12", metaClass(device))
+                      .children(meta(device, blocked)),
                     actions(device, false),
                   ),
                 h.ul

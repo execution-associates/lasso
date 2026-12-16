@@ -33,6 +33,8 @@ struct Saved {
     current: Option<String>,
     /// Servers connected to before, newest first.
     recent: Vec<String>,
+    /// The window's zoom, where the person set one (View › Zoom In on macOS).
+    zoom: Option<f64>,
 }
 
 struct State {
@@ -138,7 +140,11 @@ fn grant(app: &AppHandle, origin: &Url) -> Result<(), String> {
         .permission("notification:default")
         .permission("allow-desktop-info")
         .permission("allow-switch-server")
-        .permission("allow-notify");
+        .permission("allow-notify")
+        .permission("allow-notify-permission")
+        .permission("allow-open-notification-settings")
+        // Ctrl +/- on Linux is a script in the page that sets the zoom.
+        .permission("core:webview:allow-set-webview-zoom");
     app.add_capability(capability).map_err(|e| e.to_string())?;
     granted.push(key);
     Ok(())
@@ -271,6 +277,52 @@ fn notify(app: AppHandle, title: String, body: String, url: Option<String>, tag:
     }
 }
 
+/// Whether the system lets this app notify: "allowed", "blocked" (turned off
+/// in the system's settings, which no prompt undoes) or "unasked". Async, so
+/// waiting on macOS's answer never holds the main thread.
+#[tauri::command]
+async fn notify_permission() -> String {
+    permission_state().to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn permission_state() -> &'static str {
+    mac_notify::permission()
+}
+
+// The notification plugin asks nothing on Windows and Linux.
+#[cfg(not(target_os = "macos"))]
+fn permission_state() -> &'static str {
+    "allowed"
+}
+
+/// Opens the system's notification settings, at this app's page where there is one.
+#[tauri::command]
+fn open_notification_settings(app: AppHandle) -> Result<(), String> {
+    let url = settings_url(&app).ok_or("this system has no notification settings to open")?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn settings_url(app: &AppHandle) -> Option<String> {
+    Some(format!(
+        "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={}",
+        app.config().identifier
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn settings_url(_app: &AppHandle) -> Option<String> {
+    Some("ms-settings:notifications".to_string())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn settings_url(_app: &AppHandle) -> Option<String> {
+    None
+}
+
 /// Back to the connect page, to pick another lasso.
 #[tauri::command]
 fn switch_server(app: AppHandle) {
@@ -306,7 +358,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     };
     let opener = app.clone();
     let version = app.package_info().version.to_string();
-    tauri::WebviewWindowBuilder::new(app, MAIN, start)
+    let window = tauri::WebviewWindowBuilder::new(app, MAIN, start)
         .title("Lasso")
         .inner_size(1280.0, 820.0)
         .min_inner_size(420.0, 480.0)
@@ -322,7 +374,50 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 let _ = window.emit("lasso://loaded", payload.url().as_str());
             }
         })
-        .build()
+        // Ctrl +/- and Ctrl 0 zoom on Windows and Linux; macOS zooms from the
+        // View menu, whose ⌘ keys reach the menu before the page.
+        .zoom_hotkeys_enabled(!cfg!(target_os = "macos"))
+        .build()?;
+    let zoom = app.state::<State>().saved.lock().unwrap().zoom;
+    if let Some(level) = zoom {
+        let _ = window.set_zoom(level);
+    }
+    Ok(window)
+}
+
+/// Zoom levels a step moves between, as a browser's.
+const ZOOMS: [f64; 13] = [
+    0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+];
+
+/// The level one step in from `level`: in (`steps` 1), out (-1) or back to 1 (0).
+fn zoom_step(level: f64, steps: i32) -> f64 {
+    match steps {
+        0 => 1.0,
+        s if s > 0 => ZOOMS
+            .iter()
+            .copied()
+            .find(|z| *z > level + 0.001)
+            .unwrap_or(ZOOMS[ZOOMS.len() - 1]),
+        _ => ZOOMS
+            .iter()
+            .rev()
+            .copied()
+            .find(|z| *z < level - 0.001)
+            .unwrap_or(ZOOMS[0]),
+    }
+}
+
+/// Zooms the window one step and remembers the level for the next launch.
+fn zoom(app: &AppHandle, steps: i32) {
+    let state = app.state::<State>();
+    let mut saved = state.saved.lock().unwrap();
+    let level = zoom_step(saved.zoom.unwrap_or(1.0), steps);
+    if let Some(window) = main_window(app) {
+        let _ = window.set_zoom(level);
+    }
+    saved.zoom = (level != 1.0).then_some(level);
+    state.store(&saved);
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -340,6 +435,25 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .build()?;
     let menu = Menu::default(app)?;
     menu.append(&server)?;
+    let zoom_in = MenuItem::with_id(app, "zoom-in", "Zoom In", true, Some("CmdOrCtrl+="))?;
+    let zoom_out = MenuItem::with_id(app, "zoom-out", "Zoom Out", true, Some("CmdOrCtrl+-"))?;
+    let actual = MenuItem::with_id(app, "zoom-reset", "Actual Size", true, Some("CmdOrCtrl+0"))?;
+    // The default menu has a View menu (Full Screen): zoom joins it.
+    let view = menu.items()?.into_iter().find_map(|item| {
+        item.as_submenu()
+            .filter(|sub| sub.text().is_ok_and(|text| text == "View"))
+            .cloned()
+    });
+    match view {
+        Some(view) => view.prepend_items(&[&zoom_in, &zoom_out, &actual])?,
+        None => menu.append(
+            &SubmenuBuilder::new(app, "View")
+                .item(&zoom_in)
+                .item(&zoom_out)
+                .item(&actual)
+                .build()?,
+        )?,
+    }
     Ok(menu)
 }
 
@@ -380,6 +494,9 @@ fn on_menu(app: &AppHandle, id: &str) {
                 let _ = window.reload();
             }
         }
+        "zoom-in" => zoom(app, 1),
+        "zoom-out" => zoom(app, -1),
+        "zoom-reset" => zoom(app, 0),
         "quit" => app.exit(0),
         _ => {}
     }
@@ -463,7 +580,9 @@ pub fn run() {
             forget,
             desktop_info,
             switch_server,
-            notify
+            notify,
+            notify_permission,
+            open_notification_settings
         ])
         .setup(|app| {
             let file = app.path().app_config_dir()?.join("servers.json");
@@ -532,6 +651,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_moves_a_step_at_a_time_and_stops_at_the_ends() {
+        assert_eq!(zoom_step(1.0, 1), 1.1);
+        assert_eq!(zoom_step(1.0, -1), 0.9);
+        assert_eq!(zoom_step(1.3, -1), 1.25);
+        assert_eq!(zoom_step(3.0, 1), 3.0);
+        assert_eq!(zoom_step(0.5, -1), 0.5);
+        assert_eq!(zoom_step(2.5, 0), 1.0);
+    }
 
     #[test]
     fn a_click_opens_the_page_the_notification_names() {

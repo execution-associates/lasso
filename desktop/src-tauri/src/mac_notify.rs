@@ -10,10 +10,11 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
 use objc2_foundation::{ns_string, NSBundle, NSDictionary, NSError, NSString};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
+    UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
+use std::ptr::NonNull;
 use tauri::AppHandle;
 
 struct Ivars {
@@ -115,6 +116,28 @@ pub fn notify(title: &str, body: &str, url: Option<&str>, tag: Option<&str>) {
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
     UNUserNotificationCenter::currentNotificationCenter()
         .addNotificationRequest_withCompletionHandler(&request, None);
+}
+
+/// What macOS lets this app do: "allowed", "blocked" (Allow Notifications is
+/// off in System Settings, where macOS shows no prompt again) or "unasked".
+pub fn permission() -> &'static str {
+    if !bundled() {
+        return "unknown";
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let answer = block2::RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+        // The settings object lives for the duration of this call.
+        let status = unsafe { settings.as_ref() }.authorizationStatus();
+        let _ = tx.send(status);
+    });
+    UNUserNotificationCenter::currentNotificationCenter()
+        .getNotificationSettingsWithCompletionHandler(&answer);
+    match rx.recv_timeout(std::time::Duration::from_secs(3)) {
+        Ok(UNAuthorizationStatus::Denied) => "blocked",
+        Ok(UNAuthorizationStatus::NotDetermined) => "unasked",
+        Ok(_) => "allowed",
+        Err(_) => "unknown",
+    }
 }
 
 /// Whether this runs as an app bundle, which UserNotifications requires.
