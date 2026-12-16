@@ -152,6 +152,7 @@ export class CfAccounts {
   constructor(
     private db: Db,
     private base?: string,
+    readonly now = Date.now,
   ) {}
   async list(): Promise<Account[]> {
     const access = await settingValue(this.db, "LASSO_CLOUDFLARE_ACCOUNT_ID")

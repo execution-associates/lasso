@@ -24,14 +24,21 @@ afterEach(async () => {
 })
 export const host = "share.example.test",
   email = "guest@example.test"
-type Rule = { id: string; ref?: string; expression: string }
-export async function fixture() {
+type Rule = {
+  id: string
+  ref?: string
+  expression: string
+  enabled?: boolean
+  action_parameters?: { from_value: { target_url: { expression: string } } }
+}
+export async function fixture(now = Date.now) {
   const db = await memoryStore()
   cleanups.push(() => db.close())
   const calls: string[] = [],
     upload = { key: "", worker: "", metadata: "" },
     fake = {
       entry: false,
+      delay: undefined as Promise<void> | undefined,
       redirects: true,
       rules: [] as Rule[],
       taken: false,
@@ -83,6 +90,7 @@ export async function fixture() {
           ],
         })
       if (path.startsWith("/zones/zone/rulesets")) {
+        if (fake.delay) await fake.delay
         if (!fake.redirects) return new Response(null, { status: 403 })
         const root = "/zones/zone/rulesets"
         const rules = fake.rules
@@ -159,7 +167,7 @@ export async function fixture() {
     },
   })
   cleanups.push(() => server.stop(true))
-  const accounts = new CfAccounts(db, server.url.origin)
+  const accounts = new CfAccounts(db, server.url.origin, now)
   const route = (body: object, local = true) =>
     accounts.route(
       new Request("http://localhost/api/cloudflare", {
@@ -186,8 +194,8 @@ export const wait = async (fn: () => Promise<boolean> | boolean, tries = 200) =>
   throw Error("Local share timed out")
 }
 export const tls = { rejectUnauthorized: false }
-export async function harness(work?: DurableWork) {
-  const { db, accounts, upload } = await fixture()
+export async function harness(work?: DurableWork, now = Date.now) {
+  const { db, accounts, upload, fake, calls } = await fixture(now)
   await setup(db, accounts, "a".repeat(32), host, null)
   const child = spawn("node", ["test/server.mjs"], {
     cwd: join(import.meta.dir, "../../share"),
@@ -286,6 +294,8 @@ export async function harness(work?: DurableWork) {
   })
   return {
     tools,
+    fake,
+    calls,
     db,
     origin,
     fault,

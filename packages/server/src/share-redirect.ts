@@ -12,7 +12,20 @@ export async function shareOrigin(db: Db) {
 }
 
 const phase = "http_request_dynamic_redirect"
-type Rule = { id: string; ref: string; expression: string }
+type Rule = {
+  id: string
+  ref: string
+  expression: string
+  enabled?: boolean
+  action?: string
+  action_parameters?: {
+    from_value?: {
+      status_code?: number
+      preserve_query_string?: boolean
+      target_url?: { expression?: string }
+    }
+  }
+}
 type Ruleset = { id: string; rules?: Rule[] }
 const expression = (origin: string) =>
   `(http.host eq "${origin}" and starts_with(http.request.uri.path, "/share/") and len(http.request.uri.path) ge 43)`
@@ -24,6 +37,20 @@ async function entrypoint(cf: CloudflareApi, root: string) {
     if (error instanceof Error && "status" in error && error.status === 404) return
     throw error
   }
+}
+
+const target = (host: string) =>
+  `concat("https://${host}/", substring(http.request.uri.path, 7, 43), "/")`
+function matches(rule: Rule, origin: string, host: string) {
+  const value = rule.action_parameters?.from_value
+  return (
+    rule.enabled === true &&
+    rule.action === "redirect" &&
+    rule.expression === expression(origin) &&
+    value?.status_code === 302 &&
+    value.preserve_query_string === false &&
+    value.target_url?.expression === target(host)
+  )
 }
 
 async function ensure(cf: CloudflareApi, zone: string, origin: string, host: string, ref: string) {
@@ -39,7 +66,7 @@ async function ensure(cf: CloudflareApi, zone: string, origin: string, host: str
         status_code: 302,
         preserve_query_string: false,
         target_url: {
-          expression: `concat("https://${host}/", substring(http.request.uri.path, 7, 43), "/")`,
+          expression: target(host),
         },
       },
     },
@@ -65,9 +92,8 @@ async function ensure(cf: CloudflareApi, zone: string, origin: string, host: str
       ? await cf.request(`${path}/${id}`, "PATCH", rule)
       : await cf.request(path, "POST", rule)
   }
-  return updated.rules?.find(
-    (r) => (id ? r.id === id : r.ref === ref) && r.expression === rule.expression,
-  )?.id
+  return updated.rules?.find((r) => (id ? r.id === id : r.ref === ref) && matches(r, origin, host))
+    ?.id
 }
 
 export async function setupRedirect(
@@ -78,6 +104,7 @@ export async function setupRedirect(
   host: string,
   install: string,
   zones: { name: string; id: string; redirects: boolean }[],
+  now: () => number,
 ) {
   const zone = zones
     .filter((z) => origin === z.name || origin.endsWith("." + z.name))
@@ -89,7 +116,12 @@ export async function setupRedirect(
     origin,
   )
   if (prior && prior.host !== host) return
-  if (prior) await db.run("UPDATE share_redirects SET ready=false WHERE origin=?", origin)
+  if (prior)
+    await db.run(
+      "UPDATE share_redirects SET ready=false,checked_at=? WHERE origin=?",
+      now(),
+      origin,
+    )
   if (!zone?.redirects) return
   const ref = `lasso_share_${install}_${digest(origin).slice(0, 16)}`
   let ruleId
@@ -101,14 +133,15 @@ export async function setupRedirect(
   }
   if (!ruleId) return
   await db.run(
-    `INSERT INTO share_redirects(origin,host,account,zone_id,ref,rule_id,ready) VALUES (?,?,?,?,?,?,true)
-    ON CONFLICT(origin) DO UPDATE SET zone_id=excluded.zone_id,ref=excluded.ref,rule_id=excluded.rule_id,ready=true`,
+    `INSERT INTO share_redirects(origin,host,account,zone_id,ref,rule_id,ready,checked_at) VALUES (?,?,?,?,?,?,true,?)
+    ON CONFLICT(origin) DO UPDATE SET zone_id=excluded.zone_id,ref=excluded.ref,rule_id=excluded.rule_id,ready=true,checked_at=excluded.checked_at`,
     origin,
     host,
     account,
     zone.id,
     ref,
     ruleId,
+    now(),
   )
 }
 
@@ -141,16 +174,63 @@ export async function removeRedirects(db: Db, accounts: CfAccounts, account: str
   return warnings
 }
 
-export async function shortLinks(db: Db) {
+const refreshInterval = 3 * 60 * 1000
+type Route = {
+  host: string
+  account: string
+  zone_id: string
+  rule_id: string | null
+  ref: string
+  ready: boolean
+  checked_at: number
+}
+
+async function refresh(db: Db, accounts: CfAccounts, origin: string, route: Route, at: number) {
+  // Claim this interval across concurrent list requests and server processes.
+  // A newer setup or refresh invalidates an outstanding response.
+  if (
+    !(await db.get(
+      "UPDATE share_redirects SET checked_at=? WHERE origin=? AND checked_at=? RETURNING origin",
+      at,
+      origin,
+      route.checked_at,
+    ))
+  )
+    return
+  let ready = false
+  try {
+    const cf = await accounts.api(route.account)
+    const set = await entrypoint(cf, `/zones/${route.zone_id}/rulesets`)
+    const rule = set?.rules?.find((r) =>
+      route.rule_id ? r.id === route.rule_id : r.ref === route.ref,
+    )
+    ready = !!rule && matches(rule, origin, route.host)
+  } catch {
+    // Use the direct URL until a later check confirms the rule again.
+  }
+  await db.run(
+    "UPDATE share_redirects SET ready=? WHERE origin=? AND checked_at=? AND rule_id IS NOT DISTINCT FROM ?",
+    ready,
+    origin,
+    at,
+    route.rule_id,
+  )
+}
+
+export async function shortLinks(
+  db: Db,
+  accounts: CfAccounts,
+  background: (key: string, run: () => Promise<void>) => void,
+) {
   const origin = await shareOrigin(db)
   const route = origin
-    ? await db.get<{ host: string; account: string }>(
-        "SELECT host,account FROM share_redirects WHERE origin=? AND ready",
-        origin,
-      )
+    ? await db.get<Route>("SELECT * FROM share_redirects WHERE origin=?", origin)
     : undefined
+  const now = accounts.now()
+  if (route && now - route.checked_at >= refreshInterval)
+    background("redirect:" + origin, () => refresh(db, accounts, origin, route, now))
   return (r: { host: string; account: string; slug: string }) =>
-    route &&
+    route?.ready &&
     route.host === r.host &&
     route.account === r.account &&
     r.host.startsWith("share.") &&

@@ -11,6 +11,9 @@ import { pageEventsConfig } from "../src/pages.ts"
 import { EventDelivery } from "../src/event-delivery.ts"
 import { pageEventProvider } from "../src/page-events.ts"
 import { fixture, harness, wait, tls, host, email, cleanups } from "./share-fixture.ts"
+const unexpectedRefresh = () => {
+  throw Error("unexpected refresh")
+}
 const account = "a".repeat(32)
 const expression =
   '(http.host eq "lasso.example.test" and starts_with(http.request.uri.path, "/share/") and len(http.request.uri.path) ge 43)'
@@ -49,13 +52,13 @@ for (const mode of ["create", "append", "adopt"]) {
       mode === "adopt" ? 0 : 1,
     )
     const slug = crypto.randomUUID()
-    const links = await shortLinks(db)
+    const links = await shortLinks(db, accounts, unexpectedRefresh)
     expect(links({ host, account, slug })).toEqual({
       shortUrl: `https://lasso.example.test/share/${slug}`,
     })
     expect(links({ host: "site.example.test", account, slug })).toEqual({})
     await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "outside.test" })
-    expect((await shortLinks(db))({ host, account, slug })).toEqual({})
+    expect((await shortLinks(db, accounts, unexpectedRefresh))({ host, account, slug })).toEqual({})
     expect((await route({ action: "remove", id: account })).ok).toBeTrue()
     expect(fake.rules).toEqual(mode === "create" ? [] : [other])
   })
@@ -93,6 +96,68 @@ test("account removal succeeds and names the remaining rule after permission los
   expect(await db.all("SELECT origin FROM share_redirects")).toEqual([])
 })
 
+test("list and save revalidate redirects in the background once per interval", async () => {
+  let time = 1000
+  const { db, shares, page, id, fake, calls } = await harness(undefined, () => time)
+  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  await shares.prepare(account, host)
+  await shares.save(page, id, { visibility: "public" })
+  const url = async () => (await shares.list(page))[0]!.shortUrl
+  const short = await url()
+  expect(short).toBeDefined()
+  const reads = () => calls.filter((c) => c.endsWith("/entrypoint")).length
+  const initial = reads()
+  const rule = fake.rules[0]!
+  time += 179999
+  expect((await shares.all())[0]!.shortUrl).toBe(short)
+  await shares.drain()
+  expect(reads()).toBe(initial)
+  time++
+  let release!: () => void
+  fake.delay = new Promise((resolve) => {
+    release = resolve
+  })
+  rule.enabled = false
+  try {
+    expect(await url()).toBe(short)
+    await wait(() => reads() > initial)
+    expect((await shares.all())[0]!.shortUrl).toBe(short)
+  } finally {
+    release()
+  }
+  await shares.drain()
+  expect(await url()).toBeUndefined()
+  expect(reads()).toBe(initial + 1)
+  rule.enabled = true
+  time += 180000
+  await shares.save(page, id, { visibility: "public" })
+  await shares.drain()
+  expect(await url()).toBe(short)
+  const target = rule.action_parameters!.from_value.target_url
+  const original = target.expression
+  const check = async (expected: string | undefined) => {
+    time += 180000
+    await shares.all()
+    await shares.drain()
+    expect(await url()).toBe(expected)
+  }
+  target.expression = "elsewhere"
+  await check(undefined)
+  target.expression = original
+  await check(short)
+  rule.expression = "other"
+  await check(undefined)
+  rule.expression = expression
+  await check(short)
+  fake.redirects = false
+  await check(undefined)
+  fake.redirects = true
+  await check(short)
+  fake.rules.length = 0
+  await check(undefined)
+  expect(reads()).toBe(initial + 9)
+})
+
 test("Single Redirect permission is optional, including when token policies are unreadable", async () => {
   const { db, accounts, fake, calls } = await fixture()
   await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
@@ -107,7 +172,13 @@ test("Single Redirect permission is optional, including when token policies are 
   await setup(db, accounts, account, host, null)
   expect(calls.some((c) => c.includes("/rulesets"))).toBeTrue()
   expect(await db.get("SELECT 1 FROM share_hosts WHERE host=?", host)).toBeDefined()
-  expect((await shortLinks(db))({ host, account, slug: crypto.randomUUID() })).toEqual({})
+  expect(
+    (await shortLinks(db, accounts, unexpectedRefresh))({
+      host,
+      account,
+      slug: crypto.randomUUID(),
+    }),
+  ).toEqual({})
 })
 
 test("Access stays first, tokens stay local, and setup checks permissions, host conflicts and mail", async () => {

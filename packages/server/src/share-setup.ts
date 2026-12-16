@@ -153,6 +153,6 @@ export async function setup(
     slug,
   )
   if (origin && !slug && host.startsWith("share."))
-    await setupRedirect(db, cf, account, origin, host, install, report.zones)
+    await setupRedirect(db, cf, account, origin, host, install, report.zones, accounts.now)
   return zone.mail
 }

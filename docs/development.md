@@ -1262,6 +1262,9 @@ one rule in `http_request_dynamic_redirect`. The first configured shared host wi
 confirmed rule owns `/share/<uuid>` for that origin. The rule sends a 302 to the share
 host before Access and drops the query string. The Share dialog prefers `shortUrl`
 when available. Dedicated hosts and signed invitation links use the direct share URL.
+Listing or saving shares returns the cached result and triggers a background rule check
+at most once per three minutes. If the rule changes, disappears or cannot be verified,
+subsequent requests use the direct URL until a successful check.
 Account removal tries to delete its tracked rule by ID after checking the expression.
 If cleanup fails, Settings identifies the rule for manual review.
 

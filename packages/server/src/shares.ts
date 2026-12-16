@@ -168,8 +168,11 @@ export class Shares {
     )
     return rows.map((r) => ({ ...r, reason: shareErrorText(r.reason) }))
   }
+  private shortLinks() {
+    return shortLinks(this.db, this.accounts, this.background.bind(this))
+  }
   async all() {
-    const short = await shortLinks(this.db)
+    const short = await this.shortLinks()
     const owners = await this.owners?.()
     return (await this.db.all<Row>(select + " ORDER BY page,page_id")).map((r) => ({
       page: r.page,
@@ -211,7 +214,7 @@ export class Shares {
       throw new ActionError(shareErrors.other)
   }
   async list(page: string, ref?: string) {
-    const short = await shortLinks(this.db)
+    const short = await this.shortLinks()
     return Promise.all(
       (
         await this.db.all<Row>(
@@ -580,7 +583,7 @@ export class Shares {
         status: "pending",
         page: id,
         url: base(pending),
-        ...(await shortLinks(this.db))(pending),
+        ...(await this.shortLinks())(pending),
       }
     }
     await this.process(pending)
