@@ -2,6 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import { keepLibraryPage, moveLibraryPage } from "./library.ts"
 import { join } from "node:path"
 import type { ClaudeTheme } from "./claude-theme.ts"
 import { textProblem } from "./text.ts"
@@ -410,6 +411,7 @@ export async function movePageTab(
     },
   })
   revokePageToken(store, from, id)
+  await moveLibraryPage(store, from, page, id)
   await keepOpenedPage(store, page, id, { ...opened, address })
 }
 
@@ -458,6 +460,8 @@ export const keepOpenedPage = (
   id: string,
   opened: PaneKeptPage,
   forget?: ForgetPage,
+  /** Who opened it, by title, for the Library. */
+  owner?: string,
 ): Promise<void> =>
   store.tx(async () => {
     const now = await readUiState(store)
@@ -465,6 +469,8 @@ export const keepOpenedPage = (
     const had = panes.get(page) ?? {}
     panes.delete(page)
     const tab = `p:${id}`
+    const stamped = { openedAt: Date.now(), ...opened }
+    await keepLibraryPage(store, page, id, stamped, owner)
     const tabs = had.tabs?.includes(tab) ? had.tabs : [...(had.tabs ?? []), tab]
     const { hidden: _, ...rest } = had
     const merged = keptPane({
@@ -472,7 +478,7 @@ export const keepOpenedPage = (
       tabs: tabs.slice(-tabsLimit),
       selected: tab,
       // A move between panes keeps its time; an open is stamped now.
-      pages: { ...had.pages, [id]: { openedAt: Date.now(), ...opened } },
+      pages: { ...had.pages, [id]: stamped },
     })
     if (merged) panes.set(page, merged)
     const next = { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) }

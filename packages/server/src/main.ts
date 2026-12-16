@@ -1,3 +1,4 @@
+import { libraryActions } from "./library.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { docScope, Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
@@ -1214,6 +1215,7 @@ const actions: ReadonlyArray<LassoAction> = [
     access: ownerAccess,
     caller: () => actionContext.getStore()?.caller ?? "owner",
   }),
+  ...libraryActions(store),
   ...pageActions({
     local: () => actionContext.getStore()?.local === true,
     shares,

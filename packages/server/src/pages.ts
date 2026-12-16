@@ -43,6 +43,7 @@ import {
   setPageDelivery,
 } from "./api-settings.ts"
 import { openBytes } from "./file-media.ts"
+import { libraryPage } from "./library.ts"
 import type { Call, Files } from "./files.ts"
 
 const pageLimit = 25 * 1024 * 1024
@@ -60,6 +61,8 @@ export const pageIdOf = (host: string | null, path: string): string =>
 /** The agent a terminal belongs to, with its page's key (an agent's id, or `bot:<name>`). */
 export interface PageOwner {
   readonly identity?: string
+  /** Its title, as lasso shows it, for the Library. */
+  readonly title?: string
   readonly page: string
   readonly address: string
   readonly machine: string | null
@@ -411,6 +414,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
               ...(events ? { events } : {}),
             },
             deps.events?.forget.bind(deps.events),
+            owner.title,
           )
           return !same || !folder
         })
@@ -523,7 +527,9 @@ export async function servePage(
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response("not allowed", { status: 405 })
-  const opened = (await readUiState(store)).panes?.[page]?.pages?.[id]
+  // A page whose tab has closed is still served while the Library keeps it.
+  const opened =
+    (await readUiState(store)).panes?.[page]?.pages?.[id] ?? (await libraryPage(store, page, id))
   if (!opened || !("path" in opened)) return missing()
   const tokens = await pageTokens(store)
   const secret = tokens.bridgeSecret(page, id, opened.nonce)

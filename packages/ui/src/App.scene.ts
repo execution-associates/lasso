@@ -24,7 +24,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { HtmlCommand } from "@effect/ui/html"
 import type { Bot, Meeting } from "@lasso/protocol"
-import { App, MakeDoc } from "./App.ts"
+import { App, MakeDoc, NoteLibrary } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
   AnswerAsk,
@@ -374,6 +374,7 @@ describe("the app on screen", () => {
         }),
       )
       s.resolve(SavePane, Component.noop)
+      s.resolve(NoteLibrary, undefined)
       // The address is framed as it is, not through lasso.
       s.expectMount(
         AddressFrame({

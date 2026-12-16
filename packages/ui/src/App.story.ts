@@ -2,7 +2,7 @@ import { Component, Router } from "@effect/ui"
 import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { App, holdMs, paletteItems } from "./App.ts"
+import { App, holdMs, paletteItems, NoteLibrary } from "./App.ts"
 import {
   AnswerAsk,
   AnswerPermission,
@@ -843,6 +843,8 @@ describe("the app", () => {
         })
         assert.strictEqual(s.model.panes["t1"]?.file, undefined)
         s.resolve(SavePane, Component.noop)
+        // It joins the Library, which reads its pages again.
+        s.resolve(NoteLibrary, undefined)
         // Its tab closed: nothing is held, nothing ends.
         s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "p:abc123" }))
         assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files"])

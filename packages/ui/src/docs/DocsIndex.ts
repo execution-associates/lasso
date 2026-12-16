@@ -21,9 +21,13 @@ import {
   docsChanged,
   docsChanges,
   listDocs,
+  listLibraryPages,
+  removeLibraryPage,
   renameDoc,
+  StoredPage,
   unarchiveDoc,
 } from "./client.ts"
+import { pageUrl } from "../agent/page-bridge.ts"
 
 const Tab = Schema.Literals(["all", "docs", "pages", "archived"])
 type Tab = typeof Tab.Type
@@ -32,28 +36,72 @@ const Layout = Schema.Literals(["grid", "list"])
 type Layout = typeof Layout.Type
 
 /**
- * A page an agent opened (open_page) while its tab is still open: where it
- * shows (the agent's or bot's page) and who opened it.
+ * An agent or bot whose page is open now, with the pages its pane shows in
+ * tabs: a Library page of its opens on that page.
  */
-export const LibraryPage = Schema.Struct({
+export const LibraryOwner = Schema.Struct({
   /** Its pane's key: an agent's id, or `bot:<name>`. */
   page: Schema.String,
-  id: Schema.String,
-  title: Schema.String,
-  /** The agent or bot that opened it. */
+  /** Its title. */
   owner: Schema.String,
-  /** Its owner's page, where its tab is. */
+  /** Its page's address. */
   href: Schema.String,
-  /** An https address rather than a file. */
-  address: Schema.Boolean,
-  /** What its preview loads: lasso's address for its file, or the address itself. */
-  src: Schema.String,
-  openedAt: Schema.NullOr(Schema.Number),
+  /** The pages its tabs show now, by id. */
+  open: Schema.Array(Schema.String),
 })
-export type LibraryPage = typeof LibraryPage.Type
+export type LibraryOwner = typeof LibraryOwner.Type
+
+/** A page as the Library shows it: where it opens, and who opened it. */
+export interface LibraryPage {
+  readonly page: string
+  readonly id: string
+  readonly title: string
+  readonly owner: string
+  /** Its owner's page while it is there; else the page itself, in a new tab. */
+  readonly href: string
+  /** Its owner is there, so it opens as a tab on its page. */
+  readonly live: boolean
+  /** An https address rather than a file. */
+  readonly address: boolean
+  /** What its preview loads: lasso's address for its file, or the address itself. */
+  readonly src: string
+  readonly openedAt: number
+}
+
+/** The kept pages as the Library shows them, each on its owner's page while it is there. */
+export const libraryPagesOf = (
+  stored: ReadonlyArray<StoredPage>,
+  owners: ReadonlyArray<LibraryOwner>,
+): ReadonlyArray<LibraryPage> => {
+  const byPage = new Map(owners.map((one) => [one.page, one]))
+  return stored.map((one) => {
+    const owner = byPage.get(one.page)
+    const src = one.url ?? pageUrl(one.page, one.id)
+    return {
+      page: one.page,
+      id: one.id,
+      title: one.title,
+      owner:
+        owner?.owner ??
+        one.owner ??
+        (one.page.startsWith("bot:") ? one.page.slice(4) : "An ended agent"),
+      href: owner?.href ?? src,
+      live: owner !== undefined,
+      address: one.url !== undefined,
+      src,
+      openedAt: one.openedAt,
+    }
+  })
+}
+
+/** A page's menu target, told from a doc's id. */
+const pageTarget = (page: LibraryPage) => `page:${JSON.stringify([page.page, page.id])}`
 
 export const DocsIndexMessage = UiSchema.TaggedEnum({
   ClickedPage: { page: Schema.String, id: Schema.String },
+  SucceededListPages: { pages: Schema.Array(StoredPage) },
+  FailedListPages: { reason: Schema.String },
+  SucceededRemovePage: { title: Schema.String },
   SucceededListDocs: { docs: Schema.Array(DocSummary), n: Schema.Number },
   FailedListDocs: { n: Schema.Number, reason: Schema.String },
   ChangedDocs: {},
@@ -81,8 +129,11 @@ export const DocsIndexMessage = UiSchema.TaggedEnum({
 export const DocsIndexEvents = UiSchema.TaggedEnum({
   /** A line for the shell's notice at the foot. */
   Noticed: { text: Schema.String },
-  /** A page's card: show its tab on its owner's page. */
-  OpenedPage: { page: Schema.String, id: Schema.String },
+  /**
+   * A page's card, its owner there: show its tab on its owner's page. Its
+   * tab is there already (open), or comes back as the Library kept it.
+   */
+  OpenedPage: { stored: StoredPage, open: Schema.Boolean },
 })
 
 /**
@@ -150,6 +201,39 @@ export const ChangeIndexDoc = Command.make(
     }),
 )
 
+/** A page whose owner is gone opens on its own, in a new browser tab. */
+export const OpenElsewhere = Command.make(
+  "docs/OpenElsewhere",
+  { args: { url: Schema.String } },
+  ({ url }) =>
+    Effect.sync(() => {
+      window.open(url, "_blank", "noopener")
+    }),
+)
+
+/** The pages the Library keeps. */
+export const ListLibraryPages = Command.make("docs/ListLibraryPages", {}, () =>
+  Effect.promise(async () => {
+    const got = await listLibraryPages()
+    return got.ok
+      ? DocsIndexMessage.SucceededListPages({ pages: got.value })
+      : DocsIndexMessage.FailedListPages({ reason: got.reason })
+  }),
+)
+
+/** Takes a page out of the Library. */
+export const RemoveLibraryPage = Command.make(
+  "docs/RemoveLibraryPage",
+  { args: { page: Schema.String, id: Schema.String, title: Schema.String } },
+  ({ page, id, title }) =>
+    Effect.promise(async () => {
+      const got = await removeLibraryPage(page, id)
+      if (!got.ok) return DocsIndexMessage.FailedChangeDoc({ reason: got.reason })
+      docsChanged()
+      return DocsIndexMessage.SucceededRemovePage({ title })
+    }),
+)
+
 const layoutKey = "lasso.docs.layout"
 
 /** Cards or a list, as this browser last had it. */
@@ -169,6 +253,8 @@ export const RememberLayout = Command.make(
 
 const DocsIndexModel = Schema.Struct({
   docs: Schema.NullOr(Schema.Array(DocSummary)),
+  /** The pages the Library keeps; null until read. */
+  stored: Schema.NullOr(Schema.Array(StoredPage)),
   error: Schema.NullOr(Schema.String),
   creating: Schema.Boolean,
   tab: Tab,
@@ -226,7 +312,7 @@ export const DocsIndex = Html.component({
   props: Schema.Struct({
     now: Schema.Number,
     narrow: Schema.Boolean,
-    pages: Schema.Array(LibraryPage),
+    owners: Schema.Array(LibraryOwner),
   }),
   model: DocsIndexModel,
   message: DocsIndexMessage,
@@ -236,6 +322,7 @@ export const DocsIndex = Html.component({
   init: ($) =>
     $.set({
       docs: null,
+      stored: null,
       error: null,
       creating: false,
       tab: "all",
@@ -246,9 +333,23 @@ export const DocsIndex = Html.component({
       menus: 0,
       renaming: null,
       deleting: null,
-    }).run(RecallLayout.make(), ListAllDocs.make({ query: "", n: 0, archived: false })),
+    }).run(
+      RecallLayout.make(),
+      ListAllDocs.make({ query: "", n: 0, archived: false }),
+      ListLibraryPages.make(),
+    ),
   update: {
-    ClickedPage: ($, { page, id }) => $.emit(DocsIndexEvents.OpenedPage({ page, id })),
+    ClickedPage: ($, { page, id }) => {
+      const owner = $.props.owners.find((one) => one.page === page)
+      const stored = $.model.stored?.find((one) => one.page === page && one.id === id)
+      return owner === undefined || stored === undefined
+        ? $.model
+        : $.emit(DocsIndexEvents.OpenedPage({ stored, open: owner.open.includes(id) }))
+    },
+    SucceededListPages: ($, { pages }) => $.evolve({ stored: pages }),
+    FailedListPages: ($, { reason }) => $.evolve({ stored: [], error: reason }),
+    SucceededRemovePage: ($, { title }) =>
+      $.emit(DocsIndexEvents.Noticed({ text: `Removed ${title} from the Library.` })),
     SucceededListDocs: ($, { docs, n }) =>
       n === $.model.asked ? $.evolve({ docs, error: null }) : $.model,
     FailedListDocs: ($, { n, reason }) =>
@@ -260,6 +361,7 @@ export const DocsIndex = Html.component({
           n: $.model.asked + 1,
           archived: $.model.tab === "archived",
         }),
+        ListLibraryPages.make(),
       ),
     RecalledLayout: ($, { layout }) => $.evolve({ layout }),
     ChoseTab: ($, { tab }) => {
@@ -307,6 +409,24 @@ export const DocsIndex = Html.component({
     ClosedMenu: ($) => $.evolve({ menu: null }),
     ChoseMenuItem: ($, { target, id }) => {
       const closed = $.evolve({ menu: null })
+      if (target.startsWith("page:")) {
+        const [page, pageId] = JSON.parse(target.slice(5)) as [string, string]
+        const one = $.model.stored?.find((p) => p.page === page && p.id === pageId)
+        if (one === undefined) return closed
+        if (id === "remove")
+          return closed.run(RemoveLibraryPage.make({ page, id: pageId, title: one.title }))
+        if (id === "open") {
+          const owner = $.props.owners.find((o) => o.page === page)
+          if (owner !== undefined)
+            return closed.emit(
+              DocsIndexEvents.OpenedPage({ stored: one, open: owner.open.includes(pageId) }),
+            )
+          return closed.run(
+            OpenElsewhere.make({ url: one.url ?? pageUrl(page, pageId) }).pipe(Command.asNoop),
+          )
+        }
+        return closed
+      }
       const doc = $.model.docs?.find((one) => one.id === target)
       if (doc === undefined) return closed
       switch (id) {
@@ -362,7 +482,8 @@ export const DocsIndex = Html.component({
   view: (h, model) => {
     const { now } = h.props
     const docs = model.docs ?? []
-    const entries = entriesOf(model.tab, docs, h.props.pages, model.query)
+    const pages = libraryPagesOf(model.stored ?? [], h.props.owners)
+    const entries = entriesOf(model.tab, docs, pages, model.query)
 
     const tool = (label: string, icon: Parameters<typeof Icon>[1], hook: string) =>
       h.button
@@ -390,10 +511,28 @@ export const DocsIndex = Html.component({
         : []),
     ]
 
+    const pageItems: ReadonlyArray<MenuItem> = [
+      { id: "open", label: "Open", danger: false },
+      { id: "remove", label: "Remove from Library", danger: true, apart: true },
+    ]
+
     const menu = () => {
       const open = model.menu
       if (open === null) return false
       const target = open.target
+      if (target.startsWith("page:")) {
+        const page = pages.find((one) => pageTarget(one) === target)
+        if (!page) return false
+        return RowMenu(h, {
+          key: `docs-menu-${open.n}`,
+          x: open.x,
+          y: open.y,
+          label: page.title,
+          items: pageItems,
+          onChose: (id) => DocsIndexMessage.ChoseMenuItem({ target, id }),
+          onDismissed: DocsIndexMessage.ClosedMenu(),
+        })
+      }
       const doc = docs.find((one) => one.id === target)
       if (!doc) return false
       return RowMenu(h, {
@@ -533,7 +672,7 @@ export const DocsIndex = Html.component({
         )
 
     const pageMeta = (page: LibraryPage) => {
-      const since = page.openedAt === null ? null : ago(now, page.openedAt)
+      const since = page.openedAt > 0 ? ago(now, page.openedAt) : null
       return [
         page.address ? "Address" : "Page",
         page.owner,
@@ -543,18 +682,37 @@ export const DocsIndex = Html.component({
         .join(" · ")
     }
 
+    const pageOpened = (page: LibraryPage) => (at: { x: number; y: number }) =>
+      DocsIndexMessage.OpenedMenu({ target: pageTarget(page), x: at.x, y: at.y })
+
+    /** Its owner's page, where its tab shows; with its owner gone, the page itself in a new tab. */
+    const pageAnchor = (page: LibraryPage) =>
+      page.live
+        ? h.a
+            .attr("href", page.href)
+            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
+              preventDefault: true,
+            })
+        : h.a.attr("href", page.href).attr("target", "_blank").attr("rel", "noopener")
+
+    const pageActions = (page: LibraryPage) =>
+      MoreButton(
+        h,
+        `Actions for ${page.title}`,
+        (x, y) => pageOpened(page)({ x, y }),
+        "docs-actions",
+      )
+
     const pageCard = (page: LibraryPage) =>
       h.li
         .key(`p:${page.page}:${page.id}`)
         .class("relative min-w-0")
         .children(
-          h.a
+          pageAnchor(page)
             .class("doc-card docs-card library-page")
-            .attr("href", page.href)
             .attr("aria-label", `${page.title}, ${pageMeta(page)}`)
-            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
-              preventDefault: true,
-            })
+            .attr("data-menu", "")
+            .on("contextmenu", pageOpened(page), { preventDefault: true })
             .children(
               h.div
                 .class("docs-card-preview")
@@ -571,12 +729,13 @@ export const DocsIndex = Html.component({
                     ),
                 ),
               h.div
-                .class("flex min-w-0 flex-col gap-1 border-t border-line px-4 py-3")
+                .class("flex min-w-0 flex-col gap-1 border-t border-line pl-4 pr-doc-actions py-3")
                 .children(
                   h.span.class("truncate-1 text-14 font-medium text-strong").children(page.title),
                   h.span.class("truncate-1 text-12 text-muted").children(pageMeta(page)),
                 ),
             ),
+          pageActions(page),
         )
 
     const pageRow = (page: LibraryPage) =>
@@ -584,14 +743,12 @@ export const DocsIndex = Html.component({
         .key(`p:${page.page}:${page.id}`)
         .class("relative min-w-0")
         .children(
-          h.a
+          pageAnchor(page)
             .class(
-              "doc-row library-page flex min-h-row items-center gap-3 rounded-control px-3 py-2 no-underline hover:bg-hover",
+              "doc-row library-page flex min-h-row items-center gap-3 rounded-control pl-3 pr-doc-actions py-2 no-underline hover:bg-hover",
             )
-            .attr("href", page.href)
-            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
-              preventDefault: true,
-            })
+            .attr("data-menu", "")
+            .on("contextmenu", pageOpened(page), { preventDefault: true })
             .children(
               h.span
                 .class(
@@ -604,6 +761,7 @@ export const DocsIndex = Html.component({
                 .children(page.title),
               h.span.class("flex-none text-right text-12 text-muted").children(pageMeta(page)),
             ),
+          pageActions(page),
         )
 
     const row = (doc: DocSummary) =>
@@ -634,7 +792,7 @@ export const DocsIndex = Html.component({
         )
 
     const empty =
-      (model.docs !== null || model.tab === "pages") &&
+      (model.tab === "pages" ? model.stored !== null : model.docs !== null) &&
       entries.length === 0 &&
       h.p
         .class("docs-empty py-8 text-center text-13 text-muted")
@@ -644,7 +802,7 @@ export const DocsIndex = Html.component({
             : model.tab === "archived"
               ? "No archived docs."
               : model.tab === "pages"
-                ? "No pages open. Pages an agent opens show here while their tab stays open."
+                ? "No pages yet. Pages agents open with open_page are kept here."
                 : model.tab === "docs"
                   ? "No docs yet. Use + to write one or ask an agent to start a draft."
                   : "Nothing here yet. Use + to write a doc, or ask an agent for a doc or a page.",
@@ -713,7 +871,7 @@ export const DocsIndex = Html.component({
             model.error !== null &&
               h.p.class("py-2 text-12 text-bad").attr("role", "alert").children(model.error),
             h.div.class("pt-6").children(
-              model.docs === null && model.tab !== "pages"
+              (model.tab === "pages" ? model.stored === null : model.docs === null)
                 ? model.error === null && h.p.class("py-4 text-13 text-muted").children("Loading…")
                 : entries.length === 0
                   ? empty
