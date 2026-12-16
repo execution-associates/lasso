@@ -1281,8 +1281,8 @@ changes waits for approval, and with no terminal Alchemy changes nothing and
 the task fails (status 3); `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves
 it up front. The stack holds:
 
-- **The machine** (`@execution-associates/alchemy-host`, vendored in
-  `infra/vendor/`), over ssh: `LASSO_HOST` (this machine's loopback by default,
+- **The machine** ([`@execution-associates/alchemy-host`](https://github.com/execution-associates/alchemy-host),
+  from npm), over ssh: `LASSO_HOST` (this machine's loopback by default,
   with the key `~/.ssh/alchemy_localhost`). `lasso`, `lasso-chat-relay`,
   `lasso-ask` and `lasso-ask-wait` and the mod in `~/.local/share/lasso`
   (`LASSO_INSTALL_DIR`), linked onto the PATH; `/etc/lasso.env`, its lines
