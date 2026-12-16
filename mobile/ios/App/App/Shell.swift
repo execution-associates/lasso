@@ -84,6 +84,10 @@ final class LassoBridgeViewController: CAPBridgeViewController {
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(shell)
+        // Capacitor's bridge makes itself the notification center's delegate
+        // unless ios.handleApplicationNotifications is false, and its delegate
+        // drops taps: the app's own (Notifications.swift) must hold the center.
+        Notifications.shared.install()
     }
 
     override func viewDidLoad() {

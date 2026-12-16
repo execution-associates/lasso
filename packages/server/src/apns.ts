@@ -14,6 +14,7 @@
 import { createPrivateKey, sign } from "node:crypto"
 import { type ClientHttp2Session, connect } from "node:http2"
 import type { SendResult, Subscription, Transport } from "@lasso/chat-server"
+import { askLink } from "@lasso/protocol"
 import { resolveRef } from "./secrets.ts"
 
 export const apnsTransport = "apns"
@@ -60,10 +61,13 @@ export function apnsRequest(
   }
   // The same reading as lasso's service worker (sw.js): a bot's ask from
   // chat's notifier carries its ask id and bot, a Notice its tag and page.
+  // An ask opens at its card (askLink).
   const ask = text("type") === "ask" ? text("ask_id") : undefined
   const bot = text("bot")
   const tag = text("tag") ?? (ask ? `ask:${ask}` : undefined)
-  const url = text("url") ?? (text("type") && bot ? `/bot/${encodeURIComponent(bot)}` : "/now")
+  const url =
+    text("url") ??
+    (ask ? askLink(ask) : text("type") && bot ? `/bot/${encodeURIComponent(bot)}` : "/now")
   return {
     type: "alert",
     tag,

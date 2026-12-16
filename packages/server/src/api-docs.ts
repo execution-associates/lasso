@@ -52,7 +52,7 @@ export function docActions({
       ...meta,
       owner: access.ownerName(meta.id),
       level: docs.writer ? level : "view",
-      url: `/docs/${meta.id}`,
+      url: `/library/${meta.id}`,
     }
   }
   function answer(doc: DocMeta & { text: string; revision: number }) {

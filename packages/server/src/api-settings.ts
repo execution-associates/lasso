@@ -2,6 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import { keepLibraryPage, moveLibraryPage } from "./library.ts"
 import { join } from "node:path"
 import type { ClaudeTheme } from "./claude-theme.ts"
 import { textProblem } from "./text.ts"
@@ -164,7 +165,12 @@ export interface PaneKept {
  * A page an agent opened beside itself, and its tab's title: an HTML file on a
  * machine, or an https address (a dev server, say) the person's browser loads.
  */
-export type PaneKeptPage = { readonly address?: string; readonly events?: PageEventsConfig } & (
+export type PaneKeptPage = {
+  readonly address?: string
+  readonly events?: PageEventsConfig
+  /** When an agent last opened it (ms), for the Library's order. */
+  readonly openedAt?: number
+} & (
   | {
       readonly path: string
       readonly folder?: boolean
@@ -212,6 +218,9 @@ const keptPages = (
       const details = {
         title,
         ...(typeof o.address === "string" ? { address: o.address } : {}),
+        ...(typeof o.openedAt === "number" && Number.isFinite(o.openedAt)
+          ? { openedAt: o.openedAt }
+          : {}),
         ...(o.events && typeof o.events === "object"
           ? { events: o.events as PageEventsConfig }
           : {}),
@@ -402,6 +411,7 @@ export async function movePageTab(
     },
   })
   revokePageToken(store, from, id)
+  await moveLibraryPage(store, from, page, id)
   await keepOpenedPage(store, page, id, { ...opened, address })
 }
 
@@ -450,6 +460,8 @@ export const keepOpenedPage = (
   id: string,
   opened: PaneKeptPage,
   forget?: ForgetPage,
+  /** Who opened it, by title, for the Library. */
+  owner?: string,
 ): Promise<void> =>
   store.tx(async () => {
     const now = await readUiState(store)
@@ -457,13 +469,16 @@ export const keepOpenedPage = (
     const had = panes.get(page) ?? {}
     panes.delete(page)
     const tab = `p:${id}`
+    const stamped = { openedAt: Date.now(), ...opened }
+    await keepLibraryPage(store, page, id, stamped, owner)
     const tabs = had.tabs?.includes(tab) ? had.tabs : [...(had.tabs ?? []), tab]
     const { hidden: _, ...rest } = had
     const merged = keptPane({
       ...rest,
       tabs: tabs.slice(-tabsLimit),
       selected: tab,
-      pages: { ...had.pages, [id]: opened },
+      // A move between panes keeps its time; an open is stamped now.
+      pages: { ...had.pages, [id]: stamped },
     })
     if (merged) panes.set(page, merged)
     const next = { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) }

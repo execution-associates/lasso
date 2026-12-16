@@ -34,8 +34,11 @@ export type SettingsSection = typeof SettingsSection.Type
 export const AppRoute = Route.union({
   Home: Route.make("/"),
   Now: Route.make("/now"),
-  Docs: Route.make("/docs"),
-  Doc: Route.make("/docs/:id", { params: { id: Schema.String } }),
+  Docs: Route.make("/library"),
+  Doc: Route.make("/library/:id", { params: { id: Schema.String } }),
+  /** The Library's old addresses, kept so their links still parse; App.ts redirects them. */
+  OldDocs: Route.make("/docs"),
+  OldDoc: Route.make("/docs/:id", { params: { id: Schema.String } }),
   Agents: Route.make("/agents"),
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
   AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
@@ -100,6 +103,14 @@ export const askRoute = (ask: {
   return botRoute(ask.bot)
 }
 
+/** Where an old `/docs` link now is, in the Library; undefined for any other route. */
+export const libraryLinkOf = (route: AppRoute): AppRoute | undefined =>
+  route._tag === "OldDocs"
+    ? docsRoute
+    : route._tag === "OldDoc"
+      ? docRoute(route.params.id)
+      : undefined
+
 export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
   AppRoute.SettingsAt({ params: { section } })
 
@@ -121,8 +132,10 @@ export type Place =
 export const placeOf = (route: AppRoute): Place => {
   switch (route._tag) {
     case "Docs":
+    case "OldDocs":
       return { kind: "docs" }
     case "Doc":
+    case "OldDoc":
       return { kind: "doc", id: route.params.id }
     case "Agents":
       return { kind: "agents" }

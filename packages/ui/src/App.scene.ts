@@ -24,7 +24,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { HtmlCommand } from "@effect/ui/html"
 import type { Bot, Meeting } from "@lasso/protocol"
-import { App, MakeDoc } from "./App.ts"
+import { App, MakeDoc, NoteLibrary } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
   AnswerAsk,
@@ -189,7 +189,7 @@ describe("the app on screen", () => {
   it.effect("Docs stays selected in both navigation bars and the creation menu offers a doc", () =>
     Effect.gen(function* () {
       const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
-      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/docs")
+      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/library")
       s.expect(withClass("rail-docs")).toHaveAttribute("aria-current", "page")
       s.click(Locator.inside(withClass("rail-foot"), button("New…")))
       s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
@@ -374,6 +374,7 @@ describe("the app on screen", () => {
         }),
       )
       s.resolve(SavePane, Component.noop)
+      s.resolve(NoteLibrary, undefined)
       // The address is framed as it is, not through lasso.
       s.expectMount(
         AddressFrame({

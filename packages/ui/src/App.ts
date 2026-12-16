@@ -150,6 +150,7 @@ import {
   hostOf,
   horizontalOf,
   movedTab,
+  pageIdOf,
   pageTab,
   type Pane,
   type PaneKept,
@@ -196,6 +197,7 @@ import {
   activeTheme,
   allThemes,
   AppModel,
+  OpenAsk,
   themeAgentOf,
   defaultAppearance,
   draftOf,
@@ -231,7 +233,8 @@ import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
-import { DocsIndex } from "./docs/DocsIndex.ts"
+import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
+import { reopenLibraryPage } from "./docs/client.ts"
 import { NowView } from "./now/NowView.ts"
 import { MeetingDetails } from "./now/Meeting.ts"
 import {
@@ -248,6 +251,8 @@ import {
   settingsRoute,
   askRoute,
   chatLinkOf,
+  href,
+  libraryLinkOf,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
@@ -278,6 +283,28 @@ export const MakeDoc = Command.make("app/MakeDoc", {}, () =>
     if (!got.ok) return AppMessage.Noticed({ text: `Could not create doc: ${got.reason}` })
     docsChanged()
     return AppMessage.ClickedGo({ route: docRoute(got.value.id) })
+  }),
+)
+
+/** Puts a Library page's closed tab back in its pane, as lasso kept it, then goes to it (`to`, an href). */
+export const ReopenLibraryPage = Command.make(
+  "app/ReopenLibraryPage",
+  { args: { page: Schema.String, id: Schema.String, to: Schema.String } },
+  ({ page, id, to }) =>
+    Effect.promise(async () => {
+      const got = await reopenLibraryPage(page, id)
+      if (!got.ok) return AppMessage.Noticed({ text: `Could not open it: ${got.reason}` })
+      const route = AppRoute.parse(to)
+      return route._tag === "Some"
+        ? AppMessage.ClickedGo({ route: route.value })
+        : AppMessage.Noticed({ text: "Could not open it." })
+    }),
+)
+
+/** The Library reads its pages again: an agent opened one. */
+export const NoteLibrary = Command.make("app/NoteLibrary", {}, () =>
+  Effect.sync(() => {
+    docsChanged()
   }),
 )
 
@@ -915,7 +942,35 @@ const menuItemsOf = (
   }
 }
 
-export const AppProps = Schema.Struct({ route: AppRoute, now: Schema.Number })
+/**
+ * The ask a notification opened the page at, once both the fleet and the
+ * asks have been read (agents' dialogs and asks share one order): its card
+ * focused, in Now's carousel or the Inbox's. One answered meanwhile opens nothing.
+ */
+export const openedAsk = (model: AppModel): AppModel => {
+  const open = model.openAsk
+  if (open === null) return model
+  const world = model.world
+  if (world.chat === "absent") return { ...model, openAsk: null }
+  if (!world.fleetLoaded || world.chat !== "present") return model
+  const at = waiting(shownWorld(model)).findIndex(
+    (one) => one.kind === "ask" && one.ask.id === open.id,
+  )
+  if (at < 0) return { ...model, openAsk: null }
+  return {
+    ...model,
+    openAsk: null,
+    focusCard: at,
+    inbox: open.in === "inbox" || model.inbox,
+  }
+}
+
+export const AppProps = Schema.Struct({
+  route: AppRoute,
+  now: Schema.Number,
+  /** The ask a notification opened the page at, read from the URL's `ask` (main.ts). */
+  openAsk: Schema.optionalKey(OpenAsk),
+})
 
 /** The model the app opens with, before the server has said anything. */
 export const initialModel = (route: AppRoute, now: number): AppModel => ({
@@ -978,6 +1033,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   },
   lastKind: null,
   focusCard: 0,
+  openAsk: null,
   expanded: {},
   folded: {},
   help: false,
@@ -1033,7 +1089,7 @@ export const App = Html.component({
     // An old link to an agent's Changes view: the agent, its Changes tab shown.
     const first = placeOf($.props.route)
     const fromChanges = first.kind === "agent" && first.tab === "changes"
-    const plain = initialModel($.props.route, $.props.now)
+    const plain = { ...initialModel($.props.route, $.props.now), openAsk: $.props.openAsk ?? null }
     const onChanges = fromChanges
       ? showTab(plain, first.id, "files", { filesView: "changes" })
       : null
@@ -1060,8 +1116,10 @@ export const App = Html.component({
       return start.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
     if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
-    const chatLink = chatLinkOf($.props.route)
+    const chatLink = chatLinkOf($.props.route) ?? libraryLinkOf($.props.route)
     if (chatLink) return start.run(replace(chatLink))
+    // A notification's ask: Now, without the `ask` a reload would open again.
+    if ($.props.openAsk) return start.run(replace(nowRoute))
     return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
   },
   update: ($, message) => {
@@ -1599,7 +1657,7 @@ export const App = Html.component({
         if (isOldAlerts(route)) {
           return $.set({ ...model, route }).run(replace(settingsRoute("notifications")))
         }
-        const chatLink = chatLinkOf(route)
+        const chatLink = chatLinkOf(route) ?? libraryLinkOf(route)
         if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
@@ -2066,7 +2124,7 @@ export const App = Html.component({
             : fleet.terminals.find((one) => one.live && one.address === awaiting)
         const ended =
           awaiting !== null && fleet.terminals.some((one) => !one.live && one.address === awaiting)
-        const settled = arrived || ended ? { ...next, awaiting: null } : next
+        const settled = openedAsk(arrived || ended ? { ...next, awaiting: null } : next)
         // The agent on screen ended a turn: its folder may have changed.
         const onScreen = agentOnScreen(settled)
         const before = onScreen
@@ -2200,17 +2258,19 @@ export const App = Html.component({
       case "LostUsage":
         return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
       case "LoadedAsks": {
-        const read = withWorld({
-          chat: "present",
-          asks: withOpenAsks(world.asks, message.asks, message.now),
-          ...(message.closed === undefined
-            ? {}
-            : {
-                closedAsks: message.closed
-                  .filter((ask) => ask.state !== "open")
-                  .toSorted((a, b) => closedMs(b) - closedMs(a)),
-              }),
-        })
+        const read = openedAsk(
+          withWorld({
+            chat: "present",
+            asks: withOpenAsks(world.asks, message.asks, message.now),
+            ...(message.closed === undefined
+              ? {}
+              : {
+                  closedAsks: message.closed
+                    .filter((ask) => ask.state !== "open")
+                    .toSorted((a, b) => closedMs(b) - closedMs(a)),
+                }),
+          }),
+        )
         // A read after the first (a stream that opened again) may bring asks missed meanwhile.
         return world.chat === "present"
           ? arrive(read, freshAsks(world.asks, read.world.asks))
@@ -2219,7 +2279,7 @@ export const App = Html.component({
       // No chat, no asks, and nothing to say about it.
       case "LostAsks":
         return message.absent && world.chat === "unknown"
-          ? $.set(withWorld({ chat: "absent", asks: [] }))
+          ? $.set(openedAsk(withWorld({ chat: "absent", asks: [] })))
           : model
       // A stream that opened again may have missed an ask.
       case "OpenedChatStream":
@@ -2978,22 +3038,26 @@ export const App = Html.component({
                   ...model.panes[page]?.pages,
                   [asked.id]:
                     asked.url !== undefined
-                      ? { url: asked.url, title: asked.title }
+                      ? { url: asked.url, title: asked.title, openedAt: model.now }
                       : {
                           path: message.path,
                           ...(message.host === null ? {} : { host: message.host }),
                           title: asked.title,
+                          openedAt: model.now,
                         },
                 },
               })
         const save = savePane(page, kept)
-        return here !== undefined && here.address === owner.address
-          ? $.set(opened).run(save)
-          : $.set(
-              notice(opened, `${bot ?? titleOf(from ?? owner)} opened ${name}`, {
-                open: owner.address,
-              }),
-            ).run(save)
+        const shown =
+          here !== undefined && here.address === owner.address
+            ? $.set(opened).run(save)
+            : $.set(
+                notice(opened, `${bot ?? titleOf(from ?? owner)} opened ${name}`, {
+                  open: owner.address,
+                }),
+              ).run(save)
+        // A page joins the Library: one open now reads its pages again.
+        return asked === undefined ? shown : shown.run(NoteLibrary.make().pipe(Command.asNoop))
       }
       case "ExchangedDraft": {
         const { id, terminal, action, original, text, cursor, status } = message
@@ -3369,6 +3433,35 @@ export const App = Html.component({
       }
       case "ClosedChild":
         return closeChild(message.address)
+      case "OpenedLibraryPage": {
+        const { stored, open } = message
+        const owner = libraryPageRoute(model, stored.page)
+        if (owner === null) return model
+        const tab = pageTab(stored.id)
+        if (open) {
+          const { next, kept } = showTab(model, stored.page, tab)
+          return $.set(next).run(savePane(stored.page, kept)).run(go(owner))
+        }
+        // Its tab had closed: lasso puts it back in the pane as it kept it, and
+        // this page shows it now, as open_page's tab.
+        const { next } = showTab(model, stored.page, tab, {
+          pages: {
+            ...model.panes[stored.page]?.pages,
+            [stored.id]:
+              stored.url !== undefined
+                ? { url: stored.url, title: stored.title, openedAt: model.now }
+                : {
+                    path: stored.path ?? "",
+                    ...(stored.host === undefined ? {} : { host: stored.host }),
+                    title: stored.title,
+                    openedAt: model.now,
+                  },
+          },
+        })
+        return $.set(next).run(
+          ReopenLibraryPage.make({ page: stored.page, id: stored.id, to: href(owner) }),
+        )
+      }
       case "PickedPaneTab": {
         if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
         const change = { selected: message.tab }
@@ -4703,8 +4796,11 @@ export const App = Html.component({
         case "docs":
           return DocsIndex(h, {
             key: "docs",
-            props: { now: model.now, narrow: model.narrow },
-            onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
+            props: { now: model.now, narrow: model.narrow, owners: libraryOwners(model) },
+            onEmit: {
+              Noticed: ({ text }) => AppMessage.Noticed({ text }),
+              OpenedPage: ({ stored, open }) => AppMessage.OpenedLibraryPage({ stored, open }),
+            },
           })
         case "doc":
           return DocPage(h, {
@@ -5195,6 +5291,37 @@ export const App = Html.component({
       )
   },
 })
+
+/** Where a pane's page is: its agent's or its bot's route, while it is there. */
+const libraryPageRoute = (model: AppModel, page: string): AppRoute | null => {
+  if (hostOf(model.world, page) === undefined) return null
+  return page.startsWith("bot:") ? botRoute(page.slice(4)) : agentRoute(page)
+}
+
+/** The agents and bots whose pages are there, each with the pages its tabs show, for the Library. */
+const libraryOwners = (model: AppModel): ReadonlyArray<LibraryOwner> => {
+  const pages = new Set([
+    ...Object.keys(model.panes),
+    ...model.world.terminals.filter((one) => one.live).map(pageOf),
+  ])
+  return [...pages].flatMap((page) => {
+    const route = libraryPageRoute(model, page)
+    const host = hostOf(model.world, page)
+    if (route === null || host === undefined) return []
+    const open = paneTabs(model, page).flatMap((tab) => {
+      const id = pageIdOf(tab)
+      return id === null ? [] : [id]
+    })
+    return [
+      {
+        page,
+        owner: page.startsWith("bot:") ? page.slice(4) : titleOf(host),
+        href: href(route),
+        open,
+      },
+    ]
+  })
+}
 
 /**
  * The panes lasso keeps, read as the page loads, each merged under what this

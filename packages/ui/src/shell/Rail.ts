@@ -772,10 +772,10 @@ const DocsLink = (h: Html.H<AppMessage>, place: Place, strip = false) => {
       here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
     )
     .attr("href", href(docsRoute))
-    .attr("aria-label", "Docs")
-    .attr("title", "Docs")
+    .attr("aria-label", "Library")
+    .attr("title", "Library")
     .attr("aria-current", here ? "page" : undefined)
-    .children(Icon(h, "docs"), !strip && "Docs")
+    .children(Icon(h, "library"), !strip && "Library")
 }
 
 /** On Settings, the gear returns to the page it was opened from. */
@@ -1067,7 +1067,13 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             place.kind === "agents" || place.kind === "agent" || place.kind === "parked",
             agentsNeed,
           ),
-          tab(href(docsRoute), "Docs", "docs", place.kind === "doc" || place.kind === "docs", 0),
+          tab(
+            href(docsRoute),
+            "Library",
+            "library",
+            place.kind === "doc" || place.kind === "docs",
+            0,
+          ),
           tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
         ),
     )
