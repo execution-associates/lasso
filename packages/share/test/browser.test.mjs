@@ -1,3 +1,4 @@
+import * as Y from "yjs"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { homedir } from "node:os"
@@ -15,16 +16,7 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
   }
   await x.publish("board", folder)
   const link = await x.link("board")
-  const [executablePath] = globSync(
-    `${homedir()}/browsers/chrome-headless-shell/*/*/chrome-headless-shell`,
-  )
-  assert.ok(executablePath)
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: "shell",
-    acceptInsecureCerts: true,
-    args: ["--no-sandbox", "--disable-gpu", "--ignore-certificate-errors"],
-  })
+  const browser = await chrome()
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(8000)
@@ -177,5 +169,78 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     assert.equal(await page.$("iframe"), null)
   } finally {
     await browser.close()
+  }
+})
+
+function chrome() {
+  const [executablePath] = globSync(
+    `${homedir()}/browsers/chrome-headless-shell/*/*/chrome-headless-shell`,
+  )
+  assert.ok(executablePath)
+  return puppeteer.launch({
+    executablePath,
+    headless: "shell",
+    acceptInsecureCerts: true,
+    args: ["--no-sandbox", "--disable-gpu", "--ignore-certificate-errors"],
+  })
+}
+
+test("Chrome guests edit the trusted Doc shell across separate sessions", async (t) => {
+  const x = await local(t),
+    other = "two@example.test"
+  await x.setup("notes", { kind: "doc", people: { [email]: "edit", [other]: "edit" } })
+  const link = await x.link("notes"),
+    doc = new Y.Doc(),
+    p = new Y.XmlElement("paragraph")
+  doc.getXmlFragment("rich").push([p])
+  const text = new Y.XmlText()
+  p.push([text])
+  text.insert(0, "Draft")
+  link.send({
+    type: "doc",
+    snapshot: true,
+    data: Buffer.concat([Buffer.of(0), Y.encodeStateAsUpdate(doc)]).toString("base64"),
+  })
+  const browser = await chrome()
+  try {
+    const open = async (who) => {
+      const page = await (await browser.createBrowserContext()).newPage()
+      page.setDefaultTimeout(10000)
+      const url = await x.invite("notes", who)
+      await page.goto(url).catch(() => {
+        throw Error("Local invitation failed")
+      })
+      await Promise.all([page.waitForNavigation(), page.click("button")])
+      await page.waitForSelector('.ProseMirror[contenteditable="true"]')
+      assert.equal(await page.title(), "Example")
+      return page
+    }
+    const a = await open(email),
+      b = await open(other)
+    for (const [writer, reader, letter] of [
+      [a, b, "A"],
+      [b, a, "B"],
+    ]) {
+      await writer.bringToFront()
+      await writer.click(".ProseMirror")
+      await writer.keyboard.press("End")
+      await writer.keyboard.type(letter)
+      await reader.waitForFunction(
+        (s) => document.querySelector(".ProseMirror").textContent.includes(s),
+        {},
+        letter,
+      )
+      const edit = await until(() =>
+        link.queue.find((m) => m.type === "doc" && Buffer.from(m.data, "base64")[0] === 0),
+      )
+      link.queue.splice(link.queue.indexOf(edit), 1)
+      assert.equal(edit.email, writer === a ? email : other)
+      Y.applyUpdate(doc, Buffer.from(edit.data, "base64").subarray(1))
+      link.send({ type: "docAck", id: edit.id, ok: true })
+    }
+    assert.equal(text.toString(), "DraftAB")
+  } finally {
+    await browser.close()
+    doc.destroy()
   }
 })

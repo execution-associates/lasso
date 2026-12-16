@@ -1,5 +1,6 @@
 import { Signer, readBody } from "./auth.ts"
 export interface Config {
+  kind?: "doc" | "page"
   base: string
   owner: string
   title: string
@@ -62,6 +63,8 @@ export class Guests {
   }
   static validate(c: Config) {
     if (
+      (c.kind !== undefined && c.kind !== "doc" && c.kind !== "page") ||
+      (c.kind === "doc" && c.anonymousWrite === true) ||
       !["private", "people", "public"].includes(c.visibility) ||
       typeof c.title !== "string" ||
       typeof c.owner !== "string" ||
@@ -192,7 +195,7 @@ export class Guests {
         to: email,
         subject,
         text: `${subject}\n\n${link}\n\n${note}`,
-        html: `<p>${escapeHtml(subject)}</p><p><a href="${escapeHtml(link)}">Open the page</a></p><p>${escapeHtml(note)}</p>`,
+        html: `<p>${escapeHtml(subject)}</p><p><a href="${escapeHtml(link)}">Open the ${c.kind === "doc" ? "Doc" : "page"}</a></p><p>${escapeHtml(note)}</p>`,
       })
     } catch {
       this.sql.exec("DELETE FROM links WHERE id=?", id)

@@ -21,6 +21,10 @@ export class Share extends Base {
     return this.clock ?? Date.now()
   }
   async fetch(req) {
+    if (req.headers.has("test-reload-room")) {
+      this.room = new this.room.constructor(this.ctx, this.guests)
+      return new Response(null, { status: 204 })
+    }
     if (req.headers.has("test-object")) return new Response(this.ctx.id.toString())
     if (req.headers.has("test-slow")) {
       const now = Date.now

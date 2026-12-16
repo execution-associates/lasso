@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Shared Doc</title>
+  </head>
+  <body class="app doc-pane">
+    <header>
+      <strong id="title">Shared Doc</strong><span role="status" id="status">Connecting…</span>
+    </header>
+    <main class="doc-scroll doc-scroll-editing">
+      <article class="doc-paper doc-paper-editing"><div id="editor"></div></article>
+      <div class="doc-end"></div>
+    </main>
+    <div role="toolbar" aria-label="Formatting" class="doc-toolbar doc-pill" hidden>
+      <select aria-label="Text style" id="style">
+        <option value="paragraph">Paragraph</option>
+        <option value="h1">Heading 1</option>
+        <option value="h2">Heading 2</option>
+        <option value="h3">Heading 3</option>
+        <option value="quote">Quote</option>
+        <option value="code">Code block</option>
+      </select>
+      <button type="button" id="table" aria-label="Insert a table">Table</button>
+      <button type="button" id="checklist">Checklist</button>
+      <select aria-label="More formatting" id="more">
+        <option disabled selected>More</option>
+        <option>Bullets</option>
+        <option>Numbers</option>
+        <option>Divider</option>
+        <option>Link</option>
+      </select>
+    </div>
+  </body>
+</html>
