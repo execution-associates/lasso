@@ -18,6 +18,17 @@ export class Share extends Base {
     return this.clock ?? Date.now()
   }
   async fetch(req) {
+    if (req.headers.has("test-failure")) {
+      const original = this.guests.config
+      try {
+        this.guests.config = () => {
+          throw new TypeError("private test input")
+        }
+        return await super.fetch(req)
+      } finally {
+        this.guests.config = original
+      }
+    }
     if (req.headers.has("test-stats")) {
       if (!this.active)
         return Response.json({ active: false, slug: !!this.ctx.storage.kv.get("slug") })

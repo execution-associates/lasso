@@ -532,3 +532,24 @@ test("a full shared byte budget leaves mine available", async (t) => {
   )
   assert.deepEqual(counts(r), [40, 1])
 })
+test("internal errors return only an opaque incident ID", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("error"),
+    r = await x.fetch(base, { headers: { "test-failure": "1" } })
+  assert.equal(r.status, 500)
+  assert.match(await r.text(), /^\{"error":"[a-f0-9-]{12}"\}$/)
+})
+test("a share admits at most 256 simultaneous guest sockets", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("capacity", { visibility: "public" })
+  await x.publish("capacity")
+  for (let i = 0; i < 16; i++)
+    await Promise.all(
+      Array.from({ length: 16 }, async () => {
+        const s = await x.guest(base, "")
+        await s.next("hello")
+      }),
+    )
+  const refused = await x.guest(base, "")
+  assert.equal((await refused.next("close")).code, 4003)
+})

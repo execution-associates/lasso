@@ -77,8 +77,13 @@ export class Store {
     this.charge(viewer, -n, -bytes)
   }
   touch(viewer: string) {
-    if (anonymous(viewer) && this.budget(viewer).n)
-      this.sql.exec("UPDATE usage SET seen=? WHERE viewer=?", this.now(), viewer)
+    if (anonymous(viewer))
+      this.sql.exec(
+        "UPDATE usage SET seen=? WHERE viewer=? AND seen<?",
+        this.now(),
+        viewer,
+        this.now() - 60000,
+      )
   }
   prune() {
     for (const { viewer } of this.sql
@@ -133,6 +138,7 @@ export class Store {
       const limits: [string, number][] = [["state:" + id, 300]]
       if (anonymous(id)) limits.unshift(["state:all", 1200])
       if (this.limit(limits)) return bad("State rate exceeded")
+      if (m.op === "get" || m.op === "keys") this.touch(id)
     }
     const { scope, key, op, prefix = "" } = m
     if ((scope !== "shared" && scope !== "mine") || (link && scope !== "shared"))
@@ -252,6 +258,7 @@ export class Store {
       )
       return
     }
+    this.touch(viewer)
     return this.enqueue(who, m.name, checked.data, now)
   }
   flush() {

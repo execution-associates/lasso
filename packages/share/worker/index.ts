@@ -340,8 +340,8 @@ export class Share extends DurableObject<Env> {
   private link(message: unknown) {
     for (const ws of this.ctx.getWebSockets("link")) send(ws, message)
   }
-  private each(fn: (ws: WebSocket, id: string, who: string) => void) {
-    for (const ws of this.ctx.getWebSockets("guest")) {
+  private each(fn: (ws: WebSocket, id: string, who: string) => void, tag = "guest") {
+    for (const ws of this.ctx.getWebSockets(tag)) {
       if (ws.readyState !== 1) continue
       const viewer = this.guests.viewer(ws.deserializeAttachment().session)
       if (!viewer) ws.close(this.guests.config()?.visibility === "public" ? 4004 : 4001)
@@ -441,9 +441,12 @@ export class Share extends DurableObject<Env> {
     send(ws, { ...reply, type: "state.result", id: m.id })
     if (change) {
       if (!link && change.scope === "shared") this.link(change)
-      this.each((s, id) => {
-        if (s !== ws && (change.scope === "shared" || id === v.id)) send(s, { ...change, by })
-      })
+      this.each(
+        (s, id) => {
+          if (s !== ws && (change.scope === "shared" || id === v.id)) send(s, { ...change, by })
+        },
+        change.scope === "mine" ? by : "guest",
+      )
       if (v.who === "anonymous" || link) return this.schedule()
     }
   }
