@@ -9,7 +9,9 @@
 #   desktop/scripts/publish-mac.sh [version] [--no-upload]
 #
 # The version defaults to package.json's. --no-upload stops after copying the
-# files to desktop/dist/. No runner on the Mac listens to GitHub: lasso's repo
+# files to desktop/dist/. It ends with check-mac.sh, so it fails unless the
+# release carries the Mac app. Only one run builds on the Mac at a time
+# (mac_lock in lib.sh); another waits for it. No runner on the Mac listens to GitHub: lasso's repo
 # is public, and a fork's workflow must never reach a logged-in Mac.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -28,6 +30,7 @@ if [ "$UPLOAD" = 1 ]; then
   gh release view "$TAG" --repo "$REPO" >/dev/null || { echo "no release $TAG on $REPO yet" >&2; exit 1; }
 fi
 
+mac_lock
 sync_mac
 # fnox decrypts with the Mac's ssh key.
 ssh "$MAC" "set -o pipefail; $MAC_ENV FNOX_AGE_KEY_FILE=\$HOME/.ssh/id_ed25519; cd '$REMOTE/desktop' && scripts/release-mac.sh $VERSION"
@@ -76,3 +79,4 @@ else
 fi
 gh release upload "$TAG" "${files[@]}" --clobber --repo "$REPO"
 echo "attached to $REPO $TAG"
+"$(dirname "$0")/check-mac.sh" "$VERSION"

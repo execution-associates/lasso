@@ -17,3 +17,27 @@ sync_mac() {
     --include /package.json --include '/desktop/***' --exclude '*' \
     "$ROOT/" "$MAC:$REMOTE/"
 }
+
+# One Mac build at a time: every run shares $REMOTE, and a second run's
+# rsync --delete and cleanup remove the first one's DMG mid-notarization.
+# Waits up to an hour for the holder; a lock older than 90 minutes is a run
+# that died. The lock goes away when the calling script exits.
+mac_lock() {
+  local lock="$REMOTE.lock" rc
+  for _ in $(seq 1 120); do
+    rc=0
+    ssh "$MAC" "mkdir -p '$(dirname "$REMOTE")' && mkdir '$lock' 2>/dev/null" || rc=$?
+    if [ "$rc" = 0 ]; then
+      ssh "$MAC" "echo 'host=$(hostname) pid=$$ started='\$(date +%s) >'$lock/owner'"
+      # shellcheck disable=SC2064
+      trap "ssh '$MAC' \"rm -rf '$lock'\"" EXIT
+      return 0
+    fi
+    [ "$rc" = 255 ] && { echo "cannot reach $MAC" >&2; exit 1; }
+    ssh "$MAC" "find '$lock' -maxdepth 0 -mmin +90 -exec rm -rf {} +"
+    echo "another Mac build holds $MAC:$lock ($(ssh "$MAC" "cat '$lock/owner' 2>/dev/null")): waiting" >&2
+    sleep 30
+  done
+  echo "the Mac build lock was held for an hour: giving up" >&2
+  exit 1
+}
