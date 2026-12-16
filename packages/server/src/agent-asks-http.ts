@@ -578,3 +578,79 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     },
   ]
 }
+
+/**
+ * The person's side of agents' asks on `/mcp`, which is the admin's alone:
+ * what the Inbox shows beside chat's asks (chat_ask_list), and the UI's
+ * answer, drop and reopen. ask_user's tools only reach the caller's own asks.
+ */
+export function inboxAskTools(deps: Pick<AgentAskDeps, "asks">): ReadonlyArray<Tool> {
+  const text = (out: unknown) => JSON.stringify(out, null, 2)
+  const idOnly = {
+    type: "object",
+    properties: { ask_id: { type: "string" } },
+    required: ["ask_id"],
+    additionalProperties: false,
+  }
+  return [
+    {
+      name: "agent_ask_list",
+      description:
+        "Every agent's filed asks (ask_user from any agent or session), not only yours: the Inbox's asks beside bots' (chat_ask_list); blocked agents' dialogs with no ask are list_agents'. open (the default, oldest first, with dismissals still inside their undo) or closed (settled in the last days, newest first).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          state: { type: "string", enum: ["open", "closed"] },
+          days: { type: "number", description: "For closed: how far back, 1 to 90 (7)." },
+          limit: { type: "number", description: "For closed: at most this many (100)." },
+        },
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const state = args.state ?? "open"
+        if (state !== "open" && state !== "closed") throw new AskError("state is open or closed")
+        if (state === "open") return text({ asks: await deps.asks.listOpen() })
+        const days = Number(args.days ?? 7)
+        const limit = Number(args.limit ?? 100)
+        if (!(days > 0 && days <= 90)) throw new AskError("days is from 1 to 90")
+        if (!(limit >= 1)) throw new AskError("limit is 1 or more")
+        return text({ asks: await deps.asks.listClosed(days, limit) })
+      },
+    },
+    {
+      name: "agent_ask_answer",
+      description:
+        "Answer any agent's ask for the person, as the Inbox does: choice (an option's id) or other (their own words), exactly one. The agent hears of it. A permission prompt's ask is answered in its terminal (answer_permission).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          ask_id: { type: "string" },
+          choice: { type: "string" },
+          other: { type: "string" },
+        },
+        required: ["ask_id"],
+        additionalProperties: false,
+      },
+      run: async (args) =>
+        text({
+          ask: await deps.asks.answer(String(args.ask_id ?? ""), {
+            choice: optionalString(args.choice, "choice"),
+            other: optionalString(args.other, "other"),
+          }),
+        }),
+    },
+    {
+      name: "agent_ask_drop",
+      description:
+        "Dismiss any agent's ask without answering, as the Inbox does; agent_ask_reopen undoes it until reopen_until.",
+      inputSchema: idOnly,
+      run: async (args) => text({ ask: await deps.asks.drop(String(args.ask_id ?? "")) }),
+    },
+    {
+      name: "agent_ask_reopen",
+      description: "Undo agent_ask_drop while its undo window is open.",
+      inputSchema: idOnly,
+      run: async (args) => text({ ask: await deps.asks.reopen(String(args.ask_id ?? "")) }),
+    },
+  ]
+}
