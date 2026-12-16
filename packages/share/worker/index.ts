@@ -123,7 +123,7 @@ export class Share extends DurableObject<Env> {
       this.active = false
       if (replay.length) {
         storage.kv.put("replay", replay)
-        await storage.setAlarm(Date.now() + 120001)
+        await storage.setAlarm(Date.now() + 180001)
       }
     } finally {
       this.deleting = undefined
@@ -142,12 +142,23 @@ export class Share extends DurableObject<Env> {
     const ws = req.method === "GET" && req.headers.get("upgrade")?.toLowerCase() === "websocket"
     if (kind !== "guest") {
       if (kind === "api" ? req.method !== "POST" : !ws || path) return fail(405)
-      const signed = await this.signer.admin(req)
-      if (!signed) return fail(401)
-      if (this.deleting) return fail(this.deleting === signed.signature ? 401 : 409)
       const storage = this.ctx.storage
-      const saved = storage.kv.get<{ signature: string; expires: number }[]>("replay") ?? []
-      if (saved.some((r) => r.signature === signed.signature)) return fail(401)
+      const saved = () => storage.kv.get<{ signature: string; expires: number }[]>("replay") ?? []
+      const signed = await this.signer.admin(req, (signature, expires) => {
+        if (this.deleting) return false
+        if (!this.active) {
+          const rows = saved().filter((r) => r.expires >= Date.now())
+          if (rows.some((r) => r.signature === signature)) return false
+          storage.kv.put("replay", [...rows, { signature, expires }])
+          this.ctx.waitUntil(storage.setAlarm(Date.now() + 180001))
+          return true
+        }
+        storage.sql.exec("DELETE FROM replay WHERE expires < ?", Date.now())
+        return !!storage.sql.exec("INSERT OR IGNORE INTO replay VALUES(?,?)", signature, expires)
+          .rowsWritten
+      })
+      if (!signed) return fail(401)
+      if (this.deleting) return fail(409)
       let input
       if (kind === "api" && !path.startsWith("blob/")) {
         try {
@@ -175,17 +186,10 @@ export class Share extends DurableObject<Env> {
         if (kind !== "api" || path !== "access") return fail()
         this.init(slug)
         storage.kv.put("slug", slug)
-        for (const r of saved)
+        for (const r of saved())
           storage.sql.exec("INSERT OR IGNORE INTO replay VALUES(?,?)", r.signature, r.expires)
         storage.kv.delete("replay")
       }
-      const sql = storage.sql
-      sql.exec("DELETE FROM replay WHERE expires < ?", Date.now())
-      if (
-        !sql.exec("INSERT OR IGNORE INTO replay VALUES(?,?)", signed.signature, signed.expires)
-          .rowsWritten
-      )
-        return fail(401)
       if (kind === "link") return this.socket("link")
       if (path.startsWith("blob/")) {
         if (path !== "blob/" + signed.sha) return fail(400)

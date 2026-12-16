@@ -28,7 +28,7 @@ test("signature binds method, path, timestamp and bytes, survives delete and rej
     request = x.signed(url, "{}")
   await x.setup("a")
   for (const bad of [
-    { ...request, body: "[]" },
+    { ...x.signed(url, "{}", Date.now() - 1000), body: "[]" },
     { ...x.signed(url, "{}", Date.now(), "PUT"), method: "POST" },
     x.signed(url, "{}", Date.now() - 61000),
     x.signed(url, "{}", Date.now() + 65000),
@@ -751,6 +751,10 @@ test("a request within skew remains valid when the body finishes later", async (
   await x.setup("slow")
   const path = "/_lasso/api/slow/signout",
     init = x.signed(path, "{}")
+  const replay = x.signed(path, "{}", Date.now() - 1000)
+  assert.equal((await x.fetch(path, replay)).status, 204)
+  replay.headers["test-slow"] = "1"
+  assert.equal((await x.fetch(path, replay)).status, 401)
   init.headers["test-slow"] = "1"
   assert.equal((await x.fetch(path, init)).status, 204)
 })

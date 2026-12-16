@@ -32,7 +32,7 @@ export class Signer {
       crypto.subtle.verify("HMAC", await this.key, decode(signature), bytes(input))
     )
   }
-  async admin(request: Request) {
+  async admin(request: Request, reserve?: (signature: string, expires: number) => boolean) {
     const time = request.headers.get("x-lasso-time") ?? "",
       signature = request.headers.get("x-lasso-signature") ?? ""
     if (
@@ -55,9 +55,11 @@ export class Signer {
     const limit = url.pathname.includes("/blob/") ? 25 * 1024 * 1024 : 1024 * 1024
     if (Number(request.headers.get("content-length")) > limit)
       throw new Response(null, { status: 413 })
+    const expires = Number(time) + 120000
+    if (reserve && !reserve(signature, expires)) return
     const body = await readBody(request, limit)
     if ((await hash(body)) !== sha) return
-    return { body, sha, signature, expires: Number(time) + 60000 }
+    return { body, sha, signature, expires }
   }
 }
 export async function readBody(req: Request, limit: number) {
