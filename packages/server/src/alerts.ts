@@ -1125,6 +1125,15 @@ export class Alerts {
     return { dismissed: true }
   }
 
+  private async wasDismissed(bot: string, downSince: string): Promise<boolean> {
+    if (!downSince) return false
+    const row = await this.db.get<{ dismissed: string }>(
+      "SELECT dismissed FROM bot_alert_state WHERE bot = ?",
+      bot,
+    )
+    return row?.dismissed === downSince
+  }
+
   async release(bot: string): Promise<HoldInfo> {
     await this.botAlerts(bot)
     await this.db.run("UPDATE bots SET hold_until = 0, hold_reason = NULL WHERE name = ?", bot)
@@ -1600,13 +1609,15 @@ export class Alerts {
           this.log(`alerts: ${r.name} ${event} (${h.state}): ${h.reason ?? ""}`)
           const ev = this.eventFor(r, next, event, now, g)
           // The admin's devices: a down bot is an Inbox card and its push; a
-          // recovery closes both, and is pushed itself only when asked for.
+          // recovery closes both, and is pushed itself only when asked for,
+          // and never for an outage the person dismissed.
           if (
             cfg.enabled &&
             cfg.mode !== "off" &&
             g.push &&
             this.deps.push &&
-            (event !== "recovered" || g.push_recovered)
+            (event !== "recovered" ||
+              (g.push_recovered && !(await this.wasDismissed(r.name, before?.down_since ?? ""))))
           ) {
             void this.track(
               this.deps

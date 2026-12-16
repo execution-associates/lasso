@@ -602,11 +602,15 @@ test("dismiss: takes the current outage out of the Inbox; the next one shows aga
   await w.tick(60_000)
   expect((await w.alerts.stateOf("tester"))?.down).toBe(true)
   expect(await inbox()).toEqual([])
-  // Back, then down again: a new outage, in the Inbox.
+  // Back, then down again: a new outage, in the Inbox. Its recovery is not
+  // pushed even when recoveries are: the person dismissed that outage.
+  await w.alerts.updateSettings({ push_recovered: true })
+  const pushes = w.pushed.length
   w.terminals.push(botTerminal("tester"))
   await w.tick()
   await w.tick(65_000)
   expect((await w.alerts.stateOf("tester"))?.down).toBe(false)
+  expect(w.pushed.length).toBe(pushes)
   w.terminals.length = 0
   await w.tick()
   await w.tick(60_000)
