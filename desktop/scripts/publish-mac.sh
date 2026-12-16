@@ -47,13 +47,16 @@ if [ -f "$OUT/Lasso.app.tar.gz" ]; then
   cp "$OUT/Lasso.app.tar.gz" "$OUT/Lasso-$VERSION.app.tar.gz"
   files+=("$OUT/Lasso-$VERSION.app.tar.gz")
 
-  # The desktop job writes latest.json for Windows and Linux; wait for it.
+  # The workflow's updater-json job writes latest.json for Windows and Linux,
+  # once, after both are built; wait for it to name both.
+  latest="$OUT/latest.json"
   for _ in $(seq 1 90); do
-    gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -qx latest.json && break
+    gh release download "$TAG" --repo "$REPO" --pattern latest.json --output "$latest" --clobber 2>/dev/null &&
+      jq -e '.platforms | has("windows-x86_64") and has("linux-x86_64")' "$latest" >/dev/null && break
+    rm -f "$latest"
     sleep 20
   done
-  latest="$OUT/latest.json"
-  if ! gh release download "$TAG" --repo "$REPO" --pattern latest.json --output "$latest" --clobber 2>/dev/null; then
+  if [ ! -f "$latest" ]; then
     echo "the release has no latest.json from the desktop job: writing the Mac's alone" >&2
     jq -n --arg v "$VERSION" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       '{version: $v, notes: "", pub_date: $d, platforms: {}}' >"$latest"

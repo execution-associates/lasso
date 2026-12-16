@@ -49,13 +49,16 @@ IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"
 # 2. The notary key, and the updater's key when there is one.
 fnox get RECAP_ASC_KEY_P8 >"$WORK/AuthKey.p8"
 export APPLE_SIGNING_IDENTITY="$IDENTITY"
-export APPLE_API_KEY="$(fnox get RECAP_ASC_KEY_ID)"
-export APPLE_API_ISSUER="$(fnox get RECAP_ASC_ISSUER_ID)"
+# Assigned before export, so a failed lookup stops the script (set -e).
+APPLE_API_KEY="$(fnox get RECAP_ASC_KEY_ID)"
+APPLE_API_ISSUER="$(fnox get RECAP_ASC_ISSUER_ID)"
+export APPLE_API_KEY APPLE_API_ISSUER
 export APPLE_API_KEY_PATH="$WORK/AuthKey.p8"
 config=()
 if key="$(fnox get LASSO_DESKTOP_UPDATER_KEY 2>/dev/null)" && [ -n "$key" ]; then
-  export TAURI_SIGNING_PRIVATE_KEY="$key"
-  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(fnox get LASSO_DESKTOP_UPDATER_PASSWORD 2>/dev/null || true)"
+  TAURI_SIGNING_PRIVATE_KEY="$key"
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(fnox get LASSO_DESKTOP_UPDATER_PASSWORD)"
+  export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 else
   echo "no LASSO_DESKTOP_UPDATER_KEY in fnox: building without the update archive" >&2
   config=(--config tauri.no-updater.conf.json)
@@ -63,8 +66,11 @@ fi
 
 # 3. Build both architectures into one app; Tauri signs it (hardened
 #    runtime), notarizes it and staples the ticket.
-(cd src-tauri && cargo tauri build --target universal-apple-darwin --bundles app,dmg ${config[@]+"${config[@]}"})
 BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle
+# An earlier release's DMG and update archive stay in the target folder;
+# none of them may be taken for this one's.
+rm -rf "$BUNDLE/dmg" "$BUNDLE/macos"
+(cd src-tauri && cargo tauri build --target universal-apple-darwin --bundles app,dmg ${config[@]+"${config[@]}"})
 APP="$BUNDLE/macos/Lasso.app"
 xcrun stapler validate "$APP"
 
@@ -72,7 +78,7 @@ xcrun stapler validate "$APP"
 mkdir -p dist
 rm -f dist/*.dmg dist/Lasso.app.tar.gz dist/Lasso.app.tar.gz.sig
 DMG="dist/Lasso-$VERSION.dmg"
-cp "$BUNDLE"/dmg/Lasso_*.dmg "$DMG"
+cp "$BUNDLE"/dmg/Lasso_"$VERSION"_*.dmg "$DMG"
 # Tauri signs the DMG too; sign it again so the copy is ours to notarize.
 codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$DMG"
 xcrun notarytool submit "$DMG" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \

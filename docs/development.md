@@ -814,7 +814,8 @@ folder). Everything else is the server's page.
   forward without opening the item (the notification plugin's desktop side
   does neither).
 - **Links.** A link that opens a new window goes to the default browser.
-  `lasso://<path>` opens that path on the current server. The window reports
+  `lasso://<path>` opens that path on the current server, and only there:
+  a link that would leave the server opens its root (`on_server`). The window reports
   a browser's user agent (plus `Lasso/<version>`), so Access's identity
   provider does not refuse it as an embedded view.
 - **Version.** `tauri.conf.json` reads lasso's version from `package.json`;
@@ -838,9 +839,10 @@ The sandbox builds the Linux side for the checks (`scripts/sandbox-desktop.sh`:
 Rust, WebKitGTK). Releases:
 
 - **Windows and Linux**: the release workflow's `desktop` job
-  (`tauri-action`) attaches the NSIS installer, MSI, AppImage and .deb, their
-  update signatures and a `latest.json`, plus copies under names without the
-  version for the README's links. Windows builds are not code-signed.
+  (`tauri-action`) attaches the NSIS installer, MSI, AppImage and .deb and
+  their update signatures, plus copies under names without the version for
+  the README's links; then the `updater-json` job writes `latest.json` from
+  those signatures, once. Windows builds are not code-signed.
 - **macOS**: `desktop/scripts/publish-mac.sh <version>` from titan syncs
   `desktop/` and `package.json` to minime
   (`/Volumes/External/minime/src/lasso-tauri`) and runs
@@ -849,7 +851,7 @@ Rust, WebKitGTK). Releases:
   a keychain made for the run), notarized with the App Store Connect key and
   stapled; then the DMG, signed, notarized and stapled too. It attaches
   `Lasso-<version>.dmg`, `Lasso.dmg` and the update archive, and adds the
-  Mac to the release's `latest.json`. The wrap skill runs it. No GitHub
+  Mac to the release's `latest.json` once it names Windows and Linux. The wrap skill runs it. No GitHub
   runner reaches the Mac: the repository is public.
 
 ## Deploying

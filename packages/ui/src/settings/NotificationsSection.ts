@@ -334,7 +334,10 @@ export const NotificationsSection = Html.component({
     Failed: ($, { reason }) => $.evolve({ error: reason }),
   },
   view: (h, model) => {
-    const push = model.push
+    // In the desktop app "This app" stands without Web Push on the server.
+    const push =
+      model.push ??
+      ((model.desktop ?? null) !== null && model.absent ? { key: false, devices: [] } : null)
     const panel = {
       title: "Devices",
       description: "What interrupts each device. Now shows everything either way.",

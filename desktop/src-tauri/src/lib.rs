@@ -160,10 +160,31 @@ fn open_path(app: &AppHandle, path: &str) {
     };
     let target = current
         .and_then(|origin| Url::parse(&origin).ok())
-        .and_then(|origin| origin.join(path.trim_start_matches('/')).ok())
+        .map(|origin| on_server(&origin, path))
         .unwrap_or_else(|| connect_url(false));
     let _ = window.navigate(target);
     show(app);
+}
+
+/// `path` on `origin`, never anywhere else: a link (`lasso:https://…`,
+/// `lasso:/\\host`, `lasso:javascript:…`) must not take the window, which has
+/// no address bar, to another site. Anything that is not a plain path on the
+/// server opens the server's root.
+fn on_server(origin: &Url, path: &str) -> Url {
+    let path = path.trim_start_matches('/');
+    let before_query = path.split(['?', '#']).next().unwrap_or("");
+    if before_query.contains([':', '\\']) || path.starts_with("//") {
+        return origin.clone();
+    }
+    match origin.join(path) {
+        Ok(target)
+            if target.origin() == origin.origin()
+                && matches!(target.scheme(), "http" | "https") =>
+        {
+            target
+        }
+        _ => origin.clone(),
+    }
 }
 
 /// The connect page's view of what is saved.
@@ -423,6 +444,10 @@ pub fn run() {
                     .on_open_url(move |event| on_deep_link(&links, &event.urls()));
                 #[cfg(any(windows, target_os = "linux"))]
                 let _ = app.deep_link().register_all();
+                // A link that started the app is not an open-url event.
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    on_deep_link(&handle, &urls);
+                }
             }
             updates(&handle);
             Ok(())
@@ -483,5 +508,26 @@ mod tests {
         assert!(origin_of("http://100.200.1.1").is_err());
         assert!(origin_of("file:///etc/passwd").is_err());
         assert!(origin_of("").is_err());
+    }
+
+    #[test]
+    fn links_stay_on_the_server() {
+        let server = Url::parse("https://lasso.example.com/").unwrap();
+        let on = |path: &str| on_server(&server, path).to_string();
+        assert_eq!(on("agent/t7"), "https://lasso.example.com/agent/t7");
+        assert_eq!(
+            on("/settings/notifications?x=a:b"),
+            "https://lasso.example.com/settings/notifications?x=a:b"
+        );
+        for evil in [
+            "https://evil.example/login",
+            "//evil.example",
+            "/\\evil.example",
+            "\\\\evil.example",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+        ] {
+            assert_eq!(on_server(&server, evil).origin(), server.origin(), "{evil}");
+        }
     }
 }

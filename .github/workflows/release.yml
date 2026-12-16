@@ -115,8 +115,9 @@ jobs:
           args: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY == '' && '--config src-tauri/tauri.no-updater.conf.json' || '' }}
           tagName: ${{ github.ref_name }}
           releaseName: lasso ${{ github.ref_name }}
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
+          # One job writes latest.json, after both are built (updater-json):
+          # two jobs merging into it at once lose a platform.
+          includeUpdaterJson: false
 
       # Names without the version, so releases/latest/download/<name> always
       # reaches the newest (the README links them).
@@ -137,3 +138,31 @@ jobs:
             esac
           done
           gh release upload "$GITHUB_REF_NAME" stable/* --clobber
+
+  # latest.json for the updater: Windows (the NSIS installer) and Linux (the
+  # AppImage), from the signatures the desktop job attached. Written once,
+  # here; desktop/scripts/publish-mac.sh adds the Mac after it.
+  updater-json:
+    needs: desktop
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Write and attach latest.json
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          repo="$GITHUB_REPOSITORY"
+          mkdir sigs && cd sigs
+          gh release download "$tag" --repo "$repo" --pattern '*.sig'
+          entry() {
+            local sig
+            sig=$(ls $1 2>/dev/null | head -n1)
+            [ -n "$sig" ] || { echo "no $1 on $tag" >&2; exit 1; }
+            jq -n --rawfile s "$sig" --arg url "https://github.com/$repo/releases/download/$tag/${sig%.sig}" \
+              '{signature: ($s | rtrimstr("\n")), url: $url}'
+          }
+          jq -n --arg v "${tag#v}" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson linux "$(entry '*.AppImage.sig')" --argjson windows "$(entry '*-setup.exe.sig')" \
+            '{version: $v, notes: "", pub_date: $d, platforms: {"linux-x86_64": $linux, "windows-x86_64": $windows}}' >../latest.json
+          cd .. && gh release upload "$tag" latest.json --clobber --repo "$repo"

@@ -99,7 +99,7 @@ The release workflow attaches the desktop app for Windows and Linux. The Mac bui
 desktop/scripts/publish-mac.sh <version>
 ```
 
-It takes a few minutes (two notarizations) and waits for the workflow's `desktop` job to write `latest.json` before adding the Mac to it. When minime is unreachable, say so in the report and carry on: the release stands without the Mac build, and the script can run later.
+It takes a few minutes (two notarizations) and waits for the workflow's `updater-json` job to write `latest.json` for Windows and Linux before adding the Mac to it. When minime is unreachable, say so in the report and carry on: the release stands without the Mac build, and the script can run later.
 
 ## 7. Release the lock and close
 
