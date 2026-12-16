@@ -363,8 +363,10 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1280.0, 820.0)
         .min_inner_size(420.0, 480.0)
         .user_agent(&user_agent(&version))
-        // A link that opens a new window (target=_blank, window.open) goes to
-        // the person's browser; the window itself stays on lasso.
+        // window.open goes to the person's browser; the window itself stays on
+        // lasso. macOS's webview never asks about a clicked target=_blank
+        // link, so the page turns those into window.open (linksToBrowser in
+        // packages/ui/src/desktop.ts).
         .on_new_window(move |url, _features| {
             let _ = opener.opener().open_url(url.as_str(), None::<&str>);
             NewWindowResponse::Deny
