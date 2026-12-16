@@ -88,11 +88,17 @@ export class DocRoom {
         }),
       )
     })
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS edits(id TEXT PRIMARY KEY,email TEXT,size INTEGER,origin TEXT);
+    this.sql
+      .exec(`CREATE TABLE IF NOT EXISTS edits(id TEXT PRIMARY KEY,email TEXT,size INTEGER,origin TEXT);
       CREATE TABLE IF NOT EXISTS chunks(id TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(id,part));
       CREATE TABLE IF NOT EXISTS doc_deltas(bytes BLOB);
       CREATE TABLE IF NOT EXISTS clients(client INTEGER PRIMARY KEY,email TEXT)`)
-    if (!this.sql.exec("PRAGMA table_info(edits)").toArray().some((c) => c.name === "origin"))
+    if (
+      !this.sql
+        .exec("PRAGMA table_info(edits)")
+        .toArray()
+        .some((c) => c.name === "origin")
+    )
       this.sql.exec("ALTER TABLE edits ADD COLUMN origin TEXT")
     const state = this.read("")
     if (state.length) {

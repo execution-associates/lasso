@@ -412,7 +412,8 @@ test("lasso upgrades its own Worker that predates Docs before it invites anyone 
     shares.close()
     await docs.close()
   })
-  const uploads = () => calls.filter((c) => /^PUT .*\/workers\/scripts\/lasso-share-/.test(c)).length
+  const uploads = () =>
+    calls.filter((c) => /^PUT .*\/workers\/scripts\/lasso-share-/.test(c)).length
   // The deployed Worker accepts a Doc's access but cannot serve it, until lasso
   // uploads its own bundle again.
   let outdated = () => uploads() < 2

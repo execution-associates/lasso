@@ -422,7 +422,11 @@ it("opening the Doc again picks up the replica that still holds offline edits", 
   socket.close()
   doc.getXmlFragment("rich").insert(1, [new Y.XmlText("offline")])
   stop!()
-  const again = { ready: vi.fn<Parameters<typeof connectDoc>[1]["ready"]>(), status: vi.fn(), reset: vi.fn() }
+  const again = {
+    ready: vi.fn<Parameters<typeof connectDoc>[1]["ready"]>(),
+    status: vi.fn(),
+    reset: vi.fn(),
+  }
   stop = connectDoc("a", again)
   expect(again.ready.mock.calls[0]![0]).toBe(doc)
   expect(again.status).toHaveBeenLastCalledWith("offline")
