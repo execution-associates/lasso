@@ -39,7 +39,9 @@ const (
 	streamSilence = 45 * time.Second
 	// After another session for the bot took over, how long before this one asks again.
 	replacedWait = 30 * time.Second
-	maxLine      = 16 * 1024 * 1024
+	// While the server cannot tell yet which terminal the bot runs in.
+	unknownWait = 3 * time.Second
+	maxLine     = 16 * 1024 * 1024
 )
 
 type config struct {
@@ -401,6 +403,9 @@ func (r *relay) frame(ctx context.Context, f frame) (time.Duration, error) {
 		if c.Reason == "too_old" {
 			logf("this relay is not one the server can speak to: update lasso-chat-relay (or the server)")
 			return 0, errStop
+		}
+		if c.Reason == "terminal_unknown" {
+			return unknownWait, nil
 		}
 		if c.Reason == "not_bot_session" {
 			logf("this session is not the bot's own (%s); it gets none of the bot's events. Asking again in %s", c.Message, replacedWait)

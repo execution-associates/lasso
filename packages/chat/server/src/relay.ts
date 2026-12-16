@@ -63,13 +63,14 @@ export interface RelayOptions {
    */
   settleMs?: number
   /**
-   * The address of the terminal the bot itself runs in (`t7`, `macmini/t2`),
-   * or undefined when that is not known. A relay that names another terminal
-   * is a second Claude Code session in the bot's folder (a fork started by
-   * hand, say): it loaded the bot's .mcp.json but not its channel, so what it
+   * The address of the terminal the bot itself runs in (`t7`, `macmini/t2`);
+   * null when it runs in none lasso knows, undefined while lasso cannot tell
+   * yet. A relay in another terminal, or in none, is a second Claude Code
+   * session in the bot's folder (a fork started by hand, a session started
+   * over ssh): it loaded the bot's .mcp.json but not its channel, so what it
    * was handed would be acked and never seen. It is given no events.
    */
-  botTerminal?: (botName: string) => string | undefined
+  botTerminal?: (botName: string) => Promise<string | null | undefined>
 }
 
 /**
@@ -733,6 +734,37 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     })
   }
 
+  /**
+   * Why this relay may not hold the bot's events, or undefined when it may.
+   * A relay of protocol 1.1 or later names its terminal (`$HC_TERMINAL_ID`):
+   * one in another terminal, or in none, is not the bot's own session. An
+   * older relay names none and is let through. While lasso cannot tell where
+   * the bot runs, the relay is asked to try again shortly rather than let in.
+   */
+  async function notTheBots(
+    req: Request,
+    auth: BotAuth,
+  ): Promise<{ reason: string; message: string } | undefined> {
+    if (!options.botTerminal) return undefined
+    const m = /^(\d{1,4})\.(\d{1,4})$/.exec(req.headers.get("lasso-chat-relay-protocol") ?? "")
+    const names = m !== null && (Number(m[1]) > 1 || Number(m[2]) >= 1)
+    if (!names) return undefined
+    const own = await options.botTerminal(auth.botName)
+    if (own === null) return undefined
+    if (own === undefined) {
+      return { reason: "terminal_unknown", message: "lasso cannot tell yet where the bot runs." }
+    }
+    const named = req.headers.get("lasso-chat-relay-terminal") ?? ""
+    if (TERMINAL_ID.test(named) && sameTerminal(own, named)) return undefined
+    return {
+      reason: "not_bot_session",
+      message:
+        named === ""
+          ? `This session runs in no lasso terminal, not in the bot's own (${own}): it gets none of the bot's events.`
+          : `This session runs in terminal ${named.slice(0, 64)}, not in the bot's own (${own}): it gets none of the bot's events.`,
+    }
+  }
+
   // ---- /relay/v1 ----------------------------------------------------------
 
   async function relayRoutes(
@@ -762,21 +794,12 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
           },
         )
       }
-      // A relay in another terminal than the bot's never holds its events. An
-      // older relay names none and is let through.
-      const named = req.headers.get("lasso-chat-relay-terminal") ?? ""
-      const own = named !== "" ? options.botTerminal?.(auth.botName) : undefined
-      if (TERMINAL_ID.test(named) && own !== undefined && !sameTerminal(own, named)) {
-        return new Response(
-          `event: closed\ndata: ${JSON.stringify({
-            reason: "not_bot_session",
-            message: `This session runs in terminal ${named}, not in the bot's own (${own}): it gets none of the bot's events.`,
-          })}\n\n`,
-          {
-            status: 200,
-            headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
-          },
-        )
+      const refused = await notTheBots(req, auth)
+      if (refused !== undefined) {
+        return new Response(`event: closed\ndata: ${JSON.stringify(refused)}\n\n`, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
+        })
       }
       const { s, fresh } = session(auth, id, "relay")
       // After a server restart the relay says how long ago the tools were listed.

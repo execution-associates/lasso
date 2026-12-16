@@ -452,8 +452,7 @@ const chat: Chat = new Chat({
   // Only a relay in the bot's own terminal is handed its events: another
   // Claude Code session in the bot's folder loads its .mcp.json, relay and
   // all, but not its channel.
-  botTerminal: (name) =>
-    fleet.snapshot().terminals.find((one) => one.live && one.labels[botLabel] === name)?.address,
+  botTerminal: (name) => bots.ownTerminal(name),
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })

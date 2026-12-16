@@ -165,8 +165,41 @@ export interface StreamEventRow {
   visible: number
 }
 
-/** Meta names the event's own facts use, which a pushing server's meta never replaces. */
-const RESERVED_META = new Set(["event", "event_id", "origin"])
+/**
+ * Attribute names chat's own events carry. A pushing server's meta under one
+ * of these is kept as `src_<name>`, so an outside email can never read as
+ * chat's own `is_owner` or `reply_token`.
+ */
+const RESERVED_META = new Set([
+  "event",
+  "event_id",
+  "origin",
+  "person",
+  "person_id",
+  "is_owner",
+  "message_id",
+  "sent_at",
+  "reply_token",
+  "ask_id",
+  "dedupe_key",
+  "question",
+  "choice",
+  "choice_label",
+  "other",
+  "job",
+  "job_id",
+  "count",
+  "trigger",
+  "fired_at",
+  "time_zone",
+  "owner",
+  "owner_id",
+  "watch",
+  "webhook_payloads",
+  "attachments",
+])
+const reservedMeta = (key: string): boolean =>
+  RESERVED_META.has(key) || key.startsWith("attachment")
 
 /** An external event as the channel shows it: its server's words and facts, marked with where they came from. */
 function externalEvent(e: BotEventRow): BotEvent | null {
@@ -180,7 +213,7 @@ function externalEvent(e: BotEventRow): BotEvent | null {
   const meta: Record<string, string> = {}
   if (typeof body.meta === "object" && body.meta !== null) {
     for (const [key, value] of Object.entries(body.meta)) {
-      if (typeof value === "string" && !RESERVED_META.has(key)) meta[key] = cleanAttr(value)
+      if (typeof value === "string") meta[reservedMeta(key) ? `src_${key}` : key] = cleanAttr(value)
     }
   }
   meta.event = "external"

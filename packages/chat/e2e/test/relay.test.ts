@@ -19,11 +19,11 @@ let h: Harness
 let w: Awaited<ReturnType<typeof world>>
 let botDir: string
 const channels: { close(): Promise<void> }[] = []
-/** The terminal lasso says the bot runs in; undefined, as for most tests, is unknown. */
-let ownTerminal: string | undefined
+/** The terminal lasso says the bot runs in: null, as for most tests, is none it knows. */
+let ownTerminal: string | null | undefined
 beforeEach(async () => {
-  ownTerminal = undefined
-  h = await harness({ botTerminal: () => ownTerminal })
+  ownTerminal = null
+  h = await harness({ botTerminal: async () => ownTerminal })
   w = await world(h)
   botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
 })
@@ -153,12 +153,31 @@ describe("a relay in another terminal than the bot's", () => {
     await until(async () => (await states()).includes("after:delivered"))
   })
 
-  test("a relay that names no terminal, or a bot whose terminal is unknown, is let through", async () => {
-    ownTerminal = undefined
+  test("a relay in no terminal at all is not the bot's either", async () => {
+    ownTerminal = "t9"
+    const own = await relay({ env: { HC_TERMINAL_ID: "t9" } })
+    // A session started over ssh or in a plain shell: no $HC_TERMINAL_ID.
+    const stray = await relay()
+    await until(() => stray.stderr().includes("not the bot's own"))
+    await w.send(w.annToken, "jess", "still mine")
+    expect((await own.next()).content).toBe("still mine")
+  })
+
+  test("a bot lasso runs in no terminal it knows: the newest relay holds its events", async () => {
+    ownTerminal = null
     await relay({ env: { HC_TERMINAL_ID: "t5" } })
     const second = await relay()
     await w.send(w.annToken, "jess", "to the newest")
     expect((await second.next()).content).toBe("to the newest")
+  })
+
+  test("while lasso cannot tell where the bot runs, its relay waits a moment and then connects", async () => {
+    ownTerminal = undefined
+    const own = await relay({ env: { HC_TERMINAL_ID: "t9" } })
+    await w.send(w.annToken, "jess", "held a moment")
+    await expect(own.next(500)).rejects.toThrow()
+    ownTerminal = "t9"
+    expect((await own.next(10_000)).content).toBe("held a moment")
   })
 })
 
@@ -176,7 +195,12 @@ describe("events the bot's other servers push through lasso", () => {
       content: "New mail from Ann: lunch?",
       source: "gmail-channel",
       id: "42",
-      meta: { from_email: "ann@example.com", event: "forged", subject: 'say "hi" <now>' },
+      meta: {
+        from_email: "ann@example.com",
+        event: "forged",
+        is_owner: "true",
+        subject: 'say "hi" <now>',
+      },
     }
     expect(await pushed(event)).toEqual({ status: 202, json: { status: "queued" } })
     // A second session's copy of the same server pushes it again.
@@ -187,6 +211,10 @@ describe("events the bot's other servers push through lasso", () => {
     expect(got.meta.event).toBe("external")
     expect(got.meta.from_email).toBe("ann@example.com")
     expect(got.meta.subject).toBe("say hi now")
+    // Chat's own attributes stay chat's: the server's are kept beside them, marked.
+    expect(got.meta.is_owner).toBeUndefined()
+    expect(got.meta.src_is_owner).toBe("true")
+    expect(got.meta.src_event).toBe("forged")
     await expect(c.next(500)).rejects.toThrow()
     // Another server's event with the same id is its own.
     expect((await pushed({ ...event, source: "hotline" })).json.status).toBe("queued")

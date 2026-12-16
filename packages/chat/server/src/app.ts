@@ -24,9 +24,8 @@ import { createRelay, type RelayOptions } from "./relay.ts"
 import type { BotAuth, DeviceAuth, ExternalEvent, Store } from "./store.ts"
 
 const MAX_BODY = 256 * 1024
-/** A pushed event's content, as the servers that push trim theirs (64 KB), with its meta beside it. */
+/** A pushed event's content, as the servers that push trim theirs (64 KB). */
 const PUSH_CONTENT_MAX = 64 * 1024
-const PUSH_BODY_MAX = PUSH_CONTENT_MAX + 16 * 1024
 const PUSH_META_MAX = 32
 const PUSH_META_KEY = /^[a-z][a-z0-9_]{0,31}$/
 const PUSH_SOURCE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
@@ -454,7 +453,9 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     if (req.method !== "POST") throw unauthorized()
     const auth = await store.authBot(bearer(req))
     if (!auth || auth.botName !== name) throw unauthorized()
-    const raw = await bytes(req, PUSH_BODY_MAX)
+    // JSON's escapes can take several bytes per character: the limit that
+    // matters is on the content once decoded.
+    const raw = await bytes(req, MAX_BODY)
     let body: unknown
     try {
       body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw))

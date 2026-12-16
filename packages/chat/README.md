@@ -363,18 +363,28 @@ them when changing the code they name.
 - **Only the bot's own terminal holds its events.** The relay names its
   terminal (`Lasso-Chat-Relay-Terminal`, its `$HC_TERMINAL_ID`), and lasso
   says which terminal the bot runs in (`botTerminal`). A relay in another
-  terminal is a second Claude Code session in the bot's folder, such as a fork
-  started by hand: it loaded the bot's .mcp.json, relay and all, but not its
-  channel, so what it was handed would be acked and never seen. Its stream is
-  closed with `not_bot_session` before it can take over. A relay that names
-  no terminal, or a bot whose terminal lasso does not know, is let through.
+  terminal, or in none (a session started over ssh), is a second Claude Code
+  session in the bot's folder, such as a fork started by hand: it loaded the
+  bot's .mcp.json, relay and all, but not its channel, so what it was handed
+  would be acked and never seen. Its stream is closed with `not_bot_session`
+  before it can take over. While lasso cannot tell where the bot runs
+  (herdr-core not reached yet) it is closed with `terminal_unknown` and the
+  relay asks again in 3 s. A relay older than protocol 1.1 names no terminal
+  and is let through, as is any relay of a bot that runs in no terminal lasso
+  knows. A `claude -p` the bot runs inside its own terminal shares its
+  terminal and is not told apart. The check is on the relay's stream only;
+  `/mcp`'s stream and the Bot API's claim, which bots without a relay use, do
+  not make it.
 - **What the bot's other servers push reaches it once.** `POST
   /hooks/bots/<bot>` with the bot's token takes `{content, source, id, meta}`
   from its Gmail, Mattermost or hotline server and queues an `external`
   event, unique on `(bot, source, id)`: every session that loaded the server
   pushes the same event, the first is `queued` and the rest are `duplicate`.
   The session sees it as `event="external" origin="<source>"` with the
-  server's meta beside it.
+  server's meta beside it; a meta key chat's own events use (`is_owner`,
+  `reply_token`, `person` and the rest) is kept as `src_<key>`. An id must
+  stay unique for its source for good: one used again within the 30 days the
+  row is kept is answered `duplicate` and never delivered.
 - **A relay of another major protocol is refused where the bot can read it.**
   `Lasso-Chat-Relay-Protocol` is `major.minor` (`RELAY_PROTOCOL` in `relay.ts`,
   `protocol` in `relay/relay.go`). The same major is accepted whatever the

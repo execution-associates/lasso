@@ -487,14 +487,30 @@ export class Bots {
   }
 
   private terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
-    return fleet.terminals.find(
-      (terminal) =>
-        terminal.live &&
-        terminal.labels[botLabel] === name &&
-        (machine === null
-          ? !terminal.address.includes("/")
-          : terminal.address.startsWith(`${machine}/`)),
-    )
+    // Around a restart the old terminal and the new can both be listed: the newest is the bot.
+    return fleet.terminals
+      .filter(
+        (terminal) =>
+          terminal.live &&
+          terminal.labels[botLabel] === name &&
+          (machine === null
+            ? !terminal.address.includes("/")
+            : terminal.address.startsWith(`${machine}/`)),
+      )
+      .toSorted((a, b) => b.createdMs - a.createdMs)[0]
+  }
+
+  /**
+   * The address of the terminal the bot runs in: null when it runs in none
+   * lasso knows, undefined while lasso cannot tell (herdr-core not reached
+   * yet, so the fleet is empty).
+   */
+  async ownTerminal(name: string): Promise<string | null | undefined> {
+    const fleet = this.core.fleet()
+    if (!fleet.connected) return undefined
+    const row = await this.db.get<Row>("SELECT * FROM bots WHERE name = ?", name)
+    if (!row) return null
+    return this.terminalOf(name, row.machine, fleet)?.address ?? null
   }
 
   private launch(row: Row): Promise<string | null> {
