@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
 export const sha = (body) => createHash("sha256").update(body).digest("hex")
 export const email = "guest@example.test"
-export async function local(t) {
-  const key = randomBytes(32),
+export async function local(t, upload) {
+  const key = upload ? Buffer.from(upload.key, "hex") : randomBytes(32),
     mail = []
   const mf = new Miniflare({
     host: "127.0.0.1",
@@ -19,7 +19,11 @@ export async function local(t) {
         path: "test.mjs",
         contents: readFileSync("test/runtime.mjs", "utf8"),
       },
-      { type: "ESModule", path: "worker.mjs", contents: readFileSync("dist/worker.mjs", "utf8") },
+      {
+        type: "ESModule",
+        path: "worker.mjs",
+        contents: upload?.worker ?? readFileSync("dist/worker.mjs", "utf8"),
+      },
     ],
     bindings: {
       ACCOUNT_KEY: key.toString("hex"),

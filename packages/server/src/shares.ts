@@ -336,6 +336,9 @@ export class Shares {
       this.active.delete(generation)
     }
   }
+  close() {
+    for (const slug of this.links.keys()) this.disconnect(slug)
+  }
   private disconnect(slug: string) {
     this.links.get(slug)?.close()
     this.links.delete(slug)

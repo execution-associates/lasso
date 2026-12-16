@@ -14,6 +14,8 @@ export class Edge {
     readonly host: string,
     hex: string,
     private origin = `https://${host}`,
+    private transport: (url: string, init: RequestInit) => Promise<Response> = fetch,
+    private socketOptions: object = {},
   ) {
     this.key = hkdfSync("sha256", Buffer.from(hex, "hex"), "lasso-share-v1", "admin", 32)
   }
@@ -31,7 +33,7 @@ export class Edge {
   async post<T = unknown>(action: string, input: object = {}) {
     const path = `/_lasso/api/${this.slug}/${action}`,
       body = input instanceof Uint8Array ? Buffer.from(input) : JSON.stringify(input)
-    const response = await fetch(this.origin + path, {
+    const response = await this.transport(this.origin + path, {
       method: "POST",
       body,
       headers: {
@@ -50,6 +52,7 @@ export class Edge {
   socket() {
     const path = `/_lasso/link/${this.slug}`
     return new WebSocket(this.origin.replace(/^http/, "ws") + path, {
+      ...this.socketOptions,
       headers: this.headers("GET", path),
     } as unknown as string[])
   }
