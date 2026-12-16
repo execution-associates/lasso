@@ -14,6 +14,8 @@ import { tapEnvNames } from "./tap-client.ts"
 
 export const botLabel = "lasso.bot"
 const launchChannels = "lasso.channels"
+/** How long a bot asked to start reads starting before the runner (every 5s) has judged it. */
+const askedFreshMs = 10_000
 export function extraChannels(spec: BotSpec) {
   return spec.args.some((arg) =>
     /^--(?:channels|dangerously-load-development-channels)(?:=|$)/.test(arg),
@@ -223,7 +225,7 @@ export class Bots {
               reason: row.hold_reason ?? null,
             }
           : null,
-        health: health.get(row.name) ?? null,
+        health: this.healthOf(row.name, health.get(row.name) ?? null),
         // Its Claude Code as the daily update check last read it (claude-updates.ts).
         claudeCode: codes.get(row.name) ?? null,
       }
@@ -433,6 +435,20 @@ export class Bots {
     } finally {
       this.ticking = false
     }
+  }
+
+  /**
+   * A bot lasso was just asked to start or restart reads starting at once, as
+   * the runner will judge it on its next pass (every 5s): a card about its
+   * outage leaves the Inbox the moment Restart is pressed. After that the
+   * runner's own judgment stands, which can find it failing inside its grace.
+   */
+  private healthOf(name: string, health: Bot["health"] | null): Bot["health"] | null {
+    const asked = this.asked.get(name)
+    if (!health || asked === undefined || this.now() - asked >= askedFreshMs) return health
+    if (health.state === "ok" || health.state === "stopped" || health.state === "starting")
+      return health
+    return { ...health, state: "starting", reason: null }
   }
 
   // The liveness the runner last saw (alerts.ts), for every lasso's views.

@@ -411,6 +411,21 @@ test("the gate: a bot that is down pushes as an Inbox card; back, stopped or hel
   expect(g.sent).toEqual(["bot_down:bot-alert:luna"])
 })
 
+test("the gate: a down bot that is restarting or ok again, still alerted down, leaves the Inbox", async () => {
+  const g = gated()
+  const luna = {
+    name: "luna",
+    held: false,
+    health: { state: "deaf", reason: "deaf", since: new Date().toISOString(), down: true },
+  } as unknown as Bot
+  g.world.bots = [luna]
+  expect(await g.gate.allows("bot-alert:luna")).toBe(true)
+  for (const state of ["starting", "ok"]) {
+    g.world.bots = [{ ...luna, health: { ...luna.health!, state } } as Bot]
+    expect(await g.gate.allows("bot-alert:luna")).toBe(false)
+  }
+})
+
 test("closing goes to every device but Apple's, whose page closes them itself", async () => {
   const w = await world()
   await w.http("POST", "push/devices", await subscription("https://push.example.com/send/a"))
