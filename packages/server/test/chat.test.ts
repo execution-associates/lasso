@@ -179,6 +179,51 @@ describe("a bot's relay, through lasso", () => {
       await channel.close()
     }
   })
+
+  test("a delivery pass that fails is tried again on the open stream: the bot does not go deaf", async () => {
+    const { chat, db, dir, one } = await lasso()
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch(request) {
+        const bot = chat.serveBot(request, new URL(request.url))
+        return bot ?? new Response("not found", { status: 404 })
+      },
+    })
+    one.server = server
+    const token = await chat.inbox("jess")
+    const channel = await spawnChannel(
+      `http://127.0.0.1:${server.port}`,
+      token,
+      mkdtempSync(join(dir, "bot-")),
+    )
+    try {
+      // The database away for a moment, as during a deploy: one claim throws.
+      const claim = chat.store.claim.bind(chat.store)
+      let failures = 0
+      let failedAt = 0
+      chat.store.claim = async (...args: Parameters<typeof claim>) => {
+        if (failures++ === 0) {
+          failedAt = Date.now()
+          throw new Error("connection terminated")
+        }
+        return await claim(...args)
+      }
+      // An idle pump claims every 5 s; the failed one is tried again 0.5 s later.
+      await new Promise((resolve) => setTimeout(resolve, 8_000))
+      expect(failures).toBeGreaterThan(1)
+      const seen = await db.get<{ channel_seen_at: number }>(
+        "SELECT channel_seen_at FROM chat_bots WHERE name = 'jess'",
+      )
+      expect(seen?.channel_seen_at ?? 0).toBeGreaterThan(failedAt)
+      const sent = await call(chat, "POST", "/bots/jess/messages", { text: "still there?" })
+      expect(sent.status).toBe(202)
+      expect((await channel.next()).content).toBe("still there?")
+    } finally {
+      await channel.close()
+    }
+  }, 30_000)
 })
 
 test("a bot deleted from lasso's database takes its grants with it, as chat's cascades need", async () => {

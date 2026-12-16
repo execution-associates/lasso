@@ -1277,7 +1277,11 @@ three `down_after` windows. Transitions only: `down` after `down_after`
 A hold (`hold_bot`, `release_bot`; `hold_until`/`hold_reason` on the bot) is a
 deliberate outage and not a stop: the supervisor does not bring the bot back,
 `gone` and `shell` alert nobody and an alerted outage resolves at once, and a
-bot that is up and deaf still alerts. Where alerts go: lasso's own push to the
+bot that is up and deaf still alerts. Dismissing an outage
+(`dismiss_bot_alert`, the down card's Dismiss; `dismissed` on
+`bot_alert_state` holds its `down_since`) takes only that outage out of the
+Inbox and off the admin's devices: channels, heartbeats and the supervisor
+carry on, and the next outage shows again. Where alerts go: lasso's own push to the
 admin's devices (kinds `bot_down` and `bot_recovered`, the `push` setting),
 and channels: `webhook` (signed JSON, `X-Lasso-Signature`), `slack` (a Slack
 or Mattermost incoming webhook), `discord`, and `heartbeat`, bound to one bot

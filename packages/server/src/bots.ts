@@ -461,7 +461,9 @@ export class Bots {
       reason: string
       since: string
       down: number
-    }>("SELECT bot, state, reason, since, down FROM bot_alert_state")
+      down_since: string
+      dismissed: string
+    }>("SELECT bot, state, reason, since, down, down_since, dismissed FROM bot_alert_state")
     return new Map(
       rows
         .filter((st) => st.state)
@@ -472,6 +474,7 @@ export class Bots {
             reason: st.reason || null,
             since: st.since || null,
             down: st.down === 1,
+            dismissed: st.down === 1 && st.dismissed !== "" && st.dismissed === st.down_since,
           },
         ]),
     )
