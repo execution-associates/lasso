@@ -1,6 +1,6 @@
-import { Command, Mount, Router, UiSchema } from "@effect/ui"
+import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Icon } from "../icons.ts"
 import { AppRoute, docsRoute, href } from "../routes.ts"
@@ -16,6 +16,7 @@ import {
   DocRead,
   docHistory,
   docsChanged,
+  docsChanges,
   readDoc,
   renameDoc,
   restoreDoc,
@@ -30,6 +31,7 @@ type Block = typeof Block.Type
 
 /** What the toolbar and the outline ask the rich editor for (rich.ts RichAction). */
 export const Action = Schema.Union([
+  Schema.Struct({ _tag: Schema.Literal("Focus") }),
   Schema.Struct({ _tag: Schema.Literal("Block"), block: Block }),
   Schema.Struct({ _tag: Schema.Literal("Table") }),
   Schema.Struct({ _tag: Schema.Literal("Checklist") }),
@@ -87,7 +89,8 @@ export const DocPageMessage = UiSchema.TaggedEnum({
   // Rename, archive, delete.
   StartedRename: {},
   TypedTitle: { text: Schema.String },
-  SavedTitle: {},
+  TypedPaperTitle: { text: Schema.String },
+  SavedTitle: { enter: Schema.Boolean },
   CancelledRename: {},
   SucceededRenameDoc: { doc: DocRead },
   FailedRenameDoc: { reason: Schema.String },
@@ -150,7 +153,7 @@ const RestorePast = Command.make(
     }),
 )
 
-const RenameOneDoc = Command.make(
+export const RenameOneDoc = Command.make(
   "docs/RenameOneDoc",
   { args: { id: Schema.String, title: Schema.String } },
   ({ id, title }) =>
@@ -214,6 +217,7 @@ const DocPageModel = Schema.Struct({
   /** A Doc's past snapshot's text, while it is shown. */
   pastText: Schema.NullOr(Schema.String),
   renaming: Schema.NullOr(Schema.String),
+  paperDraft: Schema.NullOr(Schema.String),
   deleting: Schema.Boolean,
   busy: Schema.Boolean,
 })
@@ -250,9 +254,22 @@ export const DocPage = Html.component({
       viewing: null,
       pastText: null,
       renaming: null,
+      paperDraft: null,
       deleting: false,
       busy: false,
     }).run(ReadOneDoc.make({ id: $.props.id })),
+  // The socket carries body edits only. Refresh metadata without replacing
+  // the live outline or a title someone is typing.
+  subscriptions: ({ props }) => [
+    Subscription.make("title", props.id, (id) =>
+      Stream.merge(docsChanges, Stream.tick("30 seconds").pipe(Stream.drop(1))).pipe(
+        Stream.filter(() => !document.hidden),
+        Stream.mapEffect(() => Effect.promise(() => readDoc(id))),
+        Stream.filter((got) => got.ok),
+        Stream.map((got) => DocPageMessage.SucceededRenameDoc({ doc: got.value })),
+      ),
+    ),
+  ],
   update: {
     SucceededReadDoc: ($, { doc }) =>
       $.evolve({ doc, ownTitle: /^#\s+/.test(doc.text), error: null }),
@@ -348,19 +365,34 @@ export const DocPage = Html.component({
         ),
     FailedRestoreDoc: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     StartedRename: ($) =>
-      rank($.model.doc?.level) >= rank("manage")
+      rank($.model.liveLevel ?? $.model.doc?.level) >= rank("manage")
         ? $.evolve({ renaming: $.model.doc?.title ?? "" })
         : $.model,
     TypedTitle: ($, { text }) => $.evolve({ renaming: text }),
-    SavedTitle: ($) => {
-      const title = ($.model.renaming ?? "").trim()
-      if ($.model.renaming === null) return $.model
-      if (title === "" || title === $.model.doc?.title) return $.evolve({ renaming: null })
-      return $.evolve({ renaming: null }).run(RenameOneDoc.make({ id: $.props.id, title }))
+    TypedPaperTitle: ($, { text }) => $.evolve({ paperDraft: text }),
+    SavedTitle: ($, { enter }) => {
+      const draft = $.model.paperDraft ?? $.model.renaming
+      const title = draft?.trim() || "Untitled doc"
+      const done = $.evolve({ renaming: null, paperDraft: null })
+      if (rank($.model.liveLevel ?? $.model.doc?.level) < rank("manage")) return done
+      const saved =
+        draft === null || title === $.model.doc?.title
+          ? done
+          : done.run(RenameOneDoc.make({ id: $.props.id, title }))
+      return enter
+        ? saved.run(
+            RunRichAction.make({ id: $.props.id, action: { _tag: "Focus" } }).pipe(Command.asNoop),
+          )
+        : saved
     },
-    CancelledRename: ($) => $.evolve({ renaming: null }),
+    CancelledRename: ($) => $.evolve({ renaming: null, paperDraft: null }),
     SucceededRenameDoc: ($, { doc }) =>
-      $.evolve({ doc: (was) => (was === null ? doc : { ...was, title: doc.title }) }),
+      $.evolve({
+        doc: (was) =>
+          was === null || was.updatedAt > doc.updatedAt
+            ? was
+            : { ...was, title: doc.title, updatedAt: doc.updatedAt },
+      }),
     FailedRenameDoc: ($, { reason }) => $.evolve({ error: reason }),
     SucceededArchiveDoc: ($, { doc }) =>
       $.evolve({
@@ -541,7 +573,7 @@ export const DocPage = Html.component({
 
     const toolbar = () =>
       h.div
-        .class("doc-toolbar sticky bottom-4 z-10 mx-auto mt-6 flex w-fit justify-center")
+        .class("doc-toolbar absolute inset-x-0 z-10 mx-auto flex w-fit max-w-full justify-center")
         .attr("role", "toolbar")
         .attr("aria-label", "Formatting")
         .children(
@@ -678,8 +710,22 @@ export const DocPage = Html.component({
       })
     }
 
-    const paperTitle = (title: string) => [
-      h.h1.class("doc-title").children(title),
+    const paperTitle = (editable: boolean) => [
+      editable
+        ? h.input
+            .class("doc-title block w-full bg-transparent")
+            .attr("aria-label", "Document title")
+            .attr("maxlength", "200")
+            .value(model.paperDraft ?? doc.title)
+            .on("input", ({ value }) => DocPageMessage.TypedPaperTitle({ text: value }))
+            .on("keydown", ({ key, composing }) => {
+              if (composing) return undefined
+              if (key === "Enter") return DocPageMessage.SavedTitle({ enter: true })
+              if (key === "Escape") return DocPageMessage.CancelledRename()
+              return undefined
+            })
+            .on("blur", () => DocPageMessage.SavedTitle({ enter: false }))
+        : h.h1.class("doc-title").children(doc.title),
       h.p.class("doc-byline").children(byline),
     ]
 
@@ -697,7 +743,7 @@ export const DocPage = Html.component({
               model.pastText === null
                 ? h.p.class("text-14 text-muted").children("Loading…")
                 : [
-                    ...(!/^#\s+/.test(model.pastText) ? paperTitle(doc.title) : []),
+                    ...(!/^#\s+/.test(model.pastText) ? paperTitle(false) : []),
                     preview(model.pastText),
                   ],
             ),
@@ -705,11 +751,10 @@ export const DocPage = Html.component({
     }
     // Keep the replica and its offline edits alive while reading a snapshot.
     const docBody = () => {
-      return h.div
-        .key("live")
+      const scroll = h.div
         .class(
           "doc-scroll ground relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 max-md:px-0",
-          model.viewing !== null && "hidden",
+          editing && "doc-scroll-editing",
         )
         .children(
           h.div
@@ -739,7 +784,7 @@ export const DocPage = Html.component({
             ),
           outline(),
           h.article.class("doc-paper", editing && "doc-paper-editing").children(
-            !ownTitle && paperTitle(doc.title),
+            !ownTitle && paperTitle(editing && mayManage),
             h.div
               .key(id)
               .class("doc-rich min-w-0")
@@ -752,9 +797,15 @@ export const DocPage = Html.component({
                 }).pipe(Mount.map(editorMessage)),
               ),
           ),
-          editing && toolbar(),
-          h.div.class("h-8 flex-none"),
+          !editing && h.div.class("h-8 flex-none"),
         )
+      return h.div
+        .key("live")
+        .class(
+          "doc-pane relative min-h-0 min-w-0 flex-1 flex-col",
+          model.viewing === null ? "flex" : "hidden",
+        )
+        .children(scroll, editing && toolbar())
     }
 
     return h.div
@@ -785,7 +836,7 @@ export const DocPage = Html.component({
                       : {
                           draft: model.renaming,
                           typed: (text: string) => DocPageMessage.TypedTitle({ text }),
-                          save: DocPageMessage.SavedTitle(),
+                          save: DocPageMessage.SavedTitle({ enter: false }),
                           cancel: DocPageMessage.CancelledRename(),
                         },
                 },

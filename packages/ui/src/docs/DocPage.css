@@ -247,6 +247,20 @@
 }
 .doc-title {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The phone tab bar takes its own space below this pane. */
+.doc-pane {
+  --toolbar-gap: max(1rem, env(safe-area-inset-bottom, 0px));
+  --toolbar-space: calc(4rem + var(--toolbar-gap));
+}
+.doc-toolbar {
+  bottom: var(--toolbar-gap);
+}
+.doc-scroll-editing {
+  padding-bottom: var(--toolbar-space);
+  scroll-padding-bottom: var(--toolbar-space);
 }
 .doc-byline,
 .rich-byline {

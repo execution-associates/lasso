@@ -2,10 +2,18 @@
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Menu, MenuEvents } from "@effect/ui-kit"
 import { Locator } from "@effect/ui/testing"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { DocRead, DocSummary } from "./client.ts"
-import { ArchiveOneDoc, DocPage, DocPageEvents, DocPageMessage, ReadOneDoc } from "./DocPage.ts"
+import {
+  ArchiveOneDoc,
+  DocPage,
+  DocPageEvents,
+  DocPageMessage,
+  ReadOneDoc,
+  RenameOneDoc,
+  RunRichAction,
+} from "./DocPage.ts"
 import { RichDoc } from "./editor.ts"
 
 const now = Date.parse("2026-12-09T12:00:00Z")
@@ -39,15 +47,106 @@ const page = (level: "view" | "edit" | "manage", over: Partial<DocRead> = {}) =>
 
 const archivedNote = "This doc is archived. Unarchive it from More."
 
-const rich = (editable: boolean, mayEdit = true) =>
+const rich = (editable: boolean, mayEdit = true, ownTitle = true) =>
   RichDoc({
     id: "d1",
     editable,
-    byline: "Dec 1, 2026 · Ann",
+    byline: ownTitle ? "Dec 1, 2026 · Ann" : "",
     placeholder: mayEdit ? "Write something, or type # for a heading" : "",
   })
 
+const title = HtmlLocator.role("textbox", { name: "Document title" })
+
 describe("DocPage", () => {
+  it.effect("Enter renames once and focuses the rich editor", () =>
+    Effect.gen(function* () {
+      const s = yield* page("manage", { text: "" })
+      s.expectMount(rich(true, true, false))
+      s.expect(title).toHaveValue("Trip plan")
+      s.type(title, "  Route  ")
+        .keydown(title, "Enter")
+        .expectHas(RenameOneDoc)
+        .expectHas(RunRichAction)
+      assert.deepStrictEqual(
+        s.pending.map((one) => one.command.args),
+        [
+          { id: "d1", title: "Route" },
+          { id: "d1", action: { _tag: "Focus" } },
+        ],
+      )
+      s.resolve(RunRichAction, undefined)
+      s.resolve(
+        RenameOneDoc,
+        DocPageMessage.SucceededRenameDoc({ doc: { ...read, title: "Route" } }),
+      )
+      s.blur(title).expectNone()
+      s.expect(title).toHaveValue("Route")
+    }),
+  )
+  it.effect("blur saves an empty title as Untitled doc", () =>
+    Effect.gen(function* () {
+      const s = yield* page("manage", { text: "" })
+      s.expectMount(rich(true, true, false))
+      s.type(title, "  ").blur(title).expectExact(RenameOneDoc)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "d1", title: "Untitled doc" })
+      s.resolve(
+        RenameOneDoc,
+        DocPageMessage.SucceededRenameDoc({ doc: { ...read, title: "Untitled doc" } }),
+      )
+      s.expect(title).toHaveValue("Untitled doc")
+    }),
+  )
+  it.effect("incoming names respect drafts and Escape restores the newest name", () =>
+    Effect.gen(function* () {
+      const s = yield* page("manage", { text: "" })
+      s.expectMount(rich(true, true, false))
+      const rename = (name: string) =>
+        s.subscription(
+          'title:"d1"',
+          DocPageMessage.SucceededRenameDoc({ doc: { ...read, title: name } }),
+        )
+      rename("First")
+      s.expect(title).toHaveValue("First")
+      s.type(title, "Draft")
+      rename("Second")
+      s.expect(title).toHaveValue("Draft")
+      s.keydown(title, "Escape").expect(title).toHaveValue("Second")
+      s.blur(title).expectNone()
+    }),
+  )
+  it.effect("only managers can rename a paper title", () =>
+    Effect.gen(function* () {
+      for (const level of ["view", "edit"] as const) {
+        const s = yield* page(level, { text: "" })
+        s.expectMount(rich(level === "edit", level === "edit", false))
+        s.expect(title).toBeAbsent().expect(Locator.attr("class", "doc-title")).toExist()
+      }
+    }),
+  )
+  it.effect("the pane anchors formatting outside its padded scroller at both widths", () =>
+    Effect.gen(function* () {
+      for (const narrow of [false, true]) {
+        const s = yield* HtmlScene.make(DocPage, { id: "d1", narrow, now })
+        s.resolve(ReadOneDoc, DocPageMessage.SucceededReadDoc({ doc: read }))
+        const pane: Locator.Locator = {
+          description: "pane containing the scroller and toolbar as siblings",
+          all: (root) =>
+            Locator.elements(root).filter(
+              (node) =>
+                node.attrs?.class?.includes("doc-pane relative") &&
+                node.children?.some((child) =>
+                  child.attrs?.class?.includes("doc-scroll-editing"),
+                ) &&
+                node.children?.some((child) =>
+                  child.attrs?.class?.includes("doc-toolbar absolute"),
+                ),
+            ),
+        }
+        s.expectMount(rich(true)).expect(pane).toExist()
+      }
+    }),
+  )
+
   it.effect("opens a stale projection and follows the live editor outline", () =>
     Effect.gen(function* () {
       const s = yield* page("manage", {

@@ -131,6 +131,7 @@ const Byline = Extension.create<{ text: string }>({
 
 /** One thing the toolbar or the outline asks of the editor. */
 export type RichAction =
+  | { readonly _tag: "Focus" }
   | { readonly _tag: "Block"; readonly block: RichBlock }
   | { readonly _tag: "Table" }
   | { readonly _tag: "Checklist" }
@@ -155,6 +156,8 @@ export const blockOf = (editor: Editor): RichBlock => {
 export const runAction = (editor: Editor, action: RichAction) => {
   const chain = editor.chain().focus()
   switch (action._tag) {
+    case "Focus":
+      return chain.run()
     case "Block": {
       const block = action.block
       if (block === "paragraph") return chain.setParagraph().run()
