@@ -1254,6 +1254,14 @@ from `secrets`, falling back to the Access token on its account. A separate shar
 leaves Access unchanged. Check permissions, choose a zone, then set up its Worker locally.
 Email Sending needs an enabled sending subdomain with verified DNS.
 
+For short links, grant Zone › Single Redirect › Edit on the public lasso hostname’s zone
+and run Set up Worker or Update Worker in the same account. `share-redirect.ts` manages
+one rule in `http_request_dynamic_redirect`. The first configured shared host with a
+confirmed rule owns `/share/<uuid>` for that origin. The rule sends a 302 to the share
+host before Access and drops the query string. The Share dialog prefers `shortUrl`
+when available. Dedicated hosts and signed invitation links use the direct share URL.
+Removing the sharing account deletes its tracked rule.
+
 `GET /api/shares?page=<pane>` supplies the Share dialog. `POST /api/shares` handles setup
 (local only), save, resend, signout and removal. `share`, `list_shares` and `unshare` are
 Page actions. `share_requests` binds an Inbox ask to a pane, Page and configuration generation.
