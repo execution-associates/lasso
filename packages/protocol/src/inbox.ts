@@ -165,7 +165,10 @@ export interface InboxBot {
   readonly name: string
   readonly held: boolean
   readonly hold?: unknown
-  readonly health?: { readonly down: boolean; readonly since: string | null } | null | undefined
+  readonly health?:
+    | { readonly down: boolean; readonly since: string | null; readonly state?: string }
+    | null
+    | undefined
 }
 
 export interface InboxWorld<A extends InboxAsk, B extends InboxBot> {
@@ -206,10 +209,17 @@ export const pressingAsk = (ask: InboxAsk): boolean =>
 const minute = 60_000
 
 /**
+ * Whether a bot alerted down still needs the person: not once it is starting
+ * (a restart is on its way) or ok again (waiting out its recovery window).
+ */
+export const stillFailing = (state: string | undefined) =>
+  state !== "starting" && state !== "ok" && state !== "stopped"
+
+/**
  * Everything in the Inbox, the longest wait first: each top-level agent (not
  * a bot, not a child, but an agent working for another) blocked on a dialog (unless an ask of its stands for the
  * dialog: `dialogAsk`), each open ask, a bot's or an agent's, and each bot whose
- * outage was alerted and that is neither stopped nor held. Within one
+ * outage was alerted, that still fails, and that is neither stopped nor held. Within one
  * minute, a bot that is down and an ask about money, people or a permission
  * go first.
  */
@@ -235,7 +245,10 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
       .filter((ask) => ask.state === "open")
       .map((ask): InboxItem<A, B> => ({ kind: "ask", ask, at: ms(ask.created_at) })),
     ...(world.bots ?? [])
-      .filter((bot) => bot.health?.down === true && !bot.held && !bot.hold)
+      .filter(
+        (bot) =>
+          bot.health?.down === true && stillFailing(bot.health.state) && !bot.held && !bot.hold,
+      )
       .map((bot): InboxItem<A, B> => ({ kind: "bot", bot, at: ms(bot.health?.since) })),
   ]
   const rank = (one: InboxItem<A, B>) =>

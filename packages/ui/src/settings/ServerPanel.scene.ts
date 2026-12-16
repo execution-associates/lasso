@@ -45,6 +45,28 @@ const loaded = {
       value: "",
       set: false,
     },
+    {
+      name: "LASSO_PAGE_PUSH",
+      section: "notifications" as const,
+      label: "Type page events into terminals",
+      hint: "When off, agents read page events with page_events.",
+      kind: "switch" as const,
+      localOnly: false,
+      live: false,
+      value: "",
+      set: false,
+    },
+    {
+      name: "LASSO_PAGE_QUIET_SECONDS",
+      section: "notifications" as const,
+      label: "Page event quiet time (seconds)",
+      hint: "Defaults to 20 seconds.",
+      kind: "text" as const,
+      localOnly: false,
+      live: false,
+      value: "",
+      set: false,
+    },
   ],
   process: [
     { name: "LASSO_PORT", value: "8290" },
@@ -90,12 +112,14 @@ describe("Settings › Server", () => {
         s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
         s.expect(Locator.text("Off: agents pull them. Applies when lasso restarts.")).toExist()
         s.click(HtmlLocator.role("switch", { name: /Type answers into terminals/ }))
+        s.click(HtmlLocator.role("switch", { name: /Type page events into terminals/ }))
+        s.type(HtmlLocator.role("textbox", { name: "Page event quiet time (seconds)" }), "30")
         s.click(HtmlLocator.role("button", { name: "Save notifications" })).expectExact(
           SaveServerSettings,
         )
         assert.deepStrictEqual(s.pending[0]?.command.args, {
           section: "notifications",
-          settings: { LASSO_ASK_PUSH: "0" },
+          settings: { LASSO_ASK_PUSH: "0", LASSO_PAGE_PUSH: "0", LASSO_PAGE_QUIET_SECONDS: "30" },
         })
         s.resolve(
           SaveServerSettings,

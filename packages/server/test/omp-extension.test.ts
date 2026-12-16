@@ -1,3 +1,4 @@
+import { ompSchemas } from "./omp-schemas.ts"
 import { afterEach, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -36,6 +37,11 @@ const boot = async (editor: Editor, options: Options = {}) => {
   }
   const drafts = new Drafts()
   const hits: string[] = []
+  const posts: unknown[] = []
+  const tools = new Map<
+    string,
+    { name: string; execute: (...args: unknown[]) => Promise<{ isError: boolean }> }
+  >()
   const arrived = Promise.withResolvers<void>()
   const disconnected = Promise.withResolvers<void>()
   const lasso = Bun.serve({
@@ -44,6 +50,15 @@ const boot = async (editor: Editor, options: Options = {}) => {
     async fetch(request) {
       const path = new URL(request.url).pathname
       hits.push(path)
+      if (path.includes("page") || path.includes("share")) {
+        posts.push({
+          path,
+          body: await request.json(),
+          terminal: request.headers.get("x-lasso-terminal"),
+          session: request.headers.get("x-lasso-session"),
+        })
+        return Response.json({ ok: true })
+      }
       if (path === "/api/draft/mine") {
         request.signal.addEventListener("abort", () => disconnected.resolve(), { once: true })
         arrived.resolve()
@@ -103,8 +118,13 @@ const boot = async (editor: Editor, options: Options = {}) => {
   install({
     on,
     getThinkingLevel: () => "medium",
-    registerTool() {},
-    zod: { object: Object, string: String },
+    registerTool(tool: {
+      name: string
+      execute: (...args: unknown[]) => Promise<{ isError: boolean }>
+    }) {
+      tools.set(tool.name, tool)
+    },
+    zod: ompSchemas,
     sendUserMessage: async (text: string) => {
       sent.push(text)
     },
@@ -119,6 +139,8 @@ const boot = async (editor: Editor, options: Options = {}) => {
     await rm(home, { recursive: true, force: true })
   })
   return {
+    posts,
+    tools,
     arrived: arrived.promise,
     disconnected: disconnected.promise,
     context,
@@ -247,4 +269,43 @@ test("shutdown drops the pending poll", async () => {
     text: "",
     cursor: 0,
   })
+})
+
+test("the shipped omp extension registers all page tools and binds requests to the session terminal", async () => {
+  const { posts, tools, ctx } = await boot({ text: "" })
+  const cases = [
+    ["open_page", { path: "board.html", events: { deliver: { pick: "now" } } }],
+    ["share", { page: "abc", visibility: "public" }],
+    ["unshare", { page: "abc" }],
+    ["list_shares", {}],
+    ["send_page", { id: "abc", data: { n: 3 } }],
+    ["page_state", { id: "abc", op: "get", key: "count", full: true }],
+    ["page_events", { id: "abc", since: 2, limit: 10, deliver: { pick: "hold" } }],
+  ] as const
+  for (const [name, params] of cases) {
+    const result = await tools
+      .get(name)!
+      .execute("id", { ...params, terminal: "t9" }, undefined, undefined, ctx)
+    expect(result.isError).toBe(false)
+    expect(posts.at(-1)).toEqual({
+      path: `/api/${name.replace("_", "-")}`,
+      terminal: "t77",
+      session: "session",
+      body: { ...params, terminal: "t77" },
+    })
+  }
+})
+
+test("omp fills a multi-line batch without submitting it", async () => {
+  const { arrived, emit, call, editor, sent } = await boot({ text: "" })
+  await emit("session_start")
+  await arrived
+  const text = "one\ntwo"
+  expect(await (await call({ expected: "", text, cursor: text.length })).json()).toEqual({
+    status: "ok",
+    text,
+    cursor: text.length,
+  })
+  expect(editor.text).toBe(text)
+  expect(sent).toEqual([])
 })

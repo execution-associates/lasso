@@ -173,6 +173,62 @@ const steps: readonly string[] = [
   CREATE INDEX commands_pending ON scheduled_commands(pending) WHERE pending=1;
   CREATE INDEX commands_running ON scheduled_commands(owner) WHERE owner IS NOT NULL;
   `,
+  `
+  CREATE TABLE page_event_sequence (id INTEGER PRIMARY KEY, seq BIGINT NOT NULL);
+  INSERT INTO page_event_sequence (id, seq) VALUES (1, 0);
+  CREATE TABLE page_events (
+    seq BIGINT PRIMARY KEY, page TEXT NOT NULL, page_id TEXT NOT NULL, name TEXT NOT NULL,
+    data TEXT NOT NULL, who TEXT NOT NULL, at BIGINT NOT NULL, delivery TEXT NOT NULL,
+    state TEXT NOT NULL, count BIGINT, via TEXT, until BIGINT NOT NULL DEFAULT 0,
+    burst_end BIGINT NOT NULL DEFAULT 0
+  );
+  CREATE TABLE page_event_notices (
+    seq BIGINT PRIMARY KEY REFERENCES page_events(seq) ON DELETE CASCADE,
+    address TEXT NOT NULL, announced_by BIGINT
+  );
+  CREATE INDEX page_events_page ON page_events(page, page_id, at);
+  CREATE INDEX page_events_queue ON page_events(state, seq);
+  CREATE TABLE page_state (
+    page TEXT NOT NULL, page_id TEXT NOT NULL, scope TEXT NOT NULL, viewer TEXT NOT NULL,
+    key TEXT NOT NULL, value TEXT NOT NULL, rev BIGINT NOT NULL, at BIGINT NOT NULL, "by" TEXT NOT NULL,
+    PRIMARY KEY (page,page_id,scope,viewer,key)
+  );
+  CREATE TABLE page_state_revisions (
+    page TEXT NOT NULL, page_id TEXT NOT NULL, rev BIGINT NOT NULL,
+    PRIMARY KEY (page,page_id)
+  );
+  `,
+  `CREATE TABLE cf_accounts(id TEXT PRIMARY KEY,label TEXT NOT NULL);`,
+  `ALTER TABLE page_state ADD COLUMN source TEXT NOT NULL DEFAULT 'lasso';
+ CREATE TABLE page_deletes(page TEXT,page_id TEXT,key TEXT,rev BIGINT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(page,page_id,key));
+ CREATE TABLE shares(slug TEXT PRIMARY KEY,page TEXT NOT NULL,page_id TEXT NOT NULL,account TEXT NOT NULL,host TEXT NOT NULL,config TEXT NOT NULL,cursor_seq BIGINT DEFAULT 0,held BIGINT DEFAULT 0,status TEXT DEFAULT 'pending',error TEXT,version TEXT, UNIQUE(page,page_id));
+ CREATE UNIQUE INDEX dedicated_share ON shares(host) WHERE host NOT LIKE 'share.%';
+ CREATE TABLE share_people(slug TEXT REFERENCES shares ON DELETE CASCADE,email TEXT,role TEXT,opened INTEGER DEFAULT 0,invited INTEGER DEFAULT 0,PRIMARY KEY(slug,email));`,
+  `CREATE TABLE share_hosts(host TEXT PRIMARY KEY,account TEXT NOT NULL,zone TEXT NOT NULL,sender TEXT,slug TEXT);
+ CREATE TABLE share_requests(ask TEXT PRIMARY KEY,page TEXT NOT NULL,page_id TEXT NOT NULL,config TEXT NOT NULL,prior TEXT);
+ ALTER TABLE shares ADD COLUMN generation TEXT;
+ ALTER TABLE shares ADD COLUMN fingerprint TEXT;`,
+  `ALTER TABLE shares ADD COLUMN source TEXT;
+ ALTER TABLE share_requests ADD COLUMN source TEXT;`,
+  `ALTER TABLE shares ADD COLUMN owner_ref TEXT;
+ ALTER TABLE shares ADD COLUMN retry_at BIGINT DEFAULT 0;
+ ALTER TABLE shares ADD COLUMN attempts INTEGER DEFAULT 0;
+ ALTER TABLE shares ADD COLUMN published_at BIGINT;
+ ALTER TABLE shares ADD COLUMN skipped TEXT DEFAULT '[]';
+ ALTER TABLE shares ADD COLUMN revision TEXT;
+ ALTER TABLE share_requests ADD COLUMN owner_ref TEXT;
+ ALTER TABLE share_requests ADD COLUMN local_setup INTEGER DEFAULT 0;
+ ALTER TABLE share_requests ADD COLUMN superseded INTEGER DEFAULT 0;
+ ALTER TABLE page_events ADD COLUMN audience TEXT DEFAULT 'local';
+ ALTER TABLE page_events ADD COLUMN share_slug TEXT;
+ CREATE INDEX page_event_share ON page_events(share_slug,state);
+ CREATE TABLE share_failures(page TEXT,page_id TEXT,reason TEXT NOT NULL,PRIMARY KEY(page,page_id));`,
+  `ALTER TABLE shares ADD COLUMN local_setup INTEGER DEFAULT 0;`,
+  `ALTER TABLE share_requests ADD COLUMN slug TEXT;`,
+  `CREATE TABLE page_owners(page TEXT,page_id TEXT,owner_ref TEXT NOT NULL,PRIMARY KEY(page,page_id));
+   CREATE INDEX pages_by_owner ON page_owners(owner_ref);
+   INSERT INTO page_owners SELECT page,page_id,owner_ref FROM shares WHERE owner_ref IS NOT NULL;
+   INSERT INTO page_owners SELECT page,page_id,owner_ref FROM share_requests WHERE owner_ref IS NOT NULL AND superseded=0 ON CONFLICT DO NOTHING;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

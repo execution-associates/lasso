@@ -8,6 +8,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+(cd packages/share && bun run build) || exit 1
 what=${1:-all}
 case "$what" in check | test | all) ;; *)
   echo "usage: $0 [check|test|all]" >&2
@@ -31,6 +32,7 @@ job() {
   names+=("$name")
 }
 
+job check tsc-share '(cd packages/share && bun run check)'
 job check tsc-server '(cd packages/server && bunx tsc -p .)'
 job check tsc-ui '(cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)'
 job check tsc-chat '(cd packages/chat && bunx tsc -p .)'
@@ -40,6 +42,7 @@ job check lint 'bunx oxlint && bunx oxfmt --check && test -z "$(gofmt -l relay)"
 # The first test in a run to open a database builds the template every test's
 # database is copied from (every migration, a few seconds), and the
 # jobs here run at once: bun's 5 s per test is too short for that one.
+job test test-share '(cd packages/share && bun run test)'
 # The server and chat suites run on a throwaway Postgres in the sandbox
 # (scripts/sandbox-postgres.sh), each test on a database of its own.
 if [ "$what" != check ]; then
@@ -52,6 +55,7 @@ if [ "$what" != check ]; then
     echo "scripts/sandbox-postgres.sh could not start Postgres" >"$logs/postgres.log"
   fi
 fi
+job test test-mod '(cd mod && bunx --package @anthropic-ai/claude-code@2.1.348 claude plugin test .)'
 job test test-panes 'bun test mod/skills/panes'
 job test test-relay '(cd relay && go vet ./... && go test ./...)'
 job test test-desktop '(cd desktop/src-tauri && cargo test --locked)'

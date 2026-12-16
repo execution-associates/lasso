@@ -25,10 +25,12 @@
 
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Schema, Stream, Queue } from "effect"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
-import type { AppMessage } from "../messages.ts"
+import { listenToPage, pageUrl } from "./page-bridge.ts"
+export { pageUrl } from "./page-bridge.ts"
+import { AppMessage } from "../messages.ts"
 
 const POLL_MS = 1000
 
@@ -43,12 +45,21 @@ export const pageVersion = (headers: Headers): string =>
 export const pageSrc = (url: string, version: string): string =>
   version === "" ? url : `${url}?v=${encodeURIComponent(version)}`
 
+const frameArgs = {
+  url: Schema.String,
+  page: Schema.String,
+  id: Schema.String,
+  title: Schema.String,
+}
+
 const PageFrame = Mount.makeStream(
   "PageFrame",
-  { args: { url: Schema.String } },
+  { args: frameArgs },
   (node: HTMLElement, _args, changes) =>
-    Stream.callback<never>(
-      Effect.fnUntraced(function* () {
+    Stream.callback<
+      ReturnType<typeof AppMessage.EmittedPageEvent | typeof AppMessage.RequestedPageState>
+    >(
+      Effect.fnUntraced(function* (queue) {
         const frame = document.createElement("iframe")
         frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
         frame.setAttribute("sandbox", sandbox)
@@ -57,13 +68,17 @@ const PageFrame = Mount.makeStream(
         missing.className = "page-missing p-4 text-13 text-muted"
         missing.hidden = true
         node.append(frame, missing)
-        let url = ""
+        let url = "",
+          activeSecret = ""
+        let attach: (secret: string) => void
         // The version on show; null until the frame has loaded once.
         let shown: string | null = null
         const check = () => {
-          if (!url) return
+          if (!url || frame.closest(".pane-page.hidden")) return
+          const mount = attach
           void fetch(url, { method: "HEAD", cache: "no-store" })
             .then((answer) => {
+              if (mount !== attach || !frame.isConnected) return
               if (!answer.ok) {
                 frame.hidden = true
                 missing.hidden = false
@@ -75,9 +90,21 @@ const PageFrame = Mount.makeStream(
               const version = pageVersion(answer.headers)
               frame.hidden = false
               missing.hidden = true
-              if (version === shown) return
-              shown = version
-              frame.src = pageSrc(url, version)
+              const token = answer.headers.get("lasso-page-token")
+              const src = pageSrc(token ? `${url}/~${token}/index.html` : url, version)
+              const secret = answer.headers.get("lasso-page-bridge")
+              if (!secret) {
+                frame.hidden = true
+                missing.hidden = false
+                missing.textContent =
+                  "The Page bridge is unavailable. Reload lasso after the server updates."
+                return
+              }
+              if (src === shown && activeSecret === secret) return
+              activeSecret = secret
+              mount(secret)
+              shown = src
+              frame.src = src
             })
             .catch(() => undefined)
         }
@@ -85,10 +112,25 @@ const PageFrame = Mount.makeStream(
           Effect.sync(() => setInterval(check, POLL_MS)),
           (timer) => Effect.sync(() => clearInterval(timer)),
         )
+        let stop: (() => void) | undefined
+        yield* Effect.addFinalizer(() => Effect.sync(() => stop?.()))
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
+            attach = (secret: string) => {
+              stop?.()
+              stop = listenToPage(
+                frame,
+                { ...args, secret },
+                (body) =>
+                  Queue.offerUnsafe(
+                    queue,
+                    AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                  ),
+                (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
+              )
+            }
+            if (url !== args.url) shown = null
             url = args.url
-            shown = null
             check()
           }),
         ).pipe(Effect.forkScoped)
@@ -139,10 +181,12 @@ export const heldNotice = (state: PermissionState | undefined): string =>
 
 export const AddressFrame = Mount.makeStream(
   "AddressFrame",
-  { args: { url: Schema.String } },
+  { args: frameArgs },
   (node: HTMLElement, _args, changes) =>
-    Stream.callback<never>(
-      Effect.fnUntraced(function* () {
+    Stream.callback<
+      ReturnType<typeof AppMessage.EmittedPageEvent | typeof AppMessage.RequestedPageState>
+    >(
+      Effect.fnUntraced(function* (queue) {
         const frame = addressFrame()
         const refused = document.createElement("p")
         refused.className = "page-missing p-4 text-13 text-muted"
@@ -197,8 +241,21 @@ export const AddressFrame = Mount.makeStream(
           })
         })
         yield* Effect.addFinalizer(() => Effect.sync(() => clearTimeout(timer)))
+        let stop: (() => void) | undefined
+        yield* Effect.addFinalizer(() => Effect.sync(() => stop?.()))
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
+            stop?.()
+            stop = listenToPage(
+              frame,
+              args,
+              (body) =>
+                Queue.offerUnsafe(
+                  queue,
+                  AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                ),
+              (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
+            )
             const own = (() => {
               try {
                 return new URL(args.url).origin === window.location.origin
@@ -219,16 +276,16 @@ export const AddressFrame = Mount.makeStream(
     ),
 )
 
-/** Where an opened page is read from: its pane's page, and its id there. */
-export const pageUrl = (page: string, id: string): string =>
-  `/api/pages/${encodeURIComponent(page)}/${id}`
-
 /** An opened page's frame, filling its tab: its file's, or its address's under a strip naming it. */
 export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened: PanePage) =>
   opened.url === undefined
     ? h.div
         .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
-        .onMount(PageFrame({ url: pageUrl(page, id) }))
+        .children(
+          h.div
+            .class("flex min-h-0 flex-1 flex-col")
+            .onMount(PageFrame({ page, id, title: opened.title, url: pageUrl(page, id) })),
+        )
     : h.div
         .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
         .children(
@@ -249,5 +306,5 @@ export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened
             ),
           h.div
             .class("flex min-h-0 min-w-0 flex-1 flex-col")
-            .onMount(AddressFrame({ url: opened.url })),
+            .onMount(AddressFrame({ page, id, title: opened.title, url: opened.url })),
         )
