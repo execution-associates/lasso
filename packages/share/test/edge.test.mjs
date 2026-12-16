@@ -540,19 +540,31 @@ test("internal errors return only an opaque incident ID", async (t) => {
   assert.equal(r.status, 500)
   assert.match(await r.text(), /^\{"error":"[a-f0-9-]{12}"\}$/)
 })
-test("a share admits at most 256 simultaneous guest sockets", async (t) => {
+test("anonymous addresses share 16 slots per /64 and leave room for signed guests", async (t) => {
   const x = await local(t),
-    { base } = await x.setup("capacity", { visibility: "public" })
+    { base } = await x.setup("capacity", {
+      visibility: "public",
+      people: { [email]: "view" },
+      anonymousWrite: true,
+    })
   await x.publish("capacity")
-  for (let i = 0; i < 16; i++)
-    await Promise.all(
-      Array.from({ length: 16 }, async () => {
-        const s = await x.guest(base, "")
-        await s.next("hello")
-      }),
-    )
-  const refused = await x.guest(base, "")
-  assert.equal((await refused.next("close")).code, 4003)
+  const sockets = []
+  for (let i = 0; i < 12; i++)
+    for (let j = 0; j < 16; j++) {
+      const s = await x.guest(base, "", `2001:db8:0:${i}::${j + 1}`)
+      await s.next("hello")
+      sockets.push(s)
+    }
+  const next = await x.guest(base, "", "2001:db8::f1")
+  await next.next("hello")
+  const open = async () => await (await x.fetch(base, { headers: { "test-sockets": "1" } })).json()
+  assert.equal((await open()).filter((ip) => ip === "2001:db8:0:0").length, 16)
+  const fresh = await x.guest(base, "", "192.0.2.99")
+  await fresh.next("hello")
+  assert.equal((await open()).length, 192)
+  const guest = await x.guest(base, await x.login("capacity"))
+  assert.equal((await guest.next("hello")).viewer.role, "guest")
+  assert.equal((await state(guest, { op: "set", value: true })).ok, true)
 })
 
 test("mail follows the host across shared and dedicated domains", async (t) => {

@@ -79,18 +79,14 @@ function connect() {
       location.reload()
       return
     }
-    if (e.code === 4001 || e.code === 4002 || e.code === 4003) {
+    if (e.code === 4001 || e.code === 4002) {
       clear()
       form.hidden = e.code !== 4001
       statusLine.textContent =
-        e.code === 4001
-          ? "Use the address that received the invitation."
-          : e.code === 4002
-            ? "Nothing here yet."
-            : "Too many connections. Close another tab and try again."
+        e.code === 4001 ? "Use the address that received the invitation." : "Nothing here yet."
       return
     }
-    statusLine.textContent = "Reconnecting…"
+    statusLine.textContent = e.code === 4003 ? "Too many connections. Retrying…" : "Reconnecting…"
     setTimeout(connect, Math.min(30000, 500 * 2 ** attempts++) * (0.5 + Math.random() / 2))
   })
 }

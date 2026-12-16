@@ -283,15 +283,22 @@ export class Share extends DurableObject<Env> {
     const { 0: client, 1: server } = new WebSocketPair()
     const upgrade = new Response(null, { status: 101, webSocket: client })
     if (kind === "guest") {
-      const code =
-        !viewer || !this.guests.viewer(session)
-          ? 4001
-          : !this.files.live()
-            ? 4002
-            : this.ctx.getWebSockets("guest").length >= 256 ||
-                this.ctx.getWebSockets(by).length >= 8
-              ? 4003
-              : 0
+      let code = !viewer || !this.guests.viewer(session) ? 4001 : !this.files.live() ? 4002 : 0
+      if (!code) {
+        const open = this.ctx.getWebSockets("guest").filter((s) => s.readyState === 1)
+        const anonymous = open.filter((s) => s.deserializeAttachment().session.startsWith("d."))
+        const same = anonymous.filter((s) => s.deserializeAttachment().ip === ip)
+        const anon = viewer?.role === "anonymous"
+        if (this.ctx.getWebSockets(by).filter((s) => s.readyState === 1).length >= 8) code = 4003
+        else if (open.length >= 256 || (anon && (same.length >= 16 || anonymous.length >= 192))) {
+          const victims = anon && same.length >= 16 ? same : anonymous
+          const idle = victims.sort(
+            (a, b) => a.deserializeAttachment().seen - b.deserializeAttachment().seen,
+          )[0]
+          if (idle) idle.close(4003)
+          else code = 4003
+        }
+      }
       if (code) {
         server.accept()
         server.close(code)
@@ -300,7 +307,7 @@ export class Share extends DurableObject<Env> {
     }
     if (kind === "link") for (const old of this.ctx.getWebSockets("link")) old.close(4000)
     this.ctx.acceptWebSocket(server, [kind, by])
-    server.serializeAttachment({ kind, session, ip, by })
+    server.serializeAttachment({ kind, session, ip, by, seen: Date.now() })
     if (kind === "guest") this.store.touch(session)
     if (kind === "guest") {
       send(server, { type: "presence", connected: this.connected })
@@ -402,7 +409,8 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!m || typeof m !== "object") return
-    const { kind, session, by } = ws.deserializeAttachment(),
+    const attachment = ws.deserializeAttachment()
+    const { kind, session, by } = attachment,
       link = kind === "link"
     const v = link ? { id: "", who: "lasso" } : this.guests.viewer(session)
     if (!v) {
@@ -410,6 +418,8 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!link && m.lasso !== 1) return
+    if (!link && Date.now() - attachment.seen >= 1000)
+      ws.serializeAttachment({ ...attachment, seen: Date.now() })
     if (link && m.type === "state.reject" && m.key && m.rev) return this.store.reject(m.key, m.rev)
     if (link && m.type === "state.ack" && m.key && m.rev) {
       this.store.acknowledge(m.key, m.rev)
@@ -436,7 +446,9 @@ export class Share extends DurableObject<Env> {
       v.id,
       v.who,
       link,
-      link || (v.who === "anonymous" && c?.anonymousWrite === true) || c?.people[v.who] === "edit",
+      link ||
+        (c?.visibility === "public" && c.anonymousWrite === true) ||
+        c?.people[v.who] === "edit",
     )
     const { change, ...reply } = { change: undefined, ...result }
     send(ws, { ...reply, type: "state.result", id: m.id })

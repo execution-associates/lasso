@@ -32,6 +32,13 @@ export class Share extends Base {
         this.guests.config = original
       }
     }
+    if (req.headers.has("test-sockets"))
+      return Response.json(
+        this.ctx
+          .getWebSockets("guest")
+          .filter((s) => s.readyState === 1)
+          .map((s) => s.deserializeAttachment().ip),
+      )
     if (req.headers.has("test-stats")) {
       if (!this.active)
         return Response.json({ active: false, slug: !!this.ctx.storage.kv.get("slug") })
