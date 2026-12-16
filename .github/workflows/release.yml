@@ -71,3 +71,98 @@ jobs:
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
           gh release create "$GITHUB_REF_NAME" out/* --title "lasso ${GITHUB_REF_NAME}" "$@"
+
+  # The desktop app (desktop/) for Windows and Linux, attached to the same
+  # release with their update signatures and a latest.json naming them. The
+  # Mac build is not here: it is signed and notarized on a Mac
+  # (desktop/scripts/publish-mac.sh, which adds the Mac to latest.json).
+  desktop:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04: an AppImage runs on a glibc as old as the one it was built on.
+          - os: ubuntu-22.04
+            name: linux
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: WebKitGTK and the tray's libraries
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+
+      - name: Build and attach
+        id: tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          tauriScript: npx --yes @tauri-apps/cli@2
+          # Without the updater key (not yet a repository secret) the build
+          # still runs, with no update signatures.
+          args: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY == '' && '--config src-tauri/tauri.no-updater.conf.json' || '' }}
+          tagName: ${{ github.ref_name }}
+          releaseName: lasso ${{ github.ref_name }}
+          # One job writes latest.json, after both are built (updater-json):
+          # two jobs merging into it at once lose a platform.
+          includeUpdaterJson: false
+
+      # Names without the version, so releases/latest/download/<name> always
+      # reaches the newest (the README links them).
+      - name: Stable download names
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          set -euo pipefail
+          mkdir -p stable
+          for path in $(jq -r '.[]' <<<"$PATHS"); do
+            case "$path" in
+              *.AppImage) cp "$path" stable/Lasso-linux-x86_64.AppImage ;;
+              *.deb) cp "$path" stable/Lasso-linux-amd64.deb ;;
+              *-setup.exe) cp "$path" stable/Lasso-windows-x64-setup.exe ;;
+              *.msi) cp "$path" stable/Lasso-windows-x64.msi ;;
+            esac
+          done
+          gh release upload "$GITHUB_REF_NAME" stable/* --clobber
+
+  # latest.json for the updater: Windows (the NSIS installer) and Linux (the
+  # AppImage), from the signatures the desktop job attached. Written once,
+  # here; desktop/scripts/publish-mac.sh adds the Mac after it.
+  updater-json:
+    needs: desktop
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Write and attach latest.json
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          repo="$GITHUB_REPOSITORY"
+          mkdir sigs && cd sigs
+          gh release download "$tag" --repo "$repo" --pattern '*.sig'
+          entry() {
+            local sig
+            sig=$(ls $1 2>/dev/null | head -n1)
+            [ -n "$sig" ] || { echo "no $1 on $tag" >&2; exit 1; }
+            jq -n --rawfile s "$sig" --arg url "https://github.com/$repo/releases/download/$tag/${sig%.sig}" \
+              '{signature: ($s | rtrimstr("\n")), url: $url}'
+          }
+          jq -n --arg v "${tag#v}" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson linux "$(entry '*.AppImage.sig')" --argjson windows "$(entry '*-setup.exe.sig')" \
+            '{version: $v, notes: "", pub_date: $d, platforms: {"linux-x86_64": $linux, "windows-x86_64": $windows}}' >../latest.json
+          cd .. && gh release upload "$tag" latest.json --clobber --repo "$repo"

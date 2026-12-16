@@ -68,6 +68,8 @@ export interface AsksView {
   readonly asks: ReadonlyArray<PaneAsk>
   /** What went wrong with the last answer or reload, shown at the top. */
   readonly error: string
+  /** Whether a page of lasso shows these asks in its Asks tab: the band is then one line. */
+  readonly viewed?: boolean
 }
 
 export interface AsksHandlers {
@@ -178,12 +180,37 @@ export const WORDS_PANE = "lasso-ask-words"
  * presses; where the ask takes the person's own words, the next digit opens a
  * box for them, headed with this ask's question. The turn goes on under it. A
  * button opens the pane: `/asks`, or with older asks their count.
+ * While a page of lasso shows the asks in its Asks tab, the band is one line:
+ * the ask's question and that button, and the digits are left to the prompt.
  */
 export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
   const { Box, Text, Button } = ui
   const ask = view.asks[0]
   if (!ask) return null
   const rest = view.asks.length - 1
+  const more = h(
+    Button,
+    { key: "band:more", plain: true, dimColor: true, onPress: () => on.more() },
+    rest > 0 ? `+${rest} more (/asks)` : "/asks",
+  )
+  if (view.viewed) {
+    return h(
+      Box,
+      { flexDirection: "row", columnGap: 2 },
+      h(
+        Box,
+        { flexShrink: 1 },
+        h(
+          Text,
+          { wrap: "truncate-end", dimColor: true },
+          h(Text, { color: "claude" }, "Ask "),
+          `${ask.blocking ? "(blocking) " : ""}${ask.question}`,
+          " · open in lasso",
+        ),
+      ),
+      more,
+    )
+  }
   const digit = (index: number) => (index < 9 ? { hotkey: String(index + 1) } : {})
   // Dismiss takes the digit after the last answer, so it is on a key like the rest.
   const dismissAt = ask.options.length + (ask.allowOther ? 1 : 0)
@@ -237,11 +264,7 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
         "Dismiss",
       ),
       // Always there, so the pane is a click away even with one ask open.
-      h(
-        Button,
-        { key: "band:more", plain: true, dimColor: true, onPress: () => on.more() },
-        rest > 0 ? `+${rest} more (/asks)` : "/asks",
-      ),
+      more,
     ),
   )
 }
