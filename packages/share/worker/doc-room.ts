@@ -1,4 +1,5 @@
-import { stampGuestAwareness, validateGuestUpdate } from "@lasso/docs"
+import { DocCursors } from "./doc-cursors.ts"
+import { applyOwnerUpdate, applyGuestUpdate } from "@lasso/docs"
 import * as Y from "yjs"
 import type { Guests } from "./guests.ts"
 
@@ -25,9 +26,17 @@ function decode(text: string) {
   return bytes
 }
 
-// The empty id is the last confirmed state. Keep each speculative edit separately
-// until lasso commits it, so replay preserves attribution even across hibernation.
+function replica(state: Uint8Array) {
+  const doc = new Y.Doc()
+  doc.getXmlFragment("rich")
+  Y.applyUpdate(doc, state)
+  return doc
+}
+
+// The empty id holds a confirmed checkpoint. SQLite stores short confirmed
+// deltas and a separate queue of speculative edits with their authors.
 export class DocRoom {
+  private readonly cursors: DocCursors
   private sql: SqlStorage
   private confirmed?: Y.Doc
   private current?: Y.Doc
@@ -36,10 +45,67 @@ export class DocRoom {
     private guests: Guests,
   ) {
     this.sql = ctx.storage.sql
+    this.cursors = new DocCursors(ctx, (ws, payload, email, clock) => {
+      const { level, peer } = ws.deserializeAttachment()
+      const cursor = frame(1, payload)
+      this.broadcast(cursor, ws)
+      this.link()?.send(
+        JSON.stringify({
+          type: "doc",
+          id: crypto.randomUUID(),
+          email,
+          level,
+          peer,
+          clock,
+          data: encode(cursor),
+        }),
+      )
+    })
     this.sql.exec(`CREATE TABLE IF NOT EXISTS edits(id TEXT PRIMARY KEY,email TEXT,size INTEGER);
-      CREATE TABLE IF NOT EXISTS chunks(id TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(id,part))`)
+      CREATE TABLE IF NOT EXISTS chunks(id TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(id,part));
+      CREATE TABLE IF NOT EXISTS doc_deltas(bytes BLOB)`)
     const state = this.read("")
-    if (state.length) this.rebase(state)
+    if (state.length) {
+      this.confirmed = replica(state)
+      for (const { bytes } of this.sql.exec<{ bytes: ArrayBuffer }>(
+        "SELECT bytes FROM doc_deltas ORDER BY rowid",
+      ))
+        Y.applyUpdate(this.confirmed, new Uint8Array(bytes))
+      // SQLite contains only accepted frames. Waking does not change the base
+      // or permissions, so replay once without projecting each intermediate Doc.
+      this.restore()
+    }
+  }
+  private restore() {
+    this.current = replica(Y.encodeStateAsUpdate(this.confirmed!))
+    for (const { id } of this.pending()) Y.applyUpdate(this.current, this.read(id))
+  }
+  private checkpoint(state: Uint8Array) {
+    this.save("", state)
+    this.sql.exec("DELETE FROM doc_deltas")
+  }
+  private confirm(delta: Uint8Array) {
+    Y.applyUpdate(this.confirmed!, delta)
+    const { n, size } = this.sql
+      .exec("SELECT count(*) n,coalesce(sum(length(bytes)),0) size FROM doc_deltas")
+      .one()
+    // Compact before a large delta would hit the per-row SQLite limit.
+    if (Number(n) >= 127 || Number(size) + delta.length >= chunk)
+      this.checkpoint(Y.encodeStateAsUpdate(this.confirmed!))
+    else this.sql.exec("INSERT INTO doc_deltas(bytes) VALUES(?)", delta.slice().buffer)
+  }
+  private edits = new Map<string, { at: number; left: number }>()
+  private admit(email: string) {
+    const at = Date.now()
+    const previous = this.edits.get(email)
+    // Allow one reconnect burst, then forty edits per second across all
+    // connections for the same invite. Exhaustion preserves client retries.
+    const available = previous
+      ? Math.min(backlog, previous.left + Math.max(0, at - previous.at) / 25)
+      : backlog
+    if (available < 1) return false
+    this.edits.set(email, { at, left: available - 1 })
+    return true
   }
   private read(id: string) {
     const parts = this.sql
@@ -81,17 +147,17 @@ export class DocRoom {
     const message = JSON.stringify({ type: "status", paused: this.paused(), offline: !this.link() })
     this.each((s) => s.send(message))
   }
-  private level(email: string) {
-    const c = this.guests.config()
+  private level(email: string, c = this.guests.config()) {
     return c?.visibility === "people" && c.people[email] === "edit" ? "edit" : "view"
   }
-  private each(fn: (ws: WebSocket) => void) {
+  private each(fn: (ws: WebSocket, who: string) => void) {
+    const config = this.guests.config()
     for (const ws of this.ctx.getWebSockets("guest")) {
       if (ws.readyState !== 1) continue
       const a = ws.deserializeAttachment()
-      const viewer = this.guests.viewer(a.session)
-      if (!viewer || this.level(viewer.who) !== a.level) ws.close(4403, "Access changed")
-      else fn(ws)
+      const viewer = this.guests.viewer(a.session, config)
+      if (!viewer || this.level(viewer.who, config) !== a.level) ws.close(4403, "Access changed")
+      else fn(ws, viewer.who)
     }
   }
   private broadcast(bytes: Uint8Array, except?: WebSocket) {
@@ -99,30 +165,41 @@ export class DocRoom {
       if (s !== except) s.send(bytes)
     })
   }
-  private reset() {
-    this.each((s) => s.close(4400, "Edits refused. Reload the confirmed document."))
+  private reset(rejected: ReadonlySet<string>) {
+    // A fresh replica removes speculative updates. Only authors whose own edit
+    // was refused should discard their unreceipted local frames.
+    this.each((s, who) => {
+      if (rejected.has(who)) s.close(4400, "Edits refused. Reload the confirmed document.")
+      else s.close(1013, "Resyncing. Retry pending edits.")
+    })
   }
   private rebase(state: Uint8Array) {
-    const doc = new Y.Doc()
-    doc.getXmlFragment("rich")
-    Y.applyUpdate(doc, state)
-    this.confirmed = doc
-    this.current = doc
-    let rejected = false
+    this.confirmed = replica(state)
+    this.current = replica(state)
+    const rejected = new Set<string>()
+    const accepted: Uint8Array[] = []
+    const config = this.guests.config()
     for (const { id, email } of this.pending()) {
       try {
-        if (this.level(email) !== "edit") throw Error("Access changed")
-        this.current = validateGuestUpdate(this.current, this.read(id))
+        if (this.level(email, config) !== "edit") throw Error("Access changed")
+        const delta = this.read(id)
+        applyGuestUpdate(this.current, delta)
+        accepted.push(delta)
       } catch {
         this.forget(id)
-        rejected = true
+        rejected.add(email)
+        this.current = replica(state)
+        for (const delta of accepted) Y.applyUpdate(this.current, delta)
       }
     }
-    if (rejected) this.reset()
+    if (rejected.size) this.reset(rejected)
   }
   access() {
     this.each(() => {})
     if (this.confirmed && this.pending().some((p) => this.level(p.email) !== "edit")) {
+      // Revoked sockets have already closed. Remaining writers may have edits
+      // that depend on discarded state, so preserve their local queues.
+      this.reset(new Set())
       this.rebase(Y.encodeStateAsUpdate(this.confirmed))
       this.status()
     }
@@ -138,6 +215,7 @@ export class DocRoom {
       level,
       peer: crypto.getRandomValues(new Uint32Array(1))[0],
       clock: 0,
+      email: viewer.who,
     })
     ws.send(
       JSON.stringify({
@@ -153,58 +231,44 @@ export class DocRoom {
   }
   close(ws: WebSocket) {
     if (ws.deserializeAttachment()?.kind === "link") this.status()
+    else this.cursors.close(ws)
   }
   guest(ws: WebSocket, raw: string | ArrayBuffer) {
     const a = ws.deserializeAttachment()
-    const viewer = this.guests.viewer(a.session)
-    if (!viewer || a.level !== this.level(viewer.who)) return ws.close(4403, "Access changed")
     if (typeof raw === "string" || raw.byteLength < 2 || raw.byteLength > maxUpdate + 1)
       return ws.close(4400, "Invalid frame")
     const bytes = new Uint8Array(raw),
-      payload = bytes.subarray(1),
-      email = viewer.who
+      payload = bytes.subarray(1)
     if (bytes[0] === 1) {
-      if (viewer.role === "anonymous") return
+      if (a.email === "anonymous") return
       if (payload.length > maxCursor) return ws.close(4400, "Cursor too large")
-      const clock = a.clock + 1,
-        peer = a.peer
-      let cursor
-      try {
-        cursor = frame(1, stampGuestAwareness(payload, email, peer, clock))
-      } catch {
-        return ws.close(4400, "Invalid cursor")
-      }
-      if (cursor.length > maxCursor + 1) return ws.close(4400, "Cursor too large")
-      ws.serializeAttachment({ ...a, clock })
-      this.broadcast(cursor, ws)
-      this.link()?.send(
-        JSON.stringify({
-          type: "doc",
-          id: crypto.randomUUID(),
-          email,
-          level: a.level,
-          peer,
-          clock,
-          data: encode(cursor),
-        }),
-      )
-      return
+      return this.cursors.queue(ws, payload, () => {
+        const current = this.guests.viewer(a.session)
+        if (!current || current.who !== a.email || this.level(current.who) !== a.level) {
+          ws.close(4403, "Access changed")
+          return false
+        }
+        return true
+      })
     }
+    const viewer = this.guests.viewer(a.session)
+    if (!viewer || a.level !== this.level(viewer.who)) return ws.close(4403, "Access changed")
+    const email = viewer.who
     if (bytes[0] !== 0) return ws.close(4400, "Unknown frame")
     if (a.level !== "edit") return ws.close(4403, "View only")
     // An edit can cross the pause notification in flight. A transient close
     // preserves it in the client's unreceipted queue until the room drains.
     if (this.paused() || !this.current) return ws.close(1013, "Reconnecting. Retry this edit.")
-    let next
+    if (!this.admit(email)) return ws.close(1013, "Typing too quickly. Retry this edit.")
     try {
-      next = validateGuestUpdate(this.current, payload)
+      applyGuestUpdate(this.current, payload)
     } catch {
+      this.restore()
       return ws.close(4400, "Invalid document update")
     }
     const id = crypto.randomUUID()
     this.save(id, payload)
     this.sql.exec("INSERT INTO edits VALUES(?,?,?)", id, email, payload.length)
-    this.current = next
     ws.send(JSON.stringify({ type: "received" }))
     this.broadcast(bytes, ws)
     if (this.paused()) this.status()
@@ -240,18 +304,16 @@ export class DocRoom {
     }
     if (m?.type === "docAck" && a.inflight && m.id === a.inflight) {
       const paused = this.paused()
+      const refused = m.ok !== true ? this.pending().find((row) => row.id === m.id) : undefined
       const edit = this.read(m.id)
       this.forget(m.id)
       ws.serializeAttachment({ ...a, inflight: null, synced: m.ok === true })
       if (m.ok !== true) {
-        this.reset()
-        this.rebase(this.read(""))
+        if (refused) this.reset(new Set([refused.email]))
+        if (this.confirmed) this.rebase(Y.encodeStateAsUpdate(this.confirmed))
         return
       }
-      if (edit.length && this.confirmed) {
-        Y.applyUpdate(this.confirmed, edit)
-        this.save("", Y.encodeStateAsUpdate(this.confirmed))
-      }
+      if (edit.length && this.confirmed) this.confirm(edit)
       if (paused) this.status()
       return this.flush()
     }
@@ -267,15 +329,14 @@ export class DocRoom {
     const payload = bytes.subarray(1)
     if (m.snapshot === true) {
       this.rebase(payload)
-      this.save("", payload)
+      this.checkpoint(payload)
       ws.serializeAttachment({ ...a, synced: true, inflight: null })
       this.broadcast(bytes)
       this.status()
       this.flush()
     } else if (this.confirmed && this.current) {
-      Y.applyUpdate(this.confirmed, payload)
-      if (this.current !== this.confirmed) Y.applyUpdate(this.current, payload)
-      this.save("", Y.encodeStateAsUpdate(this.confirmed))
+      this.confirm(payload)
+      applyOwnerUpdate(this.current, payload)
       this.broadcast(bytes)
     }
   }

@@ -260,3 +260,110 @@ test("Doc room reconstruction retains queued edits and attribution from SQLite",
     "<paragraph>secondsavedstart</paragraph>",
   )
 })
+
+test("Doc view cursor bursts deliver the latest state once per interval and drop it on close", async (t) => {
+  const { x, guest, link } = await room(t)
+  const a = await guest(await x.login("doc", reader), "view"),
+    b = await guest(await x.login("doc", other))
+  for (let i = 0; i < 80; i++) a.send(cursor())
+  await b.next("cursor")
+  const first = await link.next("doc")
+  await new Promise((done) => setTimeout(done, 120))
+  assert.ok(link.queue.filter((m) => m.type === "doc").length < 10)
+  assert.ok(b.queue.filter((m) => m.type === "cursor").length < 10)
+  link.queue.splice(0)
+  a.send("invalid")
+  await a.next("close")
+  const removal = await link.next("doc")
+  assert.equal(removal.email, reader)
+  assert.equal(removal.peer, first.peer)
+  const d = decoding.createDecoder(Buffer.from(removal.data, "base64").subarray(1))
+  assert.equal(decoding.readVarUint(d), 1)
+  assert.equal(decoding.readVarUint(d), first.peer)
+  assert.ok(decoding.readVarUint(d) > first.clock)
+  assert.equal(JSON.parse(decoding.readVarString(d)), null)
+})
+
+test("Doc signed sessions cannot open more than eight sockets", async (t) => {
+  const { x, guest, connect } = await room(t)
+  const cookie = await x.login("doc")
+  for (let i = 0; i < 8; i++) await guest(cookie)
+  assert.equal((await (await connect(cookie)).next("close")).code, 4003)
+})
+
+test("a refused guest edit preserves other authors' replay queues across resync", async (t) => {
+  const { x, guest, link, doc } = await room(t)
+  const a = await guest(await x.login("doc")),
+    bCookie = await x.login("doc", other),
+    b = await guest(bCookie)
+  a.send(insert(a.replica, "refused"))
+  const first = await link.next("doc")
+  // b's own edit is independent of a's speculative edit.
+  b.send(insert(b.replica, "kept"))
+  await b.next("received")
+  link.send({ type: "docAck", id: first.id, ok: false })
+  link.send(snapshot(doc))
+  assert.equal((await a.next("close")).code, 4400)
+  assert.equal((await b.next("close")).code, 1013)
+  assert.equal((await link.next("doc")).email, other)
+  const fresh = await guest(bCookie)
+  assert.equal(fresh.replica.getXmlFragment("rich").toString(), "<paragraph>keptstart</paragraph>")
+})
+
+test("revocation during a link outage gives unaffected guests a temporary resync", async (t) => {
+  const { x, guest, link, config } = await room(t)
+  const a = await guest(await x.login("doc")),
+    bCookie = await x.login("doc", other),
+    b = await guest(bCookie)
+  link.close()
+  await a.next("status", (s) => s.offline)
+  a.send(insert(a.replica, "revoked"))
+  await a.next("received")
+  b.send(insert(b.replica, "kept"))
+  await b.next("received")
+  await x.api("doc", "access", { ...config, people: { [other]: "edit" } })
+  // Miniflare can defer HTTP-initiated close events until another send.
+  b.send(cursor())
+  assert.equal((await b.next("close")).code, 1013)
+  const fresh = await guest(bCookie)
+  assert.equal(fresh.replica.getXmlFragment("rich").toString(), "<paragraph>keptstart</paragraph>")
+})
+
+test("Doc compact checkpoint stays stable during typing and owner deltas", async (t) => {
+  const { x, guest, link, doc, base } = await room(t)
+  const a = await guest(await x.login("doc"))
+  const stats = async () => (await x.fetch(base, { headers: { "test-doc-cost": "1" } })).json()
+  const checkpoint = await stats()
+  for (let i = 0; i < 2; i++) {
+    const delta = insert(a.replica, "a")
+    a.send(delta)
+    const edit = await link.next("doc")
+    link.send({ type: "docAck", id: edit.id, ok: true })
+    assert.equal((await stats()).same, true)
+  }
+  const owner = insert(doc, "o")
+  link.send({ type: "doc", data: owner.toString("base64") })
+  await a.next("update")
+  assert.deepEqual((await stats()).snapshot, checkpoint.snapshot)
+  await x.fetch(base, { headers: { "test-reload-room": "1" } })
+  const b = await guest(await x.login("doc", other))
+  assert.match(
+    b.replica.getXmlFragment("rich").toString(),
+    /^<paragraph>(aao|oaa)start<\/paragraph>$/,
+  )
+  for (let i = 0; i < 128; i++)
+    link.send({ type: "doc", data: insert(doc, "x").toString("base64") })
+  for (let i = 0; i < 128; i++) await a.next("update")
+  assert.notDeepEqual((await stats()).snapshot, checkpoint.snapshot)
+})
+
+test("Doc typing bursts are limited per guest even when the link acknowledges immediately", async (t) => {
+  const { x, guest, base } = await room(t)
+  await guest(await x.login("doc"))
+  const { code, count } = await (await x.fetch(base, { headers: { "test-doc-burst": "1" } })).json()
+  assert.equal(code, 1013)
+  assert.ok(count > 0 && count <= 256)
+  const b = await guest(await x.login("doc", other))
+  b.send(insert(b.replica, "fresh"))
+  await b.next("received")
+})

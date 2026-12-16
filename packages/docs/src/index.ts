@@ -109,35 +109,96 @@ export function validateBlocks(nodes: Y.XmlElement[]) {
 
 export { validPresence, stampGuestAwareness } from "./presence.ts"
 
-/** Test a guest transaction on an isolated replica. Yjs can mutate before
- * throwing, and unresolved dependencies could surface in a later writer's edit. */
-export function validateGuestUpdate(doc: Y.Doc, update: Uint8Array) {
-  const maxState = 4 * 1024 * 1024
+const utf8 = new TextEncoder()
+const maxState = 4 * 1024 * 1024
+const maxText = 512 * 1024
+
+// Budgets belong to a particular replica. A fresh snapshot or a recovery
+// starts with one exact measurement, then ordinary typing needs neither a
+// full state encoding nor a full Markdown projection.
+const sizes = new WeakMap<Y.Doc, { binary: number; text: number }>()
+
+/** Apply to a disposable working replica. On failure the caller must discard
+ * it and restore the accepted log, since Yjs may already have mutated it. */
+export function applyGuestUpdate(doc: Y.Doc, update: Uint8Array) {
   if (!update.length || update.length > maxState) throw Error("Invalid Doc update size")
-  const copy = new Y.Doc()
-  try {
-    const rich = copy.getXmlFragment("rich")
-    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
-    Y.applyUpdate(copy, update)
-    if (
-      copy.store.pendingStructs ||
-      copy.store.pendingDs ||
-      copy.share.size !== 1 ||
-      !rich.length ||
-      Y.encodeStateAsUpdate(copy).length > maxState
-    )
-      throw Error("Invalid Doc state")
-    const node = validateFragment(rich)
-    const text = markdownOf(node)
-    if (
-      node.textContent.includes("\0") ||
-      text.includes("\0") ||
-      new TextEncoder().encode(text).length > 512 * 1024
-    )
-      throw Error("Invalid Doc text")
-    return copy
-  } catch (error) {
-    copy.destroy()
-    throw error
+  const rich = doc.getXmlFragment("rich")
+  const previous = sizes.get(doc)
+  const touched = new Set<Y.XmlElement>()
+  let plainGrowth: number | undefined = 0
+  function observe(events: Y.YEvent<Y.AbstractType<unknown>>[]) {
+    for (const event of events) {
+      if (plainGrowth !== undefined && event instanceof Y.YTextEvent) {
+        for (const part of event.delta) {
+          if (
+            part.attributes ||
+            part.delete ||
+            (part.insert !== undefined && typeof part.insert !== "string")
+          ) {
+            plainGrowth = undefined
+            break
+          }
+          if (typeof part.insert === "string") plainGrowth += utf8.encode(part.insert).length
+        }
+      } else plainGrowth = undefined
+      if (event.target === rich) {
+        for (const added of event.changes.added)
+          for (const item of added.content.getContent()) {
+            if (!(item instanceof Y.XmlElement)) throw Error("Invalid rich block")
+            touched.add(item)
+          }
+      } else {
+        const block = rich.get(Number(event.path[0]))
+        if (block instanceof Y.XmlElement) touched.add(block)
+      }
+    }
   }
+  rich.observeDeep(observe)
+  try {
+    Y.applyUpdate(doc, update)
+  } finally {
+    rich.unobserveDeep(observe)
+  }
+  if (doc.store.pendingStructs || doc.store.pendingDs || doc.share.size !== 1 || !rich.length)
+    throw Error("Invalid Doc state")
+  let binary = previous ? previous.binary + update.length + 64 : Infinity
+  if (binary > maxState) binary = Y.encodeStateAsUpdate(doc).length
+  if (binary > maxState) throw Error("Invalid Doc state")
+  let text = previous && !touched.size && plainGrowth === 0 ? previous.text : Infinity
+  if (previous && touched.size && update.length < 64 * 1024) {
+    const blocks = validateBlocks([...touched])
+    let bound = 0
+    blocks.forEach((block) => {
+      if (block.textContent.includes("\0")) throw Error("Invalid Doc text")
+      if (
+        block.type.name !== "paragraph" ||
+        block.childCount !== 1 ||
+        !block.firstChild?.isText ||
+        block.firstChild.marks.length ||
+        !/^[\p{L}\p{N} !?,.]+$/u.test(block.textContent)
+      )
+        plainGrowth = undefined
+    })
+    if (plainGrowth === undefined)
+      blocks.forEach((block) => {
+        const md = markdownOf(block)
+        if (md.includes("\0")) throw Error("Invalid Doc text")
+        bound += utf8.encode(md).length + 16
+      })
+    text = previous.text + (plainGrowth ?? bound + update.length * 8)
+  }
+  if (text > maxText) {
+    const node = validateFragment(rich)
+    const md = markdownOf(node)
+    text = utf8.encode(md).length
+    if (node.textContent.includes("\0") || md.includes("\0") || text > maxText)
+      throw Error("Invalid Doc text")
+  }
+  sizes.set(doc, { binary, text })
+}
+
+/** Invalidate the estimate when an authoritative delta bypasses validation. */
+export function applyOwnerUpdate(doc: Y.Doc, update: Uint8Array) {
+  sizes.delete(doc)
+  Y.applyUpdate(doc, update)
 }

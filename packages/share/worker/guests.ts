@@ -124,9 +124,9 @@ export class Guests {
     const signer = id.startsWith("d.") ? this.devices : this.cookies
     if (i > 0 && (await signer.verify(JSON.stringify([c.base, id]), raw.slice(i + 1)))) return id
   }
-  viewer(id: string) {
+  viewer(id: string, config?: Config) {
     if (id.startsWith("d."))
-      return this.config()?.visibility === "public" &&
+      return (config ?? this.config())?.visibility === "public" &&
         (id.startsWith("d.temp.") || Number(id.split(".")[1]) > Date.now()) &&
         id.endsWith("." + this.epoch())
         ? {

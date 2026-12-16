@@ -1,5 +1,5 @@
 import type { Db } from "@lasso/chat-server/pg"
-import { validateBlocks, markdownOf, validateGuestUpdate } from "@lasso/docs"
+import { validateBlocks, markdownOf } from "@lasso/docs"
 import { randomBytes } from "node:crypto"
 import * as Y from "yjs"
 import {
@@ -560,11 +560,6 @@ export class DocStore {
       const live = await this.load(id)
       if (authorizeGuest) {
         if (!(await authorizeGuest())) throw new DocError("Guest access changed", 403)
-        try {
-          validateGuestUpdate(live.doc, update).destroy()
-        } catch {
-          throw new DocError("Invalid guest update")
-        }
       }
       const changes: Uint8Array[] = []
       const capture = (data: Uint8Array) => changes.push(data)

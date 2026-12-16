@@ -130,3 +130,16 @@ it("retries only unacknowledged local frames and rebuilds from the authoritative
   expect(current().writes()).toHaveLength(0)
   expect(body().querySelector("h2")).not.toBeNull()
 })
+
+it("keeps an unreceipted change through another guest's temporary resync", () => {
+  current().hello()
+  edit()
+  const writes = current().writes()
+  expect(writes.length).toBeGreaterThan(0)
+  current().close(1013)
+  vi.advanceTimersByTime(500)
+  current().hello()
+  expect(current().writes()).toEqual(writes)
+  expect(body().querySelector("h2")).not.toBeNull()
+  expect(status()).not.toContain("refused")
+})

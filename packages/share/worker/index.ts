@@ -398,10 +398,11 @@ export class Share extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets("link")) send(ws, message)
   }
   private each(fn: (ws: WebSocket, id: string, who: string) => void, tag = "guest") {
+    const config = this.guests.config()
     for (const ws of this.ctx.getWebSockets(tag)) {
       if (ws.readyState !== 1) continue
-      const viewer = this.guests.viewer(ws.deserializeAttachment().session)
-      if (!viewer) ws.close(this.guests.config()?.visibility === "public" ? 4004 : 4001)
+      const viewer = this.guests.viewer(ws.deserializeAttachment().session, config)
+      if (!viewer) ws.close(config?.visibility === "public" ? 4004 : 4001)
       else fn(ws, viewer.id, viewer.who)
     }
   }
