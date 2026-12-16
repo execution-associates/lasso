@@ -230,6 +230,7 @@ const steps: readonly string[] = [
    INSERT INTO page_owners SELECT page,page_id,owner_ref FROM shares WHERE owner_ref IS NOT NULL;
    INSERT INTO page_owners SELECT page,page_id,owner_ref FROM share_requests WHERE owner_ref IS NOT NULL AND superseded=0 ON CONFLICT DO NOTHING;`,
   `CREATE TABLE share_redirects(origin TEXT PRIMARY KEY,host TEXT NOT NULL,account TEXT NOT NULL,zone_id TEXT NOT NULL,ref TEXT NOT NULL,ready BOOLEAN NOT NULL);`,
+  `ALTER TABLE share_redirects ADD COLUMN rule_id TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

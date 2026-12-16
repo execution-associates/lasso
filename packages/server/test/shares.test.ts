@@ -23,12 +23,13 @@ for (const mode of ["create", "append", "adopt"]) {
       fake.entry = true
       fake.rules.push({ ...other })
     }
-    if (mode === "adopt") fake.rules.push({ id: "manual", expression })
+    if (mode === "adopt") fake.rules.push({ id: "manual", ref: "original", expression })
     await setup(db, accounts, account, host, null)
     await setup(db, accounts, account, host, null)
     const rules = fake.rules.filter((r) => r.expression === expression)
     expect(rules).toHaveLength(1)
-    expect(rules[0]!.ref).toMatch(/^lasso_share_/)
+    if (mode === "adopt") expect(rules[0]!.ref).toBe("original")
+    else expect(rules[0]!.ref).toMatch(/^lasso_share_/)
     expect(rules[0]).toMatchObject({
       ...(mode === "adopt" ? { id: "manual" } : {}),
       enabled: true,
@@ -59,6 +60,17 @@ for (const mode of ["create", "append", "adopt"]) {
     expect(fake.rules).toEqual(mode === "create" ? [] : [other])
   })
 }
+
+test("teardown leaves edited rules and replacement ids alone", async () => {
+  const { db, accounts, fake, route } = await fixture()
+  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  await setup(db, accounts, account, host, null)
+  const rule = fake.rules[0]!
+  fake.rules.push({ ...rule, id: "replacement" })
+  rule.expression = "unrelated"
+  expect((await route({ action: "remove", id: account })).ok).toBeTrue()
+  expect(fake.rules).toHaveLength(2)
+})
 
 test("Single Redirect permission is optional, including when token policies are unreadable", async () => {
   const { db, accounts, fake, calls } = await fixture()

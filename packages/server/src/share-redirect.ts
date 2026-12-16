@@ -44,16 +44,30 @@ async function ensure(cf: CloudflareApi, zone: string, origin: string, host: str
       },
     },
   }
+  // Ruleset mutations return the whole ruleset. An adopted rule may retain
+  // its original ref even when the rest of the PATCH succeeds.
+  let updated: Ruleset
+  let id: string | undefined
   if (!set) {
-    await cf.request(root, "POST", { name: "Single Redirects", kind: "zone", phase, rules: [rule] })
-    return
+    updated = await cf.request(root, "POST", {
+      name: "Single Redirects",
+      kind: "zone",
+      phase,
+      rules: [rule],
+    })
+  } else {
+    id = (
+      set.rules?.find((r) => r.ref === ref) ??
+      set.rules?.find((r) => r.expression === rule.expression)
+    )?.id
+    const path = `${root}/${set.id}/rules`
+    updated = id
+      ? await cf.request(`${path}/${id}`, "PATCH", rule)
+      : await cf.request(path, "POST", rule)
   }
-  const existing =
-    set.rules?.find((r) => r.ref === ref) ??
-    set.rules?.find((r) => r.expression === rule.expression)
-  const path = `${root}/${set.id}/rules`
-  if (existing) await cf.request(`${path}/${existing.id}`, "PATCH", rule)
-  else await cf.request(path, "POST", rule)
+  return updated.rules?.find(
+    (r) => (id ? r.id === id : r.ref === ref) && r.expression === rule.expression,
+  )?.id
 }
 
 export async function setupRedirect(
@@ -78,34 +92,41 @@ export async function setupRedirect(
   if (prior) await db.run("UPDATE share_redirects SET ready=false WHERE origin=?", origin)
   if (!zone?.redirects) return
   const ref = `lasso_share_${install}_${digest(origin).slice(0, 16)}`
+  let ruleId
   try {
-    await ensure(cf, zone.id, origin, host, ref)
+    ruleId = await ensure(cf, zone.id, origin, host, ref)
   } catch {
     // Redirects are optional. In particular, token policies may be unreadable.
     return
   }
+  if (!ruleId) return
   await db.run(
-    `INSERT INTO share_redirects(origin,host,account,zone_id,ref,ready) VALUES (?,?,?,?,?,true)
-    ON CONFLICT(origin) DO UPDATE SET zone_id=excluded.zone_id,ref=excluded.ref,ready=true`,
+    `INSERT INTO share_redirects(origin,host,account,zone_id,ref,rule_id,ready) VALUES (?,?,?,?,?,?,true)
+    ON CONFLICT(origin) DO UPDATE SET zone_id=excluded.zone_id,ref=excluded.ref,rule_id=excluded.rule_id,ready=true`,
     origin,
     host,
     account,
     zone.id,
     ref,
+    ruleId,
   )
 }
 
 export async function removeRedirects(db: Db, accounts: CfAccounts, account: string) {
-  const rows = await db.all<{ zone_id: string; ref: string; origin: string }>(
-    "SELECT zone_id,ref,origin FROM share_redirects WHERE account=?",
-    account,
-  )
+  const rows = await db.all<{
+    zone_id: string
+    ref: string
+    origin: string
+    rule_id: string | null
+  }>("SELECT zone_id,ref,origin,rule_id FROM share_redirects WHERE account=?", account)
   for (const row of rows) {
     const cf = await accounts.api(account)
     const root = `/zones/${row.zone_id}/rulesets`
     const set = await entrypoint(cf, root)
     const rule = set?.rules?.find(
-      (r) => r.ref === row.ref && r.expression === expression(row.origin),
+      (r) =>
+        (row.rule_id ? r.id === row.rule_id : r.ref === row.ref) &&
+        r.expression === expression(row.origin),
     )
     if (set && rule) await cf.request(`${root}/${set.id}/rules/${rule.id}`, "DELETE")
     await db.run("DELETE FROM share_redirects WHERE origin=? AND account=?", row.origin, account)
