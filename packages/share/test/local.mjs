@@ -101,10 +101,15 @@ export async function local(t) {
     const path = "/_lasso/link/" + slug
     return socket(fetch(path, signed(path)))
   }
-  const guest = (base, cookie) =>
+  const guest = (base, cookie, ip = "192.0.2.1") =>
     socket(
       fetch(base + "_ws", {
-        headers: { upgrade: "websocket", origin: new URL(base).origin, cookie },
+        headers: {
+          upgrade: "websocket",
+          origin: new URL(base).origin,
+          cookie,
+          "cf-connecting-ip": ip,
+        },
       }),
     )
   async function invite(slug, to = email) {

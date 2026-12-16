@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { Signer } from "./auth.ts"
-import { Guests } from "./guests.ts"
+import { Guests, address } from "./guests.ts"
 import { Store, type Input } from "./store.ts"
 import { Files, fail } from "./files.ts"
 declare const SHELL_HTML: string, SHELL_JS: string
@@ -44,6 +44,9 @@ export class Share extends DurableObject<Env> {
     const slug = ctx.storage.kv.get<string>("slug")
     if (slug) this.init(slug)
   }
+  protected now() {
+    return Date.now()
+  }
   private active = false
   private deleting = false
   private uploads = new Set<Promise<Response>>()
@@ -58,7 +61,7 @@ export class Share extends DurableObject<Env> {
       env.MAIL,
       env.FROM,
     )
-    this.store = new Store(sql)
+    this.store = new Store(sql, () => this.now())
     this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"), slug + "/")
     this.active = true
   }
@@ -138,7 +141,10 @@ export class Share extends DurableObject<Env> {
             !input.base.startsWith("https://")
           )
             return fail(400)
+          const previous = this.guests.config()
           this.guests.configure(input)
+          for (const email of Object.keys(previous?.people ?? {}))
+            if (!Object.hasOwn(input.people, email)) this.store.forget(email)
           this.presence()
           break
         }
@@ -168,7 +174,7 @@ export class Share extends DurableObject<Env> {
     if (path === "_auth/request" && req.method === "POST") return this.guests.request(req, this.ctx)
     if (req.method !== "GET" && !(req.method === "POST" && path === "_auth")) return fail(405)
     if (path === "_ws" && ws && req.headers.get("origin") === url.origin)
-      return this.socket("guest", await this.guests.socketId(req, c))
+      return this.socket("guest", await this.guests.socketId(req, c), address(req))
     if (path.startsWith("_p/")) return this.files.serve(req, path, c, this.guests, this.store)
     if (path === "_shell.js")
       return new Response(SHELL_JS, {
@@ -214,11 +220,12 @@ export class Share extends DurableObject<Env> {
     if (cookie) headers.set("set-cookie", cookie)
     return new Response(SHELL_HTML, { headers })
   }
-  private socket(kind: "guest" | "link", session = "") {
+  private socket(kind: "guest" | "link", session = "", ip = "") {
     const { 0: client, 1: server } = new WebSocketPair()
     if (kind === "link") for (const old of this.ctx.getWebSockets("link")) old.close(4000)
     this.ctx.acceptWebSocket(server, [kind])
-    server.serializeAttachment({ kind, session })
+    server.serializeAttachment({ kind, session, ip })
+    if (kind === "guest") this.store.touch(session)
     if (kind === "guest") this.ctx.waitUntil(this.hello(server))
     else {
       for (const row of this.store.snapshot()) send(server, row)
@@ -282,6 +289,7 @@ export class Share extends DurableObject<Env> {
   }
   alarm() {
     if (!this.active) return this.ctx.storage.deleteAll()
+    this.store.prune()
     for (const event of this.store.flush()) this.link(event)
     const next = this.store.next()
     if (next) return this.ctx.storage.setAlarm(next)
@@ -311,6 +319,10 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!link && m.lasso !== 1) return
+    if (link && m.type === "state.ack" && m.key && m.rev) {
+      this.store.acknowledge(m.key, m.rev)
+      return this.schedule()
+    }
     if (link && m.type === "ack" && m.seq) this.store.ack(m.seq)
     if (link && m.type === "send_page") this.each((s) => send(s, { type: "message", data: m.data }))
     if (
@@ -320,10 +332,9 @@ export class Share extends DurableObject<Env> {
     ) {
       const live = this.files.live()
       if (!live) return
-      const event = this.store.event(m, v.id, v.who, live.events)
+      const event = this.store.event(m, v.id, v.who, live.events, ws.deserializeAttachment().ip)
       if (event) this.link(event)
-      const next = this.store.next()
-      if (next) return this.ctx.storage.setAlarm(next)
+      return this.schedule()
     }
     if (m.type !== "state" || (!link && typeof m.id !== "number" && typeof m.id !== "string"))
       return
@@ -338,10 +349,17 @@ export class Share extends DurableObject<Env> {
     const { change, ...reply } = { change: undefined, ...result }
     send(ws, { ...reply, type: "state.result", id: m.id })
     if (change) {
-      if (change.scope === "shared") this.link(change)
+      if (!link && change.scope === "shared") this.link(change)
       this.each((s, id) => {
         if (s !== ws && (change.scope === "shared" || id === v.id)) send(s, change)
       })
+      if (v.who === "anonymous" || link) return this.schedule()
     }
+  }
+  private async schedule() {
+    const next = this.store.next()
+    if (!next) return
+    const current = await this.ctx.storage.getAlarm()
+    if (!current || next < current) await this.ctx.storage.setAlarm(next)
   }
 }

@@ -185,6 +185,7 @@ test("mine, shared, limits, attribution, link conflict resolution and reconnect 
   assert.equal((await state(a, { op: "delete" })).rev, 0)
   assert.equal((await state(a, { op: "set", value: "a".repeat(256 * 1024) })).ok, false)
   assert.equal((await state(a, { op: "set", key: "a".repeat(201), value: 1 })).ok, false)
+  await state(a, { scope: "mine", op: "delete" })
   const value = "b".repeat(256 * 1024 - 2)
   for (let i = 0; i < 9; i++)
     assert.equal((await state(a, { scope: "mine", key: "ls:" + i, op: "set", value })).ok, i < 8)
@@ -234,22 +235,29 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
   const next = await x.link("solo")
   assert.equal((await next.next("event")).seq, 61)
 })
-test("the 1000-event backlog counts dropped rows and replays the retained range", async (t) => {
+test("anonymous share and address limits protect the signed backlog", async (t) => {
   const x = await local(t),
-    { base } = await x.setup("overflow", { visibility: "public", people: {} })
+    { base } = await x.setup("overflow", { visibility: "public" })
   await x.publish("overflow")
-  for (let n = 0; n < 17; n++) {
-    const viewer = await x.guest(base, "")
+  const signed = await x.guest(base, await x.login("overflow"))
+  emit(signed, -1)
+  await state(signed, { op: "get" })
+  for (let n = 0; n < 7; n++) {
+    const viewer = await x.guest(base, "", `192.0.2.${n < 3 ? 1 : n}`)
     await viewer.next("hello")
-    for (let i = 0; i < 60; i++) viewer.send({ type: "event", name: "pick", data: n * 60 + i })
+    for (let i = 0; i < 60; i++) emit(viewer, n * 60 + i)
     await state(viewer, { op: "get" })
     viewer.close()
   }
   const link = await x.link("overflow")
-  assert.equal((await link.next("presence")).dropped, 20)
+  assert.equal((await link.next("presence")).dropped, 50)
   const events = link.queue.filter((m) => m.type === "event")
-  assert.equal(events.length, 1000)
-  assert.ok(events.every((event, index) => event.data === 20 + index))
+  assert.equal(events.length, 251)
+  assert.equal(events[0].who, email)
+  assert.deepEqual(
+    events.slice(1).map((e) => e.data.n),
+    Array.from({ length: 250 }, (_, i) => (i < 70 ? i + 50 : i + 110)),
+  )
 })
 
 test("upgrades enforce origin and one-use link signatures", async (t) => {
@@ -337,4 +345,82 @@ test("link requests require JSON or form and same origin, and group IPv6 by /64"
   await ask(x.origin, "application/x-www-form-urlencoded", "2001:db8:0:1::1")
   await until(() => x.mail.length)
   assert.equal(x.mail.length, 1)
+})
+async function clock(t) {
+  const x = await local(t),
+    { base } = await x.setup("clock"),
+    start = Date.now()
+  return async (ms, ...steps) =>
+    (
+      await x.fetch(base, {
+        method: "POST",
+        headers: { "test-store": "1" },
+        body: JSON.stringify({ at: start + ms, steps }),
+      })
+    ).json()
+}
+test("sliding event and state windows survive device rotation", async (t) => {
+  const run = await clock(t),
+    events = { op: "event", count: 40 },
+    read = { op: "get", count: 200 }
+  const counts = (r) => r.results.map((s) => s.accepted)
+  assert.deepEqual(counts(await run(0, events, read)), [40, 200])
+  assert.deepEqual(counts(await run(30000, events, read)), [20, 100])
+  assert.deepEqual(counts(await run(59999, events, read)), [0, 0])
+  const next = await run(60000, events, read)
+  assert.deepEqual(counts(next), [40, 200])
+  assert.equal(next.burst[0].count, 60)
+  assert.deepEqual(
+    counts(
+      await run(61000, ...[1, 2, 3, 4].map((n) => ({ ...read, count: 300, viewer: "d." + n }))),
+    ),
+    [300, 300, 300, 0],
+  )
+})
+test("viewer budgets, oldest device eviction, expiry, and shared tombstone acknowledgment", async (t) => {
+  const run = await clock(t),
+    guest = { viewer: email, distinct: true },
+    device = { viewer: "d.first", distinct: true },
+    shared = { scope: "shared", link: true, rev: 1000, distinct: true },
+    day = 86400000
+  let r = await run(0, { ...guest, count: 300 }, { ...device, count: 101 })
+  assert.deepEqual(
+    r.results.map((s) => s.accepted),
+    [300, 100],
+  )
+  r = await run(
+    61000,
+    { ...guest, key: "next", count: 201 },
+    { ...shared, count: 5000 },
+    { ...shared, op: "delete", count: 2, rev: 7000 },
+    { ...shared, key: "new", rev: 8000 },
+  )
+  assert.deepEqual(
+    r.results.map((s) => s.accepted),
+    [200, 5000, 2, 0],
+  )
+  assert.equal(r.snapshot, 5000)
+  const full = "x".repeat(256 * 1024 - 2)
+  r = await run(62000, { viewer: "d.large", value: full }, { viewer: "d.large", key: "second" })
+  assert.deepEqual(
+    r.results.map((s) => s.accepted),
+    [1, 0],
+  )
+  for (let i = 0; i < 32; i++) await run(63000 + i, { viewer: "d.new" + i, value: full })
+  r = await run(64000, { viewer: "d.large", op: "get" }, { viewer: "d.new31", op: "get" })
+  assert.equal(r.results[0].rev, 0)
+  assert.ok(r.results[1].rev > 0)
+  r = await run(31 * day, { viewer: "d.new31", op: "get" }, { ...guest, op: "get" })
+  assert.equal(r.results[0].rev, 0)
+  assert.ok(r.results[1].rev > 0)
+  assert.equal(r.snapshot, 4998)
+})
+test("edge deletes persist until acknowledged and then age out", async (t) => {
+  const run = await clock(t),
+    write = { scope: "shared", viewer: email },
+    month = 31 * 86400000
+  await run(0, write, { ...write, op: "delete" })
+  assert.equal((await run(month, { op: "ack", rev: 1 })).snapshot, 1)
+  assert.equal((await run(2 * month, { op: "ack", rev: 2 })).snapshot, 1)
+  assert.equal((await run(3 * month)).snapshot, 0)
 })
