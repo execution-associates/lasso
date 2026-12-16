@@ -52,9 +52,11 @@ type Input = {
   resend?: string
 }
 const select = "SELECT *,page_id AS id FROM shares"
-const base = (r: Row) => `https://${r.host}/${r.host.startsWith("share.") ? r.slug + "/" : ""}`
+const base = (r: Pick<Row, "host" | "slug">) =>
+  `https://${r.host}/${r.host.startsWith("share.") ? r.slug + "/" : ""}`
 const config = (r: Row) => JSON.parse(r.config) as Config
 type Proposal = {
+  slug: string | null
   ask: string
   page: string
   page_id: string
@@ -66,11 +68,9 @@ type Proposal = {
   superseded: number
 }
 const location = (s: Source) => JSON.stringify([s.host ?? null, s.path, !!s.folder])
-const clean = (value: unknown) =>
-  (typeof value === "string" ? value : "")
-    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")
-    .trim()
-    .slice(0, 160)
+const plain = (value: unknown) =>
+  (typeof value === "string" ? value : "").replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").trim()
+const clean = (value: unknown) => plain(value).slice(0, 160)
 const titleOf = (s: Partial<Source> | null, fallback = "Page") =>
   clean(s?.title) ||
   clean(typeof s?.path === "string" ? s.path.split("/").filter(Boolean).at(-1) : "") ||
@@ -416,6 +416,7 @@ export class Shares {
           selected.zone +
           " and check the host in Settings › Cloudflare.",
       )
+    const slug = old?.slug ?? approval?.slug ?? crypto.randomUUID()
     if (
       asker &&
       (!old ||
@@ -430,7 +431,33 @@ export class Shares {
         (!old && c.host !== selected.host))
     ) {
       const { entries, total, skipped } = await inventory(this.call, source)
-      const why = `Publish the current files at approval time from ${JSON.stringify(source.path)} on ${JSON.stringify(source.host ?? "this machine")} to account ${c.account}. Currently ${entries.length} files, ${total} bytes. Skipped ${skipped.length ? JSON.stringify(skipped) : "nothing"}. Anonymous edits ${c.anonymousWrite ? "on" : "off"}. Anonymous session delivery ${c.pushAnonymous ? "on" : "off"}. ${c.visibility === "public" ? "Anyone with the link can view and send events." : "Visibility is " + c.visibility + "."} ${c.anonymousWrite ? "Strangers can change shared data." : ""} ${c.pushAnonymous ? "Anonymous events can enter the session." : ""} ${mail.length ? "Invite by email: " + mail.join(", ") : "No invitations."} Access: ${JSON.stringify(c.people)}. ${source.folder ? "Review the current folder for private files before approving." : ""}`
+      const account = (await this.accounts.list()).find((a) => a.id === c.account)
+      const size =
+        total >= 1_000_000
+          ? `${(total / 1_000_000).toFixed(1)} MB`
+          : `${Math.max(1, Math.ceil(total / 1000))} KB`
+      const why = [
+        `Publish ${entries.length} ${entries.length === 1 ? "file" : "files"} (${size}) from ${source.folder ? "the folder " : ""}“${plain(source.path)}” on ${plain(source.host) || "this machine"}.`,
+        `The link will be ${base({ host: c.host, slug })} on the Cloudflare account “${plain(account?.label) || "Shared Pages"}”.`,
+        c.visibility === "private"
+          ? "Only you can open this Page in lasso."
+          : c.visibility === "public"
+            ? "Anyone with the link can view the Page and send events."
+            : "Only invited people can open the link.",
+        ...(c.visibility === "private"
+          ? []
+          : Object.entries(c.people).map(([email, role]) => `${email} can ${role}.`)),
+        mail.length ? `Lasso will email ${mail.join(", ")}.` : "No one will get an email.",
+        c.visibility === "public" && c.anonymousWrite && "Anyone can change or delete shared data.",
+        c.visibility === "public" &&
+          c.pushAnonymous &&
+          "Anyone can send text directly to the agent’s session.",
+        skipped.length
+          ? `Lasso will skip ${skipped.map((name) => `“${plain(name)}”`).join(", ")}.`
+          : "No files will be skipped.",
+      ]
+        .filter(Boolean)
+        .join("\n")
       if (why.length > 7900) throw new ActionError("Invite fewer people at once.")
       const { ask } = await this.asks.create(asker, {
         question: `Share ${titleOf(source)} on ${c.host}?`,
@@ -448,7 +475,7 @@ export class Shares {
           id,
         )
         await this.db.run(
-          "INSERT INTO share_requests(ask,page,page_id,config,prior,source,owner_ref,local_setup) VALUES (?,?,?,?,?,?,?,?)",
+          "INSERT INTO share_requests(ask,page,page_id,config,prior,source,owner_ref,local_setup,slug) VALUES (?,?,?,?,?,?,?,?,?)",
           ask.id,
           page,
           id,
@@ -457,12 +484,12 @@ export class Shares {
           JSON.stringify(source),
           owner,
           local ? 1 : 0,
+          slug,
         )
       })
       return { ask_id: ask.id }
     }
-    const slug = old?.slug ?? crypto.randomUUID(),
-      generation = crypto.randomUUID()
+    const generation = crypto.randomUUID()
     await this.serial(c.account, () =>
       this.db.tx(async () => {
         if (

@@ -224,6 +224,7 @@ const steps: readonly string[] = [
  CREATE INDEX page_event_share ON page_events(share_slug,state);
  CREATE TABLE share_failures(page TEXT,page_id TEXT,reason TEXT NOT NULL,PRIMARY KEY(page,page_id));`,
   `ALTER TABLE shares ADD COLUMN local_setup INTEGER DEFAULT 0;`,
+  `ALTER TABLE share_requests ADD COLUMN slug TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

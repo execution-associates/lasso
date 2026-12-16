@@ -243,6 +243,12 @@ test("Page actions gate each widening and the Access listener cannot provision a
   const ask = await asks.get(first)
   expect(ask.why).toContain(dir)
   expect(ask.why).toContain("2 files")
+  expect(ask.why).toMatch(/\d+ KB/)
+  expect(ask.why).toContain("this machine")
+  expect(ask.why).toContain("Access")
+  expect(ask.why).not.toContain("a".repeat(32))
+  expect(ask.why).not.toContain("approval time")
+  expect(ask.why).not.toContain("delete shared data")
   expect(ask.why).toContain("credentials-test.json")
   expect(ask.why).toContain("id_ed25519.pub")
   expect(await act("list_shares")).toEqual([])
@@ -260,6 +266,9 @@ test("Page actions gate each widening and the Access listener cannot provision a
     await shares.drain()
   }
   const next = await propose({ visibility: "people", people: { [email]: "view" } })
+  const invitation = (await asks.get(next)).why!
+  expect(invitation).toContain(`${email} can view`)
+  expect(invitation).toContain(`email ${email}`)
   await asks.drop(next)
   await shares.tick()
   await shares.drain()
@@ -268,6 +277,19 @@ test("Page actions gate each widening and the Access listener cannot provision a
   await approve(next)
   expect(await mail()).toHaveLength(1)
   expect(await act("list_shares")).toHaveLength(1)
+  expect(invitation).toContain((await shares.all())[0]!.url)
+  const publicAsk = await asks.get(
+    await propose({
+      visibility: "public",
+      people: { [email]: "edit" },
+      anonymousWrite: true,
+      pushAnonymous: true,
+    }),
+  )
+  expect(publicAsk.why).toContain("Anyone with the link")
+  expect(publicAsk.why).toContain(`${email} can edit`)
+  expect(publicAsk.why).toContain("delete shared data")
+  expect(publicAsk.why).toContain("agent’s session")
   for (const input of [
     { visibility: "public" },
     { people: { [email]: "edit" } },
