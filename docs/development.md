@@ -899,7 +899,7 @@ mise run mobile:test       # the UI tests (mobile/ios/UITests) on that simulator
 LASSO_TEST_SERVER=<tailnet address> mise run mobile:test   # also opens a real lasso (mise run dev serves one)
 mise run mobile:release    # build, sign, upload to TestFlight, wait until Apple has processed it
 mobile/scripts/publish-ios.sh --no-upload   # a signed archive only
-mobile/scripts/publish-ios.sh builds        # the app's recent builds and their state
+mobile/scripts/publish-ios.sh builds        # recent builds, their state, and which TestFlight groups have the newest
 ```
 
 Capacitor's packages and `cap sync` run on the Mac, which builds: the sync

@@ -4,7 +4,7 @@
 # process it. Testers in the app's internal TestFlight group get it from there.
 #
 #   mobile/scripts/publish-ios.sh [--no-upload]     (mise run mobile:release)
-#   mobile/scripts/publish-ios.sh builds            the app's recent builds and their state
+#   mobile/scripts/publish-ios.sh builds            recent builds, their state, and which TestFlight groups have the newest
 #   mobile/scripts/publish-ios.sh wait <build>      wait until Apple has processed that build
 #
 # The version is package.json's; the build number is the UTC time
@@ -39,7 +39,7 @@ wait_for() {
 
 UPLOAD=1
 case "${1:-}" in
-  builds) asc builds "$BUNDLE_ID"; exit ;;
+  builds) asc builds "$BUNDLE_ID"; asc groups "$BUNDLE_ID"; exit ;;
   wait) wait_for "${2:?usage: publish-ios.sh wait <build>}"; exit ;;
   --no-upload) UPLOAD=0 ;;
   "") ;;

@@ -15,6 +15,7 @@ or the token, and every request is a GET.
   asc.py bundle-id BUNDLE_ID       is this bundle id registered?
   asc.py app BUNDLE_ID             is there an app record for this bundle id?
   asc.py builds BUNDLE_ID          recent builds of that app and their processing state
+  asc.py groups BUNDLE_ID          its TestFlight groups, and whether the newest build is in each
 
 Prints one line: "OK <detail>" or "FAIL <kind> <detail>". Exit status: 0 ok,
 10 key rejected or not set, 11 Program License Agreement not accepted,
@@ -100,6 +101,26 @@ def main() -> None:
         if not hit:
             done(21, "FAIL no-bundle-id", f"{arg} is not registered")
         done(0, "OK", f"{hit[0]['attributes']['identifier']} registered ({hit[0]['attributes'].get('name')})")
+    elif cmd == "groups" and arg:
+        d = get("/v1/apps", {"filter[bundleId]": arg})
+        if not d["data"]:
+            done(20, "FAIL no-app", f"no app record for {arg}")
+        app_id = d["data"][0]["id"]
+        newest = get("/v1/builds", {"filter[app]": app_id, "sort": "-uploadedDate", "limit": 1})["data"]
+        groups = get(f"/v1/apps/{app_id}/betaGroups", {"limit": 50})["data"]
+        rows = []
+        for g in groups:
+            a = g["attributes"]
+            has = ""
+            if newest:
+                ids = {b["id"] for b in get(f"/v1/betaGroups/{g['id']}/builds", {"limit": 200})["data"]}
+                has = ", newest build in it" if newest[0]["id"] in ids else ", newest build NOT in it"
+            testers = len(get(f"/v1/betaGroups/{g['id']}/betaTesters", {"limit": 200})["data"])
+            rows.append(
+                f"{a.get('name')} ({'internal' if a.get('isInternalGroup') else 'external'}"
+                f"{', automatic' if a.get('hasAccessToAllBuilds') else ''}, {testers} tester(s){has})"
+            )
+        done(0, "OK", "; ".join(rows) or "no TestFlight groups")
     elif cmd in ("app", "builds") and arg:
         d = get("/v1/apps", {"filter[bundleId]": arg, "fields[apps]": "name,bundleId,sku"})
         if not d["data"]:
