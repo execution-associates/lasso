@@ -565,7 +565,7 @@ export function inboxAskTools(deps: Pick<AgentAskDeps, "asks">): ReadonlyArray<T
     {
       name: "agent_ask_list",
       description:
-        "Every agent's asks as the person's Inbox holds them (ask_user from any agent or session), not only yours: open (the default, oldest first, with dismissals still inside their undo) or closed (settled in the last days, newest first). Bots' asks are chat_ask_list's.",
+        "Every agent's filed asks (ask_user from any agent or session), not only yours: the Inbox's asks beside bots' (chat_ask_list); blocked agents' dialogs with no ask are list_agents'. open (the default, oldest first, with dismissals still inside their undo) or closed (settled in the last days, newest first).",
       inputSchema: {
         type: "object",
         properties: {

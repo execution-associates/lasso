@@ -574,9 +574,9 @@ test("the person's /mcp tools list, answer, drop and reopen every agent's asks, 
     "answered",
   )
   expect((await deps.asks.statusOf({ address: "t1", title: "One" }, a.ask.id)).choice).toBe("y")
-  expect((await run("agent_ask_answer", { ask_id: b.ask.id, other: "the left one" })).ask.state).toBe(
-    "answered",
-  )
+  expect(
+    (await run("agent_ask_answer", { ask_id: b.ask.id, other: "the left one" })).ask.state,
+  ).toBe("answered")
   // Neither or both of choice and other is refused.
   expect((await run("agent_ask_answer", { ask_id: c.ask.id })).isError).toBe(true)
 
