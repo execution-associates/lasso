@@ -42,6 +42,9 @@ export const EdgeBack = Mount.makeStream("EdgeBack", {}, (node: HTMLElement) =>
           let by = 0
           let page: HTMLElement | null = null
           let back: HTMLElement | undefined
+          // The touch's own target: iOS keeps sending its moves there even
+          // after a redraw (a terminal's rows) takes it out of the stage.
+          let held: EventTarget | null = null
           const line = () => Math.min(120, node.offsetWidth * 0.3)
           const show = (dx: number) => {
             if (page === null) return
@@ -53,15 +56,24 @@ export const EdgeBack = Mount.makeStream("EdgeBack", {}, (node: HTMLElement) =>
               if (one.identifier === touch) return one
             return undefined
           }
+          const release = () => {
+            held?.removeEventListener("touchmove", move as EventListener)
+            held?.removeEventListener("touchend", end as EventListener)
+            held?.removeEventListener("touchcancel", cancel as EventListener)
+            held = null
+            state = "none"
+          }
           const reset = () => {
             if (page !== null) {
               page.style.transition = settle
               show(0)
             }
-            state = "none"
+            release()
           }
           const start = (event: TouchEvent) => {
-            if (state === "drag" || event.touches.length !== 1) return
+            // A gesture whose end never came is over.
+            if (state !== "none") reset()
+            if (event.touches.length !== 1 || event.target === null) return
             const finger = event.changedTouches[0]!
             if (finger.clientX > edge) return
             if (!window.matchMedia(phone).matches || !standalone() || android()) return
@@ -73,14 +85,18 @@ export const EdgeBack = Mount.makeStream("EdgeBack", {}, (node: HTMLElement) =>
             x0 = finger.clientX
             y0 = finger.clientY
             page.style.transition = ""
+            held = event.target
+            held.addEventListener("touchmove", move as EventListener, { passive: false })
+            held.addEventListener("touchend", end as EventListener)
+            held.addEventListener("touchcancel", cancel as EventListener)
           }
-          const move = (event: TouchEvent) => {
+          function move(event: TouchEvent) {
             const finger = find(event)
             if (finger === undefined || state === "none") return
             const dx = finger.clientX - x0
             const dy = finger.clientY - y0
             if (state === "maybe") {
-              if (Math.abs(dy) > slop && Math.abs(dy) > Math.abs(dx)) state = "none"
+              if (Math.abs(dy) > slop && Math.abs(dy) > Math.abs(dx)) return release()
               else if (dx > slop && dx > Math.abs(dy) * 1.5) state = "drag"
             }
             if (state === "drag") {
@@ -88,35 +104,27 @@ export const EdgeBack = Mount.makeStream("EdgeBack", {}, (node: HTMLElement) =>
               show(dx - slop)
             }
           }
-          const end = (event: TouchEvent) => {
+          function end(event: TouchEvent) {
             if (find(event) === undefined) return
-            if (state !== "drag") {
-              state = "none"
-              return
-            }
+            if (state !== "drag") return release()
             if (event.cancelable) event.preventDefault()
             if (by < line() || back === undefined || !back.isConnected) return reset()
-            // The next page takes the stage from where it is; its own motion plays.
+            // The page comes back at once; the next page's own motion plays.
             if (page !== null) {
               page.style.transition = ""
               show(0)
             }
-            state = "none"
+            release()
             back.click()
           }
-          const cancel = (event: TouchEvent) => {
+          function cancel(event: TouchEvent) {
             if (find(event) !== undefined && state !== "none") reset()
           }
           // Capture: a terminal or a carousel under the edge does not get to keep the touch.
           node.addEventListener("touchstart", start, { passive: true, capture: true })
-          node.addEventListener("touchmove", move, { passive: false, capture: true })
-          node.addEventListener("touchend", end, { capture: true })
-          node.addEventListener("touchcancel", cancel, { capture: true })
           return () => {
             node.removeEventListener("touchstart", start, { capture: true })
-            node.removeEventListener("touchmove", move, { capture: true })
-            node.removeEventListener("touchend", end, { capture: true })
-            node.removeEventListener("touchcancel", cancel, { capture: true })
+            release()
             if (page !== null) page.style.transform = ""
           }
         }),
