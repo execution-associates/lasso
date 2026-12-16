@@ -20,7 +20,12 @@
 // `chat-queue`), so a restart keeps it; the queue of a terminal that is gone
 // is dropped.
 import type { Db } from "@lasso/chat-server/pg"
-import { isOmpAgent, onlyBackgroundShells, type QueuedMessage, type Terminal } from "@lasso/protocol"
+import {
+  isOmpAgent,
+  onlyBackgroundShells,
+  type QueuedMessage,
+  type Terminal,
+} from "@lasso/protocol"
 
 type Queues = Record<string, ReadonlyArray<QueuedMessage>>
 

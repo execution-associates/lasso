@@ -2956,9 +2956,13 @@ export const App = Html.component({
         if (action === "clear") return $.set(status === "ok" && !text ? done : conflict())
         if (status === "unavailable")
           return $.set(
-            notice(done, "Chat couldn't read the terminal prompt. Check Terminal for unsent text.", {
-              error: true,
-            }),
+            notice(
+              done,
+              "Chat couldn't read the terminal prompt. Check Terminal for unsent text.",
+              {
+                error: true,
+              },
+            ),
           )
         if (status !== "ok" || (text && current && text !== current)) return $.set(conflict())
         if (!text) return $.set(done)
