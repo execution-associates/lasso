@@ -105,7 +105,7 @@ export const CloudflarePanel = Html.component({
     token: S,
     id: S,
     label: S,
-    busy: Schema.Boolean,
+    busy: S,
     error: S,
     choices: Choices,
     reports: Schema.Record(S, Report),
@@ -121,7 +121,7 @@ export const CloudflarePanel = Html.component({
       label: "",
       token: "",
       error: "",
-      busy: true,
+      busy: "initial",
       choices: [],
       reports: {},
     }).run(Run.make({ ...empty, action: "load" })),
@@ -132,7 +132,7 @@ export const CloudflarePanel = Html.component({
         accounts,
         local,
         hosts,
-        busy: false,
+        busy: "",
         choices: [],
         token: "",
         id: "",
@@ -142,14 +142,14 @@ export const CloudflarePanel = Html.component({
     Found: ($, { choices }) =>
       $.evolve({
         choices,
-        busy: false,
+        busy: "",
         id: choices[0]?.id ?? "",
         label: choices[0]?.name ?? "",
         error: choices.length ? "" : "This token sees no accounts. Grant Account Settings Read.",
       }),
     Checked: ($, { id, report }) =>
-      $.evolve({ busy: false, reports: { ...$.model.reports, [id]: report } }),
-    Failed: ($, { error }) => $.evolve({ error, busy: false }),
+      $.evolve({ busy: "", reports: { ...$.model.reports, [id]: report } }),
+    Failed: ($, { error }) => $.evolve({ error, busy: "" }),
     Edit: ($, { field, value }) =>
       $.evolve({
         [field]: value,
@@ -161,7 +161,7 @@ export const CloudflarePanel = Html.component({
       }),
     Submit: ($, { action, id, host }) => {
       if ($.model.busy) return $.model
-      return $.evolve({ busy: true, error: "" }).run(
+      return $.evolve({ busy: action + (host ?? id ?? ""), error: "" }).run(
         Run.make({
           action,
           id: id ?? $.model.id,
@@ -182,36 +182,32 @@ export const CloudflarePanel = Html.component({
         h,
         { title: "Cloudflare", description: "Accounts for shared Pages and Access." },
         m.error && h.p.class("text-13 text-bad").attr("role", "alert").children(m.error),
-        m.busy && h.p.class("text-12 text-muted").children("Checking Cloudflare…"),
+        m.busy === "initial" && h.p.class("text-12 text-muted").children("Checking Cloudflare…"),
         m.local === false &&
           !m.busy &&
           h.p.class("text-13 text-muted").children("Open lasso locally to manage accounts."),
         ...m.accounts.map((a) => {
           const report = m.reports[a.id]
           return h.div.class("flex flex-col gap-2 border-b border-line pb-3").children(
-            h.div
-              .class("flex flex-wrap items-center gap-2")
-              .children(
-                h.div
-                  .class("mr-auto min-w-0")
-                  .children(
-                    h.h3
-                      .class("text-13 font-medium text-strong")
-                      .children(a.label, a.access ? " · Access" : ""),
-                    h.p.class("font-mono text-12 text-muted wrap-anywhere").children(a.id),
-                  ),
-                m.local &&
-                  Button(h, { label: "Check permissions", pending: m.busy }).on(
-                    "click",
-                    M.Submit({ action: "inspect", id: a.id }),
-                  ),
-                m.local &&
-                  !a.access &&
-                  Button(h, { label: "Remove", kind: "quiet", pending: m.busy }).on(
-                    "click",
-                    M.Submit({ action: "remove", id: a.id }),
-                  ),
-              ),
+            h.div.class("flex flex-wrap items-center gap-2").children(
+              h.div
+                .class("mr-auto min-w-0")
+                .children(
+                  h.h3
+                    .class("text-13 font-medium text-strong")
+                    .children(a.label, a.access ? " · Access" : ""),
+                  h.p.class("font-mono text-12 text-muted wrap-anywhere").children(a.id),
+                ),
+              m.local &&
+                Button(h, { label: "Check permissions", pending: m.busy === "inspect" + a.id })
+                  .disabled(!!m.busy)
+                  .on("click", M.Submit({ action: "inspect", id: a.id })),
+              m.local &&
+                !a.access &&
+                Button(h, { label: "Remove", kind: "quiet", pending: m.busy === "remove" + a.id })
+                  .disabled(!!m.busy)
+                  .on("click", M.Submit({ action: "remove", id: a.id })),
+            ),
             report?.warnings.map((text) => h.p.class("text-13 text-muted").children(text)) ?? [],
             report?.missing.map((text) => h.p.class("text-13 text-bad").children(text)) ?? [],
             report?.zones.map((zone) => {
@@ -224,8 +220,10 @@ export const CloudflarePanel = Html.component({
                 ),
                 Button(h, {
                   label: m.hosts.includes(host) ? "Update Worker" : "Set up Worker",
-                  pending: m.busy || !!report.missing.length || !!zone.missing.length,
-                }).on("click", M.Submit({ action: "setup", id: a.id, host })),
+                  pending: m.busy === "setup" + host,
+                })
+                  .disabled(!!m.busy || !!report.missing.length || !!zone.missing.length)
+                  .on("click", M.Submit({ action: "setup", id: a.id, host })),
               )
             }) ?? [],
           )
@@ -269,9 +267,9 @@ export const CloudflarePanel = Html.component({
                 Button(h, {
                   kind: "primary",
                   type: "submit",
-                  pending: m.busy || !m.token,
+                  pending: m.busy === "save" || m.busy === "find",
                   label: m.choices.length ? "Save account" : "Find accounts",
-                }),
+                }).disabled(!!m.busy || !m.token.trim()),
               ),
             ),
       ),
@@ -280,10 +278,9 @@ export const CloudflarePanel = Html.component({
         {
           title: "Shared Pages",
           actions: [
-            Button(h, { kind: "quiet", label: "Refresh", pending: m.busy }).on(
-              "click",
-              M.Submit({ action: "load" }),
-            ),
+            Button(h, { kind: "quiet", label: "Refresh", pending: m.busy === "load" })
+              .disabled(!!m.busy)
+              .on("click", M.Submit({ action: "load" })),
           ],
         },
         m.local !== null &&
@@ -327,15 +324,17 @@ export const CloudflarePanel = Html.component({
               Button(h, {
                 kind: "danger",
                 label: r.status === "deleting" ? "Forget it here" : "Unshare",
-                pending: m.busy,
-              }).on(
-                "click",
-                M.Submit({
-                  action: r.status === "deleting" ? "forget" : "unshare",
-                  id: r.id,
-                  host: r.slug,
-                }),
-              ),
+                pending: m.busy === (r.status === "deleting" ? "forget" : "unshare") + r.slug,
+              })
+                .disabled(!!m.busy)
+                .on(
+                  "click",
+                  M.Submit({
+                    action: r.status === "deleting" ? "forget" : "unshare",
+                    id: r.id,
+                    host: r.slug,
+                  }),
+                ),
             ),
         ),
       ),

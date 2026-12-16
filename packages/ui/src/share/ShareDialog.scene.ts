@@ -22,6 +22,22 @@ describe("Share Page", () => {
       s.expect(Locator.text("Settings › Cloudflare")).toExist()
     }),
   )
+  it.effect("explains why invitations are disabled without a sender", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShareDialog, props)
+      s.click(button("Share")).resolve(
+        loadShares,
+        ShareMessage.Loaded({ data: { ...ready, hosts: [{ ...host, sender: null }] } }),
+      )
+      s.click(button("People"))
+      s.expect(button("Invite")).toBeDisabled()
+      s.expect(
+        Locator.text(
+          "This host can’t send invitations. Enable Email Sending and verify DNS in Cloudflare.",
+        ),
+      ).toExist()
+    }),
+  )
   it.effect("public sharing starts with both stranger permissions off", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, props)
@@ -66,6 +82,8 @@ describe("Share Page", () => {
       s.expect(Locator.text("edit · Opened")).toExist()
       s.expect(button("Sign everyone out")).toExist()
       s.click(button("Remove")).expectExact(loadShares)
+      s.expect(button("Remove")).toHaveAttribute("aria-busy", "true")
+      s.expect(button("Save changes")).toBeDisabled()
       assert.deepEqual(
         (s.pending[0]!.command.args as { config: { people: object } }).config.people,
         {},

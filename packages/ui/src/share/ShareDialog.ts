@@ -113,7 +113,7 @@ export const ShareDialog = Html.component({
   restore: false,
   model: Schema.Struct({
     open: B,
-    busy: B,
+    busy: S,
     error: S,
     copied: B,
     email: S,
@@ -126,7 +126,7 @@ export const ShareDialog = Html.component({
   init: ($) =>
     $.set({
       open: false,
-      busy: false,
+      busy: "",
       error: "",
       copied: false,
       email: "",
@@ -167,7 +167,7 @@ export const ShareDialog = Html.component({
     Open: ($) =>
       $.evolve({
         open: true,
-        busy: true,
+        busy: "load",
         error: "",
         data: null,
         copied: false,
@@ -177,13 +177,13 @@ export const ShareDialog = Html.component({
         loadShares.make({ page: $.props.page, id: $.props.id, action: "load", config: blank }),
       ),
     Close: ($) => $.evolve({ open: false }),
-    Fail: ($, { error }) => $.evolve({ busy: false, error }),
+    Fail: ($, { error }) => $.evolve({ busy: "", error }),
     Loaded: ($, { data }) => {
       const current = data.shares.find((r) => r.id === $.props.id),
         host = data.hosts.find((h) => !h.slug)
       return $.evolve({
         data,
-        busy: false,
+        busy: "",
         email: "",
         subdomain: "",
         draft: current ?? { ...blank, account: host?.account ?? "", host: host?.host ?? "" },
@@ -221,7 +221,7 @@ export const ShareDialog = Html.component({
         people,
         host: subdomain.trim() ? subdomain.trim().toLowerCase() + "." + zone : draft.host,
       }
-      return $.evolve({ busy: true, error: "" }).run(
+      return $.evolve({ busy: action + (email ?? ""), error: "" }).run(
         loadShares.make({
           page: $.props.page,
           id: $.props.id,
@@ -232,8 +232,8 @@ export const ShareDialog = Html.component({
         }),
       )
     },
-    Copy: ($, { url }) => $.run(Copy.make({ url })),
-    Copied: ($) => $.evolve({ copied: true }),
+    Copy: ($, { url }) => $.evolve({ busy: "copy" }).run(Copy.make({ url })),
+    Copied: ($) => $.evolve({ copied: true, busy: "" }),
   },
   subscriptions: () => [
     Subscription.make("share-presence", "4 seconds", (every) =>
@@ -246,7 +246,7 @@ export const ShareDialog = Html.component({
   view: (h, m) => {
     const { draft: d, data } = m,
       current = data?.shares.find((r) => r.id === h.props.id),
-      busy = m.busy || current?.status === "deleting",
+      busy = !!m.busy || current?.status === "deleting",
       hosts = data?.hosts.filter((h) => !h.slug) ?? [],
       selected = data?.hosts.find((h) => h.host === d.host)
     const note = (text: string) => h.p.class("text-12 text-muted").children(text)
@@ -293,43 +293,41 @@ export const ShareDialog = Html.component({
                       )
                   : h.div.class("flex min-w-0 flex-col gap-4").children(
                       current
-                        ? h.div
-                            .class("flex flex-col gap-2")
-                            .children(
-                              h.div
-                                .class("flex items-center gap-2")
-                                .children(
-                                  h.input
-                                    .class(fieldClass())
-                                    .attr("aria-label", "Page link")
-                                    .attr("readonly", "")
-                                    .value(current.url),
-                                  Button(h, { label: m.copied ? "Copied" : "Copy link" }).on(
-                                    "click",
-                                    M.Copy({ url: current.url }),
-                                  ),
-                                ),
-                              current.skipped?.length
-                                ? note("Skipped · " + current.skipped.join(", "))
-                                : false,
-                              note(
-                                [
-                                  current.status === "deleting"
-                                    ? "Unsharing…"
-                                    : current.status === "live"
-                                      ? "Published"
-                                      : current.status === "failed"
-                                        ? "Publish failed"
-                                        : "Publishing…",
-                                  current.viewers.length
-                                    ? "Viewing now · " + current.viewers.join(", ")
-                                    : "No viewers",
-                                  current.held ? `${current.held} anonymous events held` : "",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · "),
-                              ),
-                            )
+                        ? h.div.class("flex flex-col gap-2").children(
+                            h.div.class("flex items-center gap-2").children(
+                              h.input
+                                .class(fieldClass())
+                                .attr("aria-label", "Page link")
+                                .attr("readonly", "")
+                                .value(current.url),
+                              Button(h, {
+                                label: m.copied ? "Copied" : "Copy link",
+                                pending: m.busy === "copy",
+                              })
+                                .disabled(!!m.busy)
+                                .on("click", M.Copy({ url: current.url })),
+                            ),
+                            current.skipped?.length
+                              ? note("Skipped · " + current.skipped.join(", "))
+                              : false,
+                            note(
+                              [
+                                current.status === "deleting"
+                                  ? "Unsharing…"
+                                  : current.status === "live"
+                                    ? "Published"
+                                    : current.status === "failed"
+                                      ? "Publish failed"
+                                      : "Publishing…",
+                                current.viewers.length
+                                  ? "Viewing now · " + current.viewers.join(", ")
+                                  : "No viewers",
+                                current.held ? `${current.held} anonymous events held` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · "),
+                            ),
+                          )
                         : h.div.class("flex flex-col gap-2").children(
                             h.label.class("flex flex-col gap-1").children(
                               "Host",
@@ -394,7 +392,7 @@ export const ShareDialog = Html.component({
                           !selected?.sender &&
                             h.div.children(
                               note(
-                                "Enable a sending subdomain in Cloudflare Email Sending, verify DNS, then check the host.",
+                                "This host can’t send invitations. Enable Email Sending and verify DNS in Cloudflare.",
                               ),
                               settings,
                             ),
@@ -421,8 +419,8 @@ export const ShareDialog = Html.component({
                               Button(h, {
                                 label: "Invite",
                                 type: "submit",
-                                pending: busy || !selected?.sender,
-                              }),
+                                pending: m.busy === "invite",
+                              }).disabled(busy || !selected?.sender),
                             ),
                           Object.entries(d.people).map(([email, role]) =>
                             h.div.class("flex items-center gap-2").children(
@@ -433,12 +431,17 @@ export const ShareDialog = Html.component({
                               Button(h, {
                                 label: "Send again",
                                 kind: "quiet",
-                                pending: busy || !selected?.sender,
-                              }).on("click", M.Save({ action: "resend", email })),
-                              Button(h, { label: "Remove", kind: "quiet", pending: busy }).on(
-                                "click",
-                                M.Save({ action: "save", email }),
-                              ),
+                                pending: m.busy === "resend" + email,
+                              })
+                                .disabled(busy || !selected?.sender)
+                                .on("click", M.Save({ action: "resend", email })),
+                              Button(h, {
+                                label: "Remove",
+                                kind: "quiet",
+                                pending: m.busy === "save" + email,
+                              })
+                                .disabled(busy)
+                                .on("click", M.Save({ action: "save", email })),
                             ),
                           ),
                         ),
@@ -461,28 +464,35 @@ export const ShareDialog = Html.component({
                         .class("flex flex-wrap justify-end gap-2 border-t border-line pt-3")
                         .children(
                           current &&
-                            Button(h, { kind: "danger", label: "Unshare", pending: busy }).on(
-                              "click",
-                              save("remove"),
-                            ),
+                            Button(h, {
+                              kind: "danger",
+                              label: "Unshare",
+                              pending: m.busy === "remove",
+                            })
+                              .disabled(busy)
+                              .on("click", save("remove")),
                           current &&
                             Button(h, {
                               kind: "quiet",
                               label: "Sign everyone out",
-                              pending: busy,
-                            }).on("click", save("signout")),
+                              pending: m.busy === "signout",
+                            })
+                              .disabled(busy)
+                              .on("click", save("signout")),
                           Button(h, {
                             label:
                               current?.status === "deleting"
                                 ? "Unsharing…"
-                                : busy
+                                : m.busy === "save"
                                   ? "Saving…"
                                   : current
                                     ? "Save changes"
                                     : "Share",
                             kind: "primary",
-                            pending: busy,
-                          }).on("click", save("save")),
+                            pending: m.busy === "save",
+                          })
+                            .disabled(busy)
+                            .on("click", save("save")),
                         ),
                     ),
           ],
