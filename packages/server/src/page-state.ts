@@ -83,7 +83,7 @@ export class PageState {
         ON CONFLICT (page,page_id) DO UPDATE SET rev=page_state_revisions.rev+1 RETURNING rev)
         INSERT INTO page_state (page,page_id,scope,viewer,key,value,rev,at,"by")
         VALUES (?,?,?,?,?,?,(SELECT rev FROM next),?,?)
-        ON CONFLICT (page,page_id,scope,viewer,key) DO UPDATE SET value=excluded.value, rev=excluded.rev, at=excluded.at, "by"=excluded."by" RETURNING rev`,
+        ON CONFLICT (page,page_id,scope,viewer,key) DO UPDATE SET source='lasso',value=excluded.value, rev=excluded.rev, at=excluded.at, "by"=excluded."by" RETURNING rev`,
         at.page,
         at.id,
         ...args,
@@ -92,6 +92,13 @@ export class PageState {
         Date.now(),
         by,
       )
+      if (at.scope === "shared")
+        await this.db.run(
+          "DELETE FROM page_deletes WHERE page=? AND page_id=? AND key=?",
+          at.page,
+          at.id,
+          key,
+        )
       return row!.rev
     })
   }
@@ -99,15 +106,74 @@ export class PageState {
   // Keep the counter even when the last key goes away.
   async delete(at: StateAddress, key: string) {
     checkKey(key)
-    const row = await this.db.get<{ rev: number }>(
-      `WITH removed AS (
+    return this.db.tx(async () => {
+      const row = await this.db.get<{ rev: number }>(
+        `WITH removed AS (
       DELETE FROM page_state WHERE ${where} AND key = ? RETURNING page,page_id)
       UPDATE page_state_revisions r SET rev=r.rev+1 FROM removed d
       WHERE r.page=d.page AND r.page_id=d.page_id RETURNING r.rev`,
-      ...address(at),
+        ...address(at),
+        key,
+      )
+      if (row && at.scope === "shared") await this.tombstone(at, key, row.rev, "lasso")
+      return row?.rev ?? 0
+    })
+  }
+  private async tombstone(at: StateAddress, key: string, rev: number, source: string) {
+    await this.db.run(
+      "INSERT INTO page_deletes VALUES (?,?,?,?,?) ON CONFLICT(page,page_id,key) DO UPDATE SET rev=excluded.rev,source=excluded.source",
+      at.page,
+      at.id,
       key,
+      rev,
+      source,
     )
-    return row?.rev ?? 0
+  }
+  async merge(at: StateAddress, key: string, value: unknown, rev: number, by: string) {
+    checkKey(key)
+    if (
+      at.scope !== "shared" ||
+      !Number.isSafeInteger(rev) ||
+      rev < 1 ||
+      typeof by !== "string" ||
+      by.length > 320
+    )
+      throw Error("Invalid shared change")
+    return this.db.tx(async () => {
+      const args = [at.page, at.id, key]
+      await this.db.run(
+        "INSERT INTO page_state_revisions VALUES (?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET rev=greatest(page_state_revisions.rev,excluded.rev)",
+        at.page,
+        at.id,
+        rev,
+      )
+      const old = await this.db.get<{ rev: number }>(
+        `SELECT rev FROM page_state WHERE page=? AND page_id=? AND key=? AND scope='shared' UNION ALL SELECT rev FROM page_deletes WHERE page=? AND page_id=? AND key=?`,
+        ...args,
+        ...args,
+      )
+      if (old && old.rev >= rev) return false
+      if (value === undefined) {
+        await this.db.run(
+          `DELETE FROM page_state WHERE page=? AND page_id=? AND key=? AND scope='shared'`,
+          ...args,
+        )
+        await this.tombstone(at, key, rev, "edge")
+      } else {
+        await this.set(at, key, value, by)
+        await this.db.run(
+          `UPDATE page_state SET rev=?,source='edge' WHERE page=? AND page_id=? AND key=? AND scope='shared'`,
+          rev,
+          ...args,
+        )
+        await this.db.run(
+          "UPDATE page_state_revisions SET rev=rev-1 WHERE page=? AND page_id=?",
+          at.page,
+          at.id,
+        )
+      }
+      return true
+    })
   }
 
   async keys(at: StateAddress, prefix = "") {
@@ -142,6 +208,12 @@ export class PageState {
   }
 
   async forget(page: string, id?: string) {
+    await this.db.run(
+      "DELETE FROM page_deletes WHERE page=? AND (?::text IS NULL OR page_id=?)",
+      page,
+      id,
+      id,
+    )
     await this.db.run(
       `WITH removed AS (DELETE FROM page_state WHERE page = ? AND (?::text IS NULL OR page_id = ?))
       DELETE FROM page_state_revisions WHERE page = ? AND (?::text IS NULL OR page_id = ?)`,

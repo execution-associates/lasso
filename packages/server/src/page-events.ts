@@ -78,7 +78,11 @@ export class PageEvents implements PageEventSink {
     this.now = deps.now ?? Date.now
   }
 
-  async accept(event: PageEvent): ReturnType<PageEventSink["accept"]> {
+  async accept(
+    event: PageEvent,
+    held = false,
+    count?: number,
+  ): ReturnType<PageEventSink["accept"]> {
     const { page, id, name, who } = event
     const config = await this.deps.config(page, id)
     if (!config)
@@ -89,7 +93,7 @@ export class PageEvents implements PageEventSink {
     const checked = validatedEvent(config, name, event.data)
     if (!checked.accepted) return checked
     const delivery =
-      this.deps.push === false
+      held || this.deps.push === false
         ? "hold"
         : config.deliver && Object.hasOwn(config.deliver, name)
           ? config.deliver[name]!
@@ -137,7 +141,7 @@ export class PageEvents implements PageEventSink {
         at,
         delivery,
         state,
-        end ? 1 : null,
+        end ? 1 : count && Number.isSafeInteger(count) && count > 0 ? count : null,
         end,
         end,
       )

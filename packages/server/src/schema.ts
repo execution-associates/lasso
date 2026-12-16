@@ -199,6 +199,11 @@ const steps: readonly string[] = [
   );
   `,
   `CREATE TABLE cf_accounts(id TEXT PRIMARY KEY,label TEXT NOT NULL);`,
+  `ALTER TABLE page_state ADD COLUMN source TEXT NOT NULL DEFAULT 'lasso';
+ CREATE TABLE page_deletes(page TEXT,page_id TEXT,key TEXT,rev BIGINT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(page,page_id,key));
+ CREATE TABLE shares(slug TEXT PRIMARY KEY,page TEXT NOT NULL,page_id TEXT NOT NULL,account TEXT NOT NULL,host TEXT NOT NULL,config TEXT NOT NULL,cursor_seq BIGINT DEFAULT 0,held BIGINT DEFAULT 0,status TEXT DEFAULT 'pending',error TEXT,version TEXT, UNIQUE(page,page_id));
+ CREATE UNIQUE INDEX dedicated_share ON shares(host) WHERE host NOT LIKE 'share.%';
+ CREATE TABLE share_people(slug TEXT REFERENCES shares ON DELETE CASCADE,email TEXT,role TEXT,opened INTEGER DEFAULT 0,invited INTEGER DEFAULT 0,PRIMARY KEY(slug,email));`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

@@ -4,6 +4,12 @@ import { stateViewer, type StateAddress } from "./page-state.ts"
 // One subscription per UI on the existing Files stream. Count only frames
 // the shell actually posted to, even when a UI has no such tab mounted.
 export class PageMessages {
+  edge?: (
+    page: string,
+    id: string,
+  ) =>
+    | { send(frame: object): void; write(key: string, value: unknown, rev: number): void }
+    | undefined
   private readonly viewers = new Map<(payload: string) => void, string>()
   private readonly pending = new Map<string, (count: number) => void>()
 
@@ -14,6 +20,8 @@ export class PageMessages {
 
   change(at: StateAddress, key: string, value: unknown, rev: number, by: string, origin?: string) {
     const { page, id, scope, viewer } = at
+    if (scope === "shared" && origin !== "edge" && rev)
+      this.edge?.(page, id)?.write(key, value, rev)
     const load = value !== undefined && Buffer.byteLength(JSON.stringify(value)) > 16 * 1024
     const payload = JSON.stringify({
       type: "state.change",
@@ -41,6 +49,7 @@ export class PageMessages {
   }
 
   async send(page: string, id: string, data: unknown): Promise<number> {
+    this.edge?.(page, id)?.send({ type: "send_page", data })
     const counts = await Promise.all(
       Array.from(
         this.viewers.keys(),
