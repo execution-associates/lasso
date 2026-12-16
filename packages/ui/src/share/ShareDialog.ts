@@ -124,14 +124,16 @@ const blank = {
   anonymousWrite: false,
   pushAnonymous: false,
 }
+const audience = <T extends typeof blank>(draft: T) =>
+  draft.visibility === "public" ? draft : { ...draft, anonymousWrite: false, pushAnonymous: false }
 const initialDraft = (data: typeof Data.Type, id: string) => {
   const host = data.hosts.find((h) => !h.slug)
-  return (
+  return audience(
     data.shares.find((r) => r.id === id) ?? {
       ...blank,
       account: host?.account ?? "",
       host: host?.host ?? "",
-    }
+    },
   )
 }
 
@@ -296,13 +298,13 @@ export const ShareDialog = Html.component({
         return $.evolve({ [field]: value })
       const d = $.model.draft
       return $.evolve({
-        draft: {
+        draft: audience({
           ...d,
           [field]: value,
           ...(field === "host"
             ? { account: $.model.data?.hosts.find((h) => h.host === value)?.account ?? "" }
             : {}),
-        },
+        }),
       })
     },
     Permission: ($, { email, value }) =>
@@ -326,7 +328,7 @@ export const ShareDialog = Html.component({
       }
       if (email && action !== "resend") delete people[email]
       const config = {
-        ...draft,
+        ...audience(draft),
         people,
         host: subdomain.trim() ? subdomain.trim().toLowerCase() + "." + zone : draft.host,
       }

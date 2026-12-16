@@ -151,6 +151,11 @@ describe("Share Page", () => {
       s.expect(HtmlLocator.role("switch", { name: /Send anonymous events/ })).toBeChecked(false)
       s.click(HtmlLocator.role("switch", { name: /Allow anonymous edits/ }))
       s.expect(HtmlLocator.role("switch", { name: /Allow anonymous edits/ })).toBeChecked()
+      s.click(HtmlLocator.role("switch", { name: /Send anonymous events/ }))
+        .click(button("Private"))
+        .click(button("Public"))
+      s.expect(HtmlLocator.role("switch", { name: /Allow anonymous edits/ })).toBeChecked(false)
+      s.expect(HtmlLocator.role("switch", { name: /Send anonymous events/ })).toBeChecked(false)
     }),
   )
   it.effect("reports publish failures and distinguishes opened invitations", () =>

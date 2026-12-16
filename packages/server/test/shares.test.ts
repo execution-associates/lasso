@@ -300,10 +300,15 @@ test("Page actions gate each widening and the Access listener cannot provision a
     { visibility: "public" },
     { people: { [email]: "edit" } },
     { people: { [email]: "view", "second@example.test": "view" } },
-    { anonymousWrite: true },
-    { pushAnonymous: true },
+    { visibility: "public", anonymousWrite: true },
+    { visibility: "public", pushAnonymous: true },
   ])
     await propose(input)
+  await act("share", { page: id, anonymousWrite: true, pushAnonymous: true })
+  expect((await shares.list(page))[0]).toMatchObject({
+    anonymousWrite: false,
+    pushAnonymous: false,
+  })
   const expired = await propose({ visibility: "public" })
   await db.run("UPDATE agent_asks SET deadline_ms=1 WHERE id=?", expired)
   await shares.tick()

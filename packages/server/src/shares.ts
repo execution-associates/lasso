@@ -363,6 +363,10 @@ export class Shares {
       Array.isArray(c.people)
     )
       throw new ActionError(shareErrors.options)
+    if (c.visibility !== "public") {
+      c.anonymousWrite = false
+      c.pushAnonymous = false
+    }
     const people = Object.entries(c.people)
     if (
       people.some(
