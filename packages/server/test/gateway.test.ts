@@ -307,10 +307,70 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(18)
+  expect((await call("tools/list")).result.tools).toHaveLength(22)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )
+})
+test("the admin reaches an upstream's tools, resources and prompts through lasso's own actions", async () => {
+  const { gateway, save, request, fake } = await world()
+  await save("docs")
+  await save("off", { enabled: false })
+  const actions = gatewayActions(gateway)
+  const call = (name: string, args: Fields, caller: Caller = owner) =>
+    gatewayContext.run(caller, async () => {
+      const body = await (
+        await serveMcp(
+          request("tools/call", { name, arguments: args }, "/mcp"),
+          actionTools(actions),
+        )
+      ).json()
+      const result = body.result
+      return { isError: result.isError === true, value: result.content[0].text as string }
+    })
+  const json = async (name: string, args: Fields) => {
+    const { isError, value } = await call(name, args)
+    expect(isError).toBe(false)
+    return JSON.parse(value)
+  }
+  const listed = await json("list_gateway_tools", { id: "docs" })
+  expect(listed.tools).toEqual([tool, { ...tool, name: "write" }])
+  expect(listed.prompts[0].name).toBe("draft_it")
+  expect(listed.resources[0].uri).toBe(fixtureUri)
+  expect(listed.resourceTemplates[0].name).toBe("docs")
+  expect(
+    await json("call_gateway_tool", { id: "docs", tool: tool.name, arguments: { query: "x" } }),
+  ).toEqual(output)
+  expect(fake.state.calls).toBe(1)
+  expect(await json("read_gateway_resource", { id: "docs", uri: fixtureUri })).toEqual({
+    contents: [{ uri: fixtureUri, text: "test" }],
+  })
+  expect(
+    await json("get_gateway_prompt", { id: "docs", prompt: "draft_it", arguments: { a: "b" } }),
+  ).toEqual({ messages: [], description: "draft_it" })
+  // A disabled upstream and a caller who is not the administrator are refused here;
+  // an unknown tool is the upstream's to refuse.
+  expect((await call("call_gateway_tool", { id: "off", tool: tool.name })).isError).toBe(true)
+  expect((await call("list_gateway_tools", { id: "off" })).isError).toBe(true)
+  expect((await call("call_gateway_tool", { id: "docs", tool: "nope" })).isError).toBe(true)
+  const agent = await call(
+    "call_gateway_tool",
+    { id: "docs", tool: tool.name },
+    { ...owner, principal: "agent:t7" },
+  )
+  expect(agent).toEqual({ isError: true, value: "Gateway administrator required" })
+  expect(fake.state.calls).toBe(2)
+  // The same action over /api, with its path parameters.
+  const url = new URL(local + "/api/gateway/servers/docs/tools/look_up")
+  const response = await gatewayContext.run(owner, () =>
+    serveAction(
+      new Request(url, { method: "POST", body: JSON.stringify({ arguments: {} }) }),
+      url,
+      ["gateway", "servers", "docs", "tools", "look_up"],
+      actions,
+    ),
+  )
+  expect(await response?.json()).toEqual(output)
 })
 for (const manual of [false, true])
   test(`OAuth ${manual ? "manual" : "DCR"}, PKCE, callback state, concurrent refresh and needs-auth`, async () => {
