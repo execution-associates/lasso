@@ -10,11 +10,15 @@
 // something in the Inbox (@lasso/protocol's inbox.ts, the rule the UI lists
 // by), and closed on the device when that thing leaves the Inbox.
 //
+// lasso's iPhone app is a device the same way, with an APNs subscription
+// (apns.ts) in place of a browser's: everything here reaches it alike.
+//
 // A subscription's endpoint is a bearer capability to push to that device:
 // it is never returned to a client and never logged.
 import { type Db, isConflict } from "@lasso/chat-server/pg"
 import type { Fleet, InboxItem, Kinds, Notice, PushKind } from "@lasso/protocol"
 import { agentNotice, defaultKinds, inboxTag, pushKinds } from "@lasso/protocol"
+import { type ApnsEnvironment, apnsTransport, isDeviceToken } from "./apns.ts"
 import type { Chat } from "./chat.ts"
 
 // The kinds, the notice and what a terminal is worth one as live in
@@ -42,6 +46,7 @@ export class PushError extends Error {
 
 interface Sub {
   readonly device_id: string
+  readonly transport: string
   readonly endpoint: string
   readonly p256dh: string
   readonly auth: string
@@ -153,6 +158,63 @@ export class AdminPush {
     return this.device(added)
   }
 
+  /**
+   * Adds lasso's iPhone app on this phone, from its APNs device token. The
+   * same token again is the device it already was, its origin and name brought
+   * up to date: the app registers each time it opens.
+   */
+  async addApns(input: {
+    token: string
+    environment: ApnsEnvironment
+    origin: string
+    name?: string | undefined
+  }): Promise<PushDevice> {
+    const token = input.token.trim().toLowerCase()
+    if (!isDeviceToken(token)) throw new PushError("not an APNs device token")
+    let origin: string
+    try {
+      const url = new URL(input.origin)
+      if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error()
+      origin = url.origin
+    } catch {
+      throw new PushError("origin is not a web origin")
+    }
+    const person = await this.chat.adminPersonId()
+    const name =
+      (input.name ?? "")
+        .replace(/[<>"\\`\n\r\t]/g, "")
+        .trim()
+        .slice(0, 64) || "iPhone"
+    const added = await this.db.tx(async () => {
+      const same = await this.db.get<{ id: string }>(
+        `SELECT d.id FROM chat_push_subscriptions s JOIN chat_devices d ON d.id = s.device_id
+         WHERE s.transport = ? AND s.endpoint = ? AND d.person_id = ? AND d.revoked_at IS NULL`,
+        apnsTransport,
+        token,
+        person,
+      )
+      const id = same?.id ?? (await this.chat.store.addDevice(person, name)).id
+      await this.db.run(
+        `INSERT INTO chat_push_subscriptions (device_id, transport, endpoint, p256dh, auth, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (device_id) DO UPDATE SET transport = excluded.transport,
+             endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth`,
+        id,
+        apnsTransport,
+        token,
+        input.environment,
+        origin,
+        new Date().toISOString(),
+      )
+      if (same) await this.db.run("UPDATE chat_devices SET label = ? WHERE id = ?", name, id)
+      await this.changeKinds((all) => {
+        all[id] ??= { ...defaultKinds }
+      })
+      return id
+    })
+    return this.device(added)
+  }
+
   private async device(id: string): Promise<PushDevice> {
     const found = (await this.devices()).find((one) => one.id === id)
     if (!found) throw new PushError("no such device", 404)
@@ -200,7 +262,7 @@ export class AdminPush {
   private async subscriptions(): Promise<ReadonlyArray<Sub & { kinds: Kinds }>> {
     const person = await this.chat.adminPersonId()
     const rows = await this.db.all<Sub>(
-      `SELECT s.device_id, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
+      `SELECT s.device_id, s.transport, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
        JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
       person,
     )
@@ -218,7 +280,9 @@ export class AdminPush {
       .filter((sub) => kind === "test" || sub.kinds[kind])
     let sent = 0
     for (const sub of subs) {
-      const result = await this.chat.notifier.webpush.send(sub, JSON.stringify(notice), {
+      const transport = this.chat.notifier.transport(sub.transport)
+      if (!transport) continue
+      const result = await transport.send(sub, JSON.stringify(notice), {
         ttl: kind === "agent_permission" ? 600 : 24 * 60 * 60,
         urgent: kind !== "bot_recovered",
       })
@@ -233,16 +297,21 @@ export class AdminPush {
 
   /**
    * Closes the notifications with these tags on every device of lasso's that
-   * takes a push with no notification to show. Apple's push service is left
-   * out: Safari takes away the permission of a site whose push shows nothing,
-   * and its page closes them itself when it next opens.
+   * takes a push with no notification to show: a browser, and the iPhone app
+   * (a background push). Safari's Web Push is left out: Safari takes away the
+   * permission of a site whose push shows nothing, and its page closes them
+   * itself when it next opens.
    */
   async close(tags: ReadonlyArray<string>): Promise<number> {
     if (tags.length === 0) return 0
-    const subs = (await this.subscriptions()).filter((sub) => !appleEndpoint(sub.endpoint))
+    const subs = (await this.subscriptions()).filter(
+      (sub) => sub.transport !== "webpush" || !appleEndpoint(sub.endpoint),
+    )
     let sent = 0
     for (const sub of subs) {
-      const result = await this.chat.notifier.webpush.send(sub, JSON.stringify({ close: tags }), {
+      const transport = this.chat.notifier.transport(sub.transport)
+      if (!transport) continue
+      const result = await transport.send(sub, JSON.stringify({ close: tags }), {
         ttl: 24 * 60 * 60,
         urgent: false,
       })

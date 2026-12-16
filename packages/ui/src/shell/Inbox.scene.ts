@@ -1,3 +1,4 @@
+import { EdgeBack } from "../ui/EdgeBack.ts"
 import { Component } from "@effect/ui"
 import { AnswerPastes } from "../now/answerFiles.ts"
 import { PaintChrome } from "./chrome.ts"
@@ -75,6 +76,7 @@ const scene = (asks = examples, route = nowRoute) =>
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    s.expectMount(EdgeBack())
     s.expectMount(pageMotion(route))
     // Now's cards stand on their own carousel (one column).
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))

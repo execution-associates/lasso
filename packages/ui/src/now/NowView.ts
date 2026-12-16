@@ -58,11 +58,14 @@ const ListPanel = (
     .children(
       h.div
         .class(
-          "list-head flex min-h-control items-center gap-3 px-page py-2",
+          "list-head flex items-center gap-3 px-page py-2",
           options.rows !== null && "border-b border-line",
         )
         .children(
-          h.h2.class("min-w-0 flex-1").children(Kicker(h, options.label, options.count)),
+          // A control's height whether or not actions sit beside it, so every head is one height.
+          h.h2
+            .class("flex min-h-control min-w-0 flex-1 items-center")
+            .children(Kicker(h, options.label, options.count)),
           actions.length > 0 &&
             h.div.class("section-actions flex items-center gap-3").children(actions),
         ),
@@ -331,7 +334,7 @@ const Cards = (
         ),
       // In one column: where the carousel stands, and the way back and on.
       count > 1 &&
-        h.div.class("cards-foot flex items-center gap-2 pt-2 lg:hidden").children(
+        h.div.class("cards-foot flex items-center gap-2 pt-4 lg:hidden").children(
           h.button
             .class("cards-prev", buttonClass("icon"))
             .attr("type", "button")

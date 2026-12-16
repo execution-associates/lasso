@@ -1,3 +1,4 @@
+import { EdgeBack } from "../ui/EdgeBack.ts"
 import { Component } from "@effect/ui"
 import { Menu, MenuEvents } from "@effect/ui-kit"
 import { AnswerPastes } from "../now/answerFiles.ts"
@@ -48,6 +49,7 @@ const appearance = Effect.gen(function* () {
     s.resolve(RenderTexture, Component.noop)
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
   s.expectMount(AnswerPastes({}))
+  s.expectMount(EdgeBack())
   s.expectMount(pageMotion(settingsRoute("appearance")))
   return s
 })

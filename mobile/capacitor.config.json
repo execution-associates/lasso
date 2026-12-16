@@ -1,0 +1,11 @@
+{
+  "appId": "com.orangecountyai.Lasso.ios",
+  "appName": "Lasso",
+  "webDir": "connect",
+  "ios": {
+    "contentInset": "never",
+    "appendUserAgent": "Version/26.0 Mobile/15E148 Safari/604.1 Lasso",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "backgroundColor": "#1b0a2c"
+}
