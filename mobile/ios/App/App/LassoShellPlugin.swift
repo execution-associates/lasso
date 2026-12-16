@@ -7,7 +7,8 @@ import Capacitor
 /// the same three the desktop app has: servers, connect, forget. Only that
 /// page may call them; a server's page gets nothing from the app. It also
 /// decides where a navigation goes: the chosen lasso and its sign-in stay in
-/// the window, anything else opens in Safari.
+/// the window, anything else opens in Safari. And it registers this phone for
+/// notifications with each lasso it opens, and opens a tapped one.
 @objc(LassoShellPlugin)
 public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "LassoShellPlugin"
@@ -118,6 +119,72 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
             } else {
                 load(connectPage([:]))
             }
+        }
+    }
+
+    /// A tapped notification: its page on the lasso that sent it, when that is
+    /// one of the saved ones; else on the current lasso.
+    func open(notification origin: String?, path: String) {
+        if let origin, let sent = Self.saved(origin, among: [current].compactMap { $0 } + recent) {
+            current = sent
+            recent = [sent] + recent.filter { $0 != sent }
+        }
+        request(.path(path))
+    }
+
+    static func saved(_ origin: String, among servers: [String]) -> String? {
+        guard let url = URL(string: origin) else { return nil }
+        return servers.first { URL(string: $0).map { sameOrigin($0, url) } ?? false }
+    }
+
+    // MARK: - Notifications
+
+    /// Lassos this phone's token went to since the app opened: each again on
+    /// the next launch, which also brings a new token to them.
+    private var registered: Set<String> = []
+
+    /// A page finished loading. On the current lasso: ask for notifications
+    /// and register with it.
+    func loaded(_ url: URL?) {
+        guard let url, let origin = current, let server = URL(string: origin), Self.sameOrigin(url, server) else { return }
+        Notifications.shared.onToken = { [weak self] _ in
+            DispatchQueue.main.async { self?.register() }
+        }
+        Notifications.shared.start()
+        register()
+    }
+
+    /// Gives the lasso on screen this phone's token, from its own page, so the
+    /// request carries the page's sign-in (Cloudflare Access) as any of its
+    /// own requests does. Tried again on the next load until it answers.
+    private func register() {
+        guard let token = Notifications.shared.token, let origin = current,
+              let server = URL(string: origin), !registered.contains(origin),
+              let webView = bridge?.webView, let showing = webView.url, Self.sameOrigin(showing, server)
+        else { return }
+        registered.insert(origin)
+        let script = """
+            const answer = await fetch("/api/push/apns", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ token, environment, origin, name }),
+            })
+            return answer.status
+            """
+        webView.callAsyncJavaScript(
+            script,
+            arguments: [
+                "token": token,
+                "environment": Notifications.environment,
+                "origin": origin,
+                "name": UIDevice.current.name,
+            ],
+            in: nil,
+            in: .defaultClient
+        ) { [weak self] result in
+            if case .success(let status) = result, let status = status as? Int, (200..<300).contains(status) { return }
+            self?.registered.remove(origin)
         }
     }
 

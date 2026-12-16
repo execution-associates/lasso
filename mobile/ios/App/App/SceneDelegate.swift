@@ -1,7 +1,8 @@
 import UIKit
 
-/// The one window, and what reaches it from outside: lasso:// links and the
-/// Home Screen icon's Switch Server quick action, at launch or later.
+/// The one window, and what reaches it from outside: lasso:// links, the
+/// Home Screen icon's Switch Server quick action and a tapped notification,
+/// at launch or later.
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     static let switchServer = "com.orangecountyai.Lasso.switch-server"
 
@@ -18,6 +19,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = shell
         self.window = window
         window.makeKeyAndVisible()
+        let shell = self.shell
+        Notifications.shared.onOpen = { origin, path in shell.open(notification: origin, path: path) }
         if let item = connectionOptions.shortcutItem {
             _ = handle(item)
         }

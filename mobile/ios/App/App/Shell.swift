@@ -69,6 +69,11 @@ final class ShellViewController: UIViewController {
         let path = (link.host ?? "") + link.path + (link.query.map { "?\($0)" } ?? "")
         page.shell.request(.path(path))
     }
+
+    /// A tapped notification: its page on the lasso that sent it.
+    func open(notification origin: String?, path: String) {
+        page.shell.open(notification: origin, path: path)
+    }
 }
 
 /// Capacitor's view controller with lasso's shell plugin, and a page of its own
@@ -84,9 +89,11 @@ final class LassoBridgeViewController: CAPBridgeViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         guard let webView, let inner = webView.navigationDelegate else { return }
-        let failures = NavigationFailures(inner: inner) { [weak self] url in
+        let failures = NavigationFailures(inner: inner, failed: { [weak self] url in
             self?.shell.failed(url)
-        }
+        }, finished: { [weak self] url in
+            self?.shell.loaded(url)
+        })
         self.failures = failures
         webView.navigationDelegate = failures
     }
@@ -94,14 +101,23 @@ final class LassoBridgeViewController: CAPBridgeViewController {
 
 /// Stands in front of Capacitor's navigation delegate, passing everything on,
 /// to notice when a server's page does not load at all (no network, a wrong
-/// address, a lasso that is down): the window would otherwise stay blank.
+/// address, a lasso that is down): the window would otherwise stay blank. It
+/// also says when a page has loaded, so the app registers for notifications
+/// with the lasso it shows.
 final class NavigationFailures: NSObject, WKNavigationDelegate {
     private let inner: WKNavigationDelegate
     private let failed: (URL?) -> Void
+    private let finished: (URL?) -> Void
 
-    init(inner: WKNavigationDelegate, failed: @escaping (URL?) -> Void) {
+    init(inner: WKNavigationDelegate, failed: @escaping (URL?) -> Void, finished: @escaping (URL?) -> Void) {
         self.inner = inner
         self.failed = failed
+        self.finished = finished
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        inner.webView?(webView, didFinish: navigation)
+        finished(webView.url)
     }
 
     override func responds(to selector: Selector!) -> Bool {

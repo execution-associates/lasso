@@ -28,7 +28,14 @@ export {
   type Trigger,
 } from "./jobs.ts"
 export { cleanAttr, hashToken, neutralizeBody } from "./ids.ts"
-export { encryptPush, Notifier, type PushOptions } from "./push.ts"
+export {
+  encryptPush,
+  Notifier,
+  type PushOptions,
+  type SendResult,
+  type Subscription,
+  type Transport,
+} from "./push.ts"
 export { createRelay, RELAY_PROTOCOL } from "./relay.ts"
 export { Runner } from "./runner.ts"
 export { type Running, type ServeOptions, serve } from "./serve.ts"

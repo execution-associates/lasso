@@ -798,6 +798,20 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       run: (args) => refusing(async () => ({ device: await push().add(args) })),
     }),
     action({
+      name: "add_push_iphone",
+      description:
+        "Add lasso's iPhone app on a phone as a device that takes the admin's notifications, from its APNs device token. The app calls this itself each time it opens a lasso; origin is that lasso's address, which a tap on a notification opens.",
+      method: "POST",
+      path: "push/apns",
+      input: S.Struct({
+        token: S.String,
+        environment: S.Literals(["production", "development"]),
+        origin: S.String,
+        name: optional(S.String),
+      }),
+      run: (args) => refusing(async () => ({ device: await push().addApns(args) })),
+    }),
+    action({
       name: "set_push_kinds",
       description:
         "Choose which kinds of notification a device takes, as the whole map: agent_question, agent_permission, bot_ask, bot_down, bot_recovered, agent_notify. A kind left out is off.",
