@@ -846,3 +846,23 @@ test("malformed guest traffic exhausts the socket bucket before parsing", async 
     { base } = await x.setup("bucket")
   assert.equal(await (await x.fetch(base, { headers: { "test-rejected": "1" } })).json(), 1008)
 })
+
+test("ten earlier requests block a listed email for the day with an identical response", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("daily", { people: { [email]: "view", [other]: "view" } })
+  await x.fetch(base, { headers: { "test-requests": "daily", "test-email": email } })
+  for (const address of [email, "unknown@example.test", other]) {
+    const r = await x.fetch(base + "_auth/request", {
+      method: "POST",
+      headers: { origin: x.origin, "content-type": "application/json" },
+      body: JSON.stringify({ email: address }),
+    })
+    assert.equal(r.status, 202)
+    assert.equal(await r.text(), "")
+  }
+  await until(() => x.mail.length)
+  assert.deepEqual(
+    x.mail.map((m) => m.to),
+    [other],
+  )
+})

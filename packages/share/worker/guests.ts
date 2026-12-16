@@ -244,9 +244,17 @@ export class Guests {
     const known =
       Number(expiry) > now &&
       (await this.returning.verify(JSON.stringify([c.base, email, expiry]), sig))
-    this.sql.exec("DELETE FROM requests WHERE at<=?", now - 3600000)
-    const count = (key: string) =>
-      Number(this.sql.exec("SELECT count(*) n FROM requests WHERE bucket=?", key).one().n)
+    this.sql.exec(
+      "DELETE FROM requests WHERE at<=? OR (bucket LIKE 'ip:%' AND at<=?)",
+      now - day,
+      now - 3600000,
+    )
+    const count = (key: string, window = 3600000) =>
+      Number(
+        this.sql
+          .exec("SELECT count(*) n FROM requests WHERE bucket=? AND at>?", key, now - window)
+          .one().n,
+      )
     const used = count(ip)
     if (used >= (known ? 5 : 3)) return answer
     if (
@@ -266,7 +274,8 @@ export class Guests {
       !current ||
       current.base !== c.base ||
       !Object.hasOwn(current.people, email) ||
-      count("email:" + email) >= (known ? 5 : 3)
+      count("email:" + email) >= (known ? 5 : 3) ||
+      count("email:" + email, day) >= 10
     )
       return answer
     this.sql.exec("INSERT INTO requests VALUES(?,?)", "email:" + email, now)

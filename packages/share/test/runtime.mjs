@@ -45,6 +45,11 @@ export class Share extends Base {
     }
     if (req.headers.has("test-requests")) {
       const sql = this.ctx.storage.sql
+      if (req.headers.get("test-requests") === "daily") {
+        const bucket = "email:" + req.headers.get("test-email")
+        for (let i = 0; i < 10; i++)
+          sql.exec("INSERT INTO requests VALUES(?,?)", bucket, Date.now() - 7200000)
+      }
       if (req.headers.get("test-requests") === "fill")
         sql.exec(
           "WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<1024) INSERT INTO requests SELECT 'ip:'||i,?+i FROM ids",
