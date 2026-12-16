@@ -249,49 +249,42 @@ granted to each caller.
     restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
     environment starts agents without it.
   - `store.ts`, `schema.ts`, chat's `pg.ts` and `db.ts`: lasso's database,
-    Postgres. With `LASSO_DATABASE_URL` set it is that Postgres server (its
-    password in `~/.pgpass`, which node-postgres reads, not in the URL): the
-    lasso that runs the loops holds an advisory lock there for as long as it
-    runs, so a second one is refused, and exits should the lock's connection
-    end (a Postgres restart) to take it again on its next start; a dev server
-    and `lasso-chat` connect to the same URL. Transactions there are
-    SERIALIZABLE, and one Postgres refuses for a conflict (40001, 40P01) is
-    run again from its start, so a transaction body holds database work
-    only: what tells others of a write goes in `Db.afterCommit`, which runs
-    once, after the commit. Backups are the server's own. A state folder
-    that holds a PGlite database (`<state>/pg`) is not copied to the server:
-    the owner refuses to start until one of the two goes. Without the URL it
-    is PGlite (`@electric-sql/pglite`, embedded in the binary). The
-    lasso that runs the loops owns it: PGlite in `<state>/pg`, held under
-    `flock` on `<state>/pg.lock` (PGlite does not lock its folder, and a
-    second process would overwrite the first's writes), and served on a Unix
-    socket in `<state>/pg-socket` (`@electric-sql/pglite-socket`). Every
-    caller goes through that socket with node-postgres, the owner included:
-    a query on the PGlite instance itself would run inside whichever
-    client's transaction is open. A dev server (`LASSO_RUNNER=0`) and the
-    `lasso-chat` CLI (`LASSO_CHAT_SOCKET`) connect to it. The socket runs one
-    transaction to its end before any other connection's statements, so a
-    transaction is serializable and every other client waits for it: a
-    transaction holds database statements only, never network or terminal
-    calls. `Db.tx` carries its connection in AsyncLocalStorage, so every
-    query made inside it joins it; a query outside one runs in a transaction
-    of its own, since the socket otherwise interleaves two connections'
-    prepared statements. `?` placeholders are numbered for Postgres, and
-    integers and truths come back as numbers, as SQLite gave them.
+    the Postgres server at `LASSO_DATABASE_URL` (its password in
+    `~/.pgpass`, which pg.ts reads, not in the URL); lasso refuses to start
+    without it. On titan that server is the isb database `lasso-db`, which
+    the Alchemy stack declares (Deploying, below). The lasso that runs the
+    loops holds an advisory lock there for as long as it runs, so a second
+    one is refused, and exits should the lock's connection end (a Postgres
+    restart) to take it again on its next start; a dev server and
+    `lasso-chat` connect to the same URL. Every transaction is SERIALIZABLE,
+    and one Postgres refuses for a conflict (40001, 40P01) is run again from
+    its start, so a transaction body holds database work only: what tells
+    others of a write goes in `Db.afterCommit`, which runs once, after the
+    commit. A statement on its own runs in a transaction of its own, so it
+    is SERIALIZABLE too. Inserts into `chat_messages` and `chat_events`,
+    which readers page by their sequence numbers, take one transaction lock
+    first, so those numbers commit in order. `Db.tx` carries its connection
+    in AsyncLocalStorage, so every query made inside it joins it. `?`
+    placeholders are numbered for Postgres, and integers and truths come
+    back as numbers, as SQLite gave them. Backups are the server's own. A
+    state folder holding `pg/`, the PGlite database lasso 10.0 to 10.0.2
+    could keep, makes the owner refuse to start until it is moved aside.
     `schema.ts` (lasso's tables) and `db.ts` (chat's, `chat_…`) are ordered
     steps, each applied once at the owner's start; a new step is appended.
-    docs/spikes/pglite.md has the measurements behind this.
+    The tests run on the Postgres `LASSO_TEST_DATABASE_URL` names
+    (`scripts/sandbox-postgres.sh` starts one in the sandbox), each on a
+    database of its own copied from one template.
   - `sqlite-import.ts`: a `lasso.db` (SQLite, lasso 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one
     transaction; `kv`'s `imported_from_sqlite` records it, and `lasso.db`
     is left as it was, so the release before still runs on it. Its
-    modification times are recorded too: when they change (that release ran
-    on it again), the owner refuses to start and says which folder to move
-    aside, rather than go on without what was written there.
+    modification times and a digest of its rows are recorded too: when the
+    rows changed (that release ran on it again), the owner refuses to start
+    and says what to move aside, rather than go on without what was written
+    there.
   - `durable.ts`: durable work on DBOS (`effect-dbos`), in the owner only:
-    on a Postgres server, in lasso's database (schema `dbos`), woken by
-    Postgres's notifications; on PGlite, on a PGlite of its own in
-    `<state>/dbos`, which polls. Each job firing is a workflow
+    in lasso's database (schema `dbos`), woken by Postgres's notifications.
+    Each job firing is a workflow
     named for it (chat's `Jobs.dispatch`), so one begun before a crash is
     finished after it, once; each watch run is a workflow that gives it up
     at its deadline (`Jobs.watcher`), or ends when it is told the run ended
@@ -776,9 +769,7 @@ server on the host with `bun --watch`, on the first free loopback port from
 no deploy. It is the run's child and ends with it, even when the run is killed.
 It shares production's database and herdr-core, so it starts with
 `LASSO_RUNNER=0`: it connects to production's `LASSO_DATABASE_URL` (from
-`/etc/lasso.env` when its own environment has none), else to the database
-production serves on `~/.lasso/state/pg-socket` (and fails to start when
-production is not running), and the once-only work stays with production, which holds the
+`/etc/lasso.env` when its own environment has none), and the once-only work stays with production, which holds the
 runner lease (`packages/server/src/lease.ts`, a row in the database renewed
 every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
 the admin's agent notifications and the trust dialog's answer — and chat's
@@ -818,6 +809,17 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   waits up to 90 s (`LASSO_AWAIT_INSTALL`) for the host's report in
   `<drop>/status.json` and fails if the install failed. Removing the resource
   removes nothing.
+- **The database**: lasso's Postgres, an isb database on the host published on
+  loopback, declared in the stack when deploy.env names it (`LASSO_DB_NAME`;
+  `DatabaseSpec`, the rest defaulting to org `default`, project `lasso`,
+  database and user `lasso`, `127.0.0.1:5432`, each overridable as `LASSO_DB_…`;
+  unset, the deploy leaves `LASSO_DATABASE_URL` as it is) and carried in the release
+  as `database.json`, so a change to it is a new release. Before the restart
+  the host's installer, as the service user's isb, adopts the database when
+  it exists, refusing one whose settings differ without changing it, or
+  creates it; then writes its password into that user's `~/.pgpass` (never
+  printed) and `LASSO_DATABASE_URL` into `/etc/lasso.env`. Its backups are
+  the host's: titan's nightly database dump covers isb databases.
 - **Cloudflare**: the `LASSO_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
   and the Access application in front of it, adopted when they exist
   (`LASSO_ACCESS_APP_ID`) and made otherwise, admitting `LASSO_ADMIN_EMAILS`. Only
@@ -999,7 +1001,7 @@ What it covers and what it does not:
 | `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
 | `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                              |
 | `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                   |
-| `LASSO_DATABASE_URL`  | the Postgres server lasso keeps its database on, such as `postgresql://lasso@127.0.0.1:5432/lasso`, its password in `~/.pgpass` (unset: PGlite in the state folder)                                            |
+| `LASSO_DATABASE_URL`  | the Postgres server lasso keeps its database on, such as `postgresql://lasso@127.0.0.1:5432/lasso`, its password in `~/.pgpass` (required)                                                                     |
 | `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                             |
 | `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                      |
 | `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |

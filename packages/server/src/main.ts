@@ -73,7 +73,7 @@ import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
-import { backUpDatabase, databaseUrl, openStore, stateDir } from "./store.ts"
+import { databaseUrl, openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files, type OpenRequest } from "./files.ts"
 import { pageActions, servePage } from "./pages.ts"
@@ -323,15 +323,6 @@ const commands = new Commands(store, {
     return true
   },
 })
-// A copy of the database a day in <state>/backups, for the state folder's backup.
-if (runsLoops)
-  setInterval(
-    () =>
-      void backUpDatabase()
-        .then((file) => file && console.log(`database: copied to ${file}`))
-        .catch((error: unknown) => console.error(`database copy: ${error}`)),
-    60 * 60 * 1000,
-  )
 if (runsLoops)
   setInterval(() => {
     try {
@@ -652,9 +643,7 @@ const claudeUpdates = new ClaudeUpdates({
 let durable: DurableWork | undefined
 const durableStarting = runsLoops
   ? startDurable({
-      database: databaseUrl()
-        ? { url: databaseUrl() as string }
-        : { dataDir: join(stateDir(), "dbos") },
+      url: databaseUrl() as string,
       jobs: chat.store.jobs,
       updates: claudeUpdates,
       log: (line) => console.log(line),

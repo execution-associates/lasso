@@ -710,7 +710,11 @@ test("one agent's send held up (a person's draft) holds up no other agent's", as
   expect(world.sent).toEqual([{ address: "t8", text: `${PUSH_PREFIX} ${other} answered yes Yes` }])
   release()
   await slow
-  await pusher.pass()
+  // The pass the held-up push starts when it ends, or this one, sends the second.
+  for (let i = 0; i < 50 && world.sent.length < 3; i++) {
+    await pusher.pass()
+    await Bun.sleep(10)
+  }
   expect(world.sent.map((one) => one.text)).toEqual([
     `${PUSH_PREFIX} ${other} answered yes Yes`,
     `${PUSH_PREFIX} ${first} answered yes Yes`,
