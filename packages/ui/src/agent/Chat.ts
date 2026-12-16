@@ -1,6 +1,6 @@
 import { Mount } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import type { Terminal } from "@lasso/protocol"
+import { isOmpAgent, type Terminal } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream as EffectStream } from "effect"
 import {
   answeredHere,
@@ -18,6 +18,7 @@ import { sentMessage } from "../domain/sentMessage.ts"
 import { type ChatEvent, shouldQueueChat, type Todo } from "../domain/transcript.ts"
 import {
   partialInput,
+  planOf,
   runLine,
   type ToolKind,
   toolLabel,
@@ -26,7 +27,7 @@ import {
   workLine,
 } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, type ChatFile, draftOf, isOmpAgent } from "../model.ts"
+import { type AppModel, type ChatFile, draftOf } from "../model.ts"
 import { loadHarnesses } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
@@ -653,7 +654,9 @@ const Output = (h: Html.H<AppMessage>, model: AppModel, key: string, output: str
 const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: ChatEvent) => {
   const label = toolLabel(event)
   const parts: Array<Html.Element<AppMessage, never, any, any, any>> = []
-  if (label.kind === "command" && label.detail !== "")
+  const plan = planOf(event)
+  if (plan !== undefined) parts.push(h.div.class("chat-plan text-ink").children(Prose(h, plan)))
+  else if (label.kind === "command" && label.detail !== "")
     parts.push(h.pre.class(preClass, "chat-command text-strong").children(`$ ${label.detail}`))
   else if (
     (label.kind === "read" || label.kind === "edit" || label.kind === "write") &&
@@ -669,7 +672,12 @@ const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: 
       h.p.class("chat-path font-mono text-12 text-muted wrap-anywhere").children(label.detail),
     )
   if (event.diff) parts.push(DiffCard(h, event.diff))
-  if (event.output && !(label.kind === "edit" && !label.failed))
+  // A plan's result repeats it, unless the person sent it back with their words.
+  if (
+    event.output &&
+    (plan === undefined || label.failed) &&
+    !(label.kind === "edit" && !label.failed)
+  )
     parts.push(Output(h, model, key, event.output))
   const shots = Thumbs(h, event.images)
   if (shots) parts.push(shots)

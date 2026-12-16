@@ -58,8 +58,14 @@ function world(
     judge?: string
     /** The session's open asks, as lasso lists them. */
     open?: unknown[]
+    /** The files the session can read, by path. */
+    files?: Record<string, string>
+    /** This terminal as lasso's agents/read sees it: its status and its screen. */
+    status?: { status: string; waiting_on: string | null; summary: string | null; text?: string }
     /** The asks the band lists (`/mine/open`); a test empties it as the person answers. */
     band?: unknown[]
+    /** Holds the clock still while a turn refreshes the band. */
+    idle?: Promise<void>
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
     /** The draft bridge's lasso: the requests it answers in turn, and the box. */
@@ -115,7 +121,10 @@ function world(
       isStderrTruncated: false,
     },
   }))
-  on("clock.sleep", async () => ({ value: undefined }))
+  on("clock.sleep", async () => {
+    if (o.idle) await o.idle
+    return { value: undefined }
+  })
   on("ui.log", async (_$: any, e: any) => {
     logs.push(String(e?.text ?? JSON.stringify(e)))
     return { value: undefined }
@@ -132,9 +141,10 @@ function world(
     sections: [{ id: "intro", text: "You are Claude Code.", scope: "shared" }],
   }))
   on("turn.start", async (_$: any, e: any) => ({ turnId: e.turnId }))
-  // The question's own check passes: the dialog is the tool. Any other call is put to the person.
+  // A question's and a plan's own checks pass: the dialog is the tool. Any other call is put to the person.
   on("tool.check", async (_$: any, e: any) => ({
-    decision: e.tool === "AskUserQuestion" ? "allow" : (o.verdict ?? "ask"),
+    decision:
+      e.tool === "AskUserQuestion" || e.tool === "ExitPlanMode" ? "allow" : (o.verdict ?? "ask"),
   }))
   const tools: any[] = []
   on("tool.call", async (_$: any, e: any) => {
@@ -153,7 +163,13 @@ function world(
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
+    if (path === "/api/page-state") return answer({ rev: 1 })
+    if (path === "/api/page-events") return answer({ events: [] })
     if (path === "/api/subagents") return answer({ subagents: [] })
+    if (path === "/api/agents/read") {
+      return o.status ? answer({ address: body?.agent, ...o.status }) : answer({}, 404)
+    }
+    if (path === "/api/permission") return answer({ ok: true })
     if (path === "/api/agent-asks/mine" && method === "GET") return answer({ asks: [] })
     if (path === "/api/chat-queue/mine/take") {
       const text = o.queued ?? null
@@ -192,6 +208,15 @@ function world(
   })
   on("session.end", async (_$: any, e: any) => ({ sessionId: e.sessionId }))
   on("agent.offer", async () => ({ isOffered: true }))
+  on("fs.read", async (_$: any, e: any) =>
+    o.files?.[e.path] === undefined ? { deny: "ENOENT" } : { value: o.files[e.path] },
+  )
+  on("prompt.attachment", async (_$: any, e: any) => ({ text: e.text }))
+  const toasts: string[] = []
+  on("ui.toast", async (_$: any, e: any) => {
+    toasts.push(String(e?.text ?? e?.message ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
   const written: Record<string, string> = {}
   on("fs.write", async (_$: any, e: any) => {
     written[e.path] = String(e.text)
@@ -283,6 +308,7 @@ function world(
     tools,
     types,
     written,
+    toasts,
     drafts: o.drafts,
   }
 }
@@ -303,6 +329,28 @@ const settle = () => new Promise((resolve) => setTimeout(() => resolve(undefined
 const paths = (sent: Sent[]) => sent.map((one) => `${one.method} ${one.url}`)
 
 describe("finding lasso", () => {
+  test("page_events reads and changes delivery as this session", async ($, on) => {
+    const w = world(on)
+    await start($)
+    await settle()
+    const args = { id: "board", since: 23, limit: 4, deliver: { pick: "idle" } }
+    await $.tool.run({ tool: "mcp__lasso__page_events", ...args })
+    expect(w.sent.find((one) => one.url.endsWith("/api/page-events"))?.body).toEqual({
+      ...args,
+      session: SESSION,
+    })
+  })
+  test("page_state reads full shared data as this session", async ($, on) => {
+    const w = world(on)
+    await start($)
+    await settle()
+    const args = { id: "abc", op: "get", key: "score", full: true }
+    await $.tool.run({ tool: "mcp__lasso__page_state", ...args })
+    expect(w.sent.find((one) => one.url.endsWith("/api/page-state"))?.body).toEqual({
+      ...args,
+      session: SESSION,
+    })
+  })
   test("nothing set: one question to the loopback at session start, and a lasso there gives the session open_file, open_page and the asks' note", async ($, on) => {
     const w = world(on)
     await start($)
@@ -314,7 +362,16 @@ describe("finding lasso", () => {
       `GET ${LOOPBACK}/api/agent-asks/mine/open`,
     ])
     expect(w.connects).toEqual([])
-    expect(w.registered).toEqual(["open_file", "open_page"])
+    expect(w.registered).toEqual([
+      "open_file",
+      "open_page",
+      "share",
+      "unshare",
+      "list_shares",
+      "send_page",
+      "page_events",
+      "page_state",
+    ])
     const composed = await $.prompt.compose({
       model: "claude-haiku-5-5",
       promptModel: "claude-haiku-5-5",
@@ -327,8 +384,11 @@ describe("finding lasso", () => {
   })
 
   test("an ask the band shows is listed again as a turn starts and at each main step: one answered in chat leaves it", async ($, on) => {
+    // The idle watch is still asleep when the turn sees the answer.
+    const idle = gate<void>()
     const o = {
       band: [{ id: "ask_1", question: "Send it?", options: [], allow_other: true }] as unknown[],
+      idle: idle.opened,
     }
     const w = world(on, o)
     on("turn.step", async function* (_$: any, e: any) {
@@ -361,7 +421,8 @@ describe("finding lasso", () => {
     o.band = []
     await step()
     expect(looks()).toBe(3)
-    // Nothing is shown now, so later steps and turns ask lasso nothing.
+    // Nothing is shown now, so the watch, later steps and turns ask lasso nothing.
+    idle.release()
     await step()
     await nextTurn($)
     await settle()
@@ -459,6 +520,132 @@ describe("AskUserQuestion, with a lasso on this machine", () => {
     await ask($, [{ ...QUESTIONS[0], multiSelect: true }])
     await ask($, QUESTIONS, "a1")
     expect(w.sent.filter((one) => one.method === "POST")).toEqual([])
+  })
+})
+
+describe("ExitPlanMode, with a lasso on this machine", () => {
+  const PLAN_FILE = "/home/t/.claude/plans/smoke.md"
+  const PLAN = "# Plan: smoke test\n\n1. Write SMOKE.md"
+  const AGENT = { HC_TERMINAL_ID: "t7" }
+  const FIRST = "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"
+  const SCREEN = [
+    " Ready to code?",
+    " Would you like to proceed?",
+    "",
+    " ❯ 1. Yes, and switch to BYPASS PERMISSIONS (no further",
+    "      prompts) for this session",
+    "   2. Yes, manually approve edits",
+    "   3. Tell Claude what to change",
+  ].join("\n")
+  const BLOCKED = {
+    status: "blocked",
+    waiting_on: "permission",
+    summary: "approve plan",
+    text: SCREEN,
+  }
+  const exit = ($: any, agentId?: string) =>
+    $.tool.call({ tool: "ExitPlanMode", tool_use_id: "tp1", ...(agentId ? { agentId } : {}) })
+  /** Plan mode's reminder, which names the file the plan is written to. */
+  const remind = ($: any) =>
+    $.prompt.attachment({
+      type: "plan_mode",
+      text: "Plan mode is on.",
+      origin: { kind: "engine" },
+      detail: { reminder: "full", planFilePath: PLAN_FILE, hasPlan: true },
+    })
+  const filed = (w: any) =>
+    w.sent.filter((one: Sent) => one.method === "POST" && one.url.endsWith("/agent-asks/mine"))
+  const pressed = (w: any) => w.sent.filter((one: Sent) => one.url.endsWith("/api/permission"))
+
+  test("each plan is an ask carrying the plan from its file and the dialog's first option in its own words; answered in the terminal, it is withdrawn", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, {
+      env: AGENT,
+      files: { [PLAN_FILE]: PLAN },
+      status: BLOCKED,
+      dialog: dialog.opened,
+    })
+    await start($)
+    await remind($)
+    const asked = exit($)
+    setTimeout(() => dialog.release("from the terminal"), 40)
+    expect((await asked).result).toBe("from the terminal")
+    await settle()
+    const asks = filed(w)
+    expect(asks).toHaveLength(1)
+    expect(asks[0]?.body).toMatchObject({
+      question: "Approve Claude's plan?",
+      source: "hook",
+      options: [{ id: "approve", label: FIRST }],
+      allow_other: true,
+    })
+    expect(String(asks[0]?.body.why)).toContain("1. Write SMOKE.md")
+    expect(paths(w.sent)).toContain(`POST ${LOOPBACK}/api/agent-asks/mine/hooked/withdraw`)
+    expect(pressed(w)).toEqual([])
+  })
+
+  test("the person's own words in lasso send the plan back: the call is refused with them, and nothing is pressed", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, {
+      env: AGENT,
+      ask: { state: "answered", text: "make it longer" },
+      dialog: dialog.opened,
+      status: BLOCKED,
+    })
+    await start($)
+    const got = await exit($)
+    expect(got.deny).toContain("make it longer")
+    expect(got.deny).toContain("ExitPlanMode again")
+    expect(pressed(w)).toEqual([])
+    dialog.release("late")
+  })
+
+  test("the first option picked in lasso is pressed once, on the dialog it read, and the dialog's answer is the tool's", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, {
+      env: AGENT,
+      ask: { state: "answered", text: FIRST },
+      dialog: dialog.opened,
+      status: BLOCKED,
+    })
+    await start($)
+    const asked = exit($)
+    setTimeout(() => dialog.release("approved in the dialog"), 40)
+    expect((await asked).result).toBe("approved in the dialog")
+    expect(pressed(w).map((one: Sent) => one.body)).toEqual([
+      { agent: "t7", allow: true, expect: "approve plan" },
+    ])
+  })
+
+  test("a dialog lasso cannot read takes only changes, and approval stays in the terminal", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, {
+      env: AGENT,
+      dialog: dialog.opened,
+      status: { status: "working", waiting_on: null, summary: null, text: "" },
+    })
+    await start($)
+    const asked = exit($)
+    setTimeout(() => dialog.release("typed"), 60)
+    expect((await asked).result).toBe("typed")
+    await settle()
+    expect(filed(w)[0]?.body.options).toEqual([])
+    expect(pressed(w)).toEqual([])
+  })
+
+  test("outside lasso's terminals the ask takes only changes; a subagent's plan stays in the terminal", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, { dialog: dialog.opened })
+    await start($)
+    const asked = exit($)
+    setTimeout(() => dialog.release("typed"), 40)
+    expect((await asked).result).toBe("typed")
+    await exit($, "a1")
+    await settle()
+    const asks = filed(w)
+    expect(asks).toHaveLength(1)
+    expect(asks[0]?.body.options).toEqual([])
+    expect(String(asks[0]?.body.why)).toContain("approve it in the terminal")
   })
 })
 
@@ -855,14 +1042,20 @@ describe("the unsent prompt", () => {
     expect(w.drafts?.results).toEqual([{ id: "read", status: "ok", text: "new draft", cursor: 4 }])
   })
 
-  test("a session that ends in a long poll makes no next one", async ($, on) => {
+  test("a session that ends in a long poll cannot clear the draft or poll again", async ($, on) => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
     const w = world(on, {
       ...AGENT,
-      drafts: { box: { text: "", cursor: 0 }, polls: [], results: [], fills: [], gate },
+      drafts: {
+        box: { text: "keep", cursor: 4 },
+        polls: [{ id: "late", expected: "keep", text: "", cursor: 0 }],
+        results: [],
+        fills: [],
+        gate,
+      },
     })
     await start($)
     await settle()
@@ -871,6 +1064,7 @@ describe("the unsent prompt", () => {
     release()
     await settle()
     expect(polls(w).length).toBe(1)
+    expect(w.drafts?.fills).toEqual([])
     expect(w.drafts?.results).toEqual([])
   })
 })

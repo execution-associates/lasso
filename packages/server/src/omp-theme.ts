@@ -1,19 +1,15 @@
 // omp's (Oh My Pi's) theme, following lasso's. omp picks between two named
 // themes (config.yml's theme.dark and theme.light) by the terminal's ground,
 // and repaints a running session when the file of the theme it shows changes.
-// So lasso keeps one file, ~/.omp/agent/themes/lasso.json, coloured by the
-// lasso theme in use on the scheme on screen (claude-theme.ts decides both),
-// and names it in both slots: in config.yml, for an omp typed in a terminal,
-// and in the overlay of every omp agent lasso starts, which omp cannot rewrite.
+// Keep the palettes separate: another screen reporting its scheme must not
+// change the colours of a terminal that's already open.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { builtInThemeFiles, mixHex, type ThemeFile } from "@lasso/protocol"
 import type { Scheme } from "./claude-theme.ts"
 
-export const ompThemeName = "lasso"
-
-/** Both of omp's slots on lasso's theme, as config keys. */
-export const ompThemePin = { theme: { dark: ompThemeName, light: ompThemeName } } as const
+const names = { dark: "lasso-dark", light: "lasso-light" } as const
+export const ompThemePin = { theme: names }
 
 const themeSchema =
   "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/theme-schema.json"
@@ -112,7 +108,7 @@ export const ompTheme = (scheme: Scheme, picked?: ThemeFile): string => {
   return JSON.stringify(
     {
       $schema: themeSchema,
-      name: ompThemeName,
+      name: names[scheme],
       colors,
       export: { pageBg: u.panelBg, cardBg: u.surface0, infoBg: u.surfaceDim },
     },
@@ -121,19 +117,19 @@ export const ompTheme = (scheme: Scheme, picked?: ThemeFile): string => {
   )
 }
 
-/** config.yml with both slots naming lasso's theme: its theme block replaced, the rest as it was. */
+/** Replace only the theme block, leaving the rest of config.yml as it was. */
 export const pinnedConfig = (text: string): string => {
-  const block = `theme:\n  dark: ${ompThemeName}\n  light: ${ompThemeName}\n`
-  const at = /^theme:.*\n(?:[ \t]+.*\n|[ \t]*\n)*/m
-  if (at.test(text)) return text.replace(at, block)
-  return `${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${block}`
+  const block = `theme:\n  dark: ${names.dark}\n  light: ${names.light}\n`
+  const config = text === "" || text.endsWith("\n") ? text : `${text}\n`
+  const at = /^theme:[^\n]*\n(?:[ \t]+[^\n]*\n|\r?\n)*/m
+  return at.test(config) ? config.replace(at, block) : config + block
 }
 
 const pinned = (text: string): boolean => {
   try {
     const theme = (Bun.YAML.parse(text) as { theme?: { dark?: unknown; light?: unknown } } | null)
       ?.theme
-    return theme?.dark === ompThemeName && theme?.light === ompThemeName
+    return theme?.dark === names.dark && theme?.light === names.light
   } catch {
     return false
   }
@@ -143,45 +139,47 @@ export interface OmpThemeDeps {
   /** ~/.omp/agent on this machine: config.yml and themes/ live there. */
   readonly home: string
   /** Writes lasso's omp theme file on another machine; rejects when it cannot. */
-  readonly writeOn: (machine: string, body: string) => Promise<void>
+  readonly writeOn: (machine: string, file: string, body: string) => Promise<void>
 }
 
 export class OmpTheme {
   /** Machines an omp agent was started on, rewritten when the theme changes. */
   private readonly machines = new Set<string>()
-  private body: string | undefined
+  private files: ReadonlyMap<string, string> | undefined
 
   constructor(private readonly deps: OmpThemeDeps) {}
 
-  /** Brings this machine (when omp is set up here) and every machine written on to this theme. */
-  async sync(scheme: Scheme, picked?: ThemeFile): Promise<void> {
-    const body = ompTheme(scheme, picked)
-    this.body = body
+  async sync(dark: ThemeFile | undefined, light: ThemeFile | undefined): Promise<void> {
+    const files = new Map([
+      [`${names.dark}.json`, ompTheme("dark", dark)],
+      [`${names.light}.json`, ompTheme("light", light)],
+    ])
+    this.files = files
     if (existsSync(this.deps.home)) {
-      this.writeLocal(body)
+      await this.prepare(null)
       this.pin()
     }
     await Promise.all(
       [...this.machines].map((machine) =>
-        this.deps.writeOn(machine, body).catch(() => this.machines.delete(machine)),
+        this.prepare(machine).catch(() => this.machines.delete(machine)),
       ),
     )
   }
 
-  /** Before an omp agent starts on `machine` (this one when null): lasso's theme file there. */
+  /** Install both files before an agent's overlay refers to them. */
   async prepare(machine: string | null): Promise<void> {
-    if (this.body === undefined) throw new Error("omp's theme is not known yet")
-    if (machine === null) this.writeLocal(this.body)
-    else {
-      await this.deps.writeOn(machine, this.body)
+    if (!this.files) throw new Error("omp's themes are not known yet")
+    if (machine === null) {
+      const dir = join(this.deps.home, "themes")
+      mkdirSync(dir, { recursive: true })
+      for (const [name, body] of this.files) this.writeLocal(join(dir, name), body)
+    } else {
+      for (const [name, body] of this.files) await this.deps.writeOn(machine, name, body)
       this.machines.add(machine)
     }
   }
 
-  private writeLocal(body: string): void {
-    const dir = join(this.deps.home, "themes")
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, `${ompThemeName}.json`)
+  private writeLocal(file: string, body: string): void {
     if (existsSync(file) && readFileSync(file, "utf8") === body) return
     // Whole or not at all: a running omp rereads it as it changes.
     writeFileSync(`${file}.${process.pid}`, body)

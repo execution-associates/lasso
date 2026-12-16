@@ -20,6 +20,15 @@ const assistant = (...content: ReadonlyArray<unknown>) => ({
 })
 
 describe("a session's transcript as a chat", () => {
+  it("steers a working omp session directly unless older messages are in line", () => {
+    const agent = { ...working("t1"), program: "omp" }
+    expect(shouldQueueChat(agent)).toBe(false)
+    expect(shouldQueueChat({ ...agent, program: null, labels: { "lasso.harness": "omp" } })).toBe(
+      false,
+    )
+    expect(shouldQueueChat({ ...agent, queued: [{ id: "q", text: "first", at: 3 }] })).toBe(true)
+  })
+
   it("does not send past a newer working status or a message already in line", () => {
     const ended = [
       { type: "system", subtype: "turn_duration", timestamp: new Date(5).toISOString() },
@@ -473,5 +482,37 @@ describe("a chat a reply arrives in", () => {
     expect(after.base).toBe(-2)
     for (const [text, place] of places(after))
       if (before.has(text)) expect(place).toBe(before.get(text))
+  })
+})
+
+describe("plan mode's plan", () => {
+  it("comes from its plan file when ExitPlanMode is called with no input", () => {
+    const path = "/home/me/.claude/plans/a-plan.md"
+    const events = chatOfRecords([
+      assistant({
+        type: "tool_use",
+        id: "w",
+        name: "Write",
+        input: { file_path: path, content: "# Plan\n\n1. Old" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "w", content: "File created" }]),
+      assistant({
+        type: "tool_use",
+        id: "e",
+        name: "Edit",
+        input: { file_path: path, old_string: "1. Old", new_string: "1. New" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "e", content: "ok" }]),
+      assistant({ type: "tool_use", id: "x", name: "ExitPlanMode", input: {} }),
+    ])
+    const exit = events.find((event) => event.name === "ExitPlanMode")
+    expect(JSON.parse(exit?.input ?? "{}")).toEqual({ plan: "# Plan\n\n1. New" })
+  })
+
+  it("keeps the plan ExitPlanMode was given", () => {
+    const events = chatOfRecords([
+      assistant({ type: "tool_use", id: "x", name: "ExitPlanMode", input: { plan: "# Given" } }),
+    ])
+    expect(JSON.parse(events[0]?.input ?? "{}")).toEqual({ plan: "# Given" })
   })
 })

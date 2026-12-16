@@ -1,12 +1,28 @@
+import { connectDb, scratchDb, type Db } from "@lasso/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, writeFileSync, symlinkSync, mkdirSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { LassoAction } from "../src/actions.ts"
+import { decodeArgs, actionTools, type LassoAction } from "../src/actions.ts"
 import { Files, type OpenRequest } from "../src/files.ts"
-import { pageActions, pageIdOf, servePage, type PageOwner } from "../src/pages.ts"
-import { memoryStore } from "../src/store.ts"
+import { refuse } from "../src/guard.ts"
+import { openBytes } from "../src/file-media.ts"
+import { PageTokens, pageTokens } from "../src/page-assets.ts"
+import type { Terminal } from "@lasso/protocol"
+import { pageAddress, pageOwnerAt } from "../src/page-owner.ts"
+import { PageEvents } from "../src/page-events.ts"
+import { settingsActions, type SettingsDeps } from "../src/api-settings.ts"
+import { PageState } from "../src/page-state.ts"
+import { openFileStream, PageMessages } from "../src/page-messages.ts"
+import {
+  pageRoute,
+  pageEventsConfig,
+  pageActions,
+  pageIdOf,
+  servePage,
+  type PageOwner,
+} from "../src/pages.ts"
+import { memoryStore, migrateAll } from "../src/store.ts"
 
 const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
@@ -17,8 +33,8 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((db) => db.close()))
 })
 
-const setup = async () => {
-  const store = await memoryStore()
+const setup = async (provided?: Db) => {
+  const store = provided ?? (await memoryStore())
   opened.push(store)
   const files = new Files(call)
   const heard: Array<OpenRequest> = []
@@ -29,7 +45,17 @@ const setup = async () => {
     // A tab's terminal belongs to its agent.
     t2: { page: "agent-one", address: "t1", machine: null, cwd: dir },
   }
-  const [open] = pageActions({
+  const messages = new PageMessages()
+  const events = new PageEvents({
+    db: store,
+    config: (page, id) => pageEventsConfig(store, page, id),
+    title: () => "Board",
+  })
+  const state = new PageState(store)
+  const [open, send, read, stateTool] = pageActions({
+    state,
+    events,
+    messages,
     store,
     files,
     ownerAt: (address) => owners[address],
@@ -43,7 +69,19 @@ const setup = async () => {
       page,
       id,
     )
-  return { store, heard, dir, open: open!, get }
+  return {
+    store,
+    heard,
+    dir,
+    state,
+    stateTool: stateTool!,
+    open: open!,
+    send: send!,
+    read: read!,
+    events,
+    get,
+    messages,
+  }
 }
 
 const uiState = async (store: Db) =>
@@ -69,7 +107,14 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
   expect((await uiState(store)).panes["agent-one"]).toEqual({
     tabs: [`p:${id}`],
     selected: `p:${id}`,
-    pages: { [id]: { path: join(dir, "report.html"), title: "report" } },
+    pages: {
+      [id]: {
+        path: join(dir, "report.html"),
+        title: "report",
+        address: "t1",
+        nonce: expect.any(String),
+      },
+    },
   })
   expect(heard.at(-1)?.page).toEqual({ id, title: "report" })
   // The same file again, from a tab of the agent, titled: the same tab, renamed and shown.
@@ -98,7 +143,7 @@ test("open_page needs an agent lasso runs", async () => {
   await expect(open.run({ path: "/x.html", session: "unknown" })).rejects.toThrow(/beside an agent/)
 })
 
-test("an opened page is served as a sandboxed document with an ETag, and only while its tab is kept", async () => {
+test("an opened page is served as a private sandboxed document, and only while its tab is kept", async () => {
   const { store, dir, open, get } = await setup()
   const path = join(dir, "page.html")
   writeFileSync(path, "<h1>hello</h1><script>parent.fetch('/api/fleet')</script>")
@@ -111,15 +156,15 @@ test("an opened page is served as a sandboxed document with an ETag, and only wh
   expect(policy).toContain("sandbox allow-scripts")
   // Never the page's own origin, lasso's: it would read lasso's cookies and API.
   expect(policy).not.toContain("allow-same-origin")
-  expect(await answer.text()).toContain("<h1>hello</h1>")
-  const tag = answer.headers.get("etag") ?? ""
-  expect(tag).not.toBe("")
-  expect((await get("agent-one", id, { "if-none-match": tag })).status).toBe(304)
-  expect((await get("agent-one", id, {}, "HEAD")).headers.get("etag")).toBe(tag)
-  // The tab polls lasso's own header: Cloudflare may drop the ETag of HTML.
-  const version = answer.headers.get("lasso-page-version") ?? ""
-  expect(version).not.toBe("")
-  expect(tag).toBe(`"${version}"`)
+  const secret = (await get("agent-one", id, {}, "HEAD")).headers.get("Lasso-Page-Bridge")
+  expect(secret).toBeTruthy()
+  const html = await answer.text()
+  expect(html).toContain(`window.__lassoBridge="${secret}"`)
+  expect(html).toContain("<h1>hello</h1>")
+  expect(answer.headers.get("cache-control")).toContain("no-store")
+  const version = answer.headers.get("lasso-page-version")
+  expect(version).toBeTruthy()
+  expect((await get("agent-one", id, {}, "HEAD")).headers.get("lasso-page-version")).toBe(version)
   expect(answer.headers.get("cache-control")).toContain("no-transform")
   expect((await get("agent-one", id, {}, "POST")).status).toBe(405)
   expect((await get("agent-one", "000000000000")).status).toBe(404)
@@ -142,6 +187,7 @@ test("open_page takes an https address: kept as one tab, told to every page, nev
   expect((await uiState(store)).panes["agent-one"].pages[id]).toEqual({
     url,
     title: "titan.example.ts.net:5173",
+    address: "t1",
   })
   expect(heard.at(-1)?.page).toEqual({ id, title: "titan.example.ts.net:5173", url })
   // The same address again is the same tab.
@@ -160,4 +206,623 @@ test("open_page refuses an address that is not https, and wants a path or a url,
   await expect(
     open.run({ path: "/a.html", url: "https://x.example/", terminal: "t1" }),
   ).rejects.toThrow(/one of the two/)
+})
+
+test("a folder's index and sibling assets share a scoped, expiring capability", async () => {
+  const { store, dir, open, get, messages } = await setup()
+  await expect(open.run({ path: dir, terminal: "t1" })).rejects.toThrow(/index.html/)
+  const html = '<script type="module" src="app.js"></script>'
+  writeFileSync(join(dir, "index.html"), html)
+  writeFileSync(join(dir, "app.js"), "export default 1")
+  symlinkSync("app.js", join(dir, "link.js"))
+  symlinkSync(dir, join(dir, "link"))
+  await open.run({ path: ".", terminal: "t1" })
+  const id = pageIdOf(null, dir)
+  const head = await get("agent-one", id, {}, "HEAD")
+  const token = head.headers.get("lasso-page-token")!
+  expect(token).toMatch(/^[0-9a-f]{64}$/)
+  expect(await (await get("agent-one", id)).text()).toContain(html)
+  const site = `http://localhost/api/pages/agent-one/${id}`
+  const cross = (suffix: string, method = "GET") =>
+    new Request(`${site}${suffix}`, {
+      method,
+      headers: { host: "localhost", origin: "null", "sec-fetch-site": "cross-site" },
+    })
+  const tokens = await pageTokens(store)
+  const guard = (req: Request) => refuse(req, true, tokens)
+  const request = (file: string) => cross(`/~${token}/${file}`)
+  const serve = (file: string) => pageRoute(request(file), { store, call, messages }, "owner")
+  expect(guard(cross(""))?.status).toBe(403)
+  expect(guard(cross("/events", "POST"))?.status).toBe(403)
+  expect(guard(cross("/state", "POST"))?.status).toBe(403)
+  expect(guard(cross(`/~${token}/app.js`, "POST"))?.status).toBe(403)
+  expect(guard(cross(`/~${"0".repeat(64)}/app.js`))?.status).toBe(403)
+  for (const path of ["../app.js", "..%2fapp.js", "%2fapp.js", "a%5capp.js"])
+    expect(guard(request(path))?.status).toBe(403)
+  for (const path of ["link.js", "link/app.js"])
+    expect(await (await serve(path)).text()).toBe("export default 1")
+  expect(guard(request("app.js"))).toBeUndefined()
+  const index = await serve("index.html")
+  expect(index.headers.get("content-security-policy")).toContain("sandbox allow-scripts")
+  expect(await index.text()).toContain(html)
+  const asset = await serve("app.js")
+  expect(asset.headers.get("content-type")).toContain("javascript")
+  expect(asset.headers.get("access-control-allow-origin")).toBe("*")
+  expect(asset.headers.get("cross-origin-resource-policy")).toBe("cross-origin")
+  expect(asset.headers.get("x-content-type-options")).toBe("nosniff")
+  expect(await asset.text()).toBe("export default 1")
+  const version = async () =>
+    (await get("agent-one", id, {}, "HEAD")).headers.get("lasso-page-version")
+  mkdirSync(join(dir, "node_modules"))
+  writeFileSync(join(dir, "node_modules", "ignored.js"), "ignored")
+  expect(await version()).toBe(head.headers.get("lasso-page-version"))
+  writeFileSync(join(dir, "app.js"), "export default 123")
+  expect(await version()).not.toBe(head.headers.get("lasso-page-version"))
+  expect((await pageTokens(store)).asset(request("app.js"), Date.now() + 3600000)).toBeUndefined()
+  expect(guard(request("app.js"))?.status).toBe(403)
+  expect((await serve("app.js")).status).toBe(404)
+})
+
+test("all pages get the bridge, with declared rules escaped in the script", async () => {
+  const { dir, open, get, store } = await setup()
+  const path = join(dir, "index.html")
+  const html = "<!doctype html><html><head></head><body>test</body>"
+  writeFileSync(path, html)
+  const id = pageIdOf(null, path)
+  const events = { forward: [{ on: "click", selector: "</script><!--", name: "pick" }] }
+  await open.run({ path, terminal: "t1", events })
+  expect(await pageEventsConfig(store, "agent-one", id)).toEqual(events)
+  const answer = await get("agent-one", id)
+  const injected = await answer.text()
+  expect(injected).toContain("<head><script>")
+  expect(injected).toContain("window.lasso.forward(")
+  expect(injected).toContain("\\u003c/script>\\u003c!--")
+  expect(injected.match(/<\/script>/gi)).toHaveLength(1)
+  await open.run(decodeArgs(open, { path, terminal: "t1", events: {} }))
+  expect(await pageEventsConfig(store, "agent-one", id)).toEqual({})
+  const listening = await get("agent-one", id)
+  expect(await listening.text()).toContain("window.lasso.forward([])")
+  await open.run({ path, terminal: "t1" })
+  expect(await pageEventsConfig(store, "agent-one", id)).toBeUndefined()
+  const plain = await get("agent-one", id)
+  expect(plain.headers.get("lasso-page-version")).not.toBe(answer.headers.get("lasso-page-version"))
+  expect(await plain.text()).toContain("window.lasso.forward([])")
+})
+
+test("open_page validates event names, rules and field lengths", async () => {
+  const { open, send } = await setup()
+  expect(actionTools([open, send]).length).toBe(2)
+  const rule = { on: "submit", selector: "form", name: "save" }
+  const decode = (events: unknown) => decodeArgs(open, { path: "a", events })
+  expect(() =>
+    decode({ forward: [rule], deliver: { "*": "hold" }, fields: { save: { value: 4000 } } }),
+  ).not.toThrow()
+  for (const events of [
+    { forward: Array(33).fill(rule) },
+    { forward: [{ ...rule, on: "focus" }] },
+    { forward: [{ ...rule, selector: "x".repeat(257) }] },
+    { forward: [{ ...rule, name: "1" }] },
+    { deliver: { Bad: "idle" } },
+    { fields: { "*": { x: 1 } } },
+    { fields: { save: { x: 0 } } },
+    { fields: { save: { x: 4001 } } },
+  ])
+    expect(() => decode(events)).toThrow()
+})
+
+test("the shell supplies the event identity and acknowledges only frames it reached", async () => {
+  const { open, send, messages, store } = await setup()
+  const url = "https://example.org/"
+  const { tab } = (await open.run({ url, terminal: "t1" })) as { tab: string }
+  const id = tab.slice(2)
+  const post = (op: string, body: unknown) =>
+    new Request(`http://localhost/api/pages/agent-one/${id}/${op}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+  const event = () => post("events", { name: "pick", who: "fake", data: 2 })
+  expect((await pageRoute(event(), { store, messages, call }, "owner")).status).toBe(202)
+  const accepted: unknown[] = []
+  const response = await pageRoute(
+    event(),
+    {
+      store,
+      messages,
+      call,
+      sink: {
+        accept: async (one) => {
+          accepted.push(one)
+          return { accepted: true }
+        },
+      },
+    },
+    "person@example.org",
+  )
+  expect(response.status).toBe(200)
+  expect(accepted).toEqual([
+    { page: "agent-one", id, name: "pick", who: "person@example.org", data: 2 },
+  ])
+  expect(await send.run({ url, terminal: "t1", data: null })).toEqual({ frames: 0 })
+  const seen: unknown[] = []
+  for (const frames of [1, 0, 1])
+    messages.watch((payload) => {
+      const { receipt, data } = JSON.parse(payload)
+      seen.push(data)
+      void pageRoute(post("receipt", { receipt, frames }), { store, messages, call }, "owner")
+    })
+  expect(await send.run({ id: tab, session: "s1", data: 42 })).toEqual({ frames: 2 })
+  expect(seen).toEqual([42, 42, 42])
+  await expect(send.run({ url, terminal: "t1", data: "é".repeat(4096) })).rejects.toThrow(/8 KB/)
+})
+
+for (const host of [null, "remote"]) {
+  test(`${host ?? "local"} pages follow a linked parent and keep folder assets inside the physical site`, async () => {
+    const { store, dir, messages } = await setup()
+    let offline = false
+    const remote = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+      if (offline) throw new Error("offline")
+      expect(method).toBe("machine.exec")
+      expect(params.on).toBe("remote")
+      const ran = Bun.spawnSync(params.argv as string[], { stdout: "pipe", stderr: "pipe" })
+      return { code: ran.exitCode, stdout: Buffer.from(ran.stdout).toString("base64") } as T
+    }
+    const machine = host ? remote : call
+    const src = join(dir, "source")
+    const alias = join(dir, "src")
+    mkdirSync(src)
+    symlinkSync(src, alias)
+    const site = join(alias, "site")
+    const other = join(alias, "site-other")
+    mkdirSync(site)
+    mkdirSync(other)
+    const outside = join(other, "outside.html")
+    writeFileSync(outside, "outside")
+    const index = join(site, "index.html")
+    symlinkSync(outside, index)
+    const files = new Files(machine)
+    expect(await files.hasEntry(host, site)).toBe(false)
+    unlinkSync(index)
+    const html = join(site, "home.html")
+    writeFileSync(html, "inside")
+    symlinkSync("home.html", index)
+    symlinkSync(other, join(site, "other"))
+    symlinkSync(outside, join(site, "out.html"))
+    symlinkSync("home.html", join(site, "in.html"))
+    const [open] = pageActions({
+      store,
+      messages,
+      files,
+      ownerAt: () => ({ page: "agent", address: "t1", machine: host, cwd: alias }),
+      sessionTerminal: async () => undefined,
+    })
+    const show = async (path: string) => {
+      await open!.run({ terminal: "t1", path } as never)
+      const url = `http://localhost/api/pages/agent/${pageIdOf(host, path)}`
+      return (suffix = "", method = "GET") =>
+        pageRoute(
+          new Request(url + suffix, { method }),
+          { store, messages, call: machine },
+          "owner",
+        )
+    }
+    const single = await show(join(site, "out.html"))
+    expect(await (await single()).text()).toEndWith("outside")
+    const serve = await show(site)
+    const head = await serve("", "HEAD")
+    const version = head.headers.get("lasso-page-version")
+    expect(version).toMatch(/^6-/)
+    const token = head.headers.get("lasso-page-token")
+    if (host) {
+      offline = true
+      await show(site)
+      offline = false
+      const recovered = await serve("", "HEAD")
+      expect(recovered.headers.get("lasso-page-token")).toBe(token)
+    }
+    const asset = (path: string) => serve(`/~${token}/${path}`)
+    for (const path of ["index.html", "in.html"])
+      expect(await (await asset(path)).text()).toEndWith("inside")
+    for (const path of [
+      "out.html",
+      "other/outside.html",
+      "..%2fsite-other%2foutside.html",
+      "../home.html",
+    ])
+      expect((await asset(path)).status).toBe(404)
+    writeFileSync(outside, "outside changed")
+    expect((await serve("", "HEAD")).headers.get("lasso-page-version")).toBe(version)
+    writeFileSync(html, "changed")
+    expect((await serve("", "HEAD")).headers.get("lasso-page-version")).not.toBe(version)
+    const pending = await openBytes(machine, host, index, site)
+    expect(pending).toBeDefined()
+    unlinkSync(html)
+    symlinkSync(outside, html)
+    await expect(pending!.read(0, 6)).rejects.toThrow()
+  })
+}
+
+test("the event envelope leaves room for 8 KiB of serialized data", async () => {
+  const { open, store, events, messages } = await setup()
+  const { tab } = (await open.run({
+    terminal: "t1",
+    path: "events.html",
+    events: { deliver: { pick: "hold" } },
+  })) as { tab: string }
+  const post = (data: string, extra = "") =>
+    pageRoute(
+      new Request(`http://localhost/api/pages/agent-one/${tab.slice(2)}/events`, {
+        method: "POST",
+        body: JSON.stringify({ name: "pick", data, extra }),
+      }),
+      { store, call, messages, sink: events },
+      "owner",
+    )
+  expect((await post("é".repeat(4095))).status).toBe(200)
+  expect((await post("é".repeat(4096))).status).toBe(413)
+  expect((await post("ok", "x".repeat(9 * 1024))).status).toBe(413)
+})
+
+test("page_events scopes reads to the caller, updates future delivery, and closing the tab forgets events", async () => {
+  const { store, open, read, events, messages } = await setup()
+  const { tab } = (await open.run({
+    session: "s1",
+    path: "board.html",
+    events: { deliver: { pick: "hold" }, fields: { pick: { label: 2 } } },
+  })) as { tab: string }
+  const id = tab.slice(2)
+  const post = () =>
+    pageRoute(
+      new Request(`http://lasso/api/pages/agent-one/${id}/events`, {
+        method: "POST",
+        body: JSON.stringify({ name: "pick", data: { label: "hello" } }),
+      }),
+      { store, call, messages, sink: events },
+      "owner",
+    )
+  expect((await post()).status).toBe(200)
+  await expect(read.run({ terminal: "unknown" })).rejects.toThrow(/beside an agent/)
+  await expect(read.run({ terminal: "t1", deliver: { pick: "now" } })).rejects.toThrow(/page id/)
+  expect(
+    await read.run({ id: tab, session: "s1", deliver: { pick: "now" }, since: 0, limit: 1 }),
+  ).toMatchObject({ events: [{ id, state: "held", data: { label: "he" } }] })
+  expect(await read.run({ terminal: "t2", id })).toMatchObject({ events: [{ via: "pull" }] })
+  expect((await post()).status).toBe(200)
+  expect(await events.owed()).toMatchObject([{ delivery: "now", data: { label: "he" } }])
+  const patch = settingsActions({
+    store,
+    forgetPage: events.forget.bind(events),
+  } as SettingsDeps).find((a) => a.name === "update_ui_state")!
+  await patch.run({ panes: { "agent-one": { tabs: ["files"] } } } as never)
+  expect(await events.read({ page: "agent-one" })).toEqual([])
+})
+
+const agent = (address: string, name: string, labels: Record<string, string> = {}) =>
+  ({ address, name, labels, live: true, program: "claude" }) as Terminal
+
+test("only a live agent or bot owning the pane receives its page events", () => {
+  const first = agent("t1", "one"),
+    second = agent("t2", "one"),
+    other = agent("t3", "other")
+  expect(pageAddress([first, second], "one", "t2")).toBe("t2")
+  expect(pageAddress([first, second], "one")).toBeUndefined()
+  expect(pageAddress([first, other], "one", "t3")).toBe("t1")
+  expect(pageAddress([{ ...first, live: false }, second], "one", "t1")).toBe("t2")
+  expect(pageAddress([{ ...first, program: "bash" }], "one", "t1")).toBeUndefined()
+  const bot = agent("t4", "session", { "lasso.kind": "bot", "lasso.bot": "botty" })
+  expect(pageAddress([bot], "bot:botty")).toBe("t4")
+  const split = agent("t5", "split", { "lasso.parent": "t1" })
+  expect(pageOwnerAt([first, split], "t5")?.page).toBe("one")
+  expect(pageAddress([first, split], "one", "t5")).toBe("t1")
+})
+
+test("a restart preserves each folder URL but requires a fresh shell poll", async () => {
+  const { store } = await setup()
+  const [first, concurrent] = await Promise.all([PageTokens.open(store), PageTokens.open(store)])
+  const token = first.mint("bot:foo", "aa")
+  const request = new Request(`http://localhost/api/pages/bot%3Afoo/aa/~${token}/app.js`)
+  expect(first.asset(request)?.relative).toBe("app.js")
+  expect(concurrent.mint("bot:foo", "aa")).toBe(token)
+  const next = await PageTokens.open(store)
+  expect(next.asset(request)).toBeUndefined()
+  expect(next.mint("bot:foo", "aa")).toBe(token)
+  expect(next.asset(request)?.relative).toBe("app.js")
+  expect(next.mint("bot:bar", "aa")).not.toBe(token)
+  expect(next.mint("bot:foo", "bb")).not.toBe(token)
+  expect((await PageTokens.open((await setup()).store)).mint("bot:foo", "aa")).not.toBe(token)
+  next.revoke("bot:foo", "aa")
+  expect(next.asset(request)).toBeUndefined()
+  expect(first.asset(request)?.relative).toBe("app.js")
+})
+
+test("delivery changes preserve folder frame URLs while injected rules and the bridge change them", async () => {
+  const { store, dir, open, get, read } = await setup()
+  writeFileSync(join(dir, "index.html"), "<main>page</main>")
+  const id = pageIdOf(null, dir)
+  const show = (events?: unknown) => open.run({ path: ".", terminal: "t1", events })
+  const version = async () => {
+    const answer = await get("agent-one", id, {}, "HEAD")
+    return {
+      token: answer.headers.get("lasso-page-token"),
+      version: answer.headers.get("lasso-page-version"),
+    }
+  }
+  await show({ deliver: { pick: "idle" } })
+  const initial = await version()
+  await read.run({ terminal: "t1", id, deliver: { pick: "hold" } })
+  expect(await version()).toEqual(initial)
+  const req = new Request(
+    `http://localhost/api/pages/agent-one/${id}/~${initial.token}/index.html`,
+    { headers: { host: "localhost", origin: "null" } },
+  )
+  const restarted = await PageTokens.open(store)
+  expect(
+    restarted.mint("agent-one", id, (await uiState(store)).panes["agent-one"].pages[id].nonce),
+  ).toBe(initial.token)
+  await show({ fields: { pick: { value: 9 } } })
+  expect(await version()).toEqual(initial)
+  expect((await pageTokens(store)).asset(req)).toBeDefined()
+  const patch = settingsActions({ store } as SettingsDeps).find(
+    (one) => one.name === "update_ui_state",
+  )!
+  await patch.run({ panes: { "agent-one": null } } as never)
+  expect(refuse(req, true, await pageTokens(store))?.status).toBe(403)
+  await show({ fields: { pick: { value: 9 } } })
+  expect((await pageTokens(store)).asset(req)).toBeUndefined()
+  const reopened = await version()
+  expect(reopened.version).toBe(initial.version)
+  expect(reopened.token).not.toBe(initial.token)
+  expect((await pageTokens(store)).asset(req)).toBeUndefined()
+  const afterRestart = await PageTokens.open(store)
+  expect(
+    afterRestart.mint("agent-one", id, (await uiState(store)).panes["agent-one"].pages[id].nonce),
+  ).toBe(reopened.token)
+  expect(afterRestart.asset(req)).toBeUndefined()
+  await show({ forward: [{ on: "click", selector: "button", name: "pick" }] })
+  expect((await version()).version).not.toBe(initial.version)
+  await show()
+  expect((await version()).version).toBe(initial.version)
+})
+
+test("a folder remains available with an unreadable subfolder", async () => {
+  const { dir, open, get } = await setup()
+  writeFileSync(join(dir, "index.html"), "site")
+  const folder = join(dir, "restricted")
+  mkdirSync(folder, { mode: 0 })
+  try {
+    await open.run({ terminal: "t1", path: dir })
+    expect((await get("agent-one", pageIdOf(null, dir), {}, "HEAD")).status).toBe(200)
+  } finally {
+    chmodSync(folder, 0o700)
+  }
+})
+
+test("an offline machine can keep a file tab, and the Files viewer tolerates a short read", async () => {
+  const { store } = await setup()
+  const [open] = pageActions({
+    store,
+    files: new Files(call),
+    ownerAt: () => ({ page: "offline", address: "remote/t1", machine: "remote", cwd: "/src" }),
+    sessionTerminal: async () => undefined,
+  })
+  await open!.run({ terminal: "remote/t1", path: "file.html" } as never)
+  expect(
+    (await uiState(store)).panes.offline.pages[pageIdOf("remote", "/src/file.html")].path,
+  ).toBe("/src/file.html")
+  const remote = async <T>(_method: string, args: Record<string, unknown>): Promise<T> => {
+    const stat = (args.argv as string[])[0] === "stat"
+    return {
+      code: stat ? 0 : 1,
+      stdout: Buffer.from(stat ? "10 0 regular file" : "abc").toString("base64"),
+    } as T
+  }
+  const file = await openBytes(remote, "remote", "/src/file.html")
+  expect(new TextDecoder().decode(await file!.read(0, 9))).toBe("abc")
+})
+
+test("Access and local callers share owner state without disclosing an email to frames", async () => {
+  const { state, store, messages, open, stateTool, dir, events } = await setup()
+  const path = join(dir, "app.html")
+  writeFileSync(path, "<head><script>start()</script>")
+  const { tab } = (await open.run({ terminal: "t1", path })) as { tab: string }
+  const id = tab.slice(2)
+  const base = `http://localhost/api/pages/agent-one/${id}`
+  const deps = { store, state, messages, call }
+  const post = (viewer: string, body: unknown) =>
+    pageRoute(
+      new Request(`${base}/state`, { method: "POST", body: JSON.stringify(body) }),
+      deps,
+      viewer,
+    )
+  const load = (viewer: string) => pageRoute(new Request(base), deps, viewer)
+  const first = await load("alice")
+  const changes: string[] = []
+  const others: string[] = []
+  messages.watch((payload) => changes.push(payload))
+  messages.watch((payload) => others.push(payload))
+  const mine = { scope: "mine", key: "ls:choice", viewer: "bob", origin: "abc" }
+  const value = "</script><!--"
+  expect(await (await post("alice", { ...mine, op: "set", value })).json()).toEqual({ rev: 1 })
+  expect(JSON.parse(changes[0]!)).toMatchObject({
+    type: "state.change",
+    origin: "abc",
+    scope: "mine",
+    by: "owner",
+    value,
+  })
+  expect(others).toEqual(changes)
+  expect(await (await post("owner", { ...mine, op: "get", viewer: "alice" })).json()).toEqual({
+    rev: 1,
+    value,
+  })
+  expect(await (await post("alice", { scope: "mine", op: "keys", prefix: "ls:" })).json()).toEqual({
+    keys: ["ls:choice"],
+  })
+  const next = await load("alice")
+  expect(next.headers.get("lasso-page-version")).toBe(first.headers.get("lasso-page-version"))
+  expect(next.headers.get("cache-control")).toContain("no-store")
+  const html = await next.text()
+  expect(html).toContain(
+    'window.__lassoStorage={"entries":[["ls:choice","\\u003c/script>\\u003c!--",1]]',
+  )
+  expect(html.indexOf("window.__lassoStorage")).toBeLessThan(html.indexOf("start()"))
+  expect(await (await load("owner")).text()).toContain("ls:choice")
+  expect(
+    (await post("alice", { ...mine, op: "set", value: "x".repeat(256 * 1024 - 2) })).status,
+  ).toBe(200)
+  expect(await (await load("alice")).text()).toContain("x".repeat(256 * 1024 - 2))
+  expect((await post("alice", { scope: "invalid", op: "get", key: "a" })).status).toBe(400)
+  expect((await post("alice", { ...mine, op: "set", value: "x".repeat(301 * 1024) })).status).toBe(
+    413,
+  )
+  const agent = (args: object) => stateTool.run({ terminal: "t1", id: tab, ...args })
+  expect(await agent({ op: "get", key: "ls:choice" })).toEqual({ rev: 0 })
+  expect(await agent({ op: "set", key: "score", value: 5 })).toEqual({ rev: 3 })
+  expect(JSON.parse(others.at(-1)!)).toMatchObject({
+    scope: "shared",
+    key: "score",
+    value: 5,
+    by: "agent",
+  })
+  expect(await (await post("bob", { op: "get", scope: "shared", key: "score" })).json()).toEqual({
+    value: 5,
+    rev: 3,
+  })
+  expect(
+    await (await post("bob", { op: "set", scope: "shared", key: "score", value: 8 })).json(),
+  ).toEqual({ rev: 4 })
+  expect(await agent({ op: "get", key: "score" })).toEqual({ value: 8, rev: 4 })
+  expect(await agent({ op: "keys", prefix: "s" })).toEqual({ keys: ["score"] })
+  await expect(agent({ op: "get", id: "missing", key: "score" })).rejects.toThrow(/no such page/)
+  const patch = settingsActions({
+    store,
+    forgetPage: events.forget.bind(events),
+  } as SettingsDeps).find((one) => one.name === "update_ui_state")!
+  await patch.run({ panes: { "agent-one": null } } as never)
+  expect((await post("alice", { op: "keys", scope: "shared" })).status).toBe(404)
+  await open.run({ terminal: "t1", path })
+  expect(await stateTool.run({ session: "s1", path, op: "get", key: "score" })).toEqual({
+    value: 8,
+    rev: 4,
+  })
+  expect(await agent({ op: "delete", key: "score" })).toEqual({ rev: 5 })
+  expect(JSON.parse(others.at(-1)!)).toMatchObject({ type: "state.change", key: "score", rev: 5 })
+  expect(await agent({ op: "keys" })).toEqual({ keys: [] })
+})
+
+test("only documents get the bridge and the doctype remains ahead of it", async () => {
+  const { dir, open, store, get, state, messages } = await setup()
+  const html =
+    '﻿ \n<!--hello--><?xml version="1.0"?><!DOCTYPE html><html><head></head><body>hi</body>'
+  writeFileSync(join(dir, "index.html"), html)
+  writeFileSync(join(dir, "partial.htm"), html)
+  await open.run({ terminal: "t1", path: dir })
+  const id = pageIdOf(null, dir)
+  const token = (await get("agent-one", id, {}, "HEAD")).headers.get("lasso-page-token")
+  const fetchPart = (dest: string) =>
+    pageRoute(
+      new Request(`http://localhost/api/pages/agent-one/${id}/~${token}/partial.htm`, {
+        headers: { "sec-fetch-dest": dest },
+      }),
+      { store, call, state, messages },
+      "owner",
+    )
+  expect(await (await fetchPart("empty")).bytes()).toEqual(new TextEncoder().encode(html))
+  for (const dest of ["iframe", "document", "object", "frame", "embed"])
+    expect(await (await fetchPart(dest)).text()).toContain(
+      "<!DOCTYPE html><html><head><script>window.__lassoStorage",
+    )
+})
+
+test("large state changes send a hint and agent reads need full for a large value", async () => {
+  const { open, stateTool, messages } = await setup()
+  const url = "https://example.org"
+  await open.run({ terminal: "t1", url })
+  const changes: string[] = []
+  messages.watch((payload) => changes.push(payload))
+  const args = { session: "s1", url, key: "large" }
+  const value = "é".repeat(16384)
+  await stateTool.run({ ...args, op: "set", value })
+  const hint = JSON.parse(changes[0]!)
+  expect(hint).toMatchObject({ load: true, key: "large", rev: 1 })
+  expect(hint).not.toHaveProperty("value")
+  expect(await stateTool.run({ ...args, op: "get" })).toEqual({
+    size: 32770,
+    truncated: true,
+    rev: 1,
+  })
+  expect(await stateTool.run({ ...args, op: "get", full: true })).toEqual({ value, rev: 1 })
+})
+
+test("a stalled Files stream closes and drops both subscriptions at its byte bound", async () => {
+  for (const kind of ["file", "change"]) {
+    const files = new Files(call)
+    const messages = new PageMessages()
+    const response = openFileStream(
+      new Request("http://localhost/api/files/opened"),
+      files,
+      messages,
+    )
+    const file = { host: null, path: "x".repeat(4096), line: null, terminal: null }
+    for (let i = 0; i < 100; i++) {
+      if (kind === "file") files.open(file)
+      else
+        messages.change(
+          { page: "agent", id: "one", scope: "shared", viewer: "" },
+          "key",
+          file.path,
+          i,
+          "owner",
+        )
+    }
+    expect(files.open(file)).toBe(0)
+    expect(await messages.send("agent", "one", 1)).toBe(0)
+    const body = await response.text()
+    expect(body.length).toBeGreaterThan(0)
+    expect(body.length).toBeLessThanOrEqual(256 * 1024)
+  }
+})
+
+test("an address and name reused by another terminal do not identify the same Page owner", () => {
+  const first = { ...agent("t1", "one"), createdMs: 1 },
+    later = { ...first, createdMs: 2 }
+  const identity = pageOwnerAt([first], "t1")!.identity
+  expect(pageOwnerAt([later], "t1")!.identity).not.toBe(identity)
+  expect(pageOwnerAt([first, agent("t2", "split", { "lasso.parent": "t1" })], "t2")!.identity).toBe(
+    identity,
+  )
+})
+
+test("file bridge survives restart and repeated opens but rotates after closing", async () => {
+  const { db, address } = await scratchDb(migrateAll)
+  const { open, dir } = await setup(db)
+  const path = join(dir, "stable.html"),
+    id = pageIdOf(null, path)
+  writeFileSync(path, "<p>page</p>")
+  const show = () => open.run({ path, terminal: "t1" })
+  const secret = async (store: Db) =>
+    (
+      await servePage(
+        new Request(`http://localhost/api/pages/agent-one/${id}`, { method: "HEAD" }),
+        store,
+        call,
+        "agent-one",
+        id,
+      )
+    ).headers.get("lasso-page-bridge")
+  await show()
+  const initial = await secret(db)
+  expect(initial).toBeTruthy()
+  const second = await connectDb(address)
+  try {
+    expect(await secret(second)).toBe(initial)
+  } finally {
+    await second.close()
+  }
+  await show()
+  expect(await secret(db)).toBe(initial)
+  await settingsActions({ store: db } as SettingsDeps)
+    .find((a) => a.name === "update_ui_state")!
+    .run({ panes: { "agent-one": null } } as never)
+  await show()
+  expect(await secret(db)).not.toBe(initial)
 })

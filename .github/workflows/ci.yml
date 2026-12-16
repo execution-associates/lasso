@@ -28,6 +28,7 @@ jobs:
         with:
           go-version-file: relay/go.mod
       - run: bun install --frozen-lockfile
+      - run: cd packages/share && bun run build
       - name: Typecheck
         run: |
           (cd packages/server && bunx tsc -p .)

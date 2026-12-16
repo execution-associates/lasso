@@ -1,9 +1,10 @@
 {
   "name": "lasso",
-  "version": "10.2.2",
+  "version": "10.3.0",
   "private": true,
   "workspaces": [
     "packages/protocol",
+    "packages/share",
     "packages/server",
     "packages/ui",
     "packages/chat/*"

@@ -12,12 +12,19 @@ let h: Harness
 let w: Awaited<ReturnType<typeof world>>
 let work: DurableWork
 const lines: string[] = []
+import { harness as sharingHarness, email } from "./share-fixture.ts"
+let runShare: import("../src/durable.ts").ShareStep | undefined
+const shareSteps: string[] = []
 
 beforeAll(async () => {
   h = await harness({ jobOfflineMs: OFFLINE })
   w = await world(h)
   const updates = { passAt: async () => false } as unknown as ClaudeUpdates
   work = await startDurable({
+    share: async (job, input) => {
+      if (runShare) return runShare(job, input)
+      shareSteps.push(job + input)
+    },
     url: h.address,
     jobs: h.store.jobs,
     updates,
@@ -171,3 +178,26 @@ test("the updates' schedule follows the setting", async () => {
   await work.schedule("04:00", "America/Los_Angeles")
   await work.schedule("05:30", "UTC")
 })
+
+test("share workflows resume by generation and email without repeating completed steps", async () => {
+  for (const job of ["share-setup", "share-publish", "share-invite"] as const) {
+    const id = job + "-generation-test"
+    await work.share!(job, "input", id)
+    await work.share!(job, "input", id)
+  }
+  expect(shareSteps).toEqual(["share-setupinput", "share-publishinput", "share-inviteinput"])
+}, 30000)
+
+test("DBOS retries an invitation after workerd accepted it and the sink gets one email", async () => {
+  const { shares, page, id, fault, mail } = await sharingHarness(work)
+  runShare = (job, input) => shares.step(job, input)
+  try {
+    fault.fail = "invite"
+    await shares.save(page, id, { visibility: "people", people: { [email]: "view" } })
+    expect((await shares.list(page))[0]?.status).toBe("live")
+    expect(fault.attempts).toBe(2)
+    expect(await mail()).toHaveLength(1)
+  } finally {
+    runShare = undefined
+  }
+}, 60000)

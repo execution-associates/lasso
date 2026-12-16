@@ -75,6 +75,18 @@ describe("answering a request", () => {
     expect(reply).toEqual({ id: "d1", status: "ok", text: "new", cursor: 1 })
   })
 
+  test("a multi-line event batch is one replace in the editor", async () => {
+    const text = "one\ntwo"
+    const write = fills((value, cursor) => ({ isFilled: true, text: value, cursor }))
+    const reply = await answerDraft(
+      { id: "d1", expected: "", text, cursor: text.length },
+      async () => box(""),
+      write.fill,
+    )
+    expect(write.calls).toEqual([{ text, mode: "replace", cursor: text.length }])
+    expect(reply).toEqual({ id: "d1", status: "ok", text, cursor: text.length })
+  })
+
   test("an empty text clears a draft that still matches", async () => {
     const write = fills(() => ({ isFilled: true, text: "", cursor: 0 }))
     const reply = await answerDraft(

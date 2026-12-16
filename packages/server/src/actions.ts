@@ -69,6 +69,11 @@ export function action(spec: LassoAction): LassoAction {
  * fails on any other route that no action serves.
  */
 export const notActions: ReadonlyArray<{ readonly path: string; readonly why: string }> = [
+  {
+    path: "shares",
+    why: "direct changes by the person in the Share dialog bypass the agent approval flow",
+  },
+  { path: "cloudflare", why: "only local Settings may discover accounts or change their tokens" },
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
   {
     path: "files/opened",
@@ -96,8 +101,8 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
-    path: "pages/:page/:id",
-    why: "a page an agent opened (open_page): its HTML, a document for its frame, never JSON (pages.ts)",
+    path: "pages",
+    why: "sandboxed pages, assets and the bridge between a frame and its viewer (pages.ts)",
   },
   {
     path: "terminals/:address/transcript/image",

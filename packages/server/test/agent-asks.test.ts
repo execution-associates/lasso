@@ -5,6 +5,7 @@ import { AgentAsks, lineOf } from "../src/agent-asks.ts"
 import {
   agentAskTools,
   askerOf,
+  inboxAskTools,
   serveAgentAsks,
   type AgentAskDeps,
 } from "../src/agent-asks-http.ts"
@@ -535,4 +536,57 @@ test("closing or archiving an agent takes back its open asks, and only its own",
   expect((await asks.get(mine.body.ask_id)).state).toBe("withdrawn")
   expect((await asks.get(answered.body.ask_id)).state).toBe("answered")
   expect((await asks.openForInbox()).map((one) => one.id)).toEqual([other.body.ask_id])
+})
+
+test("the person's /mcp tools list, answer, drop and reopen every agent's asks, as the Inbox counts them", async () => {
+  const { deps } = await setup()
+  // Asks from three askers: two agents' terminals and claude.ai.
+  const a = await deps.asks.create(
+    { address: "t1", title: "One" },
+    { question: "Ship?", options: [{ id: "y", label: "Yes" }] },
+  )
+  const b = await deps.asks.create({ address: "t2", title: "Two" }, { question: "Which?" })
+  const c = await deps.asks.create({ address: "", title: "claude.ai" }, { question: "Now?" })
+  const tools = inboxAskTools(deps)
+  let rpc = 0
+  const run = async (name: string, args: Record<string, unknown> = {}) => {
+    const got = (await handleRpc(
+      { jsonrpc: "2.0", id: ++rpc, method: "tools/call", params: { name, arguments: args } },
+      tools,
+    )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+    const out = got.result.content[0]!.text
+    return got.result.isError ? { isError: true, error: out } : JSON.parse(out)
+  }
+  const openIds = async () =>
+    ((await run("agent_ask_list")).asks as Array<{ id: string; state: string }>)
+      .filter((one) => one.state === "open")
+      .map((one) => one.id)
+  const inboxIds = async () =>
+    inboxItems({ terminals: [], asks: await deps.asks.openForInbox() }).flatMap((one) =>
+      one.kind === "ask" ? [one.ask.id] : [],
+    )
+
+  // Not only the caller's: every asker's, the same set the Inbox counts.
+  expect((await openIds()).toSorted()).toEqual([a.ask.id, b.ask.id, c.ask.id].toSorted())
+  expect((await openIds()).toSorted()).toEqual((await inboxIds()).toSorted())
+
+  expect((await run("agent_ask_answer", { ask_id: a.ask.id, choice: "y" })).ask.state).toBe(
+    "answered",
+  )
+  expect((await deps.asks.statusOf({ address: "t1", title: "One" }, a.ask.id)).choice).toBe("y")
+  expect(
+    (await run("agent_ask_answer", { ask_id: b.ask.id, other: "the left one" })).ask.state,
+  ).toBe("answered")
+  // Neither or both of choice and other is refused.
+  expect((await run("agent_ask_answer", { ask_id: c.ask.id })).isError).toBe(true)
+
+  expect((await run("agent_ask_drop", { ask_id: c.ask.id })).ask.state).toBe("dropped")
+  expect(await inboxIds()).toEqual([])
+  expect((await run("agent_ask_reopen", { ask_id: c.ask.id })).ask.state).toBe("open")
+  expect(await openIds()).toEqual([c.ask.id])
+  expect(await inboxIds()).toEqual([c.ask.id])
+
+  const closed = (await run("agent_ask_list", { state: "closed" })).asks as Array<{ id: string }>
+  expect(closed.map((one) => one.id).toSorted()).toEqual([a.ask.id, b.ask.id].toSorted())
+  expect((await run("agent_ask_list", { state: "all" })).isError).toBe(true)
 })
