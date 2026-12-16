@@ -20,12 +20,17 @@ self.addEventListener("push", (event) => {
     event.waitUntil(closeTagged(data.close))
     return
   }
-  // A bot's ask, from chat's notifier: its tag and page are its own.
+  // A bot's ask, from chat's notifier: its tag is its own, and it opens at
+  // its card on Now (@lasso/protocol's askLink).
   const ask = data.type === "ask" && typeof data.ask_id === "string" ? data.ask_id : null
   const tag = data.tag || (ask ? `ask:${ask}` : undefined)
   const url =
     data.url ||
-    (data.type && typeof data.bot === "string" ? `/bot/${encodeURIComponent(data.bot)}` : "/now")
+    (ask
+      ? `/now?ask=${encodeURIComponent(ask)}`
+      : data.type && typeof data.bot === "string"
+        ? `/bot/${encodeURIComponent(data.bot)}`
+        : "/now")
   event.waitUntil(
     self.registration.showNotification(data.title || "lasso", {
       body: data.body || "",

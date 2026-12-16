@@ -2756,7 +2756,7 @@ test("a failed removal keeps the finished terminal restricted and an archive nev
   expect(w.deps.gateway!.access("agent:t9")).toMatchObject({ mode: "custom", servers: [] })
 })
 
-test("an agent launched with development channels loads each with =, keeps them, answers their warning, and resumes with them", async () => {
+test("an agent launched with development channels resumes with them and answers their warning", async () => {
   const pressed: Array<string> = []
   let screen = "WARNING: Loading development channels\n❯ 1. I am using this for local development"
   const { tool, runs, terminals, deps } = await world({
@@ -2770,30 +2770,13 @@ test("an agent launched with development channels loads each with =, keeps them,
       return {} as T
     },
   })
-  const made = await tool("create_agent", {
-    cwd: "/work",
-    checkout: "none",
-    prompt: "watch the board",
-    channels: ["server:proto-notes", "plugin:notes@market", "server:proto-notes"],
-    mcp_config: "/work/notes.json",
-  })
-  expect(made.error).toBe(false)
-  const first = runs[0] as { argv: Array<string>; labels: Record<string, string> }
-  // Nothing swallows the prompt: it is the last word, after one flag per channel.
-  expect(first.argv).toEqual([
-    "claude",
-    "--mcp-config=/work/notes.json",
-    "--dangerously-load-development-channels=server:proto-notes",
-    "--dangerously-load-development-channels=plugin:notes@market",
-    "watch the board",
-  ])
-  expect(first.labels).toMatchObject({
-    "lasso.devChannels": JSON.stringify(["server:proto-notes", "plugin:notes@market"]),
-    "lasso.mcpConfig": "/work/notes.json",
-  })
-  await Bun.sleep(30)
-  expect(pressed).toEqual(['t9 ["enter"]'])
-
+  const first = {
+    labels: {
+      "lasso.kind": "agent",
+      "lasso.devChannels": JSON.stringify(["server:proto-notes", "plugin:notes@market"]),
+      "lasso.mcpConfig": "/work/notes.json",
+    },
+  }
   terminals.push(terminal("t9", { labels: first.labels }))
   const listed = (await tool("list_agents", {})).json() as Array<Record<string, unknown>>
   expect(listed.find((one) => one.address === "t9")).toMatchObject({
@@ -2813,7 +2796,7 @@ test("an agent launched with development channels loads each with =, keeps them,
     "--dangerously-load-development-channels=plugin:notes@market",
   ])
   await Bun.sleep(30)
-  expect(pressed).toEqual(['t9 ["enter"]', 't9 ["enter"]'])
+  expect(pressed).toEqual(['t9 ["enter"]'])
   const parked = (await deps.parked.park(terminals[0]!, {
     id: "abc",
     path: "/tmp/abc.jsonl",
@@ -2834,12 +2817,12 @@ test("an agent launched with development channels loads each with =, keeps them,
   ])
   await Bun.sleep(30)
   // None once the session is already past the warning.
-  expect(pressed).toEqual(['t9 ["enter"]', 't9 ["enter"]'])
+  expect(pressed).toEqual(['t9 ["enter"]'])
 })
 
-test("an agent without channels gets no key pressed, and a bad channel or config is refused", async () => {
+test("create_agent loads no channels and has lasso answer the trust dialog in its folder", async () => {
   const pressed: Array<string> = []
-  const { tool } = await world({
+  const { tool, runs } = await world({
     channelConfirm: { every: 1, tries: 3 },
     call: async <T>(method: string, params: Record<string, unknown>) => {
       if (method === "terminal.read") return { text: "I am using this for local development" } as T
@@ -2847,20 +2830,19 @@ test("an agent without channels gets no key pressed, and a bad channel or config
       return {} as T
     },
   })
-  const plain = { cwd: "/work", checkout: "none", prompt: "go" }
-  expect((await tool("create_agent", plain)).error).toBe(false)
+  const made = await tool("create_agent", {
+    cwd: "/work",
+    checkout: "none",
+    prompt: "go",
+    channels: ["server:proto-notes"],
+  })
+  expect(made.error).toBe(false)
+  const run = runs[0] as { argv: Array<string>; labels: Record<string, string> }
+  expect(run.argv).toEqual(["claude", "go"])
+  expect(run.labels["lasso.devChannels"]).toBeUndefined()
+  expect(run.labels["lasso.trusted"]).toBe("/work")
   await Bun.sleep(20)
   expect(pressed).toEqual([])
-  expect((await tool("create_agent", { ...plain, channels: ["proto-notes"] })).text).toContain(
-    "server:<name> or plugin:<name>@<marketplace>",
-  )
-  expect((await tool("create_agent", { ...plain, channels: ["plugin:x"] })).error).toBe(true)
-  expect((await tool("create_agent", { ...plain, mcpConfig: "notes.json" })).text).toContain(
-    "absolute path",
-  )
-  expect(
-    (await tool("create_agent", { ...plain, harness: "omp", channels: ["server:a"] })).text,
-  ).toContain("claude's")
 })
 
 test("deleting an agent and forgetting a parked agent retire their page queues and state", async () => {

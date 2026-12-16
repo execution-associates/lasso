@@ -145,22 +145,17 @@ granted to each caller.
     a bot's folder on whichever machine it runs (here, or another machine
     herdr-core reaches over ssh, through its `machine.exec`).
   - `dev-channels.ts`: development channels, MCP servers that push events
-    into a Claude Code session. Bots launch with their channels; a Claude
-    Code agent launches with the `channels` `create_agent` gives it (each
-    `server:<name>` or `plugin:<name>@<marketplace>`) and an optional
-    `mcpConfig` file (`--mcp-config=<path>`, for a server the folder's own
-    config lacks). Each entry is its own
-    `--dangerously-load-development-channels=<entry>`: the flag is variadic,
-    and its spaced form would swallow the prompt after it. The agent keeps
-    them in its labels (`lasso.devChannels`, a JSON list, and
-    `lasso.mcpConfig`), which `list_agents` and `get_agent` show as `channels`
-    and `mcp_config`, and `resume_agent` and `resume_archived` launch it with
-    them again. Claude Code opens a warning for a development channel that
-    reports no status to herdr-core, so lasso answers it (Enter on "I am using
-    this for local development") in the terminals it started with channels,
-    and nowhere else. A server given only through `--mcp-config` still works
-    as a channel, though Claude Code says "no MCP server configured with that
-    name" at the start.
+    into a Claude Code session. Bots launch with their channels; agents take
+    none (lasso reaches an agent through its terminal: `send_agent`,
+    `queue_message`). An agent whose labels name channels
+    (`lasso.devChannels`, a JSON list, and `lasso.mcpConfig`) shows them in
+    `list_agents` and `get_agent` as `channels` and `mcp_config`, and
+    `resume_agent` and `resume_archived` launch it with them again. Each entry
+    is its own `--dangerously-load-development-channels=<entry>`: the flag is
+    variadic, and its spaced form would swallow the prompt after it. Claude
+    Code opens a warning for a development channel that reports no status to
+    herdr-core, so lasso answers it (Enter on "I am using this for local
+    development") in the terminals it started with channels, and nowhere else.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential for a direct connection is a
@@ -1092,7 +1087,8 @@ folder). Everything else is the server's page.
   needs the Developer ID signature (an ad-hoc signed debug build is refused);
   the notification plugin's NSUserNotification no longer reaches Notification
   Center there. Windows and Linux use the plugin. Clicking a notification
-  opens its item's page (`url`) on the server. Closing the window hides it to
+  opens its item's page (`url`) on the server; an ask's is Now with the
+  Inbox's carousel open at that ask (`askLink`, `/now?ask=<id>`). Closing the window hides it to
   the tray, so the page keeps running and notifying; Quit (tray, ⌘Q) ends it.
   `agent_notify` and `bot_recovered` are not Inbox items, so they reach phones
   and browsers only. A raised notification is not withdrawn when its item
@@ -1182,7 +1178,8 @@ taken), and its home-screen name is Lasso.
   browser: an `apns` subscription in chat's notifier, with its kinds in
   Settings › Notifications, behind the same `PushGate` (only what is in the
   Inbox, in `notice.ts`'s words, its tag as the collapse id). A tap opens the
-  notice's page on the lasso that sent it; when its thing leaves the Inbox a
+  notice's page on the lasso that sent it, an ask's at its card in Now's
+  carousel (`askLink`); when its thing leaves the Inbox a
   silent push removes it. The server sends nothing until the four
   `LASSO_APNS_*` settings are set (Settings › Server › Notifications); the key
   may be a reference, such as the `LASSO_APNS_KEY_P8` field of the 1Password

@@ -37,15 +37,22 @@ function insert(doc, value) {
   doc.getXmlFragment("rich").get(0).get(0).insert(0, value)
   return frame(Y.encodeStateAsUpdate(doc, vector))
 }
-function cursor() {
+function cursor(selection = null) {
   const e = encoding.createEncoder()
   for (const n of [1, 123, 999]) encoding.writeVarUint(e, n)
   encoding.writeVarString(
     e,
-    JSON.stringify({ user: { name: "Owner", color: "#000000" }, email: reader, cursor: null }),
+    JSON.stringify({ user: { name: "Owner", color: "#000000" }, email: reader, cursor: selection }),
   )
   return frame(encoding.toUint8Array(e), 1)
 }
+// The awareness state inside a link "doc" packet or a guest "cursor" frame.
+function awareness(bytes) {
+  const d = decoding.createDecoder(bytes)
+  for (let i = 0; i < 3; i++) decoding.readVarUint(d)
+  return JSON.parse(decoding.readVarString(d))
+}
+const packet = (m) => Buffer.from(m.data, "base64").subarray(1)
 async function room(t) {
   const x = await local(t)
   const config = await x.setup("doc", { kind: "doc", people })
@@ -274,12 +281,20 @@ test("Doc view cursor bursts deliver the latest state once per interval and drop
   const { x, guest, link } = await room(t)
   const a = await guest(await x.login("doc", reader), "view"),
     b = await guest(await x.login("doc", other))
-  for (let i = 0; i < 80; i++) a.send(cursor())
-  await b.next("cursor")
-  const first = await link.next("doc")
-  await new Promise((done) => setTimeout(done, 120))
-  assert.ok(link.queue.filter((m) => m.type === "doc").length < 10)
-  assert.ok(b.queue.filter((m) => m.type === "cursor").length < 10)
+  // Only the last cursor of the burst carries a selection. A flush sends the
+  // latest state, so the packet carrying it is the burst's final flush: after
+  // it nothing is pending, and the next packet can only be the removal.
+  const end = { tname: "rich", assoc: 0 },
+    last = { anchor: end, head: end },
+    start = performance.now()
+  for (let i = 0; i < 80; i++) a.send(cursor(i === 79 ? last : null))
+  const flushes = [await link.next("doc")]
+  while (!awareness(packet(flushes.at(-1))).cursor) flushes.push(await link.next("doc"))
+  // Flushes start at least 40ms apart however slowly the burst arrives.
+  assert.ok(flushes.length <= Math.floor((performance.now() - start) / 40) + 1)
+  await b.next("cursor", (m) => awareness(m.bytes).cursor)
+  assert.equal(b.queue.filter((m) => m.type === "cursor").length, flushes.length - 1)
+  const first = flushes[0]
   link.queue.splice(0)
   a.send("invalid")
   await a.next("close")

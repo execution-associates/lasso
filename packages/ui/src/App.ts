@@ -197,6 +197,7 @@ import {
   activeTheme,
   allThemes,
   AppModel,
+  OpenAsk,
   themeAgentOf,
   defaultAppearance,
   draftOf,
@@ -941,7 +942,35 @@ const menuItemsOf = (
   }
 }
 
-export const AppProps = Schema.Struct({ route: AppRoute, now: Schema.Number })
+/**
+ * The ask a notification opened the page at, once both the fleet and the
+ * asks have been read (agents' dialogs and asks share one order): its card
+ * focused, in Now's carousel or the Inbox's. One answered meanwhile opens nothing.
+ */
+export const openedAsk = (model: AppModel): AppModel => {
+  const open = model.openAsk
+  if (open === null) return model
+  const world = model.world
+  if (world.chat === "absent") return { ...model, openAsk: null }
+  if (!world.fleetLoaded || world.chat !== "present") return model
+  const at = waiting(shownWorld(model)).findIndex(
+    (one) => one.kind === "ask" && one.ask.id === open.id,
+  )
+  if (at < 0) return { ...model, openAsk: null }
+  return {
+    ...model,
+    openAsk: null,
+    focusCard: at,
+    inbox: open.in === "inbox" || model.inbox,
+  }
+}
+
+export const AppProps = Schema.Struct({
+  route: AppRoute,
+  now: Schema.Number,
+  /** The ask a notification opened the page at, read from the URL's `ask` (main.ts). */
+  openAsk: Schema.optionalKey(OpenAsk),
+})
 
 /** The model the app opens with, before the server has said anything. */
 export const initialModel = (route: AppRoute, now: number): AppModel => ({
@@ -1004,6 +1033,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   },
   lastKind: null,
   focusCard: 0,
+  openAsk: null,
   expanded: {},
   folded: {},
   help: false,
@@ -1059,7 +1089,7 @@ export const App = Html.component({
     // An old link to an agent's Changes view: the agent, its Changes tab shown.
     const first = placeOf($.props.route)
     const fromChanges = first.kind === "agent" && first.tab === "changes"
-    const plain = initialModel($.props.route, $.props.now)
+    const plain = { ...initialModel($.props.route, $.props.now), openAsk: $.props.openAsk ?? null }
     const onChanges = fromChanges
       ? showTab(plain, first.id, "files", { filesView: "changes" })
       : null
@@ -1088,6 +1118,8 @@ export const App = Html.component({
     if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
     const chatLink = chatLinkOf($.props.route) ?? libraryLinkOf($.props.route)
     if (chatLink) return start.run(replace(chatLink))
+    // A notification's ask: Now, without the `ask` a reload would open again.
+    if ($.props.openAsk) return start.run(replace(nowRoute))
     return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
   },
   update: ($, message) => {
@@ -2092,7 +2124,7 @@ export const App = Html.component({
             : fleet.terminals.find((one) => one.live && one.address === awaiting)
         const ended =
           awaiting !== null && fleet.terminals.some((one) => !one.live && one.address === awaiting)
-        const settled = arrived || ended ? { ...next, awaiting: null } : next
+        const settled = openedAsk(arrived || ended ? { ...next, awaiting: null } : next)
         // The agent on screen ended a turn: its folder may have changed.
         const onScreen = agentOnScreen(settled)
         const before = onScreen
@@ -2226,17 +2258,19 @@ export const App = Html.component({
       case "LostUsage":
         return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
       case "LoadedAsks": {
-        const read = withWorld({
-          chat: "present",
-          asks: withOpenAsks(world.asks, message.asks, message.now),
-          ...(message.closed === undefined
-            ? {}
-            : {
-                closedAsks: message.closed
-                  .filter((ask) => ask.state !== "open")
-                  .toSorted((a, b) => closedMs(b) - closedMs(a)),
-              }),
-        })
+        const read = openedAsk(
+          withWorld({
+            chat: "present",
+            asks: withOpenAsks(world.asks, message.asks, message.now),
+            ...(message.closed === undefined
+              ? {}
+              : {
+                  closedAsks: message.closed
+                    .filter((ask) => ask.state !== "open")
+                    .toSorted((a, b) => closedMs(b) - closedMs(a)),
+                }),
+          }),
+        )
         // A read after the first (a stream that opened again) may bring asks missed meanwhile.
         return world.chat === "present"
           ? arrive(read, freshAsks(world.asks, read.world.asks))
@@ -2245,7 +2279,7 @@ export const App = Html.component({
       // No chat, no asks, and nothing to say about it.
       case "LostAsks":
         return message.absent && world.chat === "unknown"
-          ? $.set(withWorld({ chat: "absent", asks: [] }))
+          ? $.set(openedAsk(withWorld({ chat: "absent", asks: [] })))
           : model
       // A stream that opened again may have missed an ask.
       case "OpenedChatStream":
