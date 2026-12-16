@@ -182,7 +182,12 @@ export const AppMessage = UiSchema.TaggedEnum({
     by: Schema.String,
     origin: Schema.optionalKey(Schema.String),
   },
-  EmittedPageEvent: { page: Schema.String, id: Schema.String, body: Schema.String },
+  EmittedPageEvent: {
+    eventId: Schema.optionalKey(Schema.String),
+    page: Schema.String,
+    id: Schema.String,
+    body: Schema.String,
+  },
   ReceivedPageMessage: {
     page: Schema.String,
     id: Schema.String,

@@ -121,10 +121,15 @@ const PageFrame = Mount.makeStream(
               stop = listenToPage(
                 frame,
                 { ...args, secret },
-                (body) =>
+                (body, eventId) =>
                   Queue.offerUnsafe(
                     queue,
-                    AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                    AppMessage.EmittedPageEvent({
+                      page: args.page,
+                      id: args.id,
+                      body,
+                      ...(eventId ? { eventId } : {}),
+                    }),
                   ),
                 (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
                 ownerViewer(),
@@ -250,10 +255,15 @@ export const AddressFrame = Mount.makeStream(
             stop = listenToPage(
               frame,
               args,
-              (body) =>
+              (body, eventId) =>
                 Queue.offerUnsafe(
                   queue,
-                  AppMessage.EmittedPageEvent({ page: args.page, id: args.id, body }),
+                  AppMessage.EmittedPageEvent({
+                    page: args.page,
+                    id: args.id,
+                    body,
+                    ...(eventId ? { eventId } : {}),
+                  }),
                 ),
               (input) => Queue.offerUnsafe(queue, AppMessage.RequestedPageState(input)),
               ownerViewer(),

@@ -1,3 +1,4 @@
+import { tooDeep } from "../depth.ts"
 import { DurableObject } from "cloudflare:workers"
 import { Signer } from "./auth.ts"
 import { Guests, address, escapeHtml } from "./guests.ts"
@@ -61,24 +62,6 @@ export default {
 } satisfies ExportedHandler<Env>
 const ctxConnected = (ctx: DurableObjectState) =>
   ctx.getWebSockets("link").some((ws) => ws.readyState === 1)
-function tooDeep(raw: string) {
-  let depth = 0,
-    quoted = false
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw[i]
-    if (quoted && c === "\\") {
-      i++
-      continue
-    }
-    if (c === '"') quoted = !quoted
-    if (!quoted) {
-      if (c === "{" || c === "[") {
-        if (++depth > 48) return true
-      } else if (c === "}" || c === "]") depth--
-    }
-  }
-  return false
-}
 const send = (ws: WebSocket, message: unknown) => {
   if (ws.readyState === 1) ws.send(JSON.stringify(message))
 }
@@ -465,7 +448,23 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!m || typeof m !== "object") return
+    const eventReply = (reason?: string) => {
+      if (
+        !link &&
+        m.lasso === 1 &&
+        m.type === "event" &&
+        typeof m.id === "string" &&
+        m.id.length <= 128
+      )
+        send(ws, {
+          type: "event.result",
+          id: m.id,
+          accepted: !reason,
+          ...(reason ? { reason } : {}),
+        })
+    }
     if (limited) {
+      eventReply("rate-limited")
       if (m.type === "state" && (typeof m.id === "string" || typeof m.id === "number"))
         send(ws, { type: "state.result", id: m.id, ok: false, error: "State rate exceeded" })
       return
@@ -473,6 +472,7 @@ export class Share extends DurableObject<Env> {
     const channel =
       m.type === "event" ? "event" : m.op === "get" || m.op === "keys" ? "read" : "write"
     if (!link && (this.cooldown.get(ws)?.[channel] ?? 0) > Date.now()) {
+      eventReply("rate-limited")
       const key = this.eventBucket.get(ws)
       if (key && m.type === "event" && m.lasso === 1) this.store.countBlocked(key)
       if (m.type === "state")
@@ -497,18 +497,17 @@ export class Share extends DurableObject<Env> {
       const wire = JSON.stringify({ type: "message", data: m.data })
       this.each((s) => s.send(wire))
     }
-    if (
-      !link &&
-      m.type === "event" &&
-      new TextEncoder().encode(JSON.stringify({ name: m.name, data: m.data })).length <= 9216
-    ) {
+    if (!link && m.type === "event") {
+      if (new TextEncoder().encode(JSON.stringify({ name: m.name, data: m.data })).length > 9216)
+        return eventReply("too-large")
       const live = this.files.live()
-      if (!live) return
-      const event = this.store.event(m, v.id, v.who, live.events, attachment.ip, (key, until) => {
+      if (!live) return eventReply("no-page")
+      const result = this.store.event(m, v.id, v.who, live.events, attachment.ip, (key, until) => {
         this.cooldown.set(ws, { ...this.cooldown.get(ws), event: until })
         this.eventBucket.set(ws, key)
       })
-      if (event) this.link(event)
+      eventReply(result.accepted ? undefined : result.reason)
+      if (result.accepted) this.link(result.event)
       return this.schedule()
     }
     if (m.type !== "state" || (!link && typeof m.id !== "number" && typeof m.id !== "string"))

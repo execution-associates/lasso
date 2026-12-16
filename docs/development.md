@@ -349,7 +349,11 @@ granted to each caller.
     Event attribution comes from the authenticated request or socket.
     The UI's `agent/page-bridge.ts` matches `postMessage` to a frame, orders
     state requests per frame and posts to `/api/pages/<page>/<id>/state` or
-    `/api/pages/<page>/<id>/events`.
+    `/api/pages/<page>/<id>/events`. `await lasso.emit(name, data)` resolves to
+    `{accepted: true}` on local or edge acceptance, or `{accepted: false, reason}`
+    (`undeclared`, `no-page`, `too-large`, `rate-limited`, `offline` or `timeout` after
+    15 seconds). The shell correlates `event.result` with the sending frame and request.
+    Forwarded DOM events omit the request id and get no reply.
   - `page-messages.ts`: messages and state changes on the Files stream.
     For a value over 16 KiB, the stream announces the key and revision.
     Shells showing the page fetch the value and skip a mismatched revision.

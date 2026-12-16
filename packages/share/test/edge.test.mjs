@@ -224,10 +224,30 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
   assert.ok(hello.token === (await b.next("hello")).token)
   assert.equal((await x.fetch(base + "_p/" + hello.token + "/index.html")).status, 200)
 
-  a.send({ type: "event", name: "undeclared" })
-  a.send({ type: "event", name: "pick", data: "x".repeat(8192) })
+  for (const [name, reason] of [
+    ["undeclared", "undeclared"],
+    ["pick", "too-large"],
+  ]) {
+    a.send({ type: "event", id: "same", name, data: "x".repeat(8192) })
+    assert.deepEqual(await a.next("event.result"), {
+      type: "event.result",
+      id: "same",
+      accepted: false,
+      reason,
+    })
+  }
   a.send({ lasso: 2, type: "event", name: "pick" })
-  for (let n = 0; n < 62; n++) emit(a, n)
+  for (let n = 0; n < 60; n++) emit(a, n)
+  for (const id of ["limit", "cooldown"]) {
+    a.send({ type: "event", id, name: "pick" })
+    assert.deepEqual(await a.next("event.result"), {
+      type: "event.result",
+      id,
+      accepted: false,
+      reason: "rate-limited",
+    })
+  }
+  assert.ok(!b.queue.some((m) => m.type === "event.result"))
   await state(a, { op: "get" })
   emit(b, 100)
   await state(b, { op: "get" })

@@ -7,6 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import {
   pageUrl,
   sendToPage,
+  postPageEvent,
   pageStateResult,
   pageStateChange,
   queuePageState,
@@ -1053,10 +1054,17 @@ export const DeliverPageChange = Command.make(
 
 export const PostPageEvent = Command.make(
   "app/PostPageEvent",
-  { args: { page: Schema.String, id: Schema.String, body: Schema.String } },
-  ({ page, id, body }) =>
+  {
+    args: {
+      page: Schema.String,
+      id: Schema.String,
+      body: Schema.String,
+      eventId: Schema.optionalKey(Schema.String),
+    },
+  },
+  (input) =>
     Effect.promise(async () => {
-      await request("POST", `${pageUrl(page, id)}/events`, JSON.parse(body))
+      await postPageEvent(input)
       return Component.noop
     }),
 )
