@@ -51,10 +51,12 @@ final class ShellTests: XCTestCase {
             throw XCTSkip("LASSO_TEST_SERVER is not set")
         }
         let app = try launch()
+        // test2A has already opened it: the app goes straight there.
         let field = address(app)
-        XCTAssertTrue(field.waitForExistence(timeout: 20), "the connect page's address field is missing")
-        field.tap()
-        field.typeText(server + "\n")
+        if field.waitForExistence(timeout: 10) {
+            field.tap()
+            field.typeText(server + "\n")
+        }
 
         // lasso's own page: its Settings tab.
         let settings = app.webViews.descendants(matching: .any)["Settings"].firstMatch
