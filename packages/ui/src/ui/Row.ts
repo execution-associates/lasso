@@ -87,7 +87,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     // their width so the title is cut before them, never under them.
     hasActions &&
       (wide
-        ? "min-w-0 flex-1 group-hover/row:pr-actions group-focus-within/row:pr-actions"
+        ? "min-w-0 flex-1 md:pointer-fine:group-hover/row:pr-actions md:pointer-fine:group-focus-within/row:pr-actions"
         : "pointer-coarse:pr-actions max-md:pr-actions group-hover/row:pr-actions group-focus-within/row:pr-actions"),
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
     // A rail's row lights like a control, so its tint takes the theme's corners; a page's runs edge to edge.
