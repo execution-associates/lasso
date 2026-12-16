@@ -51,7 +51,7 @@ export const DOC_TOOLS = [
     "read_doc",
     "GET",
     "docs/:id",
-    "Read canonical Markdown and revision. With at, revision identifies a historical snapshot and currentRevision identifies the live Doc. Use restore_doc to restore a snapshot.",
+    "Read canonical Markdown and revision. If projectionStale is true, retry before editing. With at, revision identifies a historical snapshot and currentRevision identifies the live Doc. Use restore_doc to restore a snapshot.",
     { id, at },
   ),
   tool(

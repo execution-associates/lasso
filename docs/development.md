@@ -480,9 +480,16 @@ starts with one byte, followed directly by the payload.
   drops updates above the rate limit.
 
 The maximum binary frame is 4 MiB plus the leading tag. Close codes include
-1009 for oversize, 1007 for malformed awareness, 1008 for duplicate client
-IDs, 1012 for an invalidated replica and 1013 for backpressure. Reconnect
-with a fresh replica on 1012 or 1013.
+1009 for oversize and 1007 for malformed awareness. Each presence has a
+nonblank `user.name` up to 100 characters and a `user.color` in `#RRGGBB`
+format. A visible cursor must carry valid Yjs relative positions for both
+`anchor` and `head`. Omit it or send null on blur. A newer connection takes
+over an existing awareness ID. The displaced connection closes with 1000
+if it has no remaining IDs.
+
+Keep the replica and resend missing edits after 1012 (temporary unavailability
+or invalidation) or 1013 (a dropped frame or over 8 MiB buffered). A queued
+send stays connected. Only an explicit refusal discards a rejected edit.
 
 Use one copy of Yjs 13.6.33 with y-protocols 1.0.7, Tiptap 3.35.2 and
 `@tiptap/y-tiptap` 3.3.2. The shared schema disables StarterKit undo/redo so
@@ -534,7 +541,11 @@ the Doc's edit queue. From 32 KiB, parsing, projection and reconciliation use
 `docs-worker.ts` with at most four concurrent workers. Retry a busy response.
 The store captures a revision under the Doc queue, releases it while the
 worker replays and reconciles, then checks the revision again before saving.
-If the state changes on all three attempts, read again after the 409.
+If the revision moves during preparation, the store checks the affected
+blocks against the captured Yjs snapshot and applies the prepared transaction
+on the latest state when those blocks are unchanged. A replaced replica or
+an overlapping edit requires a fresh read. Renames are independent of the
+body revision.
 Empty input yields one empty paragraph. Inline HTML stays literal.
 Put images in their own blocks separated by blank lines. `![Title](page:<id>)`
 represents a Page reference. Data URIs are refused.
@@ -552,11 +563,20 @@ writer drops its replica, disconnects peers and reloads on the next read.
 The update tail keeps 30 minutes of edits up to 50,000 revisions. Compaction
 advances the binary checkpoint and trims only the covered part of the tail.
 
-Socket edits validate changed blocks. The server computes Markdown on demand
+Socket edits validate changed blocks, reject NUL and check the Markdown and
+binary limits before fan-out. Socket flushes persist the binary tail first.
+The server computes Markdown on demand
 and refreshes the stored projection and excerpt about every five seconds during
 continuous edits, at snapshot boundaries and on last editor departure. The
 list reads excerpts and filters by title and body in Postgres. Live edits
-supplement the persisted search results. History keeps all snapshots from
+supplement the persisted search results. A failed projection retries after
+five seconds, doubling to five minutes. A stale read includes
+`projectionStale: true`, the last usable `text` with its `revision`, and
+`currentRevision` for the live document. Stale list results carry the flag
+and a cached excerpt. The editor can still open the binary state. Agents
+should read again before editing stale Markdown.
+
+History keeps all snapshots from
 the past day, then one per hour for a week and one per day thereafter, with
 a hard limit of 512 per Doc.
 Snapshots cover creation, restores, changed content before and after writes,
