@@ -219,6 +219,39 @@ export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unk
   })
 }
 
+// ---- ExitPlanMode
+
+/** The option that approves a plan from lasso: the dialog's first, as its terminal shows it. */
+export const PLAN_APPROVE = "Approve"
+
+/** How much of a plan an ask carries: lasso keeps 8000 characters of its why. */
+const PLAN_CHARS = 7600
+
+/**
+ * The ask a plan's approval becomes. Where lasso can press the dialog's keys
+ * (one of its terminals on this machine), it is approved from there too;
+ * elsewhere lasso takes only the person's changes, and approval stays in the
+ * terminal. The person's own words are "Tell Claude what to change".
+ */
+export function planAsk(plan: string, approvable: boolean): Record<string, unknown> {
+  const text = plan.trim()
+  const shown = text.length > PLAN_CHARS ? `${text.slice(0, PLAN_CHARS)}\n…` : text
+  const how = approvable
+    ? "Approve it, or say what to change and Claude plans again."
+    : "Say what to change and Claude plans again; approve it in the terminal."
+  return {
+    question: "Approve Claude's plan?",
+    why: shown ? `${shown}\n\n${how}` : how,
+    options: approvable ? [{ id: "approve", label: PLAN_APPROVE }] : [],
+    allow_other: true,
+  }
+}
+
+/** What the model reads when the person sent its plan back from lasso: still planning. */
+export const planFeedback = (words: string): string =>
+  `The user doesn't want to proceed with this plan yet. They answered from lasso: ${words.trim()}\n` +
+  "Plan mode is still on: revise the plan with that in mind, then call ExitPlanMode again."
+
 /** What AskUserQuestion answers when the person answered every question in lasso. */
 export function dialogResult(
   questions: ReadonlyArray<DialogQuestion>,

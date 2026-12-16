@@ -36,6 +36,9 @@ import {
   dialogAsks,
   dialogResult,
   type DialogQuestion,
+  PLAN_APPROVE,
+  planAsk,
+  planFeedback,
   permissionQuestion,
   resultJson,
   saysWaiting,
@@ -686,6 +689,108 @@ async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
   return first.kind === "dialog" ? first.value : next(e)
 }
 
+/** The file this session writes its plan to, as plan mode's reminders name it. */
+let planFile = ""
+
+/** Plan mode's reminders name the plan's file: an ask for its approval carries the plan. */
+async function onPlanAttachment(_$: EngineInterface, e: any, next: any) {
+  const path = e.detail?.planFilePath
+  if (e.agentId === undefined && typeof path === "string" && path !== "") planFile = path
+  return next(e)
+}
+
+/** The plan ExitPlanMode puts to the person: its input's, else its file's; "" when neither is there. */
+async function planText($: EngineInterface, input: any): Promise<string> {
+  if (typeof input?.plan === "string" && input.plan.trim() !== "") return input.plan
+  const path = typeof input?.planFilePath === "string" ? input.planFilePath : planFile
+  if (!path) return ""
+  const read = await $.fs.read(path).catch(() => "")
+  return typeof read === "string" ? read : ""
+}
+
+/**
+ * Approves the plan dialog this session shows by its first option, through
+ * lasso's keys: only the dialog leaves plan mode. Waits a moment for lasso to
+ * see the dialog. Whether it was pressed.
+ */
+async function approveInTerminal($: EngineInterface): Promise<boolean> {
+  const agent = await ownTerminal($)
+  if (!local || !agent) return false
+  const post = (path: string, body: unknown) =>
+    $.http.fetch(`${local}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  for (let tries = 0; tries < 5; tries++) {
+    try {
+      const got = await post("/api/agents/get", { agent })
+      const seen = got.status === 200 ? JSON.parse(got.text) : null
+      if (seen?.status === "blocked" && seen.waiting_on === "permission" && seen.summary) {
+        const r = await post("/api/permission", { agent, allow: true, expect: seen.summary })
+        if (r.status >= 200 && r.status < 300) return true
+      }
+    } catch {
+      // Looked at again below.
+    }
+    await $.clock.sleep(600).catch(() => undefined)
+  }
+  return false
+}
+
+/**
+ * ExitPlanMode: the plan's approval an ask in lasso while the dialog is up,
+ * shown in the agent's Asks and the Inbox, so the plan comes back to the person
+ * each time Claude puts one. Answered in lasso with their own words, the plan
+ * goes back to Claude to change (the dialog's "Tell Claude what to change");
+ * with Approve, lasso presses the dialog's first option, which leaves plan mode.
+ * The terminal's own answer withdraws the ask.
+ */
+async function onExitPlanMode($: EngineInterface, e: any, next: any) {
+  if (e.agentId !== undefined) return next(e)
+  const through = await door($).catch(() => null)
+  if (!through) return next(e)
+  const approvable = local !== null && (await ownTerminal($)) !== null
+  const ask = planAsk(await planText($, e).catch(() => ""), approvable)
+  let id: string
+  hookedOpen = true
+  try {
+    id = await through.file(ask, "question")
+  } catch (err) {
+    $.ui.log(`lasso asks: ${message(err)}`)
+    void withdrawHooked($)
+    return next(e)
+  }
+  let done = false
+  const dialog = Promise.resolve(next(e)).then(
+    (value) => ({ kind: "dialog" as const, value }),
+    (error) => ({ kind: "error" as const, error }),
+  )
+  const lasso = answeredInLasso($, through, [id], () => done).then((texts) => ({
+    kind: "lasso" as const,
+    text: texts?.[0] ?? null,
+  }))
+  let first: Awaited<typeof dialog> | Awaited<typeof lasso> = await Promise.race([dialog, lasso])
+  if (first.kind === "lasso" && first.text !== null) {
+    const text = first.text
+    if (text !== PLAN_APPROVE) {
+      done = true
+      hookedOpen = false
+      return { deny: planFeedback(text) }
+    }
+    // Approved in lasso: the dialog's own answer is the tool's, once lasso pressed it.
+    if (!(await approveInTerminal($))) {
+      $.ui.toast("lasso could not approve the plan here: answer it in the terminal.")
+    }
+  }
+  // Dismissed or gone in lasso, or approved there: the terminal's dialog answers.
+  if (first.kind === "lasso") first = await dialog
+  done = true
+  void withdrawHooked($)
+  if (first.kind === "error") throw first.error
+  return first.value
+}
+
 /**
  * A permission prompt, in a session outside lasso's terminals: an ask lasso
  * shows and the terminal answers (lasso cannot type there). In one of lasso's
@@ -1296,6 +1401,8 @@ export const register: Register = (on) => {
   on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
   // A guard that fails is skipped and the dialog goes on in the terminal alone.
   on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)
+  on("tool.call", { tool: "ExitPlanMode" }, onExitPlanMode)
+  on("prompt.attachment", onPlanAttachment)
   on("tool.call", { tool: CREATE_AGENT }, onCreateAgent)
   on("tool.check", onToolCheck)
   on("classic.Stop", onStop)

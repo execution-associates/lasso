@@ -58,6 +58,10 @@ function world(
     judge?: string
     /** The session's open asks, as lasso lists them. */
     open?: unknown[]
+    /** The files the session can read, by path. */
+    files?: Record<string, string>
+    /** This terminal as lasso's agents/get sees it, and the dialogs it pressed. */
+    status?: { status: string; waiting_on: string | null; summary: string | null }
     /** The asks the band lists (`/mine/open`); a test empties it as the person answers. */
     band?: unknown[]
     /** What its chat has queued, as one text, or null. */
@@ -132,9 +136,10 @@ function world(
     sections: [{ id: "intro", text: "You are Claude Code.", scope: "shared" }],
   }))
   on("turn.start", async (_$: any, e: any) => ({ turnId: e.turnId }))
-  // The question's own check passes: the dialog is the tool. Any other call is put to the person.
+  // A question's and a plan's own checks pass: the dialog is the tool. Any other call is put to the person.
   on("tool.check", async (_$: any, e: any) => ({
-    decision: e.tool === "AskUserQuestion" ? "allow" : (o.verdict ?? "ask"),
+    decision:
+      e.tool === "AskUserQuestion" || e.tool === "ExitPlanMode" ? "allow" : (o.verdict ?? "ask"),
   }))
   const tools: any[] = []
   on("tool.call", async (_$: any, e: any) => {
@@ -154,6 +159,10 @@ function world(
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
     if (path === "/api/subagents") return answer({ subagents: [] })
+    if (path === "/api/agents/get") {
+      return o.status ? answer({ address: body?.agent, ...o.status }) : answer({}, 404)
+    }
+    if (path === "/api/permission") return answer({ ok: true })
     if (path === "/api/agent-asks/mine" && method === "GET") return answer({ asks: [] })
     if (path === "/api/chat-queue/mine/take") {
       const text = o.queued ?? null
@@ -192,6 +201,15 @@ function world(
   })
   on("session.end", async (_$: any, e: any) => ({ sessionId: e.sessionId }))
   on("agent.offer", async () => ({ isOffered: true }))
+  on("fs.read", async (_$: any, e: any) =>
+    o.files?.[e.path] === undefined ? { deny: "ENOENT" } : { value: o.files[e.path] },
+  )
+  on("prompt.attachment", async (_$: any, e: any) => ({ text: e.text }))
+  const toasts: string[] = []
+  on("ui.toast", async (_$: any, e: any) => {
+    toasts.push(String(e?.text ?? e?.message ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
   const written: Record<string, string> = {}
   on("fs.write", async (_$: any, e: any) => {
     written[e.path] = String(e.text)
@@ -283,6 +301,7 @@ function world(
     tools,
     types,
     written,
+    toasts,
     drafts: o.drafts,
   }
 }
@@ -459,6 +478,103 @@ describe("AskUserQuestion, with a lasso on this machine", () => {
     await ask($, [{ ...QUESTIONS[0], multiSelect: true }])
     await ask($, QUESTIONS, "a1")
     expect(w.sent.filter((one) => one.method === "POST")).toEqual([])
+  })
+})
+
+describe("ExitPlanMode, with a lasso on this machine", () => {
+  const PLAN_FILE = "/home/t/.claude/plans/smoke.md"
+  const PLAN = "# Plan: smoke test\n\n1. Write SMOKE.md"
+  const AGENT = { HC_TERMINAL_ID: "t7" }
+  const BLOCKED = { status: "blocked", waiting_on: "permission", summary: "approve plan" }
+  const exit = ($: any, agentId?: string) =>
+    $.tool.call({ tool: "ExitPlanMode", tool_use_id: "tp1", ...(agentId ? { agentId } : {}) })
+  /** Plan mode's reminder, which names the file the plan is written to. */
+  const remind = ($: any) =>
+    $.prompt.attachment({
+      type: "plan_mode",
+      text: "Plan mode is on.",
+      origin: { kind: "engine" },
+      detail: { reminder: "full", planFilePath: PLAN_FILE, hasPlan: true },
+    })
+  const filed = (w: any) =>
+    w.sent.filter((one: Sent) => one.method === "POST" && one.url.endsWith("/agent-asks/mine"))
+
+  test("each plan is an ask carrying the plan from its file; answered in the terminal, it is withdrawn", async ($, on) => {
+    const w = world(on, { env: AGENT, files: { [PLAN_FILE]: PLAN } })
+    await start($)
+    await remind($)
+    expect((await exit($)).result).toBe("from the terminal")
+    // Claude plans again and puts the next one: it is an ask too.
+    expect((await exit($)).result).toBe("from the terminal")
+    await settle()
+    const asks = filed(w)
+    expect(asks).toHaveLength(2)
+    expect(asks[0]?.body).toMatchObject({
+      question: "Approve Claude's plan?",
+      source: "hook",
+      options: [{ id: "approve", label: "Approve" }],
+      allow_other: true,
+    })
+    expect(String(asks[0]?.body.why)).toContain("1. Write SMOKE.md")
+    expect(paths(w.sent)).toContain(`POST ${LOOPBACK}/api/agent-asks/mine/hooked/withdraw`)
+  })
+
+  test("the person's own words in lasso send the plan back: the call is refused with them, and the dialog is left", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, {
+      env: AGENT,
+      ask: { state: "answered", text: "make it longer" },
+      dialog: dialog.opened,
+    })
+    await start($)
+    const got = await exit($)
+    expect(got.deny).toContain("make it longer")
+    expect(got.deny).toContain("ExitPlanMode again")
+    expect(paths(w.sent).some((one) => one.endsWith("/api/permission"))).toBe(false)
+    dialog.release("late")
+  })
+
+  test("Approve in lasso presses the dialog's first option through lasso, and the dialog's answer is the tool's", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, {
+      env: AGENT,
+      ask: { state: "answered", text: "Approve" },
+      dialog: dialog.opened,
+      status: BLOCKED,
+    })
+    await start($)
+    const asked = exit($)
+    setTimeout(() => dialog.release("approved in the dialog"), 40)
+    expect((await asked).result).toBe("approved in the dialog")
+    const pressed = w.sent.find((one) => one.url.endsWith("/api/permission"))
+    expect(pressed?.body).toEqual({ agent: "t7", allow: true, expect: "approve plan" })
+  })
+
+  test("Approve that lasso cannot press says so, and the terminal's dialog still answers", async ($, on) => {
+    const dialog = gate<unknown>()
+    const w = world(on, {
+      env: AGENT,
+      ask: { state: "answered", text: "Approve" },
+      dialog: dialog.opened,
+      status: { status: "working", waiting_on: null, summary: null },
+    })
+    await start($)
+    const asked = exit($)
+    setTimeout(() => dialog.release("typed"), 40)
+    expect((await asked).result).toBe("typed")
+    expect(w.toasts.join(" ")).toContain("answer it in the terminal")
+  })
+
+  test("outside lasso's terminals the ask takes only changes; a subagent's plan stays in the terminal", async ($, on) => {
+    const w = world(on)
+    await start($)
+    await exit($)
+    await exit($, "a1")
+    await settle()
+    const asks = filed(w)
+    expect(asks).toHaveLength(1)
+    expect(asks[0]?.body.options).toEqual([])
+    expect(String(asks[0]?.body.why)).toContain("approve it in the terminal")
   })
 })
 
