@@ -25,12 +25,15 @@ test("signature binds method, path, timestamp and bytes, survives delete and rej
     request = x.signed(url, "{}")
   for (const bad of [
     { ...request, body: "[]" },
+    { ...x.signed(url, "{}", Date.now(), "PUT"), method: "POST" },
     x.signed(url, "{}", Date.now() - 61000),
     x.signed(url, "{}", Date.now() + 65000),
     { method: "POST" },
   ])
     assert.equal((await x.fetch(url, bad)).status, 401)
   assert.equal((await x.fetch("/_lasso/api/b/delete", request)).status, 401)
+  for (const other of [url + "?a=1", "/_lasso/api/a/signout", "https://solo.test" + url])
+    assert.equal((await x.fetch(other, request)).status, 401)
   assert.deepEqual(
     await Promise.all([1, 2].map(async () => (await x.fetch(url, request)).status)).then((v) =>
       v.toSorted(),
@@ -237,4 +240,25 @@ test("the 1000-event backlog counts dropped rows and replays the retained range"
   const events = link.queue.filter((m) => m.type === "event")
   assert.equal(events.length, 1000)
   assert.ok(events.every((event, index) => event.data === 20 + index))
+})
+
+test("upgrades enforce origin and one-use link signatures", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("a"),
+    url = "/_lasso/link/a",
+    req = x.signed(url)
+  assert.equal(
+    (
+      await x.fetch(base + "_ws", {
+        headers: { upgrade: "websocket", origin: "https://other.test" },
+      })
+    ).status,
+    404,
+  )
+  assert.equal((await x.fetch(url, { headers: { upgrade: "websocket" } })).status, 401)
+  const r = await x.fetch(url, req)
+  assert.equal(r.status, 101)
+  r.webSocket.accept()
+  assert.equal((await x.fetch(url, req)).status, 401)
+  r.webSocket.close()
 })

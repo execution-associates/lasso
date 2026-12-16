@@ -4,7 +4,7 @@
 
 ## Control plane
 
-Use HTTPS. Set `X-Lasso-Time` to Unix milliseconds and `X-Lasso-Signature` to the lowercase hex HMAC-SHA256 under the decoded key of four newline-separated strings, with no trailing newline. They are the uppercase method, pathname, timestamp and lowercase hex SHA-256 of the exact body (empty for GET). Omit query strings. Use a fresh timestamp on retries. The object rejects repeats and skew over 60 seconds.
+Use HTTPS. Set `X-Lasso-Time` to Unix milliseconds `X-Lasso-SHA256` to the lowercase hex body digest, and `X-Lasso-Signature` to the lowercase hex HMAC-SHA256 of five newline-separated strings, with no trailing newline. They are the uppercase method, URL host (including non-default port), pathname, timestamp and lowercase hex SHA-256 of the exact body (empty for GET). Derive 32-byte keys with HKDF-SHA256 from the decoded key, UTF-8 salt `lasso-share-v1` and UTF-8 info `admin` for requests, `link`, `session`, `asset` or `viewer` for the respective capabilities. Omit query strings. Use a fresh timestamp on retries. The object rejects repeats and skew over 60 seconds.
 
 POST JSON under `/_lasso/api/<slug>/` except for raw blob bytes. Slugs match `[a-z0-9-]{1,63}`.
 

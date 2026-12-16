@@ -42,10 +42,10 @@ export class Share extends DurableObject<Env> {
     super(ctx, env)
     const sql = ctx.storage.sql
     sql.exec("CREATE TABLE IF NOT EXISTS replay(signature TEXT PRIMARY KEY,expires INTEGER)")
-    this.signer = new Signer(env.ACCOUNT_KEY)
-    this.guests = new Guests(sql, this.signer, env.MAIL, env.FROM)
+    this.signer = new Signer(env.ACCOUNT_KEY, "admin")
+    this.guests = new Guests(sql, new Signer(env.ACCOUNT_KEY, "link"), env.MAIL, env.FROM)
     this.store = new Store(sql)
-    this.files = new Files(sql, env.FILES, this.signer)
+    this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"))
   }
   async fetch(req: Request) {
     try {
@@ -60,8 +60,15 @@ export class Share extends DurableObject<Env> {
     const ws = req.method === "GET" && req.headers.get("upgrade")?.toLowerCase() === "websocket"
     if (kind !== "guest") {
       if (kind === "api" ? req.method !== "POST" : !ws || path) return fail(405)
-      const signed = await this.signer.admin(req, this.ctx.storage.sql)
+      const signed = await this.signer.admin(req)
       if (!signed) return fail(401)
+      const sql = this.ctx.storage.sql
+      sql.exec("DELETE FROM replay WHERE expires < ?", Date.now())
+      if (
+        !sql.exec("INSERT OR IGNORE INTO replay VALUES(?,?)", signed.signature, signed.expires)
+          .rowsWritten
+      )
+        return fail(401)
       if (kind === "link") return this.socket("link")
       if (path.startsWith("blob/"))
         return path === "blob/" + signed.sha

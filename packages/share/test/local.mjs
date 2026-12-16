@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { randomBytes, createHash, createHmac } from "node:crypto"
+import { hkdfSync, randomBytes, createHash, createHmac } from "node:crypto"
 import { Miniflare, Response } from "miniflare"
 import { readFileSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
@@ -39,15 +39,20 @@ export async function local(t) {
   const origin = (await mf.ready).origin
   let last = 0
   const fetch = (url, options) => mf.dispatchFetch(new URL(url, origin).href, options)
-  function signed(path, body, time = (last = Math.max(last + 1, Date.now()))) {
-    const method = body === undefined ? "GET" : "POST",
-      sig = createHmac("sha256", key)
-        .update([method, path, time, sha(body ?? "")].join("\n"))
-        .digest("hex")
+  function signed(
+    path,
+    body,
+    time = (last = Math.max(last + 1, Date.now())),
+    method = body === undefined ? "GET" : "POST",
+  ) {
+    const sig = createHmac("sha256", hkdfSync("sha256", key, "lasso-share-v1", "admin", 32))
+      .update([method, new URL(origin).host, path, time, sha(body ?? "")].join("\n"))
+      .digest("hex")
     return {
       method,
       body,
       headers: {
+        "x-lasso-sha256": sha(body ?? ""),
         "x-lasso-time": String(time),
         "x-lasso-signature": sig,
         ...(method === "GET" ? { upgrade: "websocket" } : {}),

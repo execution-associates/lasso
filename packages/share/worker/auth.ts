@@ -6,15 +6,19 @@ export const hash = async (body: ArrayBuffer) => hex(await crypto.subtle.digest(
 export const digest = /^[a-f0-9]{64}$/
 export class Signer {
   private key: Promise<CryptoKey>
-  constructor(secret: string) {
+  constructor(secret: string, purpose: "admin" | "link" | "session" | "asset" | "viewer") {
     if (!digest.test(secret)) throw new Error("Invalid key binding")
-    this.key = crypto.subtle.importKey(
-      "raw",
-      decode(secret),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign", "verify"],
-    )
+    this.key = crypto.subtle
+      .importKey("raw", decode(secret), "HKDF", false, ["deriveKey"])
+      .then((master) =>
+        crypto.subtle.deriveKey(
+          { name: "HKDF", hash: "SHA-256", salt: bytes("lasso-share-v1"), info: bytes(purpose) },
+          master,
+          { name: "HMAC", hash: "SHA-256", length: 256 },
+          false,
+          ["sign", "verify"],
+        ),
+      )
   }
   async sign(input: string) {
     return hex(await crypto.subtle.sign("HMAC", await this.key, bytes(input)))
@@ -25,7 +29,7 @@ export class Signer {
       crypto.subtle.verify("HMAC", await this.key, decode(signature), bytes(input))
     )
   }
-  async admin(request: Request, sql: SqlStorage) {
+  async admin(request: Request) {
     const time = request.headers.get("x-lasso-time") ?? "",
       signature = request.headers.get("x-lasso-signature") ?? ""
     if (
@@ -35,22 +39,22 @@ export class Signer {
     )
       return
     const url = new URL(request.url)
-    if (url.search) return
+    const sha = request.headers.get("x-lasso-sha256") ?? ""
+    if (
+      url.href.includes("?") ||
+      !digest.test(sha) ||
+      !(await this.verify(
+        [request.method, url.host, url.pathname, time, sha].join("\n"),
+        signature,
+      ))
+    )
+      return
     const limit = url.pathname.includes("/blob/") ? 25 * 1024 * 1024 : 1024 * 1024
-    const body = await readBody(request, limit),
-      sha = await hash(body)
-    if (
-      !(await this.verify([request.method, url.pathname, time, sha].join("\n"), signature)) ||
-      Math.abs(Date.now() - Number(time)) > 60000
-    )
-      return
-    sql.exec("DELETE FROM replay WHERE expires < ?", Date.now())
-    if (
-      !sql.exec("INSERT OR IGNORE INTO replay VALUES(?,?)", signature, Number(time) + 60000)
-        .rowsWritten
-    )
-      return
-    return { body, sha }
+    if (Number(request.headers.get("content-length")) > limit)
+      throw new Response(null, { status: 413 })
+    const body = await readBody(request, limit)
+    if ((await hash(body)) !== sha || Math.abs(Date.now() - Number(time)) > 60000) return
+    return { body, sha, signature, expires: Number(time) + 60000 }
   }
 }
 export async function readBody(req: Request, limit: number) {
