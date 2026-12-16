@@ -1,0 +1,6 @@
+node_modules/
+build/
+# Made by `cap sync`, from node_modules.
+ios/App/CapApp-SPM/symlinks/
+# XcodeGen writes it from project.yml.
+ios/UITests/UITests.xcodeproj/
