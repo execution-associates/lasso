@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { Signer } from "./auth.ts"
-import { Guests, address } from "./guests.ts"
+import { Guests, address, escapeHtml } from "./guests.ts"
 import { Store, type Input } from "./store.ts"
 import { Files, fail } from "./files.ts"
 declare const SHELL_HTML: string, SHELL_JS: string
@@ -99,6 +99,8 @@ export class Share extends DurableObject<Env> {
       sql,
       new Signer(env.ACCOUNT_KEY, "link"),
       new Signer(env.ACCOUNT_KEY, "session"),
+      new Signer(env.ACCOUNT_KEY, "device"),
+      new Signer(env.ACCOUNT_KEY, "returning"),
       env.MAIL,
       (base) => env.HOSTS[new URL(base).host]?.from ?? null,
     )
@@ -134,7 +136,7 @@ export class Share extends DurableObject<Env> {
       return error instanceof Response ? error : internal(error)
     }
   }
-  private async handle(req: Request) {
+  private async handle(req: Request): Promise<Response> {
     const url = new URL(req.url),
       { slug, path, kind, base } = route(url, this.env)!
     const ws = req.method === "GET" && req.headers.get("upgrade")?.toLowerCase() === "websocket"
@@ -146,6 +148,29 @@ export class Share extends DurableObject<Env> {
       const storage = this.ctx.storage
       const saved = storage.kv.get<{ signature: string; expires: number }[]>("replay") ?? []
       if (saved.some((r) => r.signature === signed.signature)) return fail(401)
+      let input
+      if (kind === "api" && !path.startsWith("blob/")) {
+        try {
+          const text = new TextDecoder().decode(signed.body) || "{}"
+          if (tooDeep(text)) return fail(400)
+          input = JSON.parse(text)
+        } catch {
+          return fail(400)
+        }
+        if (!input || typeof input !== "object" || Array.isArray(input)) return fail(400)
+        if (path === "access") {
+          if (typeof input.base !== "string" || !URL.canParse(input.base)) return fail(400)
+          const target = route(new URL(input.base), this.env)
+          if (
+            !target ||
+            target.slug !== slug ||
+            target.base !== input.base ||
+            !input.base.startsWith("https://")
+          )
+            return fail(400)
+          Guests.validate(input)
+        }
+      }
       if (!this.active) {
         if (kind !== "api" || path !== "access") return fail()
         this.init(slug)
@@ -172,26 +197,8 @@ export class Share extends DurableObject<Env> {
           this.uploads.delete(upload)
         }
       }
-      let input
-      try {
-        const text = new TextDecoder().decode(signed.body) || "{}"
-        if (tooDeep(text)) return fail(400)
-        input = JSON.parse(text)
-      } catch {
-        return fail(400)
-      }
-      if (!input || typeof input !== "object" || Array.isArray(input)) return fail(400)
       switch (path) {
         case "access": {
-          if (typeof input.base !== "string" || !URL.canParse(input.base)) return fail(400)
-          const target = route(new URL(input.base), this.env)
-          if (
-            !target ||
-            target.slug !== slug ||
-            target.base !== input.base ||
-            !input.base.startsWith("https://")
-          )
-            return fail(400)
           const previous = this.guests.config()
           this.guests.configure(input)
           for (const email of Object.keys(previous?.people ?? {}))
@@ -226,6 +233,11 @@ export class Share extends DurableObject<Env> {
     const c = this.guests.config()
     if (!c || c.base !== base) return fail()
     if (path === "_auth/request" && req.method === "POST") return this.guests.request(req, this.ctx)
+    if (req.method === "HEAD" && (path === "" || path.startsWith("_p/") || path === "_shell.js")) {
+      const response = await this.handle(new Request(req, { method: "GET" }))
+      await response.body?.cancel()
+      return new Response(null, { status: response.status, headers: response.headers })
+    }
     if (req.method !== "GET" && !(req.method === "POST" && path === "_auth")) return fail(405)
     if (path === "_ws" && ws && req.headers.get("origin") === url.origin)
       return this.socket("guest", await this.guests.socketId(req, c), address(req))
@@ -254,7 +266,8 @@ export class Share extends DurableObject<Env> {
         return new Response(
           SHELL_HTML.replace(
             /<main>[\s\S]*?<\/main>/,
-            `<main><form data-confirm><h1>Open this page?</h1><p>Continue as ${link.email.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p><button>Continue</button></form></main>`,
+            () =>
+              `<main><form data-confirm><h1>Open this page?</h1><p>Continue as ${escapeHtml(link.email)}</p><button>Continue</button></form></main>`,
           ),
           { headers },
         )

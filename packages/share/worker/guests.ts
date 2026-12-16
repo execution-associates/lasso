@@ -23,7 +23,7 @@ export function address(req: Request) {
   }
 }
 const normalize = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "")
-const escapeHtml = (s: string) =>
+export const escapeHtml = (s: string) =>
   s
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -43,6 +43,8 @@ export class Guests {
     private sql: SqlStorage,
     private signer: Signer,
     private cookies: Signer,
+    private devices: Signer,
+    private returning: Signer,
     private mail: Mail,
     private from: (base: string) => string | null,
   ) {
@@ -58,12 +60,13 @@ export class Guests {
     const row = this.sql.exec("SELECT config FROM access").toArray()[0]
     return row ? JSON.parse(String(row.config)) : undefined
   }
-  configure(c: Config) {
+  static validate(c: Config) {
     if (
       !["private", "people", "public"].includes(c.visibility) ||
       typeof c.title !== "string" ||
       typeof c.owner !== "string" ||
-      /[\r\n]/.test(c.title + c.owner) ||
+      c.title.length > 200 ||
+      c.owner.length > 120 ||
       (c.anonymousWrite !== undefined && typeof c.anonymousWrite !== "boolean") ||
       !c.people ||
       typeof c.people !== "object" ||
@@ -79,6 +82,11 @@ export class Guests {
         /[<>,;"\p{Cc}]/u.test(email)
       )
         throw new Response(null, { status: 400 })
+    c.title = c.title.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")
+    c.owner = c.owner.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")
+  }
+  configure(c: Config) {
+    Guests.validate(c)
     const old = this.config()
     if (old?.base !== c.base || old.visibility !== c.visibility) this.signout()
     for (const email of Object.keys(old?.people ?? {}))
@@ -96,8 +104,8 @@ export class Guests {
   private epoch() {
     return String(this.sql.exec("SELECT id FROM epoch").one().id)
   }
-  private anonymous() {
-    return `d.${crypto.randomUUID()}.${this.epoch()}`
+  private anonymous(persistent = true) {
+    return `d.${persistent ? Date.now() + 30 * day : "temp"}.${crypto.randomUUID()}.${this.epoch()}`
   }
   async session(request: Request, c: Config) {
     const name = cookie(c) + "="
@@ -110,12 +118,13 @@ export class Guests {
     if (!raw) return
     const i = raw.lastIndexOf("."),
       id = raw.slice(0, i)
-    if (i > 0 && (await this.cookies.verify(JSON.stringify([c.base, id]), raw.slice(i + 1))))
-      return id
+    const signer = id.startsWith("d.") ? this.devices : this.cookies
+    if (i > 0 && (await signer.verify(JSON.stringify([c.base, id]), raw.slice(i + 1)))) return id
   }
   viewer(id: string) {
     if (id.startsWith("d."))
-      return id.endsWith("." + this.epoch())
+      return (id.startsWith("d.temp.") || Number(id.split(".")[1]) > Date.now()) &&
+        id.endsWith("." + this.epoch())
         ? { id, who: "anonymous", role: "anonymous" }
         : undefined
     const row = this.sql
@@ -125,11 +134,13 @@ export class Guests {
   }
   async socketId(request: Request, c: Config) {
     const id = await this.session(request, c)
-    if (c.visibility === "public" && !this.viewer(id ?? "")) return this.anonymous()
+    if (c.visibility === "public" && !this.viewer(id ?? "")) return this.anonymous(false)
     return id
   }
   private async issue(c: Config, id: string) {
-    const signature = await this.cookies.sign(JSON.stringify([c.base, id]))
+    const signature = await (id.startsWith("d.") ? this.devices : this.cookies).sign(
+      JSON.stringify([c.base, id]),
+    )
     return `${cookie(c)}=${id}.${signature}; Path=${new URL(c.base).pathname}; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000`
   }
   async device(request: Request, c: Config) {
@@ -205,15 +216,35 @@ export class Guests {
     if (!c || !email || email.length > 254) return answer
     const now = Date.now(),
       ip = "ip:" + address(req)
+    const proof = req.headers
+      .get("cookie")
+      ?.split(";")
+      .map((v) => v.trim())
+      .find((v) => v.startsWith(cookie(c) + "-return="))
+      ?.split("=")[1]
+    const [expiry = "", sig = ""] = (proof ?? "").split(".")
+    const known =
+      Number(expiry) > now &&
+      (await this.returning.verify(JSON.stringify([c.base, email, expiry]), sig))
     this.sql.exec("DELETE FROM requests WHERE at<=?", now - 3600000)
-    for (const bucket of [ip, "email:" + email]) {
-      if (
-        (this.sql.exec("SELECT count(*) AS n FROM requests WHERE bucket=?", bucket).one()
-          .n as number) >= 5
+    const count = (key: string) =>
+      Number(this.sql.exec("SELECT count(*) n FROM requests WHERE bucket=?", key).one().n)
+    const used = count(ip)
+    if (used >= (known ? 5 : 3)) return answer
+    if (
+      !used &&
+      Number(
+        this.sql
+          .exec("SELECT count(DISTINCT bucket) n FROM requests WHERE bucket LIKE 'ip:%'")
+          .one().n,
+      ) >= 1024
+    )
+      this.sql.exec(
+        "DELETE FROM requests WHERE bucket=(SELECT bucket FROM requests WHERE bucket LIKE 'ip:%' GROUP BY bucket ORDER BY max(at) LIMIT 1)",
       )
-        return answer
-      this.sql.exec("INSERT INTO requests VALUES(?,?)", bucket, now)
-    }
+    this.sql.exec("INSERT INTO requests VALUES(?,?)", ip, now)
+    if (!Object.hasOwn(c.people, email) || count("email:" + email) >= (known ? 5 : 3)) return answer
+    this.sql.exec("INSERT INTO requests VALUES(?,?)", "email:" + email, now)
     ctx.waitUntil(this.send(c, email, false).catch(() => {}))
     return answer
   }
@@ -231,14 +262,16 @@ export class Guests {
   }
   async exchange(link: { id: string; email: string }, c: Config) {
     const id = crypto.randomUUID(),
-      value = await this.issue(c, id)
+      value = await this.issue(c, id),
+      expiry = String(Date.now() + 180 * day),
+      proof = await this.returning.sign(JSON.stringify([c.base, link.email, expiry]))
     if (
       !this.sql.exec("DELETE FROM links WHERE id=? AND expires>?", link.id, Date.now()).rowsWritten
     )
       return
     this.sql.exec("DELETE FROM sessions WHERE expires<=?", Date.now())
     this.sql.exec("INSERT INTO sessions VALUES(?,?,?)", id, link.email, Date.now() + 30 * day)
-    return new Response(null, {
+    const response = new Response(null, {
       status: 303,
       headers: {
         location: c.base,
@@ -247,5 +280,10 @@ export class Guests {
         "cache-control": "no-store, no-transform",
       },
     })
+    response.headers.append(
+      "set-cookie",
+      `${cookie(c)}-return=${expiry}.${proof}; Path=${new URL(c.base).pathname}; Secure; HttpOnly; SameSite=Lax; Max-Age=15552000`,
+    )
+    return response
   }
 }

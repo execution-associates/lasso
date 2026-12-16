@@ -6,7 +6,10 @@ export const hash = async (body: ArrayBuffer) => hex(await crypto.subtle.digest(
 export const digest = /^[a-f0-9]{64}$/
 export class Signer {
   private key: Promise<CryptoKey>
-  constructor(secret: string, purpose: "admin" | "link" | "session" | "asset" | "viewer") {
+  constructor(
+    secret: string,
+    purpose: "admin" | "link" | "session" | "asset" | "viewer" | "device" | "returning",
+  ) {
     if (!digest.test(secret)) throw new Error("Invalid key binding")
     this.key = crypto.subtle
       .importKey("raw", decode(secret), "HKDF", false, ["deriveKey"])
@@ -53,7 +56,7 @@ export class Signer {
     if (Number(request.headers.get("content-length")) > limit)
       throw new Response(null, { status: 413 })
     const body = await readBody(request, limit)
-    if ((await hash(body)) !== sha || Math.abs(Date.now() - Number(time)) > 60000) return
+    if ((await hash(body)) !== sha) return
     return { body, sha, signature, expires: Number(time) + 60000 }
   }
 }

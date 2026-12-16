@@ -107,13 +107,13 @@ test("mail requests have identical responses and sliding limits for IP and email
   }
   await ask("unknown@example.test", "192.0.2.3")
   for (let n = 0; n < 5; n++) await ask(email, "192.0.2.1")
-  await until(() => x.mail.length === 5)
+  await until(() => x.mail.length === 3)
   await ask(email, "192.0.2.2")
   await ask(other, "192.0.2.1")
   await ask(other, "192.0.2.2")
-  await until(() => x.mail.length >= 6)
-  assert.equal(x.mail.length, 6)
-  assert.equal(x.mail[5].to, other)
+  await until(() => x.mail.length >= 4)
+  assert.equal(x.mail.length, 4)
+  assert.equal(x.mail[3].to, other)
 })
 test("capabilities, document-only injection, stale versions, hash negotiation and quotas", async (t) => {
   const x = await local(t),
@@ -577,4 +577,55 @@ test("mail follows the host across shared and dedicated domains", async (t) => {
     x.mail.map((m) => m.from),
     ["share@mail.solo.test", "share@mail.example.test"],
   )
+})
+
+test("returning browsers have two reserved sign-in requests and the proof grants no session", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("proof")
+  await x.publish("proof")
+  const url = await x.invite("proof"),
+    r = await x.fetch(url, { method: "POST", headers: { origin: x.origin }, redirect: "manual" })
+  const proof = r.headers
+    .getSetCookie()
+    .find((v) => v.includes("-return="))
+    .split(";")[0]
+  assert.equal((await (await x.guest(base, proof)).next("close")).code, 4001)
+  for (const cookie of ["", "", "", "", proof + "x", proof, proof, proof])
+    await x.fetch(base + "_auth/request", {
+      method: "POST",
+      headers: { cookie, origin: x.origin, "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+    })
+  await until(() => x.mail.length === 6)
+})
+test("validate access before allocating, escape confirmation text, reject access replay after delete", async (t) => {
+  const x = await local(t),
+    path = "/_lasso/api/guard/access",
+    base = x.origin + "/guard/",
+    to = "a$&@example.test"
+  const config = {
+    base,
+    visibility: "people",
+    title: "Hi\nthere",
+    owner: "Test\u0001",
+    people: { [to]: "view" },
+  }
+  assert.equal((await x.api("guard", "access", { ...config, title: "x".repeat(201) })).status, 400)
+  assert.deepEqual(await (await x.fetch(base, { headers: { "test-stats": "1" } })).json(), {
+    active: false,
+    slug: false,
+  })
+  const signed = x.signed(path, JSON.stringify(config))
+  assert.equal((await x.fetch(path, signed)).status, 204)
+  const url = await x.invite("guard", to)
+  assert.match(await (await x.fetch(url)).text(), /a\$&amp;@example.test/)
+  assert.doesNotMatch(x.mail[0].subject, /\p{Cc}/u)
+  const head = await x.fetch(base, { method: "HEAD" })
+  assert.equal(head.status, 200)
+  assert.equal(await head.text(), "")
+  assert.equal(head.headers.get("cross-origin-opener-policy"), "same-origin")
+  assert.match(head.headers.get("cache-control"), /no-transform/)
+  assert.match(head.headers.get("content-security-policy"), /frame-ancestors 'none'/)
+  await x.api("guard", "delete")
+  assert.equal((await x.fetch(path, signed)).status, 401)
 })
