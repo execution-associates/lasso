@@ -55,7 +55,22 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - The connect page's commands
 
+    // Capacitor calls these on its own queue; the shell's state and the web
+    // view live on the main thread, where a tapped notification or a link
+    // reaches them too, so each command goes there first.
     @objc func servers(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.serversOnMain(call) }
+    }
+
+    @objc func connect(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.connectOnMain(call) }
+    }
+
+    @objc func forget(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.forgetOnMain(call) }
+    }
+
+    private func serversOnMain(_ call: CAPPluginCall) {
         guard fromConnectPage(call) else { return }
         started = true
         var result = saved()
@@ -69,7 +84,7 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// Checks the address, remembers it and takes the window there.
-    @objc func connect(_ call: CAPPluginCall) {
+    private func connectOnMain(_ call: CAPPluginCall) {
         guard fromConnectPage(call) else { return }
         let address = call.getString("address") ?? ""
         let origin: URL
@@ -84,10 +99,10 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         recent = [key] + recent.filter { $0 != key }.prefix(Self.recentLimit - 1)
         let target = Self.onServer(origin, path: call.getString("path") ?? "")
         call.resolve(["origin": key])
-        DispatchQueue.main.async { self.load(target) }
+        load(target)
     }
 
-    @objc func forget(_ call: CAPPluginCall) {
+    private func forgetOnMain(_ call: CAPPluginCall) {
         guard fromConnectPage(call) else { return }
         let address = call.getString("address") ?? ""
         recent = recent.filter { $0 != address }

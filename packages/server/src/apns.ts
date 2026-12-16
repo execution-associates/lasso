@@ -110,12 +110,29 @@ const fromEnv = () => ({
   topic: process.env.LASSO_APNS_TOPIC,
 })
 
+/**
+ * A .p8 key as a PEM with its line breaks: pasted into a one-line field (a
+ * password input drops them) or kept with literal \\n, it is rebuilt from its
+ * markers and base64 body.
+ */
+export const pemOf = (text: string): string => {
+  const key = text.trim().replaceAll("\\n", "\n")
+  if (key.includes("\n")) return key
+  const found = /^-----BEGIN ([A-Z ]+)-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END \1-----$/.exec(key)
+  if (!found) return key
+  const body = (found[2] ?? "").replace(/\s+/g, "")
+  const lines = body.match(/.{1,64}/g) ?? []
+  return [`-----BEGIN ${found[1]}-----`, ...lines, `-----END ${found[1]}-----`].join("\n")
+}
+
 /** Apple asks for a new provider token at most every 20 minutes and at least every hour. */
 const TOKEN_MS = 40 * 60_000
 
 export class Apns implements Transport {
   private readonly sessions = new Map<string, ClientHttp2Session>()
   private token: { readonly for: string; readonly value: string; readonly at: number } | undefined
+  /** The key as resolved (an op:// reference is read once, not on every push). */
+  private resolved: { readonly for: string; readonly pem: string; readonly at: number } | undefined
   private lastRefusal = ""
 
   constructor(private readonly options: ApnsOptions = {}) {}
@@ -132,10 +149,10 @@ export class Apns implements Transport {
     const teamId = now.teamId?.trim()
     const key = now.key?.trim()
     if (!keyId || !teamId || !key) return undefined
-    let pem = await resolveRef(key)
-    // A key pasted on one line keeps its line breaks as \n.
-    if (pem.includes("\\n") && !pem.trim().includes("\n")) pem = pem.replaceAll("\\n", "\n")
-    return { keyId, teamId, pem }
+    if (!this.resolved || this.resolved.for !== key || Date.now() - this.resolved.at >= TOKEN_MS) {
+      this.resolved = { for: key, pem: pemOf(await resolveRef(key)), at: Date.now() }
+    }
+    return { keyId, teamId, pem: this.resolved.pem }
   }
 
   /** The provider token (an ES256 JWT), made again when it is old or the key changed. */

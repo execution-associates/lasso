@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { Subscription, Transport } from "@lasso/chat-server"
 import type { Db } from "@lasso/chat-server/pg"
 import { serveAction } from "../src/actions.ts"
-import { Apns, apnsRequest } from "../src/apns.ts"
+import { Apns, apnsRequest, pemOf } from "../src/apns.ts"
 import { settingsActions } from "../src/api-settings.ts"
 import { Chat } from "../src/chat.ts"
 import { Access } from "../src/cloudflare.ts"
@@ -117,6 +117,30 @@ test("send: a signed provider token, the topic, the collapse id; Apple's answers
   expect(await apns.send({ ...sub, endpoint: "nope" }, notice, { ttl: 60, urgent: true })).toBe(
     "gone",
   )
+})
+
+test("a key pasted on one line, or with literal \\n, is a usable key again", () => {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString().trim()
+  expect(pemOf(pem.replaceAll("\n", ""))).toBe(pem)
+  expect(pemOf(pem.replaceAll("\n", " "))).toBe(pem)
+  expect(pemOf(pem.replaceAll("\n", "\\n"))).toBe(pem)
+  expect(pemOf(pem)).toBe(pem)
+})
+
+test("send: a reference is read once, not on every push", async () => {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+  process.env.LASSO_APNS_TEST_KEY = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+  const apns = new Apns({
+    settings: () => ({ keyId: "KEY1234567", teamId: "TEAM123456", key: "env:LASSO_APNS_TEST_KEY" }),
+    request: async () => ({ status: 200 }),
+  })
+  const notice = JSON.stringify({ title: "a", body: "b", tag: "t", url: "/" })
+  expect(await apns.send(sub, notice, { ttl: 60, urgent: true })).toBe("sent")
+  // Read again, this would sign with a broken key and fail: it is not, until the token is due.
+  process.env.LASSO_APNS_TEST_KEY = "not a key"
+  expect(await apns.send(sub, notice, { ttl: 60, urgent: true })).toBe("sent")
+  delete process.env.LASSO_APNS_TEST_KEY
 })
 
 test("send: nothing goes while the key is not set", async () => {
