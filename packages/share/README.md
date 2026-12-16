@@ -34,3 +34,25 @@ State values use up to 256 KiB. Quotas include UTF-8 key bytes. Shared state all
 Each viewer can send 60 events, 300 state writes and 900 state reads per rolling minute. Anonymous traffic also has ceilings of 120 events, 600 writes and 1,800 reads per address and 300 events, 2,400 writes and 7,200 reads per share per minute. Link requests allow five per address and per email per hour, with two reserved for returning browsers. The share retains up to 1,024 address buckets. IPv6 addresses share a /64 bucket.
 
 The limit is 256 open guest sockets per share and eight per viewer. Anonymous viewers get up to 192 sockets and 16 per address. At capacity the idlest eligible anonymous connection yields its place. Close codes are 4000 for replacement, 4001 for sign-in, 4002 for an unpublished share, 4003 for capacity and 4004 to renew public access. Capacity and transport interruptions retry with backoff.
+
+## Doc protocol
+
+Set `kind` to `doc` on `access`. A slug keeps its kind. Docs use the same invitations,
+path-scoped HttpOnly cookies and management requests as Pages. They have no file manifest,
+Page bridge or event channel. The trusted shell opens `doc` relative to the share base.
+The upgrade requires the share origin. A sandboxed Page has an opaque origin.
+
+The guest receives JSON `hello` with `level`, `name` and `title`, `status` with `offline`
+and `paused`, then a full Yjs update when available. Byte 0 starts a Yjs v1 update and
+byte 1 starts an awareness frame. Each `received` retires one browser edit in order.
+The browser retries only its own outstanding frames. Close 4403 ends access. Close 4400
+reports a refusal and requires a fresh replica. Close 1013 preserves pending edits for retry.
+
+On the signed link, `doc` carries the tagged frame as base64 `data`. Lasso starts with
+`snapshot:true`. The object stamps `email` and `level` and assigns an `id` to each edit.
+Awareness also carries `peer` and `clock`. The object stores a confirmed snapshot and an
+ordered SQLite queue. It pauses editing once the queue reaches 256 edits or 4 MiB, including
+the frame that crosses the threshold. One edit at a time awaits `docAck` with `id` and `ok`.
+Reconnect reapplies queued updates over lasso’s snapshot. Yjs makes duplicate delivery safe.
+A negative acknowledgement discards the refused edit and resyncs peers. Dependent updates
+that cannot apply to the confirmed state also require a reset.

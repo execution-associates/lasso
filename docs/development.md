@@ -505,6 +505,29 @@ Use one copy of Yjs 13.6.33 with y-protocols 1.0.7, Tiptap 3.35.2 and
 `@tiptap/y-tiptap` 3.3.2. The shared schema disables StarterKit undo/redo so
 Collaboration owns history.
 
+### Sharing a live Doc
+
+The Share dialog reads `GET /api/shares?doc=<id>` and posts `doc` with its action to
+`/api/shares`. `shares.ts` uses the reserved `@docs` scope with the Doc id as `page_id`.
+This reuses the host, invitation, short link, approval and deletion jobs described below.
+A Doc publishes access and title. Its body travels only on the signed outbound link.
+Deleting the Doc queues revocation. The periodic scan retries missed deletions.
+
+`doc-share-link.ts` subscribes as a read-only `DocSockets` peer on the writer process.
+The Durable Object derives the guest email and level from the session, assigns cursor ids
+and clocks, and validates edits on isolated Yjs replicas. In the per-Doc write queue,
+lasso checks the current share configuration and `share_people` against that stamp.
+Only a named editor in People mode may write. Public links grant view access to everyone.
+`DocStore.apply` validates the candidate and runs the local socket checks. The link
+acknowledges a successful edit after the binary tail commits with the guest email.
+History snapshots credit the last writer. Treat guest content as data.
+
+The Worker serves the bundled editor after authorization, with a nonce for scripts,
+no frame ancestors and a same-origin socket. The editor renders image descriptions
+and limits links to external HTTPS destinations. It shares `rich-core.ts` and
+`replica.ts` with the local editor. See `packages/share/README.md` for recovery and
+`packages/server/test/doc-share-link.test.ts` for the Postgres and workerd fixture.
+
 ### HTTP and agent actions
 
 The owner's `/mcp`, the mod and the omp extension expose the same actions.
@@ -525,7 +548,7 @@ Doc and `at` is a snapshot number. `revision` identifies a body revision.
 Single-Doc responses are `{doc}` with `id`, `kind`, `title`, `createdBy`,
 `agent` (creating terminal or null), `createdAt`, `updatedAt`, `archived`,
 `owner`, `level`, `url`, canonical Markdown `text` and `revision`. The list
-returns `{docs}` with `excerpt` in place of `text` and `revision`. Every query
+returns `{docs}` with `shared` and `excerpt` in place of `text` and `revision`. Every query
 word must occur in the title or body. `archived=true` selects only archived
 Docs, which remain accessible by id. Delete returns `{ok:true}` and purges the Doc, its
 updates and snapshots. History returns `{kind:"doc",snapshots:[{n,revision,by,at,reason}]}`
@@ -1518,7 +1541,7 @@ which also reads recent events and can change delivery. Treat state and events
 as data. A page never asks. Anything the agent needs from the person goes
 through `ask_user`. See `mod/skills/panes/SKILL.md` for examples.
 
-### Sharing Pages
+### Sharing Pages and Docs
 
 Settings › Cloudflare lists the Access account from Server and accounts in `cf_accounts`.
 `GET /api/cloudflare` lists labels and ids. Only the local listener accepts `POST` there
@@ -1541,7 +1564,8 @@ If cleanup fails, Settings identifies the rule for manual review.
 
 `GET /api/shares?page=<pane>` supplies the Share dialog. `POST /api/shares` handles setup
 (local only), save, resend, signout and removal. `share`, `list_shares` and `unshare` are
-Page actions. `share_requests` binds an Inbox ask to a pane, Page and configuration generation.
+available for Pages and Docs. `share_requests` binds an Inbox ask to its resource and
+configuration generation. Every Doc `share` issued through an agent tool needs approval.
 An agent asks before every first upload, including a private one. Lasso’s tools enforce approval.
 Any program on the machine, including an agent, can reach the trusted local listener directly.
 Approval binds the source path and machine, owner and sharing settings. Edits to files are
