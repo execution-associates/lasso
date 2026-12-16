@@ -32,6 +32,7 @@ const Share = Schema.Struct({
 })
 const Data = Schema.Struct({
   canShare: Schema.optionalKey(B),
+  folder: Schema.optionalKey(B),
   failures: Schema.optionalKey(Schema.Array(Schema.Struct({ page_id: S, reason: S }))),
   accounts: Schema.Array(Schema.Struct({ id: S, label: S, access: B })),
   hosts: Schema.Array(
@@ -550,7 +551,7 @@ export const ShareDialog = Html.component({
                           ),
                         ),
                       !current &&
-                        h.props.folder &&
+                        data.folder &&
                         note(
                           "Check for private files. Sharing publishes every file in this folder except hidden files and folders, symbolic links, node_modules and names skipped for security, such as credentials.json and *.key.",
                         ),

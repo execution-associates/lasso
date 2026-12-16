@@ -3,7 +3,7 @@ import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { ShareDialog, ShareMessage, loadShares } from "./ShareDialog.ts"
-const props = { page: "agent", id: "abc", address: false, title: "Board", folder: true }
+const props = { page: "agent", id: "abc", address: false, title: "Board" }
 const empty = { accounts: [], hosts: [], shares: [], local: true }
 const host = {
   account: "a",
@@ -12,7 +12,12 @@ const host = {
   sender: "mail.example.test",
   slug: null,
 }
-const ready = { ...empty, accounts: [{ id: "a", label: "Example", access: true }], hosts: [host] }
+const ready = {
+  ...empty,
+  folder: true,
+  accounts: [{ id: "a", label: "Example", access: true }],
+  hosts: [host],
+}
 const button = (name: string) => HtmlLocator.role("button", { name })
 describe("Share Page", () => {
   it.effect("shows the saved audience and publication state before opening", () =>

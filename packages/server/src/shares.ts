@@ -181,11 +181,14 @@ export class Shares {
       published: r.published_at,
     }))
   }
-  async canShare(page: string, id: string) {
+  async availability(page: string, id: string) {
     const owner = this.identity(page)
-    if (!owner) return false
     const row = await this.row(page, id)
-    return !row || row.owner_ref === owner
+    const opened = (await readUiState(this.db)).panes?.[page]?.pages?.[id]
+    return {
+      canShare: !!owner && (!row || row.owner_ref === owner),
+      folder: !!(opened && "path" in opened && opened.folder),
+    }
   }
   async checkOwner(page: string, id: string, ref?: string) {
     if (!ref) return

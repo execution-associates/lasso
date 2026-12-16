@@ -241,7 +241,6 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
             page,
             id: selectedPage,
             title: opened.title,
-            folder: !!opened.folder,
             address: opened.url !== undefined,
           },
         })
