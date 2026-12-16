@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Call } from "../src/folder.ts"
@@ -10,12 +10,13 @@ const root = join(import.meta.dir, "../../../mod")
 // Run the target program with an isolated home, without sourcing real login files.
 function target(home: string) {
   const calls: string[] = []
+  const logs: string[] = []
   const call: Call = async <T>(method: string, params: Record<string, unknown>) => {
     expect(method).toBe("machine.exec")
     expect(params.on).toBe("mini")
     calls.push(params.input ? "install" : "probe")
     const argv = params.argv as string[]
-    const proc = Bun.spawn(argv.slice(argv.indexOf("python3")), {
+    const proc = Bun.spawn(argv, {
       env: { HOME: home, CLAUDE_CONFIG_DIR: join(home, "config"), PATH: "/usr/bin:/bin" },
       stdin: params.input ? Buffer.from(String(params.input), "base64") : "ignore",
       stdout: "pipe",
@@ -26,7 +27,7 @@ function target(home: string) {
       stdout: Buffer.from(await new Response(proc.stdout).text()).toString("base64"),
     } as T
   }
-  return { calls, install: remoteMod(call) }
+  return { calls, logs, install: remoteMod(call, (line) => logs.push(line)) }
 }
 
 test("concurrent starts publish one complete mod and a warm start only probes", async () => {
@@ -83,9 +84,79 @@ test("an enabled plugin on the target wins even on cache hits, and ambiguous rea
 })
 
 test("a failed upload leaves the session free to start without a mod", async () => {
-  const install = remoteMod(async <T>(_: string, params: Record<string, unknown>) => {
-    if (params.input) throw new Error("offline")
-    return { code: 0, stdout: Buffer.from("missing").toString("base64") } as T
-  })
+  const logs: string[] = []
+  const install = remoteMod(
+    async <T>(_: string, params: Record<string, unknown>) => {
+      if (params.input) throw new Error("offline")
+      return { code: 0, stdout: Buffer.from("lasso-mod-result:missing").toString("base64") } as T
+    },
+    (line) => logs.push(line),
+  )
   expect(await install("mini", root)).toBeNull()
+  expect(await install("mini", root)).toBeNull()
+  expect(logs).toEqual(["lasso mod on mini: install failed"])
+})
+
+test("profile noise, bucket files, odd manifests and stale settings do not hide the bundle", async () => {
+  const home = await mkdtemp(join(tmpdir(), "mod-profile-"))
+  try {
+    const { install, logs } = target(home)
+    await writeFile(
+      join(home, ".bash_profile"),
+      `printf 'lasso-mod-result:plugin lasso@noise\nhello'\nexport CLAUDE_CONFIG_DIR="$HOME/profile"\n`,
+    )
+    const config = join(home, "profile")
+    const plugins = join(config, "plugins")
+    await mkdir(join(plugins, "synced/account"), { recursive: true })
+    await mkdir(join(plugins, "synced/bad/manifest.json"), { recursive: true })
+    await writeFile(join(plugins, "synced/.bucket-account"), "bucket")
+    await writeFile(
+      join(plugins, "synced/account/manifest.json"),
+      JSON.stringify({ plugins: [null, { name: "other" }] }),
+    )
+    await writeFile(
+      join(plugins, "installed_plugins.json"),
+      JSON.stringify({ plugins: { "lasso@empty": [] } }),
+    )
+    await writeFile(
+      join(config, "settings.json"),
+      JSON.stringify({ enabledPlugins: { "lasso@stale": true } }),
+    )
+    expect(await install("mini", root)).toBeTruthy()
+    expect(logs).toEqual([])
+    await writeFile(
+      join(plugins, "synced/account/manifest.json"),
+      JSON.stringify({ plugins: [{ name: "lasso" }] }),
+    )
+    expect(await install("mini", root)).toBeNull()
+    expect(await install("mini", root)).toBeNull()
+    expect(logs).toEqual(["lasso mod on mini: enabled lasso@synced takes precedence"])
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test("staging is private, repairs partial targets and only expires abandoned temporary directories", async () => {
+  const home = await mkdtemp(join(tmpdir(), "mod-stage-"))
+  try {
+    const { install } = target(home)
+    const dir = (await install("mini", root))!
+    const parent = join(home, ".lasso/mod")
+    expect((await stat(parent)).mode & 0o777).toBe(0o700)
+    await rm(join(dir, ".claude-plugin/plugin.json"))
+    await writeFile(join(dir, "junk"), "incomplete")
+    for (const name of [".stage-old", "tmp12345678", ".stage-live", "a".repeat(64)]) {
+      const path = join(parent, name)
+      await mkdir(path)
+      if (name !== ".stage-live") await utimes(path, 1, 1)
+    }
+    expect(await install("mini", root)).toBe(dir)
+    expect(await readdir(dir)).not.toContain("junk")
+    expect(await readdir(join(dir, ".claude-plugin"))).toContain("plugin.json")
+    expect(await readdir(parent)).toHaveLength(3)
+    expect(await readdir(parent)).toContain(".stage-live")
+    expect(await readdir(parent)).toContain("a".repeat(64))
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })

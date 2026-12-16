@@ -35,89 +35,148 @@ async function bundle(root: string) {
   }
 }
 
-// Check on the target, in the same login environment as Claude Code. Only
-// a path or a cache miss crosses back. Any uncertain plugin state (including
-// unreadable JSON) skips the flag. A project install may apply here too.
-const remote = `
+// A login profile may set CLAUDE_CONFIG_DIR and print a greeting. Only the
+// last marked line belongs to the probe, even if the greeting has no newline.
+const marker = "lasso-mod-result:"
+const remote = String.raw`
 import json, os, sys
 from pathlib import Path
 
+def result(value):
+    print('\n${marker}' + value)
+    sys.exit(0)
+
 def read(path):
     try:
-        return json.loads(path.read_bytes())
-    except FileNotFoundError:
-        return {}
+        if path.is_file():
+            data = json.loads(path.read_bytes())
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+def installed(config):
+    plugins = config / 'plugins'
+    entries = read(plugins / 'installed_plugins.json').get('plugins')
+    if isinstance(entries, dict):
+        for key, installs in entries.items():
+            if key.startswith('lasso@') and isinstance(installs, list) and any(isinstance(i, dict) and i for i in installs):
+                yield key
+    try:
+        accounts = list((plugins / 'synced').iterdir())
+    except OSError:
+        return
+    for account in accounts:
+        entries = read(account / 'manifest.json').get('plugins')
+        if isinstance(entries, list) and any(isinstance(p, dict) and p.get('name') == 'lasso' for p in entries):
+            yield 'lasso@synced'
+            return
 
 home = Path.home()
 config = Path(os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude')
-plugins = config / 'plugins'
-keys = {k for k in read(plugins / 'installed_plugins.json').get('plugins', {}) if k.startswith('lasso@')}
-try:
-    accounts = os.listdir(plugins / 'synced')
-except FileNotFoundError:
-    accounts = []
-for account in accounts:
-    manifest = read(plugins / 'synced' / account / 'manifest.json')
-    if any(p['name'] == 'lasso' for p in manifest.get('plugins', [])):
-        keys.add('lasso@synced')
-enabled = read(config / 'settings.json').get('enabledPlugins', {})
-if any(enabled.get(k) is not False for k in keys) or any(k.startswith('lasso@') and v for k,v in enabled.items()):
-    sys.exit(0)
+keys = list(installed(config))
+if keys:
+    try:
+        enabled = json.loads((config / 'settings.json').read_bytes()).get('enabledPlugins', {})
+    except FileNotFoundError:
+        enabled = {}
+    for key in keys:
+        if enabled.get(key) is not False:
+            result('plugin ' + key)
 
 digest = sys.argv[1]
 target = home / '.lasso' / 'mod' / digest
 manifest = '.claude-plugin/plugin.json'
+os.umask(0o077)
+if target.parent.is_dir():
+    import time
+    cutoff = time.time() - 86400
+    for entry in target.parent.iterdir():
+        if entry.name.startswith('.stage-') or (entry.name.startswith('tmp') and len(entry.name) == 11):
+            try:
+                if not entry.is_symlink() and entry.is_dir() and entry.stat().st_mtime < cutoff:
+                    import shutil
+                    shutil.rmtree(entry)
+            except OSError:
+                pass
 if not (target / manifest).is_file():
     if sys.argv[2] == 'probe':
-        print('missing')
-        sys.exit(0)
-    import base64, gzip, hashlib, tempfile
+        result('missing')
+    import base64, fcntl, gzip, hashlib, tempfile
     data = gzip.decompress(sys.stdin.buffer.read())
     if hashlib.sha256(data).hexdigest() != digest:
         sys.exit(1)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+    with tempfile.TemporaryDirectory(prefix='.stage-', dir=target.parent) as tmp:
+        ready = Path(tmp) / 'ready'
         for name, executable, content in json.loads(data):
-            path = Path(tmp) / name
+            path = ready / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(base64.b64decode(content))
             path.chmod(0o700 if executable else 0o600)
-        if not (Path(tmp) / manifest).is_file():
+        if not (ready / manifest).is_file():
             sys.exit(1)
-        try:
-            os.rename(tmp, target)
-        except OSError:
-            if not (target / manifest).is_file():
-                raise
-print(target)
+        # Serialize the recheck and replacement so a late writer cannot
+        # move a concurrent winner's complete directory out of the way.
+        lock = os.open(target.parent, os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (target / manifest).is_file():
+            if os.path.lexists(target):
+                os.rename(target, Path(tmp) / 'incomplete')
+            os.rename(ready, target)
+result(str(target))
 `
 
-export function remoteMod(call: Call) {
+export function remoteMod(call: Call, log: (message: string) => void = console.warn) {
+  const failed = new Set<string>()
+  const suppressed = new Set<string>()
   let cached: { root: string; pack: Awaited<ReturnType<typeof bundle>> } | undefined
   return async (machine: string, root: string): Promise<string | null> => {
+    let reason = "could not package mod"
     try {
       if (cached?.root !== root || process.env.LASSO_DEV_MOD_DIR)
         cached = { root, pack: await bundle(root) }
       const { digest, input } = cached.pack
       const run = async (mode: "probe" | "install") => {
+        reason = `${mode} failed`
         const result = await call<{ code: number | null; stdout?: string }>("machine.exec", {
           on: machine,
           argv: fromLoginShell(["python3", "-I", "-c", remote, digest, mode]),
-          timeout: mode === "probe" ? 3 : 20,
+          timeout: mode === "probe" ? 15 : 20,
           ...(mode === "install" ? { input } : {}),
         })
-        return result.code === 0
-          ? Buffer.from(result.stdout ?? "", "base64")
-              .toString()
-              .trim()
-          : ""
+        if (result.code !== 0) {
+          reason = result.code === null ? `${mode} timed out` : `${mode} exited ${result.code}`
+          throw new Error(reason)
+        }
+        reason = `invalid ${mode} response`
+        return Buffer.from(result.stdout ?? "", "base64")
+          .toString()
+          .split(/\r?\n/)
+          .findLast((line) => line.startsWith(marker))
+          ?.slice(marker.length)
       }
       const found = await run("probe")
       const path = found === "missing" ? await run("install") : found
-      return isAbsolute(path) && !path.includes("\n") && path.endsWith(`/.lasso/mod/${digest}`)
-        ? path
-        : null
+      if (path?.startsWith("plugin ")) {
+        const key = path.slice(7)
+        if (!suppressed.has(machine)) {
+          suppressed.add(machine)
+          log(
+            `lasso mod on ${machine}: enabled ${/^lasso@[\w.-]+$/.test(key) ? key : "lasso plugin"} takes precedence`,
+          )
+        }
+        return null
+      }
+      if (!path || !isAbsolute(path) || !path.endsWith(`/.lasso/mod/${digest}`))
+        throw new Error(reason)
+      return path
     } catch {
+      if (!failed.has(machine)) {
+        failed.add(machine)
+        log(`lasso mod on ${machine}: ${reason}`)
+      }
       return null
     }
   }
