@@ -113,9 +113,9 @@
     0 2px 4px -1px var(--shade);
 }
 
-.seg-on,
-.pane-tab-on,
-.pane-switch-on,
+/* A segmented control's selected item and a pane's open tab keep their plain
+   bg-here, as a pressed toggle button has: every "on" in a header or a pane
+   looks the same. */
 .rail .row-link[aria-current="page"],
 .tabbar-tabs::before {
   background-color: var(--selection);
