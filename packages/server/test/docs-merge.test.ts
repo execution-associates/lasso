@@ -1,8 +1,27 @@
 import { expect, test } from "bun:test"
-import { blocksOf, fromParsed, parseMarkdown, toMarkdown, validateFragment } from "@lasso/docs"
+import {
+  blocksOf,
+  schema,
+  fromParsed,
+  parseMarkdown,
+  toMarkdown,
+  validateFragment,
+} from "@lasso/docs"
 import * as Y from "yjs"
-import { parseDoc, reconcile } from "../src/docs-merge.ts"
+import { parseSubmission, prepareRevision, project, reconcile } from "../src/docs-merge.ts"
 
+const parseDoc = async (markdown: string) => schema.nodeFromJSON(await parseSubmission(markdown))
+const prepareWrite = async (base: Y.Doc, live: Y.Doc, parsed: ReturnType<typeof parseMarkdown>) =>
+  (
+    await prepareRevision({
+      op: "revision",
+      checkpoint: Y.encodeStateAsUpdate(base),
+      tail: [Y.encodeStateAsUpdate(live)],
+      baseCount: 0,
+      parsed: parsed.toJSON(),
+      submitted: toMarkdown(fromParsed(parsed).getXmlFragment("rich")),
+    })
+  ).update
 const seed = (s: string) => fromParsed(parseMarkdown(s))
 const fragment = (doc: Y.Doc) => doc.getXmlFragment("rich")
 const md = (doc: Y.Doc) => toMarkdown(fragment(doc))
@@ -128,4 +147,46 @@ test("tables, nested tasks and Page references survive a projection round trip",
     "| Field | Value |\n| ----- | ----- |\n| A     | B     |\n\n- [x] Hold\n  - [ ] Detail\n\n![A](page:a)"
   expect(md(doc)).toBe(canonical)
   expect(md(seed(canonical))).toBe(canonical)
+})
+
+test("retyping part or all of a block replaces item identities even at identical Markdown", async () => {
+  for (const [offset, replacement, proposed] of [
+    [6, "world", "Hello there"],
+    [0, "Hello world", "Goodbye world"],
+  ] as const) {
+    const live = seed("Hello world\n\nUntouched")
+    const base = fork(live)
+    const body = (fragment(live).get(0) as Y.XmlElement).get(0) as Y.XmlText
+    body.delete(offset, replacement.length)
+    body.insert(offset, replacement)
+    expect(md(live)).toBe(md(base))
+    expect(await prepareWrite(base, live, parseMarkdown(`${proposed}\n\nUntouched`))).toBe(
+      "conflict",
+    )
+    expect(merge(base, live, "Hello world\n\nOther")).toBeInstanceOf(Uint8Array)
+    expect(md(live)).toBe("Hello world\n\nOther")
+  }
+})
+
+test("worker projection and reconciliation retain concurrent changes and detect retyping", async () => {
+  const pad = "large ".repeat(6000) + "doc"
+  const live = seed(`Hello world\n\n${pad}`)
+  const base = fork(live)
+  const body = (fragment(live).get(0) as Y.XmlElement).get(0) as Y.XmlText
+  body.delete(6, 5)
+  body.insert(6, "world")
+  expect(await prepareWrite(base, live, parseMarkdown(`Hello there\n\n${pad}`))).toBe("conflict")
+  body.insert(body.length, "!")
+  const update = await prepareWrite(base, live, parseMarkdown(`Hello world\n\n${pad} changed`))
+  if (!(update instanceof Uint8Array)) throw new Error("expected a merged update")
+  Y.applyUpdate(live, update)
+  expect(await project(live)).toBe(`Hello world!\n\n${pad} changed`)
+})
+
+test("four simultaneous parses bound worker concurrency and a freed slot accepts more work", async () => {
+  const markdown = "large ".repeat(6000) + "doc"
+  const jobs = Array.from({ length: 4 }, () => parseDoc(markdown))
+  await expect(parseDoc(markdown)).rejects.toThrow("busy")
+  await Promise.all(jobs)
+  expect((await parseDoc(markdown)).textContent).toBe(markdown)
 })

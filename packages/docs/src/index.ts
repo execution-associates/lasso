@@ -60,8 +60,24 @@ export const fromParsed = (node: Node) => prosemirrorToYDoc(node, "rich")
 
 // Read raw JSON before schema validation. The editor's conversion path can repair
 // malformed nodes by deleting them from the Y.Doc, which would itself be an edit.
+interface RichJSON {
+  type: string
+  attrs?: Record<string, unknown>
+  content?: RichJSON[]
+  marks?: RichJSON[]
+}
+function checkAttributes(json: RichJSON) {
+  const type = schema.nodes[json.type] ?? schema.marks[json.type]
+  for (const key of Object.keys(json.attrs ?? {}))
+    if (!Object.hasOwn(type?.spec.attrs ?? {}, key))
+      throw new Error("Unknown rich attribute: " + key)
+  json.content?.forEach(checkAttributes)
+  json.marks?.forEach(checkAttributes)
+}
 export function validateFragment(fragment: Y.XmlFragment) {
-  return checked(schema.nodeFromJSON(yXmlFragmentToProsemirrorJSON(fragment)))
+  const json = yXmlFragmentToProsemirrorJSON(fragment)
+  checkAttributes(json as RichJSON)
+  return checked(schema.nodeFromJSON(json))
 }
 
 export const markdownOf = (node: Node) => manager.serialize(node.toJSON())
@@ -76,4 +92,17 @@ export function blocksOf(fragment: Y.XmlFragment) {
     return false
   })
   return blocks
+}
+
+export {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from "y-protocols/awareness"
+
+// The converter only reads toArray. Pass a view over changed top-level nodes
+// so a socket edit need not walk every other paragraph.
+export function validateBlocks(nodes: Y.XmlElement[]) {
+  return validateFragment({ toArray: () => nodes } as Y.XmlFragment)
 }
