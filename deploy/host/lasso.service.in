@@ -1,5 +1,5 @@
-# lasso, the compiled binary scripts/deploy.sh or install-release.sh
-# put in ~/.local/share/lasso. Rendered by install-host.sh --service
+# lasso, the compiled binary the deploy puts in ~/.local/share/lasso.
+# Rendered and installed by infra/alchemy.run.ts
 # (its placeholders are the user lasso runs as, that home and uid). /etc/lasso.env
 # (root-owned, not world-readable, never in this repository) holds where it listens;
 # its other settings live in lasso.db (Settings › Server), and a line for one of them

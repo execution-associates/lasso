@@ -36,7 +36,7 @@ The reviewer gets only the diff, this repo's CLAUDE.md and what the change is fo
 
 - **Docs, copy, release notes, comments only:** no review; go on to verify.
 - **Ordinary changes:** one review, asked for concrete bugs with a failure scenario each. Fix what it confirms, commit, and note what you dismissed and why.
-- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, database migrations (`schema.ts`, chat's `db.ts`), `deploy.sh` or `install.sh`. Ask for a thorough review of races, failure paths and security, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
+- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, database migrations (`schema.ts`, chat's `db.ts`), `deploy.sh`, `alchemy.sh`, `infra/` or `install.sh`. Ask for a thorough review of races, failure paths and security, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
 
 ## 3. Verify
 
@@ -86,12 +86,6 @@ desktop/scripts/publish-mac.sh <version>   # run_in_background
 It builds, signs and notarizes on minime (about ten minutes), waits for the release to exist and for the workflow's `updater-json` job to write `latest.json` for Windows and Linux, then adds the Mac. It waits its turn when another Mac build is running. It ends with `desktop/scripts/check-mac.sh <version>`, which fails unless the release carries the DMG, the update archive and the Mac in `latest.json`. The Mac app is required: without it the README's download link (`releases/latest/download/Lasso.dmg`) breaks and no Mac copy updates.
 
 Meanwhile deploy, from this checkout, now equal to main: `scripts/deploy.sh`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
-
-**On omp**, the script installs everything and then fails at its `sudo systemctl restart lasso` with `The "no new privileges" flag is set`. omp's bash tool puts a seccomp filter (which sets no-new-privileges) on the commands it starts, and the script's `sudo` inherits it. omp leaves the filter off a setuid program it starts itself, so run the restart as its own command, `sudo` first, then confirm as above:
-
-```bash
-sudo -n systemctl restart lasso
-```
 
 Then check the release workflow:
 
