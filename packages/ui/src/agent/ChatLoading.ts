@@ -63,5 +63,7 @@ export const ChatOrLoading = (
   name: string = terminal.title,
   terminalAt?: AppRoute,
   status: string = `Loading ${name}'s session…`,
+  /** Drawn inside its page's pane (ChatView's `inPane`). */
+  inPane: boolean = false,
 ): View.Content<AppMessage, never> =>
-  ChatView(h, model, terminal, name, terminalAt, status) as View.Content<AppMessage, never>
+  ChatView(h, model, terminal, name, terminalAt, status, inPane) as View.Content<AppMessage, never>
