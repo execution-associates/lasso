@@ -49,14 +49,22 @@ test("Doc sharing always asks, survives the requesting agent and never publishes
   expect(await mail()).toHaveLength(1)
   expect(await sharedPage(db, docScope, doc)).toBeUndefined()
   expect(await shares.all()).toMatchObject([{ doc, agentGone: false, status: "live" }])
-  expect(await act("list_shares")).toMatchObject([{ doc, people: { [email]: "edit" } }])
+  await db.run("UPDATE share_people SET opened=1 WHERE email=?", email)
+  const listed = await act("list_shares")
+  expect(JSON.stringify(listed)).not.toContain(email)
+  expect(listed).toMatchObject([
+    { doc, people: 1, opened: 1, viewers: 0, url: expect.stringMatching(/^https:/) },
+  ])
   expect(await (await request()).json()).toMatchObject({
     canShare: true,
-    shares: [{ doc, visibility: "people" }],
+    shares: [{ doc, visibility: "people", people: { [email]: "edit" }, opened: [email] }],
   })
   const change = (await act("share", { people: { [email]: "view" } })) as { ask_id: string }
   expect(change.ask_id).toBeString()
-  expect(await act("list_shares")).toMatchObject([{ people: { [email]: "edit" } }])
+  expect(await act("list_shares")).toMatchObject([{ people: 1 }])
+  expect(await (await request()).json()).toMatchObject({
+    shares: [{ people: { [email]: "edit" } }],
+  })
   await act("unshare")
   await shares.drain()
   await asks.answer(change.ask_id, { choice: "approve" })

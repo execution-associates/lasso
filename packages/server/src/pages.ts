@@ -268,13 +268,29 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
         }),
         action({
           name: "list_shares",
-          description: "List this agent’s shared Pages or the share for a specific Doc id.",
+          description:
+            "List this agent’s shared Pages or a Doc’s share link, status and guest counts by Doc id.",
           method: "POST",
           path: "list-shares",
           input: Schema.Struct({ ...identity, doc: Schema.optionalKey(Schema.String) }),
           run: async ({ terminal, session, doc }) => {
             const owner = await ownerOf(session, terminal)
-            if (doc) return shares.list(docScope, undefined, doc)
+            if (doc) {
+              const rows = await shares.list(docScope, undefined, doc)
+              // Only the owner dialog receives the guest list and opening records.
+              return rows.map((r) => ({
+                id: r.id,
+                doc,
+                url: r.url,
+                shortUrl: r.shortUrl,
+                visibility: r.visibility,
+                status: r.status,
+                error: r.error,
+                people: Object.keys(r.people).length,
+                viewers: r.viewers.length,
+                opened: r.opened.length,
+              }))
+            }
             return shares.list(owner.page, owner.identity)
           },
         }),
