@@ -18,7 +18,7 @@ architecture and the rules its code keeps.
   Settings › Server's Administrator in chat, `LASSO_ADMIN_PERSON`, when several do), else made. Lasso calls in on a device
   of theirs labelled `lasso` (`lasso_admin_device`), whose token nobody holds.
 - What a bot reaches with its own token (`/relay/v1`, `/bot/v1`,
-  `/hooks/jobs/<id>`, and `/mcp` when the bearer is a bot token) is served on
+  `/hooks/jobs/<id>`, `/hooks/bots/<bot>`, and `/mcp` when the bearer is a bot token) is served on
   lasso's local listener and on its bots listener (`LASSO_LISTEN_BOTS`), the
   only port forwarded into a bot's sandbox, which serves nothing else. `/mcp`
   with any other credential is lasso's own agent tools.
@@ -360,6 +360,21 @@ them when changing the code they name.
   `replaced`), its unconfirmed events are queued again by the next claim, and
   it asks again only after 30 s. Any session with the bot's token may still
   call tools.
+- **Only the bot's own terminal holds its events.** The relay names its
+  terminal (`Lasso-Chat-Relay-Terminal`, its `$HC_TERMINAL_ID`), and lasso
+  says which terminal the bot runs in (`botTerminal`). A relay in another
+  terminal is a second Claude Code session in the bot's folder, such as a fork
+  started by hand: it loaded the bot's .mcp.json, relay and all, but not its
+  channel, so what it was handed would be acked and never seen. Its stream is
+  closed with `not_bot_session` before it can take over. A relay that names
+  no terminal, or a bot whose terminal lasso does not know, is let through.
+- **What the bot's other servers push reaches it once.** `POST
+  /hooks/bots/<bot>` with the bot's token takes `{content, source, id, meta}`
+  from its Gmail, Mattermost or hotline server and queues an `external`
+  event, unique on `(bot, source, id)`: every session that loaded the server
+  pushes the same event, the first is `queued` and the rest are `duplicate`.
+  The session sees it as `event="external" origin="<source>"` with the
+  server's meta beside it.
 - **A relay of another major protocol is refused where the bot can read it.**
   `Lasso-Chat-Relay-Protocol` is `major.minor` (`RELAY_PROTOCOL` in `relay.ts`,
   `protocol` in `relay/relay.go`). The same major is accepted whatever the

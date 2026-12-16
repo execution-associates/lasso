@@ -46,7 +46,7 @@ import type { BotAuth, Store } from "./store.ts"
  * server upgrade never needs every relay replaced; another major is refused,
  * with an error the bot can read.
  */
-export const RELAY_PROTOCOL = { major: 1, minor: 0 }
+export const RELAY_PROTOCOL = { major: 1, minor: 1 }
 const VERSION = "0.3.0"
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 const MAX_RPC = 512 * 1024
@@ -62,7 +62,25 @@ export interface RelayOptions {
    * in a session's first moments, and gives no receipt for one.
    */
   settleMs?: number
+  /**
+   * The address of the terminal the bot itself runs in (`t7`, `macmini/t2`),
+   * or undefined when that is not known. A relay that names another terminal
+   * is a second Claude Code session in the bot's folder (a fork started by
+   * hand, say): it loaded the bot's .mcp.json but not its channel, so what it
+   * was handed would be acked and never seen. It is given no events.
+   */
+  botTerminal?: (botName: string) => string | undefined
 }
+
+/**
+ * Whether the terminal a relay names (its `$HC_TERMINAL_ID`, which carries no
+ * machine) is the bot's own, whose address may (`macmini/t2`).
+ */
+export const sameTerminal = (address: string, named: string): boolean =>
+  address === named || address.endsWith(`/${named}`)
+
+/** The relay names its terminal so: herdr-core's id, letters, digits and `-`. */
+const TERMINAL_ID = /^[A-Za-z0-9-]{1,64}$/
 
 export interface Relay {
   /** `/relay/v1/...` and `/mcp`. */
@@ -738,6 +756,22 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         // No events for a relay the server cannot speak to; its tools say why.
         return new Response(
           `event: closed\ndata: ${JSON.stringify({ reason: "too_old", message: tooOld })}\n\n`,
+          {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
+          },
+        )
+      }
+      // A relay in another terminal than the bot's never holds its events. An
+      // older relay names none and is let through.
+      const named = req.headers.get("lasso-chat-relay-terminal") ?? ""
+      const own = named !== "" ? options.botTerminal?.(auth.botName) : undefined
+      if (TERMINAL_ID.test(named) && own !== undefined && !sameTerminal(own, named)) {
+        return new Response(
+          `event: closed\ndata: ${JSON.stringify({
+            reason: "not_bot_session",
+            message: `This session runs in terminal ${named}, not in the bot's own (${own}): it gets none of the bot's events.`,
+          })}\n\n`,
           {
             status: 200,
             headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },

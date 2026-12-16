@@ -19,8 +19,11 @@ let h: Harness
 let w: Awaited<ReturnType<typeof world>>
 let botDir: string
 const channels: { close(): Promise<void> }[] = []
+/** The terminal lasso says the bot runs in; undefined, as for most tests, is unknown. */
+let ownTerminal: string | undefined
 beforeEach(async () => {
-  h = await harness()
+  ownTerminal = undefined
+  h = await harness({ botTerminal: () => ownTerminal })
   w = await world(h)
   botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
 })
@@ -29,7 +32,7 @@ afterEach(async () => {
   await h.close()
   rmSync(botDir, { recursive: true, force: true })
 })
-const relay = async (start: { list?: boolean } = {}) => {
+const relay = async (start: { list?: boolean; env?: Record<string, string> } = {}) => {
   const c = await spawnChannel(h.url, w.jess.token, botDir, start)
   channels.push(c)
   return c
@@ -131,6 +134,81 @@ describe("a relay that comes and goes", () => {
     await expect(first.next(500)).rejects.toThrow()
     // The one that was replaced still answers its session's tool calls.
     expect((await first.tool("job_list", {})).isError).toBe(false)
+  })
+})
+
+describe("a relay in another terminal than the bot's", () => {
+  test("never takes the bot's events from the relay in the bot's own terminal", async () => {
+    ownTerminal = "titan/t9"
+    const own = await relay({ env: { HC_TERMINAL_ID: "t9" } })
+    await w.send(w.annToken, "jess", "before")
+    expect((await own.next()).content).toBe("before")
+
+    // A second session in the bot's folder, as a fork started by hand is.
+    const stray = await relay({ env: { HC_TERMINAL_ID: "t5" } })
+    await until(() => stray.stderr().includes("not the bot's own"))
+    await w.send(w.annToken, "jess", "after")
+    expect((await own.next()).content).toBe("after")
+    await expect(stray.next(500)).rejects.toThrow()
+    await until(async () => (await states()).includes("after:delivered"))
+  })
+
+  test("a relay that names no terminal, or a bot whose terminal is unknown, is let through", async () => {
+    ownTerminal = undefined
+    await relay({ env: { HC_TERMINAL_ID: "t5" } })
+    const second = await relay()
+    await w.send(w.annToken, "jess", "to the newest")
+    expect((await second.next()).content).toBe("to the newest")
+  })
+})
+
+describe("events the bot's other servers push through lasso", () => {
+  const pushed = (body: unknown, { bot = "jess", token = w.jess.token } = {}) =>
+    fetch(`${h.url}/hooks/bots/${bot}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(async (r) => ({ status: r.status, json: (await r.json()) as any }))
+
+  test("each event reaches the bot's session once, however many sessions push it", async () => {
+    const c = await relay()
+    const event = {
+      content: "New mail from Ann: lunch?",
+      source: "gmail-channel",
+      id: "42",
+      meta: { from_email: "ann@example.com", event: "forged", subject: 'say "hi" <now>' },
+    }
+    expect(await pushed(event)).toEqual({ status: 202, json: { status: "queued" } })
+    // A second session's copy of the same server pushes it again.
+    expect(await pushed(event)).toEqual({ status: 202, json: { status: "duplicate" } })
+    const got = await c.next()
+    expect(got.content).toBe("New mail from Ann: lunch?")
+    expect(got.meta.origin).toBe("gmail-channel")
+    expect(got.meta.event).toBe("external")
+    expect(got.meta.from_email).toBe("ann@example.com")
+    expect(got.meta.subject).toBe("say hi now")
+    await expect(c.next(500)).rejects.toThrow()
+    // Another server's event with the same id is its own.
+    expect((await pushed({ ...event, source: "hotline" })).json.status).toBe("queued")
+    expect((await c.next()).meta.origin).toBe("hotline")
+  })
+
+  test("what was pushed while no session was there arrives when one connects", async () => {
+    expect((await pushed({ content: "early", source: "hotline", id: "a" })).json.status).toBe(
+      "queued",
+    )
+    const c = await relay()
+    expect((await c.next()).content).toBe("early")
+  })
+
+  test("only the bot's own token, for its own name, with a well-formed event", async () => {
+    const event = { content: "x", source: "gmail-channel", id: "1" }
+    expect((await pushed(event, { bot: "someone-else" })).status).toBe(401)
+    expect((await pushed(event, { token: "pb_not-a-token" })).status).toBe(401)
+    expect((await pushed({ ...event, id: "" })).status).toBe(400)
+    expect((await pushed({ ...event, meta: { "Bad-Key": "v" } })).status).toBe(400)
+    expect((await pushed({ ...event, source: "a b" })).status).toBe(400)
+    expect((await pushed({ ...event, content: "y".repeat(70 * 1024) })).status).toBe(400)
   })
 })
 

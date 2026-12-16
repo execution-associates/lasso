@@ -29,7 +29,7 @@ import (
 
 // protocol is what this relay speaks to the server. The server accepts any
 // relay of its own major version.
-const protocol = "1.0"
+const protocol = "1.1"
 
 const (
 	backoffMin = 500 * time.Millisecond
@@ -126,6 +126,11 @@ func (r *relay) request(ctx context.Context, method, path string, body io.Reader
 	req.Header.Set("Authorization", "Bearer "+r.cfg.token)
 	req.Header.Set("Lasso-Chat-Relay-Protocol", protocol)
 	req.Header.Set("Lasso-Chat-Relay-Session", r.cfg.session)
+	// The terminal this session runs in: the server hands the bot's events
+	// only to a relay in the bot's own terminal.
+	if term := r.cfg.environ("HC_TERMINAL_ID"); term != "" {
+		req.Header.Set("Lasso-Chat-Relay-Terminal", term)
+	}
 	return req, nil
 }
 
@@ -396,6 +401,10 @@ func (r *relay) frame(ctx context.Context, f frame) (time.Duration, error) {
 		if c.Reason == "too_old" {
 			logf("this relay is not one the server can speak to: update lasso-chat-relay (or the server)")
 			return 0, errStop
+		}
+		if c.Reason == "not_bot_session" {
+			logf("this session is not the bot's own (%s); it gets none of the bot's events. Asking again in %s", c.Message, replacedWait)
+			return replacedWait, nil
 		}
 		logf("another session for this bot connected; asking again in %s", replacedWait)
 		return replacedWait, nil

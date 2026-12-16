@@ -21,9 +21,42 @@ import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { tooLarge } from "./files.ts"
 import type { Notifier } from "./push.ts"
 import { createRelay, type RelayOptions } from "./relay.ts"
-import type { BotAuth, DeviceAuth, Store } from "./store.ts"
+import type { BotAuth, DeviceAuth, ExternalEvent, Store } from "./store.ts"
 
 const MAX_BODY = 256 * 1024
+/** A pushed event's content, as the servers that push trim theirs (64 KB), with its meta beside it. */
+const PUSH_CONTENT_MAX = 64 * 1024
+const PUSH_BODY_MAX = PUSH_CONTENT_MAX + 16 * 1024
+const PUSH_META_MAX = 32
+const PUSH_META_KEY = /^[a-z][a-z0-9_]{0,31}$/
+const PUSH_SOURCE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+
+/** A pushed event from its JSON, or what is wrong with it. */
+export function externalEventOf(body: unknown): ExternalEvent | string {
+  if (typeof body !== "object" || body === null) return "The body is a JSON object."
+  const { content, source, id, meta } = body as Record<string, unknown>
+  if (typeof content !== "string" || content === "") return "content is the event's text."
+  if (new TextEncoder().encode(content).byteLength > PUSH_CONTENT_MAX)
+    return `content is over ${PUSH_CONTENT_MAX} bytes.`
+  if (typeof source !== "string" || !PUSH_SOURCE.test(source))
+    return "source names the server that pushed it: letters, digits, `.`, `_` and `-`, up to 64."
+  if (typeof id !== "string" || id === "" || id.length > 200)
+    return "id is the server's own id for the event, up to 200 characters."
+  const kept: Record<string, string> = {}
+  if (meta !== undefined) {
+    if (typeof meta !== "object" || meta === null || Array.isArray(meta))
+      return "meta is an object of strings."
+    const entries = Object.entries(meta)
+    if (entries.length > PUSH_META_MAX) return `meta has at most ${PUSH_META_MAX} keys.`
+    for (const [key, value] of entries) {
+      if (!PUSH_META_KEY.test(key))
+        return `meta key ${JSON.stringify(key.slice(0, 40))} is not lowercase letters, digits and _.`
+      if (typeof value !== "string") return `meta.${key} is not a string.`
+      kept[key] = value
+    }
+  }
+  return { content, source, id, meta: kept }
+}
 const KEEPALIVE_MS = 15_000
 const STREAM_MAX_MS = 55 * 60_000
 const CLAIM_WAIT_MAX_S = 30
@@ -391,6 +424,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
    * one 401. The body is handed to the bot as data, whatever it says.
    */
   async function hook(req: Request, url: URL, path: string[]): Promise<Response> {
+    if (path[0] === "bots" && path.length === 2) return await push(req, path[1]!)
     // Lasso 8's address of a job moved here with its key,
     // `/hooks/bots/<bot>/<job>`, keyed as it was: `?key=` or a bearer token.
     const legacy = path[0] === "bots" && path.length === 3
@@ -407,6 +441,29 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     }
     if (legacy) return json(202, await store.jobs.legacyWebhook(`${path[1]}/${path[2]}`, key, text))
     return json(202, await store.jobs.webhook(path[1]!, key, text))
+  }
+
+  /**
+   * `POST /hooks/bots/<bot>`: an event one of the bot's other MCP servers (its
+   * Gmail, Mattermost, hotline) hands lasso to pass on, with the bot's own
+   * token. `{content, source, id, meta}`. Every session that loaded the
+   * server pushes the same event; it is queued once and reaches the bot's
+   * own session through its channel, never a second session in its folder.
+   */
+  async function push(req: Request, name: string): Promise<Response> {
+    if (req.method !== "POST") throw unauthorized()
+    const auth = await store.authBot(bearer(req))
+    if (!auth || auth.botName !== name) throw unauthorized()
+    const raw = await bytes(req, PUSH_BODY_MAX)
+    let body: unknown
+    try {
+      body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw))
+    } catch {
+      throw invalid("The body is not JSON.")
+    }
+    const event = externalEventOf(body)
+    if (typeof event === "string") throw invalid(event)
+    return json(202, { status: await store.pushExternal(auth.botId, event) })
   }
 
   const answer = (err: unknown): Response => {
