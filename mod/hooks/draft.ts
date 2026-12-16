@@ -94,8 +94,9 @@ export async function answerDraft(
   }
 }
 
-const FIRST_BACKOFF = 500
-const MAX_BACKOFF = 15_000
+// Rejoin within the server's five-second window after a restart.
+const FIRST_BACKOFF = 250
+const MAX_BACKOFF = 2000
 /** A lasso that answers at once still gets at most four polls a second. */
 const IDLE_FLOOR = 250
 
@@ -131,6 +132,8 @@ export function draftBridge($: EngineInterface, base: string, headers: Record<st
         await failed()
         continue
       }
+      // A session can end while its last poll is still on the server.
+      if (stopped) return
       if (polled.status === 404 || polled.status === 405) {
         halted = true
         return
@@ -154,7 +157,7 @@ export function draftBridge($: EngineInterface, base: string, headers: Record<st
       const reply = await answerDraft(
         request,
         () => $.prompt.read(),
-        (input) => $.prompt.fill(input),
+        (input) => (stopped ? Promise.resolve({ isFilled: false }) : $.prompt.fill(input)),
       )
       if (stopped) return
       try {

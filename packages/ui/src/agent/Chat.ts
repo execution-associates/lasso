@@ -1,6 +1,6 @@
 import { Mount } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import type { Terminal } from "@lasso/protocol"
+import { isOmpAgent, type Terminal } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream as EffectStream } from "effect"
 import {
   answeredHere,
@@ -27,7 +27,7 @@ import {
   workLine,
 } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, type ChatFile, draftOf, isOmpAgent } from "../model.ts"
+import { type AppModel, type ChatFile, draftOf } from "../model.ts"
 import { loadHarnesses } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"

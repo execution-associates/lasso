@@ -4,7 +4,7 @@
 // out as they are (`GET /api/terminals/<address>/transcript`, owed). Only
 // what the chat shows is read; any record or block it does not know is
 // skipped, so a newer Claude Code never breaks the view.
-import { mainTurnEnded, onlyBackgroundShells, type Terminal } from "@lasso/protocol"
+import { isOmpAgent, mainTurnEnded, onlyBackgroundShells, type Terminal } from "@lasso/protocol"
 import { Schema } from "effect"
 
 /** Only a local foreground turn needs lasso's editable queue. If the chat
@@ -17,7 +17,8 @@ export function shouldQueueChat(terminal: Terminal, records?: ReadonlyArray<unkn
   )
     return false
   if (terminal.queued?.length) return true
-  if (onlyBackgroundShells(terminal)) return false
+  // omp takes steering input even while waiting on a job. Don't pass older messages.
+  if (isOmpAgent(terminal) || onlyBackgroundShells(terminal)) return false
   if (terminal.program === "claude" && records) {
     for (let i = records.length - 1; i >= 0; i--) {
       const ended = mainTurnEnded(records[i], terminal.statusMs)

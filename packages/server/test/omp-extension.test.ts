@@ -244,14 +244,18 @@ test("one loop serves every main session event, and a lasso without the route is
   expect(gone.hits).toEqual(["/api/draft/mine"])
 })
 
-test("a failed poll backs off, and shutdown drops the pending one", async () => {
-  const { arrived, context, emit, hits } = await boot({ text: "" }, { route: "broken" })
+test("a failed poll backs off and the active editor rejoins when lasso returns", async () => {
+  const options: Options = { route: "broken" }
+  const text = "look /home/me/.lasso/uploads/dropped-files/shot.png"
+  const { arrived, context, emit, hits, call } = await boot({ text }, options)
   await emit("session_start", {}, context())
   await arrived
-  // The first retry waits the 500 ms backoff, so nothing else arrives now.
-  await Bun.sleep(100)
+  options.route = "drafts"
   expect(hits).toEqual(["/api/draft/mine"])
+  expect(await (await call()).json()).toEqual({ status: "ok", text, cursor: text.length })
+})
 
+test("shutdown drops the pending poll", async () => {
   const held = await boot({ text: "kept" })
   const main = held.context()
   await held.emit("session_start", {}, main)

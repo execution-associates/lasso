@@ -106,7 +106,8 @@ function registerDrafts(pi, url, terminal) {
         } catch {
           if (signal.aborted) return
         }
-        wait = wait === 0 ? 500 : Math.min(wait * 2, 15_000)
+        // Rejoin within the server's five-second window after a restart.
+        wait = wait === 0 ? 250 : Math.min(wait * 2, 2000)
         await delay(wait, undefined, { signal }).catch(() => {})
       }
     })().finally(() => {

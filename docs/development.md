@@ -94,10 +94,10 @@ granted to each caller.
     server looks back past background records every 3 seconds for that same
     marker. The mod also reports the end of a turn and the start of the next
     (`POST /api/chat-queue/mine/turn`). Both signals are used only for
-    delivery, never as status. An Agent SDK agent's message,
-    and one to an agent on another machine (whose mod cannot reach this
-    lasso), is sent at once: its runner, or Claude Code's own queue, takes it
-    mid-turn.
+    delivery, never as status. Chat sends directly to Agent SDK agents,
+    agents on another machine and omp. Even while omp waits on a job it
+    takes steering input. Lasso drains older queued messages in order
+    without waiting for omp to go idle.
   - `ask-orphans.ts`: an agent's open asks leave the Inbox once its terminal
     has been out of the fleet for 30 s and its session runs in no live
     terminal, however the terminal went (lasso's own close and archive withdraw

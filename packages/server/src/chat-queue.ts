@@ -20,7 +20,12 @@
 // `chat-queue`), so a restart keeps it; the queue of a terminal that is gone
 // is dropped.
 import type { Db } from "@lasso/chat-server/pg"
-import { onlyBackgroundShells, type QueuedMessage, type Terminal } from "@lasso/protocol"
+import {
+  isOmpAgent,
+  onlyBackgroundShells,
+  type QueuedMessage,
+  type Terminal,
+} from "@lasso/protocol"
 
 type Queues = Record<string, ReadonlyArray<QueuedMessage>>
 
@@ -217,7 +222,13 @@ export class QueueDelivery {
       if (!terminal?.live) continue
       const state = terminal.status?.state
       if (state === "blocked" || state === "starting") continue
-      if (state === "working" && !onlyBackgroundShells(terminal) && !this.over.has(address)) {
+      // Older clients and explicit queue requests can still leave omp messages here.
+      if (
+        state === "working" &&
+        !isOmpAgent(terminal) &&
+        !onlyBackgroundShells(terminal) &&
+        !this.over.has(address)
+      ) {
         this.probe(terminal)
         continue
       }

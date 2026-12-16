@@ -42,14 +42,18 @@ const BOT_ASK = {
 function world(
   on: any,
   open: any[],
-  o: { status?: number; refuse?: string; viewed?: boolean } = {},
+  o: { status?: number; refuse?: string; viewed?: boolean; terminal?: string } = {},
 ) {
   const sent: Array<{ method: string; path: string; body: any }> = []
   const opened: any[] = []
   const closed: string[] = []
   const toasts: string[] = []
   const commands: any[] = []
-  on("env.get", async () => ({ value: undefined }))
+  const wakes: Array<() => void> = []
+  on("env.get", async (_$: unknown, e: { name: string }) => ({
+    value: e.name === "HC_TERMINAL_ID" ? o.terminal : undefined,
+  }))
+  on("session.surfaces", async () => ({ value: [] }))
   on("session.start", async (_$: any, e: any) => ({ cwd: e.cwd }))
   on("session.id", async () => ({ value: "0b1c2d3e-aaaa-bbbb-cccc-000000000001" }))
   on("session.cwd", async () => ({ value: "/home/t/src/site" }))
@@ -96,7 +100,11 @@ function world(
         ? answer({ error: "not found" }, o.status)
         : answer({ asks: open, viewed: o.viewed === true })
     }
-    if (path.startsWith("/api/agent-asks/mine/viewed")) return answer({ viewed: o.viewed === true })
+    if (path.startsWith("/api/agent-asks/mine/viewed")) {
+      // Claude Code's hook types predate Promise.withResolvers.
+      await new Promise<void>((wake) => wakes.push(wake))
+      return answer({ viewed: o.viewed === true })
+    }
     if (method === "POST" && /\/(answer|drop)$/.test(path)) {
       if (o.refuse) return answer({ error: o.refuse }, 409)
       const id = path.split("/").at(-2)
@@ -106,7 +114,7 @@ function world(
     }
     return answer({ asks: [] })
   })
-  return { sent, opened, closed, toasts, commands }
+  return { sent, opened, closed, toasts, commands, wakes }
 }
 
 const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
@@ -349,6 +357,26 @@ describe("the band above the prompt", () => {
     list = await $.ui.mount({ ...LIST, props: { ...BAND.props, rows: [row("lasso", "Ship it?")] } })
     expect(await list.find({ type: "Text", text: /Ship it/ })).toBeDefined()
     await list.unmount()
+  })
+
+  test("the idle band drops an ask answered elsewhere before its inbox line arrives", async ($, on) => {
+    const open = [{ ...AGENT_ASK }]
+    const w = world(on, open, { terminal: "t7" })
+    await start($)
+    await settle()
+    const idle = { ...BAND, props: { ...BAND.props, isWorking: false } }
+    let ui = await $.ui.mount(idle)
+    expect(await ui.find({ key: "band:aask_one:choose:yes" })).toBeDefined()
+    await ui.unmount()
+    // The page stays on the same tab. Only the view poll's timeout wakes the mod.
+    open.splice(0)
+    w.wakes.shift()!()
+    await settle()
+    ui = await $.ui.mount(idle)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
+    expect(await ui.findAll({ type: "Button" })).toEqual([])
+    expect(w.wakes).toEqual([])
+    await ui.unmount()
   })
 
   test("an ask settled in lasso leaves the band when its line is typed into the session", async ($, on) => {

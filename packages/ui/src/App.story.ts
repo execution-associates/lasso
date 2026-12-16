@@ -1489,6 +1489,23 @@ describe("the app", () => {
       s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
       assert.strictEqual(s.model.drafts["chat:t1"], "unsent")
       assert.strictEqual(s.model.agentView[id], "terminal")
+      s.send(AppMessage.ToggledAgentView({ id, view: "chat" }))
+      s.resolve(FocusLanding, Component.noop)
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({
+          id,
+          terminal: id,
+          action: "read",
+          original: "unsent",
+          text: "",
+          cursor: 0,
+          status: "unavailable",
+        }),
+      )
+      assert.strictEqual(s.model.drafts["chat:t1"], "unsent")
+      assert.match(s.model.notice?.text ?? "", /Check Terminal/)
     }),
   )
 
