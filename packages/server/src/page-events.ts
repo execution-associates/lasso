@@ -61,7 +61,7 @@ const promptJson = (json: string) => json.replaceAll("@", "\\u0040")
 
 export function pageEventLine(title: string, event: PageEvent & { count?: number | null }): string {
   const prefix = `[lasso page] ${promptJson(JSON.stringify(clean(title)))} (${clean(event.id)}) ${clean(event.name)}`
-  const who = `by ${clean(event.who)}`
+  const who = `by ${promptJson(clean(event.who))}`
   if (event.count) return `${prefix} ×${event.count} ${who}`
   const data = JSON.stringify(event.data ?? null, (_, value) =>
     typeof value === "string" ? clean(value) : value,
@@ -82,8 +82,10 @@ export class PageEvents implements PageEventSink {
     event: PageEvent,
     held = false,
     count?: number,
+    share?: { slug: string; audience: string },
   ): ReturnType<PageEventSink["accept"]> {
     const { page, id, name, who } = event
+    const audience = share?.audience ?? "local"
     const config = await this.deps.config(page, id)
     if (!config)
       return {
@@ -110,7 +112,7 @@ export class PageEvents implements PageEventSink {
         who = CASE WHEN who = ? THEN who ELSE 'multiple' END,
         delivery = CASE WHEN delivery = 'hold' OR ? = 'hold' THEN 'hold' WHEN delivery = 'idle' OR ? = 'idle' THEN 'idle' ELSE 'now' END,
         state = CASE WHEN state = 'held' THEN 'held' ELSE ? END
-        WHERE page = ? AND page_id = ? AND burst_end > ? AND state IN ('held','queued')`,
+        WHERE page = ? AND page_id = ? AND burst_end > ? AND state IN ('held','queued') AND audience=?`,
         name,
         who,
         delivery,
@@ -119,20 +121,22 @@ export class PageEvents implements PageEventSink {
         page,
         id,
         at,
+        audience,
       )
       if (merged.changes) return false
       const recent = (await this.db.get<{ n: number; oldest: number }>(
-        `SELECT count(*) AS n, min(at) AS oldest FROM page_events WHERE page = ? AND page_id = ? AND at > ? AND count IS NULL`,
+        `SELECT count(*) AS n, min(at) AS oldest FROM page_events WHERE page = ? AND page_id = ? AND at > ? AND count IS NULL AND audience=?`,
         page,
         id,
         at - 60_000,
+        audience,
       ))!
       const end = recent.n >= 60 ? recent.oldest + 60_000 : 0
       // Keep the sequence across forgets and serialize inserts in cursor order.
       await this.db.run(
         `WITH next AS (UPDATE page_event_sequence SET seq=seq+1 WHERE id=1 RETURNING seq)
-        INSERT INTO page_events (seq,page,page_id,name,data,who,at,delivery,state,count,until,burst_end)
-        VALUES ((SELECT seq FROM next),?,?,?,?,?,?,?,?,?,?,?)`,
+        INSERT INTO page_events (seq,page,page_id,name,data,who,at,delivery,state,count,until,burst_end,audience,share_slug)
+        VALUES ((SELECT seq FROM next),?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         page,
         id,
         name,
@@ -144,6 +148,8 @@ export class PageEvents implements PageEventSink {
         end ? 1 : count && Number.isSafeInteger(count) && count > 0 ? count : null,
         end,
         end,
+        audience,
+        share?.slug ?? null,
       )
       await this.db.run(
         `DELETE FROM page_events WHERE seq IN (

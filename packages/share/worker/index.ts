@@ -410,6 +410,7 @@ export class Share extends DurableObject<Env> {
       return
     }
     if (!link && m.lasso !== 1) return
+    if (link && m.type === "state.reject" && m.key && m.rev) return this.store.reject(m.key, m.rev)
     if (link && m.type === "state.ack" && m.key && m.rev) {
       this.store.acknowledge(m.key, m.rev)
       return this.schedule()

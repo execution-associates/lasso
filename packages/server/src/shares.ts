@@ -116,7 +116,10 @@ export class Shares {
         status: r.status,
         error: r.error,
         version: r.version,
-        held: r.held,
+        held: (await this.db.get<{ n: number }>(
+          "SELECT coalesce(sum(coalesce(count,1)),0) AS n FROM page_events WHERE share_slug=? AND state='held' AND audience='anonymous'",
+          r.slug,
+        ))!.n,
         viewers: this.links.get(r.slug)?.viewers ?? [],
         opened: (
           await this.db.all<{ email: string }>(

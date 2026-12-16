@@ -57,6 +57,11 @@ export class PageState {
     if (bytes > 256 * 1024) throw new ActionError("A state value can use at most 256 KiB.", 413)
     const args = address(at)
     return this.db.tx(async () => {
+      const shared = !!(await this.db.get(
+        "SELECT 1 FROM shares WHERE page=? AND page_id=? AND status<>'deleting'",
+        at.page,
+        at.id,
+      ))
       const totals = (await this.db.get<{
         previous: number | null
         n: number
@@ -69,7 +74,7 @@ export class PageState {
           coalesce(sum(octet_length(value)) FILTER (WHERE page_id = ?),0) AS used,
           coalesce(sum(octet_length(value)),0) AS pane,
           coalesce(sum(octet_length(value)) FILTER (WHERE ${where} AND starts_with(key,'ls:')),0) AS storage
-         FROM page_state WHERE page = ?`,
+         FROM page_state WHERE page = ? ${shared ? (at.scope === "shared" ? "AND scope='shared'" : "AND (scope='mine' OR NOT EXISTS(SELECT 1 FROM shares WHERE shares.page=page_state.page AND shares.page_id=page_state.page_id AND status<>'deleting'))") : ""}`,
         ...args,
         key,
         at.id,
@@ -78,11 +83,13 @@ export class PageState {
         at.page,
       ))!
       const delta = bytes - (totals.previous ?? 0)
+      if (shared && at.scope === "shared" && totals.previous === null)
+        await this.checkSlots(at, key, totals.n)
       if (totals.previous === null && totals.n >= 5000)
         throw new ActionError("A page can keep at most 5,000 state keys.", 413)
       if (totals.used + delta > 10 * 1024 * 1024)
         throw new ActionError("A page can keep at most 10 MiB of state.", 413)
-      if (totals.pane + delta > 50 * 1024 * 1024)
+      if (!(shared && at.scope === "shared") && totals.pane + delta > 50 * 1024 * 1024)
         throw new ActionError("A pane can keep at most 50 MiB across its pages.", 413)
       if (at.scope === "mine" && key.startsWith("ls:") && totals.storage + delta > storageLimit)
         throw new ActionError("localStorage can keep at most 2 MiB per viewer.", 413)
@@ -107,7 +114,7 @@ export class PageState {
         by,
         incoming === undefined ? "lasso" : "edge",
       )
-      if (at.scope === "shared")
+      if (shared && at.scope === "shared")
         await this.db.run(
           "DELETE FROM page_deletes WHERE page=? AND page_id=? AND key=?",
           at.page,
@@ -134,14 +141,39 @@ export class PageState {
       return row?.rev ?? 0
     })
   }
+  private async checkSlots(at: StateAddress, key: string, n: number) {
+    const deleted = await this.db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM page_deletes WHERE page=? AND page_id=? AND key<>?",
+      at.page,
+      at.id,
+      key,
+    )
+    if (n + deleted!.n >= 5000)
+      throw new ActionError("Shared state can keep at most 5,000 keys including deletions.", 413)
+  }
+  async prune() {
+    await this.db.run("DELETE FROM page_deletes WHERE acknowledged<?", Date.now() - 30 * 86400000)
+  }
+  async acknowledge(page: string, id: string, key: string, rev: number) {
+    await this.db.run(
+      "UPDATE page_deletes SET acknowledged=? WHERE page=? AND page_id=? AND key=? AND rev=? AND acknowledged IS NULL",
+      Date.now(),
+      page,
+      id,
+      key,
+      rev,
+    )
+  }
   private async tombstone(at: StateAddress, key: string, rev: number, source: string) {
     await this.db.run(
-      "INSERT INTO page_deletes VALUES (?,?,?,?,?) ON CONFLICT(page,page_id,key) DO UPDATE SET rev=excluded.rev,source=excluded.source",
+      "INSERT INTO page_deletes(page,page_id,key,rev,source) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shares WHERE page=? AND page_id=? AND status<>'deleting') ON CONFLICT(page,page_id,key) DO UPDATE SET rev=excluded.rev,source=excluded.source,acknowledged=NULL",
       at.page,
       at.id,
       key,
       rev,
       source,
+      at.page,
+      at.id,
     )
   }
   async merge(at: StateAddress, key: string, value: unknown, rev: number, by: string) {
@@ -170,6 +202,16 @@ export class PageState {
       )
       if (old && old.rev >= rev) return false
       if (value === undefined) {
+        if (!old)
+          await this.checkSlots(
+            at,
+            key,
+            (await this.db.get<{ n: number }>(
+              "SELECT count(*) AS n FROM page_state WHERE page=? AND page_id=? AND scope='shared'",
+              at.page,
+              at.id,
+            ))!.n,
+          )
         await this.db.run(
           `DELETE FROM page_state WHERE page=? AND page_id=? AND key=? AND scope='shared'`,
           ...args,

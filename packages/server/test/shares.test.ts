@@ -348,7 +348,7 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   })
   cleanups.push(() => delivery.stop())
   await delivery.pass()
-  expect(sent.join("")).toContain(email + " (guest)")
+  expect(sent.join("")).toContain(email.replace("@", "\\u0040") + " (guest)")
   expect(sent.join("")).toContain("abc")
   expect(sent.join("")).not.toContain("anonymous")
   const op = { type: "state", id: 1, scope: "shared", key: "key" }

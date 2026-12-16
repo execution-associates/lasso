@@ -210,6 +210,20 @@ const steps: readonly string[] = [
  ALTER TABLE shares ADD COLUMN fingerprint TEXT;`,
   `ALTER TABLE shares ADD COLUMN source TEXT;
  ALTER TABLE share_requests ADD COLUMN source TEXT;`,
+  `ALTER TABLE shares ADD COLUMN owner_ref TEXT;
+ ALTER TABLE shares ADD COLUMN retry_at BIGINT DEFAULT 0;
+ ALTER TABLE shares ADD COLUMN attempts INTEGER DEFAULT 0;
+ ALTER TABLE shares ADD COLUMN published_at BIGINT;
+ ALTER TABLE shares ADD COLUMN skipped TEXT DEFAULT '[]';
+ ALTER TABLE shares ADD COLUMN revision TEXT;
+ ALTER TABLE share_requests ADD COLUMN owner_ref TEXT;
+ ALTER TABLE share_requests ADD COLUMN local_setup INTEGER DEFAULT 0;
+ ALTER TABLE share_requests ADD COLUMN superseded INTEGER DEFAULT 0;
+ ALTER TABLE page_events ADD COLUMN audience TEXT DEFAULT 'local';
+ ALTER TABLE page_events ADD COLUMN share_slug TEXT;
+ ALTER TABLE page_deletes ADD COLUMN acknowledged BIGINT;
+ CREATE INDEX page_event_share ON page_events(share_slug,state);
+ CREATE TABLE share_failures(page TEXT,page_id TEXT,reason TEXT NOT NULL,PRIMARY KEY(page,page_id));`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

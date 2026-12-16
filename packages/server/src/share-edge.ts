@@ -1,5 +1,6 @@
 import { createHash, createHmac, hkdfSync } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import { ActionError } from "./actions.ts"
 import { eventName } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import type { PageState } from "./page-state.ts"
@@ -60,6 +61,8 @@ export class Edge {
 }
 export type ShareTarget = { slug: string; page: string; id: string; pushAnonymous: boolean }
 type Frame = {
+  id?: string
+  ok?: boolean
   type: string
   seq: number
   name: string
@@ -81,6 +84,8 @@ export class ShareLink {
   private ws: WebSocket | undefined
   private timer?: ReturnType<typeof setTimeout>
   private failures = 0
+  private opened = 0
+  private warned = false
   constructor(
     readonly target: ShareTarget,
     private edge: Edge,
@@ -101,26 +106,34 @@ export class ShareLink {
     const ws = (this.ws = this.edge.socket())
     let queue = Promise.resolve()
     ws.onopen = () => {
+      this.opened = Date.now()
       queue = this.replay().catch(() => ws.close())
     }
     ws.onmessage = (e) => {
       queue = queue
         .then(async () => {
           if (this.ws === ws) {
-            await this.receive(JSON.parse(String(e.data)))
-            this.failures = 0
+            if (typeof e.data !== "string" || e.data.length > 1024 * 1024) return
+            let frame: Frame
+            try {
+              frame = JSON.parse(e.data)
+            } catch {
+              return
+            }
+            if (frame && typeof frame === "object") await this.receive(frame)
           }
         })
         .catch(() => {
           if (this.ws === ws) {
-            this.close()
-            this.timer = setTimeout(() => this.connect(), 1000)
+            ws.close()
           }
         })
     }
     ws.onclose = (e) => {
       if (this.ws !== ws) return
       this.viewers = []
+      if (this.opened && Date.now() - this.opened > 60000) this.failures = 0
+      this.opened = 0
       if (e.code !== 4000)
         this.timer = setTimeout(
           () => this.connect(),
@@ -134,7 +147,7 @@ export class ShareLink {
   write(key: string, value: unknown, rev: number) {
     this.send({
       type: "state",
-      id: crypto.randomUUID(),
+      id: value === undefined ? "delete:" + key : crypto.randomUUID(),
       scope: "shared",
       op: value === undefined ? "delete" : "set",
       key,
@@ -156,16 +169,42 @@ export class ShareLink {
   async receive(m: Frame): Promise<void> {
     const { page, id, slug, pushAnonymous } = this.target
     if (m.type === "presence") {
+      if (!Array.isArray(m.viewers)) return
       this.viewers = m.viewers
-        .filter((v) => v === "anonymous" || emailPattern.test(v))
+        .filter(
+          (v) =>
+            typeof v === "string" && v.length <= 254 && (v === "anonymous" || emailPattern.test(v)),
+        )
         .slice(0, 256)
       for (const who of new Set(this.viewers))
         if (who !== "anonymous")
           await this.db.run("UPDATE share_people SET opened=1 WHERE slug=? AND email=?", slug, who)
     }
     if (m.type === "event" && Number.isSafeInteger(m.seq) && m.seq > 0) {
-      await this.db.tx(async () => {
-        const held = m.anonymous === true && !pushAnonymous
+      const ack = await this.db.tx(async () => {
+        const row = await this.db.get<{ cursor_seq: number }>(
+          "SELECT cursor_seq FROM shares WHERE slug=? AND status<>'deleting' FOR UPDATE",
+          slug,
+        )
+        if (!row) return false
+        if (m.seq <= row.cursor_seq) return true
+        if (m.seq - row.cursor_seq > 100000) {
+          if (!this.warned) {
+            this.warned = true
+            console.warn("Share event sequence outside the replay window.")
+          }
+          return false
+        }
+        const verified =
+          !m.anonymous &&
+          typeof m.who === "string" &&
+          emailPattern.test(m.who) &&
+          !!(await this.db.get(
+            "SELECT 1 FROM share_people WHERE slug=? AND email=? AND role IS NOT NULL",
+            slug,
+            m.who,
+          ))
+        const held = m.anonymous ? !pushAnonymous : !verified
         const updated = await this.db.run(
           "UPDATE shares SET cursor_seq=? WHERE slug=? AND cursor_seq<?",
           m.seq,
@@ -177,32 +216,62 @@ export class ShareLink {
           typeof m.name !== "string" ||
           !eventName.test(m.name) ||
           typeof m.who !== "string" ||
-          typeof m.anonymous !== "boolean" ||
-          (!m.anonymous && !emailPattern.test(m.who))
+          typeof m.anonymous !== "boolean"
         )
-          return
-        const accepted = await this.events.accept(
+          return true
+        await this.events.accept(
           {
             page,
             id,
             name: m.name,
             data: m.data,
-            who: m.anonymous ? "anonymous" : `${m.who} (guest)`,
+            who: m.anonymous ? "anonymous" : verified ? `${m.who} (guest)` : "unverified guest",
           },
           held,
-          m.count,
+          m.count && m.count <= 100000 ? m.count : undefined,
+          { slug, audience: m.anonymous ? "anonymous" : verified ? "guest" : "unverified" },
         )
-        if (held && accepted.accepted)
-          await this.db.run("UPDATE shares SET held=held+1 WHERE slug=?", slug)
+        return true
       })
-      this.send({ type: "ack", seq: m.seq })
+      if (ack) this.send({ type: "ack", seq: m.seq })
     }
-    if (m.type === "state.result" && m.current) return this.receive(m.current)
+    if (m.type === "state.result") {
+      if (
+        m.ok &&
+        typeof m.id === "string" &&
+        m.id.startsWith("delete:") &&
+        Number.isSafeInteger(m.rev)
+      )
+        await this.state.acknowledge(page, id, m.id.slice(7), m.rev)
+      if (m.current?.type === "state.change") m = m.current
+    }
     if (m.type === "state.change" && m.scope === "shared" && m.source === "edge") {
       const at = { page, id, scope: "shared" as const, viewer: "owner" }
-      const applied = await this.state.merge(at, m.key, m.value, m.rev, m.by)
-      if (applied) this.messages.change(at, m.key, m.value, m.rev, m.by, "edge")
-      if (m.value === undefined) this.send({ type: "state.ack", key: m.key, rev: m.rev })
+      try {
+        const applied = await this.db.tx(async () => {
+          if (
+            !(await this.db.get(
+              "SELECT 1 FROM shares WHERE slug=? AND status<>'deleting' FOR UPDATE",
+              slug,
+            ))
+          )
+            return false
+          return this.state.merge(at, m.key, m.value, m.rev, m.by)
+        })
+        if (applied) this.messages.change(at, m.key, m.value, m.rev, m.by, "edge")
+        if (m.value === undefined) {
+          this.send({ type: "state.ack", key: m.key, rev: m.rev })
+          await this.state.acknowledge(page, id, m.key, m.rev)
+        }
+      } catch (e) {
+        if (
+          !(e instanceof ActionError) &&
+          !(e instanceof Error && e.message === "Invalid shared change")
+        )
+          throw e
+        if (typeof m.key === "string" && m.key.length <= 400 && Number.isSafeInteger(m.rev))
+          this.send({ type: "state.reject", key: m.key, rev: m.rev })
+      }
     }
   }
 }

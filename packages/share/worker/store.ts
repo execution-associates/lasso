@@ -37,6 +37,7 @@ export class Store {
     private now: () => number,
   ) {
     sql.exec(`CREATE TABLE IF NOT EXISTS kv(viewer TEXT,key TEXT,value TEXT,bytes INTEGER,rev INTEGER,by TEXT,source TEXT,expires INTEGER,PRIMARY KEY(viewer,key));
+ CREATE TABLE IF NOT EXISTS rejected(key TEXT PRIMARY KEY,rev INTEGER);
  CREATE INDEX IF NOT EXISTS tombstone_expiry ON kv(expires) WHERE expires IS NOT NULL;
  CREATE TABLE IF NOT EXISTS usage(viewer TEXT PRIMARY KEY,n INTEGER,bytes INTEGER,seen INTEGER);
  CREATE INDEX IF NOT EXISTS device_seen ON usage(seen) WHERE seen IS NOT NULL;
@@ -93,6 +94,14 @@ export class Store {
     const n = this.sql.exec("DELETE FROM kv WHERE expires<=?", this.now()).rowsWritten
     if (n) this.charge("", -n, 0)
   }
+  reject(key: string, rev: number) {
+    if (typeof key === "string" && Number.isSafeInteger(rev))
+      this.sql.exec(
+        "INSERT OR REPLACE INTO rejected SELECT key,rev FROM kv WHERE viewer='' AND key=? AND rev=? AND source='edge'",
+        key,
+        rev,
+      )
+  }
   acknowledge(key: string, rev: number) {
     if (typeof key === "string" && Number.isSafeInteger(rev))
       this.sql.exec(
@@ -130,7 +139,9 @@ export class Store {
     return { entries, omitted }
   }
   *snapshot() {
-    for (const row of this.sql.exec<Row>("SELECT * FROM kv WHERE viewer='' ORDER BY rev"))
+    for (const row of this.sql.exec<Row>(
+      "SELECT * FROM kv WHERE viewer='' AND NOT EXISTS(SELECT 1 FROM rejected r WHERE r.key=kv.key AND r.rev=kv.rev) ORDER BY rev",
+    ))
       yield change(row)
   }
   state(m: Input, id: string, by: string, link: boolean, canEdit: boolean) {
@@ -218,6 +229,7 @@ export class Store {
         source,
         value === null && link ? this.now() + retention : null,
       )
+    if (!viewer) this.sql.exec("DELETE FROM rejected WHERE key=?", key)
     this.charge(viewer, n, delta)
     return { ok: true, rev, change: change({ key, value, rev, by, source }, scope) }
   }
