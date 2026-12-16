@@ -32,7 +32,8 @@ export const newTabHref = (event: MouseEvent): string | null => {
   const modified = event.metaKey || event.ctrlKey || event.shiftKey
   if (event.button !== 0 && event.button !== 1) return null
   const anchor = (event.target as Element | null)?.closest?.("a[href]")
-  if (!(anchor instanceof HTMLAnchorElement)) return null
+  // A download stays a download: the browser would not carry the app's sign-in.
+  if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download")) return null
   const newTab = anchor.target.toLowerCase() === "_blank" || modified || event.button === 1
   return newTab ? openableLink(anchor.href) : null
 }

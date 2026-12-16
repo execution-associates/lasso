@@ -224,6 +224,16 @@ describe("newTabHref", () => {
     )
   })
 
+  it("leaves a download to the app, even clicked with a modifier", () => {
+    expect(
+      newTabHref(
+        click(`<a data-hit href="https://lasso.example/api/file/raw?download=1" download>x</a>`, {
+          metaKey: true,
+        }),
+      ),
+    ).toBeNull()
+  })
+
   it("never opens what a browser tab cannot show safely", () => {
     expect(
       newTabHref(click(`<a data-hit href="javascript:alert(1)" target="_blank">x</a>`)),
