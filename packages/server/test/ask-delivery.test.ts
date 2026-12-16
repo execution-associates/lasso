@@ -36,6 +36,23 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   ...more,
 })
 
+// fleetChanged and the end of a busy chain both schedule a pass. Wait for
+// that pass itself, since a concurrent pass skips work another one owns.
+function nextPass(pusher: AskDelivery) {
+  const pass = pusher.pass.bind(pusher)
+  const done = Promise.withResolvers<void>()
+  pusher.pass = async () => {
+    pusher.pass = pass
+    try {
+      await pass()
+      done.resolve()
+    } catch (error) {
+      done.reject(error)
+    }
+  }
+  return done.promise
+}
+
 const SESSION = "aaaaaaaa-1111-2222-3333-444444444444"
 const OTHER = "bbbbbbbb-1111-2222-3333-444444444444"
 const agent: Asker = { address: "t7", title: "Sweep old agents", session: SESSION }
@@ -276,9 +293,11 @@ test("b: held while the terminal is blocked on a dialog, delivered when it clear
   // The dialog came up between lasso's look and herdr-core's: herdr-core refuses, nothing is typed.
   world.terminals = [terminal("t7")]
   world.fail = new HcError("t7 is blocked (question)", "blocked", undefined)
-  pusher.fleetChanged(world.terminals)
-  await Bun.sleep(10)
-  await pusher.pass()
+  {
+    const settled = nextPass(pusher)
+    pusher.fleetChanged(world.terminals)
+    await settled
+  }
   expect(world.sent).toEqual([])
   expect(await asks.deliveryOf(id)).toBeNull()
   // It clears. A change of the fleet's mark is what starts the next try.
@@ -287,9 +306,11 @@ test("b: held while the terminal is blocked on a dialog, delivered when it clear
   world.terminals = [blocked]
   pusher.fleetChanged(world.terminals)
   world.terminals = [terminal("t7")]
-  pusher.fleetChanged(world.terminals)
-  await Bun.sleep(10)
-  await pusher.pass()
+  {
+    const settled = nextPass(pusher)
+    pusher.fleetChanged(world.terminals)
+    await settled
+  }
   expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
 })
 
@@ -308,9 +329,11 @@ test("c: delivery follows the session: a resumed agent's new terminal, an agent 
   // The address it asked from now belongs to someone else's session: still not it.
   world.terminals = [terminal("t3"), terminal("t7", { createdMs: 5 })]
   world.sessions = { t3: { id: OTHER }, t7: { id: OTHER } }
-  pusher.fleetChanged(world.terminals)
-  await Bun.sleep(10)
-  await pusher.pass()
+  {
+    const settled = nextPass(pusher)
+    pusher.fleetChanged(world.terminals)
+    await settled
+  }
   expect(world.sent).toEqual([])
   // Looked for again and again while it runs nowhere, less and less often, reading no terminal twice.
   const reads: string[] = []
@@ -340,9 +363,11 @@ test("c: delivery follows the session: a resumed agent's new terminal, an agent 
   // Resumed (`claude --resume`): the same session in a new terminal.
   world.terminals = [...world.terminals, terminal("t9", { createdMs: 9 })]
   world.sessions.t9 = { id: SESSION }
-  pusher.fleetChanged(world.terminals)
-  await Bun.sleep(10)
-  await pusher.pass()
+  {
+    const settled = nextPass(pusher)
+    pusher.fleetChanged(world.terminals)
+    await settled
+  }
   expect(world.sent).toEqual([{ address: "t9", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
 })
 
@@ -708,9 +733,10 @@ test("one agent's send held up (a person's draft) holds up no other agent's", as
   await asks.answer(other, { choice: "yes" })
   await pusher.pass()
   expect(world.sent).toEqual([{ address: "t8", text: `${PUSH_PREFIX} ${other} answered yes Yes` }])
+  const resumed = nextPass(pusher)
   release()
   await slow
-  await pusher.pass()
+  await resumed
   expect(world.sent.map((one) => one.text)).toEqual([
     `${PUSH_PREFIX} ${other} answered yes Yes`,
     `${PUSH_PREFIX} ${first} answered yes Yes`,
