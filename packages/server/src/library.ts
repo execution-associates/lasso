@@ -23,6 +23,8 @@ interface Row {
   readonly url: string | null
   readonly folder: boolean
   readonly nonce: string | null
+  /** The terminal that opened it, where its events go. */
+  readonly address: string | null
   readonly owner: string | null
   readonly opened_at: string | number
 }
@@ -55,10 +57,11 @@ const listed = (row: Row): LibraryPage => ({
 /** The page as its pane would keep it, for serving its file. */
 const kept = (row: Row): PaneKeptPage =>
   row.url !== null
-    ? { url: row.url, title: row.title }
+    ? { url: row.url, title: row.title, ...(row.address !== null ? { address: row.address } : {}) }
     : {
         path: row.path ?? "",
         title: row.title,
+        ...(row.address !== null ? { address: row.address } : {}),
         ...(row.host !== null ? { host: row.host } : {}),
         ...(row.folder ? { folder: true } : {}),
         ...(row.nonce !== null ? { nonce: row.nonce } : {}),
@@ -77,10 +80,11 @@ export async function keepLibraryPage(
 ): Promise<void> {
   const file = "path" in opened ? opened : undefined
   await store.run(
-    `INSERT INTO library_pages(page,page_id,title,path,host,url,folder,nonce,owner,opened_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO library_pages(page,page_id,title,path,host,url,folder,nonce,address,owner,opened_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(page,page_id) DO UPDATE SET title=excluded.title,path=excluded.path,
        host=excluded.host,url=excluded.url,folder=excluded.folder,nonce=excluded.nonce,
+       address=COALESCE(excluded.address,library_pages.address),
        owner=COALESCE(excluded.owner,library_pages.owner),opened_at=excluded.opened_at`,
     page,
     id,
@@ -90,6 +94,7 @@ export async function keepLibraryPage(
     "url" in opened ? opened.url : null,
     file?.folder === true,
     file?.nonce ?? null,
+    opened.address ?? null,
     owner?.trim() ? owner.trim().slice(0, 120) : null,
     opened.openedAt ?? Date.now(),
   )
@@ -154,7 +159,11 @@ export async function removeLibraryPage(store: Db, page: string, id: string): Pr
   return changes > 0
 }
 
-export function libraryActions(store: Db): ReadonlyArray<LassoAction> {
+export function libraryActions(
+  store: Db,
+  /** Retires a page's event queue when a reopen pushes another out of its pane (page-events.ts). */
+  forget?: (page: string, id?: string, ownerRef?: string) => Promise<void>,
+): ReadonlyArray<LassoAction> {
   return [
     action({
       name: "list_pages",
@@ -179,7 +188,7 @@ export function libraryActions(store: Db): ReadonlyArray<LassoAction> {
           id,
         )
         if (!row) throw new ActionError("no such page in the Library", 404)
-        await keepOpenedPage(store, page, id, kept(row))
+        await keepOpenedPage(store, page, id, kept(row), forget)
         return { reopened: true, tab: `p:${id}` }
       },
     }),

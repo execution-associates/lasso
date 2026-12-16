@@ -261,7 +261,7 @@ const steps: readonly string[] = [
   `CREATE TABLE library_pages (
     page TEXT NOT NULL, page_id TEXT NOT NULL, title TEXT NOT NULL,
     path TEXT, host TEXT, url TEXT, folder BOOLEAN NOT NULL DEFAULT false, nonce TEXT,
-    owner TEXT, opened_at BIGINT NOT NULL,
+    address TEXT, owner TEXT, opened_at BIGINT NOT NULL,
     PRIMARY KEY (page, page_id)
   );
   CREATE INDEX library_pages_by_time ON library_pages(opened_at);`,

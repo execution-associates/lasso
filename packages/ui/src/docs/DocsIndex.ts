@@ -11,7 +11,7 @@ import { fieldClass } from "../ui/Field.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Prose } from "../ui/Prose.ts"
-import { PagePreview } from "./PagePreview.ts"
+import { pageEntry, PagePreview } from "./PagePreview.ts"
 import { MoreButton } from "../ui.ts"
 import {
   archiveDoc,
@@ -99,8 +99,8 @@ const pageTarget = (page: LibraryPage) => `page:${JSON.stringify([page.page, pag
 
 export const DocsIndexMessage = UiSchema.TaggedEnum({
   ClickedPage: { page: Schema.String, id: Schema.String },
-  SucceededListPages: { pages: Schema.Array(StoredPage) },
-  FailedListPages: { reason: Schema.String },
+  SucceededListPages: { pages: Schema.Array(StoredPage), n: Schema.Number },
+  FailedListPages: { reason: Schema.String, n: Schema.Number },
   SucceededRemovePage: { title: Schema.String },
   SucceededListDocs: { docs: Schema.Array(DocSummary), n: Schema.Number },
   FailedListDocs: { n: Schema.Number, reason: Schema.String },
@@ -201,24 +201,36 @@ export const ChangeIndexDoc = Command.make(
     }),
 )
 
-/** A page whose owner is gone opens on its own, in a new browser tab. */
+/**
+ * A page whose owner is gone opens on its own, in a new browser tab: opened
+ * at once, while the click still allows it, then sent where the page loads (a
+ * folder's through its token, so its other files load with it).
+ */
 export const OpenElsewhere = Command.make(
   "docs/OpenElsewhere",
-  { args: { url: Schema.String } },
-  ({ url }) =>
-    Effect.sync(() => {
-      window.open(url, "_blank", "noopener")
+  { args: { url: Schema.String, address: Schema.Boolean } },
+  ({ url, address }) =>
+    Effect.promise(async () => {
+      const tab = window.open("", "_blank")
+      if (tab === null) return
+      tab.opener = null
+      const target = address ? url : await pageEntry(url)
+      if (target === null) tab.close()
+      else tab.location.href = target
     }),
 )
 
 /** The pages the Library keeps. */
-export const ListLibraryPages = Command.make("docs/ListLibraryPages", {}, () =>
-  Effect.promise(async () => {
-    const got = await listLibraryPages()
-    return got.ok
-      ? DocsIndexMessage.SucceededListPages({ pages: got.value })
-      : DocsIndexMessage.FailedListPages({ reason: got.reason })
-  }),
+export const ListLibraryPages = Command.make(
+  "docs/ListLibraryPages",
+  { args: { n: Schema.Number } },
+  ({ n }) =>
+    Effect.promise(async () => {
+      const got = await listLibraryPages()
+      return got.ok
+        ? DocsIndexMessage.SucceededListPages({ pages: got.value, n })
+        : DocsIndexMessage.FailedListPages({ reason: got.reason, n })
+    }),
 )
 
 /** Takes a page out of the Library. */
@@ -255,6 +267,8 @@ const DocsIndexModel = Schema.Struct({
   docs: Schema.NullOr(Schema.Array(DocSummary)),
   /** The pages the Library keeps; null until read. */
   stored: Schema.NullOr(Schema.Array(StoredPage)),
+  /** Reads of the kept pages asked for, so a late answer is dropped. */
+  pagesAsked: Schema.Number,
   error: Schema.NullOr(Schema.String),
   creating: Schema.Boolean,
   tab: Tab,
@@ -323,6 +337,7 @@ export const DocsIndex = Html.component({
     $.set({
       docs: null,
       stored: null,
+      pagesAsked: 0,
       error: null,
       creating: false,
       tab: "all",
@@ -336,18 +351,28 @@ export const DocsIndex = Html.component({
     }).run(
       RecallLayout.make(),
       ListAllDocs.make({ query: "", n: 0, archived: false }),
-      ListLibraryPages.make(),
+      ListLibraryPages.make({ n: 0 }),
     ),
   update: {
     ClickedPage: ($, { page, id }) => {
       const owner = $.props.owners.find((one) => one.page === page)
       const stored = $.model.stored?.find((one) => one.page === page && one.id === id)
-      return owner === undefined || stored === undefined
-        ? $.model
+      if (stored === undefined) return $.model
+      return owner === undefined
+        ? $.run(
+            OpenElsewhere.make({
+              url: stored.url ?? pageUrl(page, id),
+              address: stored.url !== undefined,
+            }).pipe(Command.asNoop),
+          )
         : $.emit(DocsIndexEvents.OpenedPage({ stored, open: owner.open.includes(id) }))
     },
-    SucceededListPages: ($, { pages }) => $.evolve({ stored: pages }),
-    FailedListPages: ($, { reason }) => $.evolve({ stored: [], error: reason }),
+    SucceededListPages: ($, { pages, n }) =>
+      n === $.model.pagesAsked ? $.evolve({ stored: pages }) : $.model,
+    FailedListPages: ($, { reason, n }) =>
+      n === $.model.pagesAsked
+        ? $.evolve({ stored: $.model.stored ?? [], error: reason })
+        : $.model,
     SucceededRemovePage: ($, { title }) =>
       $.emit(DocsIndexEvents.Noticed({ text: `Removed ${title} from the Library.` })),
     SucceededListDocs: ($, { docs, n }) =>
@@ -355,13 +380,13 @@ export const DocsIndex = Html.component({
     FailedListDocs: ($, { n, reason }) =>
       n === $.model.asked ? $.evolve({ error: reason }) : $.model,
     ChangedDocs: ($) =>
-      $.evolve({ asked: $.model.asked + 1 }).run(
+      $.evolve({ asked: $.model.asked + 1, pagesAsked: $.model.pagesAsked + 1 }).run(
         ListAllDocs.make({
           query: $.model.query ?? "",
           n: $.model.asked + 1,
           archived: $.model.tab === "archived",
         }),
-        ListLibraryPages.make(),
+        ListLibraryPages.make({ n: $.model.pagesAsked + 1 }),
       ),
     RecalledLayout: ($, { layout }) => $.evolve({ layout }),
     ChoseTab: ($, { tab }) => {
@@ -422,7 +447,10 @@ export const DocsIndex = Html.component({
               DocsIndexEvents.OpenedPage({ stored: one, open: owner.open.includes(pageId) }),
             )
           return closed.run(
-            OpenElsewhere.make({ url: one.url ?? pageUrl(page, pageId) }).pipe(Command.asNoop),
+            OpenElsewhere.make({
+              url: one.url ?? pageUrl(page, pageId),
+              address: one.url !== undefined,
+            }).pipe(Command.asNoop),
           )
         }
         return closed
@@ -687,13 +715,13 @@ export const DocsIndex = Html.component({
 
     /** Its owner's page, where its tab shows; with its owner gone, the page itself in a new tab. */
     const pageAnchor = (page: LibraryPage) =>
-      page.live
-        ? h.a
-            .attr("href", page.href)
-            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
-              preventDefault: true,
-            })
-        : h.a.attr("href", page.href).attr("target", "_blank").attr("rel", "noopener")
+      h.a
+        .attr("href", page.href)
+        .attr("target", page.live ? undefined : "_blank")
+        .attr("rel", page.live ? undefined : "noopener")
+        .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
+          preventDefault: true,
+        })
 
     const pageActions = (page: LibraryPage) =>
       MoreButton(

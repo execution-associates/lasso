@@ -1216,7 +1216,7 @@ const actions: ReadonlyArray<LassoAction> = [
     access: ownerAccess,
     caller: () => actionContext.getStore()?.caller ?? "owner",
   }),
-  ...libraryActions(store),
+  ...libraryActions(store, pageEvents.forget.bind(pageEvents)),
   ...pageActions({
     local: () => actionContext.getStore()?.local === true,
     shares,

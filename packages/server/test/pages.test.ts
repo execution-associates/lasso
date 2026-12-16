@@ -223,7 +223,8 @@ test("the Library keeps every opened page, newest first, past its tab, until it 
   await reopen!.run({ page: "agent-one", id: idA })
   const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.tabs).toEqual([`p:${idA}`])
-  expect(pane.pages[idA]).toMatchObject({ path: a, title: "First" })
+  // As open_page left it: its events still go to the terminal that opened it.
+  expect(pane.pages[idA]).toMatchObject({ path: a, title: "First", address: "t1" })
   // Reopened, it is the newest, and keeps who opened it.
   expect((await listed())[0]).toMatchObject({ id: idA, owner: "Agent one" })
 

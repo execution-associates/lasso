@@ -15,6 +15,7 @@ import {
   DocsIndexMessage,
   ListAllDocs,
   ListLibraryPages,
+  OpenElsewhere,
   RecallLayout,
   RemoveLibraryPage,
   RememberLayout,
@@ -59,7 +60,7 @@ const index = (
     const s = yield* HtmlScene.make(DocsIndex, { now, narrow: false, owners })
     s.resolve(RecallLayout, DocsIndexMessage.RecalledLayout({ layout: "grid" }))
     s.resolve(ListAllDocs, DocsIndexMessage.SucceededListDocs({ docs: items, n: 0 }))
-    s.resolve(ListLibraryPages, DocsIndexMessage.SucceededListPages({ pages }))
+    s.resolve(ListLibraryPages, DocsIndexMessage.SucceededListPages({ pages, n: 0 }))
     return s
   })
 
@@ -323,6 +324,11 @@ describe("DocsIndex", () => {
         s.click(docLink(/^Launch mockup/)).emitted(
           DocsIndexEvents.OpenedPage({ stored: mockup, open: false }),
         )
+
+        // Its agent ended: it opens on its own, a folder's through its token (OpenElsewhere).
+        s.click(docLink(/^Old report/))
+          .expectExact(OpenElsewhere.make({ url: "/api/pages/gone1/p3", address: false }))
+          .resolve(OpenElsewhere, undefined)
 
         s.click(button("Actions for Dev server"))
         s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "remove" }))
