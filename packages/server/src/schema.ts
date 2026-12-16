@@ -225,6 +225,10 @@ const steps: readonly string[] = [
  CREATE TABLE share_failures(page TEXT,page_id TEXT,reason TEXT NOT NULL,PRIMARY KEY(page,page_id));`,
   `ALTER TABLE shares ADD COLUMN local_setup INTEGER DEFAULT 0;`,
   `ALTER TABLE share_requests ADD COLUMN slug TEXT;`,
+  `CREATE TABLE page_owners(page TEXT,page_id TEXT,owner_ref TEXT NOT NULL,PRIMARY KEY(page,page_id));
+   CREATE INDEX pages_by_owner ON page_owners(owner_ref);
+   INSERT INTO page_owners SELECT page,page_id,owner_ref FROM shares WHERE owner_ref IS NOT NULL;
+   INSERT INTO page_owners SELECT page,page_id,owner_ref FROM share_requests WHERE owner_ref IS NOT NULL AND superseded=0 ON CONFLICT DO NOTHING;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

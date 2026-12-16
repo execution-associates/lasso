@@ -7,7 +7,7 @@ import type { PageMessages } from "./page-messages.ts"
 import type { Call } from "./files.ts"
 import type { AgentAsks, Asker } from "./agent-asks.ts"
 import type { DurableWork, ShareJob } from "./durable.ts"
-import { readUiState } from "./api-settings.ts"
+import { movePageTab, readUiState } from "./api-settings.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 import { accountKey, setup, type Host } from "./share-setup.ts"
 import { digest, Edge, emailPattern, ShareLink } from "./share-edge.ts"
@@ -195,7 +195,16 @@ export class Shares {
   async checkOwner(page: string, id: string, ref?: string) {
     if (!ref) return
     const row = await this.row(page, id)
-    if (row && row.owner_ref !== ref) throw new ActionError(shareErrors.other)
+    if (
+      (row && row.owner_ref !== ref) ||
+      (await this.db.get(
+        "SELECT 1 FROM page_owners WHERE page=? AND page_id=? AND owner_ref<>?",
+        page,
+        id,
+        ref,
+      ))
+    )
+      throw new ActionError(shareErrors.other)
   }
   async list(page: string, ref?: string) {
     return Promise.all(
@@ -347,6 +356,7 @@ export class Shares {
       throw Error(shareErrors.revision)
     const owner = this.identity(page)
     if (!owner || (old && old.owner_ref !== owner)) throw new ActionError(shareErrors.owner)
+    await this.checkOwner(page, id, owner)
     const c: Config = {
       account: input.account ?? prior?.account ?? "",
       host: input.host ?? prior?.host ?? "",
@@ -585,23 +595,62 @@ export class Shares {
       r.generation,
     )
   }
-  async remove(page: string, id?: string) {
+  async resume(owner: string, page: string, address: string) {
+    await this.db.tx(async () => {
+      const rows = await this.db.all<{ page: string; page_id: string }>(
+        `SELECT page,page_id FROM page_owners WHERE owner_ref=? UNION SELECT page,page_id FROM shares WHERE owner_ref=? UNION SELECT page,page_id FROM share_requests WHERE owner_ref=? AND superseded=0`,
+        owner,
+        owner,
+        owner,
+      )
+      for (const { page: from, page_id: id } of rows) {
+        if (from === page) continue
+        await this.checkOwner(page, id, owner)
+        await this.checkOwner(from, id, owner)
+        for (const table of [
+          "page_events",
+          "page_state",
+          "page_state_revisions",
+          "page_deletes",
+          "share_failures",
+          "page_owners",
+        ])
+          await this.db.run(`UPDATE ${table} SET page=? WHERE page=? AND page_id=?`, page, from, id)
+        await movePageTab(this.db, from, page, id, address)
+      }
+      await this.db.run("UPDATE share_requests SET page=? WHERE owner_ref=?", page, owner)
+      for (const { slug } of await this.db.all<{ slug: string }>(
+        "UPDATE shares SET page=? WHERE owner_ref=? AND page<>? RETURNING slug",
+        page,
+        owner,
+        page,
+      ))
+        this.db.afterCommit(() => this.disconnect(slug))
+    })
+  }
+  async remove(page: string, id?: string, ref?: string) {
     const rows = await this.db.tx(async () => {
       await this.db.run(
-        "UPDATE share_requests SET superseded=1 WHERE page=? AND (?::text IS NULL OR page_id=?)",
+        "UPDATE share_requests SET superseded=1 WHERE page=? AND (?::text IS NULL OR page_id=?) AND (?::text IS NULL OR owner_ref=?)",
         page,
         id,
         id,
+        ref,
+        ref,
       )
       const rows = await this.db.all<Row>(
-        `UPDATE shares SET status='deleting',generation=slug||'-delete',retry_at=0 WHERE page=? AND (?::text IS NULL OR page_id=?) RETURNING *,page_id AS id`,
+        `UPDATE shares SET status='deleting',generation=slug||'-delete',retry_at=0 WHERE page=? AND (?::text IS NULL OR page_id=?) AND (?::text IS NULL OR owner_ref=?) RETURNING *,page_id AS id`,
         page,
         id,
         id,
+        ref,
+        ref,
       )
       await this.db.run(
-        "DELETE FROM page_events WHERE share_slug IN (SELECT slug FROM shares WHERE page=? AND status='deleting')",
+        "DELETE FROM page_events WHERE share_slug IN (SELECT slug FROM shares WHERE page=? AND status='deleting' AND (?::text IS NULL OR owner_ref=?))",
         page,
+        ref,
+        ref,
       )
       return rows
     })

@@ -74,7 +74,8 @@ export class ParkedAgents {
     const slash = terminal.address.indexOf("/")
     const identity = ownerIdentity(terminal)
     const sharing = await this.db.get(
-      "SELECT 1 FROM shares WHERE owner_ref=? UNION ALL SELECT 1 FROM share_requests WHERE owner_ref=? LIMIT 1",
+      "SELECT 1 FROM shares WHERE owner_ref=? UNION ALL SELECT 1 FROM share_requests WHERE owner_ref=? UNION ALL SELECT 1 FROM page_owners WHERE owner_ref=? LIMIT 1",
+      identity,
       identity,
       identity,
     )

@@ -836,6 +836,13 @@ if (pagePush && runsLoops) {
   const delivery = new EventDelivery({
     provider: pageEventProvider(pageEvents, async () => {
       const { panes } = await readUiState(store)
+      const refs = new Map(
+        (
+          await store.all<{ page: string; page_id: string; owner_ref: string }>(
+            "SELECT * FROM page_owners",
+          )
+        ).map((r) => [JSON.stringify([r.page, r.page_id]), r.owner_ref]),
+      )
       const shared = new Map<string, { opened: PaneKeptPage; ref: string }>()
       for (const r of await store.all<{
         page: string
@@ -852,12 +859,13 @@ if (pagePush && runsLoops) {
       const { terminals } = fleet.snapshot()
       return (page, id) => {
         const live = shared.get(JSON.stringify([page, id]))
+        const ref = live?.ref ?? refs.get(JSON.stringify([page, id]))
         const opened = panes?.[page]?.pages?.[id] ?? live?.opened
         const address = opened && pageAddress(terminals, page, opened.address)
         const owner = address ? pageOwnerAt(terminals, address) : undefined
         return {
           title: opened?.title,
-          address: live && live.ref !== owner?.identity ? undefined : address,
+          address: ref && ref !== owner?.identity ? undefined : address,
           createdMs: terminals.find((t) => t.address === address)?.createdMs,
         }
       }
@@ -1004,15 +1012,27 @@ const deps: ApiDeps = {
     drafts,
     tap,
   },
-  forgetPage: (page, id) => pageEvents.forget(page, id),
-  forgetPageState: async (page) => {
-    try {
-      await shares.remove(page)
-    } catch {
-      console.warn("Could not queue share cleanup.")
-    } finally {
-      await pageEvents.forget(page)
-      await pageState.forget(page)
+  resumePages: (ref, page, address) => shares.resume(ref, page, address),
+  forgetPage: (page, id, ref) => pageEvents.forget(page, id, ref ?? shares.identity(page)),
+  forgetPageState: async (page, ref) => {
+    const pages = new Set([page])
+    if (ref)
+      for (const row of await store.all<{ page: string }>(
+        "SELECT page FROM page_owners WHERE owner_ref=? UNION SELECT page FROM shares WHERE owner_ref=? UNION SELECT page FROM share_requests WHERE owner_ref=?",
+        ref,
+        ref,
+        ref,
+      ))
+        pages.add(row.page)
+    for (const key of pages) {
+      if (!key) continue
+      try {
+        await shares.remove(key, undefined, ref)
+      } catch {
+        console.warn("Could not queue share cleanup.")
+      }
+      await pageEvents.forget(key, undefined, ref)
+      await pageState.forget(key, undefined, ref)
     }
   },
   settings: {

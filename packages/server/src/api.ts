@@ -1,3 +1,4 @@
+import { ownerIdentity } from "./page-owner.ts"
 // Lasso's own actions: agents and their terminals, parked agents, bots and
 // their environments and MCP servers, machines, projects, models and
 // providers. Each is an `/api` route and an MCP tool of the same name
@@ -170,7 +171,8 @@ export interface ApiDeps {
   readonly terminals: Omit<TerminalDeps, "fleet" | "call" | "runProgram">
   readonly settings: Omit<SettingsDeps, "store" | "forgetPage">
   readonly forgetPage?: SettingsDeps["forgetPage"]
-  readonly forgetPageState?: (page: string) => Promise<void>
+  readonly resumePages?: (ref: string, page: string, address: string) => Promise<void>
+  readonly forgetPageState?: (page: string, ref?: string) => Promise<void>
   /** Names new agents and terminals; without one, only a gateway model can (no `claude -p`). */
   readonly naming?: Namer
   /** The browsers lasso keeps for agents and bots; none in tests that need none. */
@@ -976,9 +978,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   // Closing a tab forgets its queued events. Only deleting its owner also
   // removes the data that should survive reopening the same page.
-  const forgetOwner = async (page: string) => {
-    await deps.forgetPage?.(page)
-    await deps.forgetPageState?.(page)
+  const forgetOwner = async (page: string, ref?: string) => {
+    await deps.forgetPage?.(page, undefined, ref)
+    await deps.forgetPageState?.(page, ref)
   }
 
   return [
@@ -2173,7 +2175,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const found = find(agent, machine)
         const closed = await close(found, folder === "delete")
         await projects.release(found.address)
-        await forgetOwner(found.name ?? found.address.replaceAll("/", "~"))
+        await forgetOwner(found.name ?? found.address.replaceAll("/", "~"), ownerIdentity(found))
         await forgetGrants(gateway, found.address)
         return { ...closed, closed: found.address, title: agentEntry(found).title }
       },
@@ -2428,7 +2430,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           Object.assign(env, await gatewaySessionEnv(found.labels["lasso.model"], machine))
         }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
-        const labels = { ...resumedLabels(found.labels, found.createdMs) }
+        const labels: Record<string, string> = {
+          ...resumedLabels(found.labels, found.createdMs),
+          "lasso.shareOwner": ownerIdentity(found),
+        }
         const handed = await handAgent(
           machine,
           labels["lasso.browser"],
@@ -2480,6 +2485,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!ran.address) throw new ActionError("No terminal address returned")
         if (labels["lasso.harness"] !== "omp" && channels.entries.length > 0)
           confirmChannels(ran.address)
+        await deps.resumePages?.(
+          ownerIdentity(found),
+          terminal(ran.address)?.name ?? ran.address.replaceAll("/", "~"),
+          ran.address,
+        )
         if (ran.address !== found.address) {
           await bind(ran.address, selected)
           await projects.release(found.address)
@@ -2569,6 +2579,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           // seconds, it goes back on the parked list.
           if (!ran.address) throw new ActionError("No terminal address returned")
           const address = ran.address
+          if (labels["lasso.shareOwner"])
+            await deps.resumePages?.(
+              labels["lasso.shareOwner"],
+              terminal(address)?.name ?? address.replaceAll("/", "~"),
+              address,
+            )
           await bind(address, selected ?? undefined)
           if (channels.entries.length > 0) confirmChannels(address)
           setTimeout(() => {
@@ -2643,13 +2659,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ id }) => {
         const parked = (await deps.parked.list()).find((one) => one.id === Number(id))
         if (!(await deps.parked.forget(Number(id)))) throw new ActionError("not found", 404)
-        if (parked?.name && !parked.address) await forgetOwner(parked.name)
+        const ref = parked?.labels["lasso.shareOwner"]
+        if (parked?.name && !parked.address) await forgetOwner(parked.name, ref)
+        else if (ref && !parked?.address) await deps.forgetPageState?.("", ref)
         if (
           parked?.address &&
           !terminal(parked.address) &&
           (awaitingFleet.get(parked.address) ?? 0) <= parked.parkedMs
         ) {
-          await forgetOwner(parked.name ?? parked.address.replaceAll("/", "~"))
+          await forgetOwner(parked.name ?? parked.address.replaceAll("/", "~"), ref)
           awaitingFleet.delete(parked.address)
           await forgetGrants(gateway, parked.address)
         }
@@ -2702,7 +2720,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       input: S.Struct({ name: S.String }),
       run: async ({ name }) => {
         await bots.remove(name)
-        await forgetOwner(`bot:${name}`)
+        await forgetOwner(`bot:${name}`, `bot:${name}`)
         await gateway.registry.setPrincipal(`bot:${name}`, "default")
         return { ok: true }
       },

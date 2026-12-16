@@ -234,7 +234,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
             const owner = await ownerOf(session, terminal)
             const key = page.replace(/^p:/, "")
             await shares.checkOwner(owner.page, key, owner.identity)
-            if (!(await shares.remove(owner.page, key)))
+            if (!(await shares.remove(owner.page, key, owner.identity)))
               throw new ActionError(shareErrors.notShared)
             return { ok: true }
           },
@@ -283,6 +283,23 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("a folder page needs an index.html")
         const source = link ? { url: link } : { path: full }
         const revoke = await deps.store.tx(async () => {
+          if (owner.identity) {
+            await deps.store.run(
+              "INSERT INTO page_owners VALUES(?,?,?) ON CONFLICT DO NOTHING",
+              owner.page,
+              id,
+              owner.identity,
+            )
+            if (
+              !(await deps.store.get(
+                "SELECT 1 FROM page_owners WHERE page=? AND page_id=? AND owner_ref=?",
+                owner.page,
+                id,
+                owner.identity,
+              ))
+            )
+              throw new ActionError(shareErrors.other)
+          }
           const prior = (await readUiState(deps.store)).panes?.[owner.page]?.pages?.[id]
           const site =
             prior && "path" in prior && prior.path === full && prior.folder ? prior : undefined

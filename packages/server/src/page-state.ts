@@ -256,22 +256,18 @@ export class PageState {
     return { entries, omitted }
   }
 
-  async forget(page: string, id?: string) {
-    await this.db.run(
-      "DELETE FROM page_deletes WHERE page=? AND (?::text IS NULL OR page_id=?)",
-      page,
-      id,
-      id,
-    )
-    await this.db.run(
-      `WITH removed AS (DELETE FROM page_state WHERE page = ? AND (?::text IS NULL OR page_id = ?))
-      DELETE FROM page_state_revisions WHERE page = ? AND (?::text IS NULL OR page_id = ?)`,
-      page,
-      id,
-      id,
-      page,
-      id,
-      id,
-    )
+  async forget(page: string, id?: string, ref?: string) {
+    await this.db.tx(async () => {
+      for (const table of ["page_deletes", "page_state", "page_state_revisions", "page_owners"])
+        await this.db.run(
+          `DELETE FROM ${table} p WHERE page=? AND (?::text IS NULL OR page_id=?) AND (?::text IS NULL OR (NOT EXISTS(SELECT 1 FROM page_owners o WHERE o.page=p.page AND o.page_id=p.page_id AND o.owner_ref<>?) AND NOT EXISTS(SELECT 1 FROM shares s WHERE s.page=p.page AND s.page_id=p.page_id AND s.owner_ref<>?)))`,
+          page,
+          id,
+          id,
+          ref,
+          ref,
+          ref,
+        )
+    })
   }
 }

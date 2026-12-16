@@ -278,6 +278,7 @@ export class PageEvents implements PageEventSink {
       this.db.all<StoredEvent>(
         `WITH picked AS (
       SELECT ${columns} FROM page_events WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND seq > ? AND (?::text IS NULL OR state = ?)
+      AND (?::text IS NULL OR NOT EXISTS(SELECT 1 FROM page_owners o WHERE o.page=page_events.page AND o.page_id=page_events.page_id AND o.owner_ref<>?))
       AND (?::text IS NULL OR share_slug IS NULL OR EXISTS(SELECT 1 FROM shares WHERE slug=share_slug AND owner_ref=? AND status<>'deleting'))
       ORDER BY ${since === undefined ? "CASE WHEN state = 'held' THEN 0 ELSE 1 END, seq DESC" : "seq"} LIMIT ?),
       pulled AS (UPDATE page_events SET state='delivered',via='pull',until=0 WHERE seq IN (
@@ -291,6 +292,8 @@ export class PageEvents implements PageEventSink {
         state,
         ownerRef,
         ownerRef,
+        ownerRef,
+        ownerRef,
         Math.min(1000, Math.max(0, Math.floor(limit))),
         this.deps.push === false,
       ),
@@ -298,12 +301,14 @@ export class PageEvents implements PageEventSink {
     return rows.map(decode)
   }
 
-  async forget(page: string, id?: string): Promise<void> {
+  async forget(page: string, id?: string, ref?: string): Promise<void> {
     await this.db.run(
-      "DELETE FROM page_events e WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.page=e.page AND s.page_id=e.page_id AND s.status<>'deleting')",
+      "DELETE FROM page_events e WHERE page = ? AND (?::text IS NULL OR page_id = ?) AND (?::text IS NULL OR NOT EXISTS (SELECT 1 FROM page_owners o WHERE o.page=e.page AND o.page_id=e.page_id AND o.owner_ref<>?)) AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.page=e.page AND s.page_id=e.page_id AND s.status<>'deleting')",
       page,
       id,
       id,
+      ref,
+      ref,
     )
   }
 

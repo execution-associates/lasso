@@ -374,7 +374,38 @@ const writeUiState = async (store: Db, next: UiState): Promise<void> => {
   )
 }
 
-type ForgetPage = (page: string, id?: string) => Promise<void>
+export async function movePageTab(
+  store: Db,
+  from: string,
+  page: string,
+  id: string,
+  address: string,
+) {
+  const now = await readUiState(store),
+    pane = now.panes?.[from],
+    opened = pane?.pages?.[id]
+  if (!pane || !opened) return
+  const pages = { ...pane.pages }
+  delete pages[id]
+  const tabs = (pane.tabs ?? []).filter((t) => t !== `p:${id}`)
+  const { selected, ...rest } = pane
+  await writeUiState(store, {
+    ...now,
+    panes: {
+      ...now.panes,
+      [from]: {
+        ...rest,
+        pages,
+        tabs,
+        ...(selected && tabs.includes(selected) ? { selected } : {}),
+      },
+    },
+  })
+  revokePageToken(store, from, id)
+  await keepOpenedPage(store, page, id, { ...opened, address })
+}
+
+type ForgetPage = (page: string, id?: string, ownerRef?: string) => Promise<void>
 
 // Closing a tab and evicting one at the pane limit both retire its event queue.
 async function forgetClosed(store: Db, before: UiState, after: UiState, forget?: ForgetPage) {
