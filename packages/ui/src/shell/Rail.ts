@@ -763,17 +763,19 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
     .attr("aria-current", here ? "page" : undefined)
     .children(Icon(h, "now"))
 
-const DocsLink = (h: Html.H<AppMessage>, place: Place, strip = false) => {
+/** In the Library, its button returns to the page it was opened from, as the gear does. */
+const DocsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place, strip = false) => {
   const here = place.kind === "docs" || place.kind === "doc"
+  const label = here ? "Close the Library" : "Library"
   return h.a
     .class(
       "rail-docs inline-flex h-control flex-none items-center justify-center gap-2 rounded-control text-13 font-medium no-underline",
       strip ? "w-control" : "px-2",
       here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
     )
-    .attr("href", href(docsRoute))
-    .attr("aria-label", "Library")
-    .attr("title", "Library")
+    .attr("href", href(here ? (model.beforeLibrary ?? nowRoute) : docsRoute))
+    .attr("aria-label", label)
+    .attr("title", label)
     .attr("aria-current", here ? "page" : undefined)
     .children(Icon(h, "library"), !strip && "Library")
 }
@@ -892,7 +894,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         .children(
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
-          DocsLink(h, place),
+          DocsLink(h, model, place),
           h.span.class("flex-1").attr("aria-hidden", "true"),
           SettingsLink(h, model, place),
           NewMenuButton(h, model.tip, "rail"),
@@ -1002,7 +1004,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .attr("aria-label", "Lasso")
     .children(
       NowLink(h, needs, place.kind === "now"),
-      DocsLink(h, place, true),
+      DocsLink(h, model, place, true),
       pinned.length > 0 &&
         h.div
           .class(

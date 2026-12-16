@@ -980,6 +980,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   narrow: false,
   railOpen: true,
   beforeSettings: null,
+  beforeLibrary: null,
   atLeast1440: false,
   atLeast1248: false,
   atLeast1024: true,
@@ -1675,6 +1676,11 @@ export const App = Html.component({
               : placeOf(model.route).kind === "settings"
                 ? model.beforeSettings
                 : model.route,
+          beforeLibrary: !isLibrary(place)
+            ? null
+            : isLibrary(placeOf(model.route))
+              ? model.beforeLibrary
+              : model.route,
           menu: null,
           palette: false,
           help: false,
@@ -5293,6 +5299,10 @@ export const App = Html.component({
 })
 
 /** Where a pane's page is: its agent's or its bot's route, while it is there. */
+/** The Library's index or one of its documents. */
+const isLibrary = (place: { readonly kind: string }) =>
+  place.kind === "docs" || place.kind === "doc"
+
 const libraryPageRoute = (model: AppModel, page: string): AppRoute | null => {
   if (hostOf(model.world, page) === undefined) return null
   return page.startsWith("bot:") ? botRoute(page.slice(4)) : agentRoute(page)
