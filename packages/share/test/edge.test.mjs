@@ -800,3 +800,16 @@ test("the request ledger evicts the oldest address and an expired device cannot 
     false,
   )
 })
+
+test("large documents preserve the doctype, split UTF-8 and streamed tail", async (t) => {
+  const x = await local(t),
+    { base } = await x.setup("big")
+  const start = "<!doctype html><html><head>",
+    tail = "x".repeat(65535 - start.length) + "界" + "a".repeat(3 * 1024 * 1024)
+  await x.publish("big", { "index.html": start + tail })
+  const ws = await x.guest(base, await x.login("big")),
+    hello = await ws.next("hello")
+  const html = await (await x.fetch(base + "_p/" + hello.token + "/index.html")).text()
+  assert.ok(html.startsWith(start + "<script>"))
+  assert.ok(html.endsWith(tail))
+})

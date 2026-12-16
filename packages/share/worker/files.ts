@@ -308,15 +308,56 @@ export class Files {
         )
       return new Response(object.body, { headers, status: range ? 206 : 200 })
     }
-    const content = new Uint8Array(await object.arrayBuffer())
+    const secret = await this.bridgeSecret(token!, session ?? "")
     return new Response(
-      inject(
-        content,
+      injectStream(
+        object.body,
         live.events,
         viewer ? store.entries(viewer.id) : { entries: [], omitted: [] },
-        await this.bridgeSecret(token!, session ?? ""),
+        secret,
       ),
       { headers },
     )
   }
+}
+
+// Read through the opening tags only. Leave incomplete UTF-8 at the cut in the raw tail.
+function injectStream(
+  body: ReadableStream<Uint8Array>,
+  ...args: Parameters<typeof inject> extends [unknown, ...infer T] ? T : never
+) {
+  const reader = body.getReader()
+  let first = true
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!first) {
+        const part = await reader.read()
+        if (part.done) controller.close()
+        else controller.enqueue(part.value)
+        return
+      }
+      first = false
+      const head = new Uint8Array(65536)
+      let n = 0,
+        tail: Uint8Array | undefined
+      while (n < head.length) {
+        const part = await reader.read()
+        if (part.done) break
+        const take = Math.min(head.length - n, part.value.length)
+        head.set(part.value.subarray(0, take), n)
+        n += take
+        if (take < part.value.length) tail = part.value.subarray(take)
+      }
+      let end = n
+      if (n === head.length) {
+        do {
+          end--
+        } while (end > 0 && (head[end]! & 192) === 128)
+      }
+      controller.enqueue(new TextEncoder().encode(inject(head.subarray(0, end), ...args)))
+      if (end < n) controller.enqueue(head.subarray(end, n))
+      if (tail) controller.enqueue(tail)
+    },
+    cancel: (reason) => reader.cancel(reason),
+  })
 }
