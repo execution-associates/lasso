@@ -32,6 +32,7 @@ import * as Alchemy from "alchemy"
 import { adopt } from "alchemy/AdoptPolicy"
 import * as RemovalPolicy from "alchemy/RemovalPolicy"
 import * as Output from "alchemy/Output"
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
@@ -186,25 +187,26 @@ const machine = (runtime?: {
       triggers: [installDir],
     })
 
-    if (DATABASE) yield* IsbDatabase("Database", { host, ...DATABASE })
-    const fixed: Record<string, string> = DATABASE
-      ? {
-          LASSO_DATABASE_URL: `postgresql://${DATABASE.user}@127.0.0.1:${DATABASE.port}/${DATABASE.database}`,
-        }
-      : {}
-    const env = envLines(fixed)
-    // The runtime token is made in this deploy: its line is added once it exists.
-    const content = runtime
-      ? Output.map(
-          runtime.token,
-          (token) =>
-            envLines({
-              ...fixed,
-              LASSO_CLOUDFLARE_API_TOKEN: Redacted.value(token),
-              LASSO_CLOUDFLARE_ACCOUNT_ID: runtime.accountId,
-            }).content,
-        )
-      : env.content
+    // The env file waits on the database (its url) and on the runtime token, so
+    // a database that is refused changes nothing after it.
+    const database = DATABASE ? yield* IsbDatabase("Database", { host, ...DATABASE }) : undefined
+    const env = envLines()
+    const content = Output.map(
+      Output.all(
+        database ? database.url : Output.literal(undefined),
+        runtime ? runtime.token : Output.literal(undefined),
+      ),
+      ([url, token]: [string | undefined, Redacted.Redacted<string> | undefined]) =>
+        envLines({
+          ...(url ? { LASSO_DATABASE_URL: url } : {}),
+          ...(token && runtime
+            ? {
+                LASSO_CLOUDFLARE_API_TOKEN: Redacted.value(token),
+                LASSO_CLOUDFLARE_ACCOUNT_ID: runtime.accountId,
+              }
+            : {}),
+        }).content,
+    )
     const envFile = yield* Host.File("Env", {
       host,
       path: "/etc/lasso.env",
@@ -219,16 +221,19 @@ const machine = (runtime?: {
       Host.SystemdUnit(`Unit-${name}`, {
         host,
         name: `${name}.service`,
-        content: unit(source, name),
+        content: unit(required("LASSO_UNITS"), name),
         restartOn: restartOn as Array<string>,
       }).pipe(adopt(true))
     yield* service("lasso", [lasso.sha256, mod.tree, envFile.sha256])
+    // The tap and the gateway run the same binary, installed first (its path,
+    // which never changes, orders them after it without restarting them).
     // The tap carries every running agent's traffic: restarted only when its own code changed.
     yield* service("lasso-tap", [
+      lasso.path,
       sha("packages/server/src/tap.ts", "packages/server/src/tap-proxy.ts"),
     ])
     // The model gateway: only when what it runs (its bundle) or its environment changed.
-    yield* service("lasso-llm", [sha("dist/llm-service.js"), envFile.sha256])
+    yield* service("lasso-llm", [lasso.path, sha("dist/llm-service.js"), envFile.sha256])
 
     return { lasso: lasso.sha256, mod: mod.tree, env: env.keys }
   })
@@ -237,8 +242,9 @@ export default Alchemy.Stack(
   "LassoNext",
   {
     providers: Layer.mergeAll(Cloudflare.providers(), Lasso.providers(), Host.providers()),
-    // Local state, in the host-only copy scripts/alchemy.sh runs this from.
-    state: Alchemy.localState(),
+    // Local state, in the host-only copy scripts/alchemy.sh runs this from,
+    // its secrets (the env file's content) encrypted with ALCHEMY_STATE_PASSPHRASE.
+    state: Alchemy.localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
   },
   Effect.gen(function* () {
     const cf = yield* cloudflare

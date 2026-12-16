@@ -14,22 +14,6 @@ source scripts/lib/sandbox.sh
 source scripts/lib/deploy-lock.sh
 source scripts/lib/verified.sh
 
-dest="${LASSO_INSTALL_DIR:-$HOME/.local/share/lasso}"
-
-# Wraps deploy outside the wrap lock, so an older release's deploy can run
-# after a newer one installed; the newer one already holds it. Checked before
-# the build and again under the deploy lock. LASSO_DEPLOY_ALLOW_DOWNGRADE=1
-# installs an older version on purpose.
-newer_installed() {
-  [ "${LASSO_DEPLOY_ALLOW_DOWNGRADE:-}" = 1 ] && return 1
-  local version installed
-  version=$(jq -r .version package.json)
-  installed=$("$dest/lasso" --version 2>/dev/null || true)
-  [ -n "$installed" ] && [ "$installed" != "$version" ] &&
-    [ "$(printf '%s\n%s\n' "$installed" "$version" | sort -V | tail -1)" = "$installed" ] || return 1
-  echo "deploy: NOT INSTALLED: lasso $installed is installed, newer than $version (LASSO_DEPLOY_ALLOW_DOWNGRADE=1 installs it anyway)" >&2
-}
-if newer_installed; then exit 0; fi
 
 # The typechecks and the tests are skipped for a tree `mise run verify` has
 # already passed, and run here for any other.
@@ -67,7 +51,9 @@ isb exec dev -- bash -lc '
 
 # One install at a time on this host. The build above is this checkout's own.
 if [[ $action == plan ]]; then exec scripts/alchemy.sh plan; fi
+# One deploy at a time on this host, held through Alchemy's run. Alchemy
+# installs nothing older than what the machine runs (NOT INSTALLED): wraps
+# deploy outside the wrap lock, so an older release's deploy can come after a
+# newer one's.
 deploy_lock
-if newer_installed; then exit 0; fi
 LASSO_DEPLOY_YES=1 scripts/alchemy.sh deploy
-systemctl is-active lasso

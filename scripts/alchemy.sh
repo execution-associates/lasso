@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # Runs Alchemy (infra/alchemy.run.ts) on the host: it reaches the machine lasso
 # runs on over ssh, with sudo where root is needed, so it never runs in a
-# sandbox. Nor do its packages come from one: infra/ is copied to a folder only
-# this user writes (~/.local/share/lasso-infra/stack, where its state lives
-# too), and its packages are installed there from infra/bun.lock, frozen, with
-# no install scripts, by a pinned bun. The checkout is mounted into its
-# sandbox, so nothing the sandbox can write runs here.
+# sandbox. Nor does anything a sandbox can write run here with that power: the
+# checkout is mounted into its sandbox, so the stack and the unit templates are
+# taken from git (`git archive HEAD`, the object store the sandbox does not
+# mount), never the working tree, into ~/.local/share/lasso-infra/stack (where
+# its state lives, encrypted), and its packages are installed there from
+# bun.lock, frozen, with no install scripts, by a pinned bun. An edit to infra/
+# deploys once it is committed.
 #
 #   scripts/alchemy.sh plan
 #   scripts/alchemy.sh deploy [--yes]
 #
-# What it installs is this checkout's dist/, built beforehand (scripts/deploy.sh
-# builds and then deploys). This install's settings come from deploy.env; see
-# deploy.env.example. op:// references in it are resolved with `op run`.
+# What it installs is this checkout's dist/ and mod/, built beforehand
+# (scripts/deploy.sh builds and then deploys), and never a lasso older than the
+# one the machine runs (LASSO_DEPLOY_ALLOW_DOWNGRADE=1 does anyway). This
+# install's settings come from deploy.env; see deploy.env.example. op://
+# references in it are resolved with `op run`.
 #
 # Alchemy's own exit status is this script's. A deploy that has changes asks
 # for approval; where nobody can answer (no terminal) Alchemy stops, changes
@@ -23,24 +27,56 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/deploy-env.sh
 source scripts/lib/deploy-lock.sh
-need LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
+need LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN \
+  ALCHEMY_STATE_PASSPHRASE LASSO_ENV_KEYS
 export ALCHEMY_STAGE=${ALCHEMY_STAGE:-prod}
 export LASSO_SOURCE=$PWD
 BUN_VERSION=1.4.4
+action=${1:-}
 
-stage=${LASSO_INFRA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/lasso-infra}/stack
+infra=${LASSO_INFRA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/lasso-infra}
+stage=$infra/stack
+export LASSO_UNITS=$stage/units
+
+# The machine and where lasso is installed there, as the stack reads them (infra/src/settings.ts).
+target=${LASSO_HOST:-127.0.0.1}
+key=${LASSO_SSH_KEY:-$HOME/.ssh/alchemy_localhost}
+key=${key/#\~/$HOME}
+dest=${LASSO_INSTALL_DIR:-${LASSO_HOST_HOME:-$HOME}/.local/share/lasso}
+
+# One run at a time on this host, plans too: every checkout stages into the same folder.
+deploy_lock
+
 mkdir -p "$stage"
-chmod 700 "$(dirname "$stage")"
+chmod 700 "$infra"
+# The state a deploy from the sandbox kept in the checkout, carried over once.
+if [[ ! -d $stage/.alchemy/state && -d infra/.alchemy/state ]]; then
+  mkdir -p "$stage/.alchemy"
+  cp -a infra/.alchemy/state "$stage/.alchemy/"
+  echo "alchemy.sh: carried infra/.alchemy/state over to $stage" >&2
+fi
+export_dir=$(mktemp -d "$infra/export.XXXXXX")
+trap 'rm -rf "$export_dir"' EXIT
+git archive HEAD infra deploy/host | tar -x -C "$export_dir"
 # The stack's own files; its packages and state stay where they are.
-rsync -a --delete --exclude node_modules --exclude .alchemy infra/ "$stage/"
-
-# One deploy at a time on this host.
-if [[ ${1:-} == deploy ]]; then deploy_lock; fi
-
+rsync -a --delete --exclude node_modules --exclude .alchemy --exclude units "$export_dir/infra/" "$stage/"
+rsync -a --delete "$export_dir/deploy/host/" "$LASSO_UNITS/"
 (cd "$stage" && mise exec "bun@$BUN_VERSION" -- bun install --frozen-lockfile --ignore-scripts >/dev/null)
 
+# Never an older lasso over a newer one, on the machine the stack deploys to.
+if [[ $action == deploy && ${LASSO_DEPLOY_ALLOW_DOWNGRADE:-} != 1 ]]; then
+  version=$(dist/lasso --version)
+  installed=$(ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$key" ${LASSO_SSH_PORT:+-p "$LASSO_SSH_PORT"} \
+    "${LASSO_HOST_USER:-$(id -un)}@$target" "$(printf '%q' "$dest/lasso") --version" 2>/dev/null || true)
+  if [[ -n $installed && $installed != "$version" &&
+    $(printf '%s\n%s\n' "$installed" "$version" | sort -V | tail -1) == "$installed" ]]; then
+    echo "deploy: NOT INSTALLED: lasso $installed is installed on $target, newer than $version (LASSO_DEPLOY_ALLOW_DOWNGRADE=1 installs it anyway)" >&2
+    exit 0
+  fi
+fi
+
 args=("$@")
-if [[ ${1:-} == deploy && " ${args[*]} " != *" --yes "* && " ${args[*]} " != *" -y "* ]] &&
+if [[ $action == deploy && " ${args[*]} " != *" --yes "* && " ${args[*]} " != *" -y "* ]] &&
   [[ ${CI:-} == true || ${CI:-} == 1 || ${LASSO_DEPLOY_YES:-} == 1 ]]; then
   args+=(--yes)
 fi
@@ -60,7 +96,7 @@ fi
 # Elsewhere its output is read for the one refusal that would otherwise pass
 # for success.
 out=$(mktemp)
-trap 'rm -f "$out"' EXIT
+trap 'rm -f "$out"; rm -rf "$export_dir"' EXIT
 set +e
 "${run[@]}" 8>&- 2>&1 | tee "$out"
 status=${PIPESTATUS[0]}

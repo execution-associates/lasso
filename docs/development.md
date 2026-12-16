@@ -458,9 +458,9 @@ granted to each caller.
   directory into place. Other sessions may still use earlier digests. If the
   check or transfer fails, sessions on that machine start without the flag
   for three minutes before lasso retries.
-- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
-  sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
-- `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
+- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run on the host
+  (`alchemy.run.ts`; Deploying).
+- `deploy/host`: lasso's systemd units, which the stack renders and installs.
 - `docs/spikes`: measurements behind decisions.
 
 ## Scheduled commands
@@ -1076,11 +1076,15 @@ what a deploy would change; `mise run deploy` applies the stack with whatever
 `dist/` holds.
 
 `scripts/alchemy.sh` runs Alchemy on the host, never in a sandbox, since it
-reaches the machine over ssh and does root's work with `sudo -n`. Nor do its
-packages come from one: `infra/` is copied to
-`~/.local/share/lasso-infra/stack` (this user's only; the stack's state is
-there too), its packages installed there from `infra/bun.lock`, frozen and with
-no install scripts, by a pinned bun. Its exit status is Alchemy's; a plan with
+reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
+sandbox can write runs with that power: the checkout is mounted into its
+sandbox, so the stack and the unit templates are taken from git (`git archive
+HEAD infra deploy/host`; the object store is not mounted) into
+`~/.local/share/lasso-infra/stack`, this user's only, and an edit to `infra/`
+deploys once it is committed. Its packages are installed there from
+`infra/bun.lock`, frozen and with no install scripts, by a pinned bun. The
+stack's state is there too, its secrets (the env file's content) encrypted with
+`ALCHEMY_STATE_PASSPHRASE`. Every run takes the host's deploy lock, plans too. Its exit status is Alchemy's; a plan with
 changes waits for approval, and with no terminal Alchemy changes nothing and
 the task fails (status 3); `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves
 it up front. The stack holds:

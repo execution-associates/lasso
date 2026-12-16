@@ -104,16 +104,10 @@ export const IsbDatabaseProvider = () =>
   Provider.succeed(
     IsbDatabase,
     IsbDatabase.Provider.of({
-      diff: ({ news, olds, output }) =>
-        Effect.sync(() => {
-          if (!isResolved(news) || output === undefined || olds === undefined) return undefined
-          const { host: _a, ...was } = olds
-          const { host: _b, ...now } = news
-          return JSON.stringify(was) === JSON.stringify(now) &&
-            Host.hostKey(olds.host) === Host.hostKey(news.host)
-            ? ({ action: "noop" } as const)
-            : ({ action: "update" } as const)
-        }),
+      // Every deploy: whether it is there, set up as declared, and its password
+      // in ~/.pgpass is the host's to say, and a lost line is put back.
+      diff: ({ news }) =>
+        Effect.sync(() => (isResolved(news) ? ({ action: "update" } as const) : undefined)),
 
       // Whether it exists is the host's isb to say, at the next reconcile:
       // that adopts it as it is, or refuses one set up otherwise.

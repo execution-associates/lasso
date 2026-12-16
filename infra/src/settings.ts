@@ -36,24 +36,27 @@ export const installDir = optional("LASSO_INSTALL_DIR") ?? `${account.home}/.loc
 
 /**
  * /etc/lasso.env's lines, in the order LASSO_ENV_KEYS gives, each from
- * `LASSO_ENV_<NAME>`. A name in LASSO_ENV_SECRETS is kept Redacted, so the
- * file's content is never in state or a log. `overrides` (the database's url)
- * take the place of their names' values.
+ * `LASSO_ENV_<NAME>`. The content is always Redacted (a secret among them is
+ * one), so Alchemy's state keeps it only encrypted. `overrides` (the
+ * database's url, the runtime token) take the place of their names' values.
  */
 export const envLines = (overrides: Record<string, string> = {}) => {
   const keys = (optional("LASSO_ENV_KEYS") ?? "").split(/[\s,]+/).filter((one) => one !== "")
-  const secrets = new Set(
-    (optional("LASSO_ENV_SECRETS") ?? "").split(/[\s,]+/).filter((one) => one !== ""),
-  )
+  // An empty list would write an /etc/lasso.env without where lasso listens or its database.
+  if (keys.length === 0)
+    throw new Error("LASSO_ENV_KEYS is not set: it names /etc/lasso.env's lines (deploy.env.example)")
   for (const name of Object.keys(overrides)) if (!keys.includes(name)) keys.push(name)
   const text = keys
     .map((name) => {
+      if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) throw new Error(`${name} is not an environment variable name`)
       const value = overrides[name] ?? process.env[`LASSO_ENV_${name}`]
-      if (value === undefined)
-        throw new Error(`LASSO_ENV_${name} is not set, and LASSO_ENV_KEYS names ${name}`)
-      if (/[\r\n]/.test(value)) throw new Error(`LASSO_ENV_${name} spans lines`)
+      if (value === undefined) throw new Error(`LASSO_ENV_${name} is not set, and LASSO_ENV_KEYS names ${name}`)
+      // systemd's EnvironmentFile would read these as something else: a line
+      // continued, quotes taken away, spaces trimmed.
+      if (/[\r\n\\]/.test(value) || /^\s|\s$/.test(value) || /^["']/.test(value))
+        throw new Error(`LASSO_ENV_${name} has a newline, a backslash, edge spaces or a leading quote`)
       return `${name}=${value}\n`
     })
     .join("")
-  return { keys, content: keys.some((name) => secrets.has(name)) ? Redacted.make(text) : text }
+  return { keys, content: Redacted.make(text) }
 }
