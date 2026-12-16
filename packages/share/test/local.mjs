@@ -164,9 +164,9 @@ export async function socket(promise) {
     queue,
     send: (m) => ws.send(JSON.stringify({ lasso: 1, ...m })),
     close: () => ws.close(),
-    next: (type) =>
+    next: (type, match = () => true) =>
       until(() => {
-        const i = queue.findIndex((m) => m.type === type)
+        const i = queue.findIndex((m) => m.type === type && match(m))
         return i < 0 ? null : queue.splice(i, 1)[0]
       }),
   }
