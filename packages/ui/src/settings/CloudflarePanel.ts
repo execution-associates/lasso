@@ -17,6 +17,7 @@ const Report = Schema.Struct({
 })
 const Row = Schema.Struct({
   page: S,
+  doc: Schema.optionalKey(S),
   id: S,
   slug: S,
   title: Schema.optionalKey(Schema.NullOr(S)),
@@ -43,7 +44,7 @@ export const CloudflareMessage = UiSchema.TaggedEnum({
 const M = CloudflareMessage
 export const Run = Command.make(
   "cloudflare/account",
-  { args: { action: S, id: S, label: S, token: S, host: S } },
+  { args: { action: S, id: S, label: S, token: S, host: S, doc: Schema.optionalKey(S) } },
   (args) =>
     Effect.promise(async () => {
       try {
@@ -52,7 +53,7 @@ export const Run = Command.make(
             args.action === "unshare" || args.action === "forget"
               ? await request("POST", "/api/shares", {
                   action: args.action === "unshare" ? "remove" : "forget",
-                  page: args.label,
+                  ...(args.doc ? { doc: args.doc } : { page: args.label }),
                   id: args.id,
                   slug: args.host,
                 })
@@ -186,15 +187,17 @@ export const CloudflarePanel = Html.component({
       }),
     Submit: ($, { action, id, host }) => {
       if ($.model.busy) return $.model
+      const share =
+        action === "unshare" || action === "forget"
+          ? $.model.all.find((s) => s.slug === host)
+          : undefined
       return $.evolve({ busy: action + (host ?? id ?? ""), error: "" }).run(
         Run.make({
           action,
           id: id ?? $.model.id,
           host: host ?? "",
-          label:
-            action === "unshare" || action === "forget"
-              ? ($.model.all.find((s) => s.slug === host)?.page ?? "")
-              : $.model.label,
+          label: share ? (share.doc ? "" : share.page) : $.model.label,
+          ...(share?.doc ? { doc: share.doc } : {}),
           token: action === "find" || action === "save" ? $.model.token : "",
         }),
       )
@@ -205,7 +208,7 @@ export const CloudflarePanel = Html.component({
       h,
       Panel(
         h,
-        { title: "Cloudflare", description: "Accounts for shared Pages and Access." },
+        { title: "Cloudflare", description: "Accounts for Access and sharing." },
         m.error &&
           h.p.class("text-13 text-bad").attr("role", "alert").children(shareErrorText(m.error)),
         ...m.warnings.map((warning) =>
@@ -317,7 +320,7 @@ export const CloudflarePanel = Html.component({
       Panel(
         h,
         {
-          title: "Shared Pages",
+          title: "Shared Pages and Docs",
           actions: [
             Button(h, { kind: "quiet", label: "Refresh", pending: m.busy === "load" })
               .disabled(!!m.busy)
@@ -327,7 +330,7 @@ export const CloudflarePanel = Html.component({
         m.local !== null &&
           !m.all.length &&
           !m.busy &&
-          h.p.class("text-13 text-muted").children("No shared Pages."),
+          h.p.class("text-13 text-muted").children("No shared Pages or Docs."),
         ...m.all.map((r) =>
           h.div
             .key(r.slug)
@@ -341,7 +344,7 @@ export const CloudflarePanel = Html.component({
                     .children(
                       r.title?.trim() || r.path?.split("/").filter(Boolean).at(-1) || r.url,
                       " · ",
-                      r.page,
+                      r.doc ? "Doc" : r.page,
                     ),
                   h.a
                     .class("text-accent hover:underline")
@@ -363,7 +366,9 @@ export const CloudflarePanel = Html.component({
                     h.p
                       .class("text-bad")
                       .children(
-                        "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
+                        r.doc
+                          ? "Forgetting stops retries. The Doc and guest access may remain at Cloudflare."
+                          : "Forgetting stops retries. The Page, files and guest access may remain at Cloudflare.",
                       ),
                 ),
               r.status === "deleting" &&
@@ -380,7 +385,7 @@ export const CloudflarePanel = Html.component({
               Button(h, {
                 kind: "danger",
                 label: "Unshare",
-                ariaLabel: `Unshare ${r.title || r.url} (${r.page})`,
+                ariaLabel: `Unshare ${r.title || r.url} (${r.doc ? "Doc" : r.page})`,
                 pending: m.busy === "unshare" + r.slug,
               })
                 .disabled(!!m.busy || r.status === "deleting")

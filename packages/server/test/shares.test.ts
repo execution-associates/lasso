@@ -1,6 +1,6 @@
 import { pageActions } from "../src/pages.ts"
 import { Files } from "../src/files.ts"
-import { test, expect } from "bun:test"
+import { afterEach, test, expect } from "bun:test"
 import { join } from "node:path"
 import { writeFileSync } from "node:fs"
 import { shareRoute } from "../src/api-shares.ts"
@@ -10,7 +10,8 @@ import { setup } from "../src/share-setup.ts"
 import { pageEventsConfig } from "../src/pages.ts"
 import { EventDelivery } from "../src/event-delivery.ts"
 import { pageEventProvider } from "../src/page-events.ts"
-import { fixture, harness, wait, tls, host, email, cleanups } from "./share-fixture.ts"
+import { closeShares, fixture, harness, wait, tls, host, email, cleanups } from "./share-fixture.ts"
+afterEach(closeShares)
 const unexpectedRefresh = () => {
   throw Error("unexpected refresh")
 }

@@ -9,6 +9,7 @@ async function bundle(entry: string, define: Record<string, string> = {}) {
     entrypoints: [entry],
     format: entry.startsWith("shell") ? "iife" : "esm",
     target: "browser",
+    minify: entry === "shell/doc-entry.ts",
     external: ["cloudflare:workers"],
     define,
   })
@@ -18,7 +19,12 @@ async function bundle(entry: string, define: Record<string, string> = {}) {
 }
 const script = await bundle("shell/index.ts")
 const html = await Bun.file("shell/index.html").text()
+const editor = await bundle("shell/doc-entry.ts", { "process.env.NODE_ENV": '"production"' })
+const paper = await Bun.file("../ui/src/docs/DocPage.css").text()
 const worker = await bundle("worker/index.ts", {
+  DOC_JS: JSON.stringify(editor.replace(/<\/script/gi, "<\\/script")),
+  DOC_CSS: JSON.stringify(paper + "\n" + (await Bun.file("shell/doc.css").text())),
+  DOC_HTML: JSON.stringify(await Bun.file("shell/doc.html").text()),
   SHELL_JS: JSON.stringify(script),
   SHELL_HTML: JSON.stringify(html),
   CONTENT_TYPES: JSON.stringify(types),

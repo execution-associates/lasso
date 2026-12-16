@@ -12,6 +12,8 @@
 
 @import "tailwindcss";
 @import "./surfaces.css";
+@import "./docs/DocPage.css";
+@import "./docs/DocsIndex.css";
 
 @theme inline {
   /* Only the scale: no default palette, sizes, radii or spacing multiplier. */

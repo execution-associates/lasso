@@ -34,3 +34,50 @@ State values use up to 256 KiB. Quotas include UTF-8 key bytes. Shared state all
 Each viewer can send 60 events, 300 state writes and 900 state reads per rolling minute. Anonymous traffic also has ceilings of 120 events, 600 writes and 1,800 reads per address and 300 events, 2,400 writes and 7,200 reads per share per minute. Link requests allow five per address and per email per hour, with two reserved for returning browsers. The share retains up to 1,024 address buckets. IPv6 addresses share a /64 bucket.
 
 The limit is 256 open guest sockets per share and eight per viewer. Anonymous viewers get up to 192 sockets and 16 per address. At capacity the idlest eligible anonymous connection yields its place. Close codes are 4000 for replacement, 4001 for sign-in, 4002 for an unpublished share, 4003 for capacity and 4004 to renew public access. Capacity and transport interruptions retry with backoff.
+
+## Doc protocol
+
+Set `kind` to `doc` on `access`. The object answers a Doc's `access` with JSON
+`{protocol}`, the Doc protocol version (`docShareProtocol` in `@lasso/docs`). Lasso
+invites people and reports a Doc share live only after its Worker reports the version built
+into lasso. A slug keeps its kind. Docs use the same invitations,
+path-scoped HttpOnly cookies and management requests as Pages. They have no file manifest,
+Page bridge or event channel. The trusted shell opens `doc` relative to the share base.
+The upgrade requires the share origin. A sandboxed Page has an opaque origin. Each editor
+tab adds `?origin=<id>` (8 to 64 letters, digits and hyphens), its own name for the room;
+without one the socket gets a random origin.
+
+The guest receives JSON `hello` with `level`, `name` and `title`, `status` with `offline`
+and `paused`, then a full Yjs update when available. Byte 0 starts a Yjs v1 update and
+byte 1 starts an awareness frame. Each `received` (with the edit's `id`) retires one
+browser edit in order. The browser retries only its own outstanding frames. Close 4403 ends
+access. A refusal is settled after the queue is replayed on the confirmed state, so edits
+that built on a refused one are refused too. Each tab with a refused edit gets
+`{type:"refused",ids}` naming its received edits that were dropped, then close 4400, and
+discards its outstanding frames for a fresh replica; the editor keeps that tab's text to
+copy. Every other tab, including the same guest's other tabs, gets close 1013, which
+preserves pending edits for retry. Close 1013 also follows a revocation, a full queue,
+typing faster than 40 edits a second after a burst of 256 (counted per guest email), and a
+lasso snapshot that lacks something guests were already sent.
+
+Guests see another guest's cursor named by email only on a people-only Doc. On a public
+Doc every guest cursor carries `Guest <n>`, a number tied to the socket; the signed link
+still carries the email.
+
+A guest writes only under Yjs client IDs it introduced, each from that ID's current clock.
+The object keeps the client-to-email binding in SQLite, and lasso keeps its own and also
+protects the IDs of the owner's open editors. An update wholly known already is a replay
+and succeeds as a no-op. Cursor frames are coalesced per socket to the latest one every
+40 ms. When a guest socket that sent a cursor closes, the object forwards a null state for
+its peer so lasso and the other guests drop it.
+
+On the signed link, `doc` carries the tagged frame as base64 `data`. Lasso starts with
+`snapshot:true`. The object stamps `email` and `level` and assigns an `id` to each edit.
+Awareness also carries `peer` and `clock`. The object stores a confirmed checkpoint, the
+confirmed deltas since it (compacted at 127 deltas or 512 KiB) and an ordered SQLite queue. It pauses editing once the queue reaches 256 edits or 4 MiB, including
+the frame that crosses the threshold. One edit at a time awaits `docAck` with `id` and `ok`.
+Reconnect reapplies queued updates over lasso’s snapshot. Yjs makes duplicate delivery safe.
+A negative acknowledgement discards the refused edit, replays the queue and resyncs peers.
+A snapshot that lacks an insertion or deletion of the confirmed state (an owner edit lasso
+relayed and then lost in a crash) makes every guest take a fresh replica, so guests who
+received it and guests who join later never diverge.

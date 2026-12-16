@@ -230,8 +230,8 @@ const documentOf = (text: string, html: boolean) => {
 export interface ProseOptions<M> {
   /** README-style HTML is read as the Markdown it stands for (proseHtml.ts) instead of shown as text. */
   readonly html?: boolean
-  /** Where a picture's URL is fetched from; undefined leaves it as written. */
-  readonly image?: (url: string) => string | undefined
+  /** Where a picture's URL is fetched from; undefined leaves it as written, null shows only alt text. */
+  readonly image?: (url: string) => string | undefined | null
   /** A link drawn by the caller (one to another file, say); undefined draws it as a chat does. */
   readonly link?: (
     h: Html.H<M>,
@@ -305,12 +305,15 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
                   ),
               ),
           }),
-      Image: (inner, image) =>
-        inner.img
+      Image: (inner, image) => {
+        const src = options.image?.(image.url)
+        if (src === null) return inner.span.children(image.alt)
+        return inner.img
           .class("prose-img")
-          .attr("src", options.image?.(image.url) ?? image.url)
+          .attr("src", src ?? image.url)
           .attr("alt", image.alt)
-          .attr("loading", "lazy"),
+          .attr("loading", "lazy")
+      },
       Link: (inner, link, content) => {
         const own = options.link?.(inner as Html.H<M>, link.url, content)
         if (own !== undefined) return own as never

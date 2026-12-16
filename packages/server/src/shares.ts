@@ -1,4 +1,8 @@
+import type { DocStore } from "./docs.ts"
+import type { DocSockets } from "./docs-socket.ts"
+import { DocShareLink } from "./doc-share-link.ts"
 import { failure } from "./share-error.ts"
+import { docShareProtocol } from "@lasso/docs"
 import { shareErrors, shareErrorText } from "@lasso/protocol"
 import type { Db } from "@lasso/chat-server/pg"
 import type { PageState } from "./page-state.ts"
@@ -87,7 +91,12 @@ function metadata(value: string) {
   }
 }
 
+// Reserved outside the terminal and bot pane namespaces. Doc ownership survives the requesting agent.
+export const docScope = "@docs"
 export class Shares {
+  docs?: DocStore
+  docSockets?: DocSockets
+  private docLinks = new Map<string, DocShareLink>()
   private links = new Map<string, ShareLink>()
   private changes = new Map<string, { stamp: string; at: number }>()
   identity: (page: string) => string | undefined = (page) => page
@@ -132,10 +141,24 @@ export class Shares {
       if (this.pending.get(account) === promise) this.pending.delete(account)
     }
   }
+  // Only the process that writes Docs may change how one is shared. A dev
+  // server beside production shares its database but not its relay.
+  private writable(page: string) {
+    if (page === docScope && this.docs?.writer === false)
+      throw new ActionError(shareErrors.docsReadOnly)
+  }
   private row(page: string, id: string) {
     return this.db.get<Row>(select + " WHERE page=? AND page_id=?", page, id)
   }
   private async source(page: string, id: string): Promise<Source> {
+    if (page === docScope) {
+      const doc = await this.db.get<{ title: string }>(
+        "SELECT title FROM docs WHERE id=? AND deleted=0",
+        id,
+      )
+      if (!doc) throw new ActionError(shareErrors.doc)
+      return { title: doc.title, path: id }
+    }
     const opened = (await readUiState(this.db)).panes?.[page]?.pages?.[id]
     const saved = await this.db.get<{ source: string | null }>(
       "SELECT source FROM shares WHERE page=? AND page_id=?",
@@ -176,10 +199,11 @@ export class Shares {
     const owners = await this.owners?.()
     return (await this.db.all<Row>(select + " ORDER BY page,page_id")).map((r) => ({
       page: r.page,
+      ...(r.page === docScope ? { doc: r.id } : {}),
       id: r.id,
       slug: r.slug,
       title: titleOf(metadata(r.source), base(r)),
-      agentGone: !!owners && !owners.has(r.owner_ref),
+      agentGone: r.page !== docScope && !!owners && !owners.has(r.owner_ref),
       host: r.host,
       url: base(r),
       ...short(r),
@@ -191,6 +215,11 @@ export class Shares {
     }))
   }
   async availability(page: string, id: string) {
+    if (page === docScope)
+      return {
+        canShare: !!(await this.db.get("SELECT 1 FROM docs WHERE id=? AND deleted=0", id)),
+        folder: false,
+      }
     const owner = this.identity(page)
     const row = await this.row(page, id)
     const opened = (await readUiState(this.db)).panes?.[page]?.pages?.[id]
@@ -213,18 +242,22 @@ export class Shares {
     )
       throw new ActionError(shareErrors.other)
   }
-  async list(page: string, ref?: string) {
+  async list(page: string, ref?: string, doc?: string) {
     const short = await this.shortLinks()
     return Promise.all(
       (
         await this.db.all<Row>(
-          select + " WHERE page=? AND (?::text IS NULL OR owner_ref=?)",
+          select +
+            " WHERE page=? AND (?::text IS NULL OR owner_ref=?) AND (?::text IS NULL OR page_id=?)",
           page,
           ref,
           ref,
+          doc,
+          doc,
         )
       ).map(async (r) => ({
         id: r.id,
+        ...(r.page === docScope ? { doc: r.id } : {}),
         revision: r.revision,
         skipped: JSON.parse(r.skipped) as string[],
         ...config(r),
@@ -237,7 +270,7 @@ export class Shares {
           "SELECT coalesce(sum(coalesce(count,1)),0) AS n FROM page_events WHERE share_slug=? AND state='held' AND audience='anonymous'",
           r.slug,
         ))!.n,
-        viewers: this.links.get(r.slug)?.viewers ?? [],
+        viewers: this.links.get(r.slug)?.viewers ?? this.docLinks.get(r.slug)?.viewers ?? [],
         opened: (
           await this.db.all<{ email: string }>(
             "SELECT email FROM share_people WHERE slug=? AND opened=1 AND role IS NOT NULL",
@@ -307,14 +340,34 @@ export class Shares {
         ))
       )
         return
-      await this.access(r, edge, titleOf(source))
+      if (!(await this.access(r, edge, titleOf(source))) && r.page === docScope) {
+        // A Worker deployed before Docs accepts a Doc's access but serves only
+        // the Page shell. Upgrade lasso's own Worker (setup checks INSTALL_ID)
+        // and ask again. Page shares on it keep their storage through the update.
+        try {
+          await setup(
+            this.db,
+            this.accounts,
+            account,
+            r.host,
+            r.host.startsWith("share.") ? null : r.slug,
+          )
+        } catch (e) {
+          const known = failure(e)
+          throw Error(known === shareErrors.unknown ? shareErrors.workerOutdated : known)
+        }
+        if (!(await this.access(r, edge, titleOf(source)))) throw Error(shareErrors.workerOutdated)
+      }
       // A delete can overtake a slow first access request. Compensate for a late creation.
       if (!(await this.db.get("SELECT 1 FROM shares WHERE slug=? AND status<>'deleting'", slug))) {
         await edge.post("delete")
         return
       }
-      const stamp = await this.stamp(source)
-      const { version, skipped } = await publish(this.call, source, edge)
+      const doc = r.page === docScope
+      const stamp = doc ? digest(source.title) : await this.stamp(source)
+      const { version, skipped } = doc
+        ? { version: generation, skipped: [] }
+        : await publish(this.call, source, edge)
       await this.db.run(
         "UPDATE shares SET version=?,fingerprint=?,source=?,published_at=?,skipped=? WHERE slug=? AND generation=?",
         version,
@@ -327,16 +380,19 @@ export class Shares {
       )
     })
   }
+  /** True when the Worker confirms it speaks this lasso's Doc protocol. */
   private async access(r: Row, edge: Edge, title: string) {
     const { visibility, people, anonymousWrite } = config(r)
-    await edge.post("access", {
+    const reply = await edge.post<{ protocol?: unknown } | null>("access", {
       base: base(r),
+      ...(r.page === docScope ? { kind: "doc" } : {}),
       title,
       owner: "Lasso",
       visibility,
       people,
       anonymousWrite,
     })
+    return reply?.protocol === docShareProtocol
   }
   private async stamp(s: Source) {
     const host = s.host ?? null
@@ -358,12 +414,14 @@ export class Shares {
     approval?: Proposal,
     expected?: string | null,
   ) {
+    this.writable(page)
     const source = await this.source(page, id),
       old = await this.row(page, id),
       prior = old ? config(old) : undefined
     if (expected !== undefined && (old?.revision ?? null) !== expected)
       throw Error(shareErrors.revision)
-    const owner = this.identity(page)
+    const doc = page === docScope
+    const owner = doc ? docScope : this.identity(page)
     if (!owner || (old && old.owner_ref !== owner)) throw new ActionError(shareErrors.owner)
     await this.checkOwner(page, id, owner)
     const c: Config = {
@@ -382,7 +440,7 @@ export class Shares {
       Array.isArray(c.people)
     )
       throw new ActionError(shareErrors.options)
-    if (c.visibility !== "public") {
+    if (doc || c.visibility !== "public") {
       c.anonymousWrite = false
       c.pushAnonymous = false
     }
@@ -394,7 +452,11 @@ export class Shares {
       )
     )
       throw new ActionError(shareErrors.person)
-    c.people = Object.fromEntries(people.map(([k, v]) => [k.toLowerCase(), v]))
+    c.people = Object.fromEntries(
+      people.map(([k, v]) => [k.toLowerCase(), doc && c.visibility === "public" ? "view" : v]),
+    )
+    if (doc && Object.keys(c.people).length !== people.length)
+      throw new ActionError(shareErrors.person)
     const hosts = await this.hosts(),
       selected =
         hosts.find((h) => h.host === c.host) ??
@@ -435,7 +497,8 @@ export class Shares {
     const slug = old?.slug ?? approval?.slug ?? crypto.randomUUID()
     if (
       asker &&
-      (!old ||
+      (doc ||
+        !old ||
         Object.keys(c.people).some((e) => !prior?.people[e]) ||
         (c.visibility === "public" && prior?.visibility !== "public") ||
         mail.length ||
@@ -446,19 +509,27 @@ export class Shares {
         people.some(([e, role]) => role === "edit" && prior?.people[e] !== "edit") ||
         (!old && c.host !== selected.host))
     ) {
-      const { entries, total, skipped } = await inventory(this.call, source)
+      const { entries, total, skipped } = doc
+        ? { entries: [], total: 0, skipped: [] }
+        : await inventory(this.call, source)
       const account = (await this.accounts.list()).find((a) => a.id === c.account)
       const size =
         total >= 1_000_000
           ? `${(total / 1_000_000).toFixed(1)} MB`
           : `${Math.max(1, Math.ceil(total / 1000))} KB`
       const why = [
-        `Publish ${entries.length} ${entries.length === 1 ? "file" : "files"} (${size}) from ${source.folder ? "the folder " : ""}“${plain(source.path)}” on ${plain(source.host) || "this machine"}.`,
+        doc
+          ? `Share the live Doc “${plain(source.title)}” (${id}).`
+          : `Publish ${entries.length} ${entries.length === 1 ? "file" : "files"} (${size}) from ${source.folder ? "the folder " : ""}“${plain(source.path)}” on ${plain(source.host) || "this machine"}.`,
         `The link will be ${base({ host: c.host, slug })} on the Cloudflare account “${plain(account?.label) || "Shared Pages"}”.`,
         c.visibility === "private"
-          ? "Only you can open this Page in lasso."
+          ? doc
+            ? "Only you can open this Doc in lasso."
+            : "Only you can open this Page in lasso."
           : c.visibility === "public"
-            ? "Anyone with the link can view the Page and send events."
+            ? doc
+              ? "Anyone with the link can view this Doc."
+              : "Anyone with the link can view the Page and send events."
             : "Only invited people can open the link.",
         ...(c.visibility === "private"
           ? []
@@ -468,9 +539,11 @@ export class Shares {
         c.visibility === "public" &&
           c.pushAnonymous &&
           "Anyone can send text directly to the agent’s session.",
-        skipped.length
-          ? `Lasso will skip ${skipped.map((name) => `“${plain(name)}”`).join(", ")}.`
-          : "No files will be skipped.",
+        doc
+          ? false
+          : skipped.length
+            ? `Lasso will skip ${skipped.map((name) => `“${plain(name)}”`).join(", ")}.`
+            : "No files will be skipped.",
       ]
         .filter(Boolean)
         .join("\n")
@@ -525,6 +598,11 @@ export class Shares {
     const generation = crypto.randomUUID()
     await this.serial(c.account, () =>
       this.db.tx(async () => {
+        if (
+          doc &&
+          !(await this.db.get("SELECT 1 FROM docs WHERE id=? AND deleted=0 FOR SHARE", id))
+        )
+          throw new ActionError(shareErrors.doc)
         if (
           approval &&
           (approval.prior !== (old?.revision ?? null) ||
@@ -587,7 +665,7 @@ export class Shares {
       }
     }
     await this.process(pending)
-    return this.list(page)
+    return this.list(page, undefined, doc ? id : undefined)
   }
   private active = new Set<string>()
   private async process(r: Row) {
@@ -619,9 +697,12 @@ export class Shares {
     }
   }
   close() {
+    for (const slug of this.docLinks.keys()) this.disconnect(slug)
     for (const slug of this.links.keys()) this.disconnect(slug)
   }
   private disconnect(slug: string) {
+    this.docLinks.get(slug)?.close()
+    this.docLinks.delete(slug)
     this.links.get(slug)?.close()
     this.links.delete(slug)
     this.changes.delete(slug)
@@ -697,6 +778,7 @@ export class Shares {
     })
   }
   async remove(page: string, id?: string, ref?: string) {
+    this.writable(page)
     const rows = await this.db.tx(async () => {
       await this.db.run(
         "UPDATE share_requests SET superseded=1 WHERE page=? AND (?::text IS NULL OR page_id=?) AND (?::text IS NULL OR owner_ref=?)",
@@ -738,6 +820,7 @@ export class Shares {
     }
   }
   async forget(page: string, id: string, slug: string) {
+    this.writable(page)
     await this.db.tx(async () => {
       if (
         !(
@@ -759,6 +842,7 @@ export class Shares {
     })
   }
   async resend(page: string, id: string, email: string) {
+    this.writable(page)
     const r = await this.row(page, id)
     if (!r || !Object.hasOwn(config(r).people, email) || config(r).visibility === "private")
       throw Error(shareErrors.listed)
@@ -772,6 +856,7 @@ export class Shares {
     })
   }
   async signout(page: string, id: string) {
+    this.writable(page)
     const r = await this.row(page, id)
     if (r) await (await this.edge(r)).post("signout")
   }
@@ -799,12 +884,21 @@ export class Shares {
       }
     } catch (e) {
       const reason = "Sharing was not changed. " + failure(e).slice(0, 300)
-      await this.db.run(
-        "INSERT INTO share_failures VALUES(?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET reason=excluded.reason",
-        req.page,
-        req.page_id,
-        reason,
-      )
+      await this.db.tx(async () => {
+        // A Doc's deletion removes its failures in the same transaction. Wait
+        // for it, and record nothing for a Doc that is gone.
+        if (
+          req.page === docScope &&
+          !(await this.db.get("SELECT 1 FROM docs WHERE id=? AND deleted=0 FOR SHARE", req.page_id))
+        )
+          return
+        await this.db.run(
+          "INSERT INTO share_failures VALUES(?,?,?) ON CONFLICT(page,page_id) DO UPDATE SET reason=excluded.reason",
+          req.page,
+          req.page_id,
+          reason,
+        )
+      })
       await this.asks.reportFailure(req.ask, reason)
     } finally {
       if (done) await this.db.run("DELETE FROM share_requests WHERE ask=?", req.ask)
@@ -830,7 +924,23 @@ export class Shares {
       if (r.retry_at <= Date.now()) this.background("delete:" + r.slug, () => this.erase(r))
       return
     }
-    if (owners && !owners.has(r.owner_ref)) {
+    // Recover a deletion even if lasso stopped between the Doc commit and its change callback.
+    const doc =
+      r.page === docScope
+        ? await this.db.get<{ title: string }>(
+            "SELECT title FROM docs WHERE id=? AND deleted=0",
+            r.id,
+          )
+        : undefined
+    if (r.page === docScope && !doc) {
+      await this.remove(docScope, r.id)
+      return
+    }
+    // Follow the committed configuration, whichever process changed it: a relay
+    // opened for an older generation still serves that generation's audience.
+    const relay = this.docLinks.get(r.slug)
+    if (relay && relay.generation !== r.generation) this.disconnect(r.slug)
+    if (r.page !== docScope && owners && !owners.has(r.owner_ref)) {
       this.disconnect(r.slug)
       await this.db.run(
         "UPDATE page_events SET state='held',until=0 WHERE share_slug=? AND state='queued'",
@@ -852,6 +962,44 @@ export class Shares {
       return
     }
     if (!r.version) return
+    if (doc) {
+      if (digest(doc.title) !== r.fingerprint && r.status === "live") {
+        await this.db.run(
+          "UPDATE shares SET generation=?,status='pending' WHERE generation=?",
+          crypto.randomUUID(),
+          r.generation,
+        )
+        return
+      }
+      if (
+        // Never stream a Doc against an older access list after a failed publish.
+        r.version !== r.generation ||
+        !this.docs?.writer ||
+        !this.docSockets ||
+        this.docLinks.has(r.slug) ||
+        config(r).visibility === "private"
+      )
+        return
+      const edge = await this.edge(r)
+      if (
+        !(await this.db.get(
+          "SELECT 1 FROM shares WHERE slug=? AND generation=? AND status<>'deleting'",
+          r.slug,
+          r.generation,
+        ))
+      )
+        return
+      const link = new DocShareLink(
+        { slug: r.slug, id: r.id, generation: r.generation },
+        edge,
+        this.db,
+        this.docs,
+        this.docSockets,
+      )
+      this.docLinks.set(r.slug, link)
+      link.connect()
+      return
+    }
     if (!this.links.has(r.slug)) {
       const edge = await this.edge(r)
       if (

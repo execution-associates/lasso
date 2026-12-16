@@ -1,6 +1,22 @@
 import { Option } from "effect"
 import { describe, expect, test } from "vitest"
-import { AppRoute, askRoute, botRoute, chatLinkOf, href, placeOf } from "./routes.ts"
+import {
+  AppRoute,
+  askRoute,
+  botRoute,
+  chatLinkOf,
+  docRoute,
+  docsRoute,
+  href,
+  placeOf,
+} from "./routes.ts"
+
+test("Docs links open the index and document", () => {
+  expect(href(docsRoute)).toBe("/docs")
+  expect(href(docRoute("d1"))).toBe("/docs/d1")
+  expect(placeOf(Option.getOrThrow(AppRoute.parse("/docs")))).toEqual({ kind: "docs" })
+  expect(placeOf(Option.getOrThrow(AppRoute.parse("/docs/d1")))).toEqual({ kind: "doc", id: "d1" })
+})
 
 describe("askRoute", () => {
   test("terminal asks follow the asking bot or agent", () => {

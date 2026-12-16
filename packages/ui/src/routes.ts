@@ -34,6 +34,8 @@ export type SettingsSection = typeof SettingsSection.Type
 export const AppRoute = Route.union({
   Home: Route.make("/"),
   Now: Route.make("/now"),
+  Docs: Route.make("/docs"),
+  Doc: Route.make("/docs/:id", { params: { id: Schema.String } }),
   Agents: Route.make("/agents"),
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
   AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
@@ -52,6 +54,8 @@ export const AppRoute = Route.union({
 export type AppRoute = typeof AppRoute.Type
 
 export const nowRoute: AppRoute = AppRoute.Now()
+export const docsRoute: AppRoute = AppRoute.Docs()
+export const docRoute = (id: string): AppRoute => AppRoute.Doc({ params: { id } })
 export const agentsRoute: AppRoute = AppRoute.Agents()
 export const botsRoute: AppRoute = AppRoute.Bots()
 
@@ -105,6 +109,8 @@ export const href = (route: AppRoute): string => AppRoute.print(route)
 /** Where the person is, as the rail and the tab bar mark it. */
 export type Place =
   | { readonly kind: "now" }
+  | { readonly kind: "docs" }
+  | { readonly kind: "doc"; readonly id: string }
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
   | { readonly kind: "parked"; readonly id: number }
@@ -114,6 +120,10 @@ export type Place =
 
 export const placeOf = (route: AppRoute): Place => {
   switch (route._tag) {
+    case "Docs":
+      return { kind: "docs" }
+    case "Doc":
+      return { kind: "doc", id: route.params.id }
     case "Agents":
       return { kind: "agents" }
     case "Agent":

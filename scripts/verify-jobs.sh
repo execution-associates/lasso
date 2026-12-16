@@ -32,6 +32,7 @@ job() {
   names+=("$name")
 }
 
+job check tsc-docs '(cd packages/docs && bun run check)'
 job check tsc-share '(cd packages/share && bun run check)'
 job check tsc-server '(cd packages/server && bunx tsc -p .)'
 job check tsc-ui '(cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)'

@@ -1,0 +1,121 @@
+.docs-heading {
+  margin: 40px 0 20px;
+  color: var(--white);
+  font-family: var(--display, var(--sans));
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+@media (max-width: 859.98px) {
+  .docs-heading {
+    margin: 20px 0 12px;
+    font-size: 24px;
+  }
+}
+.docs-tab {
+  position: relative;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+}
+.docs-tab-on {
+  border-bottom-color: var(--white);
+  font-weight: 500;
+}
+.docs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+@media (max-width: 1100px) {
+  .docs-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .docs-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.docs-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: max(var(--r-surface, 0px), 10px);
+  background-color: var(--doc-paper, var(--plate));
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.docs-card:hover {
+  border-color: var(--outline);
+  box-shadow: 0 10px 30px -18px color-mix(in srgb, var(--fx-ink) 70%, transparent);
+}
+.docs-card-preview {
+  position: relative;
+  height: 188px;
+  overflow: hidden;
+  padding: 16px 16px 0;
+  background-color: color-mix(in srgb, var(--fg) 4%, var(--doc-paper, var(--plate)));
+  pointer-events: none;
+}
+/* A Doc's first lines on a small sheet of its paper, fading out at the foot. */
+.docs-card-paper {
+  font-family: var(--doc-sans);
+  height: 100%;
+  overflow: hidden;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background-color: var(--doc-paper, var(--plate));
+  font-size: 11px;
+  line-height: 1.5;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+.docs-card-paper > * + *,
+.docs-card-paper .prose > * + * {
+  margin-top: 0.6em;
+}
+.docs-card-paper :is(h1, .docs-card-title) {
+  margin: 0;
+  color: var(--white);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.docs-card-paper h2 {
+  font-size: 11px;
+}
+.docs-card-paper :is(h3, h4, h5, h6) {
+  font-size: 10px;
+}
+.docs-card-paper :is(table, pre, code) {
+  font-size: 8px;
+}
+.docs-card-paper :is(th, td) {
+  padding: 0.3em 0.5em;
+}
+.docs-card-paper .prose-copy,
+.docs-card-paper .prose-actions {
+  display: none;
+}
+
+.docs-actions {
+  position: absolute;
+  right: 8px;
+  bottom: 21px;
+}
+.docs-list .docs-actions {
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+@utility pr-doc-actions {
+  padding-right: 48px;
+}

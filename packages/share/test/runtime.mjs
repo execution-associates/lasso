@@ -21,6 +21,46 @@ export class Share extends Base {
     return this.clock ?? Date.now()
   }
   async fetch(req) {
+    if (req.headers.has("test-doc-cost")) {
+      const snapshot = this.room.read("")
+      const current = this.room.current
+      const same = current === this.previous
+      this.previous = current
+      return Response.json({ same, snapshot: Array.from(snapshot) })
+    }
+    if (req.headers.has("test-doc-burst")) {
+      const guest = this.ctx.getWebSockets("guest")[0]
+      const link = this.ctx.getWebSockets("link")[0]
+      let code = 0,
+        count = 0
+      const ws = {
+        deserializeAttachment: () => guest.deserializeAttachment(),
+        send: () => count++,
+        close: (c) => {
+          code = c
+        },
+      }
+      const now = Date.now
+      const at = now()
+      try {
+        Date.now = () => at
+        for (let i = 0; i < 300; i++) {
+          this.room.guest(ws, Uint8Array.of(0, 0, 0).buffer)
+          if (code) break
+          this.room.owner(
+            link,
+            JSON.stringify({ type: "docAck", id: link.deserializeAttachment().inflight, ok: true }),
+          )
+        }
+      } finally {
+        Date.now = now
+      }
+      return Response.json({ code, count })
+    }
+    if (req.headers.has("test-reload-room")) {
+      this.room = new this.room.constructor(this.ctx, this.guests)
+      return new Response(null, { status: 204 })
+    }
     if (req.headers.has("test-object")) return new Response(this.ctx.id.toString())
     if (req.headers.has("test-slow")) {
       const now = Date.now
