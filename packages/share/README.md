@@ -15,7 +15,7 @@ POST JSON under `/_lasso/api/<slug>/` except for raw blob bytes. Slugs match `[a
 | `blob/<sha256>`     | Raw bytes of a missing file.                                                                                                                                                                                                                                                                            |
 | `publish`           | `{version}` checks completeness and switches frames. Repeating the live version succeeds.                                                                                                                                                                                                               |
 | `invite`            | `{email}` once per listed address until removal or global signout.                                                                                                                                                                                                                                      |
-| `signout`, `delete` | `{}` invalidates sessions and links. Delete also clears access, versions, state and pending events. Account-wide R2 blobs remain reusable.                                                                                                                                                              |
+| `signout`, `delete` | `{}` invalidates sessions and links. Delete also clears access, versions, state and pending events. Delete removes the share’s `<slug>/<sha256>` R2 objects.                                                                                                                                            |
 
 ## Sockets
 

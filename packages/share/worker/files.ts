@@ -27,12 +27,17 @@ export class Files {
     private sql: SqlStorage,
     private bucket: R2Bucket,
     private signer: Signer,
+    private prefix: string,
   ) {
     sql.exec(`CREATE TABLE IF NOT EXISTS versions(slot TEXT PRIMARY KEY,version TEXT,manifest TEXT);
  CREATE TABLE IF NOT EXISTS capabilities(token TEXT PRIMARY KEY,session TEXT REFERENCES sessions(id) ON DELETE CASCADE); CREATE INDEX IF NOT EXISTS by_session ON capabilities(session)`)
   }
-  clear() {
-    this.sql.exec("DELETE FROM versions; DELETE FROM capabilities")
+  async remove() {
+    for (;;) {
+      const page = await this.bucket.list({ prefix: this.prefix, limit: 1000 })
+      if (page.objects.length) await this.bucket.delete(page.objects.map((o) => o.key))
+      if (!page.truncated) return
+    }
   }
   live() {
     const row = this.sql
@@ -81,7 +86,7 @@ export class Files {
     )
     const missing: string[] = []
     for (const [sha, size] of hashes)
-      if ((await this.bucket.head(sha))?.size !== size) missing.push(sha)
+      if ((await this.bucket.head(this.prefix + sha))?.size !== size) missing.push(sha)
     return Response.json({ version, missing })
   }
   async upload(sha: string, body: ArrayBuffer) {
@@ -95,7 +100,10 @@ export class Files {
         .toArray().length
     )
       return fail(400)
-    await this.bucket.put(sha, body, { sha256: sha, onlyIf: { etagDoesNotMatch: "*" } })
+    await this.bucket.put(this.prefix + sha, body, {
+      sha256: sha,
+      onlyIf: { etagDoesNotMatch: "*" },
+    })
     return fail(204)
   }
   async publish(version: string) {
@@ -106,7 +114,7 @@ export class Files {
     if (!row) throw fail(409)
     const { files } = JSON.parse(String(row.manifest)) as Manifest
     for (const [sha, size] of new Map(files.map((f) => [f.sha256, f.size])))
-      if ((await this.bucket.head(sha))?.size !== size) throw fail(409)
+      if ((await this.bucket.head(this.prefix + sha))?.size !== size) throw fail(409)
     if (
       !this.sql.exec(
         "UPDATE OR REPLACE versions SET slot='live' WHERE slot='stage' AND version=?",
@@ -155,7 +163,7 @@ export class Files {
       )
       .toArray()[0]
     if (!file) return fail()
-    const object = await this.bucket.get(String(file.sha))
+    const object = await this.bucket.get(this.prefix + String(file.sha))
     const viewer = guests.viewer(session ?? "")
     if (
       !object ||

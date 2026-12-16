@@ -34,18 +34,47 @@ const send = (ws: WebSocket, message: unknown) => {
   if (ws.readyState === 1) ws.send(JSON.stringify(message))
 }
 export class Share extends DurableObject<Env> {
-  private guests: Guests
-  private store: Store
-  private files: Files
+  private guests!: Guests
+  private store!: Store
+  private files!: Files
   private signer: Signer
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
-    const sql = ctx.storage.sql
-    sql.exec("CREATE TABLE IF NOT EXISTS replay(signature TEXT PRIMARY KEY,expires INTEGER)")
     this.signer = new Signer(env.ACCOUNT_KEY, "admin")
+    const slug = ctx.storage.kv.get<string>("slug")
+    if (slug) this.init(slug)
+  }
+  private active = false
+  private deleting = false
+  private uploads = new Set<Promise<Response>>()
+  private init(slug: string) {
+    const sql = this.ctx.storage.sql,
+      env = this.env
+    sql.exec("CREATE TABLE IF NOT EXISTS replay(signature TEXT PRIMARY KEY,expires INTEGER)")
     this.guests = new Guests(sql, new Signer(env.ACCOUNT_KEY, "link"), env.MAIL, env.FROM)
     this.store = new Store(sql)
-    this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"))
+    this.files = new Files(sql, env.FILES, new Signer(env.ACCOUNT_KEY, "asset"), slug + "/")
+    this.active = true
+  }
+  private async remove() {
+    this.deleting = true
+    try {
+      for (const socket of this.ctx.getWebSockets()) socket.close(4001)
+      await Promise.allSettled(this.uploads)
+      await this.files.remove()
+      const storage = this.ctx.storage
+      // A captured access request must not recreate the share during the skew window.
+      const replay = storage.sql.exec("SELECT * FROM replay WHERE expires>=?", Date.now()).toArray()
+      await storage.deleteAlarm()
+      await storage.deleteAll()
+      this.active = false
+      if (replay.length) {
+        storage.kv.put("replay", replay)
+        await storage.setAlarm(Date.now() + 120001)
+      }
+    } finally {
+      this.deleting = false
+    }
   }
   async fetch(req: Request) {
     try {
@@ -62,7 +91,19 @@ export class Share extends DurableObject<Env> {
       if (kind === "api" ? req.method !== "POST" : !ws || path) return fail(405)
       const signed = await this.signer.admin(req)
       if (!signed) return fail(401)
-      const sql = this.ctx.storage.sql
+      if (this.deleting) return fail(409)
+      const storage = this.ctx.storage
+      const saved = storage.kv.get<{ signature: string; expires: number }[]>("replay") ?? []
+      if (saved.some((r) => r.signature === signed.signature)) return fail(401)
+      if (!this.active) {
+        if (kind !== "api" || path !== "access") return fail()
+        this.init(slug)
+        storage.kv.put("slug", slug)
+        for (const r of saved)
+          storage.sql.exec("INSERT OR IGNORE INTO replay VALUES(?,?)", r.signature, r.expires)
+        storage.kv.delete("replay")
+      }
+      const sql = storage.sql
       sql.exec("DELETE FROM replay WHERE expires < ?", Date.now())
       if (
         !sql.exec("INSERT OR IGNORE INTO replay VALUES(?,?)", signed.signature, signed.expires)
@@ -70,10 +111,16 @@ export class Share extends DurableObject<Env> {
       )
         return fail(401)
       if (kind === "link") return this.socket("link")
-      if (path.startsWith("blob/"))
-        return path === "blob/" + signed.sha
-          ? this.files.upload(signed.sha, signed.body)
-          : fail(400)
+      if (path.startsWith("blob/")) {
+        if (path !== "blob/" + signed.sha) return fail(400)
+        const upload = this.files.upload(signed.sha, signed.body)
+        this.uploads.add(upload)
+        try {
+          return await upload
+        } finally {
+          this.uploads.delete(upload)
+        }
+      }
       const input = JSON.parse(new TextDecoder().decode(signed.body) || "{}")
       switch (path) {
         case "access": {
@@ -96,10 +143,7 @@ export class Share extends DurableObject<Env> {
           this.presence()
           break
         case "delete":
-          this.guests.clear()
-          this.files.clear()
-          this.store.clear()
-          for (const socket of this.ctx.getWebSockets()) socket.close(4001)
+          await this.remove()
           break
         case "manifest":
           return this.files.stage(input)
@@ -112,6 +156,7 @@ export class Share extends DurableObject<Env> {
       }
       return fail(204)
     }
+    if (!this.active || this.deleting) return fail()
     const c = this.guests.config()
     if (!c || c.base !== base) return fail()
     if (path === "_auth/request" && req.method === "POST") return this.guests.request(req, this.ctx)
@@ -190,6 +235,7 @@ export class Share extends DurableObject<Env> {
     }
   }
   private presence() {
+    if (!this.active || this.deleting) return
     const viewers: string[] = [],
       connected = this.ctx.getWebSockets("link").some((s) => s.readyState === 1)
     this.each((ws, _, who) => {
@@ -206,12 +252,15 @@ export class Share extends DurableObject<Env> {
     this.presence()
   }
   alarm() {
+    if (!this.active) return this.ctx.storage.deleteAll()
     for (const event of this.store.flush()) this.link(event)
     const next = this.store.next()
     if (next) return this.ctx.storage.setAlarm(next)
   }
   webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (
+      !this.active ||
+      this.deleting ||
       ws.readyState !== 1 ||
       typeof raw !== "string" ||
       raw.length > 300 * 1024 ||

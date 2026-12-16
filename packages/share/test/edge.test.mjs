@@ -23,6 +23,7 @@ test("signature binds method, path, timestamp and bytes, survives delete and rej
   const x = await local(t),
     url = "/_lasso/api/a/delete",
     request = x.signed(url, "{}")
+  await x.setup("a")
   for (const bad of [
     { ...request, body: "[]" },
     { ...x.signed(url, "{}", Date.now(), "PUT"), method: "POST" },
@@ -261,4 +262,21 @@ test("upgrades enforce origin and one-use link signatures", async (t) => {
   r.webSocket.accept()
   assert.equal((await x.fetch(url, req)).status, 401)
   r.webSocket.close()
+})
+
+test("unknown slugs stay empty, deletion erases only the selected R2 prefix", async (t) => {
+  const x = await local(t)
+  assert.equal((await x.fetch("/unknown/")).status, 404)
+  assert.equal((await x.api("unknown", "signout")).status, 404)
+  const a = await x.setup("one"),
+    b = await x.setup("two")
+  for (const slug of ["one", "two"]) assert.equal(await x.publish(slug), 2)
+  const ws = await x.guest(a.base, await x.login("one")),
+    token = (await ws.next("hello")).token
+  assert.equal((await x.fetch(b.base + "_p/" + token + "/index.html")).status, 404)
+  await x.api("one", "delete")
+  assert.equal((await x.fetch(a.base)).status, 404)
+  await x.setup("one")
+  assert.equal(await x.publish("one"), 2)
+  assert.equal(await x.publish("two"), 0)
 })
