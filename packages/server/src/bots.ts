@@ -9,7 +9,9 @@ import { trustedLabel } from "@lasso/protocol"
 import { claudeCodes } from "./claude-updates.ts"
 import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
 import type { BotEnvironment } from "./fnox.ts"
+import { modArgs } from "./modplugin.ts"
 import { InvalidMcpFile } from "./provision.ts"
+import type { SessionMod } from "./session-mod.ts"
 import { tapEnvNames } from "./tap-client.ts"
 
 export const botLabel = "lasso.bot"
@@ -74,7 +76,7 @@ export interface Core {
    * sees, or null when the mod is not installed. The mod keeps the chat's
    * channel tools in front and offers its subagent types.
    */
-  readonly mod: (spec: BotSpec) => Promise<string | null>
+  readonly mod: SessionMod
   /**
    * The environment of the model profile the bot names, which its session
    * starts with; rejects (the launch fails, saying why) for a profile that
@@ -144,7 +146,7 @@ export function botArgv(
   return [
     "claude",
     ...(resume ? (session ? ["--resume", session] : ["--continue"]) : []),
-    ...(mod ? ["--plugin-dir", mod] : []),
+    ...modArgs(mod),
     ...(spec.model ? ["--model", spec.model] : []),
     ...devChannelArgs(channelsOf(spec).map((name) => `server:${name}`)),
     // The bot's folder is its working directory, on whichever machine it runs.
@@ -534,12 +536,10 @@ export class Bots {
     const machine = row.machine
     await this.migrate(row, spec)
     // Its environment is its fnox store: the session runs under `fnox exec`.
-    const store = await this.core.environment(spec)?.launch()
+    const environment = this.core.environment(spec)
+    const store = await environment?.launch()
+    let invalidMcp = false
     const params: Record<string, unknown> = {
-      argv: [
-        ...(store?.argv ?? []),
-        ...botArgv(spec, resume, await this.core.mod(spec).catch(() => null), session),
-      ],
       cwd: row.folder,
       // Its own folder, which lasso vouches for: lasso answers the trust dialog there.
       labels: {
@@ -564,18 +564,13 @@ export class Bots {
       const problem = invalid ? error.message : "Could not provision gateway servers at launch"
       console.warn(`Bot ${row.name}: ${problem}`)
       this.gatewayProblems.set(row.name, problem)
-      if (invalid && spec.ownMcpOnly) {
-        const argv = params.argv as string[]
-        argv[argv.indexOf("--mcp-config") + 1] = '{"mcpServers":{}}'
-      }
+      invalidMcp = invalid && spec.ownMcpOnly
     }
     // On a model profile, its environment; on none, nothing: plain claude.
     const profileEnv = spec.profile && this.core.profileEnv ? await this.core.profileEnv(spec) : {}
     let stored: Set<string> | undefined
     const storeNames = async () =>
-      (stored ??= new Set(
-        store ? (await this.core.environment(spec)?.list())?.map((one) => one.name) : [],
-      ))
+      (stored ??= new Set(store ? (await environment?.list())?.map((one) => one.name) : []))
     // `fnox exec` sets the store's values over the terminal's, so a store
     // naming a variable the profile sets would quietly send the session to
     // another endpoint or model. The launch fails instead, naming them.
@@ -611,6 +606,19 @@ export class Bots {
       ...(viaTap && tapped ? tapped : {}),
       ...profileEnv,
     }
+    const mod = await this.core
+      .mod(machine, {
+        cwd: row.folder,
+        configDir: env.CLAUDE_CONFIG_DIR,
+        fnoxConfig: async () =>
+          store && (await storeNames()).has("CLAUDE_CONFIG_DIR")
+            ? environment?.get("CLAUDE_CONFIG_DIR")
+            : undefined,
+      })
+      .catch(() => null)
+    const argv = [...botArgv(spec, resume, mod, session)]
+    if (invalidMcp) argv[argv.indexOf("--mcp-config") + 1] = '{"mcpServers":{}}'
+    params.argv = [...(store?.argv ?? []), ...argv]
     params.env = env
     const ran = await this.core.run(params)
     await this.db.run("UPDATE bots SET started = 1 WHERE name = ?", row.name)

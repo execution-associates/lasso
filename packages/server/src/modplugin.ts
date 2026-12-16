@@ -1,13 +1,14 @@
-// Whether the person has the lasso mod as a plugin: installed from a marketplace
-// that lists it as `lasso` (the Execution Associates one), or synced from their
-// claude.ai account's plugins. When they do, Claude Code loads it in every
-// session and lasso does not also hand it `--plugin-dir`, which would load a
-// second copy. Read from Claude Code's own files, cached for a minute.
+// An enabled lasso plugin supplies the hooks itself. Loading the bundled mod
+// as well would run each hook twice. Cache the local check for one minute.
 import { readdir, readFile } from "node:fs/promises"
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join, relative, resolve } from "node:path"
 
 const cacheMs = 60_000
+
+export const modArgs = (dir: string | null | undefined): string[] =>
+  dir ? ["--plugin-dir", dir] : []
 
 export interface ModPluginOptions {
   /** Claude Code's config folder: CLAUDE_CONFIG_DIR, else ~/.claude. */
@@ -18,7 +19,7 @@ export interface ModPluginOptions {
 const readJson = async (file: string): Promise<unknown> =>
   JSON.parse(await readFile(file, "utf8").catch(() => "null"))
 
-/** The account's synced plugins (`plugins/synced/<account>/manifest.json`) list one named lasso. */
+/** Check every account manifest for a plugin named lasso. */
 async function syncedFromAccount(claudeDir: string): Promise<boolean> {
   const root = join(claudeDir, "plugins", "synced")
   for (const account of await readdir(root).catch(() => [] as string[])) {
@@ -30,43 +31,77 @@ async function syncedFromAccount(claudeDir: string): Promise<boolean> {
   return false
 }
 
-/**
- * True when a `lasso@<marketplace>` plugin is installed at user scope, or the
- * account syncs one (`lasso@synced`), and it is not turned off in the user's
- * settings (`enabledPlugins` false).
- */
-export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
+function canonical(path: string): string {
   try {
-    const installed = (await readJson(join(claudeDir, "plugins", "installed_plugins.json"))) as {
-      plugins?: Record<string, ReadonlyArray<{ scope?: string }>>
-    } | null
-    const keys = Object.entries(installed?.plugins ?? {})
-      .filter(
-        ([key, entries]) => key.startsWith("lasso@") && entries.some((e) => e.scope === "user"),
-      )
-      .map(([key]) => key)
-    if (await syncedFromAccount(claudeDir)) keys.push("lasso@synced")
-    if (keys.length === 0) return false
-    const settings = (await readJson(join(claudeDir, "settings.json"))) as {
-      enabledPlugins?: Record<string, boolean>
-    } | null
-    return keys.some((key) => settings?.enabledPlugins?.[key] !== false)
+    return realpathSync(path)
   } catch {
-    return false
+    return resolve(path)
   }
 }
 
+interface Install {
+  scope?: string
+  projectPath?: string
+}
+function applies(entry: Install, cwd: string): boolean {
+  if (entry?.scope === "user") return true
+  if (entry?.scope !== "project" && entry?.scope !== "local") return false
+  const path = entry.projectPath
+  if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return false
+  const child = relative(canonical(path), cwd)
+  return child !== ".." && !child.startsWith("../") && !isAbsolute(child)
+}
+
+async function pluginKey(claudeDir: string, cwd: string): Promise<string | undefined> {
+  try {
+    const installed = (await readJson(join(claudeDir, "plugins", "installed_plugins.json"))) as {
+      plugins?: Record<string, ReadonlyArray<Install>>
+    } | null
+    const keys = Object.entries(installed?.plugins ?? {})
+      .filter(
+        ([key, entries]) =>
+          key.startsWith("lasso@") &&
+          Array.isArray(entries) &&
+          entries.some((e) => applies(e, cwd)),
+      )
+      .map(([key]) => key)
+    if (await syncedFromAccount(claudeDir)) keys.push("lasso@synced")
+    if (keys.length === 0) return undefined
+    const settings = (await readJson(join(claudeDir, "settings.json"))) as {
+      enabledPlugins?: Record<string, boolean>
+    } | null
+    return keys.find((key) => settings?.enabledPlugins?.[key] !== false)
+  } catch {
+    return undefined
+  }
+}
+
+export async function modPluginInstalled(claudeDir: string, cwd = process.cwd()): Promise<boolean> {
+  return (await pluginKey(claudeDir, canonical(cwd))) !== undefined
+}
+
 export class ModPlugin {
-  private cached: { at: number; value: boolean } | undefined
+  private cached: { dir: string; cwd: string; at: number; value: string | undefined } | undefined
   constructor(private readonly options: ModPluginOptions = {}) {}
 
   async installed(): Promise<boolean> {
+    return (await this.key()) !== undefined
+  }
+
+  async key(configDir?: string, folder = process.cwd()): Promise<string | undefined> {
     const now = (this.options.now ?? Date.now)()
-    if (this.cached && now - this.cached.at < cacheMs) return this.cached.value
-    const dir =
-      this.options.claudeDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
-    const value = await modPluginInstalled(dir)
-    this.cached = { at: now, value }
+    const cwd = canonical(folder)
+    const dir = resolve(
+      cwd,
+      configDir ??
+        this.options.claudeDir ??
+        process.env.CLAUDE_CONFIG_DIR ??
+        join(homedir(), ".claude"),
+    )
+    if (this.cached?.dir === dir && this.cached.cwd === cwd && now - this.cached.at < cacheMs)
+      return this.cached.value
+    const value = await pluginKey(dir, cwd)
+    this.cached = { dir, cwd, at: now, value }
     return value
   }
 }

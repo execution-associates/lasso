@@ -1,3 +1,4 @@
+import { makeSessionMod } from "../src/session-mod.ts"
 import { expect, test } from "bun:test"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -15,7 +16,7 @@ async function claudeDir(installed: unknown, settings?: unknown): Promise<string
 
 const entry = (scope: string) => [{ scope, installPath: "/x", version: "0.4.0" }]
 
-test("a user-scope lasso plugin from any marketplace counts; nothing installed does not", async () => {
+test("a user-scope lasso plugin counts regardless of source", async () => {
   const yes = await claudeDir({
     version: 2,
     plugins: { "lasso@execution-associates": entry("user") },
@@ -39,7 +40,7 @@ test("one turned off in settings does not count", async () => {
   await rm(off, { recursive: true })
 })
 
-test("one synced from the person's claude.ai plugins counts, unless turned off", async () => {
+test("an account manifest counts unless the plugin is disabled", async () => {
   const synced = async (settings?: unknown) => {
     const dir = await claudeDir(undefined, settings)
     await mkdir(join(dir, "plugins", "synced", "acct_1"), { recursive: true })
@@ -70,4 +71,54 @@ test("the answer is kept for a minute", async () => {
   now = 61_000
   expect(await plugin.installed()).toBe(true)
   await rm(dir, { recursive: true })
+})
+
+test("sessionMod checks the session config, reports a plugin once and always honors a dev override", async () => {
+  const config = await claudeDir({ plugins: { "lasso@mine": entry("user") } })
+  const root = join(import.meta.dir, "../../../mod")
+  const env: Record<string, string> = { LASSO_MOD_DIR: root, CLAUDE_CONFIG_DIR: config }
+  const logs: string[] = []
+  const sessionMod = makeSessionMod(
+    async () => {
+      throw new Error("unexpected remote")
+    },
+    env,
+    (line) => logs.push(line),
+  )
+  try {
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
+    expect(await sessionMod(null, { cwd: config, configDir: join(config, "bot") })).toBe(root)
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
+    expect(logs).toEqual(["lasso mod: enabled lasso@mine takes precedence"])
+    env.LASSO_DEV_MOD_DIR = "/checkout/mod"
+    expect(await sessionMod(null, { cwd: config })).toBeNull()
+    env.LASSO_DEV_MOD_DIR = root
+    expect(await sessionMod(null, { cwd: config })).toBe(root)
+    expect(logs).toHaveLength(1)
+  } finally {
+    await rm(config, { recursive: true })
+  }
+})
+
+test("project and local installations apply only inside the project, including on cached checks", async () => {
+  for (const scope of ["project", "local"]) {
+    const dir = await claudeDir({
+      plugins: { "lasso@mine": [{ scope, projectPath: "/work/repo" }] },
+    })
+    try {
+      const plugin = new ModPlugin({ claudeDir: dir })
+      expect(await plugin.key(undefined, "/work/repo")).toBe("lasso@mine")
+      expect(await plugin.key(undefined, "/work/repo/src")).toBe("lasso@mine")
+      expect(await plugin.key(undefined, "/work/repo-other")).toBeUndefined()
+      expect(await plugin.key(undefined, "/work")).toBeUndefined()
+      await writeFile(
+        join(dir, "settings.json"),
+        JSON.stringify({ enabledPlugins: { "lasso@mine": false } }),
+      )
+      expect(await modPluginInstalled(dir, "/work/repo/src")).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true })
+    }
+  }
 })
