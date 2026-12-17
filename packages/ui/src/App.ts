@@ -10,6 +10,7 @@ import {
   isOmpAgent,
   lassoThemeFonts,
   type Parked,
+  type RhythmView,
   type Terminal,
   themeJsonSchema,
   themeSchemaPath,
@@ -261,7 +262,8 @@ import {
   areaRoute,
   projectRoute,
 } from "./routes.ts"
-import { LoadNeedsMe, LoadPlan, PatchTask } from "./plan/commands.ts"
+import { LoadNeedsMe, LoadPlan, LogHit, PatchTask } from "./plan/commands.ts"
+import { withHit } from "./plan/rhythms.ts"
 import { planRevisions } from "./plan/client.ts"
 import { isOpen, projectName, withChange } from "./plan/lens.ts"
 import { dayLabel } from "./plan/days.ts"
@@ -339,6 +341,30 @@ const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Comman
  * page is Done's, where it can be resumed. Only once a connected fleet is
  * read, so a live terminal that answers to the link always wins.
  */
+/** Today's hit on a rhythm drawn at once, in the Plan and in what Now draws, before lasso answers. */
+const hitLogged = (model: AppModel, id: string, on: boolean): AppModel => {
+  const plan = model.plan
+  const today = plan?.today
+  const mark = (rhythm: RhythmView) =>
+    rhythm.id === id && today !== undefined ? withHit(rhythm, today, on) : rhythm
+  return {
+    ...model,
+    plan:
+      plan === null || plan.rhythms === undefined
+        ? plan
+        : { ...plan, rhythms: plan.rhythms.map(mark) },
+    needsMe:
+      model.needsMe === null || model.needsMe.rhythmsToday === undefined
+        ? model.needsMe
+        : {
+            ...model.needsMe,
+            rhythmsToday: on
+              ? model.needsMe.rhythmsToday.filter((one) => one.id !== id)
+              : model.needsMe.rhythmsToday,
+          },
+  }
+}
+
 const archivedOnScreen = (model: AppModel): Parked | undefined => {
   const place = placeOf(model.route)
   const world = model.world
@@ -1276,6 +1302,7 @@ export const App = Html.component({
         open?: string | null
         error?: boolean
         reopen?: string
+        unlog?: string
         restoreTheme?: { theme: ThemeDef; light: string; dark: string }
       } = {},
     ): AppModel => ({
@@ -1287,6 +1314,7 @@ export const App = Html.component({
         open: options.open ?? null,
         error: options.error ?? false,
         ...(options.reopen === undefined ? {} : { reopen: options.reopen }),
+        ...(options.unlog === undefined ? {} : { unlog: options.unlog }),
         ...(options.restoreTheme === undefined ? {} : { restoreTheme: options.restoreTheme }),
       },
       made: next.made + 1,
@@ -2201,6 +2229,12 @@ export const App = Html.component({
       case "ClickedUndo": {
         const reopen = model.notice?.reopen
         if (reopen !== undefined) return reopenAsk(model, reopen)
+        // A rhythm's hit today, taken back: drawn at once, then told to lasso.
+        const unlog = model.notice?.unlog
+        if (unlog !== undefined)
+          return $.set({ ...hitLogged(model, unlog, false), notice: null }).run(
+            LogHit.make({ id: unlog, undo: true }),
+          )
         // A deleted theme: written back as the appearance saves, with the schemes it was used for.
         const restore = model.notice?.restoreTheme
         if (restore !== undefined) {
@@ -2282,6 +2316,16 @@ export const App = Html.component({
         return $.set({ ...model, plan, needsMe }).run(
           PatchTask.make({ id: message.id, change: message.change }),
         )
+      }
+      case "LoggedRhythm":
+        return $.set(hitLogged(model, message.id, !message.undo)).run(
+          LogHit.make({ id: message.id, undo: message.undo }),
+        )
+      case "LoggedHit": {
+        const said =
+          message.said !== "" ? message.said : message.undo ? "Took that back." : "Logged."
+        const next = notice(model, said, message.undo ? {} : { unlog: message.id })
+        return $.set(next).run(LoadPlan.make()).run(LoadNeedsMe.make())
       }
       case "WrotePlan": {
         const next = message.said === "" ? model : notice(model, message.said)
@@ -5187,6 +5231,7 @@ export const App = Html.component({
               OpenedCapture: () => AppMessage.OpenedCapture({ text: "" }),
               Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
               Failed: ({ reason }) => AppMessage.FailedPlanWrite({ reason }),
+              LoggedRhythm: ({ id, undo }) => AppMessage.LoggedRhythm({ id, undo }),
             },
           })
         }
@@ -5308,6 +5353,7 @@ export const App = Html.component({
                                 )
                                 .children("Open"),
                             (model.notice.reopen !== undefined ||
+                              model.notice.unlog !== undefined ||
                               model.notice.restoreTheme !== undefined ||
                               model.notice.undo.some(
                                 (id) => model.held[String(id)] !== undefined,

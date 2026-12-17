@@ -3,7 +3,7 @@
 import { Command } from "@effect/ui"
 import { Effect, Schema } from "effect"
 import { AppMessage } from "../messages.ts"
-import { getNeedsMe, getPlan, TaskChange, updateTask } from "./client.ts"
+import { getNeedsMe, getPlan, logHit, TaskChange, updateTask } from "./client.ts"
 
 export const LoadPlan = Command.make("plan/LoadPlan", {}, () =>
   Effect.promise(async () => {
@@ -31,6 +31,19 @@ export const PatchTask = Command.make(
       const got = await updateTask(id, change)
       return got.ok
         ? AppMessage.WrotePlan({ said: got.value.said })
+        : AppMessage.FailedPlanWrite({ reason: got.reason })
+    }),
+)
+
+/** Today's hit on a rhythm, or taken back. */
+export const LogHit = Command.make(
+  "plan/LogHit",
+  { args: { id: Schema.String, undo: Schema.Boolean } },
+  ({ id, undo }) =>
+    Effect.promise(async () => {
+      const got = await logHit(id, undo ? { undo } : {})
+      return got.ok
+        ? AppMessage.LoggedHit({ id, undo, said: got.value.said })
         : AppMessage.FailedPlanWrite({ reason: got.reason })
     }),
 )

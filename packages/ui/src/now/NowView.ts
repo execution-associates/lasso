@@ -35,11 +35,12 @@ import { SwipeAway } from "../ui/Swipe.ts"
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { CardStrip, waitingKey } from "./Cards.ts"
-import type { NeedsMe, TaskView } from "@lasso/protocol"
+import type { NeedsMe, RhythmView, TaskView } from "@lasso/protocol"
 import { planRoute, projectRoute } from "../routes.ts"
 import { dayLabel, daysBetween } from "../plan/days.ts"
 import { byDay, countsLine, noAreaOf, onlyYouOf, standsOf } from "../plan/lens.ts"
 import { HealthMarkOf } from "../plan/PlanView.ts"
+import { chipWords, rhythmsTodayOf } from "../plan/rhythms.ts"
 import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
 /**
@@ -421,6 +422,44 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
     )
 }
 
+/**
+ * His rhythms due today and not yet kept, as one slim line: an open circle,
+ * the name, its streak or its week. A click logs today's hit; the chip
+ * leaves, and the notice at the foot offers Undo.
+ */
+const RhythmsToday = (h: Html.H<AppMessage>, rhythms: ReadonlyArray<RhythmView>) =>
+  h.section
+    .key("rhythms-today")
+    .class("now-rhythms flex flex-wrap items-center gap-x-4 gap-y-1 px-page py-2", panelClass)
+    .attr("aria-label", "Rhythms today")
+    .children(
+      h.h2.class("flex min-h-control flex-none items-center").children(Kicker(h, "Rhythms today")),
+      h.ul.class("flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-1").children(
+        ...rhythms.map((rhythm) => {
+          const words = chipWords(rhythm)
+          return h.li.key(rhythm.id).children(
+            h.button
+              .class(
+                "now-rhythm group flex h-control cursor-pointer items-center gap-2 rounded-control px-2 text-13 hover:bg-hover",
+              )
+              .attr("type", "button")
+              .attr("title", `Log today's ${rhythm.name}`)
+              .attr("aria-label", `Log today's ${rhythm.name}${words ? `, ${words}` : ""}`)
+              .on("click", AppMessage.LoggedRhythm({ id: rhythm.id, undo: false }))
+              .children(
+                h.span
+                  .class("plan-rhythm-dot text-muted group-hover:text-accent")
+                  .attr("aria-hidden", "true")
+                  .children("○"),
+                h.span.class("text-strong").children(rhythm.name),
+                words !== "" && h.span.class("text-12 text-muted").children(words),
+              ),
+          )
+        }),
+      ),
+      h.span.class("flex-none text-12 text-muted max-md:hidden").children("click to log"),
+    )
+
 /** What a slip opens: the task's sheet, or the project's page. */
 const slipTarget = (model: AppModel, slip: NeedsMe["slipping"][number]) => {
   if (slip.kind === "task") return { open: AppMessage.OpenedTask({ id: slip.id }) }
@@ -441,6 +480,11 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
       : needs.onlyYou
           .filter((task) => task.status !== "done" && task.status !== "cancelled")
           .toSorted(byDay)
+  // His rhythms due today: from the Plan once it is here, so a hit shows at once.
+  const rhythmsToday =
+    model.plan?.rhythms !== undefined
+      ? rhythmsTodayOf(model.plan.rhythms)
+      : rhythmsTodayOf(needs.rhythmsToday)
   return [
     onlyYou.length > 0 &&
       h.section
@@ -462,6 +506,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
             .class("flex flex-col py-1")
             .children(...onlyYou.map((task) => MeLine(h, model, task))),
         ),
+    rhythmsToday.length > 0 && RhythmsToday(h, rhythmsToday),
     h.section
       .key("slipping")
       .class("list list-panel now-slipping", panelClass)

@@ -37,6 +37,9 @@ const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   folded: [],
   settingsOpen: false,
   addingSeer: false,
+  menu: null,
+  menus: 0,
+  rhythmDraft: null,
   ...over,
 })
 

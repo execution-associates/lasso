@@ -16,10 +16,13 @@ import type {
   ProjectUpdate,
   ProjectView,
   Review,
+  RhythmView,
   TaskStatus,
   TaskView,
 } from "@lasso/protocol"
+import { addDays } from "./days.ts"
 import { isOpen, onlyYouOf, projectName } from "./lens.ts"
+import { byMisses, cadenceDayOf, cadenceWord, rhythmsTodayOf } from "./rhythms.ts"
 
 export const fixtureNow = Date.parse("2026-12-16T17:00:00Z")
 const today = "2026-12-16"
@@ -868,6 +871,124 @@ export const fixtureUpdates: ReadonlyArray<ProjectUpdate> = [
   },
 ]
 
+interface RhythmSeed {
+  readonly id: string
+  readonly name: string
+  readonly area: string | null
+  readonly cadence: RhythmView["cadence"]
+  readonly owner?: string
+  readonly health: Health
+  readonly streak: number
+  /** Daily and on days: the past 13 days, oldest first, "x" kept and "o" missed (off days are skipped). */
+  readonly kept?: string
+  /** Weekly: the 3 weeks before this one, oldest first, and this week's hits so far. */
+  readonly weeks?: readonly [number, number, number, number]
+  readonly daysOld?: number
+}
+
+/** The rates the design keeps: Duolingo, a workout, LinkedIn and the newsletter. */
+const rhythmSeeds: ReadonlyArray<RhythmSeed> = [
+  {
+    id: "r-duolingo",
+    name: "Duolingo",
+    area: "personal",
+    cadence: { kind: "daily" },
+    health: health("on_track", "12-day streak"),
+    streak: 12,
+    kept: "oxxxxxxxxxxxx",
+  },
+  {
+    id: "r-workout",
+    name: "Workout",
+    area: "personal",
+    cadence: { kind: "weekly", times: 3 },
+    health: health("on_track", "this week 2 of 3"),
+    streak: 1,
+    weeks: [3, 2, 3, 2],
+  },
+  {
+    id: "r-linkedin",
+    name: "LinkedIn post",
+    area: "ocai",
+    cadence: { kind: "weekly", times: 3 },
+    health: health("at_risk", "1 of 3 this week, 2 days left"),
+    streak: 0,
+    weeks: [3, 3, 2, 1],
+  },
+  {
+    id: "r-newsletter",
+    name: "Newsletter",
+    area: "ocai",
+    cadence: { kind: "days", days: [4] },
+    owner: "clem",
+    health: health("at_risk", "missed Dec 11"),
+    streak: 0,
+    kept: "xo",
+  },
+]
+
+/** The sample's rhythms, worked out as the server does: who carries each, its week and its strip. */
+export const fixtureRhythms = (): ReadonlyArray<RhythmView> =>
+  rhythmSeeds.map((seed) => {
+    const area = areaSeeds.find((one) => one.id === seed.area)
+    const carriedBy = seed.owner ?? area?.lead ?? null
+    const monday = addDays(today, -cadenceDayOf(today))
+    const counts = (day: string) =>
+      seed.cadence.kind !== "days" || seed.cadence.days.includes(cadenceDayOf(day))
+    // The past due days, newest last, take the seed's marks from its end.
+    const past = Array.from({ length: 13 }, (_, index) => addDays(today, index - 13))
+    const due = past.filter(counts)
+    const marks = seed.kept ?? ""
+    const stateOf = (day: string) => {
+      const at = due.indexOf(day) - (due.length - marks.length)
+      return at < 0 ? ("off" as const) : marks[at] === "x" ? ("hit" as const) : ("miss" as const)
+    }
+    const days =
+      seed.cadence.kind === "weekly"
+        ? []
+        : [
+            ...past.map((day) => ({ day, state: counts(day) ? stateOf(day) : ("off" as const) })),
+            { day: today, state: counts(today) ? ("open" as const) : ("off" as const) },
+          ]
+    const times = seed.cadence.kind === "weekly" ? seed.cadence.times : 0
+    const weeks =
+      seed.cadence.kind === "weekly"
+        ? (seed.weeks ?? [0, 0, 0, 0]).map((hits, index) => ({
+            week: addDays(monday, (index - 3) * 7),
+            hits,
+            wants: times,
+          }))
+        : []
+    const thisWeek = Array.from({ length: 7 }, (_, index) => addDays(monday, index))
+    const hits =
+      seed.cadence.kind === "weekly"
+        ? (seed.weeks?.[3] ?? 0)
+        : thisWeek.filter((day) => days.some((one) => one.day === day && one.state === "hit"))
+            .length
+    const wants = seed.cadence.kind === "weekly" ? times : thisWeek.filter(counts).length
+    const dueToday = seed.cadence.kind === "weekly" ? hits < wants : counts(today)
+    return {
+      id: seed.id,
+      name: seed.name,
+      areaId: seed.area,
+      cadence: seed.cadence,
+      every: cadenceWord(seed.cadence),
+      owner: seed.owner ?? null,
+      paused: false,
+      archived: false,
+      createdAt: ago(seed.daysOld ?? 90),
+      carriedBy,
+      yours: carriedBy === "you",
+      health: seed.health,
+      streak: seed.streak,
+      dueToday,
+      doneToday: false,
+      week: { hits, wants, daysLeft: 7 - cadenceDayOf(today) },
+      days,
+      weeks,
+    }
+  })
+
 /** The design's business as a snapshot: every area, project, milestone and task. */
 export const fixturePlan = (): PlanSnapshot => {
   const areaOf = (id: string | null) => areaSeeds.find((one) => one.id === id)
@@ -1008,6 +1129,7 @@ export const fixturePlan = (): PlanSnapshot => {
     closedWeeks: [17, 19, 18, 22, 19, 23, 21, 23],
     overdueWeeks: [1, 1, 2, 1, 1, 2, 2, 2],
     lastReviewedAt: ago(5),
+    rhythms: fixtureRhythms(),
     clients: [...new Set(projects.flatMap((one) => (one.client ? [one.client] : [])))]
       .toSorted()
       .map((client) => ({
@@ -1033,6 +1155,7 @@ export const fixtureReview = (plan: PlanSnapshot = fixturePlan()): Review => {
       milestones: plan.milestones.filter((one) => one.id === "m-email"),
     },
     slipped: open.filter((task) => task.overdue),
+    rhythms: (plan.rhythms ?? []).filter((one) => !one.archived).toSorted(byMisses),
     stalled: open.filter((task) =>
       task.blocks.some((block) => block.kind === "outside" && block.since < ago(7)),
     ),
@@ -1102,6 +1225,7 @@ export const fixtureNeedsMe = (plan: PlanSnapshot = fixturePlan()): NeedsMe => {
       ),
     ),
     onlyYou: onlyYouOf(plan),
+    rhythmsToday: rhythmsTodayOf(plan.rhythms),
     slipping: [
       {
         kind: "task",

@@ -319,3 +319,79 @@
   width: auto;
   max-width: 12rem;
 }
+
+/* Rhythms: circle, name, how often, the strip, where it stands, who keeps it, its menu. */
+.plan-rhythm-row {
+  display: grid;
+  grid-template-columns: 16px minmax(6rem, 1fr) 5.5rem 12rem minmax(0, 13rem) 4rem 32px;
+  column-gap: 12px;
+  align-items: center;
+}
+.plan-rhythm-paused > :not(:last-child) {
+  opacity: 0.5;
+}
+/* One glyph a cell, each as wide as the next whatever font draws it. */
+.plan-strip-cell {
+  display: inline-block;
+  width: 0.8rem;
+  text-align: center;
+  line-height: 1.25rem;
+  white-space: pre;
+}
+.plan-strip-week + .plan-strip-week {
+  margin-left: 0.5rem;
+}
+.plan-review-rhythm .plan-strip-cell {
+  width: 0.7rem;
+}
+@container plan (max-width: 760px) {
+  .plan-rhythm-row {
+    grid-template-columns: 16px minmax(0, 1fr) 12rem 32px;
+  }
+  .plan-rhythm-every,
+  .plan-rhythm-status,
+  .plan-rhythm-who {
+    display: none;
+  }
+}
+/* A weekly cell drawn, not a glyph left to the font: a bar for a hit, its outline for a miss, a dot to come. */
+.plan-strip-bar {
+  position: relative;
+  height: 1.25rem;
+  vertical-align: middle;
+}
+.plan-strip-bar::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 5px;
+  height: 11px;
+  border-radius: 1px;
+}
+.plan-strip-bar[data-state="hit"]::before {
+  background: currentColor;
+}
+.plan-strip-bar[data-state="miss"]::before {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.plan-strip-bar[data-state="future"]::before {
+  width: 3px;
+  height: 3px;
+  opacity: 0.7;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* A rhythm's form on one line: the name takes the room, how often a field's width. */
+.plan-rhythm-form .plan-rhythm-name {
+  flex: 1 1 12rem;
+  width: auto;
+}
+.plan-rhythm-form .plan-rhythm-every-field {
+  flex: 0 1 13rem;
+  width: 13rem;
+}
+.plan-review-rhythm .plan-strip {
+  width: 5.25rem;
+}

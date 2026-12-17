@@ -88,6 +88,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedCapture: {},
   /** A change to a task from a row, a card or its sheet, on its way to lasso. */
   ChangedTask: { id: Schema.String, change: TaskChange },
+  /** A rhythm's open circle, clicked: today's hit logged, or taken back with `undo`. */
+  LoggedRhythm: { id: Schema.String, undo: Schema.Boolean },
+  /** Lasso took a hit: what it said, with an Undo when it was logged (not taken back). */
+  LoggedHit: { id: Schema.String, undo: Schema.Boolean, said: Schema.String },
   /** Lasso took a write to Plan: what it said, and read Plan again. */
   WrotePlan: { said: Schema.String },
   FailedPlanWrite: { reason: Schema.String },

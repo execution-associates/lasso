@@ -4,13 +4,14 @@
 // stale todo at once, and Mark reviewed says it was read through.
 import { Command, Router, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { PlanSnapshot, Review, type TaskView } from "@lasso/protocol"
+import { PlanSnapshot, Review, type RhythmView, type TaskView } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { AppRoute, href, planRoute, projectRoute } from "../routes.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
-import { ShowPlanRow } from "./PlanView.ts"
+import { HealthMarkOf, ShowPlanRow } from "./PlanView.ts"
+import { cadenceWord, mondayOf, stripOf } from "./rhythms.ts"
 import { getReview, markReviewed, TaskChange, updateTasks } from "./client.ts"
 import { addDays, dayLabel, dayOf, daysBetween, longDate, shortDate, zoneOf } from "./days.ts"
 import { byWords, markWords, sparkline } from "./lens.ts"
@@ -402,6 +403,7 @@ export const ReviewView = Html.component({
             ? (task.carriedBy ?? "to route")
             : `${daysBetween(task.due, plan.today)}d overdue · ${task.carriedBy ?? "to route"}`,
       ),
+      review.rhythms !== undefined && review.rhythms.length > 0 && Rhythms(ctx, review.rhythms),
       TaskList(
         ctx,
         "stalled",
@@ -627,6 +629,96 @@ const TaskList = (
                 )
             }),
           ),
+    )
+}
+
+/** Each rhythm's week, misses first: its mark, this week's cells, how many of what it wants. */
+const Rhythms = (ctx: Ctx, rhythms: ReadonlyArray<RhythmView>) => {
+  const { h, plan } = ctx
+  const monday = mondayOf(plan.today)
+  return h.section
+    .class("plan-review-section flex flex-col pt-4")
+    .attr("aria-label", "Rhythms")
+    .children(
+      h.div
+        .class("flex min-h-control flex-wrap items-center gap-x-3 gap-y-1 border-b border-line")
+        .children(
+          h.span.class("w-4"),
+          Kicker(h, "Rhythms", rhythms.length),
+          h.span
+            .class("min-w-0 flex-1 truncate-1 text-12 text-muted")
+            .children("each one's week, misses first"),
+        ),
+      h.ul.class("flex flex-col py-1").children(
+        ...rhythms.map((rhythm) => {
+          const area = plan.areas.find((one) => one.id === rhythm.areaId)
+          // This week's cells: its days since Monday, or this week's group of a weekly one.
+          const cells = stripOf(rhythm, plan.today).flatMap((group) =>
+            rhythm.cadence.kind === "weekly"
+              ? group.key === monday
+                ? group.cells.map((cell) => ({ ...cell, label: group.label }))
+                : []
+              : group.cells.filter((cell) => cell.day !== null && cell.day >= monday),
+          )
+          const troubled = rhythm.health.mark === "at_risk" || rhythm.health.mark === "off_track"
+          return h.li
+            .key(rhythm.id)
+            .class(
+              "plan-review-row plan-review-rhythm min-h-row rounded-control px-3 hover:bg-hover",
+            )
+            .children(
+              h.span.class("flex min-w-0 items-center gap-2").children(
+                HealthMarkOf(h, rhythm.paused ? "quiet" : rhythm.health.mark),
+                h.span.class("truncate-1 text-13 text-ink").children(rhythm.name),
+                h.span
+                  .class("plan-strip flex flex-none items-center font-mono text-12")
+                  .attr("role", "list")
+                  .attr("aria-label", "This week")
+                  .children(
+                    cells.map((cell, index) =>
+                      h.span
+                        .key(String(index))
+                        .class(
+                          "plan-strip-cell",
+                          rhythm.cadence.kind === "weekly" && "plan-strip-bar",
+                          cell.state === "hit"
+                            ? "text-ink"
+                            : cell.state === "miss"
+                              ? "text-muted"
+                              : cell.state === "open"
+                                ? "text-accent"
+                                : "text-faint",
+                        )
+                        .attr("data-state", cell.state)
+                        .attr("role", "listitem")
+                        .attr("aria-label", cell.label)
+                        .attr("title", cell.label)
+                        .children(
+                          rhythm.cadence.kind === "weekly"
+                            ? h.span.class("visually-hidden").children(cell.glyph)
+                            : cell.glyph,
+                        ),
+                    ),
+                  ),
+                h.span
+                  .class("truncate-1 text-12", troubled ? "text-ink" : "text-muted")
+                  .children(
+                    rhythm.paused
+                      ? "paused"
+                      : troubled
+                        ? rhythm.health.reason
+                        : `${rhythm.week.hits} of ${rhythm.week.wants} this week`,
+                  ),
+              ),
+              h.span
+                .class("plan-review-where truncate-1 text-12 text-muted")
+                .children([area?.name ?? "No area", cadenceWord(rhythm.cadence)].join(" · ")),
+              h.span
+                .class("truncate-1 text-right text-12 text-muted")
+                .children(rhythm.carriedBy ?? "to route"),
+            )
+        }),
+      ),
     )
 }
 

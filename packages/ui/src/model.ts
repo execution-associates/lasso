@@ -32,6 +32,8 @@ export const Notice = Schema.Struct({
   open: Schema.NullOr(Schema.String),
   /** A dropped ask its Undo brings back, while chat still lets it. */
   reopen: Schema.optionalKey(Schema.String),
+  /** A rhythm whose hit today its Undo takes back. */
+  unlog: Schema.optionalKey(Schema.String),
   /** A deleted theme its Undo writes back, and the light and dark picks it had. */
   restoreTheme: Schema.optionalKey(
     Schema.Struct({ theme: ThemeDef, light: Schema.String, dark: Schema.String }),

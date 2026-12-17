@@ -12,6 +12,7 @@ import {
   PlanSnapshot,
   ProjectUpdate,
   Review,
+  RhythmView,
   TaskStatus,
   TaskView,
   type PlanSnapshot as Snapshot,
@@ -28,6 +29,8 @@ import {
   fixtureReview,
   fixtureUpdates,
 } from "./fixtures.ts"
+import { addDays } from "./days.ts"
+import { cadenceDayOf, cadenceWord, hitWords, mondayOf, parseEvery, withHit } from "./rhythms.ts"
 
 export type Reply<A> =
   | { readonly ok: true; readonly value: A }
@@ -356,7 +359,195 @@ export const getBotDay = async (bot: string, projectId: string | null): Promise<
   return got
 }
 
+// Rhythms: rates to keep, not tasks (docs/design/plan-rhythms.md).
+
+const decodeRhythm = Schema.decodeUnknownSync(RhythmView)
+
+/** A new rhythm: its name, how often ("daily", "3/week", "every fri", "mon wed fri"), where, whose. */
+export interface NewRhythm {
+  readonly name: string
+  readonly every: string
+  readonly area?: string | null
+  readonly owner?: string | null
+}
+
+/** What a rhythm's row menu and its edit change. */
+export const RhythmChange = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  every: Schema.optionalKey(Schema.String),
+  area: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  owner: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  paused: Schema.optionalKey(Schema.Boolean),
+  archived: Schema.optionalKey(Schema.Boolean),
+})
+export type RhythmChange = typeof RhythmChange.Type
+
+export const addRhythm = async (rhythm: NewRhythm): Promise<Reply<Said>> => {
+  const got = await decoded(request("POST", "/api/plan/rhythms", rhythm), saidOf)
+  if (!got.ok && sampleOn(got.status) && sample !== null) return addSampleRhythm(rhythm)
+  return got
+}
+
+export const updateRhythm = async (id: string, change: RhythmChange): Promise<Reply<Said>> => {
+  const got = await decoded(
+    request("PATCH", `/api/plan/rhythms/${encodeURIComponent(id)}`, change),
+    saidOf,
+  )
+  if (!got.ok && sampleOn(got.status) && sample !== null) return changeSampleRhythm(id, change)
+  return got
+}
+
+/** A hit logged today (or on `day`), or taken back with `undo`: the rhythm after, and its words. */
+export const logHit = async (
+  id: string,
+  hit: { readonly day?: string; readonly note?: string; readonly undo?: boolean },
+): Promise<Reply<{ readonly rhythm: RhythmView | null; readonly said: string }>> => {
+  const got = await decoded(
+    request("POST", `/api/plan/rhythms/${encodeURIComponent(id)}/hits`, hit),
+    (body) => {
+      const raw = (body as { readonly rhythm?: unknown } | null)?.rhythm ?? body
+      let rhythm: RhythmView | null = null
+      try {
+        rhythm = decodeRhythm(raw)
+      } catch {
+        rhythm = null
+      }
+      const said = saidOf(body).said
+      return {
+        rhythm,
+        said: said !== "" ? said : rhythm === null ? "" : hitWords(rhythm, hit.undo === true),
+      }
+    },
+  )
+  if (!got.ok && sampleOn(got.status) && sample !== null) return logSampleHit(id, hit.undo === true)
+  return got
+}
+
 // The sample business takes the simple writes, so the dev screens can be tried.
+
+const logSampleHit = (
+  id: string,
+  undo: boolean,
+): Reply<{ readonly rhythm: RhythmView; readonly said: string }> => {
+  const plan = sample!
+  const rhythm = plan.rhythms?.find((one) => one.id === id)
+  if (!rhythm) return { ok: false, status: 404, reason: "No such rhythm" }
+  const after = withHit(rhythm, plan.today, !undo)
+  sample = {
+    ...plan,
+    revision: plan.revision + 1,
+    rhythms: (plan.rhythms ?? []).map((one) => (one.id === id ? after : one)),
+  }
+  sampleChanged()
+  return { ok: true, value: { rhythm: after, said: hitWords(after, undo) } }
+}
+
+/** Who carries a rhythm: the bot named on it, else its area's lead, as tasks route. */
+const carriedOf = (plan: Snapshot, areaId: string | null, owner: string | null) => {
+  const carriedBy = owner ?? plan.areas.find((one) => one.id === areaId)?.lead ?? null
+  return { carriedBy, yours: carriedBy === leadYou }
+}
+
+const everyProblem = "Say how often: daily, 3/week, every Fri, or Mon Wed Fri."
+
+const addSampleRhythm = (input: NewRhythm): Reply<Said> => {
+  const plan = sample!
+  const name = input.name.trim()
+  if (name === "") return { ok: false, status: 400, reason: "A rhythm needs a name." }
+  const cadence = parseEvery(input.every)
+  if (cadence === null) return { ok: false, status: 400, reason: everyProblem }
+  const areaId = input.area ?? null
+  const owner = input.owner ?? null
+  const now = Date.now()
+  const today = plan.today
+  const monday = mondayOf(today)
+  const due = (day: string) => cadence.kind !== "days" || cadence.days.includes(cadenceDayOf(day))
+  const rhythm: RhythmView = {
+    id: `r-new-${now}`,
+    name,
+    areaId,
+    cadence,
+    every: cadenceWord(cadence),
+    owner,
+    paused: false,
+    archived: false,
+    createdAt: now,
+    ...carriedOf(plan, areaId, owner),
+    health: { mark: "on_track", reason: "new" },
+    streak: 0,
+    dueToday: due(today),
+    doneToday: false,
+    week: {
+      hits: 0,
+      wants:
+        cadence.kind === "weekly"
+          ? cadence.times
+          : Array.from({ length: 7 }, (_, n) => addDays(monday, n)).filter(due).length,
+      daysLeft: 7 - cadenceDayOf(today),
+    },
+    // Before it began, no day counts.
+    days:
+      cadence.kind === "weekly"
+        ? []
+        : Array.from({ length: 14 }, (_, n) => {
+            const day = addDays(today, n - 13)
+            return { day, state: day === today && due(day) ? ("open" as const) : ("off" as const) }
+          }),
+    weeks:
+      cadence.kind === "weekly"
+        ? Array.from({ length: 4 }, (_, n) => ({
+            week: addDays(monday, (n - 3) * 7),
+            hits: 0,
+            wants: n === 3 ? cadence.times : 0,
+          }))
+        : [],
+  }
+  sample = { ...plan, revision: plan.revision + 1, rhythms: [...(plan.rhythms ?? []), rhythm] }
+  sampleChanged()
+  const area = plan.areas.find((one) => one.id === areaId)
+  const keeper = rhythm.yours || rhythm.carriedBy === null ? "" : `. ${rhythm.carriedBy} keeps it`
+  return {
+    ok: true,
+    value: { said: `Added ${name}, ${rhythm.every}${area ? `, to ${area.name}` : ""}${keeper}.` },
+  }
+}
+
+const changeSampleRhythm = (id: string, change: RhythmChange): Reply<Said> => {
+  const plan = sample!
+  const rhythm = plan.rhythms?.find((one) => one.id === id)
+  if (!rhythm) return { ok: false, status: 404, reason: "No such rhythm" }
+  const cadence = change.every === undefined ? rhythm.cadence : parseEvery(change.every)
+  if (cadence === null) return { ok: false, status: 400, reason: everyProblem }
+  const areaId = change.area === undefined ? rhythm.areaId : change.area
+  const owner = change.owner === undefined ? rhythm.owner : change.owner
+  const name = change.name?.trim() || rhythm.name
+  const after: RhythmView = {
+    ...rhythm,
+    name,
+    areaId,
+    owner,
+    cadence,
+    every: cadenceWord(cadence),
+    paused: change.paused ?? rhythm.paused,
+    archived: change.archived ?? rhythm.archived,
+    ...carriedOf(plan, areaId, owner),
+  }
+  sample = {
+    ...plan,
+    revision: plan.revision + 1,
+    rhythms: (plan.rhythms ?? []).map((one) => (one.id === id ? after : one)),
+  }
+  sampleChanged()
+  const said =
+    change.archived === true
+      ? `Archived ${name}.`
+      : change.paused === true
+        ? `Paused ${name}: no misses while it rests.`
+        : change.paused === false
+          ? `${name} counts again.`
+          : `Changed ${name}.`
+  return { ok: true, value: { said } }
+}
 
 const touched = (task: TaskView, change: TaskChange): TaskView => {
   const status = change.status ?? task.status
