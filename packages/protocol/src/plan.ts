@@ -352,6 +352,8 @@ export const NeedsMe = Schema.Struct({
   onlyYou: Schema.Array(TaskView),
   /** Worst first, at most five. */
   slipping: Schema.Array(Slip),
+  /** Open tasks with no area yet: written down, not filed. */
+  toFile: Schema.optionalKey(Schema.Array(TaskView)),
   /** His rhythms due today and not yet kept. */
   rhythmsToday: Schema.optionalKey(Schema.Array(RhythmView)),
   /** "54 open · 16 in progress · 12 blocked · 4 to route". */
