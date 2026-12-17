@@ -19,7 +19,9 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   Loaded: { review: Review },
   Failed: { reason: Schema.String },
   MovedFocus: { by: Schema.Number },
-  Focused: { index: Schema.Number },
+  /** pointer: the pointer passed over it, so its focus goes when the pointer leaves; a click keeps it. */
+  Focused: { index: Schema.Number, pointer: Schema.Boolean },
+  LeftRow: { key: Schema.String },
   Pressed: { digit: Schema.Number },
   PressedEnter: {},
   Acted: { section: Schema.String, id: Schema.String, digit: Schema.Number },
@@ -80,6 +82,8 @@ const ReviewModel = Schema.Struct({
   review: Schema.NullOr(Review),
   error: Schema.NullOr(Schema.String),
   focus: Schema.Number,
+  /** The focus follows the pointer, not a key or a click. */
+  pointed: Schema.Boolean,
   /** Rows acted on, gone from their list until the review is read again. */
   done: Schema.Array(Schema.String),
 })
@@ -231,7 +235,10 @@ export const ReviewView = Html.component({
   events: ReviewEvents,
   restore: false,
 }).make({
-  init: ($) => $.set({ review: null, error: null, focus: -1, done: [] }).run(LoadReview.make()),
+  init: ($) =>
+    $.set({ review: null, error: null, focus: -1, pointed: false, done: [] }).run(
+      LoadReview.make(),
+    ),
   update: {
     Loaded: ($, { review }) => $.evolve({ review, error: null, done: [] }),
     Failed: ($, { reason }) => $.evolve({ error: reason }),
@@ -241,10 +248,15 @@ export const ReviewView = Html.component({
       const from = $.model.focus < 0 ? (by > 0 ? -1 : count) : $.model.focus
       const focus = Math.min(count - 1, Math.max(0, from + by))
       const key = reviewRows($.model.review, $.model.done)[focus]?.key
-      const moved = $.evolve({ focus })
+      const moved = $.evolve({ focus, pointed: false })
       return key === undefined ? moved : moved.run(ShowPlanRow.make({ key }).pipe(Command.asNoop))
     },
-    Focused: ($, { index }) => $.evolve({ focus: index }),
+    Focused: ($, { index, pointer }) =>
+      pointer && index === $.model.focus ? $.model : $.evolve({ focus: index, pointed: pointer }),
+    LeftRow: ($, { key }) =>
+      $.model.pointed && reviewRows($.model.review, $.model.done)[$.model.focus]?.key === key
+        ? $.evolve({ focus: -1, pointed: false })
+        : $.model,
     Pressed: ($, { digit }) => {
       const row = reviewRows($.model.review, $.model.done)[$.model.focus]
       return row === undefined
@@ -442,9 +454,9 @@ interface Ctx {
   readonly now: number
 }
 
-const focusOn = (ctx: Ctx, key: string) => {
+const focusOn = (ctx: Ctx, key: string, pointer = true) => {
   const index = ctx.rows.findIndex((one) => one.key === key)
-  return index < 0 ? undefined : ReviewMessage.Focused({ index })
+  return index < 0 ? undefined : ReviewMessage.Focused({ index, pointer })
 }
 
 /** A list's head: its number, its name and count, what it is, and its keys. */
@@ -577,37 +589,42 @@ const TaskList = (
         : h.ul.class("flex flex-col py-1").children(
             ...tasks.map((task) => {
               const key = `${section}:${task.id}`
-              return h.li.key(task.id).children(
-                h.div
-                  .class(
-                    "plan-review-row min-h-row cursor-pointer rounded-control px-3",
-                    ctx.focusKey === key ? "plan-focus bg-here text-strong" : "hover:bg-hover",
-                  )
-                  .attr("data-row", key)
-                  .on("pointermove", () => focusOn(ctx, key))
-                  .on("click", () => focusOn(ctx, key))
-                  .children(
-                    h.span.class("truncate-1 text-13 text-ink").children(task.title),
-                    h.span
-                      .class("plan-review-where truncate-1 text-12 text-muted")
-                      .children(task.where),
-                    h.span.class("truncate-1 text-right text-12 text-muted").children(detail(task)),
-                  ),
-                ctx.focusKey === key &&
-                  h.div.class("flex flex-wrap gap-2 px-3 pb-2").children(
-                    ...keysOf(section, ctx.bots).map((label, index) =>
-                      h.button
-                        .key(label)
-                        .class(buttonClass("secondary"))
-                        .attr("type", "button")
-                        .on(
-                          "click",
-                          ReviewMessage.Acted({ section, id: task.id, digit: index + 1 }),
-                        )
-                        .children(`${index + 1} ${label}`),
+              return h.li
+                .key(task.id)
+                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .children(
+                  h.div
+                    .class(
+                      "plan-review-row min-h-row cursor-pointer rounded-control px-3",
+                      ctx.focusKey === key ? "plan-focus bg-here text-strong" : "hover:bg-hover",
+                    )
+                    .attr("data-row", key)
+                    .on("pointermove", () => focusOn(ctx, key))
+                    .on("click", () => focusOn(ctx, key, false))
+                    .children(
+                      h.span.class("truncate-1 text-13 text-ink").children(task.title),
+                      h.span
+                        .class("plan-review-where truncate-1 text-12 text-muted")
+                        .children(task.where),
+                      h.span
+                        .class("truncate-1 text-right text-12 text-muted")
+                        .children(detail(task)),
                     ),
-                  ),
-              )
+                  ctx.focusKey === key &&
+                    h.div.class("flex flex-wrap gap-2 px-3 pb-2").children(
+                      ...keysOf(section, ctx.bots).map((label, index) =>
+                        h.button
+                          .key(label)
+                          .class(buttonClass("secondary"))
+                          .attr("type", "button")
+                          .on(
+                            "click",
+                            ReviewMessage.Acted({ section, id: task.id, digit: index + 1 }),
+                          )
+                          .children(`${index + 1} ${label}`),
+                      ),
+                    ),
+                )
             }),
           ),
     )
@@ -619,7 +636,7 @@ const Updates = (ctx: Ctx) => {
     .class("plan-review-section flex flex-col pt-4")
     .attr("aria-label", "Updates")
     .children(
-      Head(ctx, 6, "Updates", review.updates.length, "posted by your leads lately", []),
+      Head(ctx, 6, "Updates", review.updates.length, "posted this week", []),
       review.updates.length === 0
         ? h.p
             .class("px-3 py-2 text-12 text-muted")
@@ -628,32 +645,35 @@ const Updates = (ctx: Ctx) => {
             ...review.updates.map((update) => {
               const key = `updates:${update.id}`
               const project = plan.projects.find((one) => one.id === update.projectId)
-              return h.li.key(update.id).children(
-                h.a
-                  .class(
-                    "plan-review-row min-h-row rounded-control px-3 no-underline",
-                    ctx.focusKey === key ? "plan-focus bg-here text-strong" : "hover:bg-hover",
-                  )
-                  .attr("href", href(projectRoute(update.projectId)))
-                  .on("pointermove", () => focusOn(ctx, key))
-                  .children(
-                    h.span
-                      .class("truncate-1 text-13 text-ink")
-                      .children(
-                        `${markWords[update.mark]} · ${[update.moved, update.next, update.inTheWay].filter(Boolean).join(" ")}`,
-                      ),
-                    h.span
-                      .class("plan-review-where truncate-1 text-12 text-muted")
-                      .children(
-                        project
-                          ? `${project.client ? `${project.client} · ` : ""}${project.name}`
-                          : "",
-                      ),
-                    h.span
-                      .class("truncate-1 text-right text-12 text-muted")
-                      .children(byWords(update.by)),
-                  ),
-              )
+              return h.li
+                .key(update.id)
+                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .children(
+                  h.a
+                    .class(
+                      "plan-review-row min-h-row rounded-control px-3 no-underline",
+                      ctx.focusKey === key ? "plan-focus bg-here text-strong" : "hover:bg-hover",
+                    )
+                    .attr("href", href(projectRoute(update.projectId)))
+                    .on("pointermove", () => focusOn(ctx, key))
+                    .children(
+                      h.span
+                        .class("truncate-1 text-13 text-ink")
+                        .children(
+                          `${markWords[update.mark]} · ${[update.moved, update.next, update.inTheWay].filter(Boolean).join(" ")}`,
+                        ),
+                      h.span
+                        .class("plan-review-where truncate-1 text-12 text-muted")
+                        .children(
+                          project
+                            ? `${project.client ? `${project.client} · ` : ""}${project.name}`
+                            : "",
+                        ),
+                      h.span
+                        .class("truncate-1 text-right text-12 text-muted")
+                        .children(byWords(update.by)),
+                    ),
+                )
             }),
           ),
     )
@@ -671,27 +691,30 @@ const NextWeek = (ctx: Ctx) => {
         : h.ul.class("flex flex-col py-1").children(
             ...review.nextWeek.map((one) => {
               const key = `nextWeek:${one.kind}:${one.id}:${one.day}`
-              return h.li.key(key).children(
-                h.div
-                  .class(
-                    "plan-review-row min-h-row rounded-control px-3",
-                    ctx.focusKey === key ? "plan-focus bg-here text-strong" : "hover:bg-hover",
-                  )
-                  .on("pointermove", () => focusOn(ctx, key))
-                  .children(
-                    h.span.class("truncate-1 text-13 text-ink").children(one.text),
-                    h.span
-                      .class("plan-review-where truncate-1 text-12 text-muted")
-                      .children(one.kind),
-                    h.span
-                      .class("truncate-1 text-right font-mono text-11 text-muted")
-                      .children(
-                        daysBetween(plan.today, one.day) < 7
-                          ? longDate(one.day)
-                          : shortDate(one.day),
-                      ),
-                  ),
-              )
+              return h.li
+                .key(key)
+                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .children(
+                  h.div
+                    .class(
+                      "plan-review-row min-h-row rounded-control px-3",
+                      ctx.focusKey === key ? "plan-focus bg-here text-strong" : "hover:bg-hover",
+                    )
+                    .on("pointermove", () => focusOn(ctx, key))
+                    .children(
+                      h.span.class("truncate-1 text-13 text-ink").children(one.text),
+                      h.span
+                        .class("plan-review-where truncate-1 text-12 text-muted")
+                        .children(one.kind),
+                      h.span
+                        .class("truncate-1 text-right font-mono text-11 text-muted")
+                        .children(
+                          daysBetween(plan.today, one.day) < 7
+                            ? longDate(one.day)
+                            : shortDate(one.day),
+                        ),
+                    ),
+                )
             }),
           ),
     )

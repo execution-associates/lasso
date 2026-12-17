@@ -270,15 +270,20 @@ const Chips = (
       : place.project
         ? `${place.area?.name ?? ""} › ${place.project.client ? `${place.project.client} · ` : ""}${place.project.name}`
         : (place.area?.name ?? "No area")
-  const who = captured.me
-    ? bot.bot
-      ? `you · ${bot.bot} gets it ready`
-      : "you"
-    : bot.bot === null
-      ? "to route: no bot covers it"
-      : bot.how === "named"
+  // Until the place resolves, who covers it is not known yet.
+  const unsettled = place.ambiguous || place.unknown
+  const who =
+    unsettled && bot.how !== "named"
+      ? "pick a place first"
+      : captured.me
         ? bot.bot
-        : `${bot.bot}, its lead`
+          ? `you · ${bot.bot} gets it ready`
+          : "you"
+        : bot.bot === null
+          ? "to route: no bot covers it"
+          : bot.how === "named"
+            ? bot.bot
+            : `${bot.bot}, its lead`
   const chip = (hook: string, value: string, hint: string, tone = "text-ink") =>
     h.span
       .key(hook)
@@ -303,7 +308,11 @@ const Chips = (
         "bot",
         who,
         "@bot for another · @me if only you can",
-        bot.bot === null ? "text-warn" : "text-ink",
+        unsettled && bot.how !== "named"
+          ? "text-muted"
+          : bot.bot === null
+            ? "text-warn"
+            : "text-ink",
       ),
       captured.after !== undefined &&
         chip(

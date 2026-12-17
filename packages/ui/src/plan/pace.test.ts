@@ -3,8 +3,16 @@ import { describe, expect, it } from "vitest"
 import { repoFor } from "./CaptureBox.ts"
 import { saidOf } from "./client.ts"
 import { dayOf, zoneOf } from "./days.ts"
-import { fixturePlan, fixtureReview } from "./fixtures.ts"
-import { againstTarget, clientsLens, ifGrowsWords, paceLine, trendWord } from "./lens.ts"
+import { fixtureNow, fixturePlan, fixtureReview } from "./fixtures.ts"
+import {
+  againstTarget,
+  clientsLens,
+  ifGrowsWords,
+  paceLine,
+  stalledDays,
+  trendWord,
+} from "./lens.ts"
+import { moreWords } from "./PlanView.ts"
 import { burnupColumns } from "./PacePanel.ts"
 import { reviewRows } from "./ReviewView.ts"
 
@@ -139,5 +147,23 @@ describe("dayOf", () => {
     expect(zoneOf({ timeZone: "Asia/Tokyo" })).toBe("Asia/Tokyo")
     expect(zoneOf({})).toBeUndefined()
     expect(zoneOf(null)).toBeUndefined()
+  })
+})
+
+describe("clients lens words", () => {
+  it("calls a project stalled on its client in days, and one moving by its date", () => {
+    const migration = plan.projects.find((one) => one.id === "migration")!
+    expect(stalledDays(plan, migration, fixtureNow)).toBeGreaterThan(0)
+    const portal = plan.projects.find((one) => one.id === "portal")!
+    expect(stalledDays(plan, portal, fixtureNow)).toBeNull()
+  })
+})
+
+describe("folded rows", () => {
+  it("says how many of the folded tasks are blocked, so none hides", () => {
+    const blocked = plan.tasks.filter((one) => one.blocks.length > 0).slice(0, 1)
+    const free = plan.tasks.filter((one) => one.blocks.length === 0).slice(0, 2)
+    expect(moreWords([...free, ...blocked])).toBe("more, 1 blocked")
+    expect(moreWords(free)).toBe("more, todo")
   })
 })

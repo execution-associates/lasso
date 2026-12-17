@@ -15,6 +15,7 @@ const props = (at: Parameters<typeof rowsOf>[0]["at"]) => ({
 })
 const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   focus: -1,
+  held: null,
   peeked: [],
   more: [],
   layout: "list" as const,

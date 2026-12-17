@@ -569,7 +569,7 @@ export const clientsWeek = (
   const parts = [
     delivered > 0 && `${delivered} delivered`,
     risky > 0 && `${risky} not on track`,
-    stalled > 0 && `${stalled} waiting on its client`,
+    stalled > 0 && `${stalled} on their client`,
     onYou > 0 && `${onYou} blocked on you`,
   ].filter(Boolean)
   return parts.length === 0 ? "all on track" : parts.join(" · ")
@@ -587,4 +587,21 @@ export const oldestOutside = (
       task.blocks.flatMap((block) => (block.kind === "outside" ? [block.since] : [])),
     )
   return since.length === 0 ? null : Math.floor((nowMs - Math.min(...since)) / 86400000)
+}
+
+/**
+ * A project stalled on its client, in days: its open work waits outside
+ * (every open task blocked, one at least by someone outside), or it cannot be
+ * projected while something waits outside. Null when it is not.
+ */
+export const stalledDays = (
+  plan: PlanSnapshot,
+  project: ProjectView,
+  nowMs: number,
+): number | null => {
+  const counts = project.counts
+  if (project.state !== "active" || counts.blockedOutside === 0) return null
+  const open = openCount(counts)
+  const stuck = counts.blocked >= open || !project.pace.projected
+  return stuck ? oldestOutside(plan, project.id, nowMs) : null
 }

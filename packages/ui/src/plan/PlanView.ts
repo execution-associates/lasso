@@ -45,6 +45,7 @@ import {
   clientsLens,
   clientsWeek,
   oldestOutside,
+  stalledDays,
   byWords,
   paceLine,
   areasWorstFirst,
@@ -169,6 +170,8 @@ export const PlanViewEvents = UiSchema.TaggedEnum({
 
 const PlanViewModel = Schema.Struct({
   focus: Schema.Number,
+  /** The row the keys stand on, by key, after a change that moves it (a card to another column). */
+  held: Schema.NullOr(Schema.String),
   /** Rows peeked open in place (→), by their key. */
   peeked: Schema.Array(Schema.String),
   /** Lists shown whole past their first few, by key. */
@@ -295,6 +298,13 @@ export const RememberPlanLayout = Command.make(
   { args: { key: Schema.String, layout: Layout } },
   ({ key, layout }) => Effect.sync(() => remember(key, layout)),
 )
+
+/** The focused row's index: the held row wherever it now is, else the index. */
+const focusOf = (props: Props, model: PlanViewModel): number => {
+  if (model.held === null) return model.focus
+  const at = rowsOf(props, model).findIndex((row) => row.key === model.held)
+  return at < 0 ? model.focus : at
+}
 
 /** How many of a list's rows show before "N more". */
 const firstFew = 5
@@ -458,6 +468,7 @@ export const PlanView = Html.component({
   init: ($) => {
     const start = $.set({
       focus: -1,
+      held: null,
       peeked: [],
       more: [],
       layout: "list",
@@ -485,15 +496,16 @@ export const PlanView = Html.component({
     MovedFocus: ($, { by }) => {
       const count = rowsOf($.props, $.model).length
       if (count === 0) return $.model
-      const from = $.model.focus < 0 ? (by > 0 ? -1 : count) : $.model.focus
+      const at = focusOf($.props, $.model)
+      const from = at < 0 ? (by > 0 ? -1 : count) : at
       const focus = Math.min(count - 1, Math.max(0, from + by))
       const key = rowsOf($.props, $.model)[focus]?.key
-      const moved = $.evolve({ focus })
+      const moved = $.evolve({ focus, held: null })
       return key === undefined ? moved : moved.run(ShowPlanRow.make({ key }).pipe(Command.asNoop))
     },
-    Focused: ($, { index }) => $.evolve({ focus: index }),
+    Focused: ($, { index }) => $.evolve({ focus: index, held: null }),
     PressedRight: ($) => {
-      const row = rowsOf($.props, $.model)[$.model.focus]
+      const row = rowsOf($.props, $.model)[focusOf($.props, $.model)]
       if (row === undefined) return $.model
       if (row.kind === "task") return $.emit(PlanViewEvents.OpenedTask({ id: row.id }))
       return $.model.peeked.includes(row.key)
@@ -502,24 +514,24 @@ export const PlanView = Html.component({
     },
     PressedLeft: ($) => {
       const rows = rowsOf($.props, $.model)
-      const row = rows[$.model.focus]
+      const row = rows[focusOf($.props, $.model)]
       if (row !== undefined && $.model.peeked.includes(row.key))
         return $.evolve({ peeked: $.model.peeked.filter((one) => one !== row.key) })
       const parent = row !== undefined && "parent" in row ? row.parent : undefined
       if (parent !== undefined) {
         const peeked = $.model.peeked.filter((one) => one !== parent)
         const at = rows.findIndex((one) => one.key === parent)
-        return $.evolve({ peeked, focus: at })
+        return $.evolve({ peeked, focus: at, held: null })
       }
       const up = upFrom($.props.plan, $.props.at)
       return up === null ? $.model : $.run(go(up))
     },
     PressedEscape: ($) => {
       const up = upFrom($.props.plan, $.props.at)
-      return up === null ? $.evolve({ focus: -1 }) : $.run(go(up))
+      return up === null ? $.evolve({ focus: -1, held: null }) : $.run(go(up))
     },
     PressedEnter: ($) => {
-      const row = rowsOf($.props, $.model)[$.model.focus]
+      const row = rowsOf($.props, $.model)[focusOf($.props, $.model)]
       if (row === undefined) return $.model
       if (row.kind === "area") return $.run(go(areaRoute(row.id)))
       if (row.kind === "project") return $.run(go(projectRoute(row.id)))
@@ -531,20 +543,23 @@ export const PlanView = Html.component({
       const key = layoutKey($.props.at)
       if (key === null) return $.model
       const layout = $.model.layout === "list" ? "board" : "list"
-      return $.evolve({ layout, focus: -1 }).run(
+      return $.evolve({ layout, focus: -1, held: null }).run(
         RememberPlanLayout.make({ key, layout }).pipe(Command.asNoop),
       )
     },
-    ToggledBlocked: ($) => $.evolve({ blockedOnly: !$.model.blockedOnly, focus: -1 }),
+    ToggledBlocked: ($) => $.evolve({ blockedOnly: !$.model.blockedOnly, focus: -1, held: null }),
     SteppedStatus: ($, { by }) => {
-      const row = rowsOf($.props, $.model)[$.model.focus]
+      const row = rowsOf($.props, $.model)[focusOf($.props, $.model)]
       const task =
         row?.kind === "task" ? $.props.plan?.tasks.find((one) => one.id === row.id) : undefined
       if (task === undefined) return $.model
       const status = stepStatus(task.status, by < 0 ? -1 : 1)
+      // The card moves to another column: the keys go with it, not stay on its old place.
       return status === task.status
         ? $.model
-        : $.emit(PlanViewEvents.ChangedTask({ id: task.id, change: { status } }))
+        : $.evolve({ held: row!.key }).emit(
+            PlanViewEvents.ChangedTask({ id: task.id, change: { status } }),
+          )
     },
     ToggledClosed: ($, { status }) =>
       $.evolve({
@@ -552,7 +567,8 @@ export const PlanView = Html.component({
           ? $.model.closedOpen.filter((one) => one !== status)
           : [...$.model.closedOpen, status],
       }),
-    ToggledProjectsDone: ($) => $.evolve({ projectsDone: !$.model.projectsDone, focus: -1 }),
+    ToggledProjectsDone: ($) =>
+      $.evolve({ projectsDone: !$.model.projectsDone, focus: -1, held: null }),
     ClickedTask: ($, { id }) => $.emit(PlanViewEvents.OpenedTask({ id })),
     CheckedTask: ($, { id, done }) =>
       $.emit(PlanViewEvents.ChangedTask({ id, change: { status: done ? "done" : "todo" } })),
@@ -657,7 +673,7 @@ export const PlanView = Html.component({
     const props = h.props
     const plan = props.plan
     const rows = rowsOf(props, model)
-    const focusKey = rows[model.focus]?.key
+    const focusKey = rows[focusOf(props, model)]?.key
     if (plan === null)
       return Page(
         h,
@@ -889,8 +905,8 @@ const ClientsLens = (ctx: Ctx) => {
       return project.closedAt === null
         ? "delivered"
         : `delivered ${dayLabel(dayOf(project.closedAt, zoneOf(plan)), plan.today)}`
-    if (project.counts.blockedOutside > 0 && project.health.reason.startsWith("stalled"))
-      return project.health.reason
+    const stalled = stalledDays(plan, project, ctx.props.now)
+    if (stalled !== null) return `stalled ${stalled}d`
     if (!project.pace.projected || project.pace.onPaceFor === null) return "too early"
     const against = againstTarget(project)
     return `${shortDate(project.pace.onPaceFor)}${against && against !== "on its target" ? ` · ${against.replace(" after target", " late")}` : ""}`
@@ -1142,6 +1158,12 @@ const UpcomingLens = (ctx: Ctx) => {
         .class("px-3 text-12 text-muted")
         .children(`${undated} open with no date: on their areas' and projects' pages.`),
   )
+}
+
+/** What the folded rest holds: "more, 1 blocked" so nothing blocked hides; else "more, todo". */
+export const moreWords = (hidden: ReadonlyArray<TaskView>): string => {
+  const blocked = hidden.filter((task) => task.blocks.length > 0).length
+  return blocked > 0 ? `more, ${blocked} blocked` : "more, todo"
 }
 
 const MoreLine = (h: H, key: string, n: number, words: string) =>
@@ -1397,7 +1419,10 @@ const Head = (
   return h.header.class("plan-head flex flex-col gap-2 border-b border-line pb-3").children(
     Crumbs(h, options.crumbs),
     h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(
-      h.h1.class("plan-title min-w-0 flex-1 truncate-1").children(options.title),
+      // On a phone the title takes its own line, whole, and the buttons wrap under it.
+      h.h1
+        .class("plan-title min-w-0 flex-1 wrap-anywhere max-md:basis-full md:truncate-1")
+        .children(options.title),
       Segmented(h, {
         label: "Layout",
         hook: "plan-layout",
@@ -1407,7 +1432,7 @@ const Head = (
             on: model.layout === "list",
             message:
               model.layout === "list"
-                ? PlanViewMessage.Focused({ index: model.focus })
+                ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
                 : PlanViewMessage.ToggledLayout(),
             key: "list",
           },
@@ -1416,7 +1441,7 @@ const Head = (
             on: model.layout === "board",
             message:
               model.layout === "board"
-                ? PlanViewMessage.Focused({ index: model.focus })
+                ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
                 : PlanViewMessage.ToggledLayout(),
             key: "board",
           },
@@ -1641,14 +1666,14 @@ const AreaPage = (ctx: Ctx, area: AreaView) => {
                           on: !model.projectsDone,
                           message: model.projectsDone
                             ? PlanViewMessage.ToggledProjectsDone()
-                            : PlanViewMessage.Focused({ index: model.focus }),
+                            : PlanViewMessage.Focused({ index: focusOf(ctx.props, model) }),
                           key: "open",
                         },
                         {
                           label: `Done ${closed.length}`,
                           on: model.projectsDone,
                           message: model.projectsDone
-                            ? PlanViewMessage.Focused({ index: model.focus })
+                            ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
                             : PlanViewMessage.ToggledProjectsDone(),
                           key: "done",
                         },
@@ -1677,7 +1702,12 @@ const AreaPage = (ctx: Ctx, area: AreaView) => {
                 .class("flex flex-col pt-1")
                 .children(shownLoose.map((task) => TaskRow(ctx, task))),
               shownLoose.length < loose.length &&
-                MoreLine(h, "loose", loose.length - shownLoose.length, "more, todo"),
+                MoreLine(
+                  h,
+                  "loose",
+                  loose.length - shownLoose.length,
+                  moreWords(loose.slice(shownLoose.length)),
+                ),
               AddLine(h, "Add a task…"),
             ),
         )
@@ -1815,7 +1845,12 @@ const ProjectPage = (ctx: Ctx, project: ProjectView) => {
                     ),
                 !fold &&
                   shown.length < visible.length &&
-                  MoreLine(h, key, visible.length - shown.length, "more, todo"),
+                  MoreLine(
+                    h,
+                    key,
+                    visible.length - shown.length,
+                    moreWords(visible.slice(shown.length)),
+                  ),
               )
           }),
           AddLine(h, "Add a task…"),
@@ -2037,7 +2072,20 @@ const Board = (ctx: Ctx, tasks: ReadonlyArray<TaskView>) => {
           )
           .draggable({ [dragType]: task.id }, { effectAllowed: "move" })
           .attr("data-row", key)
+          // A card is a button to its task, reached by Tab as a row is.
+          .attr("role", "button")
+          .attr("tabindex", "0")
+          .attr(
+            "aria-label",
+            `${task.title}${blocked ? ", blocked" : ""}${task.due ? `, due ${dayLabel(task.due, plan.today)}` : ""}`,
+          )
+          .attr("aria-current", ctx.focusKey === key ? "true" : undefined)
           .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
+          // Enter is the page's key and opens the focused card; Space opens it as a button does.
+          .on("keydown", ({ key: pressed }) =>
+            pressed === " " ? PlanViewMessage.ClickedTask({ id: task.id }) : undefined,
+          )
+          .on("focus", () => focusOn(ctx, key))
           .on("pointermove", () => focusOn(ctx, key))
           .children(
             h.span
