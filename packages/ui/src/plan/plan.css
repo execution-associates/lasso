@@ -1,0 +1,642 @@
+/* Plan: its marks, and the columns its rows share down a list. */
+
+/* A health mark: the status square, coloured for where a thing stands. */
+.mark[data-kind="plan-off_track"] {
+  background: var(--coral);
+  box-shadow: none;
+}
+.mark[data-kind="plan-at_risk"] {
+  background: var(--warn);
+  box-shadow: none;
+}
+.mark[data-kind="plan-quiet"] {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.mark[data-kind="plan-on_track"] {
+  background: var(--good);
+  box-shadow: none;
+}
+.mark[data-kind="plan-delivered"] {
+  box-shadow: inset 0 0 0 1px var(--good);
+}
+
+.plan-heading {
+  margin: 40px 0 20px;
+  color: var(--white);
+  font-family: var(--display, var(--sans));
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.plan-title {
+  color: var(--white);
+  font-family: var(--display, var(--sans));
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+}
+@media (max-width: 859.98px) {
+  .plan-heading {
+    margin: 20px 0 12px;
+    font-size: 24px;
+  }
+}
+
+/* Plan's head: the title, and every rhythm at a glance in the room to its right, against
+   the right edge. Two or three columns as the width allows (the view draws both layouts'
+   column counts and which rows each hides); about the title's height, three rows at most
+   until "N more" opens the rest. Under 760px: one row of chips under the title that
+   scrolls sideways. */
+.plan-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 32px;
+}
+.plan-head > .plan-heading {
+  flex: none;
+}
+.plan-glance {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 28px 0 6px;
+}
+.plan-glance-empty {
+  align-items: flex-end;
+}
+.plan-glance-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 22rem);
+  justify-content: end;
+  column-gap: 24px;
+}
+.plan-glance-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 6.5rem;
+  column-gap: 8px;
+  align-items: center;
+  height: 24px;
+}
+.plan-glance-row .plan-strip-cell {
+  width: 0.7rem;
+}
+.plan-glance-more2,
+.plan-glance-more3 {
+  display: none;
+}
+@container plan (width > 760px) and (width < 1100px) {
+  .plan-glance-grid[data-c2="2"] {
+    grid-template-columns: repeat(2, minmax(0, 22rem));
+  }
+  .plan-glance-over2 {
+    display: none;
+  }
+  .plan-glance-more2 {
+    display: block;
+  }
+}
+@container plan (width >= 1100px) {
+  .plan-glance-grid[data-c3="2"] {
+    grid-template-columns: repeat(2, minmax(0, 22rem));
+  }
+  .plan-glance-grid[data-c3="3"] {
+    grid-template-columns: repeat(3, minmax(0, 22rem));
+  }
+  .plan-glance-over3 {
+    display: none;
+  }
+  .plan-glance-more3 {
+    display: block;
+  }
+}
+@container plan (width <= 760px) {
+  .plan-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .plan-glance {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 12px;
+  }
+  .plan-glance-empty {
+    justify-content: flex-start;
+  }
+  .plan-glance-grid {
+    display: flex;
+    flex: 1 1 auto;
+    justify-content: flex-start;
+    min-width: 0;
+    gap: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .plan-glance-grid::-webkit-scrollbar {
+    display: none;
+  }
+  .plan-glance-row {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    height: 28px;
+    padding: 0 8px;
+    background: var(--hover);
+  }
+  .plan-glance-row .plan-strip {
+    display: none;
+  }
+  .plan-glance-status {
+    flex: none;
+  }
+  .plan-glance-foot {
+    flex: none;
+  }
+}
+
+/* The block characters of a sparkline sit on one baseline, a little apart. */
+.plan-spark {
+  letter-spacing: 1px;
+  line-height: 1;
+}
+
+/* Plan's line for an area: mark, name, why, how much, the weeks, its bot. */
+.plan-area-row {
+  display: grid;
+  grid-template-columns: 8px minmax(6rem, 9rem) minmax(0, 1fr) auto 4.5rem 4.5rem;
+  column-gap: 12px;
+  align-items: center;
+}
+/* A project under its area: indented past the area's mark, then why and its target. */
+.plan-sub-row {
+  display: grid;
+  grid-template-columns: 8px minmax(8rem, 15rem) minmax(0, 1fr) 4.5rem;
+  column-gap: 12px;
+  align-items: center;
+  padding-left: 32px;
+}
+/* A task: its box, its star, its title, its day and how it stands. */
+.plan-task-row {
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) 4.5rem minmax(0, 13rem);
+  column-gap: 8px;
+  align-items: center;
+}
+.plan-task-row[data-where] {
+  grid-template-columns: 16px 16px minmax(0, 1fr) minmax(0, 11rem) 4.5rem minmax(0, 11rem);
+}
+/* An area's project: two lines, its numbers at the right of the first. */
+.plan-project-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) 4.5rem 5.5rem;
+  column-gap: 12px;
+  align-items: baseline;
+}
+.plan-more-sub {
+  padding-left: 52px;
+}
+.plan-ms-count {
+  width: 4.5rem;
+}
+.plan-ms-state {
+  width: 8rem;
+}
+.plan-side {
+  width: 288px;
+}
+.plan-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+}
+.plan-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
+  gap: 0;
+}
+.plan-drop-on {
+  background: color-mix(in srgb, var(--peach) 8%, transparent);
+}
+
+@container plan (max-width: 760px) {
+  .plan-area-row {
+    grid-template-columns: 8px minmax(0, 1fr) auto 4.5rem;
+  }
+  .plan-area-why,
+  .plan-area-spark {
+    display: none;
+  }
+  .plan-sub-row {
+    grid-template-columns: 8px minmax(0, 1fr) 4.5rem;
+    padding-left: 20px;
+  }
+  .plan-sub-why {
+    display: none;
+  }
+  .plan-task-row,
+  .plan-task-row[data-where] {
+    grid-template-columns: 16px 16px minmax(0, 1fr) 4.5rem;
+  }
+  .plan-task-where,
+  .plan-task-stands {
+    display: none;
+  }
+  .plan-columns,
+  .plan-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1199.98px) {
+  .plan-side {
+    width: 100%;
+  }
+}
+
+/* A task's sheet: down the right edge, the list it came from still in view;
+   the whole screen on a phone. */
+.modal-viewport[data-place="side"] .modal-popup {
+  width: 560px;
+  max-width: 100%;
+  min-height: 100%;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+}
+@media (width < 860px) {
+  .modal-viewport[data-place="side"] {
+    padding: 0;
+  }
+  .modal-viewport[data-place="side"] .modal-popup {
+    width: 100%;
+    border-width: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+}
+.plan-sheet-grid {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 8px;
+  align-items: center;
+}
+.plan-notes {
+  min-height: 7rem;
+  resize: vertical;
+}
+.plan-when {
+  width: 3rem;
+}
+
+/* Now's "me" tasks and slips: the columns line up down each list. */
+.plan-me-row {
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) minmax(0, 7rem) 4.5rem minmax(0, 14rem);
+  column-gap: 8px;
+}
+.plan-slip-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 15rem) minmax(0, 1fr) 5rem;
+  column-gap: 12px;
+  align-items: center;
+}
+@media (width < 860px) {
+  .plan-me-row {
+    grid-template-columns: 16px 16px minmax(0, 1fr) 4.5rem;
+  }
+  .plan-me-area,
+  .plan-me-note,
+  .plan-slip-why {
+    display: none;
+  }
+  .plan-slip-row {
+    grid-template-columns: 8px minmax(0, 1fr) 5rem;
+  }
+}
+
+/* The burnup: done as bars, scope as a line over them, the weeks ahead hollow. */
+.plan-burnup-plot {
+  height: 160px;
+}
+.plan-burnup-axis {
+  width: 2rem;
+  flex: none;
+}
+.plan-burnup-done {
+  opacity: 0.85;
+}
+.plan-burnup-ahead {
+  background: transparent;
+  border: 1px dashed var(--muted);
+  border-bottom: 0;
+}
+.plan-burnup-scope {
+  height: 0;
+  border-top: 2px solid var(--muted);
+}
+.plan-burnup-scope-ahead {
+  border-top-style: dotted;
+}
+.plan-burnup-target {
+  right: -3px;
+  border-right: 1px dashed var(--warn);
+}
+.plan-key-scope {
+  width: 12px;
+  border-top: 2px solid var(--muted);
+}
+.plan-key-done {
+  width: 8px;
+  height: 8px;
+}
+.plan-stat-label {
+  width: 8.5rem;
+}
+.plan-update-line {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  column-gap: 12px;
+}
+.plan-pace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 32px;
+}
+@container plan (max-width: 760px) {
+  .plan-pace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* The weekly review: a list's number, its name, and its keys at the right. */
+.plan-review-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 14rem) minmax(0, 10rem);
+  column-gap: 12px;
+  align-items: center;
+}
+@container plan (max-width: 760px) {
+  .plan-review-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 8rem);
+  }
+  .plan-review-where {
+    display: none;
+  }
+}
+.plan-line-label {
+  width: 4.5rem;
+}
+
+/* The Tasks lens's board: a lane per group, its name at the left, a column per status. */
+.plan-lane {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr) minmax(0, 0.6fr);
+  column-gap: 0;
+  align-items: start;
+}
+.plan-lane > .plan-lane-cell {
+  border-left: 1px solid var(--rule);
+  align-self: stretch;
+}
+@container plan (max-width: 760px) {
+  .plan-lane {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-lane > .plan-lane-cell {
+    border-left: 0;
+  }
+  .plan-lane-head {
+    display: none;
+  }
+}
+/* The Tasks lens's menus: as wide as what they say, not the row. */
+.plan-menu {
+  width: auto;
+  max-width: 12rem;
+}
+
+/* Rhythms: circle, name, how often, the strip, where it stands, who keeps it, its menu. */
+.plan-rhythm-row {
+  display: grid;
+  grid-template-columns: 16px minmax(6rem, 1fr) 5.5rem 12rem minmax(0, 13rem) 4rem 32px;
+  column-gap: 12px;
+  align-items: center;
+}
+.plan-rhythm-paused > :not(:last-child) {
+  opacity: 0.5;
+}
+/* One glyph a cell, each as wide as the next whatever font draws it. */
+.plan-strip-cell {
+  display: inline-block;
+  width: 0.8rem;
+  text-align: center;
+  line-height: 1.25rem;
+  white-space: pre;
+}
+.plan-strip-week + .plan-strip-week {
+  margin-left: 0.5rem;
+}
+.plan-review-rhythm .plan-strip-cell {
+  width: 0.7rem;
+}
+@container plan (max-width: 760px) {
+  .plan-rhythm-row {
+    grid-template-columns: 16px minmax(0, 1fr) 12rem 32px;
+  }
+  .plan-rhythm-every,
+  .plan-rhythm-status,
+  .plan-rhythm-who {
+    display: none;
+  }
+}
+/* A weekly cell drawn, not a glyph left to the font: a bar for a hit, its outline for a miss, a dot to come. */
+.plan-strip-bar {
+  position: relative;
+  height: 1.25rem;
+  vertical-align: middle;
+}
+.plan-strip-bar::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 5px;
+  height: 11px;
+  border-radius: 1px;
+}
+.plan-strip-bar[data-state="hit"]::before {
+  background: currentColor;
+}
+.plan-strip-bar[data-state="miss"]::before {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.plan-strip-bar[data-state="future"]::before {
+  width: 3px;
+  height: 3px;
+  opacity: 0.7;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* A rhythm's form on one line: the name takes the room, how often a field's width. */
+.plan-rhythm-form .plan-rhythm-name {
+  flex: 1 1 12rem;
+  width: auto;
+}
+.plan-rhythm-form .plan-rhythm-every-field {
+  flex: 0 1 13rem;
+  width: 13rem;
+}
+.plan-review-rhythm .plan-strip {
+  width: 5.25rem;
+}
+
+/* A task's status, as Linear draws it: a ring for to do, half filled in
+   progress, a filled disc with a check once done, a ring struck through when
+   cancelled. A press on a ring draws the check at once. */
+.plan-status {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin: 1px;
+  padding: 0;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+  background: transparent;
+  color: transparent;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
+}
+.plan-status:hover,
+.plan-status:focus-visible {
+  border-color: var(--peach);
+  color: color-mix(in srgb, var(--peach) 70%, transparent);
+}
+.plan-status[data-status="in_progress"] {
+  border-color: var(--warn);
+  background: linear-gradient(90deg, var(--warn) 50%, transparent 50%);
+  background-clip: content-box;
+  padding: 1.5px;
+}
+.plan-status[data-status="in_progress"]:hover {
+  color: transparent;
+}
+.plan-status[data-status="done"] {
+  border-color: var(--peach);
+  background: var(--peach);
+  color: var(--ink-deep);
+}
+.plan-status[data-status="cancelled"] {
+  border-color: var(--faint);
+  color: transparent;
+}
+.plan-status[data-status="cancelled"]::after {
+  content: "";
+  position: absolute;
+  width: 1.5px;
+  height: 14px;
+  background: var(--faint);
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-status {
+    transition: none;
+  }
+}
+
+/* A row being done: it stays a moment, struck through, then leaves. */
+.plan-leaving {
+  opacity: 0.55;
+  transition: opacity 600ms ease-out 300ms;
+}
+
+/* The pick box, in the gutter left of a row: shown on the row's hover, and on
+   every row once any is picked. Square, so it never reads as done. */
+.plan-pickable {
+  position: relative;
+}
+.plan-pick {
+  position: absolute;
+  top: 50%;
+  left: -22px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+}
+.plan-pick > span {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-deep);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+.plan-pickable:hover > .plan-pick,
+.plan-pick:focus-visible,
+.plan-picking .plan-pick,
+.plan-pick[aria-checked="true"] {
+  opacity: 1;
+}
+.plan-pick[aria-checked="true"] > span {
+  border-color: var(--peach);
+  background: var(--peach);
+}
+/* On a card the box sits in its top right corner, inside it. */
+.plan-board-card > .plan-pick {
+  top: 6px;
+  right: 6px;
+  left: auto;
+  margin-top: 0;
+}
+@media (hover: none) {
+  .plan-pick {
+    display: none;
+  }
+  .plan-picking .plan-pick {
+    display: grid;
+  }
+}
+
+/* The bar of what can be done to every picked task. */
+.plan-bulk {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+}
+@media (max-width: 767.98px) {
+  .plan-pick {
+    left: -17px;
+    width: 16px;
+  }
+}
+/* Now's rows run to their panel's edge: the box sits inside, in the padding. */
+.now-me {
+  padding-left: calc(var(--pad) + 8px);
+}
+.now-me > .plan-pick {
+  left: 4px;
+  width: 16px;
+}

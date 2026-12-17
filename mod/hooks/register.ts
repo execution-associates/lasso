@@ -211,6 +211,7 @@ const refusal = (r: Answered) =>
   `lasso refused: ${r.json?.error ?? (r.text || `status ${r.status}`)}`
 
 const ASK_FIELDS = [
+  "task",
   "question",
   "why",
   "options",

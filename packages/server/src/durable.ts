@@ -23,6 +23,7 @@ class Work extends Context.Service<
   {
     readonly share: ShareStep
     readonly jobs: Jobs
+    readonly brief: BriefStep
     readonly updates: ClaudeUpdates
   }
 >()("lasso/Work") {}
@@ -129,6 +130,21 @@ const claudeUpdates = Durable.schedule("claude-updates", {
     }),
 })
 
+type BriefStep = (at: number, updates: boolean) => Promise<void>
+const planBriefs = Durable.schedule("plan-briefs", {
+  context: Schema.Boolean,
+  success: Schema.Void,
+  execute: ({ scheduledDate, context }) =>
+    Effect.gen(function* () {
+      const { brief } = yield* Work
+      yield* Durable.step(
+        "notify-leads",
+        Effect.promise(() => brief(scheduledDate.getTime(), context)),
+        { success: Schema.Void, retry },
+      )
+    }),
+})
+
 export type ShareJob = "share-setup" | "share-publish" | "share-invite"
 export type ShareStep = (job: ShareJob, input: string) => Promise<void>
 const shareWorkflow = (name: ShareJob) =>
@@ -159,6 +175,7 @@ export interface DurableWork {
   /** Tells a run's workflow that the run ended: Jobs' `runEnded`. */
   readonly ended: RunWatcher
   /** Moves the daily schedule to the chosen time and zone, when they changed. */
+  readonly scheduleBriefs: (weekday: string, friday: string, timezone: string) => Promise<void>
   readonly schedule: (time: string, timezone: string) => Promise<void>
   /** Lets running steps finish, within a few seconds, and closes DBOS's database. */
   readonly close: () => Promise<void>
@@ -166,6 +183,7 @@ export interface DurableWork {
 
 /** Launches DBOS in lasso's database, the Postgres server at `url`. */
 export async function startDurable(options: {
+  readonly brief: BriefStep
   readonly share?: ShareStep
   readonly url: string
   readonly jobs: Jobs
@@ -173,7 +191,7 @@ export async function startDurable(options: {
   readonly log: (line: string) => void
 }): Promise<DurableWork> {
   const { jobs, log } = options
-  const workflows = [jobFire, watchRun, claudeUpdates, ...Object.values(sharing)]
+  const workflows = [jobFire, watchRun, claudeUpdates, planBriefs, ...Object.values(sharing)]
   const worker = Durable.layer(
     {
       name: "lasso",
@@ -188,6 +206,7 @@ export async function startDurable(options: {
       Layer.succeed(Work, {
         jobs,
         updates: options.updates,
+        brief: options.brief,
         share:
           options.share ??
           (async () => {
@@ -249,7 +268,25 @@ export async function startDurable(options: {
     scheduled = want
   }
 
+  let briefTimes = ""
+  async function scheduleBriefs(weekday: string, friday: string, timezone: string) {
+    const want = `${weekday} ${friday} ${timezone}`
+    if (briefTimes === want) return
+    for (const updates of [false, true]) {
+      const [hour, minute] = (updates ? friday : weekday).split(":").map(Number)
+      await runtime.runPromise(
+        planBriefs.apply(updates ? "friday" : "weekdays", {
+          cron: `${minute} ${hour} * * ${updates ? "5" : "1-5"}`,
+          cronTimezone: timezone,
+          context: updates,
+          automaticBackfill: false,
+        }),
+      )
+    }
+    briefTimes = want
+  }
   return {
+    scheduleBriefs,
     share: async (job, input, id) => {
       const handle = await runtime.runPromise(sharing[job].start(input, { id }))
       await runtime.runPromise(handle.result)

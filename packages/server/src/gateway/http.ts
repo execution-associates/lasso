@@ -21,9 +21,15 @@ export function gatewayCaller(
   admins: readonly string[],
   botOf: (token: string) => string | undefined,
 ): Caller | undefined {
+  // A client label attributes edits only after owner authentication. A bot or
+  // terminal cannot choose its principal by supplying a client name.
+  const person =
+    request.headers.get("x-lasso-client")?.toLowerCase() === "duet"
+      ? { ...owner, client: "Duet" as const }
+      : owner
   const auth = request.headers.get("authorization")
   if (role === "access")
-    return identity && mcpAdmitted(identity, admins, auth) ? { ...owner, access: true } : undefined
+    return identity && mcpAdmitted(identity, admins, auth) ? { ...person, access: true } : undefined
   if (auth) {
     const token = /^Bearer\s+(lbt_\S+)$/i.exec(auth)?.[1]
     const bot = token && botOf(token)
@@ -32,7 +38,7 @@ export function gatewayCaller(
   if (role === "bots") return undefined
   const address = request.headers.get("x-lasso-terminal")
   return address === null
-    ? owner
+    ? person
     : address.trim()
       ? { ...owner, principal: `agent:${address.trim()}` }
       : undefined

@@ -24,7 +24,13 @@ export interface GatewayOptions {
   /** Names this lasso's state, so a copy of its database never refreshes its OAuth grants. */
   home?: string
 }
-export type Caller = { user: string; principal?: string; access?: boolean; signal?: AbortSignal }
+export type Caller = {
+  client?: "Duet"
+  user: string
+  principal?: string
+  access?: boolean
+  signal?: AbortSignal
+}
 export const owner: Caller = { user: "local-owner" }
 export class NeedsAuth extends Error {}
 export function secureURL(value: string, allowLocalHttp = false) {

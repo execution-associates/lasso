@@ -26,6 +26,8 @@ const groups: ReadonlyArray<{
       ["/", "In an agent's chat: Claude Code's commands"],
       ["⌘J", "The inbox: what needs you, one at a time (⌘J again closes it)"],
       ["⌘U", "Now"],
+      ["⌘E", "New task: one line, on the area or project in view"],
+      ["g n  ·  g p  ·  g l", "Now, Plan, Library"],
       ["⌘B", "Hide or show the sidebar"],
       ["⌘\\", "Hide or show the pane beside an agent or a bot"],
       ["⌘⇧L", "Appearance: System, Light, Dark"],
@@ -41,6 +43,29 @@ const groups: ReadonlyArray<{
       ["y / d", "Allow or deny, approve or decline"],
       ["Enter", "Open the card's agent or bot"],
       ["n", "New agent"],
+    ],
+  },
+  {
+    title: "On Plan",
+    keys: [
+      ["j / k", "Next or previous row"],
+      ["→", "Peek: a row's projects or tasks in place; a task's sheet"],
+      ["← · Esc", "Fold the peek, or up a level"],
+      ["Enter", "Open the area, the project or the task"],
+      ["v", "On an area, a project or Tasks: list or board"],
+      ["b", "Only what is blocked"],
+      ["[ / ]", "The task's status, back or on"],
+      ["→ · ←", "On Tasks: open or fold a group"],
+      ["⌘ Enter", "In the New task box: add it and start an agent on it"],
+    ],
+  },
+  {
+    title: "In the weekly review",
+    keys: [
+      ["j / k", "Next or previous row"],
+      ["1 – 9", "The row's action, as its list's head numbers them"],
+      ["a", "Prune: cancel every stale todo"],
+      ["Enter", "Open the task, or the update's project"],
     ],
   },
   {

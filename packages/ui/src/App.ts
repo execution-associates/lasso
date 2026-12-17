@@ -9,7 +9,11 @@ import {
   inboxTag,
   isOmpAgent,
   lassoThemeFonts,
+  type NeedsMe,
   type Parked,
+  type PlanSnapshot,
+  type RhythmView,
+  type TaskView,
   type Terminal,
   themeJsonSchema,
   themeSchemaPath,
@@ -142,6 +146,8 @@ import {
   whereOf,
   reachOf,
   isTerminal,
+  markOf,
+  runningAgents,
 } from "./domain/fleet.ts"
 import {
   addressOf,
@@ -252,16 +258,70 @@ import {
   askRoute,
   chatLinkOf,
   href,
-  libraryLinkOf,
+  oldLinkOf,
+  docsRoute,
+  planRoute,
+  reviewRoute,
+  areaRoute,
+  projectRoute,
+  taskRoute,
 } from "./routes.ts"
+import {
+  LoadNeedsMe,
+  LoadPlan,
+  ChangeRhythm,
+  LogHit,
+  PatchTask,
+  PatchTasks,
+  SendToDuet,
+  SettleTask,
+} from "./plan/commands.ts"
+import { withHitOn } from "./plan/rhythms.ts"
+import {
+  messageAboutRhythm,
+  pastDaysOf,
+  pastGridOf,
+  pastHitWords,
+  rhythmMenuChoice,
+  rhythmMenuItems,
+  rhythmMenuPages,
+  type RhythmMenuPage,
+} from "./plan/rhythmActions.ts"
+import { planRevisions, showingSample, type TaskChange } from "./plan/client.ts"
+import {
+  carrierOf,
+  changedWords,
+  changeFor,
+  messageAbout,
+  restoreOf,
+  taskMenuChoice,
+  taskMenuItems,
+  taskMenuPages,
+  type TaskMenuPage,
+} from "./plan/taskActions.ts"
+import { isOpen, projectName, withChange } from "./plan/lens.ts"
+import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { ExitedView } from "./agent/Exited.ts"
 import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
-import { RowMenu, type MenuItem } from "./shell/Menu.ts"
+import { RowMenu, type MenuGrid, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { doneAskRoute, pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import {
+  doneAskRoute,
+  pinLink,
+  doneSection,
+  Rail,
+  RailStrip,
+  TabBar,
+  timeOf,
+} from "./shell/Rail.ts"
+import { type PlanAgent, type PlanAt, type PlanBot, PlanView } from "./plan/PlanView.ts"
+import { ReviewView } from "./plan/ReviewView.ts"
+import { TaskSheet } from "./plan/TaskSheet.ts"
+import { Capture } from "./plan/CaptureBox.ts"
+import { PicksBar, TaskDialogView } from "./plan/TaskBar.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
@@ -316,6 +376,35 @@ const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Comman
  * page is Done's, where it can be resumed. Only once a connected fleet is
  * read, so a live terminal that answers to the link always wins.
  */
+/**
+ * A hit on a rhythm drawn at once, in the Plan and in what Now draws, before
+ * lasso answers: today's, or a past day's with `day`.
+ */
+const hitLogged = (model: AppModel, id: string, on: boolean, day?: string): AppModel => {
+  const plan = model.plan
+  const today = plan?.today
+  const mark = (rhythm: RhythmView) =>
+    rhythm.id === id && today !== undefined ? withHitOn(rhythm, day ?? today, today, on) : rhythm
+  return {
+    ...model,
+    plan:
+      plan === null || plan.rhythms === undefined
+        ? plan
+        : { ...plan, rhythms: plan.rhythms.map(mark) },
+    needsMe:
+      model.needsMe === null ||
+      model.needsMe.rhythmsToday === undefined ||
+      (day !== undefined && day !== today)
+        ? model.needsMe
+        : {
+            ...model.needsMe,
+            rhythmsToday: on
+              ? model.needsMe.rhythmsToday.filter((one) => one.id !== id)
+              : model.needsMe.rhythmsToday,
+          },
+  }
+}
+
 const archivedOnScreen = (model: AppModel): Parked | undefined => {
   const place = placeOf(model.route)
   const world = model.world
@@ -672,6 +761,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     hint: "What needs you, what is working",
     group: "Actions",
   })
+  items.push(...planItems(model))
   for (const project of world.projects) {
     items.push({
       id: `new:${project.path}`,
@@ -700,6 +790,59 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     group: "Actions",
   })
   return items
+}
+
+/** Plan in the palette: its lenses, every area and active project, and every open task. */
+const planItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
+  const plan = model.plan
+  if (model.planState === "absent") return []
+  const lenses: ReadonlyArray<PaletteItem> = [
+    { id: "plan:areas", label: "Plan", hint: "Every area, worst first", group: "Plan" },
+    { id: "plan:upcoming", label: "Plan: Upcoming", hint: "Open tasks by date", group: "Plan" },
+    {
+      id: "plan:blocked",
+      label: "Plan: Blocked",
+      hint: "What cannot move, and why",
+      group: "Plan",
+    },
+    {
+      id: "plan:tasks",
+      label: "Plan: Tasks",
+      hint: "Every task in one place",
+      group: "Plan",
+    },
+    { id: "plan:review", label: "Review the week", hint: "Seven short lists", group: "Plan" },
+  ]
+  if (plan === null) return lenses
+  const areaName = (id: string | null) => plan.areas.find((one) => one.id === id)?.name ?? ""
+  return [
+    ...lenses,
+    ...plan.areas
+      .filter((area) => !area.archived)
+      .map((area): PaletteItem => ({
+        id: `area:${area.id}`,
+        label: area.name,
+        hint: area.health.reason,
+        meta: area.lead ?? "to route",
+        group: "Plan",
+      })),
+    ...plan.projects
+      .filter((project) => project.state === "active")
+      .map((project): PaletteItem => ({
+        id: `project:${project.id}`,
+        label: projectName(project),
+        hint: project.health.reason,
+        meta: areaName(project.areaId),
+        group: "Plan",
+      })),
+    ...plan.tasks.filter(isOpen).map((task): PaletteItem => ({
+      id: `task:${task.id}`,
+      label: task.title,
+      hint: task.where,
+      meta: task.due === null ? (task.carriedBy ?? "") : dayLabel(task.due, plan.today),
+      group: "Tasks",
+    })),
+  ]
 }
 
 /** A group menu's target, as `groupMenuTarget` wrote it: the group's name and its terminals' ids. */
@@ -734,19 +877,22 @@ const claudeLink = (url: string | null | undefined) =>
 const menuItemsOf = (
   model: AppModel,
   target: string,
-): { label: string; items: ReadonlyArray<MenuItem> } => {
+): { label: string; items: ReadonlyArray<MenuItem>; grid?: MenuGrid } => {
   const [raw = "", id = ""] = target.split(/:(.*)/s)
   // "agentf"/"botf": the ⋯ of a header too narrow for its toggles, which it then carries.
   const folded = raw === "agentf" || raw === "botf"
   const kind = folded ? raw.slice(0, -1) : raw
   const here = placeOf(model.route)
+  if (kind === "task") return taskMenuOf(model, id)
+  if (kind === "rhythm") return rhythmMenuOf(model, id)
   if (kind === "new")
     return {
       label: "New",
       items: [
         { id: "agent", label: "New agent", danger: false },
         { id: "terminal", label: "New terminal", danger: false },
-        { id: "doc", label: "New doc", danger: false, apart: true },
+        { id: "task", label: "New task", danger: false, apart: true },
+        { id: "doc", label: "New doc", danger: false },
       ],
     }
   if (kind === "group") {
@@ -1069,7 +1215,16 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themePreview: { screen: "home", device: "desktop", compare: false, side: "preview" },
   themeAgents: {},
   importProblems: [],
+  plan: null,
+  planState: "unknown",
+  needsMe: null,
+  sheet: null,
+  capture: { open: false, text: "", n: 0 },
   made: 0,
+  taskPicks: { ids: [], anchor: null },
+  completing: [],
+  taskDialog: null,
+  rhythmEdit: null,
 })
 
 /**
@@ -1078,6 +1233,204 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
  * components keep only what is theirs alone: the launcher's fields, the
  * palette's query, a menu's focus, a bot's chat, a settings section.
  */
+/** The agents as Plan's rows and panels show them: where each works, its mark and its time. */
+const planAgents = (model: AppModel): ReadonlyArray<PlanAgent> =>
+  runningAgents(model.world).map((terminal) => ({
+    address: terminal.address,
+    id: idOf(terminal),
+    title: titleOf(terminal),
+    repo: projectOf(terminal).split(" · ")[0] ?? "",
+    mark: markOf(terminal, model.seen),
+    time: timeOf(model, terminal),
+  }))
+
+/** The bots as Plan's lead panels show them: their state and their open asks. */
+const planBots = (model: AppModel): ReadonlyArray<PlanBot> => {
+  const asks = openAsks(model.world.asks)
+  return model.world.bots.map((bot) => ({
+    name: bot.name,
+    state: botState(model.world, bot),
+    asks: asks.filter((ask) => ask.bot === bot.name).length,
+  }))
+}
+
+/** The pages whose tasks can be picked, where the bar of picked ones shows. */
+const picksShown = (place: ReturnType<typeof placeOf>) =>
+  place.kind === "now" || place.kind === "plan" || place.kind === "area" || place.kind === "project"
+
+/** Now's Only you after a change: a task that closed leaves it, one that changed is redrawn. */
+const needsMeAfter = (
+  needsMe: NeedsMe | null,
+  plan: PlanSnapshot,
+  ids: ReadonlyArray<string>,
+): NeedsMe | null =>
+  needsMe === null
+    ? null
+    : {
+        ...needsMe,
+        onlyYou: needsMe.onlyYou.flatMap((task) => {
+          if (!ids.includes(task.id)) return [task]
+          const changed = plan.tasks.find((one) => one.id === task.id)
+          return changed === undefined || isOpen(changed) ? [changed ?? task] : []
+        }),
+      }
+
+/** The picks without these tasks (they closed and leave the page). */
+const unpicked = (model: AppModel, ids: ReadonlyArray<string>) => {
+  const left = model.taskPicks.ids.filter((one) => !ids.includes(one))
+  return left.length === model.taskPicks.ids.length
+    ? model.taskPicks
+    : { ids: left, anchor: left.length === 0 ? null : model.taskPicks.anchor }
+}
+
+const taskPageOf = (page: string): TaskMenuPage =>
+  taskMenuPages.find((one) => one === page) ?? "root"
+
+/**
+ * A task menu's target: `task:<page>|<1 for picked ones>|<ids>`. The menu
+ * reads its tasks from the Plan when it draws, so it is never stale.
+ */
+const taskMenuTarget = (page: TaskMenuPage, ids: ReadonlyArray<string>, picked: boolean) =>
+  `task:${page}|${picked ? "1" : "0"}|${ids.join(",")}`
+
+const readTaskTarget = (id: string) => {
+  const [page = "root", picked = "0", ids = ""] = id.split("|")
+  return { page: taskPageOf(page), picked: picked === "1", ids: ids.split(",").filter(Boolean) }
+}
+
+const openTaskMenu = (
+  model: AppModel,
+  page: TaskMenuPage,
+  ids: ReadonlyArray<string>,
+  picked: boolean,
+  at: { readonly x: number; readonly y: number },
+): AppModel => ({
+  ...model,
+  menu: { target: taskMenuTarget(page, ids, picked), x: at.x, y: at.y, n: model.menus + 1 },
+  menus: model.menus + 1,
+})
+
+/** Who a task's (or a rhythm's) "Message …" reaches: the live agent on it, else its running bot. */
+const taskCarrier = (model: AppModel, task: Pick<TaskView, "agent" | "carriedBy">) =>
+  carrierOf(
+    task,
+    model.world.terminals
+      .filter((one) => one.live)
+      .map((one) => ({ address: one.address, id: idOf(one), title: titleOf(one) })),
+    model.world.bots.map((bot) => {
+      const terminal = terminalOfBot(model.world.terminals, bot.name)
+      return {
+        name: bot.name,
+        terminal: !bot.held && terminal?.live === true ? terminal.address : null,
+      }
+    }),
+  )
+
+/** A task's own address, whole, for a link or a message. */
+const taskLink = (id: string) => `${globalThis.location?.origin ?? ""}${href(taskRoute(id))}`
+
+/** A task's menu, or the picked ones': the page it shows, for the tasks the Plan still has. */
+const taskMenuOf = (model: AppModel, id: string) => {
+  const target = readTaskTarget(id)
+  const plan = model.plan
+  const tasks = (plan?.tasks ?? []).filter((one) => target.ids.includes(one.id))
+  const one = tasks.length === 1 && !target.picked ? tasks[0] : undefined
+  return {
+    label: one?.title ?? `${tasks.length} tasks`,
+    items:
+      plan === null
+        ? []
+        : taskMenuItems({
+            tasks,
+            selection: target.picked,
+            page: target.page,
+            carrier: one === undefined ? null : taskCarrier(model, one),
+            today: plan.today,
+            areas: plan.areas
+              .filter((area) => !area.archived)
+              .map((area) => ({ id: area.id, name: area.name })),
+            bots: model.world.bots.map((bot) => bot.name),
+          }),
+  }
+}
+
+/** A rhythm menu's target: `rhythm:<page>|<id>`. It reads the rhythm from the Plan as it draws. */
+const rhythmMenuTarget = (page: RhythmMenuPage, id: string) => `rhythm:${page}|${id}`
+
+const readRhythmTarget = (target: string) => {
+  const [page = "root", id = ""] = target.split("|")
+  return { page: rhythmMenuPages.find((one) => one === page) ?? "root", id }
+}
+
+const openRhythmMenu = (
+  model: AppModel,
+  page: RhythmMenuPage,
+  id: string,
+  at: { readonly x: number; readonly y: number },
+): AppModel => ({
+  ...model,
+  menu: { target: rhythmMenuTarget(page, id), x: at.x, y: at.y, n: model.menus + 1 },
+  menus: model.menus + 1,
+})
+
+/** The day a rhythm began, in Plan's time zone: no hit is marked before it. */
+const rhythmBegan = (plan: PlanSnapshot, rhythm: RhythmView) =>
+  dayOf(rhythm.createdAt, zoneOf(plan))
+
+/** Where a rhythm is drawn to edit: its area's page, or Plan's areas for one with no area. */
+const rhythmRoute = (rhythm: RhythmView): AppRoute =>
+  rhythm.areaId === null ? planRoute() : areaRoute(rhythm.areaId)
+
+const rhythmLink = (rhythm: RhythmView) =>
+  `${globalThis.location?.origin ?? ""}${href(rhythmRoute(rhythm))}`
+
+/** A rhythm's menu: the page it shows, for the rhythm the Plan still has. */
+const rhythmMenuOf = (model: AppModel, target: string) => {
+  const { page, id } = readRhythmTarget(target)
+  const plan = model.plan
+  const rhythm = plan?.rhythms?.find((one) => one.id === id)
+  if (plan === null || rhythm === undefined) return { label: "Rhythm", items: [] }
+  const began = rhythmBegan(plan, rhythm)
+  return {
+    label: page === "days" ? `${rhythm.name}: a past day` : rhythm.name,
+    items: rhythmMenuItems({
+      rhythm,
+      page,
+      carrier: taskCarrier(model, { agent: null, carriedBy: rhythm.carriedBy }),
+      today: plan.today,
+      began,
+    }),
+    ...(page === "days" ? { grid: pastGridOf(rhythm, plan.today, began) } : {}),
+  }
+}
+
+/** Where a task's page sits: its project, else its area, else Plan. */
+const planAtOfTask = (model: AppModel, id: string): PlanAt => {
+  const task = model.plan?.tasks.find((one) => one.id === id)
+  if (task?.projectId) return { kind: "project", id: task.projectId }
+  if (task?.areaId) return { kind: "area", id: task.areaId }
+  return task ? { kind: "plan", lens: "tasks", on: "none" } : { kind: "plan", lens: "areas" }
+}
+
+/** The area or project a new task starts on: the one being looked at. */
+const captureContext = (model: AppModel) => {
+  const place = placeOf(model.route)
+  const at: PlanAt | null =
+    place.kind === "area" || place.kind === "project"
+      ? { kind: place.kind, id: place.id }
+      : place.kind === "task"
+        ? planAtOfTask(model, place.id)
+        : null
+  if (at?.kind === "project") {
+    const project = model.plan?.projects.find((one) => one.id === at.id)
+    return { areaId: project?.areaId ?? null, projectId: at.id }
+  }
+  return { areaId: at?.kind === "area" ? at.id : null, projectId: null }
+}
+
+const planKey = (at: PlanAt) =>
+  at.kind === "plan" ? `plan:${at.lens}${at.on ? `:${at.on}` : ""}` : `${at.kind}:${at.id}`
+
 export const App = Html.component({
   name: "App",
   props: AppProps,
@@ -1108,6 +1461,8 @@ export const App = Html.component({
       .run(LoadUsage.make())
       .run(LoadMeeting.make())
       .run(LoadAppearance.make())
+      .run(LoadPlan.make())
+      .run(LoadNeedsMe.make())
     const tag = $.props.route._tag
     if (fromChanges && onChanges) {
       return start.run(savePane(first.id, onChanges.kept)).run(replace(agentRoute(first.id)))
@@ -1117,7 +1472,7 @@ export const App = Html.component({
       return start.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
     if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
-    const chatLink = chatLinkOf($.props.route) ?? libraryLinkOf($.props.route)
+    const chatLink = chatLinkOf($.props.route) ?? oldLinkOf($.props.route)
     if (chatLink) return start.run(replace(chatLink))
     // A notification's ask: Now, without the `ask` a reload would open again.
     if ($.props.openAsk) return start.run(replace(nowRoute))
@@ -1138,6 +1493,9 @@ export const App = Html.component({
         open?: string | null
         error?: boolean
         reopen?: string
+        unlog?: string
+        rehit?: { id: string; day: string; on: boolean }
+        restoreTasks?: ReadonlyArray<{ id: string; change: TaskChange }>
         restoreTheme?: { theme: ThemeDef; light: string; dark: string }
       } = {},
     ): AppModel => ({
@@ -1149,10 +1507,46 @@ export const App = Html.component({
         open: options.open ?? null,
         error: options.error ?? false,
         ...(options.reopen === undefined ? {} : { reopen: options.reopen }),
+        ...(options.unlog === undefined ? {} : { unlog: options.unlog }),
+        ...(options.rehit === undefined ? {} : { rehit: options.rehit }),
+        ...(options.restoreTasks === undefined || options.restoreTasks.length === 0
+          ? {}
+          : { restoreTasks: options.restoreTasks }),
         ...(options.restoreTheme === undefined ? {} : { restoreTheme: options.restoreTheme }),
       },
       made: next.made + 1,
     })
+    /**
+     * One change to tasks, drawn at once and sent to lasso, with each task's
+     * way back for the notice's Undo. Tasks it would not change are left out.
+     */
+    const changeTasks = (base: AppModel, ids: ReadonlyArray<string>, change: TaskChange) => {
+      const plan = base.plan
+      if (plan === null) return $.set(base)
+      const moving = ids.flatMap((id) => {
+        const task = plan.tasks.find((one) => one.id === id)
+        return task !== undefined && Object.keys(changeFor(task, change)).length > 0 ? [task] : []
+      })
+      if (moving.length === 0) return $.set(base)
+      const next = moving.reduce((at, task) => withChange(at, task.id, change, now), plan)
+      return $.set({
+        ...base,
+        plan: next,
+        needsMe: needsMeAfter(
+          base.needsMe,
+          next,
+          moving.map((one) => one.id),
+        ),
+      }).run(
+        PatchTasks.make({
+          ids: moving.map((one) => one.id),
+          change,
+          restore: moving.map((task) => ({ id: task.id, change: restoreOf(task, change) })),
+          words: changedWords(moving, change),
+        }),
+      )
+    }
+
     /** An answer whose pasted file is still on its way: held until it lands. */
     const stillSending = (next: AppModel): AppModel =>
       notice(next, "A pasted file is still uploading. Send again once it lands.")
@@ -1658,7 +2052,7 @@ export const App = Html.component({
         if (isOldAlerts(route)) {
           return $.set({ ...model, route }).run(replace(settingsRoute("notifications")))
         }
-        const chatLink = chatLinkOf(route) ?? libraryLinkOf(route)
+        const chatLink = chatLinkOf(route) ?? oldLinkOf(route)
         if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
@@ -1685,6 +2079,11 @@ export const App = Html.component({
           palette: false,
           help: false,
           inbox: false,
+          sheet: null,
+          taskPicks:
+            AppRoute.print(route) === AppRoute.print(model.route)
+              ? model.taskPicks
+              : { ids: [], anchor: null },
         }
         // An old link to an agent's Changes view: its Files, on what changed.
         if (place.kind === "agent" && place.tab === "changes") {
@@ -1816,6 +2215,26 @@ export const App = Html.component({
             return openCreator(closed, "git", rest)
           case "term":
             return openCreator(closed, "terminal", rest)
+          case "plan":
+            return $.set(closed).run(
+              go(
+                rest === "review"
+                  ? reviewRoute()
+                  : planRoute(
+                      rest === "upcoming" || rest === "blocked" || rest === "tasks"
+                        ? rest
+                        : "areas",
+                    ),
+              ),
+            )
+          case "area":
+            return $.set(closed).run(go(areaRoute(rest)))
+          case "project":
+            return $.set(closed).run(go(projectRoute(rest)))
+          case "task":
+            return $.set({ ...closed, sheet: rest })
+          case "newtask":
+            return $.set({ ...closed, capture: { open: true, text: rest, n: model.capture.n + 1 } })
           case "park-quiet":
             return park(quiet(shownWorld(model), seenOf(model)).map(idOf))
           case "park-done":
@@ -1850,9 +2269,148 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        if (kind === "task") {
+          const target = readTaskTarget(id)
+          const choice = taskMenuChoice(message.id)
+          const tasks = (model.plan?.tasks ?? []).filter((one) => target.ids.includes(one.id))
+          const first = tasks[0]
+          if (choice === null || first === undefined) return $.set(model)
+          const was = $.model.menu ?? { x: 0, y: 0 }
+          switch (choice.kind) {
+            case "page":
+              return $.set(openTaskMenu(model, choice.page, target.ids, target.picked, was))
+            case "change": {
+              const closes = choice.change.status === "done" || choice.change.status === "cancelled"
+              return changeTasks(
+                closes ? { ...model, taskPicks: unpicked(model, target.ids) } : model,
+                target.ids,
+                choice.change,
+              )
+            }
+            case "message": {
+              const carrier = choice.to === "carrier" ? taskCarrier(model, first) : null
+              if (choice.to === "carrier" && carrier === null) return $.set(model)
+              return $.set({
+                ...model,
+                taskDialog: {
+                  kind: "message",
+                  task: first.id,
+                  to: carrier === null ? "duet" : "terminal",
+                  address: carrier?.address ?? "",
+                  label: carrier?.label ?? "Duet",
+                  text: messageAbout(first, taskLink(first.id)),
+                  sending: false,
+                  problem: null,
+                },
+              })
+            }
+            case "open":
+              return $.set({ ...model, sheet: first.id, palette: false })
+            case "copy":
+              return $.set(model).run(
+                CopyText.make({
+                  text: taskLink(first.id),
+                  done: "Copied the task's link.",
+                  fallback: "The clipboard is not available here.",
+                }),
+              )
+            case "select":
+              return $.set({
+                ...model,
+                taskPicks: {
+                  ids: model.taskPicks.ids.includes(first.id)
+                    ? model.taskPicks.ids
+                    : [...model.taskPicks.ids, first.id],
+                  anchor: first.id,
+                },
+              })
+            case "clear":
+              return $.set({ ...model, taskPicks: { ids: [], anchor: null } })
+            case "pick-due":
+              return $.set({
+                ...model,
+                taskDialog: {
+                  kind: "due",
+                  ids: target.ids,
+                  day: first.due ?? model.plan?.today ?? "",
+                },
+              })
+          }
+        }
+        if (kind === "rhythm") {
+          const target = readRhythmTarget(id)
+          const plan = model.plan
+          const rhythm = plan?.rhythms?.find((one) => one.id === target.id)
+          const choice = rhythmMenuChoice(message.id)
+          if (plan === null || rhythm === undefined || choice === null) return $.set(model)
+          const was = $.model.menu ?? { x: 0, y: 0 }
+          switch (choice.kind) {
+            case "page":
+              return $.set(openRhythmMenu(model, choice.page, rhythm.id, was))
+            case "hit": {
+              if (choice.day === null) {
+                const on = choice.on ?? !rhythm.doneToday
+                return $.set(hitLogged(model, rhythm.id, on)).run(
+                  LogHit.make({ id: rhythm.id, undo: !on }),
+                )
+              }
+              const past = pastDaysOf(rhythm, plan.today, rhythmBegan(plan, rhythm)).find(
+                (one) => one.day === choice.day,
+              )
+              if (past === undefined) return $.set(model)
+              return $.set(hitLogged(model, rhythm.id, !past.kept, past.day)).run(
+                LogHit.make({ id: rhythm.id, undo: past.kept, day: past.day }),
+              )
+            }
+            case "message": {
+              const carrier =
+                choice.to === "carrier"
+                  ? taskCarrier(model, { agent: null, carriedBy: rhythm.carriedBy })
+                  : null
+              if (choice.to === "carrier" && carrier === null) return $.set(model)
+              return $.set({
+                ...model,
+                taskDialog: {
+                  kind: "message",
+                  task: "",
+                  about: rhythm.name,
+                  to: carrier === null ? "duet" : "terminal",
+                  address: carrier?.address ?? "",
+                  label: carrier?.label ?? "Duet",
+                  text: messageAboutRhythm(rhythm, rhythmLink(rhythm)),
+                  sending: false,
+                  problem: null,
+                },
+              })
+            }
+            case "change":
+              return $.set(model).run(ChangeRhythm.make({ id: rhythm.id, change: choice.change }))
+            case "copy":
+              return $.set(model).run(
+                CopyText.make({
+                  text: rhythmLink(rhythm),
+                  done: "Copied the rhythm's link.",
+                  fallback: "The clipboard is not available here.",
+                }),
+              )
+            case "edit": {
+              const edit = { ...model, rhythmEdit: { id: rhythm.id, n: model.menus } }
+              // Where its rows draw the form: its area's page, or Plan, whose head shows every rhythm.
+              const place = placeOf(model.route)
+              const inPlace =
+                (place.kind === "area" && place.id === rhythm.areaId) || place.kind === "plan"
+              return inPlace ? $.set(edit) : $.set(edit).run(go(rhythmRoute(rhythm)))
+            }
+          }
+        }
         if (kind === "new") {
           const closed = { ...model, menu: null }
           if (message.id === "doc") return $.set(closed).run(MakeDoc.make())
+          if (message.id === "task")
+            return $.set({
+              ...closed,
+              capture: { open: true, text: "", n: model.capture.n + 1 },
+            })
           return openCreator(closed, message.id === "terminal" ? "terminal" : "last", "")
         }
         if (kind === "group") {
@@ -2039,6 +2597,43 @@ export const App = Html.component({
       case "ClickedUndo": {
         const reopen = model.notice?.reopen
         if (reopen !== undefined) return reopenAsk(model, reopen)
+        // Tasks changed from a row, a menu or the bar: each put back as it was.
+        const restoreTasks = model.notice?.restoreTasks
+        if (restoreTasks !== undefined) {
+          const plan = restoreTasks.reduce<PlanSnapshot | null>(
+            (at, one) => (at === null ? null : withChange(at, one.id, one.change, now)),
+            model.plan,
+          )
+          return restoreTasks.reduce(
+            (next, one) => next.run(PatchTask.make({ id: one.id, change: one.change })),
+            $.set({
+              ...model,
+              plan,
+              needsMe:
+                plan === null
+                  ? model.needsMe
+                  : needsMeAfter(
+                      model.needsMe,
+                      plan,
+                      restoreTasks.map((one) => one.id),
+                    ),
+              notice: null,
+            }),
+          )
+        }
+        // A rhythm's hit today, taken back: drawn at once, then told to lasso.
+        const unlog = model.notice?.unlog
+        if (unlog !== undefined)
+          return $.set({ ...hitLogged(model, unlog, false), notice: null }).run(
+            LogHit.make({ id: unlog, undo: true }),
+          )
+        // A past day marked from a strip or a menu: marked back the other way.
+        const rehit = model.notice?.rehit
+        if (rehit !== undefined)
+          return $.set({
+            ...hitLogged(model, rehit.id, rehit.on, rehit.day),
+            notice: null,
+          }).run(LogHit.make({ id: rehit.id, undo: !rehit.on, day: rehit.day }))
         // A deleted theme: written back as the appearance saves, with the schemes it was used for.
         const restore = model.notice?.restoreTheme
         if (restore !== undefined) {
@@ -2062,6 +2657,209 @@ export const App = Html.component({
         )
         return $.set({ ...model, held, notice: null })
       }
+      case "LoadedPlan":
+        return $.set({ ...model, plan: message.plan, planState: "present" })
+      case "FailedPlan":
+        // A lasso with no Plan says so once; any other failure keeps what was read.
+        return message.status === 404
+          ? $.set({ ...model, planState: model.plan === null ? "absent" : model.planState })
+          : model
+      case "LoadedNeedsMe":
+        return $.set({ ...model, needsMe: message.needsMe })
+      case "ChangedPlanRevision":
+        return model.planState === "absent" || model.plan?.revision === message.revision
+          ? model
+          : $.set(model).run(LoadPlan.make()).run(LoadNeedsMe.make())
+      case "OpenedTask":
+        return $.set({ ...model, sheet: message.id, palette: false, menu: null })
+      case "ClosedTask": {
+        const place = placeOf(model.route)
+        // A task's own address goes back to the page it sits on.
+        if (place.kind === "task") {
+          const task = model.plan?.tasks.find((one) => one.id === place.id)
+          return $.set({ ...model, sheet: null }).run(
+            replace(
+              task?.projectId
+                ? projectRoute(task.projectId)
+                : task?.areaId
+                  ? areaRoute(task.areaId)
+                  : planRoute(),
+            ),
+          )
+        }
+        return $.set({ ...model, sheet: null })
+      }
+      case "OpenedCapture":
+        return $.set({
+          ...model,
+          capture: { open: true, text: message.text, n: model.capture.n + 1 },
+          palette: false,
+          menu: null,
+        })
+      case "ClosedCapture":
+        return $.set({ ...model, capture: { ...model.capture, open: false } })
+      case "ChangedTask": {
+        const plan =
+          model.plan === null ? null : withChange(model.plan, message.id, message.change, now)
+        const needsMe =
+          plan === null ? model.needsMe : needsMeAfter(model.needsMe, plan, [message.id])
+        return $.set({ ...model, plan, needsMe }).run(
+          PatchTask.make({ id: message.id, change: message.change }),
+        )
+      }
+      case "CompletedTask": {
+        // Pressed again within the moment: it stays open, and lasso never hears of it.
+        if (model.completing.includes(message.id))
+          return $.set({
+            ...model,
+            completing: model.completing.filter((one) => one !== message.id),
+          })
+        const task = model.plan?.tasks.find((one) => one.id === message.id)
+        if (task === undefined) return model
+        if (!isOpen(task)) return changeTasks(model, [task.id], { status: "todo" })
+        return $.set({ ...model, completing: [...model.completing, task.id] }).run(
+          SettleTask.make({ id: task.id }),
+        )
+      }
+      case "SettledTask":
+        return model.completing.includes(message.id)
+          ? changeTasks(
+              {
+                ...model,
+                completing: model.completing.filter((one) => one !== message.id),
+                taskPicks: unpicked(model, [message.id]),
+              },
+              [message.id],
+              { status: "done" },
+            )
+          : model
+      case "ChangedTasks": {
+        const closes = message.change.status === "done" || message.change.status === "cancelled"
+        return changeTasks(
+          closes ? { ...model, taskPicks: unpicked(model, message.ids) } : model,
+          message.ids,
+          message.change,
+        )
+      }
+      case "WroteTasks": {
+        const next = notice(model, message.said, { restoreTasks: message.restore })
+        return $.set(next).run(LoadPlan.make()).run(LoadNeedsMe.make())
+      }
+      case "PickedTasks":
+        return $.set({ ...model, taskPicks: { ids: message.ids, anchor: message.anchor } })
+      case "StartedEditRhythm":
+        return $.set({ ...model, rhythmEdit: null })
+      case "OpenedRhythmMenu":
+        return $.set(openRhythmMenu(model, "root", message.id, message))
+      case "OpenedTaskMenu": {
+        const picked = model.taskPicks.ids.includes(message.id)
+        return $.set(
+          openTaskMenu(model, "root", picked ? model.taskPicks.ids : [message.id], picked, {
+            x: message.x,
+            y: message.y,
+          }),
+        )
+      }
+      case "OpenedPicksMenu":
+        return model.taskPicks.ids.length === 0
+          ? model
+          : $.set(
+              openTaskMenu(model, taskPageOf(message.page), model.taskPicks.ids, true, {
+                x: message.x,
+                y: message.y,
+              }),
+            )
+      case "EditedTaskDialog": {
+        const dialog = model.taskDialog
+        if (dialog === null) return model
+        return $.set({
+          ...model,
+          taskDialog:
+            dialog.kind === "message"
+              ? { ...dialog, text: message.text, problem: null }
+              : { ...dialog, day: message.text },
+        })
+      }
+      case "ClosedTaskDialog":
+        return $.set({ ...model, taskDialog: null })
+      case "SubmittedTaskDialog": {
+        const dialog = model.taskDialog
+        if (dialog === null) return model
+        if (dialog.kind === "due")
+          return changeTasks({ ...model, taskDialog: null }, dialog.ids, {
+            due: dialog.day === "" ? null : dialog.day,
+          })
+        if (dialog.sending) return model
+        const text = dialog.text.trim()
+        if (text === "")
+          return $.set({ ...model, taskDialog: { ...dialog, problem: "Say something first." } })
+        if (dialog.to === "duet")
+          return $.set({ ...model, taskDialog: { ...dialog, sending: true, problem: null } }).run(
+            SendToDuet.make({ text }),
+          )
+        // The sample Plan's tasks are made up: never type them into a real session.
+        if (showingSample())
+          return $.set(
+            notice(
+              { ...model, taskDialog: null },
+              `Sample Plan: nothing was sent to ${dialog.label}.`,
+            ),
+          )
+        const terminal = world.terminals.find((one) => one.live && one.address === dialog.address)
+        if (terminal === undefined)
+          return $.set({
+            ...model,
+            taskDialog: { ...dialog, problem: `${dialog.label} is not running now.` },
+          })
+        return $.set(notice({ ...model, taskDialog: null }, `Sent to ${dialog.label}.`)).run(
+          chatCommand(world, terminal, text, null, ""),
+        )
+      }
+      case "SentTaskMessage":
+        return $.set(notice({ ...model, taskDialog: null }, message.said))
+      case "FailedTaskMessage": {
+        const dialog = model.taskDialog
+        return dialog?.kind === "message"
+          ? $.set({ ...model, taskDialog: { ...dialog, sending: false, problem: message.reason } })
+          : $.set(notice(model, message.reason, { error: true }))
+      }
+      case "LoggedRhythm": {
+        const day = message.day === model.plan?.today ? undefined : message.day
+        return $.set(hitLogged(model, message.id, !message.undo, day)).run(
+          LogHit.make({
+            id: message.id,
+            undo: message.undo,
+            ...(day === undefined ? {} : { day }),
+          }),
+        )
+      }
+      case "LoggedHit": {
+        if (message.day !== undefined) {
+          const rhythm = model.plan?.rhythms?.find((one) => one.id === message.id)
+          const said =
+            rhythm === undefined
+              ? message.undo
+                ? "Took that day back."
+                : "Logged that day."
+              : pastHitWords(rhythm, message.day, !message.undo)
+          const next = notice(model, said, {
+            rehit: { id: message.id, day: message.day, on: message.undo },
+          })
+          return $.set(next).run(LoadPlan.make()).run(LoadNeedsMe.make())
+        }
+        const said =
+          message.said !== "" ? message.said : message.undo ? "Took that back." : "Logged."
+        const next = notice(model, said, message.undo ? {} : { unlog: message.id })
+        return $.set(next).run(LoadPlan.make()).run(LoadNeedsMe.make())
+      }
+      case "WrotePlan": {
+        const next = message.said === "" ? model : notice(model, message.said)
+        return $.set(next).run(LoadPlan.make()).run(LoadNeedsMe.make())
+      }
+      case "FailedPlanWrite":
+        return $.set(notice(model, message.reason, { error: true }))
+          .run(LoadPlan.make())
+          .run(LoadNeedsMe.make())
       case "Noticed":
         return $.set(notice(model, message.text))
       case "Answered":
@@ -4409,6 +5207,9 @@ export const App = Html.component({
     Subscription.make("clock", "1 second", (every) =>
       Stream.tick(every).pipe(Stream.map(() => AppMessage.Ticked({ now: Date.now() }))),
     ),
+    Subscription.make("plan-revision", "live", () =>
+      planRevisions.pipe(Stream.map((revision) => AppMessage.ChangedPlanRevision({ revision }))),
+    ),
     Subscription.make("fleet", "live", () =>
       fleetChanges.pipe(
         Stream.map((fleet) =>
@@ -4527,7 +5328,20 @@ export const App = Html.component({
     HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
       AppMessage.ChangedWide({ at: "1248", on }),
     ),
-    HtmlSubscription.shortcuts([
+    HtmlSubscription.keySequences([
+      // ⌘E: a new task, from anywhere; it starts where the page is.
+      {
+        key: "e",
+        mod: true,
+        whileTyping: true,
+        message: model.capture.open
+          ? AppMessage.ClosedCapture()
+          : AppMessage.OpenedCapture({ text: "" }),
+      },
+      // g then a letter: the three places.
+      { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
+      { keys: ["g", "p"], message: AppMessage.ClickedGo({ route: planRoute() }) },
+      { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
       {
         key: "k",
         mod: true,
@@ -4655,6 +5469,10 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
+      // Escape lets Now's picked tasks go (Plan's pages say it themselves).
+      ...(model.taskPicks.ids.length > 0 && placeOf(model.route).kind === "now"
+        ? [{ key: "Escape", message: AppMessage.PickedTasks({ ids: [], anchor: null }) }]
+        : []),
       // Escape lets go of a pinned row being dragged, where it was.
       ...(model.pinDrag?.active === true
         ? [{ key: "Escape", whileModal: true, message: AppMessage.CancelledPinDrag() }]
@@ -4909,6 +5727,76 @@ export const App = Html.component({
         }
         case "settings":
           return SettingsView(h, model, place.section)
+        case "plan":
+        case "area":
+        case "project":
+        case "task": {
+          const at: PlanAt =
+            place.kind === "plan"
+              ? { kind: "plan", lens: place.lens, ...(place.on ? { on: place.on } : {}) }
+              : place.kind === "task"
+                ? planAtOfTask(model, place.id)
+                : { kind: place.kind, id: place.id }
+          return PlanView(h, {
+            // Mounted again once the Plan arrives, so its init sees the page's lead.
+            key: `${planKey(at)}${model.plan === null ? ":loading" : ""}`,
+            props: {
+              plan: model.plan,
+              state: model.planState,
+              at,
+              now: model.now,
+              agents: planAgents(model),
+              bots: planBots(model),
+              picks: model.taskPicks,
+              completing: model.completing,
+              editRhythm: model.rhythmEdit,
+              covered:
+                model.taskDialog !== null ||
+                model.sheet !== null ||
+                place.kind === "task" ||
+                model.capture.open ||
+                model.palette ||
+                model.help,
+            },
+            onEmit: {
+              OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
+              ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
+              OpenedCapture: () => AppMessage.OpenedCapture({ text: "" }),
+              Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
+              Failed: ({ reason }) => AppMessage.FailedPlanWrite({ reason }),
+              LoggedRhythm: ({ id, undo, day }) =>
+                AppMessage.LoggedRhythm({ id, undo, ...(day === undefined ? {} : { day }) }),
+              OpenedRhythmMenu: ({ id, x, y }) => AppMessage.OpenedRhythmMenu({ id, x, y }),
+              StartedEditRhythm: () => AppMessage.StartedEditRhythm(),
+              CompletedTask: ({ id }) => AppMessage.CompletedTask({ id }),
+              PickedTasks: ({ ids, anchor }) => AppMessage.PickedTasks({ ids, anchor }),
+              OpenedTaskMenu: ({ id, x, y }) => AppMessage.OpenedTaskMenu({ id, x, y }),
+            },
+          })
+        }
+        case "review":
+          return ReviewView(h, {
+            key: "plan-review",
+            props: {
+              plan: model.plan,
+              now: model.now,
+              bots: planBots(model).map((bot) => bot.name),
+              covered:
+                model.taskDialog !== null ||
+                model.sheet !== null ||
+                model.capture.open ||
+                model.palette ||
+                model.help,
+            },
+            onEmit: {
+              OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
+              ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
+              Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
+              Failed: ({ reason }) => AppMessage.FailedPlanWrite({ reason }),
+              OpenedTaskMenu: ({ id, x, y }) => AppMessage.OpenedTaskMenu({ id, x, y }),
+              OpenedRhythmMenu: ({ id, x, y }) => AppMessage.OpenedRhythmMenu({ id, x, y }),
+            },
+          })
       }
     })()
     const inside = place.kind === "agent" || place.kind === "bot"
@@ -4981,12 +5869,13 @@ export const App = Html.component({
                 // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
                 h.div
                   .class(
-                    "notice-region pointer-events-none absolute bottom-3 left-4 right-4 z-20 flex max-md:left-3 max-md:right-3",
+                    "notice-region pointer-events-none absolute bottom-3 left-4 right-4 z-20 flex flex-col items-start gap-2 max-md:left-3 max-md:right-3",
                     inside && "max-md:bottom-8 max-md:mb-8 max-md:-translate-y-3",
                   )
                   .attr("role", "status")
                   .attr("aria-live", "polite")
                   .children(
+                    picksShown(place) && PicksBar(h, model),
                     model.notice !== null &&
                       h.div
                         .class(
@@ -5011,6 +5900,9 @@ export const App = Html.component({
                                 )
                                 .children("Open"),
                             (model.notice.reopen !== undefined ||
+                              model.notice.unlog !== undefined ||
+                              model.notice.rehit !== undefined ||
+                              model.notice.restoreTasks !== undefined ||
                               model.notice.restoreTheme !== undefined ||
                               model.notice.undo.some(
                                 (id) => model.held[String(id)] !== undefined,
@@ -5031,13 +5923,14 @@ export const App = Html.component({
         TabBar(h, model, place),
         menu !== null &&
           menuFor !== null &&
-          menuFor.items.length > 0 &&
+          (menuFor.items.length > 0 || menuFor.grid !== undefined) &&
           RowMenu(h, {
             key: `menu-${menu.n}`,
             x: menu.x,
             y: menu.y,
             label: menuFor.label,
             items: menuFor.items,
+            grid: menuFor.grid,
             onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
             onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
           }),
@@ -5080,10 +5973,47 @@ export const App = Html.component({
               Created: (created) => AppMessage.CreatedAgent(created),
             },
           }),
+        (model.sheet !== null || place.kind === "task") &&
+          TaskSheet(h, {
+            key: `sheet:${model.sheet ?? (place.kind === "task" ? place.id : "")}`,
+            props: {
+              id: model.sheet ?? (place.kind === "task" ? place.id : ""),
+              plan: model.plan,
+              now: model.now,
+              bots: world.bots.map((bot) => bot.name),
+            },
+            onEmit: {
+              Closed: () => AppMessage.ClosedTask(),
+              ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
+              OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
+            },
+          }),
+        TaskDialogView(h, model),
+        model.capture.open &&
+          Capture(h, {
+            key: `capture:${model.capture.n}`,
+            props: {
+              plan: model.plan,
+              context: captureContext(model),
+              text: model.capture.text,
+              projects: model.world.projects,
+              scheme: activeTheme(model).scheme,
+            },
+            onEmit: {
+              Closed: () => AppMessage.ClosedCapture(),
+              Added: () => AppMessage.ChangedPlanRevision({ revision: -1 }),
+              StartedAgent: ({ address, title }) =>
+                AppMessage.Started({ address, title, open: false }),
+            },
+          }),
         model.palette &&
           Palette(h, {
             key: "palette",
-            props: { items: paletteItems(held), loading: !world.fleetLoaded },
+            props: {
+              items: paletteItems(held),
+              loading: !world.fleetLoaded,
+              newTask: model.planState !== "absent",
+            },
             onEmit: {
               Chose: ({ id }) => AppMessage.ChosePalette({ id }),
               Dismissed: () => AppMessage.DismissedPalette(),

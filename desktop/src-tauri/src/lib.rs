@@ -380,6 +380,17 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // View menu, whose ⌘ keys reach the menu before the page.
         .zoom_hotkeys_enabled(!cfg!(target_os = "macos"))
         .build()?;
+    // A two-finger swipe goes back and forward through lasso's pages, as it
+    // does in a browser. Tauri's builder has no setting for it (wry has one,
+    // which Tauri does not pass on), so it is set on the WKWebView itself.
+    #[cfg(target_os = "macos")]
+    let _ = window.with_webview(|webview| {
+        let view = webview.inner().cast::<objc2::runtime::AnyObject>();
+        if let Some(view) = unsafe { view.as_ref() } {
+            let _: () =
+                unsafe { objc2::msg_send![view, setAllowsBackForwardNavigationGestures: true] };
+        }
+    });
     let zoom = app.state::<State>().saved.lock().unwrap().zoom;
     if let Some(level) = zoom {
         let _ = window.set_zoom(level);

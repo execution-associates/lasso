@@ -51,6 +51,7 @@ export interface Asker {
 }
 
 export interface NewAsk {
+  readonly task?: string | undefined
   readonly question: string
   readonly why?: string | undefined
   readonly options?:
@@ -75,6 +76,7 @@ export interface NewAsk {
 type State = "open" | "answered" | "dropped" | "withdrawn" | "expired"
 
 interface Row {
+  task_id: string | null
   id: string
   terminal: string
   session: string | null
@@ -142,6 +144,7 @@ export interface AgentAskStatus {
 
 /** An ask as the UI reads it: the shape of a bot's ask, with who asked. */
 export interface AgentAskView {
+  readonly task?: string
   readonly id: string
   readonly bot: ""
   readonly question: string
@@ -256,6 +259,7 @@ export class AgentAsks {
     return {
       id: row.id,
       bot: "",
+      ...(row.task_id ? { task: row.task_id } : {}),
       question: row.question,
       ...(row.why ? { why: row.why } : {}),
       category: "other",
@@ -536,6 +540,11 @@ export class AgentAsks {
     // The check for an open ask under the key and the insert are one step:
     // two calls with the same key at once file one ask.
     const open = await this.db.tx(async () => {
+      if (
+        input.task !== undefined &&
+        !(await this.db.get("SELECT id FROM plan_tasks WHERE id = ?", input.task))
+      )
+        throw new AskError("Unknown Plan task")
       if (dedupe !== "") {
         const already = await this.db.get<Row>(
           "SELECT * FROM agent_asks WHERE terminal = ? AND dedupe_key = ? AND state = 'open'",
@@ -546,8 +555,8 @@ export class AgentAsks {
       }
       await this.db.run(
         `INSERT INTO agent_asks (id, terminal, session, title, page, question, why, options, allow_other,
-          dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+          dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms, task_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
         id,
         asker.address,
         asker.session ?? null,
@@ -565,6 +574,7 @@ export class AgentAsks {
         now,
         now,
         minutes === undefined ? null : now + Math.round(minutes * 60_000),
+        input.task ?? null,
       )
       return undefined
     })

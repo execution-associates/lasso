@@ -8,7 +8,7 @@ import {
   docRoute,
   docsRoute,
   href,
-  libraryLinkOf,
+  oldLinkOf,
   placeOf,
 } from "./routes.ts"
 
@@ -17,9 +17,16 @@ test("Library links open the index and document, old /docs links too", () => {
   expect(href(docRoute("d1"))).toBe("/library/d1")
   expect(placeOf(Option.getOrThrow(AppRoute.parse("/docs")))).toEqual({ kind: "docs" })
   expect(placeOf(Option.getOrThrow(AppRoute.parse("/docs/d1")))).toEqual({ kind: "doc", id: "d1" })
-  expect(libraryLinkOf(Option.getOrThrow(AppRoute.parse("/docs/d1")))).toEqual(docRoute("d1"))
-  expect(libraryLinkOf(Option.getOrThrow(AppRoute.parse("/docs")))).toEqual(docsRoute)
-  expect(libraryLinkOf(docsRoute)).toBeUndefined()
+  expect(oldLinkOf(Option.getOrThrow(AppRoute.parse("/docs/d1")))).toEqual(docRoute("d1"))
+  expect(oldLinkOf(Option.getOrThrow(AppRoute.parse("/docs")))).toEqual(docsRoute)
+  expect(oldLinkOf(docsRoute)).toBeUndefined()
+})
+
+test("Plan's old Clients address opens Plan", () => {
+  const old = Option.getOrThrow(AppRoute.parse("/plan/clients"))
+  expect(oldLinkOf(old)).toEqual(AppRoute.Plan())
+  expect(href(oldLinkOf(old)!)).toBe("/plan")
+  expect(placeOf(old)).toEqual({ kind: "plan", lens: "areas" })
 })
 
 describe("askRoute", () => {
