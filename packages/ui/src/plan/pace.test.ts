@@ -77,7 +77,7 @@ describe("clients", () => {
         .length,
     )
     expect(clients.map((group) => group.client)).toEqual(
-      [...clients.map((group) => group.client)].toSorted((a, b) => a.localeCompare(b)),
+      clients.map((group) => group.client).toSorted((a, b) => a.localeCompare(b)),
     )
     expect(without.every((one) => one.client === null)).toBe(true)
   })

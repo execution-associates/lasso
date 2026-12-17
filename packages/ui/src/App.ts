@@ -5155,7 +5155,8 @@ export const App = Html.component({
                 ? planAtOfTask(model, place.id)
                 : { kind: place.kind, id: place.id }
           return PlanView(h, {
-            key: planKey(at),
+            // Mounted again once the Plan arrives, so its init sees the page's lead.
+            key: `${planKey(at)}${model.plan === null ? ":loading" : ""}`,
             props: {
               plan: model.plan,
               state: model.planState,

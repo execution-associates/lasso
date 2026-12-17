@@ -10,6 +10,7 @@ import { AppRoute, href, planRoute, projectRoute } from "../routes.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
+import { ShowPlanRow } from "./PlanView.ts"
 import { getReview, markReviewed, TaskChange, updateTasks } from "./client.ts"
 import { addDays, daysBetween, dayLabel, longDate, shortDate } from "./days.ts"
 import { byWords, markWords, sparkline } from "./lens.ts"
@@ -238,7 +239,10 @@ export const ReviewView = Html.component({
       const count = reviewRows($.model.review, $.model.done).length
       if (count === 0) return $.model
       const from = $.model.focus < 0 ? (by > 0 ? -1 : count) : $.model.focus
-      return $.evolve({ focus: Math.min(count - 1, Math.max(0, from + by)) })
+      const focus = Math.min(count - 1, Math.max(0, from + by))
+      const key = reviewRows($.model.review, $.model.done)[focus]?.key
+      const moved = $.evolve({ focus })
+      return key === undefined ? moved : moved.run(ShowPlanRow.make({ key }).pipe(Command.asNoop))
     },
     Focused: ($, { index }) => $.evolve({ focus: index }),
     Pressed: ($, { digit }) => {
@@ -461,7 +465,8 @@ const Head = (
     .children(
       h.span.class("w-4 font-mono text-12 text-muted").children(String(n)),
       Kicker(h, title, count),
-      h.span.class("min-w-0 flex-1 truncate-1 text-12 text-muted").children(what),
+      h.span.class("min-w-0 flex-1 truncate-1 text-12 text-muted max-md:hidden").children(what),
+      h.span.class("hidden flex-1 max-md:block"),
       ...keys.map((key, index) =>
         h.span
           .key(key)

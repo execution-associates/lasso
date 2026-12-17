@@ -260,6 +260,24 @@ const leadOf = (plan: PlanSnapshot | null, at: PlanAt): string | null => {
   return plan.projects.find((one) => one.id === at.id)?.ledBy ?? null
 }
 
+/** Keep the row the keys stand on in view, after it is drawn. */
+export const ShowPlanRow = Command.make(
+  "plan/ShowRow",
+  { args: { key: Schema.String } },
+  ({ key }) =>
+    Effect.promise(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => {
+            document
+              .querySelector(`[data-row="${CSS.escape(key)}"]`)
+              ?.scrollIntoView({ block: "nearest" })
+            done()
+          }),
+        ),
+    ),
+)
+
 const layoutKey = (at: PlanAt) =>
   at.kind === "plan" ? null : `lasso.plan.layout.${at.kind}:${at.id}`
 
@@ -468,7 +486,10 @@ export const PlanView = Html.component({
       const count = rowsOf($.props, $.model).length
       if (count === 0) return $.model
       const from = $.model.focus < 0 ? (by > 0 ? -1 : count) : $.model.focus
-      return $.evolve({ focus: Math.min(count - 1, Math.max(0, from + by)) })
+      const focus = Math.min(count - 1, Math.max(0, from + by))
+      const key = rowsOf($.props, $.model)[focus]?.key
+      const moved = $.evolve({ focus })
+      return key === undefined ? moved : moved.run(ShowPlanRow.make({ key }).pipe(Command.asNoop))
     },
     Focused: ($, { index }) => $.evolve({ focus: index }),
     PressedRight: ($) => {

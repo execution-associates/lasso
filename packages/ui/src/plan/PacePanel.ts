@@ -128,7 +128,7 @@ export const Burnup = <M>(h: Html.H<M>, project: ProjectView, today: string) => 
                 .class("flex min-w-0 flex-1 flex-col items-center font-mono text-11 text-muted")
                 .children(
                   h.span.children(String(Number(one.week.slice(8, 10)))),
-                  h.span.class("text-faint").children(first ? (monthNames[month] ?? "") : " "),
+                  h.span.children(first ? (monthNames[month] ?? "") : " "),
                   index === todayAt && h.span.class("text-accent").children("today"),
                   index === targetAt && h.span.class("text-warn").children("target"),
                 )
