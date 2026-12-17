@@ -53,6 +53,7 @@ import {
   byWords,
   paceLine,
   areasWorstFirst,
+  inArchivedArea,
   areaSize,
   blockedLens,
   boardColumns,
@@ -2762,6 +2763,9 @@ const TasksControls = (ctx: Ctx) => {
       [
         ["", "Every area"],
         ...areas.map((area) => [area.id, area.name] as const),
+        ...(model.areaFilter === "archived" || plan.tasks.some(inArchivedArea(plan))
+          ? [["archived", "Archived areas"] as const]
+          : []),
         ["none", "No area"],
       ],
       (area) => PlanViewMessage.PickedAreaFilter({ area: area === "" ? null : area }),

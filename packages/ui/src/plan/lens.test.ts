@@ -9,6 +9,7 @@ import {
   boardColumns,
   byMilestone,
   countsLine,
+  isOpen,
   milestoneState,
   noAreaOf,
   noFilter,
@@ -285,6 +286,35 @@ describe("Plan v6: his own areas, private areas, the Tasks lens", () => {
     expect(
       only({ dueWeek: true }).every((one) => one.due !== null && one.due <= "2026-12-22"),
     ).toBe(true)
+  })
+
+  it("draws tasks in an archived area under Archived areas, before No area", () => {
+    const gone = plan.areas.find((one) => one.id === "norm")!
+    const archived = {
+      ...plan,
+      areas: plan.areas.map((one) => (one === gone ? { ...one, archived: true } : one)),
+    }
+    const inGone = archived.tasks.filter((one) => one.areaId === "norm")
+    expect(inGone.length).toBeGreaterThan(0)
+    const shown = tasksShown(archived, noFilter)
+    const groups = tasksGroups(archived, "area", shown.tasks)
+    expect(groups.map((one) => one.label).slice(-2)).toEqual(["Archived areas", "No area"])
+    expect(groups.some((one) => one.label === gone.name)).toBe(false)
+    // Every open task the foot counts is in some group.
+    expect(groups.flatMap((one) => one.tasks).filter(isOpen).length).toBe(shown.open)
+    const shelf = groups.find((one) => one.key === "area:archived")!
+    expect(shelf.tasks.every((one) => one.areaId === "norm")).toBe(true)
+    expect(shelf.drop).toBeNull()
+    // The Area menu's "archived" keeps exactly those.
+    expect(tasksShown(archived, { ...noFilter, area: "archived" }).tasks).toEqual(
+      shown.tasks.filter((one) => one.areaId === "norm"),
+    )
+    // By project, they sit under Archived areas, not No project.
+    const byProject = tasksGroups(archived, "project", shown.tasks)
+    expect(byProject.find((one) => one.key === "project:archived")?.tasks).toEqual(shelf.tasks)
+    const noProject = byProject.find((one) => one.label === "No project")
+    expect(noProject?.tasks.some((one) => one.areaId === "norm") ?? false).toBe(false)
+    expect(byProject.flatMap((one) => one.tasks).length).toBe(shown.tasks.length)
   })
 
   it("groups by status, bot and due, each group with what a drop on it sets", () => {
