@@ -525,6 +525,10 @@ const layoutKey = (at: PlanAt) =>
       : null
     : `lasso.plan.layout.${at.kind}:${at.id}`
 
+/** The layout a page opens in until one is chosen there: the Tasks lens a board, the rest a list. */
+const defaultLayout = (at: PlanAt): typeof Layout.Type =>
+  at.kind === "plan" && at.lens === "tasks" ? "board" : "list"
+
 const groupByKey = "lasso.plan.tasks.group"
 const foldedKey = "lasso.plan.tasks.folded"
 
@@ -553,11 +557,14 @@ export const RememberPlanValue = Command.make(
 
 export const RecallPlanLayout = Command.make(
   "plan/RecallLayout",
-  { args: { key: Schema.String } },
-  ({ key }) =>
-    Effect.sync(() =>
-      PlanViewMessage.RecalledLayout({ layout: remembered(key) === "board" ? "board" : "list" }),
-    ),
+  { args: { key: Schema.String, fallback: Layout } },
+  ({ key, fallback }) =>
+    Effect.sync(() => {
+      const stored = remembered(key)
+      return PlanViewMessage.RecalledLayout({
+        layout: stored === "board" || stored === "list" ? stored : fallback,
+      })
+    }),
 )
 
 export const RememberPlanLayout = Command.make(
@@ -833,7 +840,7 @@ export const PlanView = Html.component({
       held: null,
       peeked: [],
       more: [],
-      layout: "list",
+      layout: defaultLayout($.props.at),
       blockedOnly: false,
       closedOpen: [],
       projectsDone: false,
@@ -861,7 +868,8 @@ export const PlanView = Html.component({
     const key = layoutKey($.props.at)
     const at = $.props.at
     const lead = leadOf($.props.plan, at)
-    const laidOut = key === null ? start : start.run(RecallPlanLayout.make({ key }))
+    const laidOut =
+      key === null ? start : start.run(RecallPlanLayout.make({ key, fallback: defaultLayout(at) }))
     const recalled =
       at.kind === "plan" && at.lens === "tasks" ? laidOut.run(RecallTasks.make({})) : laidOut
     return lead === null
@@ -1536,10 +1544,10 @@ const LensTabs = (ctx: Ctx, lens: PlanLens) => {
       .attr("role", "tablist")
       .attr("aria-label", "Plan")
       .children(
-        tab("areas", "Areas"),
         tab("upcoming", "Upcoming"),
-        tab("blocked", "Blocked"),
         tab("tasks", "Tasks"),
+        tab("areas", "Areas"),
+        tab("blocked", "Blocked"),
       ),
     h.a
       .class("plan-review-link flex-none no-underline", buttonClass("quiet"))
@@ -3495,7 +3503,7 @@ const Board = (ctx: Ctx, tasks: ReadonlyArray<TaskView>) => {
 
 // The Tasks lens: every task in one place.
 
-/** The lens's one row of controls: Group, the Area and Bot menus, three switches, List | Board. */
+/** The lens's one row of controls: Group, the Area and Bot menus, three switches, Board | List. */
 const TasksControls = (ctx: Ctx) => {
   const { h, plan, model } = ctx
   const areas = areasWorstFirst(plan)
@@ -3593,15 +3601,6 @@ const TasksControls = (ctx: Ctx) => {
         hook: "plan-layout",
         items: [
           {
-            label: "List",
-            on: model.layout === "list",
-            message:
-              model.layout === "list"
-                ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
-                : PlanViewMessage.ToggledLayout(),
-            key: "list",
-          },
-          {
             label: "Board",
             on: model.layout === "board",
             message:
@@ -3609,6 +3608,15 @@ const TasksControls = (ctx: Ctx) => {
                 ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
                 : PlanViewMessage.ToggledLayout(),
             key: "board",
+          },
+          {
+            label: "List",
+            on: model.layout === "list",
+            message:
+              model.layout === "list"
+                ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
+                : PlanViewMessage.ToggledLayout(),
+            key: "list",
           },
         ],
       }),
