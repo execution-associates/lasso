@@ -280,6 +280,7 @@ import { withHitOn } from "./plan/rhythms.ts"
 import {
   messageAboutRhythm,
   pastDaysOf,
+  pastGridOf,
   pastHitWords,
   rhythmMenuChoice,
   rhythmMenuItems,
@@ -305,7 +306,7 @@ import { Help } from "./shell/Help.ts"
 import { ExitedView } from "./agent/Exited.ts"
 import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
-import { RowMenu, type MenuItem } from "./shell/Menu.ts"
+import { RowMenu, type MenuGrid, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import {
   doneAskRoute,
@@ -882,7 +883,7 @@ const claudeLink = (url: string | null | undefined) =>
 const menuItemsOf = (
   model: AppModel,
   target: string,
-): { label: string; items: ReadonlyArray<MenuItem> } => {
+): { label: string; items: ReadonlyArray<MenuItem>; grid?: MenuGrid } => {
   const [raw = "", id = ""] = target.split(/:(.*)/s)
   // "agentf"/"botf": the ⋯ of a header too narrow for its toggles, which it then carries.
   const folded = raw === "agentf" || raw === "botf"
@@ -1395,6 +1396,7 @@ const rhythmMenuOf = (model: AppModel, target: string) => {
   const plan = model.plan
   const rhythm = plan?.rhythms?.find((one) => one.id === id)
   if (plan === null || rhythm === undefined) return { label: "Rhythm", items: [] }
+  const began = rhythmBegan(plan, rhythm)
   return {
     label: page === "days" ? `${rhythm.name}: a past day` : rhythm.name,
     items: rhythmMenuItems({
@@ -1402,8 +1404,9 @@ const rhythmMenuOf = (model: AppModel, target: string) => {
       page,
       carrier: taskCarrier(model, { agent: null, carriedBy: rhythm.carriedBy }),
       today: plan.today,
-      began: rhythmBegan(plan, rhythm),
+      began,
     }),
+    ...(page === "days" ? { grid: pastGridOf(rhythm, plan.today, began) } : {}),
   }
 }
 
@@ -5931,13 +5934,14 @@ export const App = Html.component({
         TabBar(h, model, place),
         menu !== null &&
           menuFor !== null &&
-          menuFor.items.length > 0 &&
+          (menuFor.items.length > 0 || menuFor.grid !== undefined) &&
           RowMenu(h, {
             key: `menu-${menu.n}`,
             x: menu.x,
             y: menu.y,
             label: menuFor.label,
             items: menuFor.items,
+            grid: menuFor.grid,
             onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
             onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
           }),

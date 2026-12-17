@@ -4,8 +4,9 @@
 // so the rules are tested apart from the views; the App draws the menu and
 // acts on it, wherever the row is (an area, the Tasks lens, Now, the review).
 import type { RhythmView } from "@lasso/protocol"
-import type { MenuItem } from "../shell/Menu.ts"
-import { addDays, longDate, shortDate } from "./days.ts"
+import type { MenuGrid, MenuGridCell, MenuItem } from "../shell/Menu.ts"
+import { addDays, shortDate } from "./days.ts"
+import { mondayOf } from "./rhythms.ts"
 import type { Carrier } from "./taskActions.ts"
 
 /** Which page of the menu is showing: its root, or the past days to mark. */
@@ -61,6 +62,79 @@ export const pastCellOf = (
 export const pastCellLabel = (past: PastDay): string =>
   `${shortDate(past.day)}: ${past.kept ? "kept. Mark not kept" : "not kept. Mark kept"}`
 
+/** The weekdays over a past-day calendar's columns, Monday first. */
+const weekLetters = ["M", "T", "W", "T", "F", "S", "S"]
+
+/**
+ * The "Log a past day…" page as a calendar: last week and this one, Monday
+ * to Sunday. A day it counts is kept ● or missed ○ and a click flips it;
+ * today, ringed, logs or takes back today's hit; a day before it began,
+ * paused or off is dimmed, and a day to come is empty, neither one marked.
+ */
+export const pastGridOf = (rhythm: RhythmView, today: string, began: string): MenuGrid => {
+  const past = new Map(pastDaysOf(rhythm, today, began).map((one) => [one.day, one.kept]))
+  const start = addDays(mondayOf(today), -7)
+  const cell = (day: string): MenuGridCell => {
+    const text = String(Number(day.slice(8)))
+    const date = shortDate(day)
+    if (day > today)
+      return {
+        key: day,
+        text,
+        mark: "future",
+        today: false,
+        choice: null,
+        label: `${date}: still to come`,
+      }
+    if (day === today) {
+      const loggable = loggableToday(rhythm)
+      const mark = rhythm.doneToday ? "kept" : loggable ? "open" : "off"
+      return {
+        key: day,
+        text,
+        mark,
+        today: true,
+        choice: rhythm.doneToday ? "unlog" : loggable ? "log" : null,
+        label: rhythm.doneToday
+          ? `${date}, today: kept. Take back`
+          : loggable
+            ? `${date}, today: not yet kept. Log it`
+            : `${date}, today: not a day it counts`,
+      }
+    }
+    const kept = past.get(day)
+    if (kept === undefined)
+      return {
+        key: day,
+        text,
+        mark: "off",
+        today: false,
+        choice: null,
+        label: `${date}: not a day it counts`,
+      }
+    return {
+      key: day,
+      text,
+      mark: kept ? "kept" : "missed",
+      today: false,
+      choice: `day:${day}`,
+      label: `${date}: ${kept ? "kept. Take back" : "not kept. Mark kept"}`,
+    }
+  }
+  return {
+    title: `${rhythm.name} · past 2 weeks`,
+    back: "page:root",
+    columns: weekLetters,
+    rows: [0, 7].map((week) =>
+      Array.from({ length: 7 }, (_, index) => cell(addDays(start, week + index))),
+    ),
+  }
+}
+
+/** A past-day calendar has a day a click marks: one before today. */
+const markablePast = (grid: MenuGrid): boolean =>
+  grid.rows.some((row) => row.some((cell) => cell.choice?.startsWith("day:") === true))
+
 /** Today's hit can be logged, or taken back: a day it counts, or one already kept. */
 export const loggableToday = (rhythm: RhythmView): boolean =>
   rhythm.doneToday || (rhythm.dueToday && !rhythm.paused)
@@ -85,23 +159,12 @@ const item = (id: string, label: string, more: Partial<MenuItem> = {}): MenuItem
 /**
  * The items of a rhythm's menu: the messages first (its carrier's while it
  * is live, and Duet's), then today's hit and a past day's, Edit, Pause or
- * Resume, its link, and Archive. The "days" page lists the past days to
- * mark, newest first, a check on each one kept.
+ * Resume, its link, and Archive. The "days" page has no items: it is its
+ * calendar, `pastGridOf`.
  */
 export const rhythmMenuItems = (input: RhythmMenuInput): ReadonlyArray<MenuItem> => {
   const { rhythm } = input
-  if (input.page === "days") {
-    const days = pastDaysOf(rhythm, input.today, input.began)
-    return [
-      item("page:root", "‹ Back"),
-      ...days.map((one, index) =>
-        item(`day:${one.day}`, `${longDate(one.day)} · ${one.kept ? "kept" : "not kept"}`, {
-          checked: one.kept,
-          ...(index === 0 ? { apart: true } : {}),
-        }),
-      ),
-    ]
-  }
+  if (input.page === "days") return []
   const today = loggableToday(rhythm)
     ? [
         rhythm.doneToday
@@ -109,10 +172,9 @@ export const rhythmMenuItems = (input: RhythmMenuInput): ReadonlyArray<MenuItem>
           : item("log", "Log today", { apart: true }),
       ]
     : []
-  const past =
-    pastDaysOf(rhythm, input.today, input.began).length > 0
-      ? [item("page:days", "Log a past day…", today.length === 0 ? { apart: true } : {})]
-      : []
+  const past = markablePast(pastGridOf(rhythm, input.today, input.began))
+    ? [item("page:days", "Log a past day…", today.length === 0 ? { apart: true } : {})]
+    : []
   return [
     ...(input.carrier === null
       ? []

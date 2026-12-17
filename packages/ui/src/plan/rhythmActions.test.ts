@@ -8,6 +8,7 @@ import {
   pastCellLabel,
   pastCellOf,
   pastDaysOf,
+  pastGridOf,
   pastHitWords,
   rhythmMenuChoice,
   rhythmMenuItems,
@@ -64,17 +65,16 @@ describe("a rhythm's menu", () => {
     expect(loggableToday(paused)).toBe(false)
   })
 
-  it("lists the past days to mark, newest first, a check on each one kept", () => {
-    const items = rhythmMenuItems({
-      rhythm: rhythm("r-newsletter"),
-      page: "days",
-      carrier: null,
-      today,
-      began: longAgo,
-    })
-    expect(items.map((one) => one.id)).toEqual(["page:root", "day:2026-12-11", "day:2026-12-04"])
-    expect(items[1]).toMatchObject({ label: "Fri Dec 11 · not kept", checked: false })
-    expect(items[2]).toMatchObject({ label: "Fri Dec 4 · kept", checked: true })
+  it("has no items on its past-day page: that page is its calendar", () => {
+    expect(
+      rhythmMenuItems({
+        rhythm: rhythm("r-newsletter"),
+        page: "days",
+        carrier: null,
+        today,
+        began: longAgo,
+      }),
+    ).toEqual([])
   })
 
   it("reads each choice", () => {
@@ -151,5 +151,96 @@ describe("a past day on the strip", () => {
     // Marking a day as it already stands changes nothing.
     expect(withHitOn(duolingo, "2026-12-15", today, true)).toBe(duolingo)
     expect(pastHitWords(duolingo, "2026-12-03", true)).toBe("Duolingo: Dec 3 kept.")
+  })
+})
+
+describe("the past-day calendar", () => {
+  const cells = (grid: ReturnType<typeof pastGridOf>) => grid.rows.flat()
+  const at = (grid: ReturnType<typeof pastGridOf>, day: string) =>
+    cells(grid).find((one) => one.key === day)!
+
+  it("is last week and this one, Monday to Sunday, numbered by day", () => {
+    const grid = pastGridOf(rhythm("r-duolingo"), today, longAgo)
+    expect(grid.title).toBe("Duolingo · past 2 weeks")
+    expect(grid.back).toBe("page:root")
+    expect(grid.columns).toEqual(["M", "T", "W", "T", "F", "S", "S"])
+    expect(grid.rows.map((row) => row.length)).toEqual([7, 7])
+    // Today is Wed Dec 16: the weeks of Mon Dec 7 and Mon Dec 14.
+    expect(grid.rows[0]![0]!.key).toBe("2026-12-07")
+    expect(grid.rows[1]![6]!.key).toBe("2026-12-20")
+    expect(grid.rows[0]!.map((one) => one.text)).toEqual(["7", "8", "9", "10", "11", "12", "13"])
+  })
+
+  it("marks kept days filled and lets a click take them back", () => {
+    const cell = at(pastGridOf(rhythm("r-duolingo"), today, longAgo), "2026-12-12")
+    expect(cell).toMatchObject({ mark: "kept", today: false, choice: "day:2026-12-12" })
+    expect(cell.label).toBe("Dec 12: kept. Take back")
+  })
+
+  it("rings today, open until it is logged, then kept", () => {
+    const open = at(pastGridOf(rhythm("r-duolingo"), today, longAgo), today)
+    expect(open).toMatchObject({ mark: "open", today: true, choice: "log" })
+    expect(open.label).toBe("Dec 16, today: not yet kept. Log it")
+    const kept = withHitOn(rhythm("r-duolingo"), today, today, true)
+    expect(at(pastGridOf(kept, today, longAgo), today)).toMatchObject({
+      mark: "kept",
+      choice: "unlog",
+    })
+  })
+
+  it("leaves days to come empty, and a day it does not count dimmed, neither one marked", () => {
+    const grid = pastGridOf(rhythm("r-newsletter"), today, longAgo)
+    expect(at(grid, "2026-12-11")).toMatchObject({
+      mark: "missed",
+      choice: "day:2026-12-11",
+      label: "Dec 11: not kept. Mark kept",
+    })
+    expect(at(grid, "2026-12-10")).toMatchObject({
+      mark: "off",
+      choice: null,
+      label: "Dec 10: not a day it counts",
+    })
+    expect(at(grid, "2026-12-18")).toMatchObject({
+      mark: "future",
+      choice: null,
+      label: "Dec 18: still to come",
+    })
+    // Wednesday is not a Friday: today is not one it counts either.
+    expect(at(grid, today)).toMatchObject({ mark: "off", today: true, choice: null })
+  })
+
+  it("never marks a day before it began, or one while it is paused", () => {
+    const duolingo = rhythm("r-duolingo")
+    const young = {
+      ...duolingo,
+      days: duolingo.days.map((one) =>
+        one.day < "2026-12-10" ? { ...one, state: "off" as const } : one,
+      ),
+    }
+    expect(at(pastGridOf(young, today, "2026-12-10"), "2026-12-09")).toMatchObject({
+      mark: "off",
+      choice: null,
+    })
+    const workout = rhythm("r-workout")
+    const paused = pastGridOf({ ...workout, paused: true, dueToday: false }, today, longAgo)
+    expect(cells(paused).every((one) => one.choice === null || one.today)).toBe(true)
+  })
+
+  it("offers a weekly rhythm every past day since it began", () => {
+    const grid = pastGridOf(rhythm("r-workout"), today, "2026-12-09")
+    expect(at(grid, "2026-12-08")).toMatchObject({ mark: "off", choice: null })
+    expect(at(grid, "2026-12-09")).toMatchObject({ mark: "missed", choice: "day:2026-12-09" })
+    expect(at(grid, "2026-12-15")).toMatchObject({ mark: "missed", choice: "day:2026-12-15" })
+  })
+
+  it("is offered from the menu only when a past day can be marked", () => {
+    const duolingo = rhythm("r-duolingo")
+    const fresh = {
+      ...duolingo,
+      days: duolingo.days.map((one) => ({ ...one, state: "off" as const })),
+    }
+    expect(ids({ rhythm: fresh, page: "root", carrier: null, today, began: today })).not.toContain(
+      "page:days",
+    )
   })
 })

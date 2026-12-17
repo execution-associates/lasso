@@ -81,8 +81,9 @@ rhythm.
   days it does not count, today's other button and days to come never flip.
 - Right-click (or long-press) any rhythm row or chip, in an area, the Tasks lens, Now or the review,
   or use its ⋯, for its menu: Message its carrier (while that bot or agent is live) and Message
-  Duet, Log today or Take back today, Log a past day… (the last 13 days it counts, each kept or
-  not), Edit…, Pause or Resume, Copy link, Archive. Edit opens the form in place, on its area's
+  Duet, Log today or Take back today, Log a past day… (a calendar of last week and this one:
+  ● kept, ○ missed, today ringed, days it does not count dimmed; a click or Enter flips a day,
+  the arrows walk them), Edit…, Pause or Resume, Copy link, Archive. Edit opens the form in place, on its area's
   page when the row is elsewhere.
 - `log_hit` takes a past `day` with or without `undo`, and refuses a day after today.
 
