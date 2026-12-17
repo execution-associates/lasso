@@ -1,61 +1,40 @@
-## Projects, tasks and pace in lasso (v5)
+## Projects, tasks and pace in lasso (v6)
 
 Design only. Sample data is made up. Today is Wed Dec 16. Marks: ● on track, ▲ at risk, ◆ off
 track, ○ quiet, ✓ delivered (colour does this work in the real UI). Each screen says which build
 phase it belongs to: **P1** to **P4** (section 8).
 
-**The short version.** lasso holds the business: your companies and products, their projects, and
-the work your bots carry across them. Your own to-do list is Duet's, and lasso does not try to be
-it. Every task here is carried by a bot: the one that covers its area. A task has a plain status
-(todo, in progress, done, cancelled), and "blocked" is a mark on top of it. It is blocked on you
-only while an ask is open on it, and that is the Inbox. So Now is three short lists: what is asked
-of you, the work only you can do, and what is slipping. Plan is everything else, one ladder (Plan
-› Area › Project › Milestone › Task) at whatever depth you stop.
+**The short version.** lasso holds your personal and business tasks. Duet reads and writes the
+same tasks by voice. Now shows what people ask you, what is yours today and what is slipping.
+Plan lets you see all tasks together or follow an area down to a project, milestone and task.
+See [Plan v6](plan-v6.md) for the Tasks lens, privacy and the Reminders import.
 
-**Changed from v4:** personal tasks are out. There is no Personal area, no Reminders import and no
-errands in the samples. Projects move into phase 1, because projects are now the point. The voice
-tools are written for Duet: it asks lasso what work needs from you and files work tasks here, and
-keeps the rest itself. "Me" now means only a work task that takes you in person. No bot reminds
-you of those: Duet reads them.
-
-**Settled since:** a client is a label on a project, inside EXA. It is not an area. The Clients
-lens (4f) is the cut by client. And an ask always goes to you, for now: "needs you" and "blocked
-on you" mean you and nobody else. The three defaults at the end are taken, and the whole design is
-to be built on this branch without a stop between phases.
-
-**Kept from v4:** bots own the work, status and blocked are separate, the board, dependencies,
-pruning, limits in each bot's instructions. Earlier rounds are in `designs-v2.md` to
-`designs-v4.md`.
-
----
-
-**Where lasso stops and Duet starts**
+**How lasso and Duet fit together**
 
 ```
  LASSO                                          DUET
- work that belongs to a business or a project   your own list: errands, home, health, anything
- carried by a bot, done by bots and agents      done by you
- asks: the Inbox                                reminders, your day
- "me": a work task only you can do        →     reads these with needs_me(), beside your own
- a work task you say out loud             ←     files it here with add_task()
+ every task and the notes that go with it       what you say and what you ask for
+ Personal, private by default                   your errands, appointments and reminders
+ companies, products and client projects        the same list of commitments by voice
+ asks and tasks that are yours today      →     reads your day with needs_me()
+ the task you say out loud                ←     files it here with add_task()
 ```
 
-One rule decides where a thing goes: if a bot will carry it, it is lasso's. If you will, it is
-Duet's. The few work tasks that need you in person live in lasso, so the project can see them, and
-Duet shows them in your day.
+You lead Personal, lasso and 52 Labs. Bots see a private area only when you add them to
+`seenBy`. A hidden blocker reads “a private task”. A task can stay in No area until you file it.
 
 ---
 
 ### 1 · The ladder · P1 areas, projects and tasks, P2 milestones
 
 ```
- PLAN            the business: every company and product you run, one line each         ⌘P
-  └ AREA         a company, a product, a community. Ongoing. One bot covers it: its lead.
+ PLAN            every area you or a bot leads, one line each                          ⌘P
+  └ AREA         a part of your life, a company or a product. You or a bot can lead it.
      └ PROJECT   a deliverable: a target date, maybe a client. It finishes.
         └ MILESTONE   a dated checkpoint inside a project. A section of its page, not a page.
-           └ TASK     the unit. A bot carries it. It opens as a sheet.
+           └ TASK     the unit. You or a bot carries it. It opens as a sheet.
 
- short cuts      a task may sit straight in an area (admin, one-offs)
+ short cuts      a task may stay in No area or sit directly in an area
                  a project needs no milestones, and uses its area's lead unless it names one
                  a client is a label on a project, not a level: Plan can be grouped by it
 ```
@@ -82,16 +61,16 @@ The row is the same at every rung: mark, name, why, how much, which bot.
  STATUS   todo  →  in progress  →  done            or cancelled
           A todo may never be worked. Old ones are pruned, and never silently (4h).
 
- OWNER    always a bot: the one you name (@jessica), else the project's lead, else the area's.
-          It does the task, or starts an agent on it. No bot covers it: it is "to route".
+ OWNER    the bot you name (@eba), else the project’s lead, else the area’s.
+          A lead of "you" makes it yours. With no owner or lead, it is "to route".
 
  BLOCKED  not a status. A mark on top of one, with its reason:
    on you           an ask is open on it, and the ask is in the Inbox. The only "on you".
    outside          on a client, a vendor, a person: since when, and a nudge day
    by a task        it comes after a task that is not done yet
 
- ME       a mark for the work task that takes you in person: a call, a signature, a
-          recording. Its bot still owns it and gets it ready. Duet can read these.
+ ME       a mark for any task that takes you in person: a call, a signature, a
+          recording. If a bot carries it, the bot gets it ready. Duet can read these.
 ```
 
 Three separate things, so each can be seen by itself: status makes the board, owner makes a bot's
@@ -99,9 +78,9 @@ list, blocked makes the Blocked lens.
 
 - **Status is plain on purpose.** Four values, set by whoever works the task: a bot moves it to in
   progress when it or its agent starts, and to done when it finishes.
-- **Bots own responsibilities, so routing is automatic.** A bot covers areas (and can be named on
-  one project). A task filed in OCAI is clem's without anyone saying so. `@jessica` overrides it.
-  Only what no bot covers shows up as "to route", a short list to clear.
+- **Tasks inherit their lead.** A bot covers areas (and can be named on
+  one project). A task filed in OCAI is clem's without anyone saying so. `@eba` overrides it.
+  Only what has no lead or owner shows up as "to route", a short list to clear.
 - **Blocked on you is an open ask, and nothing else.** When a bot cannot go on without you, it
   asks; the task reads "eba ● asks you" and the card is in the Inbox. Answer it and the task moves
   again. There is nothing to keep in step.
@@ -111,9 +90,8 @@ list, blocked makes the Blocked lens.
 - **Blocked by a task** is light: a task can come "after" others. It shows as `after Sample data`
   on the row and as "Blocked by / Blocks" on the sheet. It is not started and nobody is asked
   about it. When the last task before it is done, its bot is told.
-- **"Me" is not an owner, and not a personal list.** It marks the few work tasks a bot cannot
-  finish: a call, a signature, a recording. The area's bot still carries it and has the notes
-  ready. These are the only tasks lasso hands to Duet, so they sit in your day beside your own.
+- **“Me” marks anything that takes you in person.** A bot can still prepare the contract for your
+  signature. Duet reads these tasks alongside everything you carry yourself.
 - **Todos are allowed to die.** One that nobody has touched in 30 days is stale. Stale todos are
   put in front of you in a batch (4h); cancelling keeps them findable. Nothing is deleted
   silently.
@@ -130,7 +108,7 @@ list, blocked makes the Blocked lens.
 │ LASSO                          │    │ LASSO                          │
 │                                │    │ Now      Plan 2      Library   │  ← one row of places
 │ ▾ PINNED 2                     │    │ ▾ PINNED 2                     │
-│   ● jessica                    │    │   ● jessica                    │
+│   ● clem                       │    │   ● clem                       │
 │   ● plan design         lasso  │    │   ● plan design         lasso  │
 │ ▾ AGENTS 5            grouped  │    │ ▾ AGENTS 5            grouped  │
 │   ▾ lasso · titan         New  │    │   ▾ lasso · titan         New  │
@@ -180,7 +158,7 @@ is at risk or off track. Phone: Plan takes Settings' tab (the phone frame is in 
 │  │ [1 Send draft]  [2 Wait]  [3 I'll call]   │  │ [y Allow]  [d Deny]                       │  │
 │  └───────────────────────────────────────────┘  └───────────────────────────────────────────┘  │
 │                                                                                                │
-│  ONLY YOU 3                                  work that takes you in person · Duet reads these  │
+│  ONLY YOU 3                                  your tasks for today · Duet reads these          │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │  [ ] ★ Call Kaiser about the sponsor agreement   OCAI        today   clem has your notes       │
 │  [ ]   Sign the Acme SOW                         EXA         today   eba put it in your mail   │
@@ -201,9 +179,8 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 - **Needs you** is the Inbox, unchanged. With tasks, an ask says which task it hangs on, and
   answering it unblocks that task. A due nudge arrives here too (the third card).
-- **Only you** is the "me" tasks for today, any of them that is overdue, and starred ones this
-  week. The last column is what the bot has ready for you. Nothing personal is here: that list is
-  Duet's, and Duet reads these three from lasso.
+- **Only you** shows tasks marked `me` and those you carry yourself when due today, overdue or
+  starred for this week. Duet reads the same list.
 - **Slipping** is the reason behind every mark that is not ●, worst first, five rows at most, each
   with the bot that carries it. On a good day it is one line: "nothing is slipping".
 - There is no list of everything. That is Plan.
@@ -228,14 +205,14 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 │                                                                                                │
 │  ○ norm.game    Nothing has moved in 19 days            3 open, to route     ▂▁▁▁▁▁▁▁          │
 │  ● OCAI         next: call Kaiser, today (you)          1 project · 6 open   ▂▃▂▃▃▂▃▃  clem    │
-│  ● lasso        v11 is on pace for Dec 30               1 project · 4 open   ▅▆▅▇▆▅▆▇  jessica │
-│  ● 52 Labs      next: Q4 report, Dec 29                 1 open               ▁▁▂▁▁▁▂▁  jessica │
+│  ● lasso        v11 is on pace for Dec 30               1 project · 4 open   ▅▆▅▇▆▅▆▇      you │
+│  ● 52 Labs      next: Q4 report, Dec 29                 1 open               ▁▁▂▁▁▁▂▁      you │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │    To route 4   3 in norm.game, which no bot covers · 1 with no area             [Route them]  │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- One line per area, worst first, with the bot that covers it at the right. The small chart is
+- One line per area, worst first, with its lead at the right. The small chart is
   tasks closed per week, eight weeks.
 - **Detail only where there is trouble:** an area that is not on track shows the projects that put
   it there. `→` on any row shows the rest.
@@ -436,15 +413,14 @@ For the agency: the same projects, grouped by who they are for.
   Inbox is Northwind's nudge, and its task stays in this column.
 - **By another task** shows each blocked task with how its blocker stands, so a chain reads to its
   end: the invoice waits on the hours, and eba is on the hours.
-- **To route** is cleared here or in the review: pick a bot, or give the area one.
+- **To route** is cleared here or in the review: pick a bot or lead the area yourself.
 
 ---
 
 ### 4h · The weekly review, and pruning · P3
 
 It earns its place for one reason: worked-out health is only as good as the dates under it, and
-this is the ten minutes a week that keeps them true. jessica puts "Your week is ready to review"
-in the Inbox on Friday; the button is always on Plan.
+this is the ten minutes a week that keeps them true. You can open the review from Plan any day.
 
 ```
 ┌─ Review · week of Dec 14 ──────────────────────────────────────────────────────────────────────┐
@@ -462,7 +438,7 @@ in the Inbox on Friday; the button is always on Plan.
 │     Northwind · prod credentials   EXA › Data migration   11d                                  │
 │     Carrier · E&O quote            EXA                    14d                                  │
 │                                                                                                │
-│  4  TO ROUTE 4      no bot covers these      [1 eba] [2 stub] [3 clem] [4 jessica] [5 cancel]  │
+│  4  TO ROUTE 4      no lead or owner         [1 eba] [2 stub] [3 clem] [4 you]     [5 cancel]  │
 │     Renew the norm.game domain     norm.game              Dec 30          3 more               │
 │                                                                                                │
 │  5  PRUNE 8         todos nobody has touched in 30 days       [1 cancel] [2 keep] [3 date it]  │
@@ -584,38 +560,33 @@ The lead writes it on Friday; you can write one too.
 
 ---
 
-### 6 · From Duet, by voice · P1 to P3, marked on each tool
+### 6 · From Duet, by voice
 
-Duet is where you talk. lasso gives it eight tools for the business side, so one voice reaches
-both lists. Bots use the same tools, limited to what they cover.
-
-```
- P1  needs_me()                        asks, the work only you can do, what is slipping
- P1  add_task(text, where?, due?, …)   text is read like the capture line. Says where it went
-                                       and which bot has it.
- P1  update_task(task, …)              status, due, star, move, owner, me, repeat; from P2:
-                                       after, blocked outside + nudge
- P1  list_tasks(where?, owner?, status?, blocked?, due?)   any slice: "what is stub
-                                       carrying", "what is blocked on Acme", "old todos"
- P1  my_brief()                        for a bot: what it carries, what unblocked, what slips
- P2  plan(at?, by?)                    one screen of the ladder: everything, an area, a project;
-                                       by area or by client. Marks, reasons, and pace from P3.
- P2  slipping(window?)                 overdue, late on pace, stalled, held up behind a task
- P3  post_update(project, text)        a written status, by you or by a lead
-```
-
-`task`, `where`, `owner` and `after` take plain words. lasso matches them; when two things match
-it returns both, so Duet asks you which. Every write says what it did, where it went and which bot
-has it.
+Duet calls lasso as you. An authenticated owner request with `X-Lasso-Client: Duet` records
+Duet in task history. The header never grants access. Bots use the same task tools within
+the areas they can see.
 
 ```
- "What's on my plate today?"                       Duet reads its own list, and asks lasso:
+ needs_me()                           asks, tasks that are yours today, what is slipping
+ add_task(text, where?, due?, …)      capture a task, keeping it in No area if unsure
+ update_task(id, note?, …)            append a dated line or change status, place, waits and dates
+ list_tasks(text?, where?, status?)   search titles and notes, including closed tasks by status
+ add_area, update_area                set lead to you or a bot, set private and seenBy
+ import_reminders(undo?)              import open reminders or undo a run for seven days
+ my_brief()                           what a bot carries, what unblocked, what slips
+ plan(at?, by?)                       areas and projects, by area or client, with health and pace
+ slipping(window?)                    overdue, late on pace, stalled, held up behind a task
+ post_update(id, text)                a written status, by you or a lead
+```
+
+```
+ "What's on my plate today?"
      needs_me()
-     ← From work: four asks are waiting; the oldest is eba's, on the Acme report layouts.
-       Two things only you can do today: call Kaiser, and sign the Acme SOW. And three
-       things are slipping, the Acme invoice worst, twelve days.
+     ← Four asks are waiting. You have a call with Kaiser, a car registration to renew
+       and the Acme SOW to sign. Three tasks are slipping.
 
- "Remind me to pick up the dry cleaning."            Duet keeps it. lasso is not called.
+ "Remind me to pick up the dry cleaning tomorrow."
+     add_task(text: "Pick up the dry cleaning", where: "Personal", due: "tomorrow")
 
  "Add book the venue for the January meetup to OCAI, due Friday."
      add_task(text: "Book the venue for the January meetup", where: "OCAI", due: "Friday")
@@ -626,10 +597,10 @@ has it.
      ← Added to EXA for today, marked as yours. eba will have it in your mail.
 
  "I signed the SOW."
-     update_task(task: "Acme SOW", status: "done")
+     update_task(id: "Acme SOW", status: "done")
 
  "The chart work can't start until Acme sends the sample data."
-     update_task(task: "chart components", after: "sample data")
+     update_task(id: "chart components", after: "sample data")
      ← Chart components now waits for Sample data, which is with Acme, three days.
 
  "What's slipping this week?"
@@ -651,11 +622,11 @@ How a phrase finds its place and its bot:
           4  otherwise        the area alone, or no area. Never a guess.
 
   WHO     the bot you named, else the project's lead, else the area's: clem.
-          No area, or no bot covers it: it is "to route", and the reply says so.
-  NOT     anything personal. Duet keeps that, and lasso is never called.
+          Without a lead or named owner, it is "to route".
+  YOU     a lead of "you" puts the task on your plate. Duet reads it here.
 
   →  OCAI › January meetup · Book the venue for the January meetup · Fri Dec 18 · todo · clem
-  ←  "Added to OCAI, January meetup, due Friday. Clem has it."   wrong? "Give it to jessica."
+  ←  "Added to OCAI, January meetup, due Friday. Clem has it."   wrong? "Give it to eba."
 ```
 
 ---
@@ -668,8 +639,7 @@ What each bot covers is the whole of the routing table:
  eba       EXA, and its client projects       carries 31 · 10 in progress · 2 asks open
  stub      Ticket 500                         carries 8  · 3 in progress  · 1 ask open
  clem      OCAI                               carries 6  · 1 in progress
- jessica   lasso · 52 Labs                    carries 5  · 2 in progress
-           and across all of it: she routes what no bot covers
+ you       Personal (private) · lasso · 52 Labs       with Duet as your voice
  nobody    norm.game                          3 to route
 ```
 
@@ -717,12 +687,11 @@ A bot reads its brief when it wakes, on a schedule or when something of its chan
 - **Its work shows on the project page** in three places: the last column of the rows it is on,
   the "today" line of the lead panel, and its name on the update.
 
-**What a bot may do is in its instructions, not in lasso.** This is how jessica works today, and
-tasks change none of it:
+**A bot’s instructions govern what it does with the tasks it can see.**
 
 ```
  LASSO KNOWS                                  THE BOT'S INSTRUCTIONS SAY
- which bot leads each area and project        what that means, and whom it works for
+ who leads each area and project             what that means, and whom it works for
  the tasks, their status, what blocks them    how to work them: itself, or an agent on each
  that an ask is open, and what was answered   when to ask: what goes out only on your "send",
                                               and the few things it may send without one
@@ -730,17 +699,16 @@ tasks change none of it:
                                               silent
 ```
 
-- **lasso adds no permission switches for bots.** Reading is open. What reaches a third party is
+- **lasso checks area visibility on every read.** What reaches a third party is
   drafted and waits for your yes on that message, except the few kinds a bot's instructions let it
-  send (jessica answers recruiters and books their calls). Each bot stays silent unless something
+  send. Each bot stays silent unless something
   clears its bar.
 - **The ask is the gate.** The card carries the draft or the decision, and your answer is the
   go-ahead. To let eba nudge clients without asking, you change a sentence in its CLAUDE.md, and
   those cards stop coming. Nothing in lasso has to change.
 - **The same goes inside lasso.** Whether a bot may move a target date or cancel work is a line in
   its instructions. The sample cards assume it asks.
-- **One line changes in phase 1:** each lead's instructions say the work it carries is tracked in
-  lasso. Nothing changes about where your personal list is kept.
+- **Leads track their tasks in lasso.** Duet reads your personal and business tasks together.
 
 ---
 
@@ -764,7 +732,7 @@ this branch, one after the other, and you are asked only when something is truly
 
 ```
  1  PROJECTS, TASKS AND THEIR BOTS    the work your bots carry gets written down
-    areas, each with the bot that covers it · projects with a target date · tasks (status,
+    areas, each with its lead · projects with a target date · tasks (status,
     due, ★, me, repeat) · routing, and "to route" · ⌘E capture · Plan with Areas and
     Upcoming · plain area and project pages · Now: Needs you and Only you · the
     Now/Plan/Library row · tools for Duet and for bots: needs_me, add_task, update_task,
@@ -784,27 +752,27 @@ this branch, one after the other, and you are asked only when something is truly
 
  4  BOTS THAT RUN THE WEEK
     a scheduled brief · the lead writes Friday's update · one ask per slip, and one ask to
-    prune, with answers lasso can carry out · jessica routes what no bot covers · what a
+    prune, with answers lasso can carry out · you route uncovered tasks · what a
     bot did today, on its project's page
 ```
 
 **Later, on purpose:** task sizes (S/M/L) to weight pace · a status page to share with a client ·
 hours and billing against a project · tasks for other people, and asks a partner can answer (both
 wait for the multi-user work) · manual order within a column · a dependency graph to look at ·
-personal tasks (Duet's, on purpose) · push for tasks (push stays for the Inbox; a bot that wants
+push for tasks (push stays for the Inbox; a bot that wants
 you asks).
 
 ### Defaults taken, so the build does not wait
 
 - **Pace counts every task as one.** Sizes stay in Later, and come forward only if the numbers
   mislead.
-- **Duet pulls.** It calls `needs_me()` and files work with `add_task()`. lasso pushes nothing to
+- **Duet pulls.** It calls `needs_me()` and files tasks with `add_task()`. lasso pushes nothing to
   it.
-- **Nothing is imported.** Each lead files what it already carries, once.
+- **Reminders is read-only.** Import skips the old Reminders list. Undo keeps edited tasks.
 
 ### Open questions, none of them blocking
 
-1. **One lead per area, with jessica routing the rest?** If two bots should share an area, the
+1. **One lead per area, with you routing the rest?** If two bots should share an area, the
    split has to be written in their instructions, and a task there needs its `@bot` typed.
 2. **Is "Plan" the right word** for the place?
 3. **The numbers:** a week overdue for off track, a day for an ask, 14 days for quiet, 30 days for
