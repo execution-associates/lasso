@@ -2395,12 +2395,10 @@ export const App = Html.component({
               )
             case "edit": {
               const edit = { ...model, rhythmEdit: { id: rhythm.id, n: model.menus } }
-              // Where its rows draw the form: an area's page, Plan's areas, or the Tasks lens.
+              // Where its rows draw the form: its area's page, or Plan, whose head shows every rhythm.
               const place = placeOf(model.route)
               const inPlace =
-                (place.kind === "area" && place.id === rhythm.areaId) ||
-                (place.kind === "plan" &&
-                  (place.lens === "tasks" || (place.lens === "areas" && rhythm.areaId === null)))
+                (place.kind === "area" && place.id === rhythm.areaId) || place.kind === "plan"
               return inPlace ? $.set(edit) : $.set(edit).run(go(rhythmRoute(rhythm)))
             }
           }

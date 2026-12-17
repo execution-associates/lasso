@@ -24,7 +24,7 @@ rhythm.
 - A week runs **Monday to Sunday**, in the server's time zone, the same week as the review.
 - A day is done when it has a hit. A **due day** is every day for daily, the named days for on
   days, and for n/week any day of the week until n hits are in.
-- Rhythms never count in task pace, closed counts, a group's task count or "open" counts.
+- Rhythms never count in task pace, closed counts, the Tasks lens or "open" counts.
 - A rhythm in a private area is private with it, under the same filter as tasks.
 
 ### 2 · Marks
@@ -58,19 +58,28 @@ rhythm.
           Newsletter      every Fri  ● ● ● ○ ●        ▲ missed Dec 5         clem
           ● hit · ○ missed · ◌ today, open · ▮ a hit in a week · ▯ a miss · · days still to come
 
+ Plan     in its head, right of the title, on every tab (Areas, Upcoming, Blocked, Tasks):
+          every rhythm, yours and the bots', one compact row each, in columns
+          ○ Duolingo          ●●●●●●◌   12-day streak     ○ Workout           ▮▮·   2 of 3
+          ○ LinkedIn post clem    ▮··   ■ 1 of 3          – Newsletter clem  ○   ■ missed Dec 11
+                                                                                  + Rhythm
+
  Bot      its brief and its day list the rhythms it carries that are due today
  Review   "Rhythms" in the week: each one's week, misses first
- Tasks    beside the tasks, never among them or in their counts:
-          by area or bot   each group's rhythms as a block at its top, the area row
-                           with a short strip (7 days, or 2 weeks)
-          by project, status or due   one "Rhythms" group, first
-          board            one slim row of chips above the lanes
+ Tasks    never among the tasks
 ```
 
-- In the Tasks lens the Area and Bot menus apply to rhythms, Me keeps yours, Blocked hides them,
-  and Due this week keeps those due today. A **Rhythms** switch at the foot, beside Show stale and
-  Show closed, hides them; it is on by default and remembered. Rhythms take no part in picking
-  tasks or the task menu; a rhythm keeps its own ⋯ menu (pause, edit, archive).
+- **Plan's head.** A row is the circle (○ to log, ● kept today, a dim – on a day it is not
+  owed), the name, who keeps it when that is not you, the last 7 days (or this week's cells for
+  n/week) and the streak or the week ("2 of 3"). The mark shows only when it is not on track.
+  Those due and not yet kept come first, then the rest, the paused last and dimmed.
+- The rows fill two or three columns against the head's right edge, as the width allows, the
+  title keeping its room. At most three rows: past that, "N more" opens the rest in place. A small
+  "+ Rhythm" ends it; with no rhythms there is only a faint "+ Add a rhythm".
+- Under 760px of Plan's width the head's rhythms drop below the title as one row of chips that
+  scrolls sideways (circle, name, streak or week), above the tabs.
+- The circle logs or takes back today, a past cell flips that day, the name opens its area's page,
+  and right-click or a long press opens its menu. Edit opens the form under Plan's tabs.
 
 - The daily strip is the last 14 days. The weekly strip is the last 4 weeks, one cell per needed
   hit.
@@ -79,7 +88,7 @@ rhythm.
 - A past cell of a daily or on-days strip is a button too: a day it counts, kept or missed, flips
   ("Dec 12: not kept. Mark kept"), with a notice and Undo. Days before it began, days it was paused,
   days it does not count, today's other button and days to come never flip.
-- Right-click (or long-press) any rhythm row or chip, in an area, the Tasks lens, Now or the review,
+- Right-click (or long-press) any rhythm row or chip, in an area, Plan's head, Now or the review,
   or use its ⋯, for its menu: Message its carrier (while that bot or agent is live) and Message
   Duet, Log today or Take back today, Log a past day… (a calendar of last week and this one:
   ● kept, ○ missed, today ringed, days it does not count dimmed; a click or Enter flips a day,

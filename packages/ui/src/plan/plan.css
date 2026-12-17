@@ -44,6 +44,123 @@
   }
 }
 
+/* Plan's head: the title, and every rhythm at a glance in the room to its right, against
+   the right edge. Two or three columns as the width allows (the view draws both layouts'
+   column counts and which rows each hides); about the title's height, three rows at most
+   until "N more" opens the rest. Under 760px: one row of chips under the title that
+   scrolls sideways. */
+.plan-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 32px;
+}
+.plan-head > .plan-heading {
+  flex: none;
+}
+.plan-glance {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 28px 0 6px;
+}
+.plan-glance-empty {
+  align-items: flex-end;
+}
+.plan-glance-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 22rem);
+  justify-content: end;
+  column-gap: 24px;
+}
+.plan-glance-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 6.5rem;
+  column-gap: 8px;
+  align-items: center;
+  height: 24px;
+}
+.plan-glance-row .plan-strip-cell {
+  width: 0.7rem;
+}
+.plan-glance-more2,
+.plan-glance-more3 {
+  display: none;
+}
+@container plan (width > 760px) and (width < 1100px) {
+  .plan-glance-grid[data-c2="2"] {
+    grid-template-columns: repeat(2, minmax(0, 22rem));
+  }
+  .plan-glance-over2 {
+    display: none;
+  }
+  .plan-glance-more2 {
+    display: block;
+  }
+}
+@container plan (width >= 1100px) {
+  .plan-glance-grid[data-c3="2"] {
+    grid-template-columns: repeat(2, minmax(0, 22rem));
+  }
+  .plan-glance-grid[data-c3="3"] {
+    grid-template-columns: repeat(3, minmax(0, 22rem));
+  }
+  .plan-glance-over3 {
+    display: none;
+  }
+  .plan-glance-more3 {
+    display: block;
+  }
+}
+@container plan (width <= 760px) {
+  .plan-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .plan-glance {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 12px;
+  }
+  .plan-glance-empty {
+    justify-content: flex-start;
+  }
+  .plan-glance-grid {
+    display: flex;
+    flex: 1 1 auto;
+    justify-content: flex-start;
+    min-width: 0;
+    gap: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .plan-glance-grid::-webkit-scrollbar {
+    display: none;
+  }
+  .plan-glance-row {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    height: 28px;
+    padding: 0 8px;
+    background: var(--hover);
+  }
+  .plan-glance-row .plan-strip {
+    display: none;
+  }
+  .plan-glance-status {
+    flex: none;
+  }
+  .plan-glance-foot {
+    flex: none;
+  }
+}
+
 /* The block characters of a sparkline sit on one baseline, a little apart. */
 .plan-spark {
   letter-spacing: 1px;
@@ -326,16 +443,9 @@
 .plan-review-rhythm .plan-strip-cell {
   width: 0.7rem;
 }
-/* In the Tasks lens: the same row, its strip a week (or two weeks) long. */
-.plan-rhythm-row-short {
-  grid-template-columns: 16px minmax(6rem, 1fr) 5.5rem 7rem minmax(0, 13rem) 4rem 32px;
-}
 @container plan (max-width: 760px) {
   .plan-rhythm-row {
     grid-template-columns: 16px minmax(0, 1fr) 12rem 32px;
-  }
-  .plan-rhythm-row-short {
-    grid-template-columns: 16px minmax(0, 1fr) 7rem 32px;
   }
   .plan-rhythm-every,
   .plan-rhythm-status,

@@ -11,7 +11,6 @@ import {
   type Milestone,
   type PlanSnapshot,
   type ProjectView,
-  type RhythmView,
   type TaskStatus,
   type TaskView,
 } from "@lasso/protocol"
@@ -48,11 +47,9 @@ export const areasWorstFirst = (plan: PlanSnapshot): ReadonlyArray<AreaView> =>
  * Is the task filed in an area Plan no longer lists (archived, or gone)?
  * The Tasks lens gathers these under "Archived areas" so none goes undrawn.
  */
-export const inArchivedArea = (
-  plan: PlanSnapshot,
-): ((item: { readonly areaId: string | null }) => boolean) => {
+export const inArchivedArea = (plan: PlanSnapshot): ((task: TaskView) => boolean) => {
   const live = new Set(plan.areas.filter((area) => !area.archived).map((area) => area.id))
-  return (item) => item.areaId !== null && !live.has(item.areaId)
+  return (task) => task.areaId !== null && !live.has(task.areaId)
 }
 
 /** An area's projects: the active ones worst first, by target within a mark. */
@@ -622,8 +619,6 @@ export interface TasksFilter {
   readonly dueWeek: boolean
   readonly stale: boolean
   readonly closed: boolean
-  /** Rhythms beside the tasks; undefined counts as on. */
-  readonly rhythms?: boolean
 }
 
 export const noFilter: TasksFilter = {
@@ -634,7 +629,6 @@ export const noFilter: TasksFilter = {
   dueWeek: false,
   stale: false,
   closed: false,
-  rhythms: true,
 }
 
 /** What a drop on a group sets on the task: its place, its status or its bot. Null: it takes no drop. */
@@ -653,8 +647,6 @@ export interface TaskGroup {
   /** Quiet words at the group's right edge ("to file"), past its numbers. */
   readonly note: string
   readonly tasks: ReadonlyArray<TaskView>
-  /** Its rhythms, drawn as a block above its tasks; never in its counts. */
-  readonly rhythms: ReadonlyArray<RhythmView>
   readonly drop: GroupDrop | null
 }
 
@@ -684,40 +676,6 @@ export const passes = (plan: PlanSnapshot, filter: TasksFilter) => {
     (!filter.dueWeek || (task.due !== null && task.due <= weekEnd))
 }
 
-/**
- * The rhythms the lens draws beside its tasks: none with its Rhythms switch
- * off or Blocked on (a rhythm is never blocked). The Area and Bot menus
- * apply as they do to tasks, Me keeps his, and Due this week keeps those due
- * today (and those already kept today, so a hit logged here stays in view).
- * Archived ones never; paused ones as the area page draws them. In the
- * order they were made.
- */
-export const rhythmsShown = (
-  plan: PlanSnapshot,
-  filter: TasksFilter,
-): ReadonlyArray<RhythmView> => {
-  if (filter.rhythms === false || filter.blocked) return []
-  const archived = inArchivedArea(plan)
-  return (plan.rhythms ?? [])
-    .filter(
-      (rhythm) =>
-        !rhythm.archived &&
-        (filter.area === null ||
-          (filter.area === "none"
-            ? rhythm.areaId === null
-            : filter.area === "archived"
-              ? archived(rhythm)
-              : rhythm.areaId === filter.area)) &&
-        (filter.bot === null ||
-          (filter.bot === "route"
-            ? rhythm.carriedBy === null && rhythm.areaId !== null
-            : rhythm.carriedBy === filter.bot)) &&
-        (!filter.mine || rhythm.yours) &&
-        (!filter.dueWeek || (!rhythm.paused && (rhythm.dueToday || rhythm.doneToday))),
-    )
-    .toSorted((a, b) => a.createdAt - b.createdAt)
-}
-
 /** The tasks the lens draws, and what its foot says is hidden. */
 export const tasksShown = (
   plan: PlanSnapshot,
@@ -737,24 +695,16 @@ export const tasksShown = (
   return { tasks, open: tasks.filter(isOpen).length, stale, closed }
 }
 
-/** The key of the one group the rhythms gather in when the lens is not by area or by bot. */
-export const rhythmsGroupKey = "rhythms"
-
 /**
  * The lens's groups, in order: areas as Plan orders them, then "Archived
  * areas" (tasks in an area Plan no longer lists), with "No area" last;
  * projects by area then mark, then "Archived areas" and "No project"; the four statuses; bots by name with
  * "you", then "to route"; due by when. Empty groups are left out.
- *
- * Rhythms ride along: by area or by bot each group carries its own, drawn
- * above its tasks; by project, status or due they gather in one "Rhythms"
- * group placed first.
  */
 export const tasksGroups = (
   plan: PlanSnapshot,
   by: TasksGroupBy,
   tasks: ReadonlyArray<TaskView>,
-  rhythms: ReadonlyArray<RhythmView> = [],
 ): ReadonlyArray<TaskGroup> => {
   const sorted = tasks.toSorted(groupOrder)
   const noArea: TaskGroup = {
@@ -763,10 +713,6 @@ export const tasksGroups = (
     lead: "",
     note: "to file",
     tasks: sorted.filter((task) => task.areaId === null),
-    rhythms:
-      by === "area"
-        ? rhythms.filter((rhythm) => rhythm.areaId === null)
-        : rhythms.filter((rhythm) => rhythm.areaId === null && rhythm.carriedBy === null),
     drop: { areaId: null, projectId: null, milestoneId: null },
   }
   const archived = inArchivedArea(plan)
@@ -776,18 +722,8 @@ export const tasksGroups = (
     lead: "",
     note: "",
     tasks: sorted.filter(archived),
-    rhythms: key === "area:archived" ? rhythms.filter(archived) : [],
     drop: null,
   })
-  const rhythmsGroup: TaskGroup = {
-    key: rhythmsGroupKey,
-    label: "Rhythms",
-    lead: "",
-    note: "",
-    tasks: [],
-    rhythms,
-    drop: null,
-  }
   const groups = ((): ReadonlyArray<TaskGroup> => {
     switch (by) {
       case "area":
@@ -798,7 +734,6 @@ export const tasksGroups = (
             lead: leadWords(area.lead),
             note: "",
             tasks: sorted.filter((task) => task.areaId === area.id),
-            rhythms: rhythms.filter((rhythm) => rhythm.areaId === area.id),
             drop: { areaId: area.id, projectId: null, milestoneId: null },
           })),
           archivedAreas("area:archived"),
@@ -807,14 +742,12 @@ export const tasksGroups = (
       case "project": {
         const projects = areasWorstFirst(plan).flatMap((area) => projectsOf(plan, area.id))
         return [
-          rhythmsGroup,
           ...projects.map((project): TaskGroup => ({
             key: `project:${project.id}`,
             label: projectName(project),
             lead: leadWords(project.ledBy),
             note: plan.areas.find((one) => one.id === project.areaId)?.name ?? "",
             tasks: sorted.filter((task) => task.projectId === project.id),
-            rhythms: [],
             drop: { areaId: project.areaId, projectId: project.id, milestoneId: null },
           })),
           archivedAreas("project:archived"),
@@ -829,29 +762,24 @@ export const tasksGroups = (
                 (task.projectId === null ||
                   !projects.some((project) => project.id === task.projectId)),
             ),
-            rhythms: [],
             drop: null,
           },
         ]
       }
       case "status":
-        return [
-          rhythmsGroup,
-          ...statuses.map((status): TaskGroup => ({
-            key: `status:${status}`,
-            label: statusWords[status],
-            lead: "",
-            note: "",
-            tasks: sorted.filter((task) => task.status === status),
-            rhythms: [],
-            drop: { status },
-          })),
-        ]
+        return statuses.map((status): TaskGroup => ({
+          key: `status:${status}`,
+          label: statusWords[status],
+          lead: "",
+          note: "",
+          tasks: sorted.filter((task) => task.status === status),
+          drop: { status },
+        }))
       case "bot": {
         const bots = [
           ...new Set(
-            [...sorted, ...rhythms].flatMap((one) =>
-              one.carriedBy !== null && one.carriedBy !== leadYou ? [one.carriedBy] : [],
+            sorted.flatMap((task) =>
+              task.carriedBy !== null && task.carriedBy !== leadYou ? [task.carriedBy] : [],
             ),
           ),
         ].toSorted((a, b) => a.localeCompare(b))
@@ -862,7 +790,6 @@ export const tasksGroups = (
             lead: "",
             note: "",
             tasks: sorted.filter((task) => task.carriedBy === bot),
-            rhythms: rhythms.filter((rhythm) => rhythm.carriedBy === bot),
             drop: { owner: bot },
           })),
           {
@@ -871,7 +798,6 @@ export const tasksGroups = (
             lead: "",
             note: "no bot",
             tasks: sorted.filter((task) => task.carriedBy === leadYou),
-            rhythms: rhythms.filter((rhythm) => rhythm.carriedBy === leadYou),
             drop: null,
           },
           {
@@ -880,9 +806,6 @@ export const tasksGroups = (
             lead: "",
             note: "no bot covers it",
             tasks: sorted.filter((task) => task.carriedBy === null && task.areaId !== null),
-            rhythms: rhythms.filter(
-              (rhythm) => rhythm.carriedBy === null && rhythm.areaId !== null,
-            ),
             drop: null,
           },
           noArea,
@@ -900,30 +823,26 @@ export const tasksGroups = (
                 : task.due <= weekEnd
                   ? "week"
                   : "later"
-        return [
-          rhythmsGroup,
-          ...(
-            [
-              ["overdue", "Overdue"],
-              ["today", "Today"],
-              ["week", "This week"],
-              ["later", "Later"],
-              ["none", "No date"],
-            ] as const
-          ).map(([key, label]): TaskGroup => ({
-            key: `due:${key}`,
-            label,
-            lead: "",
-            note: "",
-            tasks: sorted.filter((task) => when(task) === key),
-            rhythms: [],
-            drop: null,
-          })),
-        ]
+        return (
+          [
+            ["overdue", "Overdue"],
+            ["today", "Today"],
+            ["week", "This week"],
+            ["later", "Later"],
+            ["none", "No date"],
+          ] as const
+        ).map(([key, label]): TaskGroup => ({
+          key: `due:${key}`,
+          label,
+          lead: "",
+          note: "",
+          tasks: sorted.filter((task) => when(task) === key),
+          drop: null,
+        }))
       }
     }
   })()
-  return groups.filter((group) => group.tasks.length > 0 || group.rhythms.length > 0)
+  return groups.filter((group) => group.tasks.length > 0)
 }
 
 /** A group's numbers at its right: "10 in progress · 8 blocked", of its open tasks. */

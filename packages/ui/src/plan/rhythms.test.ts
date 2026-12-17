@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest"
 import type { RhythmView } from "@lasso/protocol"
 import { fixtureNeedsMe, fixturePlan, fixtureReview } from "./fixtures.ts"
 import { countsOf } from "./fixtures.ts"
-import { noFilter, rhythmsGroupKey, rhythmsShown, tasksGroups, tasksShown } from "./lens.ts"
+import { tasksGroups, tasksShown, noFilter } from "./lens.ts"
 import {
   cadenceWord,
   chipWords,
+  glanceLayoutOf,
+  glanceRhythmsOf,
+  glanceStripOf,
   parseEvery,
   rhythmsTodayOf,
   statusOf,
@@ -156,13 +159,12 @@ describe("words", () => {
 })
 
 describe("rhythms are not tasks", () => {
-  it("never show among the Tasks lens's tasks or in the counts", () => {
+  it("never show in the Tasks lens or the counts", () => {
     const names = new Set(plan.rhythms!.map((one) => one.name))
-    const shown = tasksShown(plan, noFilter)
-    expect(shown.tasks.some((task) => names.has(task.title))).toBe(false)
-    const groups = tasksGroups(plan, "area", shown.tasks, rhythmsShown(plan, noFilter))
+    const shown = tasksShown(plan, noFilter).tasks
+    expect(shown.some((task) => names.has(task.title))).toBe(false)
+    const groups = tasksGroups(plan, "area", shown)
     expect(groups.flatMap((group) => group.tasks).some((task) => names.has(task.title))).toBe(false)
-    expect(tasksShown(plan, { ...noFilter, rhythms: false }).open).toBe(shown.open)
     expect(plan.totals).toEqual(countsOf(plan.tasks))
   })
 
@@ -186,99 +188,65 @@ describe("the forms the server takes", () => {
   })
 })
 
-describe("rhythms in the Tasks lens", () => {
+describe("Plan's head: every rhythm at a glance", () => {
   const ids = (list: ReadonlyArray<RhythmView>) => list.map((one) => one.id)
-  const shown = tasksShown(plan, noFilter).tasks
+  const change = (over: Record<string, Partial<RhythmView>>) =>
+    plan.rhythms!.map((one) => ({ ...one, ...over[one.id] }))
 
-  it("sit at the top of their area's group, or their bot's", () => {
-    const byArea = tasksGroups(plan, "area", shown, rhythmsShown(plan, noFilter))
-    const area = (id: string) => byArea.find((group) => group.key === `area:${id}`)!
-    expect(ids(area("personal").rhythms)).toEqual(["r-duolingo", "r-workout"])
-    expect(ids(area("ocai").rhythms).toSorted()).toEqual(["r-linkedin", "r-newsletter"])
-    expect(byArea.some((group) => group.key === rhythmsGroupKey)).toBe(false)
-    const byBot = tasksGroups(plan, "bot", shown, rhythmsShown(plan, noFilter))
-    expect(ids(byBot.find((group) => group.key === "bot:you")!.rhythms).toSorted()).toEqual([
+  it("puts those due and open first, then the rest, the paused last, each in the order made", () => {
+    // Today is a Wednesday: the newsletter is owed on Fridays.
+    expect(ids(glanceRhythmsOf(plan.rhythms))).toEqual([
       "r-duolingo",
       "r-workout",
-    ])
-    expect(ids(byBot.find((group) => group.key === "bot:clem")!.rhythms).toSorted()).toEqual([
       "r-linkedin",
       "r-newsletter",
-    ])
-  })
-
-  it("gather in one Rhythms group, first, by project, status or due", () => {
-    for (const by of ["project", "status", "due"] as const) {
-      const groups = tasksGroups(plan, by, shown, rhythmsShown(plan, noFilter))
-      expect(groups[0]!.key).toBe(rhythmsGroupKey)
-      expect(groups[0]!.tasks).toEqual([])
-      expect(groups[0]!.rhythms).toHaveLength(4)
-      expect(groups.slice(1).every((group) => group.rhythms.length === 0)).toBe(true)
-    }
-  })
-
-  it("keep a group that holds only rhythms", () => {
-    const groups = tasksGroups(plan, "area", [], rhythmsShown(plan, noFilter))
-    expect(groups.map((group) => group.key)).toEqual(
-      expect.arrayContaining(["area:personal", "area:ocai"]),
-    )
-    expect(groups.every((group) => group.tasks.length === 0)).toBe(true)
-  })
-
-  it("follow the Area, Bot, Me, Blocked and Due this week filters, and the switch", () => {
-    expect(ids(rhythmsShown(plan, { ...noFilter, area: "ocai" })).toSorted()).toEqual([
-      "r-linkedin",
-      "r-newsletter",
-    ])
-    expect(rhythmsShown(plan, { ...noFilter, area: "none" })).toEqual([])
-    expect(ids(rhythmsShown(plan, { ...noFilter, bot: "clem" })).toSorted()).toEqual([
-      "r-linkedin",
-      "r-newsletter",
-    ])
-    expect(ids(rhythmsShown(plan, { ...noFilter, mine: true })).toSorted()).toEqual([
-      "r-duolingo",
-      "r-workout",
-    ])
-    expect(rhythmsShown(plan, { ...noFilter, blocked: true })).toEqual([])
-    // The newsletter is due Fridays; today is a Wednesday.
-    expect(ids(rhythmsShown(plan, { ...noFilter, dueWeek: true })).toSorted()).toEqual([
-      "r-duolingo",
-      "r-linkedin",
-      "r-workout",
     ])
     const kept = withHit(rhythm("r-duolingo"), plan.today, true)
-    const after = {
-      ...plan,
-      rhythms: plan.rhythms!.map((one) => (one.id === kept.id ? kept : one)),
-    }
-    expect(ids(rhythmsShown(after, { ...noFilter, dueWeek: true }))).toContain("r-duolingo")
-    expect(rhythmsShown(plan, { ...noFilter, rhythms: false })).toEqual([])
+    const rhythms = change({
+      "r-duolingo": kept,
+      "r-workout": { paused: true },
+      "r-linkedin": { archived: true },
+    })
+    expect(ids(glanceRhythmsOf(rhythms))).toEqual(["r-duolingo", "r-newsletter", "r-workout"])
+    expect(glanceRhythmsOf(rhythms)[0]!.doneToday).toBe(true)
+    expect(ids(glanceRhythmsOf(change({ "r-workout": { paused: true } })))).toEqual([
+      "r-duolingo",
+      "r-linkedin",
+      "r-newsletter",
+      "r-workout",
+    ])
   })
 
-  it("leave out the archived, and keep the paused", () => {
-    const changed = {
-      ...plan,
-      rhythms: plan.rhythms!.map((one) =>
-        one.id === "r-workout"
-          ? { ...one, archived: true }
-          : one.id === "r-duolingo"
-            ? { ...one, paused: true }
-            : one,
-      ),
-    }
-    const got = ids(rhythmsShown(changed, noFilter))
-    expect(got).not.toContain("r-workout")
-    expect(got).toContain("r-duolingo")
-    expect(ids(rhythmsShown(changed, { ...noFilter, dueWeek: true }))).not.toContain("r-duolingo")
+  it("keeps yours and the bots' alike, and none when there are none", () => {
+    expect(glanceRhythmsOf(plan.rhythms).some((one) => one.carriedBy === "clem")).toBe(true)
+    expect(glanceRhythmsOf(undefined)).toEqual([])
   })
 
-  it("draw a short strip: the last 7 days, or the last 2 weeks", () => {
-    const [days] = stripOf(rhythm("r-duolingo"), plan.today, true)
+  it("fills its columns evenly, at most three rows, before N more", () => {
+    expect(glanceLayoutOf(0, 3)).toEqual({ columns: 1, shown: 0, more: 0 })
+    expect(glanceLayoutOf(1, 3)).toEqual({ columns: 1, shown: 1, more: 0 })
+    expect(glanceLayoutOf(3, 3)).toEqual({ columns: 3, shown: 3, more: 0 })
+    // Four in two columns of two, not three and one.
+    expect(glanceLayoutOf(4, 3)).toEqual({ columns: 2, shown: 4, more: 0 })
+    expect(glanceLayoutOf(4, 2)).toEqual({ columns: 2, shown: 4, more: 0 })
+    expect(glanceLayoutOf(7, 3)).toEqual({ columns: 3, shown: 7, more: 0 })
+    expect(glanceLayoutOf(9, 3)).toEqual({ columns: 3, shown: 9, more: 0 })
+    expect(glanceLayoutOf(12, 3)).toEqual({ columns: 3, shown: 9, more: 3 })
+    expect(glanceLayoutOf(7, 2)).toEqual({ columns: 2, shown: 6, more: 1 })
+  })
+
+  it("opens in place to show every one", () => {
+    expect(glanceLayoutOf(12, 3, true)).toEqual({ columns: 3, shown: 12, more: 0 })
+    expect(glanceLayoutOf(7, 2, true)).toEqual({ columns: 2, shown: 7, more: 0 })
+  })
+
+  it("draws the last 7 days, or this week's cells", () => {
+    const [days] = glanceStripOf(rhythm("r-duolingo"), plan.today)
     expect(days!.cells.map((cell) => cell.glyph).join("")).toBe("●●●●●●◌")
-    expect(stripOf(rhythm("r-workout"), plan.today, true).map((one) => one.key)).toEqual(
-      stripOf(rhythm("r-workout"), plan.today)
-        .slice(-2)
-        .map((one) => one.key),
-    )
+    expect(days!.cells.at(-1)!.today).toBe(true)
+    const weeks = glanceStripOf(rhythm("r-workout"), plan.today)
+    expect(weeks).toHaveLength(1)
+    expect(weeks[0]!.key).toBe(stripOf(rhythm("r-workout"), plan.today).at(-1)!.key)
+    expect(weeks[0]!.cells).toHaveLength(3)
   })
 })

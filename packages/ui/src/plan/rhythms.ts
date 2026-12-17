@@ -157,16 +157,11 @@ const dayState: Record<CellState, string> = {
 /**
  * The strip: the last 14 days (● hit, ○ missed, ◌ today open, blank for a day
  * that does not count, · to come), or for n/week the last 4 weeks, one cell
- * per hit it wanted (▮ a hit, ▯ a miss, · still to come this week). Short
- * (the Tasks lens's rows): the last 7 days, or the last 2 weeks.
+ * per hit it wanted (▮ a hit, ▯ a miss, · still to come this week).
  */
-export const stripOf = (
-  rhythm: RhythmView,
-  today: string,
-  short = false,
-): ReadonlyArray<StripGroup> => {
+export const stripOf = (rhythm: RhythmView, today: string): ReadonlyArray<StripGroup> => {
   if (rhythm.cadence.kind !== "weekly") {
-    const cells = (short ? rhythm.days.slice(-7) : rhythm.days).map(({ day, state }): StripCell => {
+    const cells = rhythm.days.map(({ day, state }): StripCell => {
       const isToday = day === today
       return {
         glyph: dayGlyph[state],
@@ -180,7 +175,7 @@ export const stripOf = (
   }
   const times = rhythm.cadence.times
   const thisWeek = mondayOf(today)
-  return (short ? rhythm.weeks.slice(-2) : rhythm.weeks).map(({ week, hits, wants }) => {
+  return rhythm.weeks.map(({ week, hits, wants }) => {
     const current = week === thisWeek
     const later = daysBetween(thisWeek, week) > 0
     const width = Math.max(wants === 0 ? times : wants, hits)
@@ -207,6 +202,55 @@ export const stripOf = (
         : `Week of ${shortDate(week)}${current ? ", this week" : ""}: ${hits} of ${wants}`
     return { key: week, label, cells }
   })
+}
+
+/**
+ * The glance's strip, for Plan's head: the last 7 days of a daily or on-days
+ * rhythm, or this week's cells of an n/week one.
+ */
+export const glanceStripOf = (rhythm: RhythmView, today: string): ReadonlyArray<StripGroup> => {
+  const groups = stripOf(rhythm, today)
+  return rhythm.cadence.kind === "weekly"
+    ? groups.slice(-1)
+    : groups.map((group) => ({ ...group, cells: group.cells.slice(-7) }))
+}
+
+/** Is it owed today and not yet kept? */
+const dueAndOpen = (rhythm: RhythmView) => !rhythm.paused && rhythm.dueToday && !rhythm.doneToday
+
+/**
+ * The rhythms Plan's head shows, yours and the bots': every one not archived,
+ * those due today and not yet kept first, then the rest, the paused last;
+ * each run in the order they were made.
+ */
+export const glanceRhythmsOf = (
+  rhythms: ReadonlyArray<RhythmView> | undefined,
+): ReadonlyArray<RhythmView> => {
+  const rank = (rhythm: RhythmView) => (rhythm.paused ? 2 : dueAndOpen(rhythm) ? 0 : 1)
+  return (rhythms ?? [])
+    .filter((rhythm) => !rhythm.archived)
+    .toSorted((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt)
+}
+
+/** The most rows the head's glance stands before "N more": about the title's height. */
+export const glanceRows = 3
+
+/**
+ * The glance laid out at most `widest` columns across: as few rows as fill
+ * them evenly (four rhythms in two columns of two, not three and one), at
+ * most `glanceRows` rows; past that `more` are hidden until it is opened.
+ * The rows run across, then down.
+ */
+export const glanceLayoutOf = (
+  count: number,
+  widest: number,
+  open = false,
+): { readonly columns: number; readonly shown: number; readonly more: number } => {
+  if (count === 0) return { columns: 1, shown: 0, more: 0 }
+  const rows = Math.min(glanceRows, Math.ceil(count / widest))
+  const columns = Math.min(widest, Math.ceil(count / rows))
+  const shown = open ? count : Math.min(count, rows * columns)
+  return { columns, shown, more: count - shown }
 }
 
 /**

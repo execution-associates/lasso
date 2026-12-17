@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { fixtureNow, fixturePlan } from "./fixtures.ts"
 import { areasWorstFirst, projectsOf, troubleOf } from "./lens.ts"
-import { defaultRhythmArea, rowsOf, taskOrder, tasksLensOf } from "./PlanView.ts"
+import { defaultRhythmArea, rowsOf, taskOrder } from "./PlanView.ts"
 
 const plan = fixturePlan()
 const props = (at: Parameters<typeof rowsOf>[0]["at"]) => ({
@@ -36,7 +36,6 @@ const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   dueWeek: false,
   showStale: false,
   showClosed: false,
-  showRhythms: true,
   folded: [],
   settingsOpen: false,
   addingSeer: false,
@@ -44,6 +43,7 @@ const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   menus: 0,
   rhythmDraft: null,
   archivedOpen: false,
+  glanceOpen: false,
   ...over,
 })
 
@@ -114,35 +114,6 @@ describe("the Tasks lens's keys", () => {
     const rows = rowsOf(tasks, model({ layout: "board" }))
     const exa = rows.filter((row) => row.kind === "task" && row.parent === "group:area:exa")
     expect(exa).toHaveLength(6)
-  })
-})
-
-describe("Rhythms in the Tasks lens", () => {
-  it("ride in the list's groups, never in its open count, and leave with the switch", () => {
-    const on = tasksLensOf(plan, model())
-    const off = tasksLensOf(plan, model({ showRhythms: false }))
-    expect(on.groups.flatMap((group) => group.rhythms)).toHaveLength(4)
-    expect(on.rhythms).toEqual([])
-    expect(off.groups.flatMap((group) => group.rhythms)).toEqual([])
-    expect(on.open).toBe(off.open)
-  })
-
-  it("stand in one row above the board's lanes, none in a lane", () => {
-    const board = tasksLensOf(plan, model({ layout: "board" }))
-    expect(board.rhythms).toHaveLength(4)
-    expect(board.groups.every((group) => group.rhythms.length === 0)).toBe(true)
-    const byStatus = tasksLensOf(plan, model({ layout: "board", groupBy: "status" }))
-    expect(byStatus.groups.map((group) => group.key)).toEqual(["status:all"])
-  })
-
-  it("take no part in the keys' rows or picking", () => {
-    const tasks = props({ kind: "plan", lens: "tasks" })
-    const byStatus = rowsOf(tasks, model({ groupBy: "status" }))
-    const rhythmIds = new Set(plan.rhythms!.map((one) => one.id))
-    expect(byStatus.some((row) => row.kind === "task" && rhythmIds.has(row.id))).toBe(false)
-    expect(taskOrder(tasks, model({ groupBy: "status" })).some((id) => rhythmIds.has(id))).toBe(
-      false,
-    )
   })
 })
 
