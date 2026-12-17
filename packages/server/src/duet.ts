@@ -180,6 +180,18 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
       }),
     })
 
+  /** The sessions API refusing a session that is no longer active (409, or 400 session_inactive). */
+  const inactive = async (answer: Response): Promise<boolean> => {
+    if (answer.status === 409) return true
+    if (answer.status !== 400) return false
+    const reason = await answer
+      .clone()
+      .json()
+      .then((one: { error?: { reason?: unknown } }) => one.error?.reason)
+      .catch(() => undefined)
+    return reason === "session_inactive"
+  }
+
   return [
     action({
       name: "get_duet_session",
@@ -231,8 +243,8 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
         let target = await find()
         let answer = await post(target.id, content, from, name, body)
         // A coordinator that just rotated out can still be listed as live for a
-        // few minutes and refuses with 409: send to the next one, once.
-        if (answer.status === 409) {
+        // few minutes and refuses the send: send to the next one, once.
+        if (await inactive(answer)) {
           target = await find(target.id)
           answer = await post(target.id, content, from, name, body)
         }

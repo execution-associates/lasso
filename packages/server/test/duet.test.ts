@@ -46,7 +46,7 @@ interface Seen {
 }
 
 /** A fake sessions API: the listing, then each send answered by `sends` in turn. */
-const fakeApi = (listing: unknown, sends: Array<number> = [200], listStatus = 200) => {
+const fakeApi = (listing: unknown, sends: Array<number | Response> = [200], listStatus = 200) => {
   const seen: Array<Seen> = []
   const fetchFn = (async (input: string, init: RequestInit = {}) => {
     seen.push({
@@ -58,7 +58,8 @@ const fakeApi = (listing: unknown, sends: Array<number> = [200], listStatus = 20
     if ((init.method ?? "GET") === "GET") {
       return new Response(JSON.stringify(listing), { status: listStatus })
     }
-    return new Response("{}", { status: sends.shift() ?? 200 })
+    const next = sends.shift() ?? 200
+    return typeof next === "number" ? new Response("{}", { status: next }) : next
   }) as unknown as typeof fetch
   return { seen, fetchFn }
 }
@@ -177,4 +178,28 @@ test("the login is read from Claude Code's credentials file", async () => {
   writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: "t" } }))
   expect(await claudeLogin(file)).toBeUndefined()
   expect(await claudeLogin(join(dir, "missing.json"))).toBeUndefined()
+})
+
+test("the API's 400 session_inactive also moves to the next live coordinator", async () => {
+  const refused = new Response(
+    JSON.stringify({ error: { reason: "session_inactive", type: "invalid_request_error" } }),
+    { status: 400 },
+  )
+  const api = fakeApi(
+    {
+      data: [
+        row("session_old", "idle", "2026-12-17T01:00:00Z"),
+        row("session_new", "running", "2026-12-17T02:00:00Z"),
+      ],
+    },
+    [refused, 200],
+  )
+  const answer = (await runAction(tools(api.fetchFn).send, { message: "hi" })) as {
+    session: string
+  }
+  expect(answer.session).toBe("session_old")
+  // Any other 400 is the error it is, with no second send.
+  const bad = fakeApi({ data: [row("session_a", "running", "2026-12-17T01:00:00Z")] }, [400])
+  await expect(runAction(tools(bad.fetchFn).send, { message: "hi" })).rejects.toThrow("HTTP 400")
+  expect(bad.seen.filter((one) => one.method === "POST")).toHaveLength(1)
 })
