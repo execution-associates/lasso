@@ -1,9 +1,8 @@
 import { planRules, type Review } from "../../protocol/src/plan.ts"
-import { dayMs, monday, open, plus, projectName } from "./plan-capture.ts"
+import { dayMs, midnight, monday, open, plus, projectName } from "./plan-capture.ts"
 import { derive, rank, type PlanData } from "./plan-derive.ts"
 
-export { monday }
-export const midnight = (day: string) => new Date(`${day}T00:00:00`).getTime()
+export { midnight, monday }
 
 export function weeklyReview(data: PlanData, now: number): Review {
   const {

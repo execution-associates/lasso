@@ -1,5 +1,5 @@
 import { planRules, type Pace, type Task, type TaskView } from "../../protocol/src/plan.ts"
-import { dayMs, localDay, open, plus } from "./plan-capture.ts"
+import { dayMs, localDay, midnight, open, plus } from "./plan-capture.ts"
 import type { PlanData } from "./plan-derive.ts"
 
 export interface Change {
@@ -48,8 +48,8 @@ export function trends(data: PlanData, today: string, includes: (row: State) => 
   let cursor = 0
   for (let i = Math.max(7, ...starts.values()); i >= 0; i--) {
     const week = plus(today, -7 * i)
-    const start = new Date(`${plus(week, -6)}T00:00:00`).getTime()
-    const end = new Date(`${plus(week, 1)}T00:00:00`).getTime()
+    const start = midnight(plus(week, -6))
+    const end = midnight(plus(week, 1))
     const closed = new Set<string>()
     while (cursor < changes.length && changes[cursor]!.at < end) {
       const { id, at } = changes[cursor]!

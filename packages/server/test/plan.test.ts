@@ -4,6 +4,7 @@ import { Store } from "@lasso/chat-server"
 import { PlanSnapshot, NeedsMe, Brief, Review } from "../../protocol/src/plan.ts"
 import { memoryStore } from "../src/store.ts"
 import { PlanStore } from "../src/plan.ts"
+import { midnight } from "../src/plan-review.ts"
 import { sendBriefs } from "../src/plan-schedule.ts"
 import { setSettings } from "../src/server-settings.ts"
 import { Chat } from "../src/chat.ts"
@@ -26,6 +27,41 @@ async function fixture() {
   )
   return { store, area, project }
 }
+test("private tasks can explicitly belong to you", async () => {
+  const { store } = await fixture()
+  const personal = (await store.read()).snapshot.areas.find((a) => a.name === "Personal")!
+  expect(await store.task({ text: "Call mom #personal @you" }, "owner")).toMatchObject({
+    areaId: personal.id,
+    owner: "you",
+    yours: true,
+  })
+})
+test("Plan follows Pacific calendar days and DST independently of the server", async () => {
+  const { store } = await fixture()
+  const plan = new PlanStore(store.db, () => Date.parse("2026-12-15T03:00Z"))
+  const before = process.env.LASSO_PLAN_TIME_ZONE
+  const zone = "America/Los_Angeles"
+  try {
+    await expect(
+      setSettings(store.db, process.env, { LASSO_PLAN_TIME_ZONE: "Invalid/Zone" }),
+    ).rejects.toThrow("IANA")
+    await setSettings(store.db, process.env, { LASSO_PLAN_TIME_ZONE: zone })
+    expect((await plan.read()).snapshot).toMatchObject({ today: "2026-12-14", timeZone: zone })
+    expect(await plan.task({ text: "Ship today" }, "owner")).toMatchObject({
+      due: "2026-12-14",
+      overdue: false,
+    })
+    const added = await plan.rhythm({ name: "Walk", every: "daily" }, "owner")
+    const { rhythm } = await plan.logHit({ rhythm: added.id }, "owner")
+    expect(rhythm.days).toContainEqual(expect.objectContaining({ day: "2026-12-14", state: "hit" }))
+    expect(midnight("2026-03-08")).toBe(Date.parse("2026-03-08T08:00Z"))
+    expect(midnight("2026-03-09")).toBe(Date.parse("2026-03-09T07:00Z"))
+    expect(midnight("2026-11-02") - midnight("2026-11-01")).toBe(25 * 3600000)
+  } finally {
+    if (before === undefined) delete process.env.LASSO_PLAN_TIME_ZONE
+    else process.env.LASSO_PLAN_TIME_ZONE = before
+  }
+})
 test("API, MCP, context, leadership and snapshots", async () => {
   const { store, area, project } = await fixture()
   const actions = planActions(store, () => "/src/web")
@@ -103,7 +139,24 @@ test("agent and chat asks bump revision and clear independently", async () => {
   const pending = await chat.ask(bot.id, { question: "Ship?", task: task.id })
   expect(ask.task).toBe(task.id)
   expect((await chat.getAsk(person.id, pending.ask_id)).task).toBe(task.id)
-  expect((await store.get(task.id)).blocks).toHaveLength(2)
+  for (const actor of ["owner", "Duet", "bot:clem", "bot:t7"]) {
+    const blocks = (await store.get(task.id, actor)).blocks
+    expect(blocks).toHaveLength(2)
+    expect(blocks).toContainEqual(
+      expect.objectContaining({
+        kind: "you",
+        by: "clem",
+        question: actor === "bot:t7" ? "" : "Ship?",
+      }),
+    )
+    expect(blocks).toContainEqual(
+      expect.objectContaining({
+        kind: "you",
+        by: "t7",
+        question: actor.startsWith("bot:") ? "" : "Ready?",
+      }),
+    )
+  }
   await asks.drop(ask.id)
   expect((await store.get(task.id)).blocks[0]).toMatchObject({ kind: "you", by: "clem" })
   await chat.askWithdraw(bot.id, { ask_id: pending.ask_id })
@@ -225,6 +278,11 @@ test("brief deliveries are quiet when empty or disabled and idempotent on replay
   await sendBriefs(plan, chat, sameTime, false)
   await sendBriefs(plan, chat, sameTime, true)
   expect(await messages()).toHaveLength(3)
+  await setSettings(plan.db, {}, { LASSO_PLAN_TIME_ZONE: "America/Los_Angeles" })
+  await sendBriefs(plan, chat, Date.parse("2026-12-25T14:30Z"), true)
+  expect(await messages()).toHaveLength(3)
+  await sendBriefs(plan, chat, Date.parse("2026-12-25T22:30Z"), true)
+  expect(await messages()).toHaveLength(4)
 })
 test("Plan publishes only committed revisions", async () => {
   const published: number[] = []

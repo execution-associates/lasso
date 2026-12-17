@@ -729,7 +729,7 @@ const durableStarting = runsLoops
   : Promise.resolve(undefined)
 function syncBriefSchedules(work: DurableWork) {
   void planScheduleSettings(store)
-    .then((s) => work.scheduleBriefs(s.weekday, s.friday))
+    .then((s) => work.scheduleBriefs(s.weekday, s.friday, s.timeZone))
     .catch((error: unknown) => console.log(`plan brief schedule: ${error}`))
 }
 setInterval(() => {

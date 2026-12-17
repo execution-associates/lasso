@@ -1,3 +1,4 @@
+import { DateTime } from "effect"
 import type { Area, Project, Task } from "../../protocol/src/plan.ts"
 import { ActionError } from "./actions.ts"
 
@@ -5,7 +6,25 @@ const weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 const weekday = /^(sun(day)?|mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?)$/i
 export const dayMs = 86400000
-export const localDay = (now: number) => new Intl.DateTimeFormat("sv-SE").format(now)
+const serverZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+export const planTimeZone = () => process.env.LASSO_PLAN_TIME_ZONE || serverZone
+let calendar = new Intl.DateTimeFormat("sv-SE")
+let calendarZone = serverZone
+export function localDay(now: number) {
+  const timeZone = planTimeZone()
+  if (timeZone !== calendarZone) {
+    calendar = new Intl.DateTimeFormat("sv-SE", { timeZone })
+    calendarZone = timeZone
+  }
+  return calendar.format(now)
+}
+export const midnight = (day: string) =>
+  DateTime.toEpochMillis(
+    DateTime.makeZonedUnsafe(Date.parse(day), {
+      timeZone: planTimeZone(),
+      adjustForTimeZone: true,
+    }),
+  )
 export const monday = (today: string) => plus(today, -((new Date(today).getUTCDay() + 6) % 7))
 export function plus(day: string, days: number) {
   const date = new Date(Date.parse(day) + days * dayMs)

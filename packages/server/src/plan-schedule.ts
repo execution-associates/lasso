@@ -13,8 +13,13 @@ export async function sendBriefs(
   const settings = await planScheduleSettings(plan.db)
   if (!settings.enabled) return
   const time = updates ? settings.friday : settings.weekday
-  const scheduled = new Date(at)
-  if (scheduled.toTimeString().slice(0, 5) !== time) return
+  const scheduled = new Intl.DateTimeFormat("en-GB", {
+    timeZone: settings.timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(at)
+  if (scheduled !== time) return
   const bots = await plan.pendingBriefs()
   if (!bots.length) return
   const admin = await chat.admin()

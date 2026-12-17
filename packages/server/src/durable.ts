@@ -175,7 +175,7 @@ export interface DurableWork {
   /** Tells a run's workflow that the run ended: Jobs' `runEnded`. */
   readonly ended: RunWatcher
   /** Moves the daily schedule to the chosen time and zone, when they changed. */
-  readonly scheduleBriefs: (weekday: string, friday: string) => Promise<void>
+  readonly scheduleBriefs: (weekday: string, friday: string, timezone: string) => Promise<void>
   readonly schedule: (time: string, timezone: string) => Promise<void>
   /** Lets running steps finish, within a few seconds, and closes DBOS's database. */
   readonly close: () => Promise<void>
@@ -268,10 +268,9 @@ export async function startDurable(options: {
     scheduled = want
   }
 
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
   let briefTimes = ""
-  async function scheduleBriefs(weekday: string, friday: string) {
-    const want = `${weekday} ${friday}`
+  async function scheduleBriefs(weekday: string, friday: string, timezone: string) {
+    const want = `${weekday} ${friday} ${timezone}`
     if (briefTimes === want) return
     for (const updates of [false, true]) {
       const [hour, minute] = (updates ? friday : weekday).split(":").map(Number)

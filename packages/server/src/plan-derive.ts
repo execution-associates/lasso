@@ -14,7 +14,7 @@ import {
   type TaskView,
   type NeedsMe,
 } from "../../protocol/src/plan.ts"
-import { dayMs, localDay, open, plus, projectName } from "./plan-capture.ts"
+import { dayMs, localDay, open, planTimeZone, plus, projectName } from "./plan-capture.ts"
 
 import { rhythmView, type StoredRhythm } from "./plan-rhythms.ts"
 import { trends, type Change } from "./plan-pace.ts"
@@ -85,7 +85,14 @@ export function visiblePlan(data: PlanData, actor: string): PlanData {
     hits: new Map(rhythms.map((r) => [r.id, data.hits?.get(r.id) ?? new Set<string>()])),
     privateBlocks,
     milestones: data.milestones.filter((m) => projectIds.has(m.projectId)),
-    asks: data.asks.filter((a) => !hidden.has(a.taskId)),
+    asks: data.asks
+      .filter((a) => !hidden.has(a.taskId))
+      .map((a) =>
+        // An agent's terminal or title can also be a bot name.
+        actor.startsWith("bot:") && (a.askId.startsWith("aask_") || a.by !== actor.slice(4))
+          ? { ...a, question: "" }
+          : a,
+      ),
     updates: (data.updates ?? []).filter((u) => projectIds.has(u.projectId)),
     changes: (data.changes ?? []).filter((c) => !hidden.has(c.id)),
   }
@@ -154,7 +161,7 @@ export function derive(
         overdue: open(t) && !!t.due && t.due < today,
         stale:
           t.status === "todo" &&
-          Math.max(t.touchedAt, t.keptAt ?? 0) <= now - rules.staleDays * dayMs &&
+          days(today, localDay(Math.max(t.touchedAt, t.keptAt ?? 0))) >= rules.staleDays &&
           (!t.due || t.due <= today) &&
           !blocking.length,
         where: [a?.name, p && projectName(p), m?.name].filter(Boolean).join(" › ") || "Plan",
@@ -387,7 +394,7 @@ export function derive(
       : {}),
     revision,
     today,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timeZone: planTimeZone(),
     areas: areaViews,
     rhythms,
     projects: projectViews,

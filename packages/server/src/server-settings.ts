@@ -280,6 +280,24 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
+    name: "LASSO_PLAN_TIME_ZONE",
+    section: "agents",
+    kind: "text",
+    label: "Plan time zone",
+    hint: "The time zone Plan's days, due dates, rhythms and briefs follow, e.g. America/Los_Angeles. Empty: the server's.",
+    check: (timeZone) => {
+      try {
+        Intl.DateTimeFormat("en", { timeZone })
+        if (!/^[+-]/.test(timeZone)) return null
+      } catch {
+        // Intl rejects unknown zone names.
+      }
+      return "use an IANA time zone such as America/Los_Angeles"
+    },
+    localOnly: false,
+    live: true,
+  },
+  {
     name: "LASSO_PLAN_BRIEFS",
     section: "agents",
     kind: "switch",
@@ -293,7 +311,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     section: "agents",
     kind: "text",
     label: "Weekday brief",
-    hint: "Server time, HH:MM. Defaults to 08:00.",
+    hint: "Plan time, HH:MM. Defaults to 08:00.",
     check: checkBriefTime,
     localOnly: false,
     live: true,
@@ -303,7 +321,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     section: "agents",
     kind: "text",
     label: "Friday project updates",
-    hint: "Server time, HH:MM. Defaults to 15:00.",
+    hint: "Plan time, HH:MM. Defaults to 15:00.",
     check: checkBriefTime,
     localOnly: false,
     live: true,
@@ -354,6 +372,7 @@ const writeJson = (db: Db, key: string, value: Record<string, string>) =>
 export async function planScheduleSettings(db: Db) {
   const values = await readJson(db, kvKey)
   return {
+    timeZone: values.LASSO_PLAN_TIME_ZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
     enabled: values.LASSO_PLAN_BRIEFS !== "0",
     weekday: values.LASSO_PLAN_BRIEF_TIME || "08:00",
     friday: values.LASSO_PLAN_UPDATE_TIME || "15:00",
@@ -430,6 +449,10 @@ export async function startSettings(
       if (given !== "" && bringIn) {
         unused.push(setting.name)
         if ((await importedDigest(db, seen, setting)) !== digest(given)) {
+          if (setting.name === "LASSO_PLAN_TIME_ZONE") {
+            const why = setting.check?.(given)
+            if (why) throw new SettingError(`${setting.name}: ${why}`)
+          }
           await store(db, setting, given)
           await rememberDigest(db, seen, setting, given)
           imported.push(setting.name)

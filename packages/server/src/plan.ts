@@ -476,6 +476,7 @@ export class PlanStore {
     if (
       area?.private &&
       task.owner &&
+      task.owner !== leadYou &&
       !area.seenBy.includes(task.owner) &&
       (old?.owner !== task.owner || old.areaId !== task.areaId || input.owner !== undefined)
     )

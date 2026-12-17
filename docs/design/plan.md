@@ -482,7 +482,7 @@ this is the ten minutes a week that keeps them true. You can open the review fro
 
 ### 5 · Pace, exactly · P3
 
-Pace uses rolling seven-day periods ending today in the server's time zone. The weekly review
+Pace uses rolling seven-day periods ending today in Plan's time zone. The weekly review
 starts on Monday. Each past week uses the task status, dates and location recorded at the time.
 
 A project's numbers, all from its tasks:
@@ -618,7 +618,8 @@ What each bot covers is the whole of the routing table:
 ```
 
 By default, lasso messages leads at 08:00 on weekdays and asks for updates at 15:00 on Fridays,
-in server time. Settings › Server controls both times and the switch for scheduled briefs.
+in Plan's time zone. Settings › Server controls both times and the switch for scheduled briefs.
+`LASSO_PLAN_TIME_ZONE` sets the IANA zone for all Plan days and schedules live, defaulting to the server’s zone.
 A lead gets a message only for newly unblocked work, slips, stale todos or updates due.
 The message leaves the brief unread. Calling `my_brief()` marks changes as seen, including
 slips flagged `new` because the mark got worse since that bot's last brief.
