@@ -7,6 +7,7 @@ import { Command, Component, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import {
   type AreaView,
+  leadYou,
   type Mark as HealthMark,
   Mark as HealthMarkSchema,
   PlanSnapshot,
@@ -28,6 +29,7 @@ import {
   planRoute,
   projectRoute,
   reviewRoute,
+  tasksRoute,
   type PlanLens,
 } from "../routes.ts"
 import { remember, remembered } from "../storage.ts"
@@ -36,8 +38,10 @@ import { buttonClass } from "../ui/Button.ts"
 import { Kicker, kickerClass } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
-import { getBotDay, getUpdates, postUpdate, TaskChange } from "./client.ts"
-import { dayLabel, dayOf, shortDate, zoneOf } from "./days.ts"
+import { Switch } from "../ui/Switch.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { AreaChange, getBotDay, getUpdates, postUpdate, TaskChange, updateArea } from "./client.ts"
+import { addDays, dayLabel, dayOf, shortDate, zoneOf } from "./days.ts"
 import { Burnup, PaceStats, UpdateEntry } from "./PacePanel.ts"
 import { areaClass } from "../ui/Field.ts"
 import {
@@ -54,8 +58,20 @@ import {
   boardColumns,
   byMilestone,
   byWork,
+  groupLine,
   isOpen,
+  ledByYou,
   looseTasks,
+  noAreaOf,
+  type GroupDrop,
+  type TaskGroup,
+  type TasksFilter,
+  type TasksGroupBy,
+  tasksGroupBys,
+  tasksGroupWords,
+  tasksGroups,
+  tasksShown,
+  toRouteOf,
   markWords,
   milestoneState,
   projectName,
@@ -79,7 +95,9 @@ import {
 export const PlanAt = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("plan"),
-    lens: Schema.Literals(["areas", "clients", "upcoming", "blocked"]),
+    lens: Schema.Literals(["areas", "clients", "upcoming", "blocked", "tasks"]),
+    /** The Tasks lens opened on one group: "none" (no area) or "route". */
+    on: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ kind: Schema.Literal("area"), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("project"), id: Schema.String }),
@@ -107,6 +125,8 @@ export type PlanBot = typeof PlanBot.Type
 
 const Layout = Schema.Literals(["list", "board"])
 type Layout = typeof Layout.Type
+
+const GroupBy = Schema.Literals(["area", "project", "status", "bot", "due"])
 
 /** What a lead did today, in counts, for its panel's "today" line. */
 const BotDaySummary = Schema.Struct({
@@ -156,6 +176,23 @@ export const PlanViewMessage = UiSchema.TaggedEnum({
   FailedPost: { reason: Schema.String },
   CancelledUpdate: {},
   LoadedBotDay: { day: BotDaySummary },
+  // The Tasks lens.
+  RecalledTasks: { by: GroupBy, folded: Schema.Array(Schema.String) },
+  PickedGroupBy: { by: GroupBy },
+  PickedAreaFilter: { area: Schema.NullOr(Schema.String) },
+  PickedBotFilter: { bot: Schema.NullOr(Schema.String) },
+  ToggledMine: {},
+  ToggledDueWeek: {},
+  ToggledStale: {},
+  ToggledShowClosed: {},
+  ToggledFold: { key: Schema.String },
+  DroppedOnGroup: { id: Schema.String, group: Schema.String, status: Schema.NullOr(TaskStatus) },
+  // An area's settings: its lead, private, the bots that see it.
+  ToggledSettings: {},
+  ToggledAddSeer: {},
+  ChangedArea: { change: AreaChange },
+  WroteArea: { said: Schema.String },
+  FailedArea: { reason: Schema.String },
 })
 export type PlanViewMessage = typeof PlanViewMessage.Type
 
@@ -166,6 +203,8 @@ export const PlanViewEvents = UiSchema.TaggedEnum({
   OpenedCapture: {},
   /** A write the page made itself (an update): its words, and the Plan to load again. */
   Wrote: { said: Schema.String },
+  /** A write the page made itself that lasso refused. */
+  Failed: { reason: Schema.String },
 })
 
 const PlanViewModel = Schema.Struct({
@@ -190,6 +229,19 @@ const PlanViewModel = Schema.Struct({
   writing: Schema.NullOr(UpdateDraft),
   /** What the page's lead did today. */
   botDay: Schema.NullOr(BotDaySummary),
+  /** The Tasks lens: how it groups, its menus and switches, and the groups folded shut. */
+  groupBy: GroupBy,
+  areaFilter: Schema.NullOr(Schema.String),
+  botFilter: Schema.NullOr(Schema.String),
+  mine: Schema.Boolean,
+  dueWeek: Schema.Boolean,
+  showStale: Schema.Boolean,
+  showClosed: Schema.Boolean,
+  folded: Schema.Array(Schema.String),
+  /** An area's settings, open under its head. */
+  settingsOpen: Schema.Boolean,
+  /** The side panel's bot picker, to let one more bot see a private area. */
+  addingSeer: Schema.Boolean,
 })
 type PlanViewModel = typeof PlanViewModel.Type
 
@@ -256,11 +308,26 @@ const LoadBotDay = Command.make(
     }),
 )
 
-/** The bot whose day the page's lead panel shows: the project's lead, else the area's. */
+const ChangeArea = Command.make(
+  "plan/ChangeArea",
+  { args: { id: Schema.String, change: AreaChange } },
+  ({ id, change }) =>
+    Effect.promise(async () => {
+      const got = await updateArea(id, change)
+      return got.ok
+        ? PlanViewMessage.WroteArea({ said: got.value.said })
+        : PlanViewMessage.FailedArea({ reason: got.reason })
+    }),
+)
+
+/** The bot whose day the page's lead panel shows: the project's lead, else the area's; never "you". */
 const leadOf = (plan: PlanSnapshot | null, at: PlanAt): string | null => {
   if (plan === null || at.kind === "plan") return null
-  if (at.kind === "area") return plan.areas.find((one) => one.id === at.id)?.lead ?? null
-  return plan.projects.find((one) => one.id === at.id)?.ledBy ?? null
+  const lead =
+    at.kind === "area"
+      ? (plan.areas.find((one) => one.id === at.id)?.lead ?? null)
+      : (plan.projects.find((one) => one.id === at.id)?.ledBy ?? null)
+  return lead === leadYou ? null : lead
 }
 
 /** Keep the row the keys stand on in view, after it is drawn. */
@@ -282,7 +349,37 @@ export const ShowPlanRow = Command.make(
 )
 
 const layoutKey = (at: PlanAt) =>
-  at.kind === "plan" ? null : `lasso.plan.layout.${at.kind}:${at.id}`
+  at.kind === "plan"
+    ? at.lens === "tasks"
+      ? "lasso.plan.layout.tasks"
+      : null
+    : `lasso.plan.layout.${at.kind}:${at.id}`
+
+const groupByKey = "lasso.plan.tasks.group"
+const foldedKey = "lasso.plan.tasks.folded"
+
+const isGroupBy = (value: string | null): value is TasksGroupBy =>
+  tasksGroupBys.some((one) => one === value)
+
+export const RecallTasks = Command.make("plan/RecallTasks", {}, () =>
+  Effect.sync(() => {
+    const by = remembered(groupByKey)
+    let folded: ReadonlyArray<string> = []
+    try {
+      const raw: unknown = JSON.parse(remembered(foldedKey) ?? "[]")
+      folded = Array.isArray(raw) ? raw.filter((one) => typeof one === "string") : []
+    } catch {
+      folded = []
+    }
+    return PlanViewMessage.RecalledTasks({ by: isGroupBy(by) ? by : "area", folded })
+  }),
+)
+
+export const RememberPlanValue = Command.make(
+  "plan/RememberValue",
+  { args: { key: Schema.String, value: Schema.String } },
+  ({ key, value }) => Effect.sync(() => remember(key, value)),
+)
 
 export const RecallPlanLayout = Command.make(
   "plan/RecallLayout",
@@ -323,6 +420,68 @@ type FocusRow =
       readonly parent?: string
     }
   | { readonly kind: "task"; readonly id: string; readonly key: string; readonly parent?: string }
+  /** A group of the Tasks lens: → opens it, ← folds it. */
+  | { readonly kind: "group"; readonly id: string; readonly key: string }
+
+/** The Tasks lens's menus and switches, from the model. */
+const filterOf = (model: PlanViewModel): TasksFilter => ({
+  area: model.areaFilter,
+  bot: model.botFilter,
+  mine: model.mine,
+  blocked: model.blockedOnly,
+  dueWeek: model.dueWeek,
+  stale: model.showStale,
+  closed: model.showClosed,
+})
+
+/** How many cards an open lane shows a column before "N more". */
+const laneFew = 3
+
+/**
+ * The Tasks lens as drawn: its groups (on the board, its lanes, and one
+ * lane when grouped by status), and what its foot counts. The board shows
+ * what closed in the last 7 days, folded, unless closed ones are asked for.
+ */
+export const tasksLensOf = (plan: PlanSnapshot, model: PlanViewModel) => {
+  const filter = filterOf(model)
+  const board = model.layout === "board"
+  const shown = tasksShown(plan, board ? { ...filter, closed: true } : filter)
+  const weekAgo = addDays(plan.today, -7)
+  const tasks = board
+    ? shown.tasks.filter(
+        (task) =>
+          isOpen(task) ||
+          filter.closed ||
+          (task.closedAt !== null && dayOf(task.closedAt, zoneOf(plan)) > weekAgo),
+      )
+    : shown.tasks
+  const groups: ReadonlyArray<TaskGroup> =
+    board && model.groupBy === "status"
+      ? tasks.length === 0
+        ? []
+        : [{ key: "status:all", label: "Every task", lead: "", note: "", tasks, drop: null }]
+      : tasksGroups(plan, model.groupBy, tasks)
+  const closedShown = tasks.filter((task) => !isOpen(task)).length
+  return {
+    groups,
+    board,
+    open: shown.open,
+    stale: filter.stale ? 0 : shown.stale,
+    closed: filter.closed ? 0 : shown.closed - (board ? closedShown : 0),
+  }
+}
+
+/** A lane's cards in a column, as shown: the first few until its "more" is open. */
+const laneCards = (
+  model: PlanViewModel,
+  group: TaskGroup,
+  status: TaskStatus,
+): { readonly all: ReadonlyArray<TaskView>; readonly shown: ReadonlyArray<TaskView> } => {
+  const all = boardColumns(group.tasks)[status]
+  const closed = !isOpen({ status })
+  if (closed && !model.more.includes(`closed:${group.key}:${status}`)) return { all, shown: [] }
+  return { all, shown: shownOf(model, `lane:${group.key}:${status}`, all, laneFew) }
+}
 
 const onlyBlocked = (model: PlanViewModel) => (task: TaskView) =>
   !model.blockedOnly || task.blocks.length > 0
@@ -367,9 +526,20 @@ export const rowsOf = (props: Props, model: PlanViewModel): ReadonlyArray<FocusR
       const projects = peeked ? projectsOf(plan, area.id) : troubleOf(plan, area.id).shown
       for (const one of projects) rows.push(...project(one.id, key))
     }
-    if (model.more.includes("route"))
-      rows.push(...blockedLens(plan).toRoute.map((one) => task(one.id)))
     return rows
+  }
+  if (at.kind === "plan" && at.lens === "tasks") {
+    const lens = tasksLensOf(plan, model)
+    return lens.groups.flatMap((group): ReadonlyArray<FocusRow> => {
+      const key = `group:${group.key}`
+      const head: FocusRow = { kind: "group", id: group.key, key }
+      if (model.folded.includes(group.key)) return [head]
+      const tasks =
+        model.layout === "board"
+          ? statuses.flatMap((status) => laneCards(model, group, status).shown)
+          : shownOf(model, `more:${group.key}`, group.tasks)
+      return [head, ...tasks.map((one) => task(one.id, key))]
+    })
   }
   if (at.kind === "plan" && at.lens === "clients")
     return clientsLens(plan).clients.flatMap((group) =>
@@ -448,6 +618,27 @@ const upFrom = (plan: PlanSnapshot | null, at: PlanAt): AppRoute | null => {
 
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 
+/** The folded groups with one shut or opened. */
+const fold = (folded: ReadonlyArray<string>, key: string, shut: boolean): ReadonlyArray<string> =>
+  shut ? [...new Set([...folded, key])] : folded.filter((one) => one !== key)
+
+const rememberFolds = (folded: ReadonlyArray<string>) =>
+  RememberPlanValue.make({ key: foldedKey, value: JSON.stringify(folded) }).pipe(Command.asNoop)
+
+/** What dropping a task on a group changes: its place, its status or its bot; nothing when it is there already. */
+const dropChange = (task: TaskView, drop: GroupDrop | null): TaskChange => {
+  if (drop === null) return {}
+  if ("status" in drop) return drop.status === task.status ? {} : { status: drop.status }
+  if ("owner" in drop) return drop.owner === task.carriedBy ? {} : { owner: drop.owner }
+  if (drop.projectId !== null)
+    return drop.projectId === task.projectId
+      ? {}
+      : { areaId: drop.areaId, projectId: drop.projectId, milestoneId: null }
+  return drop.areaId === task.areaId
+    ? {}
+    : { areaId: drop.areaId, projectId: null, milestoneId: null }
+}
+
 export const PlanView = Html.component({
   name: "PlanView",
   props: Schema.Struct({
@@ -480,11 +671,23 @@ export const PlanView = Html.component({
       updatesError: null,
       writing: null,
       botDay: null,
+      groupBy: "area",
+      areaFilter: null,
+      botFilter: null,
+      mine: false,
+      dueWeek: false,
+      showStale: false,
+      showClosed: false,
+      folded: [],
+      settingsOpen: false,
+      addingSeer: false,
     })
     const key = layoutKey($.props.at)
     const at = $.props.at
     const lead = leadOf($.props.plan, at)
-    const recalled = key === null ? start : start.run(RecallPlanLayout.make({ key }))
+    const laidOut = key === null ? start : start.run(RecallPlanLayout.make({ key }))
+    const recalled =
+      at.kind === "plan" && at.lens === "tasks" ? laidOut.run(RecallTasks.make({})) : laidOut
     return lead === null
       ? recalled
       : recalled.run(
@@ -508,6 +711,13 @@ export const PlanView = Html.component({
       const row = rowsOf($.props, $.model)[focusOf($.props, $.model)]
       if (row === undefined) return $.model
       if (row.kind === "task") return $.emit(PlanViewEvents.OpenedTask({ id: row.id }))
+      if (row.kind === "group")
+        return $.model.folded.includes(row.id)
+          ? (() => {
+              const folded = fold($.model.folded, row.id, false)
+              return $.evolve({ folded }).run(rememberFolds(folded))
+            })()
+          : $.model
       return $.model.peeked.includes(row.key)
         ? $.model
         : $.evolve({ peeked: [...$.model.peeked, row.key] })
@@ -515,6 +725,19 @@ export const PlanView = Html.component({
     PressedLeft: ($) => {
       const rows = rowsOf($.props, $.model)
       const row = rows[focusOf($.props, $.model)]
+      if (row?.kind === "group")
+        return $.model.folded.includes(row.id)
+          ? $.model
+          : (() => {
+              const folded = fold($.model.folded, row.id, true)
+              return $.evolve({ folded }).run(rememberFolds(folded))
+            })()
+      const group = row !== undefined && "parent" in row ? row.parent : undefined
+      if (group?.startsWith("group:") === true) {
+        const at = rows.findIndex((one) => one.key === group)
+        const folded = fold($.model.folded, group.slice("group:".length), true)
+        return $.evolve({ folded, focus: at, held: null }).run(rememberFolds(folded))
+      }
       if (row !== undefined && $.model.peeked.includes(row.key))
         return $.evolve({ peeked: $.model.peeked.filter((one) => one !== row.key) })
       const parent = row !== undefined && "parent" in row ? row.parent : undefined
@@ -534,6 +757,11 @@ export const PlanView = Html.component({
       const row = rowsOf($.props, $.model)[focusOf($.props, $.model)]
       if (row === undefined) return $.model
       if (row.kind === "area") return $.run(go(areaRoute(row.id)))
+      if (row.kind === "group")
+        return (() => {
+          const folded = fold($.model.folded, row.id, !$.model.folded.includes(row.id))
+          return $.evolve({ folded }).run(rememberFolds(folded))
+        })()
       if (row.kind === "project") return $.run(go(projectRoute(row.id)))
       return $.emit(PlanViewEvents.OpenedTask({ id: row.id }))
     },
@@ -645,6 +873,62 @@ export const PlanView = Html.component({
         : $.evolve({ writing: { ...$.model.writing, posting: false, problem: reason } }),
     CancelledUpdate: ($) => $.evolve({ writing: null }),
     LoadedBotDay: ($, { day }) => $.evolve({ botDay: day }),
+    RecalledTasks: ($, { by, folded }) => {
+      const at = $.props.at
+      const plan = $.props.plan
+      // Opened on one group (from Plan's foot): grouped by area, that group open, the rest shut.
+      if (at.kind !== "plan" || at.on === undefined || plan === null)
+        return $.evolve({ groupBy: by, folded })
+      const open = (group: TaskGroup) =>
+        at.on === "none"
+          ? group.key === "area:none"
+          : at.on === "route"
+            ? group.lead === "to route"
+            : group.key === `area:${at.on}`
+      const groups = tasksGroups(plan, "area", tasksShown(plan, filterOf($.model)).tasks)
+      return $.evolve({
+        groupBy: "area",
+        folded: groups.filter((group) => !open(group)).map((group) => group.key),
+      })
+    },
+    PickedGroupBy: ($, { by }) =>
+      $.evolve({ groupBy: by, focus: -1, held: null }).run(
+        RememberPlanValue.make({ key: groupByKey, value: by }).pipe(Command.asNoop),
+      ),
+    PickedAreaFilter: ($, { area }) => $.evolve({ areaFilter: area, focus: -1, held: null }),
+    PickedBotFilter: ($, { bot }) => $.evolve({ botFilter: bot, focus: -1, held: null }),
+    ToggledMine: ($) => $.evolve({ mine: !$.model.mine, focus: -1, held: null }),
+    ToggledDueWeek: ($) => $.evolve({ dueWeek: !$.model.dueWeek, focus: -1, held: null }),
+    ToggledStale: ($) => $.evolve({ showStale: !$.model.showStale, focus: -1, held: null }),
+    ToggledShowClosed: ($) => $.evolve({ showClosed: !$.model.showClosed, focus: -1, held: null }),
+    ToggledFold: ($, { key }) =>
+      (() => {
+        const folded = fold($.model.folded, key, !$.model.folded.includes(key))
+        return $.evolve({ folded }).run(rememberFolds(folded))
+      })(),
+    DroppedOnGroup: ($, { id, group, status }) => {
+      const plan = $.props.plan
+      const task = plan?.tasks.find((one) => one.id === id)
+      if (plan === null || task === undefined) return $.model
+      const lane = tasksLensOf(plan, $.model).groups.find((one) => one.key === group)
+      const change = {
+        ...dropChange(task, lane?.drop ?? null),
+        ...(status !== null && status !== task.status ? { status } : {}),
+      }
+      return Object.keys(change).length === 0
+        ? $.model
+        : $.emit(PlanViewEvents.ChangedTask({ id, change }))
+    },
+    ToggledSettings: ($) => $.evolve({ settingsOpen: !$.model.settingsOpen }),
+    ToggledAddSeer: ($) => $.evolve({ addingSeer: !$.model.addingSeer }),
+    ChangedArea: ($, { change }) => {
+      const at = $.props.at
+      return at.kind === "area"
+        ? $.evolve({ addingSeer: false }).run(ChangeArea.make({ id: at.id, change }))
+        : $.model
+    },
+    WroteArea: ($, { said }) => $.emit(PlanViewEvents.Wrote({ said })),
+    FailedArea: ($, { reason }) => $.emit(PlanViewEvents.Failed({ reason })),
   },
   subscriptions: ({ props }) =>
     props.covered
@@ -659,7 +943,7 @@ export const PlanView = Html.component({
             { key: "ArrowLeft", message: PlanViewMessage.PressedLeft() },
             { key: "Enter", message: PlanViewMessage.PressedEnter() },
             { key: "Escape", message: PlanViewMessage.PressedEscape() },
-            ...(props.at.kind === "plan"
+            ...(props.at.kind === "plan" && props.at.lens !== "tasks"
               ? []
               : [
                   { key: "v", message: PlanViewMessage.ToggledLayout() },
@@ -760,10 +1044,15 @@ const focusOn = (ctx: Ctx, key: string) => {
 const BotName = (h: H, bot: string | null) =>
   bot === null
     ? h.span.class("plan-bot truncate-1 text-12 text-warn").children("to route")
-    : h.a
-        .class("plan-bot truncate-1 text-12 text-muted no-underline hover:text-strong")
-        .attr("href", href(botRoute(bot)))
-        .children(bot)
+    : bot === leadYou
+      ? h.span
+          .class("plan-bot truncate-1 text-12 text-muted")
+          .attr("title", "No bot carries it")
+          .children("you")
+      : h.a
+          .class("plan-bot truncate-1 text-12 text-muted no-underline hover:text-strong")
+          .attr("href", href(botRoute(bot)))
+          .children(bot)
 
 /** Tabs for Plan's lenses, as the Library's tabs are drawn. */
 const LensTabs = (ctx: Ctx, lens: PlanLens) => {
@@ -790,6 +1079,7 @@ const LensTabs = (ctx: Ctx, lens: PlanLens) => {
         tab("clients", "Clients"),
         tab("upcoming", "Upcoming"),
         tab("blocked", "Blocked"),
+        tab("tasks", "Tasks"),
       ),
     h.a
       .class("plan-review-link flex-none no-underline", buttonClass("quiet"))
@@ -871,14 +1161,16 @@ const PlanPage = (ctx: Ctx, lens: PlanLens) => {
     h,
     h.h1.class("plan-heading").children("Plan"),
     LensTabs(ctx, lens),
-    summary,
-    lens === "areas"
-      ? AreasLens(ctx)
-      : lens === "clients"
-        ? ClientsLens(ctx)
-        : lens === "upcoming"
-          ? UpcomingLens(ctx)
-          : BlockedLens(ctx),
+    lens === "tasks" ? TasksControls(ctx) : summary,
+    lens === "tasks"
+      ? TasksLens(ctx)
+      : lens === "areas"
+        ? AreasLens(ctx)
+        : lens === "clients"
+          ? ClientsLens(ctx)
+          : lens === "upcoming"
+            ? UpcomingLens(ctx)
+            : BlockedLens(ctx),
   )
 }
 
@@ -1004,7 +1296,6 @@ const ClientsLens = (ctx: Ctx) => {
 const AreasLens = (ctx: Ctx) => {
   const { h, plan, model } = ctx
   const areas = areasWorstFirst(plan)
-  const toRoute = blockedLens(plan).toRoute
   return h.div.class("plan-areas flex flex-col").children(
     h.ul
       .class("flex flex-col border-b border-line pb-2")
@@ -1061,8 +1352,48 @@ const AreasLens = (ctx: Ctx) => {
             )
         }),
       ),
-    toRoute.length > 0 && ToRoute(ctx, toRoute),
+    FootLine(ctx),
   )
+}
+
+/**
+ * Plan's foot: what has no area yet (to file), apart from what is in an area
+ * no bot covers (to route). Each opens the Tasks lens on that group.
+ */
+const FootLine = (ctx: Ctx) => {
+  const { h, plan } = ctx
+  const noArea = noAreaOf(plan)
+  const toRoute = toRouteOf(plan)
+  const part = (hook: string, label: string, n: number, why: string, on: string, tone: string) =>
+    h.a
+      .class(
+        `plan-foot-${hook}`,
+        "flex min-w-0 items-baseline gap-2 rounded-control px-1 no-underline hover:bg-hover",
+      )
+      .attr("href", href(tasksRoute(on)))
+      .children(
+        h.span.class("flex-none text-12 text-ink").children(label),
+        h.span.class("flex-none font-mono text-12 tabular", tone).children(String(n)),
+        h.span.class("truncate-1 text-12 text-muted").children(`· ${why}`),
+      )
+  return h.div
+    .class("plan-foot flex min-h-row flex-wrap items-center gap-x-6 gap-y-1 px-2 pt-2")
+    .children(
+      noArea.length > 0 && part("file", "No area", noArea.length, "to file", "none", "text-ink"),
+      toRoute.length > 0 &&
+        part(
+          "route",
+          "To route",
+          toRoute.length,
+          `${[...new Set(toRoute.map((task) => plan.areas.find((one) => one.id === task.areaId)?.name ?? ""))].join(", ")}, which no bot covers`,
+          "route",
+          "text-warn",
+        ),
+      h.a
+        .class("plan-foot-tasks ml-auto no-underline", buttonClass("quiet"))
+        .attr("href", href(tasksRoute()))
+        .children("Tasks →"),
+    )
 }
 
 /** A project under its area on Plan: mark, name, why, target; → peeks its next tasks. */
@@ -1278,60 +1609,72 @@ const BlockedLens = (ctx: Ctx) => {
 const TaskRow = (
   ctx: Ctx,
   task: TaskView,
-  options: { readonly where?: boolean; readonly parent?: string } = {},
+  options: {
+    readonly where?: boolean
+    /** The place column's words in place of the task's whole place (its project, under its area). */
+    readonly place?: string
+    readonly parent?: string
+    /** It can be dragged to another group. */
+    readonly drag?: boolean
+  } = {},
 ) => {
   const { h, plan } = ctx
   const key = `task:${task.id}`
   const done = task.status === "done"
   const closed = !isOpen(task)
+  const row = h.div
+    .class(
+      "plan-task-row min-h-row cursor-pointer rounded-control px-3",
+      rowClass(ctx, key),
+      closed && "opacity-60",
+    )
+    .attr("data-row", key)
+    .attr("data-where", options.where ? "" : undefined)
+    .attr("data-parent", options.parent)
+    .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
+    .on("pointermove", () => focusOn(ctx, key))
+    .children(
+      h.input
+        .class("plan-check size-glyph cursor-pointer accent-current")
+        .attr("type", "checkbox")
+        .attr("aria-label", done ? `Mark ${task.title} not done` : `Mark ${task.title} done`)
+        .checked(done)
+        .on("change", PlanViewMessage.CheckedTask({ id: task.id, done: !done })),
+      StarButton(h, task),
+      h.span
+        .class("flex min-w-0 items-baseline gap-2")
+        .children(
+          h.span
+            .class(
+              "plan-task-title truncate-1 text-13",
+              closed ? "text-muted line-through" : "text-strong",
+            )
+            .children(task.title),
+          task.me &&
+            h.span
+              .class("flex-none text-11 font-medium text-accent")
+              .attr("title", "Only you can do it")
+              .children("you"),
+        ),
+      options.where === true &&
+        h.span
+          .class("plan-task-where truncate-1 text-12 text-muted")
+          .children(options.place ?? task.where),
+      h.span
+        .class(
+          "plan-task-day text-right font-mono text-11",
+          task.overdue ? "text-bad" : "text-muted",
+        )
+        .children(task.due ? dayLabel(task.due, plan.today) : ""),
+      h.span.class("plan-task-stands flex min-w-0 justify-end").children(StandsCell(ctx, task)),
+    )
   return h.li
     .key(task.id)
     .class("min-w-0")
     .children(
-      h.div
-        .class(
-          "plan-task-row min-h-row cursor-pointer rounded-control px-3",
-          rowClass(ctx, key),
-          closed && "opacity-60",
-        )
-        .attr("data-row", key)
-        .attr("data-where", options.where ? "" : undefined)
-        .attr("data-parent", options.parent)
-        .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
-        .on("pointermove", () => focusOn(ctx, key))
-        .children(
-          h.input
-            .class("plan-check size-glyph cursor-pointer accent-current")
-            .attr("type", "checkbox")
-            .attr("aria-label", done ? `Mark ${task.title} not done` : `Mark ${task.title} done`)
-            .checked(done)
-            .on("change", PlanViewMessage.CheckedTask({ id: task.id, done: !done })),
-          StarButton(h, task),
-          h.span
-            .class("flex min-w-0 items-baseline gap-2")
-            .children(
-              h.span
-                .class(
-                  "plan-task-title truncate-1 text-13",
-                  closed ? "text-muted line-through" : "text-strong",
-                )
-                .children(task.title),
-              task.me &&
-                h.span
-                  .class("flex-none text-11 font-medium text-accent")
-                  .attr("title", "Only you can do it")
-                  .children("you"),
-            ),
-          options.where === true &&
-            h.span.class("plan-task-where truncate-1 text-12 text-muted").children(task.where),
-          h.span
-            .class(
-              "plan-task-day text-right font-mono text-11",
-              task.overdue ? "text-bad" : "text-muted",
-            )
-            .children(task.due ? dayLabel(task.due, plan.today) : ""),
-          h.span.class("plan-task-stands flex min-w-0 justify-end").children(StandsCell(ctx, task)),
-        ),
+      options.drag === true
+        ? h.div.draggable({ [dragType]: task.id }, { effectAllowed: "move" }).children(row)
+        : row,
     )
 }
 
@@ -1361,6 +1704,12 @@ export const StandsCell = (ctx: { readonly h: H; readonly props: Props }, task: 
     case "outside":
     case "task":
       return line(false, stands.text)
+    case "hidden":
+      // A blocker in a private area: only that it waits, never a link to it.
+      return h.span
+        .class("plan-stands plan-stands-hidden flex min-w-0 items-center gap-2 text-12 text-muted")
+        .attr("title", "It waits on a task in a private area")
+        .children(h.span.class("truncate-1 italic").children(stands.text))
     case "me":
       return line(false, "you")
     case "agent": {
@@ -1413,6 +1762,10 @@ const Head = (
     readonly title: string
     readonly mark: HealthMark
     readonly line: ReadonlyArray<string | false>
+    /** A second line under it: whose it is, and who sees it. */
+    readonly note?: string
+    /** The page has settings: a ··· button opens them under the head. */
+    readonly settings?: boolean
   },
 ) => {
   const { h, model } = ctx
@@ -1460,6 +1813,15 @@ const Head = (
         .attr("title", "New task · ⌘E")
         .on("click", PlanViewMessage.ClickedNew())
         .children(Icon(h, "plus"), "Task"),
+      options.settings === true &&
+        h.button
+          .class("plan-settings-open", buttonClass("quiet", model.settingsOpen))
+          .attr("type", "button")
+          .attr("aria-label", "Settings")
+          .attr("aria-expanded", model.settingsOpen ? "true" : "false")
+          .attr("title", "Lead, private, who sees it")
+          .on("click", PlanViewMessage.ToggledSettings())
+          .children("···"),
     ),
     h.p
       .class("plan-line flex min-w-0 items-center gap-2 text-13 text-muted")
@@ -1467,6 +1829,8 @@ const Head = (
         HealthMarkOf(h, options.mark),
         h.span.class("truncate-1").children(options.line.filter(Boolean).join(" · ")),
       ),
+    options.note !== undefined &&
+      h.p.class("plan-note truncate-1 pl-5 text-12 text-muted").children(options.note),
   )
 }
 
@@ -1548,6 +1912,171 @@ const LeadPanel = (ctx: Ctx, lead: string | null, tasks: ReadonlyArray<TaskView>
         .children("Open chat"),
     ),
   ])
+}
+
+/** Whose an area is and who sees it, in a line: "yours · private: no bot sees this area". */
+export const ownedWords = (area: {
+  readonly lead: string | null
+  readonly private: boolean
+  readonly seenBy: ReadonlyArray<string>
+}): string =>
+  [
+    ledByYou(area) ? "yours" : area.lead === null ? "no bot covers it" : `lead ${area.lead}`,
+    area.private &&
+      (area.seenBy.length === 0
+        ? "private: no bot sees this area"
+        : `private: only ${area.seenBy.join(" and ")} ${area.seenBy.length === 1 ? "sees" : "see"} it`),
+  ]
+    .filter(Boolean)
+    .join(" · ")
+
+/** In a lead panel's place, on an area he leads: no bot carries it. */
+const YoursPanel = (h: H) =>
+  SideSection(h, "Yours", undefined, [
+    h.p.class("plan-yours py-1 text-13 text-ink").children("no bot carries this area"),
+    h.p.class("text-12 text-muted").children("worked by you, by Duet, or by an agent you start"),
+  ])
+
+/** Every bot name lasso knows of: the fleet's, and every lead named in the Plan. */
+const botNames = (ctx: Ctx): ReadonlyArray<string> =>
+  [
+    ...new Set([
+      ...ctx.props.bots.map((one) => one.name),
+      ...ctx.plan.areas.flatMap((one) =>
+        one.lead !== null && one.lead !== leadYou ? [one.lead] : [],
+      ),
+      ...ctx.plan.areas.flatMap((one) => one.seenBy),
+    ]),
+  ].toSorted((a, b) => a.localeCompare(b))
+
+/** Who sees the area: him, Duet as him, and on a private one only the bots named on it. */
+const WhoSeesPanel = (ctx: Ctx, area: AreaView) => {
+  const { h, model } = ctx
+  const free = botNames(ctx).filter((bot) => !area.seenBy.includes(bot))
+  const seers = area.seenBy
+  return SideSection(h, "Who sees it", undefined, [
+    SideLine(h, h.span.class("text-ink").children("you")),
+    SideLine(h, h.span.class("text-ink").children("Duet, as you")),
+    !area.private
+      ? SideLine(h, h.span.class("text-muted").children("bots: every one"))
+      : seers.length === 0
+        ? SideLine(
+            h,
+            h.span.class("text-muted").children("bots: none"),
+            !model.addingSeer &&
+              free.length > 0 &&
+              h.button
+                .class("plan-seer-add", buttonClass("quiet"))
+                .attr("type", "button")
+                .on("click", PlanViewMessage.ToggledAddSeer())
+                .children("Add"),
+          )
+        : [
+            ...seers.map((bot) =>
+              SideLine(
+                h,
+                h.span.class("text-ink").children(bot),
+                h.button
+                  .class("plan-seer-remove", buttonClass("quiet"))
+                  .attr("type", "button")
+                  .attr("aria-label", `${bot} no longer sees ${area.name}`)
+                  .on(
+                    "click",
+                    PlanViewMessage.ChangedArea({
+                      change: { seenBy: seers.filter((one) => one !== bot) },
+                    }),
+                  )
+                  .children("Remove"),
+              ),
+            ),
+            !model.addingSeer &&
+              free.length > 0 &&
+              h.button
+                .class("plan-seer-add self-start", buttonClass("quiet"))
+                .attr("type", "button")
+                .on("click", PlanViewMessage.ToggledAddSeer())
+                .children("Add a bot"),
+          ],
+    area.private &&
+      model.addingSeer &&
+      h.div.class("flex items-center gap-2 pt-1").children(
+        h.select
+          .class(fieldClass("plan-seer-pick w-auto min-w-0 flex-1"))
+          .attr("aria-label", `A bot to see ${area.name}`)
+          .value("")
+          .on("change", ({ value }) =>
+            value === ""
+              ? undefined
+              : PlanViewMessage.ChangedArea({ change: { seenBy: [...seers, value] } }),
+          )
+          .children(
+            h.option.key("").attr("value", "").children("Pick a bot…"),
+            ...free.map((bot) => h.option.key(bot).attr("value", bot).children(bot)),
+          ),
+        h.button
+          .class(buttonClass("quiet"))
+          .attr("type", "button")
+          .on("click", PlanViewMessage.ToggledAddSeer())
+          .children("Cancel"),
+      ),
+  ])
+}
+
+/** An area's settings, under its head: its lead (a bot, you, or nobody), private, the bots that see it. */
+const AreaSettings = (ctx: Ctx, area: AreaView) => {
+  const { h } = ctx
+  const bots = botNames(ctx)
+  const leadValue = area.lead === null ? "" : area.lead
+  return h.section
+    .class("plan-area-settings flex flex-col gap-3 border-b border-line py-4")
+    .attr("aria-label", "Area settings")
+    .children(
+      h.div
+        .class("flex min-h-control items-center justify-between gap-3")
+        .children(
+          Kicker(h, "Settings"),
+          h.button
+            .class(buttonClass("quiet"))
+            .attr("type", "button")
+            .on("click", PlanViewMessage.ToggledSettings())
+            .children("Close"),
+        ),
+      h.div.class("plan-sheet-grid max-w-dialog").children(
+        h.span.class("text-12 text-muted").children("Lead"),
+        h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(
+          h.select
+            .class(fieldClass("plan-area-lead plan-menu"))
+            .attr("aria-label", "Lead")
+            .value(leadValue)
+            .on("change", ({ value }) =>
+              PlanViewMessage.ChangedArea({ change: { lead: value === "" ? null : value } }),
+            )
+            .children(
+              h.option.key("you").attr("value", leadYou).children("You: no bot"),
+              ...bots.map((bot) => h.option.key(bot).attr("value", bot).children(bot)),
+              h.option.key("").attr("value", "").children("Nobody yet: to route"),
+            ),
+          h.span
+            .class("text-12 text-muted")
+            .children(
+              ledByYou(area)
+                ? "Its tasks are yours, never to route."
+                : area.lead === null
+                  ? "Its tasks wait to be routed."
+                  : `${area.lead} carries its tasks.`,
+            ),
+        ),
+        h.span.class("text-12 text-muted").children("Private"),
+        Switch(h, {
+          on: area.private,
+          label: area.private ? "Only you and Duet see it" : "Every bot sees it",
+          hint: area.private
+            ? "And the bots you name. A task moved out of it is seen again."
+            : "Turn on to keep it from every bot but those you name.",
+          message: PlanViewMessage.ChangedArea({ change: { private: !area.private } }),
+        }),
+      ),
+    )
 }
 
 /** What the lead did today, in a line: "today: closed 2, started 1, asked you 1". */
@@ -1720,11 +2249,15 @@ const AreaPage = (ctx: Ctx, area: AreaView) => {
       line: [
         area.health.reason,
         open.length > 0 && `${troubledN} of ${open.length} projects not on track`,
-        area.lead ? `lead ${area.lead}` : "no bot covers it",
+        !ledByYou(area) && (area.lead ? `lead ${area.lead}` : "no bot covers it"),
       ],
+      ...(ledByYou(area) || area.private ? { note: ownedWords(area) } : {}),
+      settings: true,
     }),
+    model.settingsOpen && AreaSettings(ctx, area),
     TwoColumns(h, main, [
-      LeadPanel(ctx, area.lead, tasks),
+      ledByYou(area) ? YoursPanel(h) : LeadPanel(ctx, area.lead, tasks),
+      (ledByYou(area) || area.private) && WhoSeesPanel(ctx, area),
       AgentsPanel(ctx, reposOf(plan, { kind: "area", id: area.id })),
       ReposPanel(h, reposOf(plan, { kind: "area", id: area.id })),
     ]),
@@ -2054,63 +2587,64 @@ const UpdatesList = (ctx: Ctx, project: ProjectView) => {
 const dragType = "application/x-lasso-task"
 
 /** The four statuses as columns; Done and Cancelled a count that opens in place. Blocked is a line on a card. */
-const Board = (ctx: Ctx, tasks: ReadonlyArray<TaskView>) => {
-  const { h, plan, model } = ctx
-  const columns = boardColumns(tasks.filter(onlyBlocked(model)))
-  const card = (task: TaskView) => {
-    const key = `task:${task.id}`
-    const stands = StandsCell(ctx, task)
-    const blocked = task.blocks.length > 0
-    return h.li
-      .key(task.id)
-      .class("min-w-0")
-      .children(
-        h.div
-          .class(
-            "plan-board-card flex cursor-grab flex-col gap-1 rounded-control border border-line bg-plate px-3 py-2",
-            ctx.focusKey === key ? "border-outline bg-here" : "hover:border-outline",
-          )
-          .draggable({ [dragType]: task.id }, { effectAllowed: "move" })
-          .attr("data-row", key)
-          // A card is a button to its task, reached by Tab as a row is.
-          .attr("role", "button")
-          .attr("tabindex", "0")
-          .attr(
-            "aria-label",
-            `${task.title}${blocked ? ", blocked" : ""}${task.due ? `, due ${dayLabel(task.due, plan.today)}` : ""}`,
-          )
-          .attr("aria-current", ctx.focusKey === key ? "true" : undefined)
-          .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
-          // Enter is the page's key and opens the focused card; Space opens it as a button does.
-          .on("keydown", ({ key: pressed }) =>
-            pressed === " " ? PlanViewMessage.ClickedTask({ id: task.id }) : undefined,
-          )
-          .on("focus", () => focusOn(ctx, key))
-          .on("pointermove", () => focusOn(ctx, key))
-          .children(
+/** A task as a board's card: its title, its day and how it stands; dragged to move it. */
+const BoardCard = (ctx: Ctx, task: TaskView) => {
+  const { h, plan } = ctx
+  const key = `task:${task.id}`
+  const stands = StandsCell(ctx, task)
+  const blocked = task.blocks.length > 0
+  return h.li
+    .key(task.id)
+    .class("min-w-0")
+    .children(
+      h.div
+        .class(
+          "plan-board-card flex cursor-grab flex-col gap-1 rounded-control border border-line bg-plate px-3 py-2",
+          ctx.focusKey === key ? "border-outline bg-here" : "hover:border-outline",
+        )
+        .draggable({ [dragType]: task.id }, { effectAllowed: "move" })
+        .attr("data-row", key)
+        // A card is a button to its task, reached by Tab as a row is.
+        .attr("role", "button")
+        .attr("tabindex", "0")
+        .attr(
+          "aria-label",
+          `${task.title}${blocked ? ", blocked" : ""}${task.due ? `, due ${dayLabel(task.due, plan.today)}` : ""}`,
+        )
+        .attr("aria-current", ctx.focusKey === key ? "true" : undefined)
+        .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
+        // Enter is the page's key and opens the focused card; Space opens it as a button does.
+        .on("keydown", ({ key: pressed }) =>
+          pressed === " " ? PlanViewMessage.ClickedTask({ id: task.id }) : undefined,
+        )
+        .on("focus", () => focusOn(ctx, key))
+        .on("pointermove", () => focusOn(ctx, key))
+        .children(
+          h.span
+            .class("flex min-w-0 items-baseline gap-2")
+            .children(
+              task.starred && h.span.class("flex-none text-11 text-accent").children("★"),
+              h.span.class("line-clamp-2 text-13 text-strong wrap-anywhere").children(task.title),
+            ),
+          (task.due !== null || stands !== false) &&
             h.span
-              .class("flex min-w-0 items-baseline gap-2")
+              .class("flex min-w-0 items-center gap-2 text-12 text-muted")
               .children(
-                task.starred && h.span.class("flex-none text-11 text-accent").children("★"),
-                h.span.class("line-clamp-2 text-13 text-strong wrap-anywhere").children(task.title),
+                task.due &&
+                  h.span
+                    .class("flex-none font-mono text-11", task.overdue ? "text-bad" : "text-muted")
+                    .children(dayLabel(task.due, plan.today)),
+                blocked && h.span.class("flex-none text-warn").children("blocked:"),
+                stands,
               ),
-            (task.due !== null || stands !== false) &&
-              h.span
-                .class("flex min-w-0 items-center gap-2 text-12 text-muted")
-                .children(
-                  task.due &&
-                    h.span
-                      .class(
-                        "flex-none font-mono text-11",
-                        task.overdue ? "text-bad" : "text-muted",
-                      )
-                      .children(dayLabel(task.due, plan.today)),
-                  blocked && h.span.class("flex-none text-warn").children("blocked:"),
-                  stands,
-                ),
-          ),
-      )
-  }
+        ),
+    )
+}
+
+const Board = (ctx: Ctx, tasks: ReadonlyArray<TaskView>) => {
+  const { h, model } = ctx
+  const columns = boardColumns(tasks.filter(onlyBlocked(model)))
+  const card = (task: TaskView) => BoardCard(ctx, task)
   return h.div.class("plan-board border-t border-line").children(
     statuses.map((status) => {
       const list = columns[status]
@@ -2161,4 +2695,376 @@ const Board = (ctx: Ctx, tasks: ReadonlyArray<TaskView>) => {
         )
     }),
   )
+}
+
+// The Tasks lens: every task in one place.
+
+/** The lens's one row of controls: Group, the Area and Bot menus, three switches, List | Board. */
+const TasksControls = (ctx: Ctx) => {
+  const { h, plan, model } = ctx
+  const areas = areasWorstFirst(plan)
+  const bots = [
+    ...new Set(
+      plan.tasks.flatMap((task) =>
+        task.carriedBy !== null && task.carriedBy !== leadYou ? [task.carriedBy] : [],
+      ),
+    ),
+  ].toSorted((a, b) => a.localeCompare(b))
+  const menu = (
+    hook: string,
+    label: string,
+    value: string,
+    on: boolean,
+    options: ReadonlyArray<readonly [string, string]>,
+    pick: (value: string) => PlanViewMessage,
+  ) =>
+    h.select
+      .class(
+        fieldClass(`plan-tasks-${hook} plan-menu cursor-pointer`),
+        on ? "text-strong" : "text-ink",
+      )
+      .attr("aria-label", label)
+      .value(value)
+      .on("change", ({ value: picked }) => pick(picked))
+      .children(...options.map(([v, words]) => h.option.key(v).attr("value", v).children(words)))
+  const chip = (
+    hook: string,
+    label: string,
+    on: boolean,
+    message: PlanViewMessage,
+    title?: string,
+  ) =>
+    h.button
+      .class(`plan-tasks-${hook}`, buttonClass("secondary", on))
+      .attr("type", "button")
+      .attr("aria-pressed", on ? "true" : "false")
+      .attr("title", title)
+      .on("click", message)
+      .children(label)
+  return h.div.class("plan-tasks-controls flex flex-wrap items-center gap-2 py-3").children(
+    h.label.class("flex items-center gap-2 text-12 text-muted").children(
+      "Group",
+      menu(
+        "group",
+        "Group by",
+        model.groupBy,
+        false,
+        tasksGroupBys.map((by) => [by, tasksGroupWords[by]] as const),
+        (by) => PlanViewMessage.PickedGroupBy({ by: isGroupBy(by) ? by : "area" }),
+      ),
+    ),
+    h.span.class("w-2 flex-none").attr("aria-hidden", "true"),
+    menu(
+      "area",
+      "Area",
+      model.areaFilter ?? "",
+      model.areaFilter !== null,
+      [
+        ["", "Every area"],
+        ...areas.map((area) => [area.id, area.name] as const),
+        ["none", "No area"],
+      ],
+      (area) => PlanViewMessage.PickedAreaFilter({ area: area === "" ? null : area }),
+    ),
+    menu(
+      "bot",
+      "Bot",
+      model.botFilter ?? "",
+      model.botFilter !== null,
+      [
+        ["", "Every bot"],
+        ...bots.map((bot) => [bot, bot] as const),
+        [leadYou, "You: no bot"],
+        ["route", "To route"],
+      ],
+      (bot) => PlanViewMessage.PickedBotFilter({ bot: bot === "" ? null : bot }),
+    ),
+    chip("me", "Me", model.mine, PlanViewMessage.ToggledMine(), "Only what is yours"),
+    chip(
+      "blocked",
+      "Blocked",
+      model.blockedOnly,
+      PlanViewMessage.ToggledBlocked(),
+      "Only what is blocked · b",
+    ),
+    chip("week", "Due this week", model.dueWeek, PlanViewMessage.ToggledDueWeek()),
+    h.span.class("ml-auto").children(
+      Segmented(h, {
+        label: "Layout",
+        hook: "plan-layout",
+        items: [
+          {
+            label: "List",
+            on: model.layout === "list",
+            message:
+              model.layout === "list"
+                ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
+                : PlanViewMessage.ToggledLayout(),
+            key: "list",
+          },
+          {
+            label: "Board",
+            on: model.layout === "board",
+            message:
+              model.layout === "board"
+                ? PlanViewMessage.Focused({ index: focusOf(ctx.props, model) })
+                : PlanViewMessage.ToggledLayout(),
+            key: "board",
+          },
+        ],
+      }),
+    ),
+  )
+}
+
+/** A group's head: its fold, its name, its count and who carries it; its numbers at the right. */
+const GroupHead = (ctx: Ctx, group: TaskGroup, folded: boolean) => {
+  const { h } = ctx
+  const key = `group:${group.key}`
+  const open = group.tasks.filter(isOpen).length
+  const head = h.div
+    .class(
+      "plan-group-head flex min-h-row cursor-pointer items-center gap-2 rounded-control px-1",
+      rowClass(ctx, key),
+    )
+    .attr("data-row", key)
+    .attr("role", "button")
+    .attr("aria-expanded", folded ? "false" : "true")
+    .on("click", PlanViewMessage.ToggledFold({ key: group.key }))
+    .on("pointermove", () => focusOn(ctx, key))
+    .children(
+      h.span
+        .class(
+          "caret grid w-gutter flex-none scale-75 place-items-center text-muted transition-transform",
+          !folded && "rotate-90",
+        )
+        .attr("aria-hidden", "true")
+        .children(Icon(h, "chevron")),
+      h.span.class("min-w-0 truncate-1 text-13 font-medium text-strong").children(group.label),
+      h.span
+        .class("flex-none font-mono text-12 tabular text-muted")
+        .children(String(open > 0 ? open : group.tasks.length)),
+      group.lead !== "" &&
+        h.span
+          .class("flex-none text-12", group.lead === "to route" ? "text-warn" : "text-muted")
+          .children(`· ${group.lead}`),
+      h.span
+        .class("plan-group-line ml-auto truncate-1 text-12 text-muted")
+        .children(groupLine(group.tasks)),
+      group.note !== "" && h.span.class("flex-none text-12 text-muted").children(group.note),
+    )
+  return group.drop === null
+    ? head
+    : h.div
+        .dropTarget({ accepts: [dragType], dropEffect: "move" })
+        .on("drop", ({ data }) => {
+          const id = data[dragType]
+          return id
+            ? PlanViewMessage.DroppedOnGroup({ id, group: group.key, status: null })
+            : undefined
+        })
+        .children(head)
+}
+
+/** Every task in one place, grouped; as a list, or as a board with a lane per group. */
+const TasksLens = (ctx: Ctx) => {
+  const { h, model, plan } = ctx
+  const lens = tasksLensOf(plan, model)
+  const foot = h.div
+    .class(
+      "plan-tasks-foot flex min-h-row flex-wrap items-center gap-x-6 gap-y-1 border-t border-line px-2 pt-2",
+    )
+    .children(
+      h.span
+        .class("text-12 text-ink")
+        .children(
+          h.b.class("font-mono font-bold text-strong").children(String(lens.open)),
+          " open",
+        ),
+      (lens.stale > 0 || lens.closed > 0) &&
+        h.span
+          .class("truncate-1 text-12 text-muted")
+          .children(
+            `hidden: ${[
+              lens.stale > 0 && `${lens.stale} stale`,
+              lens.closed > 0 &&
+                (lens.board ? "the rest of what is closed" : `${lens.closed} closed`),
+            ]
+              .filter(Boolean)
+              .join(" · ")}`,
+          ),
+      h.span.class("ml-auto flex items-center gap-1").children(
+        h.button
+          .class("plan-tasks-stale", buttonClass("quiet", model.showStale))
+          .attr("type", "button")
+          .attr("aria-pressed", model.showStale ? "true" : "false")
+          .on("click", PlanViewMessage.ToggledStale())
+          .children(model.showStale ? "Hide stale" : "Show stale"),
+        h.button
+          .class("plan-tasks-closed", buttonClass("quiet", model.showClosed))
+          .attr("type", "button")
+          .attr("aria-pressed", model.showClosed ? "true" : "false")
+          .on("click", PlanViewMessage.ToggledShowClosed())
+          .children(model.showClosed ? "Hide closed" : "Show closed"),
+      ),
+    )
+  const empty =
+    lens.groups.length === 0 &&
+    h.p.class("py-8 text-center text-13 text-muted").children("No task fits these filters.")
+  return h.div
+    .class("plan-tasks flex flex-col")
+    .children(empty, lens.board ? TasksBoard(ctx, lens.groups) : TasksList(ctx, lens.groups), foot)
+}
+
+const TasksList = (ctx: Ctx, groups: ReadonlyArray<TaskGroup>) => {
+  const { h, model } = ctx
+  return h.div.class("plan-tasks-list flex flex-col gap-1 border-t border-line pt-1 pb-2").children(
+    groups.map((group) => {
+      const folded = model.folded.includes(group.key)
+      const shown = shownOf(model, `more:${group.key}`, group.tasks)
+      const parent = `group:${group.key}`
+      const place = (task: TaskView) =>
+        model.groupBy === "area"
+          ? (() => {
+              const project = ctx.plan.projects.find((one) => one.id === task.projectId)
+              return project ? projectName(project) : ""
+            })()
+          : model.groupBy === "project"
+            ? (ctx.plan.areas.find((one) => one.id === task.areaId)?.name ?? "No area")
+            : task.where
+      return h.section
+        .key(group.key)
+        .class("flex flex-col")
+        .attr("aria-label", group.label)
+        .children(
+          GroupHead(ctx, group, folded),
+          !folded &&
+            h.ul
+              .class("flex flex-col pl-5")
+              .children(
+                shown.map((task) =>
+                  TaskRow(ctx, task, { where: true, place: place(task), parent, drag: true }),
+                ),
+              ),
+          !folded &&
+            shown.length < group.tasks.length &&
+            h.div
+              .class("pl-5")
+              .children(
+                MoreLine(h, `more:${group.key}`, group.tasks.length - shown.length, "more"),
+              ),
+        )
+    }),
+  )
+}
+
+/** A lane per group, a column per status; a folded lane is one line of counts. */
+const TasksBoard = (ctx: Ctx, groups: ReadonlyArray<TaskGroup>) => {
+  const { h, model } = ctx
+  const all = groups.flatMap((group) => group.tasks)
+  const total = (status: TaskStatus) => all.filter((task) => task.status === status).length
+  const head = (status: TaskStatus) =>
+    h.div
+      .key(status)
+      .class("plan-lane-cell flex min-h-control items-center px-2")
+      .children(
+        Kicker(
+          h,
+          status === "done" && !model.showClosed ? "Done 7d" : statusWords[status],
+          total(status),
+        ),
+      )
+  return h.div.class("plan-lanes flex flex-col border-t border-line").children(
+    h.div
+      .class("plan-lane plan-lane-head border-b border-line")
+      .attr("aria-hidden", "true")
+      .children(h.span, ...statuses.map(head)),
+    groups.map((group) => {
+      const folded = model.folded.includes(group.key)
+      const laneKey = `group:${group.key}`
+      return h.section
+        .key(group.key)
+        .class("plan-lane border-b border-line")
+        .attr("aria-label", group.label)
+        .children(
+          h.div
+            .class(
+              "plan-lane-name flex min-w-0 cursor-pointer flex-col gap-1 rounded-control px-1 py-2",
+              rowClass(ctx, laneKey),
+            )
+            .attr("data-row", laneKey)
+            .attr("role", "button")
+            .attr("aria-expanded", folded ? "false" : "true")
+            .on("click", PlanViewMessage.ToggledFold({ key: group.key }))
+            .on("pointermove", () => focusOn(ctx, laneKey))
+            .children(
+              h.span.class("flex min-w-0 items-center gap-1").children(
+                h.span
+                  .class(
+                    "caret grid w-gutter flex-none scale-75 place-items-center text-muted transition-transform",
+                    !folded && "rotate-90",
+                  )
+                  .attr("aria-hidden", "true")
+                  .children(Icon(h, "chevron")),
+                h.span.class("truncate-1 text-13 font-medium text-strong").children(group.label),
+              ),
+              !folded &&
+                group.lead !== "" &&
+                h.span
+                  .class(
+                    "truncate-1 pl-6 text-12",
+                    group.lead === "to route" ? "text-warn" : "text-muted",
+                  )
+                  .children(group.lead),
+            ),
+          ...statuses.map((status) => LaneCell(ctx, group, status, folded)),
+        )
+    }),
+  )
+}
+
+/** One lane's column: its count, then (open) its first cards; Done and Cancelled a count that opens. */
+const LaneCell = (ctx: Ctx, group: TaskGroup, status: TaskStatus, folded: boolean) => {
+  const { h, model } = ctx
+  const { all, shown } = laneCards(model, group, status)
+  const closed = !isOpen({ status })
+  const closedKey = `closed:${group.key}:${status}`
+  const opened = model.more.includes(closedKey)
+  const count =
+    all.length === 0
+      ? false
+      : closed
+        ? h.button
+            .class(
+              "plan-lane-closed cursor-pointer self-start text-12 text-muted hover:text-strong",
+            )
+            .attr("type", "button")
+            .attr("aria-expanded", opened ? "true" : "false")
+            .on("click", PlanViewMessage.ToggledMore({ key: closedKey }))
+            .children(`${opened ? "▾" : "▸"} ${all.length}`)
+        : h.span.class("font-mono text-12 tabular text-muted").children(String(all.length))
+  return h.div
+    .key(status)
+    .class("plan-lane-cell flex min-w-0 flex-col gap-2 px-2 py-2")
+    .dropTarget({ accepts: [dragType], dropEffect: "move" })
+    .on("drop", ({ data }) => {
+      const id = data[dragType]
+      return id ? PlanViewMessage.DroppedOnGroup({ id, group: group.key, status }) : undefined
+    })
+    .children(
+      count,
+      !folded &&
+        shown.length > 0 &&
+        h.ul.class("flex flex-col gap-2").children(shown.map((task) => BoardCard(ctx, task))),
+      !folded &&
+        shown.length > 0 &&
+        shown.length < all.length &&
+        h.button
+          .class(
+            "plan-more cursor-pointer self-start text-left text-12 text-muted hover:text-strong",
+          )
+          .attr("type", "button")
+          .on("click", PlanViewMessage.ToggledMore({ key: `lane:${group.key}:${status}` }))
+          .children(`${all.length - shown.length} more`),
+    )
 }

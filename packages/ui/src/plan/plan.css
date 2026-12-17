@@ -291,3 +291,31 @@
 .plan-line-label {
   width: 4.5rem;
 }
+
+/* The Tasks lens's board: a lane per group, its name at the left, a column per status. */
+.plan-lane {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr) minmax(0, 0.6fr);
+  column-gap: 0;
+  align-items: start;
+}
+.plan-lane > .plan-lane-cell {
+  border-left: 1px solid var(--rule);
+  align-self: stretch;
+}
+@container plan (max-width: 760px) {
+  .plan-lane {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-lane > .plan-lane-cell {
+    border-left: 0;
+  }
+  .plan-lane-head {
+    display: none;
+  }
+}
+/* The Tasks lens's menus: as wide as what they say, not the row. */
+.plan-menu {
+  width: auto;
+  max-width: 12rem;
+}

@@ -27,6 +27,16 @@ const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   updatesError: null,
   writing: null,
   botDay: null,
+  groupBy: "area" as const,
+  areaFilter: null,
+  botFilter: null,
+  mine: false,
+  dueWeek: false,
+  showStale: false,
+  showClosed: false,
+  folded: [],
+  settingsOpen: false,
+  addingSeer: false,
   ...over,
 })
 
@@ -72,5 +82,30 @@ describe("Plan's keys walk the rows as drawn", () => {
     expect(open.some((row) => statusOf(row.id) === "done")).toBe(
       plan.tasks.some((task) => task.projectId === "portal" && task.status === "done"),
     )
+  })
+})
+
+describe("the Tasks lens's keys", () => {
+  const tasks = props({ kind: "plan", lens: "tasks" })
+
+  it("walks each group's head, then its first five", () => {
+    const rows = rowsOf(tasks, model())
+    const heads = rows.filter((row) => row.kind === "group").map((row) => row.id)
+    expect(heads[0]).toBe("area:exa")
+    expect(heads.at(-1)).toBe("area:none")
+    const exa = rows.filter((row) => row.kind === "task" && row.parent === "group:area:exa")
+    expect(exa).toHaveLength(5)
+  })
+
+  it("a folded group keeps its head and hides its rows", () => {
+    const rows = rowsOf(tasks, model({ folded: ["area:exa"] }))
+    expect(rows.some((row) => row.kind === "task" && row.parent === "group:area:exa")).toBe(false)
+    expect(rows.some((row) => row.key === "group:area:exa")).toBe(true)
+  })
+
+  it("on the board, three cards a column in an open lane", () => {
+    const rows = rowsOf(tasks, model({ layout: "board" }))
+    const exa = rows.filter((row) => row.kind === "task" && row.parent === "group:area:exa")
+    expect(exa).toHaveLength(6)
   })
 })

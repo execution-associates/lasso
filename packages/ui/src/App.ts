@@ -745,6 +745,12 @@ const planItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       hint: "Projects by who they are for",
       group: "Plan",
     },
+    {
+      id: "plan:tasks",
+      label: "Plan: Tasks",
+      hint: "Every task in one place",
+      group: "Plan",
+    },
     { id: "plan:review", label: "Review the week", hint: "Seven short lists", group: "Plan" },
   ]
   if (plan === null) return lenses
@@ -1186,7 +1192,7 @@ const planAtOfTask = (model: AppModel, id: string): PlanAt => {
   const task = model.plan?.tasks.find((one) => one.id === id)
   if (task?.projectId) return { kind: "project", id: task.projectId }
   if (task?.areaId) return { kind: "area", id: task.areaId }
-  return { kind: "plan", lens: "areas" }
+  return task ? { kind: "plan", lens: "tasks", on: "none" } : { kind: "plan", lens: "areas" }
 }
 
 /** The area or project a new task starts on: the one being looked at. */
@@ -1205,7 +1211,8 @@ const captureContext = (model: AppModel) => {
   return { areaId: at?.kind === "area" ? at.id : null, projectId: null }
 }
 
-const planKey = (at: PlanAt) => (at.kind === "plan" ? `plan:${at.lens}` : `${at.kind}:${at.id}`)
+const planKey = (at: PlanAt) =>
+  at.kind === "plan" ? `plan:${at.lens}${at.on ? `:${at.on}` : ""}` : `${at.kind}:${at.id}`
 
 export const App = Html.component({
   name: "App",
@@ -1949,7 +1956,10 @@ export const App = Html.component({
                 rest === "review"
                   ? reviewRoute()
                   : planRoute(
-                      rest === "upcoming" || rest === "blocked" || rest === "clients"
+                      rest === "upcoming" ||
+                        rest === "blocked" ||
+                        rest === "clients" ||
+                        rest === "tasks"
                         ? rest
                         : "areas",
                     ),
@@ -5150,7 +5160,7 @@ export const App = Html.component({
         case "task": {
           const at: PlanAt =
             place.kind === "plan"
-              ? { kind: "plan", lens: place.lens }
+              ? { kind: "plan", lens: place.lens, ...(place.on ? { on: place.on } : {}) }
               : place.kind === "task"
                 ? planAtOfTask(model, place.id)
                 : { kind: place.kind, id: place.id }
@@ -5176,6 +5186,7 @@ export const App = Html.component({
               ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
               OpenedCapture: () => AppMessage.OpenedCapture({ text: "" }),
               Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
+              Failed: ({ reason }) => AppMessage.FailedPlanWrite({ reason }),
             },
           })
         }

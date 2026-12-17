@@ -38,6 +38,9 @@ export const AppRoute = Route.union({
   PlanUpcoming: Route.make("/plan/upcoming"),
   PlanBlocked: Route.make("/plan/blocked"),
   PlanClients: Route.make("/plan/clients"),
+  PlanTasks: Route.make("/plan/tasks"),
+  /** The Tasks lens opened on one group: "none" (no area) or "route" (no bot covers it). */
+  PlanTasksOn: Route.make("/plan/tasks/:on", { params: { on: Schema.String } }),
   PlanReview: Route.make("/plan/review"),
   PlanArea: Route.make("/plan/area/:id", { params: { id: Schema.String } }),
   PlanProject: Route.make("/plan/project/:id", { params: { id: Schema.String } }),
@@ -68,17 +71,23 @@ export type AppRoute = typeof AppRoute.Type
 export const nowRoute: AppRoute = AppRoute.Now()
 export const docsRoute: AppRoute = AppRoute.Docs()
 
-/** Plan's lenses: by area, by client, by date, by what blocks it. */
-export type PlanLens = "areas" | "clients" | "upcoming" | "blocked"
+/** Plan's lenses: by area, by client, by date, by what blocks it, every task. */
+export type PlanLens = "areas" | "clients" | "upcoming" | "blocked" | "tasks"
+
+/** The Tasks lens opened on a group: "none" (no area) or "route" (in an area no bot covers). */
+export const tasksRoute = (on?: string): AppRoute =>
+  on === undefined ? AppRoute.PlanTasks() : AppRoute.PlanTasksOn({ params: { on } })
 
 export const planRoute = (lens: PlanLens = "areas"): AppRoute =>
-  lens === "upcoming"
-    ? AppRoute.PlanUpcoming()
-    : lens === "blocked"
-      ? AppRoute.PlanBlocked()
-      : lens === "clients"
-        ? AppRoute.PlanClients()
-        : AppRoute.Plan()
+  lens === "tasks"
+    ? AppRoute.PlanTasks()
+    : lens === "upcoming"
+      ? AppRoute.PlanUpcoming()
+      : lens === "blocked"
+        ? AppRoute.PlanBlocked()
+        : lens === "clients"
+          ? AppRoute.PlanClients()
+          : AppRoute.Plan()
 /** The weekly review. */
 export const reviewRoute = (): AppRoute => AppRoute.PlanReview()
 export const areaRoute = (id: string): AppRoute => AppRoute.PlanArea({ params: { id } })
@@ -154,7 +163,7 @@ export const inPlan = (place: Place): boolean =>
 /** Where the person is, as the rail and the tab bar mark it. */
 export type Place =
   | { readonly kind: "now" }
-  | { readonly kind: "plan"; readonly lens: PlanLens }
+  | { readonly kind: "plan"; readonly lens: PlanLens; readonly on?: string }
   | { readonly kind: "review" }
   | { readonly kind: "area"; readonly id: string }
   | { readonly kind: "project"; readonly id: string }
@@ -178,6 +187,10 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "plan", lens: "blocked" }
     case "PlanClients":
       return { kind: "plan", lens: "clients" }
+    case "PlanTasks":
+      return { kind: "plan", lens: "tasks" }
+    case "PlanTasksOn":
+      return { kind: "plan", lens: "tasks", on: route.params.on }
     case "PlanReview":
       return { kind: "review" }
     case "PlanArea":
