@@ -96,7 +96,7 @@ import {
   saveProviders,
   setModelAvailable,
   setSubagentProvider,
-  subagentProviders,
+  subagentProvidersOff,
   unavailableModels,
   validateProviders,
 } from "./llm/providers.ts"
@@ -491,15 +491,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   // A failed read of the providers keeps the last good list: an empty one would
   // have every session unregister its generated types for a turn.
   let lastProviders: ReadonlyArray<Provider> = []
-  let lastOffered: ReadonlySet<string> = new Set()
+  let lastOff: ReadonlySet<string> = new Set()
   const listSubagents = async () => {
     const explicit = validateAgents(await readModels())
-    const offered = await subagentProviders(deps.store).catch(() => lastOffered)
-    lastOffered = offered
-    const providers = offered.size
-      ? await listedProviders(deps.store).catch(() => lastProviders)
-      : []
+    const off = await subagentProvidersOff(deps.store).catch(() => lastOff)
+    lastOff = off
+    const providers = await listedProviders(deps.store).catch(() => lastProviders)
     lastProviders = providers
+    const offered = new Set(
+      providers
+        .filter((one) => one.api !== "subscription" && !off.has(one.name))
+        .map((one) => one.name),
+    )
     return {
       subagents: [...explicit, ...generatedAgents(providers, explicit, offered)],
       providers: [...offered].toSorted(),
@@ -3261,7 +3264,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_subagent_provider",
       description:
-        "Offer or stop offering every available model of a provider as a subagent type named <provider>-<model>. Models added later are offered too. A subagent set by hand with the same name or model wins.",
+        "Offer or stop offering every available model of a provider as a subagent type named <provider>-<model>. Every provider but the Claude subscription is on until switched off here. Models added later are offered too. A subagent set by hand with the same name or model wins.",
       method: "POST",
       path: "subagents/providers",
       input: S.Struct({ provider: S.String, on: S.Boolean }),
