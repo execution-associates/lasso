@@ -60,8 +60,9 @@ export function rhythmView(
   // With no area there is no lead to route to: it is his, as Plan's owner.
   const carriedBy = r.owner ?? (r.areaId === null ? leadYou : lead)
   const due = (day: string) => cadence.kind !== "days" || cadence.days.includes(weekday(day))
+  // Paused, the history before the pause still shows; from today on nothing counts.
   const active = (day: string) =>
-    !paused &&
+    (!paused || day < today) &&
     (day >= start || hits.has(day)) &&
     !pauses.some((p) => p.from <= day && (!p.until || day < p.until))
   const current = monday(today)

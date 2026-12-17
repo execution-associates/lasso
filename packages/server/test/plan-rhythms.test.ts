@@ -156,15 +156,20 @@ test("weekly goals change on Monday, count only available slots and protect the 
 })
 test("paused intervals add no misses and preserve the earlier streak when resumed", () => {
   for (const every of ["daily", "weekdays", "3/week"]) {
-    const paused = view(every, 22, [21, 22], { paused: true })
+    const paused = view(every, 22, [21, 22], {
+      paused: true,
+      pauses: [{ from: day(22), until: null }],
+    })
     expect(paused).toMatchObject({
       streak: 0,
       dueToday: false,
       doneToday: false,
-      week: { hits: 0, wants: 0 },
+      week: { daysLeft: 0 },
       health: { mark: "on_track", reason: "paused" },
     })
-    expect(paused.days.every((d) => d.state === "off")).toBe(true)
+    // Nothing counts from the pause on, but the history before it still shows.
+    expect(paused.days.at(-1)?.state).toBe("off")
+    expect(paused.days.at(-2)).toEqual({ day: day(21), state: "hit" })
   }
   expect(view("daily", 9, [0], { pauses: [{ from: day(1), until: day(9) }] })).toMatchObject({
     streak: 1,
