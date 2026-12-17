@@ -21,6 +21,11 @@ const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   blockedOnly: false,
   closedOpen: [],
   projectsDone: false,
+  paceOpen: false,
+  updates: null,
+  updatesError: null,
+  writing: null,
+  botDay: null,
   ...over,
 })
 

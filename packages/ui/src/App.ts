@@ -257,6 +257,7 @@ import {
   libraryLinkOf,
   docsRoute,
   planRoute,
+  reviewRoute,
   areaRoute,
   projectRoute,
 } from "./routes.ts"
@@ -281,6 +282,7 @@ import {
   timeOf,
 } from "./shell/Rail.ts"
 import { type PlanAgent, type PlanAt, type PlanBot, PlanView } from "./plan/PlanView.ts"
+import { ReviewView } from "./plan/ReviewView.ts"
 import { TaskSheet } from "./plan/TaskSheet.ts"
 import { Capture } from "./plan/CaptureBox.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
@@ -737,6 +739,13 @@ const planItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       hint: "What cannot move, and why",
       group: "Plan",
     },
+    {
+      id: "plan:clients",
+      label: "Plan: Clients",
+      hint: "Projects by who they are for",
+      group: "Plan",
+    },
+    { id: "plan:review", label: "Review the week", hint: "Seven short lists", group: "Plan" },
   ]
   if (plan === null) return lenses
   const areaName = (id: string | null) => plan.areas.find((one) => one.id === id)?.name ?? ""
@@ -1936,7 +1945,15 @@ export const App = Html.component({
             return openCreator(closed, "terminal", rest)
           case "plan":
             return $.set(closed).run(
-              go(planRoute(rest === "upcoming" || rest === "blocked" ? rest : "areas")),
+              go(
+                rest === "review"
+                  ? reviewRoute()
+                  : planRoute(
+                      rest === "upcoming" || rest === "blocked" || rest === "clients"
+                        ? rest
+                        : "areas",
+                    ),
+              ),
             )
           case "area":
             return $.set(closed).run(go(areaRoute(rest)))
@@ -5157,9 +5174,26 @@ export const App = Html.component({
               OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
               ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
               OpenedCapture: () => AppMessage.OpenedCapture({ text: "" }),
+              Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
             },
           })
         }
+        case "review":
+          return ReviewView(h, {
+            key: "plan-review",
+            props: {
+              plan: model.plan,
+              now: model.now,
+              bots: planBots(model).map((bot) => bot.name),
+              covered: model.sheet !== null || model.capture.open || model.palette || model.help,
+            },
+            onEmit: {
+              OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
+              ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
+              Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
+              Failed: ({ reason }) => AppMessage.FailedPlanWrite({ reason }),
+            },
+          })
       }
     })()
     const inside = place.kind === "agent" || place.kind === "bot"

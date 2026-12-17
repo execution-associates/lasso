@@ -37,6 +37,8 @@ export const AppRoute = Route.union({
   Plan: Route.make("/plan"),
   PlanUpcoming: Route.make("/plan/upcoming"),
   PlanBlocked: Route.make("/plan/blocked"),
+  PlanClients: Route.make("/plan/clients"),
+  PlanReview: Route.make("/plan/review"),
   PlanArea: Route.make("/plan/area/:id", { params: { id: Schema.String } }),
   PlanProject: Route.make("/plan/project/:id", { params: { id: Schema.String } }),
   /** A task's own address: its project's (or area's) page, its sheet open over it. */
@@ -66,15 +68,19 @@ export type AppRoute = typeof AppRoute.Type
 export const nowRoute: AppRoute = AppRoute.Now()
 export const docsRoute: AppRoute = AppRoute.Docs()
 
-/** Plan's lenses: by area, by date, by what blocks it. */
-export type PlanLens = "areas" | "upcoming" | "blocked"
+/** Plan's lenses: by area, by client, by date, by what blocks it. */
+export type PlanLens = "areas" | "clients" | "upcoming" | "blocked"
 
 export const planRoute = (lens: PlanLens = "areas"): AppRoute =>
   lens === "upcoming"
     ? AppRoute.PlanUpcoming()
     : lens === "blocked"
       ? AppRoute.PlanBlocked()
-      : AppRoute.Plan()
+      : lens === "clients"
+        ? AppRoute.PlanClients()
+        : AppRoute.Plan()
+/** The weekly review. */
+export const reviewRoute = (): AppRoute => AppRoute.PlanReview()
 export const areaRoute = (id: string): AppRoute => AppRoute.PlanArea({ params: { id } })
 export const projectRoute = (id: string): AppRoute => AppRoute.PlanProject({ params: { id } })
 export const taskRoute = (id: string): AppRoute => AppRoute.PlanTask({ params: { id } })
@@ -140,6 +146,7 @@ export const href = (route: AppRoute): string => AppRoute.print(route)
 /** Whether the person is somewhere in Plan: a lens, an area, a project or a task. */
 export const inPlan = (place: Place): boolean =>
   place.kind === "plan" ||
+  place.kind === "review" ||
   place.kind === "area" ||
   place.kind === "project" ||
   place.kind === "task"
@@ -148,6 +155,7 @@ export const inPlan = (place: Place): boolean =>
 export type Place =
   | { readonly kind: "now" }
   | { readonly kind: "plan"; readonly lens: PlanLens }
+  | { readonly kind: "review" }
   | { readonly kind: "area"; readonly id: string }
   | { readonly kind: "project"; readonly id: string }
   | { readonly kind: "task"; readonly id: string }
@@ -168,6 +176,10 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "plan", lens: "upcoming" }
     case "PlanBlocked":
       return { kind: "plan", lens: "blocked" }
+    case "PlanClients":
+      return { kind: "plan", lens: "clients" }
+    case "PlanReview":
+      return { kind: "review" }
     case "PlanArea":
       return { kind: "area", id: route.params.id }
     case "PlanProject":

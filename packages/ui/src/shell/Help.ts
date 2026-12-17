@@ -55,6 +55,16 @@ const groups: ReadonlyArray<{
       ["v", "On an area or a project: list or board"],
       ["b", "Only what is blocked"],
       ["[ / ]", "The task's status, back or on"],
+      ["⌘ Enter", "In the New task box: add it and start an agent on it"],
+    ],
+  },
+  {
+    title: "In the weekly review",
+    keys: [
+      ["j / k", "Next or previous row"],
+      ["1 – 9", "The row's action, as its list's head numbers them"],
+      ["a", "Prune: cancel every stale todo"],
+      ["Enter", "Open the task, or the update's project"],
     ],
   },
   {

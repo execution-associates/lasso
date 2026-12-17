@@ -14,6 +14,7 @@ const position = {
   docs: 5,
   doc: 6,
   plan: 7,
+  review: 8,
   area: 8,
   project: 9,
   task: 10,

@@ -201,3 +201,93 @@
     grid-template-columns: 8px minmax(0, 1fr) 5rem;
   }
 }
+
+/* The burnup: done as bars, scope as a line over them, the weeks ahead hollow. */
+.plan-burnup-plot {
+  height: 160px;
+}
+.plan-burnup-axis {
+  width: 2rem;
+  flex: none;
+}
+.plan-burnup-done {
+  opacity: 0.85;
+}
+.plan-burnup-ahead {
+  background: transparent;
+  border: 1px dashed var(--muted);
+  border-bottom: 0;
+}
+.plan-burnup-scope {
+  height: 0;
+  border-top: 2px solid var(--muted);
+}
+.plan-burnup-scope-ahead {
+  border-top-style: dotted;
+}
+.plan-burnup-target {
+  right: -3px;
+  border-right: 1px dashed var(--warn);
+}
+.plan-key-scope {
+  width: 12px;
+  border-top: 2px solid var(--muted);
+}
+.plan-key-done {
+  width: 8px;
+  height: 8px;
+}
+.plan-stat-label {
+  width: 8.5rem;
+}
+.plan-update-line {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  column-gap: 12px;
+}
+.plan-pace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 32px;
+}
+@container plan (max-width: 760px) {
+  .plan-pace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* The clients lens: a project's numbers in columns under their heads. */
+.plan-client-row {
+  display: grid;
+  grid-template-columns: 8px minmax(8rem, 1fr) 4.5rem minmax(
+      7rem,
+      9rem
+    ) 3.5rem 5.5rem 4rem 4.5rem 4rem;
+  column-gap: 12px;
+  align-items: center;
+}
+@container plan (max-width: 760px) {
+  .plan-client-row {
+    grid-template-columns: 8px minmax(0, 1fr) minmax(0, 7rem);
+  }
+  .plan-client-num {
+    display: none;
+  }
+}
+/* The weekly review: a list's number, its name, and its keys at the right. */
+.plan-review-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 14rem) minmax(0, 10rem);
+  column-gap: 12px;
+  align-items: center;
+}
+@container plan (max-width: 760px) {
+  .plan-review-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 8rem);
+  }
+  .plan-review-where {
+    display: none;
+  }
+}
+.plan-line-label {
+  width: 4.5rem;
+}

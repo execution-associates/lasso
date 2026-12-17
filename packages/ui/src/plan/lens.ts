@@ -13,7 +13,7 @@ import type {
   TaskStatus,
   TaskView,
 } from "@lasso/protocol"
-import { addDays, daysBetween, sinceShort } from "./days.ts"
+import { addDays, daysBetween, shortDate, sinceShort } from "./days.ts"
 
 /** Worst first: off track, at risk, quiet, on track, delivered. */
 export const markRank = (mark: Mark): number =>
@@ -470,3 +470,117 @@ export const withChange = (
     }
   }),
 })
+
+// Pace, clients and the review (P3).
+
+const perWeekWords = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}/wk`
+
+/** A project's pace as one line: "24 of 38 · 3.5/wk · on pace for Jan 13 · scope +2/wk". */
+export const paceLine = (project: ProjectView): string => {
+  const pace = project.pace
+  const done = `${pace.done} of ${pace.scope}`
+  if (!pace.projected) return `${done} · too early to project`
+  return [
+    done,
+    perWeekWords(pace.perWeek),
+    pace.onPaceFor !== null && `on pace for ${shortDate(pace.onPaceFor)}`,
+    pace.growthPerWeek > 0 && `scope +${perWeekWords(pace.growthPerWeek)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+/** How the projection stands against the target: "5d after target", "2d early", or nothing. */
+export const againstTarget = (project: ProjectView): string | null => {
+  const { onPaceFor } = project.pace
+  if (!project.pace.projected || onPaceFor === null || project.target === null) return null
+  const late = daysBetween(project.target, onPaceFor)
+  return late === 0 ? "on its target" : late > 0 ? `${late}d after target` : `${-late}d early`
+}
+
+/** "if scope keeps growing": a date, or "not converging". */
+export const ifGrowsWords = (project: ProjectView): string | null => {
+  const grows = project.pace.ifGrows
+  if (grows === null || !project.pace.projected) return null
+  return /^\d{4}-\d\d-\d\d$/.test(grows) ? shortDate(grows) : "not converging"
+}
+
+/** A trend in a word, from 8 weeks: the last 4 against the 4 before. */
+export const trendWord = (values: ReadonlyArray<number>, rising: string, falling: string) => {
+  const sum = (part: ReadonlyArray<number>) => part.reduce((a, b) => a + b, 0)
+  const recent = sum(values.slice(-4))
+  const before = sum(values.slice(-8, -4))
+  if (recent === 0 && before === 0) return "none"
+  if (recent > before * 1.25) return rising
+  if (recent * 1.25 < before) return falling
+  return "steady"
+}
+
+/** The author of an update in words: "you" or the bot's name. */
+export const byWords = (by: string): string =>
+  by === "owner" ? "you" : by.startsWith("bot:") ? by.slice(4) : by
+
+/** Projects by who they are for, clients in name order; work with no client is under Areas. */
+export const clientsLens = (plan: PlanSnapshot) => {
+  const active = plan.areas.filter((area) => !area.archived).map((area) => area.id)
+  const projects = plan.projects.filter(
+    (one) => active.includes(one.areaId) && one.state !== "cancelled",
+  )
+  const groups =
+    plan.clients ??
+    [...new Set(projects.flatMap((one) => (one.client ? [one.client] : [])))]
+      .toSorted((a, b) => a.localeCompare(b))
+      .map((client) => ({
+        client,
+        projectIds: projects.filter((one) => one.client === client).map((one) => one.id),
+      }))
+  const clients = groups
+    .map((group) => ({
+      client: group.client,
+      projects: group.projectIds
+        .flatMap((id) => projects.filter((one) => one.id === id))
+        .toSorted((a, b) => markRank(a.health.mark) - markRank(b.health.mark)),
+    }))
+    .filter((group) => group.projects.length > 0)
+  const without = projects.filter((one) => one.client === null && one.state === "active")
+  return { clients, without }
+}
+
+/** The clients' week in a line: "1 delivered · 2 at risk · 1 stalled on its client · 1 blocked on you". */
+export const clientsWeek = (projects: ReadonlyArray<ProjectView>, today: string): string => {
+  const weekAgo = addDays(today, -7)
+  const delivered = projects.filter(
+    (one) =>
+      one.state === "delivered" &&
+      one.closedAt !== null &&
+      new Date(one.closedAt).toISOString().slice(0, 10) >= weekAgo,
+  ).length
+  const risky = projects.filter((one) => one.state === "active" && troubled(one.health.mark)).length
+  const stalled = projects.filter(
+    (one) => one.state === "active" && one.counts.blockedOutside > 0,
+  ).length
+  const onYou = projects.filter(
+    (one) => one.state === "active" && one.counts.blockedOnYou > 0,
+  ).length
+  const parts = [
+    delivered > 0 && `${delivered} delivered`,
+    risky > 0 && `${risky} not on track`,
+    stalled > 0 && `${stalled} waiting on its client`,
+    onYou > 0 && `${onYou} blocked on you`,
+  ].filter(Boolean)
+  return parts.length === 0 ? "all on track" : parts.join(" · ")
+}
+
+/** The oldest outside wait among a project's open tasks, in days. */
+export const oldestOutside = (
+  plan: PlanSnapshot,
+  projectId: string,
+  nowMs: number,
+): number | null => {
+  const since = plan.tasks
+    .filter((task) => task.projectId === projectId && isOpen(task))
+    .flatMap((task) =>
+      task.blocks.flatMap((block) => (block.kind === "outside" ? [block.since] : [])),
+    )
+  return since.length === 0 ? null : Math.floor((nowMs - Math.min(...since)) / 86400000)
+}

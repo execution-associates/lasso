@@ -3,12 +3,14 @@
 // so each page keeps its own focus and what it has peeked open. The keys
 // move one hand along the ladder: j/k, → peeks, Enter opens, ← and Esc step
 // back up, v the board, b only what is blocked, [ and ] the status.
-import { Command, UiSchema, type View } from "@effect/ui"
+import { Command, Component, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import {
   type AreaView,
   type Mark as HealthMark,
+  Mark as HealthMarkSchema,
   PlanSnapshot,
+  ProjectUpdate,
   type ProjectView,
   TaskStatus,
   type TaskView,
@@ -25,6 +27,7 @@ import {
   href,
   planRoute,
   projectRoute,
+  reviewRoute,
   type PlanLens,
 } from "../routes.ts"
 import { remember, remembered } from "../storage.ts"
@@ -33,9 +36,17 @@ import { buttonClass } from "../ui/Button.ts"
 import { Kicker, kickerClass } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
-import { TaskChange } from "./client.ts"
+import { getBotDay, getUpdates, postUpdate, TaskChange } from "./client.ts"
 import { dayLabel, shortDate } from "./days.ts"
+import { Burnup, PaceStats, UpdateEntry } from "./PacePanel.ts"
+import { areaClass } from "../ui/Field.ts"
 import {
+  againstTarget,
+  clientsLens,
+  clientsWeek,
+  oldestOutside,
+  byWords,
+  paceLine,
   areasWorstFirst,
   areaSize,
   blockedLens,
@@ -67,7 +78,7 @@ import {
 export const PlanAt = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("plan"),
-    lens: Schema.Literals(["areas", "upcoming", "blocked"]),
+    lens: Schema.Literals(["areas", "clients", "upcoming", "blocked"]),
   }),
   Schema.Struct({ kind: Schema.Literal("area"), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("project"), id: Schema.String }),
@@ -96,6 +107,23 @@ export type PlanBot = typeof PlanBot.Type
 const Layout = Schema.Literals(["list", "board"])
 type Layout = typeof Layout.Type
 
+/** What a lead did today, in counts, for its panel's "today" line. */
+const BotDaySummary = Schema.Struct({
+  closed: Schema.Number,
+  started: Schema.Number,
+  added: Schema.Number,
+  asks: Schema.Number,
+})
+
+const UpdateDraft = Schema.Struct({
+  mark: HealthMarkSchema,
+  moved: Schema.String,
+  next: Schema.String,
+  inTheWay: Schema.String,
+  posting: Schema.Boolean,
+  problem: Schema.NullOr(Schema.String),
+})
+
 export const PlanViewMessage = UiSchema.TaggedEnum({
   MovedFocus: { by: Schema.Number },
   Focused: { index: Schema.Number },
@@ -116,6 +144,17 @@ export const PlanViewMessage = UiSchema.TaggedEnum({
   DroppedTask: { id: Schema.String, status: TaskStatus },
   ClickedNew: {},
   RecalledLayout: { layout: Layout },
+  ToggledPace: {},
+  LoadedUpdates: { updates: Schema.Array(ProjectUpdate) },
+  FailedUpdates: { reason: Schema.String },
+  StartedUpdate: {},
+  EditedUpdate: { field: Schema.Literals(["moved", "next", "inTheWay"]), text: Schema.String },
+  PickedUpdateMark: { mark: HealthMarkSchema },
+  SubmittedUpdate: {},
+  PostedUpdate: { said: Schema.String },
+  FailedPost: { reason: Schema.String },
+  CancelledUpdate: {},
+  LoadedBotDay: { day: BotDaySummary },
 })
 export type PlanViewMessage = typeof PlanViewMessage.Type
 
@@ -124,6 +163,8 @@ export const PlanViewEvents = UiSchema.TaggedEnum({
   ChangedTask: { id: Schema.String, change: TaskChange },
   /** + New, or "Add a task…": the New task box, starting on this page. */
   OpenedCapture: {},
+  /** A write the page made itself (an update): its words, and the Plan to load again. */
+  Wrote: { said: Schema.String },
 })
 
 const PlanViewModel = Schema.Struct({
@@ -138,6 +179,14 @@ const PlanViewModel = Schema.Struct({
   closedOpen: Schema.Array(TaskStatus),
   /** An area's delivered and cancelled projects, in place of its open ones. */
   projectsDone: Schema.Boolean,
+  /** A project's pace and updates, open under its head. */
+  paceOpen: Schema.Boolean,
+  updates: Schema.NullOr(Schema.Array(ProjectUpdate)),
+  updatesError: Schema.NullOr(Schema.String),
+  /** An update being written, until it is posted. */
+  writing: Schema.NullOr(UpdateDraft),
+  /** What the page's lead did today. */
+  botDay: Schema.NullOr(BotDaySummary),
 })
 type PlanViewModel = typeof PlanViewModel.Type
 
@@ -149,6 +198,66 @@ type Props = {
   readonly agents: ReadonlyArray<PlanAgent>
   readonly bots: ReadonlyArray<PlanBot>
   readonly covered?: boolean
+}
+
+const LoadUpdates = Command.make(
+  "plan/LoadUpdates",
+  { args: { projectId: Schema.String } },
+  ({ projectId }) =>
+    Effect.promise(async () => {
+      const got = await getUpdates(projectId)
+      return got.ok
+        ? PlanViewMessage.LoadedUpdates({ updates: got.value })
+        : PlanViewMessage.FailedUpdates({ reason: got.reason })
+    }),
+)
+
+const PostUpdate = Command.make(
+  "plan/PostUpdate",
+  {
+    args: {
+      projectId: Schema.String,
+      update: Schema.Struct({
+        mark: HealthMarkSchema,
+        moved: Schema.String,
+        next: Schema.String,
+        inTheWay: Schema.String,
+      }),
+    },
+  },
+  ({ projectId, update }) =>
+    Effect.promise(async () => {
+      const got = await postUpdate(projectId, update)
+      return got.ok
+        ? PlanViewMessage.PostedUpdate({ said: got.value.said })
+        : PlanViewMessage.FailedPost({ reason: got.reason })
+    }),
+)
+
+const LoadBotDay = Command.make(
+  "plan/LoadBotDay",
+  { args: { bot: Schema.String, projectId: Schema.NullOr(Schema.String) } },
+  ({ bot, projectId }) =>
+    Effect.promise(async () => {
+      const got = await getBotDay(bot, projectId)
+      return got.ok
+        ? PlanViewMessage.LoadedBotDay({
+            day: {
+              closed: got.value.closed.length,
+              started: got.value.started.length,
+              added: got.value.added.length,
+              asks: got.value.asks.length,
+            },
+          })
+        : Component.noop
+    }),
+)
+
+/** The bot whose day the page's lead panel shows: the project's lead, else the area's. */
+const leadOf = (plan: PlanSnapshot | null, at: PlanAt): string | null => {
+  if (plan === null || at.kind === "plan") return null
+  if (at.kind === "area") return plan.areas.find((one) => one.id === at.id)?.lead ?? null
+  return plan.projects.find((one) => one.id === at.id)?.ledBy ?? null
 }
 
 const layoutKey = (at: PlanAt) =>
@@ -234,6 +343,14 @@ export const rowsOf = (props: Props, model: PlanViewModel): ReadonlyArray<FocusR
       rows.push(...blockedLens(plan).toRoute.map((one) => task(one.id)))
     return rows
   }
+  if (at.kind === "plan" && at.lens === "clients")
+    return clientsLens(plan).clients.flatMap((group) =>
+      group.projects.map((one) => ({
+        kind: "project" as const,
+        id: one.id,
+        key: `project:${one.id}`,
+      })),
+    )
   if (at.kind === "plan" && at.lens === "upcoming")
     return upcoming(plan).groups.flatMap((group) =>
       shownOf(model, group.group, group.tasks, 12).map((one) => task(one.id)),
@@ -329,9 +446,21 @@ export const PlanView = Html.component({
       blockedOnly: false,
       closedOpen: [],
       projectsDone: false,
+      paceOpen: false,
+      updates: null,
+      updatesError: null,
+      writing: null,
+      botDay: null,
     })
     const key = layoutKey($.props.at)
-    return key === null ? start : start.run(RecallPlanLayout.make({ key }))
+    const at = $.props.at
+    const lead = leadOf($.props.plan, at)
+    const recalled = key === null ? start : start.run(RecallPlanLayout.make({ key }))
+    return lead === null
+      ? recalled
+      : recalled.run(
+          LoadBotDay.make({ bot: lead, projectId: at.kind === "project" ? at.id : null }),
+        )
   },
   update: {
     RecalledLayout: ($, { layout }) => $.evolve({ layout }),
@@ -415,6 +544,70 @@ export const PlanView = Html.component({
         : $.emit(PlanViewEvents.ChangedTask({ id, change: { status } }))
     },
     ClickedNew: ($) => $.emit(PlanViewEvents.OpenedCapture()),
+    ToggledPace: ($) => {
+      const at = $.props.at
+      if (at.kind !== "project") return $.model
+      const open = !$.model.paceOpen
+      return open && $.model.updates === null
+        ? $.evolve({ paceOpen: open }).run(LoadUpdates.make({ projectId: at.id }))
+        : $.evolve({ paceOpen: open })
+    },
+    LoadedUpdates: ($, { updates }) => $.evolve({ updates, updatesError: null }),
+    FailedUpdates: ($, { reason }) => $.evolve({ updatesError: reason }),
+    StartedUpdate: ($) => {
+      const at = $.props.at
+      const project =
+        at.kind === "project" ? $.props.plan?.projects.find((one) => one.id === at.id) : undefined
+      const writing = {
+        mark: project?.health.mark ?? ("on_track" as const),
+        moved: "",
+        next: "",
+        inTheWay: "",
+        posting: false,
+        problem: null,
+      }
+      const next = $.evolve({ paceOpen: true, writing })
+      return $.model.updates === null && at.kind === "project"
+        ? next.run(LoadUpdates.make({ projectId: at.id }))
+        : next
+    },
+    EditedUpdate: ($, { field, text }) =>
+      $.model.writing === null
+        ? $.model
+        : $.evolve({ writing: { ...$.model.writing, [field]: text } }),
+    PickedUpdateMark: ($, { mark }) =>
+      $.model.writing === null ? $.model : $.evolve({ writing: { ...$.model.writing, mark } }),
+    SubmittedUpdate: ($) => {
+      const draft = $.model.writing
+      const at = $.props.at
+      if (draft === null || draft.posting || at.kind !== "project") return $.model
+      if ([draft.moved, draft.next, draft.inTheWay].every((one) => one.trim() === ""))
+        return $.evolve({
+          writing: { ...draft, problem: "Say what moved, what is next, or what is in the way." },
+        })
+      return $.evolve({ writing: { ...draft, posting: true, problem: null } }).run(
+        PostUpdate.make({
+          projectId: at.id,
+          update: {
+            mark: draft.mark,
+            moved: draft.moved.trim(),
+            next: draft.next.trim(),
+            inTheWay: draft.inTheWay.trim(),
+          },
+        }),
+      )
+    },
+    PostedUpdate: ($, { said }) => {
+      const at = $.props.at
+      const done = $.evolve({ writing: null }).emit(PlanViewEvents.Wrote({ said }))
+      return at.kind === "project" ? done.run(LoadUpdates.make({ projectId: at.id })) : done
+    },
+    FailedPost: ($, { reason }) =>
+      $.model.writing === null
+        ? $.model
+        : $.evolve({ writing: { ...$.model.writing, posting: false, problem: reason } }),
+    CancelledUpdate: ($) => $.evolve({ writing: null }),
+    LoadedBotDay: ($, { day }) => $.evolve({ botDay: day }),
   },
   subscriptions: ({ props }) =>
     props.covered
@@ -550,16 +743,29 @@ const LensTabs = (ctx: Ctx, lens: PlanLens) => {
       .attr("role", "tab")
       .attr("aria-selected", lens === to ? "true" : "false")
       .children(label)
-  return h.div
-    .class("plan-bar flex items-center gap-1 border-b border-line")
-    .children(
-      h.div
-        .class("flex min-w-0 flex-1 items-center gap-4 overflow-x-auto scrollbar-none")
-        .attr("role", "tablist")
-        .attr("aria-label", "Plan")
-        .children(tab("areas", "Areas"), tab("upcoming", "Upcoming"), tab("blocked", "Blocked")),
-      NewButton(h, "New task"),
-    )
+  return h.div.class("plan-bar flex items-center gap-1 border-b border-line").children(
+    h.div
+      .class("flex min-w-0 flex-1 items-center gap-4 overflow-x-auto scrollbar-none")
+      .attr("role", "tablist")
+      .attr("aria-label", "Plan")
+      .children(
+        tab("areas", "Areas"),
+        tab("clients", "Clients"),
+        tab("upcoming", "Upcoming"),
+        tab("blocked", "Blocked"),
+      ),
+    h.a
+      .class("plan-review-link flex-none no-underline", buttonClass("quiet"))
+      .attr("href", href(reviewRoute()))
+      .attr(
+        "title",
+        ctx.plan.lastReviewedAt === null
+          ? "Never reviewed"
+          : `Last reviewed ${dayLabel(new Date(ctx.plan.lastReviewedAt).toISOString().slice(0, 10), ctx.plan.today)}`,
+      )
+      .children("Review the week"),
+    NewButton(h, "New task"),
+  )
 }
 
 const NewButton = (h: H, label: string) =>
@@ -578,43 +784,181 @@ const NewButton = (h: H, label: string) =>
 const PlanPage = (ctx: Ctx, lens: PlanLens) => {
   const { h, plan } = ctx
   const totals = plan.totals
-  const week = plan.closedWeeks.at(-1) ?? 0
+  const figure = (n: number) => h.b.class("font-mono font-bold text-strong").children(String(n))
+  const overdueNow = plan.overdueWeeks.at(-1) ?? totals.overdue
   const summary = h.p
-    .class("plan-summary flex flex-wrap items-baseline gap-x-4 gap-y-1 py-3 text-12 text-muted")
+    .class("plan-summary flex flex-wrap items-baseline gap-x-6 gap-y-1 py-3 text-12 text-muted")
     .children(
-      h.span
-        .class("flex items-baseline gap-2")
-        .children(
-          h.span.children(
-            h.b.class("font-mono font-bold text-strong").children(String(week)),
-            " closed this week",
-          ),
-          Spark(h, plan.closedWeeks),
-        ),
-      totals.overdue > 0 &&
-        h.span.children(
-          h.b.class("font-mono font-bold text-strong").children(String(totals.overdue)),
-          " overdue",
-        ),
-      totals.blocked > 0 &&
-        h.span.children(
-          h.b.class("font-mono font-bold text-strong").children(String(totals.blocked)),
-          " blocked: ",
-          [
-            totals.blockedOnYou > 0 && `${totals.blockedOnYou} on you`,
-            totals.blockedOutside > 0 && `${totals.blockedOutside} outside`,
-            totals.blockedByTask > 0 && `${totals.blockedByTask} by a task`,
+      lens === "clients"
+        ? [
+            h.span.class("text-ink").children("This week"),
+            h.span.children(
+              clientsWeek(
+                clientsLens(plan).clients.flatMap((one) => one.projects),
+                plan.today,
+              ),
+            ),
           ]
-            .filter(Boolean)
-            .join(", "),
-        ),
+        : [
+            h.span.class("text-ink").children("Last 7 days"),
+            h.span
+              .class("plan-strip-closed flex items-baseline gap-2")
+              .attr("title", `Closed per 7 days, 8 periods: ${plan.closedWeeks.join(", ")}`)
+              .children(
+                h.span.children(figure(plan.closedWeeks.at(-1) ?? 0), " closed"),
+                Spark(h, plan.closedWeeks),
+              ),
+            h.span
+              .class("plan-strip-overdue flex items-baseline gap-2")
+              .attr("title", `Overdue at each period's end: ${plan.overdueWeeks.join(", ")}`)
+              .children(
+                h.span.children(figure(overdueNow), " overdue"),
+                Spark(h, plan.overdueWeeks),
+              ),
+            totals.blocked > 0 &&
+              h.span.children(
+                figure(totals.blocked),
+                " blocked: ",
+                [
+                  totals.blockedOnYou > 0 && `${totals.blockedOnYou} on you`,
+                  totals.blockedOutside > 0 && `${totals.blockedOutside} outside`,
+                  totals.blockedByTask > 0 && `${totals.blockedByTask} by a task`,
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+              ),
+          ],
     )
   return Page(
     h,
     h.h1.class("plan-heading").children("Plan"),
     LensTabs(ctx, lens),
     summary,
-    lens === "areas" ? AreasLens(ctx) : lens === "upcoming" ? UpcomingLens(ctx) : BlockedLens(ctx),
+    lens === "areas"
+      ? AreasLens(ctx)
+      : lens === "clients"
+        ? ClientsLens(ctx)
+        : lens === "upcoming"
+          ? UpcomingLens(ctx)
+          : BlockedLens(ctx),
+  )
+}
+
+/** For the agency: the projects by who they are for, each with its date, its pace and where its work waits. */
+const ClientsLens = (ctx: Ctx) => {
+  const { h, plan } = ctx
+  const { clients, without } = clientsLens(plan)
+  const head = (text: string, extra = "") =>
+    h.span.class("text-11 font-medium uppercase tracking-label text-muted", extra).children(text)
+  const num = (n: number, extra = "") =>
+    h.span
+      .class(
+        "plan-client-num text-right font-mono text-12",
+        n > 0 ? "text-ink" : "text-faint",
+        extra,
+      )
+      .children(n > 0 ? String(n) : "·")
+  const updateDay = (project: ProjectView) =>
+    project.latestUpdate === null
+      ? "none"
+      : dayLabel(new Date(project.latestUpdate.at).toISOString().slice(0, 10), plan.today)
+  const paceWords = (project: ProjectView) => {
+    if (project.state === "delivered")
+      return project.closedAt === null
+        ? "delivered"
+        : `delivered ${dayLabel(new Date(project.closedAt).toISOString().slice(0, 10), plan.today)}`
+    if (project.counts.blockedOutside > 0 && project.health.reason.startsWith("stalled"))
+      return project.health.reason
+    if (!project.pace.projected || project.pace.onPaceFor === null) return "too early"
+    const against = againstTarget(project)
+    return `${shortDate(project.pace.onPaceFor)}${against && against !== "on its target" ? ` · ${against.replace(" after target", " late")}` : ""}`
+  }
+  return h.div.class("plan-clients flex flex-col").children(
+    clients.length === 0
+      ? h.p.class("py-8 text-center text-13 text-muted").children("No project names a client yet.")
+      : [
+          h.div
+            .class("plan-client-row min-h-control border-b border-line px-3")
+            .attr("aria-hidden", "true")
+            .children(
+              h.span,
+              h.span,
+              head("target"),
+              head("on pace for"),
+              head("todo", "plan-client-num text-right"),
+              head("in progress", "plan-client-num text-right"),
+              head("on you", "plan-client-num text-right"),
+              head("on them", "plan-client-num text-right"),
+              head("upd.", "plan-client-num text-right"),
+            ),
+          ...clients.map((group) =>
+            h.section
+              .key(group.client)
+              .class("flex flex-col pt-2")
+              .attr("aria-label", group.client)
+              .children(
+                h.h2.class("px-3 py-1 text-13 font-medium text-strong").children(group.client),
+                h.ul.class("flex flex-col").children(
+                  ...group.projects.map((project) => {
+                    const key = `project:${project.id}`
+                    const waits = oldestOutside(plan, project.id, ctx.props.now)
+                    return h.li.key(project.id).children(
+                      h.a
+                        .class(
+                          "plan-client-row min-h-row rounded-control px-3 no-underline",
+                          rowClass(ctx, key),
+                        )
+                        .attr("data-row", key)
+                        .attr("href", href(projectRoute(project.id)))
+                        .on("pointermove", () => focusOn(ctx, key))
+                        .children(
+                          HealthMarkOf(h, project.health.mark),
+                          h.span.class("truncate-1 text-13 text-ink").children(project.name),
+                          h.span
+                            .class("font-mono text-11 text-muted")
+                            .children(project.target ? shortDate(project.target) : ""),
+                          h.span
+                            .class(
+                              "truncate-1 text-12",
+                              (againstTarget(project) ?? "").includes("after")
+                                ? "text-warn"
+                                : "text-muted",
+                            )
+                            .children(paceWords(project)),
+                          num(project.counts.todo),
+                          num(project.counts.inProgress),
+                          num(project.counts.blockedOnYou),
+                          h.span
+                            .class(
+                              "plan-client-num text-right font-mono text-12",
+                              project.counts.blockedOutside > 0 ? "text-ink" : "text-faint",
+                            )
+                            .children(
+                              project.counts.blockedOutside > 0
+                                ? `${project.counts.blockedOutside}${waits === null ? "" : ` · ${waits}d`}`
+                                : "·",
+                            ),
+                          h.span
+                            .class("plan-client-num text-right font-mono text-11 text-muted")
+                            .children(updateDay(project)),
+                        ),
+                    )
+                  }),
+                ),
+              ),
+          ),
+        ],
+    without.length > 0 &&
+      h.p
+        .class("border-t border-line px-3 pt-3 mt-3 text-12 text-muted")
+        .children(
+          `Work with no client (${without.map((one) => one.name).join(", ")}) is under `,
+          h.a
+            .class("text-muted hover:text-strong")
+            .attr("href", href(planRoute()))
+            .children("Areas"),
+          ".",
+        ),
   )
 }
 
@@ -1142,6 +1486,10 @@ const LeadPanel = (ctx: Ctx, lead: string | null, tasks: ReadonlyArray<TaskView>
       .children(`carries ${carried.length} · ${inProgress.length} in progress`),
     inProgress[0] &&
       h.p.class("truncate-1 text-12 text-muted").children(`on: ${inProgress[0].title}`),
+    ctx.model.botDay !== null &&
+      h.p
+        .class("plan-lead-today truncate-1 text-12 text-ink")
+        .children(todayWords(ctx.model.botDay)),
     SideLine(
       h,
       h.span
@@ -1153,6 +1501,17 @@ const LeadPanel = (ctx: Ctx, lead: string | null, tasks: ReadonlyArray<TaskView>
         .children("Open chat"),
     ),
   ])
+}
+
+/** What the lead did today, in a line: "today: closed 2, started 1, asked you 1". */
+const todayWords = (day: { closed: number; started: number; added: number; asks: number }) => {
+  const parts = [
+    day.closed > 0 && `closed ${day.closed}`,
+    day.started > 0 && `started ${day.started}`,
+    day.added > 0 && `added ${day.added}`,
+    day.asks > 0 && `asked you ${day.asks}`,
+  ].filter(Boolean)
+  return parts.length === 0 ? "today: nothing yet" : `today: ${parts.join(", ")}`
 }
 
 /** The agents working in the place's repos, live. */
@@ -1456,6 +1815,7 @@ const ProjectPage = (ctx: Ctx, project: ProjectView) => {
         project.ledBy ? `lead ${project.ledBy}` : "to route",
       ],
     }),
+    PaceAndUpdate(ctx, project),
     TwoColumns(h, main, [
       LeadPanel(ctx, project.ledBy, tasks),
       StandingPanel(h, tasks, ctx.props.now),
@@ -1463,6 +1823,173 @@ const ProjectPage = (ctx: Ctx, project: ProjectView) => {
       ReposPanel(h, project.repos),
     ]),
   )
+}
+
+/**
+ * PACE and UPDATE, one line each under a project's head; [Open] puts the
+ * burnup, the numbers under it and every written update in place.
+ */
+const PaceAndUpdate = (ctx: Ctx, project: ProjectView) => {
+  const { h, plan, model } = ctx
+  const latest = project.latestUpdate
+  const label = (text: string) =>
+    h.span.class(kickerClass, "plan-line-label flex-none").children(text)
+  const count = model.updates?.length
+  const paceRow = h.div
+    .class("plan-pace-line flex min-h-row min-w-0 items-center gap-3 text-13")
+    .children(
+      label("Pace"),
+      h.span.class("min-w-0 truncate-1 text-ink").children(paceLine(project)),
+      againstTarget(project)?.includes("after") === true &&
+        h.span.class("flex-none text-12 text-warn").children(againstTarget(project)),
+      Spark(h, project.pace.closedWeeks, "flex-none max-md:hidden"),
+      h.button
+        .class("plan-pace-open ml-auto flex-none", buttonClass("quiet", model.paceOpen))
+        .attr("type", "button")
+        .attr("aria-expanded", model.paceOpen ? "true" : "false")
+        .on("click", PlanViewMessage.ToggledPace())
+        .children(model.paceOpen ? "Close" : "Open"),
+    )
+  const updateRow = h.div
+    .class("plan-update-line-row flex min-h-row min-w-0 items-center gap-3 text-13")
+    .children(
+      label("Update"),
+      latest === null
+        ? h.span.class("min-w-0 truncate-1 text-muted").children("None written yet.")
+        : h.span
+            .class("min-w-0 truncate-1 text-ink")
+            .children(
+              h.span
+                .class("text-muted")
+                .children(
+                  `${dayLabel(new Date(latest.at).toISOString().slice(0, 10), plan.today)} · ${byWords(latest.by)}: `,
+                ),
+              `"${[latest.moved, latest.next, latest.inTheWay].filter((one) => one !== "").join(" ")}"`,
+            ),
+      h.button
+        .class("plan-write-update ml-auto flex-none", buttonClass("quiet"))
+        .attr("type", "button")
+        .on("click", PlanViewMessage.StartedUpdate())
+        .children("Write one"),
+      latest !== null &&
+        h.button
+          .class("plan-all-updates flex-none", buttonClass("quiet"))
+          .attr("type", "button")
+          .on("click", PlanViewMessage.ToggledPace())
+          .children(count === undefined ? "All" : `All ${count}`),
+    )
+  return h.section
+    .class("plan-pace flex flex-col border-b border-line py-2")
+    .attr("aria-label", "Pace and updates")
+    .children(
+      paceRow,
+      updateRow,
+      model.paceOpen &&
+        h.div
+          .class("plan-pace-panel flex flex-col gap-6 pt-4 pb-2")
+          .children(
+            h.div
+              .class("plan-pace-grid")
+              .children(Burnup(h, project, plan.today), PaceStats(h, project)),
+            UpdatesList(ctx, project),
+          ),
+    )
+}
+
+const UpdatesList = (ctx: Ctx, project: ProjectView) => {
+  const { h, plan, model } = ctx
+  const updates = model.updates
+  const draft = model.writing
+  return h.section
+    .class("plan-updates flex flex-col")
+    .attr("aria-label", "Updates")
+    .children(
+      h.div
+        .class("flex min-h-control items-center gap-3 border-b border-line")
+        .children(
+          Kicker(h, "Updates", updates?.length),
+          draft === null &&
+            h.button
+              .class("ml-auto", buttonClass("secondary"))
+              .attr("type", "button")
+              .on("click", PlanViewMessage.StartedUpdate())
+              .children("Write an update"),
+        ),
+      draft !== null &&
+        h.form
+          .class("plan-update-form flex flex-col gap-2 border-b border-line py-3")
+          .on("submit", PlanViewMessage.SubmittedUpdate(), { preventDefault: true })
+          .children(
+            h.div.class("flex flex-wrap items-center gap-3").children(
+              h.span.class("text-12 text-muted").children("Mark"),
+              Segmented(h, {
+                label: "Mark",
+                hook: "plan-update-mark",
+                items: (["on_track", "at_risk", "off_track"] as const).map((mark) => ({
+                  key: mark,
+                  label: markWords[mark],
+                  on: draft.mark === mark,
+                  message: PlanViewMessage.PickedUpdateMark({ mark }),
+                })),
+              }),
+              h.span.class("text-12 text-muted").children(`now ${markWords[project.health.mark]}`),
+            ),
+            ...(
+              [
+                ["moved", "Moved", "What shipped or moved forward"],
+                ["next", "Next", "What comes next, with days"],
+                ["inTheWay", "In the way", "What blocks it, and on whom"],
+              ] as const
+            ).map(([field, name, hint]) =>
+              h.label
+                .key(field)
+                .class("plan-update-line items-start text-13")
+                .children(
+                  h.span.class("pt-1 text-12 text-muted").children(name),
+                  h.textarea
+                    .class(areaClass("plan-update-text"))
+                    .attr("rows", "2")
+                    .attr("placeholder", hint)
+                    .attr("aria-label", name)
+                    .value(draft[field])
+                    .on("input", ({ value }) =>
+                      PlanViewMessage.EditedUpdate({ field, text: value }),
+                    ),
+                ),
+            ),
+            h.div.class("flex flex-wrap items-center gap-2").children(
+              h.button
+                .class(buttonClass("primary"))
+                .attr("type", "submit")
+                .attr("aria-busy", draft.posting ? "true" : undefined)
+                .children(draft.posting ? "Posting…" : "Post the update"),
+              h.button
+                .class(buttonClass("secondary"))
+                .attr("type", "button")
+                .on("click", PlanViewMessage.CancelledUpdate())
+                .children("Cancel"),
+              draft.problem !== null &&
+                h.span.class("text-12 text-bad").attr("role", "alert").children(draft.problem),
+            ),
+          ),
+      updates === null
+        ? h.p
+            .class("py-2 text-12 text-muted")
+            .children(
+              model.updatesError === null
+                ? "Loading…"
+                : `Updates did not load: ${model.updatesError}`,
+            )
+        : updates.length === 0
+          ? h.p
+              .class("py-2 text-12 text-muted")
+              .children("No updates yet. Its lead writes one on Fridays.")
+          : h.div
+              .class("flex flex-col divide-y divide-line")
+              .children(
+                ...updates.map((update, index) => UpdateEntry(h, update, plan.today, index < 2)),
+              ),
+    )
 }
 
 const dragType = "application/x-lasso-task"
