@@ -57,7 +57,7 @@ const route = (ws: boolean): ProxyOptions => ({
  * A build that never met xterm's module fails, so the fix cannot drop out
  * unseen.
  */
-const xtermGlyphRuns = (): Plugin => {
+export const xtermGlyphRuns = (): Plugin => {
   let building = false
   let applied = false
   return {
