@@ -5383,10 +5383,18 @@ export const App = Html.component({
         model.capture.open &&
           Capture(h, {
             key: `capture:${model.capture.n}`,
-            props: { plan: model.plan, context: captureContext(model), text: model.capture.text },
+            props: {
+              plan: model.plan,
+              context: captureContext(model),
+              text: model.capture.text,
+              projects: model.world.projects,
+              scheme: activeTheme(model).scheme,
+            },
             onEmit: {
               Closed: () => AppMessage.ClosedCapture(),
               Added: () => AppMessage.ChangedPlanRevision({ revision: -1 }),
+              StartedAgent: ({ address, title }) =>
+                AppMessage.Started({ address, title, open: false }),
             },
           }),
         model.palette &&

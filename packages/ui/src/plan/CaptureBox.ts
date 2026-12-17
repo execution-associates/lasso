@@ -1,20 +1,24 @@
 // The New task box: one line, and under it what the server will make of it,
 // worked out here as it is typed (where, the day, the star, the bot, what it
 // comes after). It starts on the area or project being looked at. Enter adds
-// the task and keeps the box open for the next; Escape closes it.
+// the task and keeps the box open for the next; ⌘↵ adds it and starts an
+// agent on it in its place's repo; Escape closes it.
 import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { PlanSnapshot } from "@lasso/protocol"
+import { Html, HtmlSubscription } from "@effect/ui/html"
+import { PlanSnapshot, Project } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { Modal } from "../ui/Modal.ts"
-import { addTask } from "./client.ts"
+import { startAgent } from "../client.ts"
+import { addTask, updateTask } from "./client.ts"
 import { afterOf, botOf, parseCapture, placeOf } from "./capture.ts"
 import { dayLabel } from "./days.ts"
 
 export const CaptureMessage = UiSchema.TaggedEnum({
   Typed: { text: Schema.String },
   Submitted: {},
+  SubmittedWithAgent: {},
   Added: { said: Schema.String },
+  StartedAgent: { said: Schema.String, address: Schema.String, title: Schema.String },
   Failed: { reason: Schema.String },
   Closed: {},
 })
@@ -24,6 +28,8 @@ export const CaptureEvents = UiSchema.TaggedEnum({
   Closed: {},
   /** A task was added: the Plan has a new revision to load. */
   Added: { said: Schema.String },
+  /** ⌘↵: an agent was started on the new task. */
+  StartedAgent: { address: Schema.String, title: Schema.String },
 })
 
 const Context = Schema.Struct({
@@ -47,6 +53,69 @@ const Add = Command.make(
     }),
 )
 
+/** Where ⌘↵ starts its agent: the place's first repo lasso knows, as a project folder. */
+export const repoFor = (
+  plan: PlanSnapshot,
+  text: string,
+  context: { readonly areaId: string | null; readonly projectId: string | null },
+  projects: ReadonlyArray<Project>,
+): Project | null => {
+  const captured = parseCapture(text, plan.today)
+  const place = placeOf(plan, captured.where, context)
+  const names = [...(place.project?.repos ?? []), ...(place.area?.repos ?? [])]
+  for (const name of names) {
+    const found = projects.find((one) => one.name === name)
+    if (found) return found
+  }
+  return null
+}
+
+const AddAndStart = Command.make(
+  "plan/AddAndStart",
+  {
+    args: {
+      text: Schema.String,
+      title: Schema.String,
+      context: Context,
+      cwd: Schema.String,
+      scheme: Schema.Literals(["light", "dark"]),
+    },
+  },
+  ({ text, title, context, cwd, scheme }) =>
+    Effect.promise(async () => {
+      const where = /(?:^|\s)#\S/.test(text)
+      const added = await addTask({
+        text,
+        ...(where ? {} : { areaId: context.areaId, projectId: context.projectId }),
+      })
+      if (!added.ok) return CaptureMessage.Failed({ reason: added.reason })
+      const started = await startAgent({ cwd, prompt: title, checkout: "worktree", title, scheme })
+      if (!started.ok)
+        return CaptureMessage.Failed({
+          reason: `Added the task, but the agent did not start: ${started.reason}`,
+        })
+      const address = started.value.address
+      if (address === null)
+        return CaptureMessage.Failed({
+          reason:
+            "Added the task; the agent is starting without an address yet, so tie it from the task.",
+        })
+      const taskId = added.value.taskId
+      if (taskId !== undefined) {
+        const linked = await updateTask(taskId, { agent: address })
+        if (!linked.ok)
+          return CaptureMessage.Failed({
+            reason: `Started ${address}, but could not tie it to the task: ${linked.reason}`,
+          })
+      }
+      return CaptureMessage.StartedAgent({
+        said: `Added it and started ${address} on it.`,
+        address,
+        title,
+      })
+    }),
+)
+
 const CaptureModel = Schema.Struct({
   text: Schema.String,
   pending: Schema.Boolean,
@@ -61,6 +130,9 @@ export const Capture = Html.component({
     plan: Schema.NullOr(PlanSnapshot),
     context: Context,
     text: Schema.String,
+    /** The project folders lasso knows: where ⌘↵ starts an agent. */
+    projects: Schema.Array(Project),
+    scheme: Schema.Literals(["light", "dark"]),
   }),
   model: CaptureModel,
   message: CaptureMessage,
@@ -75,6 +147,31 @@ export const Capture = Html.component({
       if (text === "" || $.model.pending) return $.model
       return $.evolve({ pending: true }).run(Add.make({ text, context: $.props.context }))
     },
+    SubmittedWithAgent: ($) => {
+      const text = $.model.text.trim()
+      const plan = $.props.plan
+      if (text === "" || $.model.pending || plan === null) return $.model
+      const repo = repoFor(plan, text, $.props.context, $.props.projects)
+      if (repo === null)
+        return $.evolve({
+          said: "No repo for an agent here: give the area or project a repo lasso knows, or press ↵.",
+          error: true,
+        })
+      const title = parseCapture(text, plan.today).title
+      return $.evolve({ pending: true }).run(
+        AddAndStart.make({
+          text,
+          title,
+          context: $.props.context,
+          cwd: repo.path,
+          scheme: $.props.scheme,
+        }),
+      )
+    },
+    StartedAgent: ($, { said, address, title }) =>
+      $.evolve({ text: "", pending: false, said, error: false })
+        .emit(CaptureEvents.Added({ said }))
+        .emit(CaptureEvents.StartedAgent({ address, title })),
     Added: ($, { said }) =>
       $.evolve({ text: "", pending: false, said: said || "Added.", error: false }).emit(
         CaptureEvents.Added({ said }),
@@ -82,6 +179,11 @@ export const Capture = Html.component({
     Failed: ($, { reason }) => $.evolve({ pending: false, said: reason, error: true }),
     Closed: ($) => $.emit(CaptureEvents.Closed()),
   },
+  subscriptions: () => [
+    HtmlSubscription.shortcuts([
+      { key: "Enter", mod: true, whileTyping: true, message: CaptureMessage.SubmittedWithAgent() },
+    ]),
+  ],
   view: (h, model) => {
     const props = h.props
     return Modal(h, {
@@ -126,6 +228,16 @@ export const Capture = Html.component({
                     .attr("role", model.error ? "alert" : "status")
                     .children(model.said),
                 h.span.class("ml-auto flex-none").children("↵ add, and stay for the next"),
+                h.span
+                  .class("plan-capture-agent flex-none")
+                  .attr(
+                    "title",
+                    props.plan !== null &&
+                      repoFor(props.plan, model.text, props.context, props.projects) !== null
+                      ? `In ${repoFor(props.plan, model.text, props.context, props.projects)!.name}`
+                      : "Needs a repo on the area or project",
+                  )
+                  .children("⌘↵ add and start an agent"),
                 h.span.class("flex-none").children("Esc close"),
               ),
           ),
