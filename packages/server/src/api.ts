@@ -95,10 +95,12 @@ import {
   listProviders,
   saveProviders,
   setModelAvailable,
+  setSubagentProvider,
+  subagentProviders,
   unavailableModels,
   validateProviders,
 } from "./llm/providers.ts"
-import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
+import { generatedAgents, ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
 import type { SessionMod } from "./session-mod.ts"
@@ -486,6 +488,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         { gateway: baseUrl === gatewayEndpoint, session: [], subagent: [], fast: [] },
       ]),
     )
+  const listSubagents = async () => {
+    const explicit = validateAgents(await readModels())
+    const offered = await subagentProviders(deps.store).catch(() => new Set<string>())
+    const providers = offered.size ? await listedProviders(deps.store).catch(() => []) : []
+    return {
+      subagents: [...explicit, ...generatedAgents(providers, explicit, offered)],
+      providers: [...offered].toSorted(),
+    }
+  }
   const agentDefaults = new AgentDefaultsStore(deps.store)
 
   /** Each machine's omp catalog as last read ("" is this machine): the read takes a second or more. */
@@ -3237,7 +3248,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "The subagent types the lasso mod offers every Claude Code session it runs in (terminal, claude.ai or the desktop app) as lasso:<name>: each one's model from the pool, its effort, and when to use it.",
       method: "GET",
       path: "subagents",
-      run: async () => ({ subagents: validateAgents(await readModels()) }),
+      run: listSubagents,
+    }),
+    action({
+      name: "set_subagent_provider",
+      description:
+        "Offer or stop offering every available model of a provider as a subagent type named <provider>-<model>. Models added later are offered too. A subagent set by hand with the same name or model wins.",
+      method: "POST",
+      path: "subagents/providers",
+      input: S.Struct({ provider: S.String, on: S.Boolean }),
+      run: async ({ provider, on }) => {
+        try {
+          await setSubagentProvider(deps.store, provider, on)
+        } catch (error) {
+          throw new ActionError(error instanceof Error ? error.message : "could not save")
+        }
+        return listSubagents()
+      },
     }),
     action({
       name: "set_subagent",
@@ -3272,14 +3299,21 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "delete_subagent",
-      description: "Remove a subagent type. Sessions stop offering it at their next turn.",
+      description:
+        "Remove a subagent set by hand. A matching provider-generated type can reappear at the next turn.",
       method: "DELETE",
       path: "subagents/:name",
       input: S.Struct({ name: S.String }),
       run: async ({ name }) => {
         const current = validateAgents(await readModels())
-        if (!current.some((agent) => agent.name === name))
+        if (!current.some((agent) => agent.name === name)) {
+          const found = (await listSubagents()).subagents.find((agent) => agent.name === name)
+          if (found && "provider" in found)
+            throw new ActionError(
+              `${name} is generated from provider ${found.provider}. Switch that provider off for subagents instead.`,
+            )
           throw new ActionError("no such subagent", 404)
+        }
         return {
           subagents: await writeAgents({ agents: current.filter((agent) => agent.name !== name) }),
         }

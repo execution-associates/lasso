@@ -2,7 +2,13 @@ import { expect, test } from "bun:test"
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { ModelsError, readModels, validateAgents, writeAgents } from "../src/models.ts"
+import {
+  generatedAgents,
+  ModelsError,
+  readModels,
+  validateAgents,
+  writeAgents,
+} from "../src/models.ts"
 
 const agents = [{ name: "deep", model: "deepseek/v4", description: "cheap worker" }]
 
@@ -31,4 +37,70 @@ test("a missing or broken file reads as no agents", async () => {
 test("bad agent names and ids with spaces are refused", () => {
   expect(() => validateAgents({ agents: [{ name: "UPPER", model: "x" }] })).toThrow(ModelsError)
   expect(() => validateAgents({ agents: [{ name: "a", model: "two words" }] })).toThrow(ModelsError)
+})
+
+const codex = {
+  name: "codex",
+  api: "codex",
+  detected: true,
+  baseUrl: "",
+  key: "",
+  models: [{ id: "GPT-6.3/Astra__" }],
+} as const
+
+test("generated agents slug and truncate names, keeping the first match in provider order", () => {
+  const long = "a".repeat(56)
+  const generated = generatedAgents(
+    [
+      {
+        ...codex,
+        models: [
+          ...codex.models,
+          { id: "gpt--6-3-astra" },
+          { id: `${long}.more` },
+          { id: `${long}.other` },
+        ],
+      },
+      { ...codex, name: "other" },
+    ],
+    [],
+    new Set(["other", "codex"]),
+  )
+  expect(generated.map((agent) => agent.name)).toEqual([
+    "codex-gpt-6-3-astra",
+    `codex-${long}`,
+    "other-gpt-6-3-astra",
+  ])
+  expect(generated[0]).toEqual({
+    name: "codex-gpt-6-3-astra",
+    model: "codex/GPT-6.3/Astra__",
+    provider: "codex",
+    description:
+      "A general-purpose worker on codex/GPT-6.3/Astra__. Use only when asked for this model.",
+  })
+})
+
+test("generated agents skip explicit names and models, unavailable and gone models, subscriptions and providers left off", () => {
+  expect(
+    generatedAgents(
+      [
+        {
+          ...codex,
+          models: [
+            { id: "a" },
+            { id: "b" },
+            { id: "c", available: false },
+            { id: "d", gone: true },
+          ],
+        },
+        { ...codex, name: "claude", api: "subscription" },
+        { ...codex, name: "other" },
+      ],
+      [
+        { name: "codex-a", model: "other/x" },
+        { name: "worker", model: "codex/b" },
+      ],
+      new Set(["codex", "claude"]),
+    ),
+  ).toEqual([])
 })
