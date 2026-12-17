@@ -38,6 +38,7 @@ import {
 } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
+import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
@@ -1267,6 +1268,8 @@ const actions: ReadonlyArray<LassoAction> = [
     actions: () => actions,
     hostname: machineName().split(".")[0] ?? "this machine",
   }),
+  // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
+  ...duetActions({ fleet: () => fleet.snapshot() }),
 ]
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
