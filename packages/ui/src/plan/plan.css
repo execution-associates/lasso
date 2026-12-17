@@ -395,3 +395,149 @@
 .plan-review-rhythm .plan-strip {
   width: 5.25rem;
 }
+
+/* A task's status, as Linear draws it: a ring for to do, half filled in
+   progress, a filled disc with a check once done, a ring struck through when
+   cancelled. A press on a ring draws the check at once. */
+.plan-status {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin: 1px;
+  padding: 0;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+  background: transparent;
+  color: transparent;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
+}
+.plan-status:hover,
+.plan-status:focus-visible {
+  border-color: var(--peach);
+  color: color-mix(in srgb, var(--peach) 70%, transparent);
+}
+.plan-status[data-status="in_progress"] {
+  border-color: var(--warn);
+  background: linear-gradient(90deg, var(--warn) 50%, transparent 50%);
+  background-clip: content-box;
+  padding: 1.5px;
+}
+.plan-status[data-status="in_progress"]:hover {
+  color: transparent;
+}
+.plan-status[data-status="done"] {
+  border-color: var(--peach);
+  background: var(--peach);
+  color: var(--ink-deep);
+}
+.plan-status[data-status="cancelled"] {
+  border-color: var(--faint);
+  color: transparent;
+}
+.plan-status[data-status="cancelled"]::after {
+  content: "";
+  position: absolute;
+  width: 1.5px;
+  height: 14px;
+  background: var(--faint);
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-status {
+    transition: none;
+  }
+}
+
+/* A row being done: it stays a moment, struck through, then leaves. */
+.plan-leaving {
+  opacity: 0.55;
+  transition: opacity 600ms ease-out 300ms;
+}
+
+/* The pick box, in the gutter left of a row: shown on the row's hover, and on
+   every row once any is picked. Square, so it never reads as done. */
+.plan-pickable {
+  position: relative;
+}
+.plan-pick {
+  position: absolute;
+  top: 50%;
+  left: -22px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+}
+.plan-pick > span {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-deep);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+.plan-pickable:hover > .plan-pick,
+.plan-pick:focus-visible,
+.plan-picking .plan-pick,
+.plan-pick[aria-checked="true"] {
+  opacity: 1;
+}
+.plan-pick[aria-checked="true"] > span {
+  border-color: var(--peach);
+  background: var(--peach);
+}
+/* On a card the box sits in its top right corner, inside it. */
+.plan-board-card > .plan-pick {
+  top: 6px;
+  right: 6px;
+  left: auto;
+  margin-top: 0;
+}
+@media (hover: none) {
+  .plan-pick {
+    display: none;
+  }
+  .plan-picking .plan-pick {
+    display: grid;
+  }
+}
+
+/* The bar of what can be done to every picked task. */
+.plan-bulk {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+}
+@media (max-width: 767.98px) {
+  .plan-pick {
+    left: -17px;
+    width: 16px;
+  }
+}
+/* Now's rows run to their panel's edge: the box sits inside, in the padding. */
+.now-me {
+  padding-left: calc(var(--pad) + 8px);
+}
+.now-me > .plan-pick {
+  left: 4px;
+  width: 16px;
+}

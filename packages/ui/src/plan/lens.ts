@@ -504,6 +504,10 @@ export const withChange = (
     readonly me?: boolean
     readonly notes?: string
     readonly repeat?: string | null
+    readonly areaId?: string | null
+    readonly projectId?: string | null
+    readonly milestoneId?: string | null
+    readonly owner?: string | null
   },
   nowMs: number,
 ): PlanSnapshot => ({
@@ -520,6 +524,10 @@ export const withChange = (
       ...(change.me !== undefined ? { me: change.me } : {}),
       ...(change.notes !== undefined ? { notes: change.notes } : {}),
       ...(change.repeat !== undefined ? { repeat: change.repeat } : {}),
+      ...(change.areaId !== undefined ? { areaId: change.areaId } : {}),
+      ...(change.projectId !== undefined ? { projectId: change.projectId } : {}),
+      ...(change.milestoneId !== undefined ? { milestoneId: change.milestoneId } : {}),
+      ...(change.owner !== undefined ? { owner: change.owner } : {}),
       status,
       closedAt: open ? null : (task.closedAt ?? nowMs),
       blocks: open ? task.blocks : [],

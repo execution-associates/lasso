@@ -38,6 +38,8 @@ import { CardStrip, waitingKey } from "./Cards.ts"
 import type { NeedsMe, RhythmView, TaskView } from "@lasso/protocol"
 import { planRoute, projectRoute } from "../routes.ts"
 import { dayLabel, daysBetween } from "../plan/days.ts"
+import { StatusRing } from "../plan/PlanView.ts"
+import { boxSelection, clickSelection } from "../plan/taskActions.ts"
 import { byDay, countsLine, noAreaOf, onlyYouOf, standsOf } from "../plan/lens.ts"
 import { HealthMarkOf } from "../plan/PlanView.ts"
 import { chipWords, rhythmsTodayOf } from "../plan/rhythms.ts"
@@ -389,16 +391,37 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
           .find((line) => line.trim() !== "")
           ?.trim()
   const late = task.due !== null && task.overdue ? daysBetween(task.due, today) : 0
+  const leaving = model.completing.includes(task.id)
+  const picks = model.taskPicks
+  const picked = picks.ids.includes(task.id)
+  const order = model.needsMe?.onlyYou.map((one) => one.id) ?? []
   return h.li
     .key(task.id)
-    .class("now-me plan-me-row min-h-row items-center px-page py-1 hover:bg-hover")
+    .class(
+      "now-me plan-me-row plan-pickable min-h-row items-center px-page py-1",
+      picked ? "plan-picked bg-accent-tint" : "hover:bg-hover",
+      picks.ids.length > 0 && "plan-picking",
+      leaving && "plan-leaving",
+    )
+    .attr("data-menu", "")
+    .attr("aria-selected", picked ? "true" : undefined)
+    .on("contextmenu", ({ x, y }) => AppMessage.OpenedTaskMenu({ id: task.id, x, y }), {
+      preventDefault: true,
+    })
     .children(
-      h.input
-        .class("plan-check size-glyph cursor-pointer")
-        .attr("type", "checkbox")
-        .attr("aria-label", `Mark ${task.title} done`)
-        .checked(false)
-        .on("change", AppMessage.ChangedTask({ id: task.id, change: { status: "done" } })),
+      h.button
+        .class("plan-pick")
+        .attr("type", "button")
+        .attr("role", "checkbox")
+        .attr("aria-checked", picked ? "true" : "false")
+        .attr("aria-label", `Select ${task.title}`)
+        .on("click", ({ shift }) =>
+          AppMessage.PickedTasks(
+            boxSelection(picks, order, task.id, { shift, meta: false, ctrl: false }),
+          ),
+        )
+        .children(h.span.attr("aria-hidden", "true").children(picked ? "✓" : "")),
+      StatusRing(h, task, leaving, AppMessage.CompletedTask({ id: task.id })),
       h.button
         .class(
           "plan-star grid size-glyph cursor-pointer place-items-center text-11 leading-none",
@@ -410,9 +433,17 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
         .on("click", AppMessage.ChangedTask({ id: task.id, change: { starred: !task.starred } }))
         .children(task.starred ? "★" : "☆"),
       h.button
-        .class("min-w-0 cursor-pointer truncate-1 text-left text-13 text-strong hover:underline")
+        .class(
+          "min-w-0 cursor-pointer truncate-1 text-left text-13 hover:underline",
+          leaving ? "text-muted line-through" : "text-strong",
+        )
         .attr("type", "button")
-        .on("click", AppMessage.OpenedTask({ id: task.id }))
+        .on("click", ({ shift, meta, ctrl }) => {
+          const next = clickSelection(picks, order, task.id, { shift, meta, ctrl })
+          return next === null
+            ? AppMessage.OpenedTask({ id: task.id })
+            : AppMessage.PickedTasks(next)
+        })
         .children(task.title),
       h.span.class("plan-me-area truncate-1 text-12 text-muted").children(area?.name ?? ""),
       h.span

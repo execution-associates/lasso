@@ -11,6 +11,7 @@ import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
 import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
 import { Availability } from "./domain/world.ts"
+import { TaskChange } from "./plan/client.ts"
 
 /**
  * An action held for the few seconds its Undo shows, then sent. Until then
@@ -34,6 +35,10 @@ export const Notice = Schema.Struct({
   reopen: Schema.optionalKey(Schema.String),
   /** A rhythm whose hit today its Undo takes back. */
   unlog: Schema.optionalKey(Schema.String),
+  /** Tasks just changed from a row, its menu or the bar of picked ones: each one's change back. */
+  restoreTasks: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChange })),
+  ),
   /** A deleted theme its Undo writes back, and the light and dark picks it had. */
   restoreTheme: Schema.optionalKey(
     Schema.Struct({ theme: ThemeDef, light: Schema.String, dark: Schema.String }),
@@ -97,6 +102,36 @@ export const ChatFile = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 })
 export type ChatFile = typeof ChatFile.Type
+
+/** The tasks picked on the page, to act on together, and the one a shift-click ranges from. */
+export const TaskPicks = Schema.Struct({
+  ids: Schema.Array(Schema.String),
+  anchor: Schema.NullOr(Schema.String),
+})
+
+/**
+ * A small dialog about tasks: a message about one, to the bot or agent
+ * carrying it or to Duet; or a due day picked for one or several.
+ */
+export const TaskDialog = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("message"),
+    task: Schema.String,
+    /** Duet, or the terminal of the bot or agent carrying it. */
+    to: Schema.Literals(["duet", "terminal"]),
+    address: Schema.String,
+    label: Schema.String,
+    text: Schema.String,
+    sending: Schema.Boolean,
+    problem: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("due"),
+    ids: Schema.Array(Schema.String),
+    day: Schema.String,
+  }),
+])
+export type TaskDialog = typeof TaskDialog.Type
 
 /** Where an ask a notification opened shows: Now's carousel (a phone) or the Inbox's (a desk). */
 export const OpenAsk = Schema.Struct({
@@ -373,6 +408,11 @@ export const AppModel = Schema.Struct({
   capture: Schema.Struct({ open: Schema.Boolean, text: Schema.String, n: Schema.Number }),
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
+  /** Tasks picked on the page on screen. */
+  taskPicks: TaskPicks,
+  /** Tasks whose ring was just pressed: drawn done for a moment before lasso is told. */
+  completing: Schema.Array(Schema.String),
+  taskDialog: Schema.NullOr(TaskDialog),
 })
 export type AppModel = typeof AppModel.Type
 

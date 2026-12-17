@@ -53,6 +53,7 @@ import {
   updateRhythm,
 } from "./client.ts"
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"
+import { boxSelection, clickSelection, type TaskSelection, toggleSelected } from "./taskActions.ts"
 import { cadenceWord, rhythmsIn, statusOf, stripOf } from "./rhythms.ts"
 import { addDays, dayLabel, dayOf, shortDate, zoneOf } from "./days.ts"
 import { Burnup, PaceStats, UpdateEntry } from "./PacePanel.ts"
@@ -165,6 +166,8 @@ const RhythmDraft = Schema.Struct({
   name: Schema.String,
   every: Schema.String,
   area: Schema.NullOr(Schema.String),
+  /** Who keeps it: a bot, "you", or null for the area's lead. */
+  owner: Schema.NullOr(Schema.String),
   saving: Schema.Boolean,
   problem: Schema.NullOr(Schema.String),
 })
@@ -191,8 +194,22 @@ export const PlanViewMessage = UiSchema.TaggedEnum({
   SteppedStatus: { by: Schema.Number },
   ToggledClosed: { status: TaskStatus },
   ToggledProjectsDone: {},
-  ClickedTask: { id: Schema.String },
-  CheckedTask: { id: Schema.String, done: Schema.Boolean },
+  /** A row's click, with its keys: shift picks a range, ⌘ or Ctrl one more; a plain click opens it. */
+  ClickedTask: {
+    id: Schema.String,
+    shift: Schema.optionalKey(Schema.Boolean),
+    meta: Schema.optionalKey(Schema.Boolean),
+    ctrl: Schema.optionalKey(Schema.Boolean),
+  },
+  /** A task's status ring: done (or open again, when it is closed). */
+  PressedStatus: { id: Schema.String },
+  /** A row's pick box; shift picks the range to it. */
+  ClickedPick: { id: Schema.String, shift: Schema.Boolean },
+  /** x: the focused row in or out of the picks. */
+  PressedPick: {},
+  /** A row's right click or long press, or the menu key on the focused row (at its place). */
+  OpenedRowMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  PressedMenuKey: {},
   StarredTask: { id: Schema.String, starred: Schema.Boolean },
   DroppedTask: { id: Schema.String, status: TaskStatus },
   ClickedNew: {},
@@ -232,7 +249,12 @@ export const PlanViewMessage = UiSchema.TaggedEnum({
   // Rhythms: today's hit, a new one or an edit, pause and archive.
   ToggledHit: { id: Schema.String, on: Schema.Boolean },
   StartedRhythm: { area: Schema.NullOr(Schema.String) },
-  EditedRhythm: { field: Schema.Literals(["name", "every", "area"]), text: Schema.String },
+  EditedRhythm: {
+    field: Schema.Literals(["name", "every", "area", "owner"]),
+    text: Schema.String,
+  },
+  ToggledArchivedRhythms: {},
+  RestoredRhythm: { id: Schema.String },
   SubmittedRhythm: {},
   CancelledRhythm: {},
   WroteRhythm: { said: Schema.String },
@@ -251,6 +273,12 @@ export const PlanViewEvents = UiSchema.TaggedEnum({
   Failed: { reason: Schema.String },
   /** A rhythm's open circle or today's cell: today's hit logged, or taken back. */
   LoggedRhythm: { id: Schema.String, undo: Schema.Boolean },
+  /** A task's ring, pressed: the App draws it done and tells lasso a moment later. */
+  CompletedTask: { id: Schema.String },
+  /** The tasks picked on the page now. */
+  PickedTasks: { ids: Schema.Array(Schema.String), anchor: Schema.NullOr(Schema.String) },
+  /** A task's menu, at a point: the App draws it (the picked ones' when it is one of them). */
+  OpenedTaskMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
 })
 
 const PlanViewModel = Schema.Struct({
@@ -293,6 +321,8 @@ const PlanViewModel = Schema.Struct({
   menus: Schema.Number,
   /** A rhythm being added or edited. */
   rhythmDraft: Schema.NullOr(RhythmDraft),
+  /** An area's archived rhythms shown at the foot of its Rhythms, to restore. */
+  archivedOpen: Schema.Boolean,
 })
 type PlanViewModel = typeof PlanViewModel.Type
 
@@ -303,6 +333,8 @@ type Props = {
   readonly now: number
   readonly agents: ReadonlyArray<PlanAgent>
   readonly bots: ReadonlyArray<PlanBot>
+  readonly picks: TaskSelection
+  readonly completing: ReadonlyArray<string>
   readonly covered?: boolean
 }
 
@@ -380,14 +412,20 @@ const SaveRhythm = Command.make(
       name: Schema.String,
       every: Schema.String,
       area: Schema.NullOr(Schema.String),
+      owner: Schema.NullOr(Schema.String),
     },
   },
-  ({ id, name, every, area }) =>
+  ({ id, name, every, area, owner }) =>
     Effect.promise(async () => {
       const got =
         id === null
-          ? await addRhythm({ name, every, ...(area === null ? {} : { area }) })
-          : await updateRhythm(id, { name, every })
+          ? await addRhythm({
+              name,
+              every,
+              ...(area === null ? {} : { area }),
+              ...(owner === null ? {} : { owner }),
+            })
+          : await updateRhythm(id, { name, every, owner, ...(area === null ? {} : { area }) })
       return got.ok
         ? PlanViewMessage.WroteRhythm({ said: got.value.said })
         : PlanViewMessage.FailedRhythm({ reason: got.reason })
@@ -406,6 +444,12 @@ const ChangeRhythm = Command.make(
         : PlanViewMessage.FailedArea({ reason: got.reason })
     }),
 )
+
+/** A new rhythm's area off an area's page: Personal when there is one, else the first area. */
+export const defaultRhythmArea = (plan: PlanSnapshot | null): string | null => {
+  const areas = (plan?.areas ?? []).filter((one) => !one.archived)
+  return (areas.find((one) => one.name.toLowerCase() === "personal") ?? areas[0])?.id ?? null
+}
 
 /** The bot whose day the page's lead panel shows: the project's lead, else the area's; never "you". */
 const leadOf = (plan: PlanSnapshot | null, at: PlanAt): string | null => {
@@ -434,6 +478,25 @@ export const ShowPlanRow = Command.make(
         ),
     ),
 )
+
+/** A task row's menu from the keys: at the row's left edge, under it. */
+const RowMenuAt = Command.make(
+  "plan/RowMenuAt",
+  { args: { id: Schema.String, key: Schema.String } },
+  ({ id, key }) =>
+    Effect.sync(() => {
+      const box = document.querySelector(`[data-row="${CSS.escape(key)}"]`)?.getBoundingClientRect()
+      return PlanViewMessage.OpenedRowMenu({
+        id,
+        x: box === undefined ? 0 : box.left + 24,
+        y: box === undefined ? 0 : box.bottom,
+      })
+    }),
+)
+
+/** The page's tasks in the order they are drawn: what a shift-click ranges over. */
+export const taskOrder = (props: Props, model: PlanViewModel): ReadonlyArray<string> =>
+  rowsOf(props, model).flatMap((row) => (row.kind === "task" ? [row.id] : []))
 
 const layoutKey = (at: PlanAt) =>
   at.kind === "plan"
@@ -735,6 +798,13 @@ export const PlanView = Html.component({
     now: Schema.Number,
     agents: Schema.Array(PlanAgent),
     bots: Schema.Array(PlanBot),
+    /** The tasks picked on the page, kept by the App so its bar can act on them. */
+    picks: Schema.Struct({
+      ids: Schema.Array(Schema.String),
+      anchor: Schema.NullOr(Schema.String),
+    }),
+    /** Tasks whose ring was just pressed: drawn done, struck through, before they leave. */
+    completing: Schema.Array(Schema.String),
     /** A sheet, the New task box or the palette is over the page: its keys are theirs. */
     covered: Schema.Boolean,
   }),
@@ -771,6 +841,7 @@ export const PlanView = Html.component({
       menu: null,
       menus: 0,
       rhythmDraft: null,
+      archivedOpen: false,
     })
     const key = layoutKey($.props.at)
     const at = $.props.at
@@ -840,6 +911,9 @@ export const PlanView = Html.component({
       return up === null ? $.model : $.run(go(up))
     },
     PressedEscape: ($) => {
+      // Esc lets the picked tasks go before it steps up the ladder.
+      if ($.props.picks.ids.length > 0)
+        return $.emit(PlanViewEvents.PickedTasks({ ids: [], anchor: null }))
       const up = upFrom($.props.plan, $.props.at)
       return up === null ? $.evolve({ focus: -1, held: null }) : $.run(go(up))
     },
@@ -887,9 +961,38 @@ export const PlanView = Html.component({
       }),
     ToggledProjectsDone: ($) =>
       $.evolve({ projectsDone: !$.model.projectsDone, focus: -1, held: null }),
-    ClickedTask: ($, { id }) => $.emit(PlanViewEvents.OpenedTask({ id })),
-    CheckedTask: ($, { id, done }) =>
-      $.emit(PlanViewEvents.ChangedTask({ id, change: { status: done ? "done" : "todo" } })),
+    ClickedTask: ($, { id, shift, meta, ctrl }) => {
+      const picks = clickSelection($.props.picks, taskOrder($.props, $.model), id, {
+        shift: shift === true,
+        meta: meta === true,
+        ctrl: ctrl === true,
+      })
+      return picks === null
+        ? $.emit(PlanViewEvents.OpenedTask({ id }))
+        : $.emit(PlanViewEvents.PickedTasks(picks))
+    },
+    PressedStatus: ($, { id }) => $.emit(PlanViewEvents.CompletedTask({ id })),
+    ClickedPick: ($, { id, shift }) =>
+      $.emit(
+        PlanViewEvents.PickedTasks(
+          boxSelection($.props.picks, taskOrder($.props, $.model), id, {
+            shift,
+            meta: false,
+            ctrl: false,
+          }),
+        ),
+      ),
+    PressedPick: ($) => {
+      const row = rowsOf($.props, $.model)[focusOf($.props, $.model)]
+      return row?.kind === "task"
+        ? $.emit(PlanViewEvents.PickedTasks(toggleSelected($.props.picks, row.id)))
+        : $.model
+    },
+    OpenedRowMenu: ($, { id, x, y }) => $.emit(PlanViewEvents.OpenedTaskMenu({ id, x, y })),
+    PressedMenuKey: ($) => {
+      const row = rowsOf($.props, $.model)[focusOf($.props, $.model)]
+      return row?.kind === "task" ? $.run(RowMenuAt.make({ id: row.id, key: row.key })) : $.model
+    },
     StarredTask: ($, { id, starred }) =>
       $.emit(PlanViewEvents.ChangedTask({ id, change: { starred } })),
     DroppedTask: ($, { id, status }) => {
@@ -1032,7 +1135,8 @@ export const PlanView = Html.component({
             id: null,
             name: "",
             every: "",
-            area: at.kind === "area" ? at.id : null,
+            area: at.kind === "area" ? at.id : defaultRhythmArea($.props.plan),
+            owner: null,
             saving: false,
             problem: null,
           },
@@ -1048,6 +1152,7 @@ export const PlanView = Html.component({
             name: rhythm.name,
             every: cadenceWord(rhythm.cadence),
             area: rhythm.areaId,
+            owner: rhythm.owner,
             saving: false,
             problem: null,
           },
@@ -1065,7 +1170,15 @@ export const PlanView = Html.component({
     ToggledHit: ($, { id, on }) => $.emit(PlanViewEvents.LoggedRhythm({ id, undo: !on })),
     StartedRhythm: ($, { area }) =>
       $.evolve({
-        rhythmDraft: { id: null, name: "", every: "", area, saving: false, problem: null },
+        rhythmDraft: {
+          id: null,
+          name: "",
+          every: "",
+          area,
+          owner: null,
+          saving: false,
+          problem: null,
+        },
       }),
     EditedRhythm: ($, { field, text }) =>
       $.model.rhythmDraft === null
@@ -1073,7 +1186,7 @@ export const PlanView = Html.component({
         : $.evolve({
             rhythmDraft: {
               ...$.model.rhythmDraft,
-              [field]: field === "area" ? (text === "" ? null : text) : text,
+              [field]: field === "area" || field === "owner" ? (text === "" ? null : text) : text,
               problem: null,
             },
           }),
@@ -1090,10 +1203,12 @@ export const PlanView = Html.component({
           },
         })
       return $.evolve({ rhythmDraft: { ...draft, saving: true, problem: null } }).run(
-        SaveRhythm.make({ id: draft.id, name, every, area: draft.area }),
+        SaveRhythm.make({ id: draft.id, name, every, area: draft.area, owner: draft.owner }),
       )
     },
     CancelledRhythm: ($) => $.evolve({ rhythmDraft: null }),
+    ToggledArchivedRhythms: ($) => $.evolve({ archivedOpen: !$.model.archivedOpen }),
+    RestoredRhythm: ($, { id }) => $.run(ChangeRhythm.make({ id, change: { archived: false } })),
     WroteRhythm: ($, { said }) =>
       $.evolve({ rhythmDraft: null }).emit(PlanViewEvents.Wrote({ said })),
     FailedRhythm: ($, { reason }) =>
@@ -1114,6 +1229,9 @@ export const PlanView = Html.component({
             { key: "ArrowLeft", message: PlanViewMessage.PressedLeft() },
             { key: "Enter", message: PlanViewMessage.PressedEnter() },
             { key: "Escape", message: PlanViewMessage.PressedEscape() },
+            { key: "x", message: PlanViewMessage.PressedPick() },
+            { key: "ContextMenu", message: PlanViewMessage.PressedMenuKey() },
+            { key: "F10", shift: true, message: PlanViewMessage.PressedMenuKey() },
             ...(props.at.kind === "plan" && props.at.lens !== "tasks"
               ? []
               : [
@@ -1570,7 +1688,37 @@ const AreasLens = (ctx: Ctx) => {
         }),
       ),
     FootLine(ctx),
+    LooseRhythms(ctx),
   )
+}
+
+/** Rhythms filed under no area: his, kept here so they can be seen, moved and managed. */
+const LooseRhythms = (ctx: Ctx) => {
+  const { h, plan, model } = ctx
+  const rhythms = rhythmsIn(plan, null)
+  if (rhythms.length === 0) return false
+  const draft = model.rhythmDraft
+  return h.section
+    .class("plan-loose-rhythms flex flex-col pt-4")
+    .attr("aria-label", "Rhythms with no area")
+    .children(
+      h.div
+        .class("flex min-h-control items-center gap-3 border-b border-line")
+        .children(
+          Kicker(h, "Rhythms with no area", rhythms.length),
+          h.span.class("truncate-1 text-12 text-muted").children("edit one to give it an area"),
+        ),
+      h.ul.class("flex flex-col pt-1").children(
+        rhythms.map((rhythm) =>
+          draft !== null && draft.id === rhythm.id
+            ? h.li
+                .key(rhythm.id)
+                .class("px-3 py-2")
+                .children(RhythmForm(ctx, draft, true))
+            : RhythmRow(ctx, rhythm),
+        ),
+      ),
+    )
 }
 
 /**
@@ -1736,10 +1884,18 @@ const BlockedLens = (ctx: Ctx) => {
         h.button
           .class(
             "plan-card flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-control px-3 py-2 text-left",
-            rowClass(ctx, `task:${task.id}`),
+            ctx.props.picks.ids.includes(task.id)
+              ? "plan-picked bg-accent-tint"
+              : rowClass(ctx, `task:${task.id}`),
           )
           .attr("type", "button")
-          .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
+          .attr("data-menu", "")
+          .on("click", ({ shift, meta, ctrl }) =>
+            PlanViewMessage.ClickedTask({ id: task.id, shift, meta, ctrl }),
+          )
+          .on("contextmenu", ({ x, y }) => PlanViewMessage.OpenedRowMenu({ id: task.id, x, y }), {
+            preventDefault: true,
+          })
           .on("pointermove", () => focusOn(ctx, `task:${task.id}`))
           .children(
             h.span.class("w-full truncate-1 text-13 font-medium text-strong").children(task.title),
@@ -1837,26 +1993,31 @@ const TaskRow = (
 ) => {
   const { h, plan } = ctx
   const key = `task:${task.id}`
-  const done = task.status === "done"
-  const closed = !isOpen(task)
+  const leaving = ctx.props.completing.includes(task.id)
+  const closed = !isOpen(task) || leaving
+  const picked = ctx.props.picks.ids.includes(task.id)
   const row = h.div
     .class(
-      "plan-task-row min-h-row cursor-pointer rounded-control px-3",
-      rowClass(ctx, key),
-      closed && "opacity-60",
+      "plan-task-row plan-pickable min-h-row cursor-pointer rounded-control px-3",
+      picked ? "plan-picked bg-accent-tint" : rowClass(ctx, key),
+      ctx.props.picks.ids.length > 0 && "plan-picking",
+      leaving ? "plan-leaving" : closed && "opacity-60",
     )
     .attr("data-row", key)
     .attr("data-where", options.where ? "" : undefined)
     .attr("data-parent", options.parent)
-    .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
+    .attr("data-menu", "")
+    .attr("aria-selected", picked ? "true" : undefined)
+    .on("click", ({ shift, meta, ctrl }) =>
+      PlanViewMessage.ClickedTask({ id: task.id, shift, meta, ctrl }),
+    )
+    .on("contextmenu", ({ x, y }) => PlanViewMessage.OpenedRowMenu({ id: task.id, x, y }), {
+      preventDefault: true,
+    })
     .on("pointermove", () => focusOn(ctx, key))
     .children(
-      h.input
-        .class("plan-check size-glyph cursor-pointer accent-current")
-        .attr("type", "checkbox")
-        .attr("aria-label", done ? `Mark ${task.title} not done` : `Mark ${task.title} done`)
-        .checked(done)
-        .on("change", PlanViewMessage.CheckedTask({ id: task.id, done: !done })),
+      PickBox(ctx, task),
+      StatusRing(h, task, leaving, PlanViewMessage.PressedStatus({ id: task.id })),
       StarButton(h, task),
       h.span
         .class("flex min-w-0 items-baseline gap-2")
@@ -1893,6 +2054,40 @@ const TaskRow = (
         ? h.div.draggable({ [dragType]: task.id }, { effectAllowed: "move" }).children(row)
         : row,
     )
+}
+
+/** The pick box in a row's gutter: square, apart from the status ring, so it never reads as done. */
+const PickBox = (ctx: Ctx, task: TaskView) => {
+  const { h } = ctx
+  const picked = ctx.props.picks.ids.includes(task.id)
+  return h.button
+    .class("plan-pick")
+    .attr("type", "button")
+    .attr("role", "checkbox")
+    .attr("aria-checked", picked ? "true" : "false")
+    .attr("aria-label", `Select ${task.title}`)
+    .attr("title", "Select · x")
+    .on("click", ({ shift }) => PlanViewMessage.ClickedPick({ id: task.id, shift }))
+    .children(h.span.attr("aria-hidden", "true").children(picked ? "✓" : ""))
+}
+
+/**
+ * A task's status as Linear draws it: ○ to do, ◐ in progress, a filled ✓
+ * done, ⊘ cancelled. A press marks it done (or open again, once closed);
+ * `leaving` draws the check at once, for the moment before the row goes.
+ */
+export const StatusRing = <M>(h: Html.H<M>, task: TaskView, leaving: boolean, pressed: M) => {
+  const status = leaving ? "done" : task.status
+  const open = isOpen({ status })
+  return h.button
+    .class("plan-status flex-none")
+    .attr("type", "button")
+    .attr("data-status", status)
+    .attr("aria-label", open ? `Mark done: ${task.title}` : `Mark not done: ${task.title}`)
+    .attr("aria-pressed", status === "done" ? "true" : "false")
+    .attr("title", open ? `${statusWords[status]} · mark done` : statusWords[status])
+    .on("click", pressed)
+    .children(h.span.attr("aria-hidden", "true").children("✓"))
 }
 
 const StarButton = (h: H, task: TaskView) =>
@@ -2500,6 +2695,9 @@ const AreaPage = (ctx: Ctx, area: AreaView) => {
 const RhythmsSection = (ctx: Ctx, area: AreaView) => {
   const { h, plan, model } = ctx
   const rhythms = rhythmsIn(plan, area.id)
+  const archived = (plan.rhythms ?? []).filter(
+    (rhythm) => rhythm.archived && rhythm.areaId === area.id,
+  )
   const draft = model.rhythmDraft
   const adding = draft !== null && draft.id === null
   return h.section
@@ -2532,7 +2730,41 @@ const RhythmsSection = (ctx: Ctx, area: AreaView) => {
             .attr("type", "button")
             .on("click", PlanViewMessage.StartedRhythm({ area: area.id }))
             .children("+ Add a rhythm"),
+      archived.length > 0 && ArchivedRhythms(ctx, archived),
     )
+}
+
+/** An area's archived rhythms, folded at the foot of its Rhythms: each one with Restore. */
+const ArchivedRhythms = (ctx: Ctx, archived: ReadonlyArray<RhythmView>) => {
+  const { h, model } = ctx
+  return h.div.class("plan-rhythms-archived flex flex-col").children(
+    h.button
+      .class(
+        "plan-archived-toggle cursor-pointer self-start px-3 py-1 text-left text-12 text-muted hover:text-strong",
+      )
+      .attr("type", "button")
+      .attr("aria-expanded", model.archivedOpen ? "true" : "false")
+      .on("click", PlanViewMessage.ToggledArchivedRhythms())
+      .children(model.archivedOpen ? "Hide archived" : `Show archived (${archived.length})`),
+    model.archivedOpen &&
+      h.ul.class("flex flex-col").children(
+        archived.map((rhythm) =>
+          h.li
+            .key(rhythm.id)
+            .class("plan-archived-rhythm flex min-h-row items-center gap-3 rounded-control px-3")
+            .children(
+              h.span.class("min-w-0 flex-1 truncate-1 text-13 text-muted").children(rhythm.name),
+              h.span.class("text-12 text-muted").children(cadenceWord(rhythm.cadence)),
+              h.button
+                .class(buttonClass("quiet"))
+                .attr("type", "button")
+                .attr("aria-label", `Restore ${rhythm.name}`)
+                .on("click", PlanViewMessage.RestoredRhythm({ id: rhythm.id }))
+                .children("Restore"),
+            ),
+        ),
+      ),
+  )
 }
 
 /** A rhythm's row: its circle, name, how often, the strip, where it stands, and who keeps it. */
@@ -2548,20 +2780,30 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView) => {
     )
     .attr("data-rhythm", rhythm.id)
     .children(
-      h.button
-        .class(
-          "plan-rhythm-dot grid size-glyph cursor-pointer place-items-center text-13 leading-none",
-          done ? "text-strong" : "text-muted hover:text-accent",
-        )
-        .attr("type", "button")
-        .attr("aria-pressed", done ? "true" : "false")
-        .attr(
-          "aria-label",
-          done ? `Take back today's ${rhythm.name}` : `Log today's ${rhythm.name}`,
-        )
-        .attr("title", done ? "Kept today · click to take it back" : "Log today")
-        .on("click", PlanViewMessage.ToggledHit({ id: rhythm.id, on: !done }))
-        .children(done ? "●" : "○"),
+      // Only a day it counts (or one already kept) can be logged; otherwise its place stays empty.
+      !done && (!rhythm.dueToday || rhythm.paused)
+        ? h.span
+            .class(
+              "plan-rhythm-dot grid size-glyph place-items-center text-13 leading-none text-faint",
+            )
+            .attr("title", rhythm.paused ? "Paused" : "Not due today")
+            .children(
+              h.span.class("visually-hidden").children(rhythm.paused ? "Paused" : "Not due today"),
+            )
+        : h.button
+            .class(
+              "plan-rhythm-dot grid size-glyph cursor-pointer place-items-center text-13 leading-none",
+              done ? "text-strong" : "text-muted hover:text-accent",
+            )
+            .attr("type", "button")
+            .attr("aria-pressed", done ? "true" : "false")
+            .attr(
+              "aria-label",
+              done ? `Take back today's ${rhythm.name}` : `Log today's ${rhythm.name}`,
+            )
+            .attr("title", done ? "Kept today · click to take it back" : "Log today")
+            .on("click", PlanViewMessage.ToggledHit({ id: rhythm.id, on: !done }))
+            .children(done ? "●" : "○"),
       h.span.class("truncate-1 text-13 text-strong").children(rhythm.name),
       h.span
         .class("plan-rhythm-every truncate-1 text-12 text-muted")
@@ -2660,6 +2902,10 @@ const cellTone = {
 const RhythmForm = (ctx: Ctx, draft: typeof RhythmDraft.Type, withArea: boolean) => {
   const { h, plan } = ctx
   const areas = plan.areas.filter((one) => !one.archived)
+  const lead = plan.areas.find((one) => one.id === draft.area)?.lead ?? null
+  const bots = [...new Set([...ctx.props.bots.map((one) => one.name), draft.owner ?? leadYou])]
+    .filter((one) => one !== leadYou)
+    .toSorted((a, b) => a.localeCompare(b))
   return h.form
     .class("plan-rhythm-form flex flex-wrap items-center gap-2")
     .attr("aria-label", draft.id === null ? "New rhythm" : `Edit ${draft.name}`)
@@ -2695,11 +2941,31 @@ const RhythmForm = (ctx: Ctx, draft: typeof RhythmDraft.Type, withArea: boolean)
           .value(draft.area ?? "")
           .on("change", ({ value }) => PlanViewMessage.EditedRhythm({ field: "area", text: value }))
           .children(
-            h.option.key("").attr("value", "").children("No area"),
+            draft.area === null && h.option.key("").attr("value", "").children("Pick an area"),
             ...areas.map((area) =>
               h.option.key(area.id).attr("value", area.id).children(area.name),
             ),
           ),
+      h.select
+        .class(fieldClass("plan-rhythm-owner plan-menu w-auto cursor-pointer"))
+        .attr("aria-label", "Who keeps it")
+        .attr("title", "Who keeps it")
+        .value(draft.owner ?? "")
+        .on("change", ({ value }) => PlanViewMessage.EditedRhythm({ field: "owner", text: value }))
+        .children(
+          h.option
+            .key("")
+            .attr("value", "")
+            .children(
+              lead === leadYou
+                ? "Kept by: you (its lead)"
+                : lead === null
+                  ? "Kept by: its area's lead"
+                  : `Kept by: ${lead} (its lead)`,
+            ),
+          lead !== leadYou && h.option.key(leadYou).attr("value", leadYou).children("Kept by: you"),
+          ...bots.map((bot) => h.option.key(bot).attr("value", bot).children(`Kept by: ${bot}`)),
+        ),
       h.button
         .class(buttonClass("primary"))
         .attr("type", "submit")
@@ -3044,14 +3310,20 @@ const BoardCard = (ctx: Ctx, task: TaskView) => {
   const key = `task:${task.id}`
   const stands = StandsCell(ctx, task)
   const blocked = task.blocks.length > 0
+  const picked = ctx.props.picks.ids.includes(task.id)
   return h.li
     .key(task.id)
     .class("min-w-0")
     .children(
       h.div
         .class(
-          "plan-board-card flex cursor-grab flex-col gap-1 rounded-control border border-line bg-plate px-3 py-2",
-          ctx.focusKey === key ? "border-outline bg-here" : "hover:border-outline",
+          "plan-board-card plan-pickable flex cursor-grab flex-col gap-1 rounded-control border px-3 py-2",
+          picked
+            ? "plan-picked border-accent bg-accent-tint"
+            : ctx.focusKey === key
+              ? "border-outline bg-here"
+              : "border-line bg-plate hover:border-outline",
+          ctx.props.picks.ids.length > 0 && "plan-picking",
         )
         .draggable({ [dragType]: task.id }, { effectAllowed: "move" })
         .attr("data-row", key)
@@ -3063,7 +3335,14 @@ const BoardCard = (ctx: Ctx, task: TaskView) => {
           `${task.title}${blocked ? ", blocked" : ""}${task.due ? `, due ${dayLabel(task.due, plan.today)}` : ""}`,
         )
         .attr("aria-current", ctx.focusKey === key ? "true" : undefined)
-        .on("click", PlanViewMessage.ClickedTask({ id: task.id }))
+        .attr("aria-selected", picked ? "true" : undefined)
+        .attr("data-menu", "")
+        .on("click", ({ shift, meta, ctrl }) =>
+          PlanViewMessage.ClickedTask({ id: task.id, shift, meta, ctrl }),
+        )
+        .on("contextmenu", ({ x, y }) => PlanViewMessage.OpenedRowMenu({ id: task.id, x, y }), {
+          preventDefault: true,
+        })
         // Enter is the page's key and opens the focused card; Space opens it as a button does.
         .on("keydown", ({ key: pressed }) =>
           pressed === " " ? PlanViewMessage.ClickedTask({ id: task.id }) : undefined,
@@ -3071,6 +3350,7 @@ const BoardCard = (ctx: Ctx, task: TaskView) => {
         .on("focus", () => focusOn(ctx, key))
         .on("pointermove", () => focusOn(ctx, key))
         .children(
+          PickBox(ctx, task),
           h.span
             .class("flex min-w-0 items-baseline gap-2")
             .children(

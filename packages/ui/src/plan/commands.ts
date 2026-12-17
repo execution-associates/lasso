@@ -3,7 +3,15 @@
 import { Command } from "@effect/ui"
 import { Effect, Schema } from "effect"
 import { AppMessage } from "../messages.ts"
-import { getNeedsMe, getPlan, logHit, TaskChange, updateTask } from "./client.ts"
+import {
+  getNeedsMe,
+  getPlan,
+  logHit,
+  sendToDuet,
+  TaskChange,
+  updateTask,
+  updateTasks,
+} from "./client.ts"
 
 export const LoadPlan = Command.make("plan/LoadPlan", {}, () =>
   Effect.promise(async () => {
@@ -45,5 +53,54 @@ export const LogHit = Command.make(
       return got.ok
         ? AppMessage.LoggedHit({ id, undo, said: got.value.said })
         : AppMessage.FailedPlanWrite({ reason: got.reason })
+    }),
+)
+
+/** How long a pressed ring shows its check before the row leaves and lasso is told. */
+export const settleMs = 1000
+
+/** The moment a done row stays, struck through, before it leaves. */
+export const SettleTask = Command.make(
+  "plan/SettleTask",
+  { args: { id: Schema.String } },
+  ({ id }) => Effect.sleep(`${settleMs} millis`).pipe(Effect.as(AppMessage.SettledTask({ id }))),
+)
+
+const Restore = Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChange }))
+
+/**
+ * One change to one task or to several (update_tasks), with each task's way
+ * back for the notice's Undo. `words` say it when lasso says nothing.
+ */
+export const PatchTasks = Command.make(
+  "plan/PatchTasks",
+  {
+    args: {
+      ids: Schema.Array(Schema.String),
+      change: TaskChange,
+      restore: Restore,
+      words: Schema.String,
+    },
+  },
+  ({ ids, change, restore, words }) =>
+    Effect.promise(async () => {
+      const got =
+        ids.length === 1 ? await updateTask(ids[0]!, change) : await updateTasks(ids, change)
+      return got.ok
+        ? AppMessage.WroteTasks({ said: got.value.said || words, restore })
+        : AppMessage.FailedPlanWrite({ reason: got.reason })
+    }),
+)
+
+/** A message about a task to Duet (send_to_duet, from lasso); the sample Plan sends nothing. */
+export const SendToDuet = Command.make(
+  "plan/SendToDuet",
+  { args: { text: Schema.String } },
+  ({ text }) =>
+    Effect.promise(async () => {
+      const got = await sendToDuet(text)
+      return got.ok
+        ? AppMessage.SentTaskMessage({ said: got.value.said })
+        : AppMessage.FailedTaskMessage({ reason: got.reason })
     }),
 )

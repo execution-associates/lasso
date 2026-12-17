@@ -174,3 +174,13 @@ describe("rhythms are not tasks", () => {
     ])
   })
 })
+
+describe("the forms the server takes", () => {
+  it("reads weekly, 3x a week, a list of days with and, and plural weekdays", async () => {
+    const { parseEvery } = await import("./rhythms.ts")
+    expect(parseEvery("weekly")).toEqual({ kind: "weekly", times: 1 })
+    expect(parseEvery("3x a week")).toEqual({ kind: "weekly", times: 3 })
+    expect(parseEvery("Mon, Wed and Fri")).toEqual({ kind: "days", days: [0, 2, 4] })
+    expect(parseEvery("fridays")).toEqual({ kind: "days", days: [4] })
+  })
+})

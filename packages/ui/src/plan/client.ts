@@ -163,6 +163,26 @@ export const updateTask = async (id: string, change: TaskChange): Promise<Reply<
   return got
 }
 
+/**
+ * The page shows the design's sample Plan: its lasso has no Plan, so
+ * nothing about these tasks may leave the page (a message to Duet, a bot or
+ * an agent would reach real ones about made-up tasks).
+ */
+export const showingSample = (): boolean => sample !== null
+
+/**
+ * A message to Stephan's Duet coordinator (send_to_duet), from lasso. On the
+ * sample Plan it goes nowhere and says so.
+ */
+export const sendToDuet = async (message: string): Promise<Reply<Said>> => {
+  if (showingSample())
+    return { ok: true, value: { said: "Sample Plan: nothing was sent to Duet." } }
+  const got = await decoded(request("POST", "/api/duet/send", { message, from: "lasso" }), () => ({
+    said: "Sent to Duet.",
+  }))
+  return got
+}
+
 /** A new task: the capture line, and the place it was typed on unless the line names one. */
 export interface NewTask {
   readonly text: string
@@ -444,7 +464,10 @@ const logSampleHit = (
 
 /** Who carries a rhythm: the bot named on it, else its area's lead, as tasks route. */
 const carriedOf = (plan: Snapshot, areaId: string | null, owner: string | null) => {
-  const carriedBy = owner ?? plan.areas.find((one) => one.id === areaId)?.lead ?? null
+  // With no area there is no lead to route to: it is his, as the server says.
+  const carriedBy =
+    owner ??
+    (areaId === null ? leadYou : (plan.areas.find((one) => one.id === areaId)?.lead ?? null))
   return { carriedBy, yours: carriedBy === leadYou }
 }
 

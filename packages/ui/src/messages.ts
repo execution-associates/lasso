@@ -88,6 +88,29 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedCapture: {},
   /** A change to a task from a row, a card or its sheet, on its way to lasso. */
   ChangedTask: { id: Schema.String, change: TaskChange },
+  /** A task's ring, pressed: drawn done at once, told to lasso a moment later (pressed again, kept open). */
+  CompletedTask: { id: Schema.String },
+  /** The moment after a ring was pressed: now lasso hears it. */
+  SettledTask: { id: Schema.String },
+  /** One change to several tasks at once (the bar of picked ones, a selection's menu). */
+  ChangedTasks: { ids: Schema.Array(Schema.String), change: TaskChange },
+  /** Lasso took a change to tasks: its words, and each task's change back for Undo. */
+  WroteTasks: {
+    said: Schema.String,
+    restore: Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChange })),
+  },
+  /** The tasks picked on the page, after a pick box, x, a shift- or ⌘-click, Esc or Clear. */
+  PickedTasks: { ids: Schema.Array(Schema.String), anchor: Schema.NullOr(Schema.String) },
+  /** A task row's right click or long press: its menu, or the picked ones' when it is one of them. */
+  OpenedTaskMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** A button of the bar of picked ones that opens a list: status, due, area or bot. */
+  OpenedPicksMenu: { page: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** The task dialog's text, its due day, sent, or closed. */
+  EditedTaskDialog: { text: Schema.String },
+  SubmittedTaskDialog: {},
+  ClosedTaskDialog: {},
+  SentTaskMessage: { said: Schema.String },
+  FailedTaskMessage: { reason: Schema.String },
   /** A rhythm's open circle, clicked: today's hit logged, or taken back with `undo`. */
   LoggedRhythm: { id: Schema.String, undo: Schema.Boolean },
   /** Lasso took a hit: what it said, with an Undo when it was logged (not taken back). */

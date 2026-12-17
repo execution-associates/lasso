@@ -23,6 +23,7 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   /** pointer: the pointer passed over it, so its focus goes when the pointer leaves; a click keeps it. */
   Focused: { index: Schema.Number, pointer: Schema.Boolean },
   LeftRow: { key: Schema.String },
+  OpenedRowMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
   Pressed: { digit: Schema.Number },
   PressedEnter: {},
   Acted: { section: Schema.String, id: Schema.String, digit: Schema.Number },
@@ -36,6 +37,8 @@ export type ReviewMessage = typeof ReviewMessage.Type
 
 export const ReviewEvents = UiSchema.TaggedEnum({
   ChangedTask: { id: Schema.String, change: TaskChange },
+  /** A row's right click or long press: the task's menu, drawn by the App. */
+  OpenedTaskMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
   OpenedTask: { id: Schema.String },
   /** A write the page made itself: its words, and the Plan to load again. */
   Wrote: { said: Schema.String },
@@ -254,6 +257,7 @@ export const ReviewView = Html.component({
     },
     Focused: ($, { index, pointer }) =>
       pointer && index === $.model.focus ? $.model : $.evolve({ focus: index, pointed: pointer }),
+    OpenedRowMenu: ($, { id, x, y }) => $.emit(ReviewEvents.OpenedTaskMenu({ id, x, y })),
     LeftRow: ($, { key }) =>
       $.model.pointed && reviewRows($.model.review, $.model.done)[$.model.focus]?.key === key
         ? $.evolve({ focus: -1, pointed: false })
@@ -601,8 +605,14 @@ const TaskList = (
                       ctx.focusKey === key ? "plan-focus bg-here text-strong" : "hover:bg-hover",
                     )
                     .attr("data-row", key)
+                    .attr("data-menu", "")
                     .on("pointermove", () => focusOn(ctx, key))
                     .on("click", () => focusOn(ctx, key, false))
+                    .on(
+                      "contextmenu",
+                      ({ x, y }) => ReviewMessage.OpenedRowMenu({ id: task.id, x, y }),
+                      { preventDefault: true },
+                    )
                     .children(
                       h.span.class("truncate-1 text-13 text-ink").children(task.title),
                       h.span

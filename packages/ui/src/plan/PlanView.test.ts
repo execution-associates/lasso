@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { fixtureNow, fixturePlan } from "./fixtures.ts"
 import { areasWorstFirst, projectsOf, troubleOf } from "./lens.ts"
-import { rowsOf } from "./PlanView.ts"
+import { defaultRhythmArea, rowsOf, taskOrder } from "./PlanView.ts"
 
 const plan = fixturePlan()
 const props = (at: Parameters<typeof rowsOf>[0]["at"]) => ({
@@ -11,6 +11,8 @@ const props = (at: Parameters<typeof rowsOf>[0]["at"]) => ({
   now: fixtureNow,
   agents: [],
   bots: [],
+  picks: { ids: [], anchor: null },
+  completing: [],
   covered: false,
 })
 const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
@@ -40,6 +42,7 @@ const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   menu: null,
   menus: 0,
   rhythmDraft: null,
+  archivedOpen: false,
   ...over,
 })
 
@@ -110,5 +113,26 @@ describe("the Tasks lens's keys", () => {
     const rows = rowsOf(tasks, model({ layout: "board" }))
     const exa = rows.filter((row) => row.kind === "task" && row.parent === "group:area:exa")
     expect(exa).toHaveLength(6)
+  })
+})
+
+describe("Picking tasks walks the rows as drawn", () => {
+  it("orders the page's tasks as its rows draw them", () => {
+    const order = taskOrder(props({ kind: "plan", lens: "tasks" }), model())
+    const rows = rowsOf(props({ kind: "plan", lens: "tasks" }), model())
+    expect(order).toEqual(rows.filter((row) => row.kind === "task").map((row) => row.id))
+    expect(order.length).toBeGreaterThan(3)
+  })
+})
+
+describe("A new rhythm's area", () => {
+  it("defaults to Personal when there is one", () => {
+    const personal = plan.areas.find((one) => one.name === "Personal")
+    expect(defaultRhythmArea(plan)).toBe(personal?.id)
+  })
+  it("else the first area, and nothing with none", () => {
+    const areas = plan.areas.filter((one) => one.name !== "Personal")
+    expect(defaultRhythmArea({ ...plan, areas })).toBe(areas[0]?.id)
+    expect(defaultRhythmArea({ ...plan, areas: [] })).toBeNull()
   })
 })
