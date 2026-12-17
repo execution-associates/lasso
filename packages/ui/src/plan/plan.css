@@ -255,7 +255,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* The clients lens: a project's numbers in columns under their heads. */
+/* The clients lens: a project's numbers in columns under their heads. On a narrow page the
+   numbers go and the mark, name, target and pace stay, one track each. */
 .plan-client-row {
   display: grid;
   grid-template-columns: 8px minmax(8rem, 1fr) 4.5rem minmax(
@@ -267,7 +268,7 @@
 }
 @container plan (max-width: 760px) {
   .plan-client-row {
-    grid-template-columns: 8px minmax(0, 1fr) minmax(0, 7rem);
+    grid-template-columns: 8px minmax(0, 1fr) 3.5rem minmax(0, 8rem);
   }
   .plan-client-num {
     display: none;
@@ -351,6 +352,9 @@
 @container plan (max-width: 760px) {
   .plan-rhythm-row {
     grid-template-columns: 16px minmax(0, 1fr) 12rem 32px;
+  }
+  .plan-rhythm-row-short {
+    grid-template-columns: 16px minmax(0, 1fr) 7rem 32px;
   }
   .plan-rhythm-every,
   .plan-rhythm-status,

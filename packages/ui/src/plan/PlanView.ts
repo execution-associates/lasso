@@ -1563,7 +1563,9 @@ const ClientsLens = (ctx: Ctx) => {
   const { h, plan } = ctx
   const { clients, without } = clientsLens(plan)
   const head = (text: string, extra = "") =>
-    h.span.class("text-11 font-medium uppercase tracking-label text-muted", extra).children(text)
+    h.span
+      .class("truncate-1 text-11 font-medium uppercase tracking-label text-muted", extra)
+      .children(text)
   const num = (n: number, extra = "") =>
     h.span
       .class(
