@@ -89,7 +89,6 @@ export const Capture = Html.component({
       open: true,
       onClose: CaptureMessage.Closed(),
       place: "top",
-      initialFocus: false,
       popupClass: "plan-capture",
       content: (dialog) =>
         h.form
@@ -98,14 +97,15 @@ export const Capture = Html.component({
           .children(
             dialog.title(h.h2.class("sr-only")).children("New task"),
             h.div.class("flex items-center gap-3 border-b border-line px-4").children(
-              h.input
-                .class(
-                  "plan-capture-input h-bar min-w-0 flex-1 bg-transparent text-14 text-strong placeholder:text-muted focus:outline-none",
+              dialog
+                .initialFocus(
+                  h.input.class(
+                    "plan-capture-input h-bar min-w-0 flex-1 bg-transparent text-14 text-strong placeholder:text-muted focus:outline-none",
+                  ),
                 )
                 .attr("type", "text")
                 .attr("aria-label", "New task")
                 .attr("placeholder", "A task… #where fri ! @bot after …")
-                .attr("autofocus", "")
                 .attr("autocomplete", "off")
                 .attr("spellcheck", "false")
                 .attr("aria-busy", model.pending ? "true" : undefined)

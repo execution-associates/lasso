@@ -148,6 +148,7 @@ type Props = {
   readonly now: number
   readonly agents: ReadonlyArray<PlanAgent>
   readonly bots: ReadonlyArray<PlanBot>
+  readonly covered?: boolean
 }
 
 const layoutKey = (at: PlanAt) =>
@@ -311,6 +312,8 @@ export const PlanView = Html.component({
     now: Schema.Number,
     agents: Schema.Array(PlanAgent),
     bots: Schema.Array(PlanBot),
+    /** A sheet, the New task box or the palette is over the page: its keys are theirs. */
+    covered: Schema.Boolean,
   }),
   model: PlanViewModel,
   message: PlanViewMessage,
@@ -413,26 +416,29 @@ export const PlanView = Html.component({
     },
     ClickedNew: ($) => $.emit(PlanViewEvents.OpenedCapture()),
   },
-  subscriptions: ({ props }) => [
-    HtmlSubscription.shortcuts([
-      { key: "j", message: PlanViewMessage.MovedFocus({ by: 1 }) },
-      { key: "k", message: PlanViewMessage.MovedFocus({ by: -1 }) },
-      { key: "ArrowDown", message: PlanViewMessage.MovedFocus({ by: 1 }) },
-      { key: "ArrowUp", message: PlanViewMessage.MovedFocus({ by: -1 }) },
-      { key: "ArrowRight", message: PlanViewMessage.PressedRight() },
-      { key: "ArrowLeft", message: PlanViewMessage.PressedLeft() },
-      { key: "Enter", message: PlanViewMessage.PressedEnter() },
-      { key: "Escape", message: PlanViewMessage.PressedEscape() },
-      ...(props.at.kind === "plan"
-        ? []
-        : [
-            { key: "v", message: PlanViewMessage.ToggledLayout() },
-            { key: "b", message: PlanViewMessage.ToggledBlocked() },
-            { key: "[", message: PlanViewMessage.SteppedStatus({ by: -1 }) },
-            { key: "]", message: PlanViewMessage.SteppedStatus({ by: 1 }) },
+  subscriptions: ({ props }) =>
+    props.covered
+      ? []
+      : [
+          HtmlSubscription.shortcuts([
+            { key: "j", message: PlanViewMessage.MovedFocus({ by: 1 }) },
+            { key: "k", message: PlanViewMessage.MovedFocus({ by: -1 }) },
+            { key: "ArrowDown", message: PlanViewMessage.MovedFocus({ by: 1 }) },
+            { key: "ArrowUp", message: PlanViewMessage.MovedFocus({ by: -1 }) },
+            { key: "ArrowRight", message: PlanViewMessage.PressedRight() },
+            { key: "ArrowLeft", message: PlanViewMessage.PressedLeft() },
+            { key: "Enter", message: PlanViewMessage.PressedEnter() },
+            { key: "Escape", message: PlanViewMessage.PressedEscape() },
+            ...(props.at.kind === "plan"
+              ? []
+              : [
+                  { key: "v", message: PlanViewMessage.ToggledLayout() },
+                  { key: "b", message: PlanViewMessage.ToggledBlocked() },
+                  { key: "[", message: PlanViewMessage.SteppedStatus({ by: -1 }) },
+                  { key: "]", message: PlanViewMessage.SteppedStatus({ by: 1 }) },
+                ]),
           ]),
-    ]),
-  ],
+        ],
   view: (h, model) => {
     const props = h.props
     const plan = props.plan

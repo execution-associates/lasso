@@ -11,6 +11,7 @@ const props = (at: Parameters<typeof rowsOf>[0]["at"]) => ({
   now: fixtureNow,
   agents: [],
   bots: [],
+  covered: false,
 })
 const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
   focus: -1,

@@ -5146,6 +5146,12 @@ export const App = Html.component({
               now: model.now,
               agents: planAgents(model),
               bots: planBots(model),
+              covered:
+                model.sheet !== null ||
+                place.kind === "task" ||
+                model.capture.open ||
+                model.palette ||
+                model.help,
             },
             onEmit: {
               OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
