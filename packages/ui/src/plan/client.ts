@@ -8,7 +8,7 @@
 import {
   NeedsMe,
   PlanSnapshot,
-  type TaskStatus,
+  TaskStatus,
   TaskView,
   type PlanSnapshot as Snapshot,
 } from "@lasso/protocol"
@@ -96,21 +96,24 @@ export const getTask = async (
 }
 
 /** What a task's sheet, a row or a card can change. */
-export interface TaskChange {
-  readonly status?: TaskStatus
-  readonly title?: string
-  readonly due?: string | null
-  readonly starred?: boolean
-  readonly me?: boolean
-  readonly owner?: string | null
-  readonly repeat?: string | null
-  readonly notes?: string
-  readonly areaId?: string | null
-  readonly projectId?: string | null
-  readonly milestoneId?: string | null
-  readonly outside?: { readonly who: string; readonly nudgeOn: string | null } | null
-  readonly after?: ReadonlyArray<string>
-}
+export const TaskChange = Schema.Struct({
+  status: Schema.optionalKey(TaskStatus),
+  title: Schema.optionalKey(Schema.String),
+  due: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  starred: Schema.optionalKey(Schema.Boolean),
+  me: Schema.optionalKey(Schema.Boolean),
+  owner: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  repeat: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  notes: Schema.optionalKey(Schema.String),
+  areaId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  milestoneId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  outside: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ who: Schema.String, nudgeOn: Schema.NullOr(Schema.String) })),
+  ),
+  after: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+export type TaskChange = typeof TaskChange.Type
 
 /** The server's word on a write: the sentence it says back. */
 export interface Said {

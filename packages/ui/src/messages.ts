@@ -21,6 +21,8 @@ import { UsageProvider } from "./domain/world.ts"
 import { Appearance, ChatFile } from "./model.ts"
 import { AppRoute } from "./routes.ts"
 import { AnswerFileEvent } from "./now/answerFiles.ts"
+import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
+import { TaskChange } from "./plan/client.ts"
 
 const SeenMarks = Schema.Record(Schema.String, Schema.Number)
 const Kind = Schema.Literals(["git", "scratch", "terminal"])
@@ -71,6 +73,24 @@ export const AppMessage = UiSchema.TaggedEnum({
   SettingsChanged: {
     what: Schema.Literals(["models", "providers", "machines", "projects", "usage", "calendar"]),
   },
+
+  // Plan.
+  LoadedPlan: { plan: PlanSnapshot },
+  FailedPlan: { status: Schema.Number, reason: Schema.String },
+  LoadedNeedsMe: { needsMe: NeedsMe },
+  /** The fleet stream carried a new plan revision: read Plan again if it moved. */
+  ChangedPlanRevision: { revision: Schema.Number },
+  /** A task's sheet, over the page on screen; closed again. */
+  OpenedTask: { id: Schema.String },
+  ClosedTask: {},
+  /** The New task box (⌘E, + › New task, ⌘K's last row), with what was typed. */
+  OpenedCapture: { text: Schema.String },
+  ClosedCapture: {},
+  /** A change to a task from a row, a card or its sheet, on its way to lasso. */
+  ChangedTask: { id: Schema.String, change: TaskChange },
+  /** Lasso took a write to Plan: what it said, and read Plan again. */
+  WrotePlan: { said: Schema.String },
+  FailedPlanWrite: { reason: Schema.String },
 
   // The server, read.
   ChangedFleet: { fleet: Fleet },

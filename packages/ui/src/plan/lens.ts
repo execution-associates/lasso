@@ -430,3 +430,43 @@ export const tasksAt = (
   plan.tasks.filter((task) =>
     at.kind === "project" ? task.projectId === at.id : task.areaId === at.id,
   )
+
+/**
+ * The snapshot with a change shown at once, before lasso has it: the fields
+ * set, closed when done or cancelled, its blocks gone once it is. The next
+ * snapshot replaces it with what lasso works out.
+ */
+export const withChange = (
+  plan: PlanSnapshot,
+  id: string,
+  change: {
+    readonly status?: TaskStatus
+    readonly title?: string
+    readonly due?: string | null
+    readonly starred?: boolean
+    readonly me?: boolean
+    readonly notes?: string
+    readonly repeat?: string | null
+  },
+  nowMs: number,
+): PlanSnapshot => ({
+  ...plan,
+  tasks: plan.tasks.map((task) => {
+    if (task.id !== id) return task
+    const status = change.status ?? task.status
+    const open = isOpen({ status })
+    return {
+      ...task,
+      ...(change.title !== undefined ? { title: change.title } : {}),
+      ...(change.due !== undefined ? { due: change.due } : {}),
+      ...(change.starred !== undefined ? { starred: change.starred } : {}),
+      ...(change.me !== undefined ? { me: change.me } : {}),
+      ...(change.notes !== undefined ? { notes: change.notes } : {}),
+      ...(change.repeat !== undefined ? { repeat: change.repeat } : {}),
+      status,
+      closedAt: open ? null : (task.closedAt ?? nowMs),
+      blocks: open ? task.blocks : [],
+      touchedAt: nowMs,
+    }
+  }),
+})

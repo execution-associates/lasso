@@ -9,6 +9,8 @@ import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
 import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
+import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
+import { Availability } from "./domain/world.ts"
 
 /**
  * An action held for the few seconds its Undo shows, then sent. Until then
@@ -355,6 +357,16 @@ export const AppModel = Schema.Struct({
   /** The themes this page saved lately, as files: their echo from the folder is not news. */
   themeEchoes: Schema.Array(Schema.String),
   importProblems: Schema.Array(Schema.String),
+  /** Plan's snapshot, every lens cut from it; null until read. */
+  plan: Schema.NullOr(PlanSnapshot),
+  /** Whether lasso answers for Plan: unknown until it does, absent on one with no /api/plan. */
+  planState: Availability,
+  /** What Now draws below the asks: the work only the person can do, what is slipping. */
+  needsMe: Schema.NullOr(NeedsMe),
+  /** The task whose sheet is open over the page, by id. */
+  sheet: Schema.NullOr(Schema.String),
+  /** The New task box (⌘E): open or not, the text it opened with, and `n` for a fresh one each time. */
+  capture: Schema.Struct({ open: Schema.Boolean, text: Schema.String, n: Schema.Number }),
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
 })
