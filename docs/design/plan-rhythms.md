@@ -58,7 +58,7 @@ rhythm.
           Newsletter      every Fri  ● ● ● ○ ●        ▲ missed Dec 5         clem
           ● hit · ○ missed · ◌ today, open · ▮ a hit in a week · ▯ a miss · · days still to come
 
- Plan     in its head, right of the title, on every tab (Areas, Upcoming, Blocked, Tasks):
+ Plan     in its head, right of the title, on every tab (Upcoming, Tasks, Areas, Blocked):
           every rhythm, yours and the bots', one compact row each, in columns
           ○ Duolingo          ●●●●●●◌   12-day streak     ○ Workout           ▮▮·   2 of 3
           ○ LinkedIn post clem    ▮··   ■ 1 of 3          – Newsletter clem  ○   ■ missed Dec 11

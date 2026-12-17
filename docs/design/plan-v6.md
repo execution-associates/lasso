@@ -200,7 +200,7 @@ place, and the answer to "where is that one".
 ```
 ┌─ Plan · Tasks ──────────────────────────────────────────────────────────────────────────── ⌘P ─┐
 │  [Areas | Upcoming | Blocked | Tasks]                              [Review the week]  [+ New]  │
-│  Group: Area ▾      Area ▾   Bot ▾   [Me]   [Blocked]   [Due this week]      [List | Board] v  │
+│  Group: Area ▾      Area ▾   Bot ▾   [Me]   [Blocked]   [Due this week]      [Board | List] v  │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │  ▾ EXA  31 · eba                                                   10 in progress · 8 blocked  │
 │     [ ]   Invoice Acme for November      Q4 close               Dec 4   after Reconcile hours  │
@@ -245,7 +245,7 @@ place, and the answer to "where is that one".
 ```
 ┌─ Plan · Tasks ──────────────────────────────────────────────────────────────────────────── ⌘P ─┐
 │  [Areas | Upcoming | Blocked | Tasks]                              [Review the week]  [+ New]  │
-│  Group: Area ▾      Area ▾   Bot ▾   [Me]   [Blocked]   [Due this week]      [List | Board] v  │
+│  Group: Area ▾      Area ▾   Bot ▾   [Me]   [Blocked]   [Due this week]      [Board | List] v  │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │               │ TODO 51                    │ IN PROGRESS 19             │ DONE 7d  │ CANCELLED │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
