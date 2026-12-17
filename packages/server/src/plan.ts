@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import {
-  planRules,
+  type Mark,
   type Area,
   type Project,
   type Task,
@@ -19,9 +19,10 @@ import {
   nextRepeat,
   open,
   plus,
+  projectName,
 } from "./plan-capture.ts"
-import { derive, type PlanData } from "./plan-derive.ts"
-import { weeklyReview } from "./plan-review.ts"
+import { derive, rank, type PlanData } from "./plan-derive.ts"
+import { weeklyReview, midnight, monday } from "./plan-review.ts"
 import type { TaskInput, TaskFilter } from "./api-plan.ts"
 
 const flag = (v: TaskFilter["me"], actual: boolean) =>
@@ -412,38 +413,141 @@ export class PlanStore {
       return { lastReviewedAt: now }
     })
   }
-  brief(bot: string) {
-    return this.write(async (data, now): Promise<Brief> => {
-      const { snapshot, views, slips } = derive(data, now)
-      const carrying = views.filter((t) => open(t) && t.carriedBy === bot)
-      // Sequence numbers break ties when several writes share a millisecond.
-      const freed = await this.db.all<{ task_id: string }>(
-        `SELECT task_id FROM plan_task_events WHERE field='unblocked' AND seq>COALESCE((SELECT seq FROM plan_briefs WHERE bot=?),0)`,
-        bot,
+  botDay(bot: string, projectId?: string) {
+    return this.db.tx(async () => {
+      const { views, snapshot } = await this.read()
+      const start = midnight(snapshot.today)
+      const events = await this.db.all<{ id: string; status: string; added: boolean }>(
+        `SELECT task_id AS id,new_value AS status,old_value='null'::jsonb AS added FROM plan_task_events WHERE field='status' AND at>=? AND actor=?`,
+        start,
+        `bot:${bot}`,
       )
-      await this.db.run(
-        "INSERT INTO plan_briefs VALUES (?,?,(SELECT COALESCE(MAX(seq),0) FROM plan_task_events)) ON CONFLICT(bot) DO UPDATE SET at=excluded.at,seq=excluded.seq",
+      const tasks = views.filter((t) => !projectId || t.projectId === projectId)
+      const matching = (action: string) =>
+        tasks.filter((t) =>
+          events.some((e) => e.id === t.id && (action === "added" ? e.added : e.status === action)),
+        )
+      const asks = await this.db.all<{
+        id: string
+        question: string
+        taskId: string | null
+        at: number
+      }>(
+        `SELECT a.id,a.question,a.task_id AS "taskId",(extract(epoch from a.created_at::timestamptz)*1000)::bigint AS at FROM chat_asks a JOIN chat_bots b ON a.bot_id=b.id WHERE b.name=? AND a.created_at::timestamptz>=?::timestamptz ORDER BY a.created_at`,
         bot,
-        now,
+        new Date(start).toISOString(),
       )
       return {
         bot,
-        covers: [
-          ...snapshot.areas.filter((a) => !a.archived && a.lead === bot),
-          ...snapshot.projects.filter((p) => p.state === "active" && p.lead === bot),
-        ].map((a) => a.name),
-        carrying,
-        unblocked: carrying.filter(
-          (t) => !t.blocks.length && freed.some((f) => f.task_id === t.id),
-        ),
-        blockedOnYou: carrying.filter((t) => t.blocks.some((b) => b.kind === "you")),
-        blockedOutside: carrying.filter((t) => t.outside),
-        hisToDo: carrying.filter((t) => t.me),
-        slipping: slips.filter((s) => s.bot === bot).slice(0, planRules.slippingRows),
-        stale: carrying.filter((t) => t.stale),
-        updatesDue: [],
+        today: snapshot.today,
+        added: matching("added"),
+        started: matching("in_progress"),
+        closed: matching("done"),
+        asks: asks.filter((a) => !projectId || tasks.some((t) => t.id === a.taskId)),
       }
     })
+  }
+  brief(bot: string) {
+    return this.db.tx(async () => this.buildBrief(bot, derive(await this.load(), this.now()), true))
+  }
+  // A scheduled nudge must leave the unread changes for my_brief itself.
+  pendingBriefs() {
+    return this.db.tx(async () => {
+      const result = derive(await this.load(), this.now())
+      const { areas, projects } = result.snapshot
+      const active = new Set(areas.filter((a) => !a.archived).map((a) => a.id))
+      const leads = new Set(
+        [
+          ...areas.filter((a) => !a.archived),
+          ...projects.filter((p) => active.has(p.areaId) && p.state === "active"),
+        ].map((a) => a.lead),
+      )
+      const bots: string[] = []
+      for (const bot of leads) {
+        if (!bot) continue
+        const b = await this.buildBrief(bot, result, false)
+        if (b.unblocked.length || b.slipping.length || b.stale.length || b.updatesDue.length)
+          bots.push(bot)
+      }
+      return bots
+    })
+  }
+  private async buildBrief(
+    bot: string,
+    { snapshot, views, slips }: ReturnType<typeof derive>,
+    consume: boolean,
+  ): Promise<Brief> {
+    const previous = await this.db.get<{
+      seq: number
+      marks: Record<string, Mark>
+      blocked: string[]
+    }>("SELECT seq,marks,blocked FROM plan_briefs WHERE bot=?", bot)
+    const areas = snapshot.areas.filter((a) => !a.archived)
+    const projects = snapshot.projects.filter(
+      (p) => p.state === "active" && areas.some((a) => a.id === p.areaId),
+    )
+    const led = projects.filter((p) => p.ledBy === bot)
+    const carrying = views.filter(
+      (t) =>
+        open(t) &&
+        t.carriedBy === bot &&
+        (!t.areaId || areas.some((a) => a.id === t.areaId)) &&
+        (!t.projectId || projects.some((p) => p.id === t.projectId)),
+    )
+    const freed = await this.db.all<{ task_id: string }>(
+      `SELECT task_id FROM plan_task_events WHERE field='unblocked' AND seq>?`,
+      previous?.seq ?? 0,
+    )
+    const ready = new Set([...(previous?.blocked ?? []), ...freed.map((f) => f.task_id)])
+    const issues = slips.filter((s) => s.bot === bot)
+    // The public list avoids repeating the project's worst task. The lead
+    // also tracks the project mark independently of its individual tasks.
+    for (const p of led)
+      if (p.health.mark !== "on_track" && !issues.some((s) => s.id === p.id)) {
+        issues.push({
+          kind: "project",
+          id: p.id,
+          title: projectName(p),
+          ...p.health,
+          bot,
+          where: areas.find((a) => a.id === p.areaId)!.name,
+        })
+      }
+    const slipping = issues.map((s) =>
+      rank[s.mark] < rank[previous?.marks[s.id] ?? "on_track"] ? { ...s, new: true } : s,
+    )
+    if (consume) {
+      const marks = Object.fromEntries([
+        ...issues.map((s) => [s.id, s.mark]),
+        ...led.map((p) => [p.id, p.health.mark]),
+      ])
+      const blocked = carrying.filter((t) => t.blocks.length).map((t) => t.id)
+      await this.db.run(
+        `INSERT INTO plan_briefs(bot,at,seq,marks,blocked) VALUES (?,?,(SELECT COALESCE(MAX(seq),0) FROM plan_task_events),?,?) ON CONFLICT(bot) DO UPDATE SET at=excluded.at,seq=excluded.seq,marks=excluded.marks,blocked=excluded.blocked`,
+        bot,
+        this.now(),
+        JSON.stringify(marks),
+        JSON.stringify(blocked),
+      )
+    }
+    const week = monday(snapshot.today)
+    return {
+      bot,
+      covers: [...areas, ...projects].filter((a) => a.lead === bot).map((a) => a.name),
+      carrying,
+      unblocked: carrying.filter((t) => !t.blocks.length && ready.has(t.id)),
+      blockedOnYou: carrying.filter((t) => t.blocks.some((b) => b.kind === "you")),
+      blockedOutside: carrying.filter((t) => t.outside),
+      hisToDo: carrying.filter((t) => t.me),
+      slipping,
+      stale: carrying.filter((t) => t.stale),
+      updatesDue:
+        snapshot.today < plus(week, 4)
+          ? []
+          : led
+              .filter((p) => !p.latestUpdate || p.latestUpdate.at < midnight(week))
+              .map((p) => ({ projectId: p.id, name: projectName(p) })),
+    }
   }
   private async put<T extends Area | Project | Milestone>(
     table: "areas" | "projects" | "milestones",

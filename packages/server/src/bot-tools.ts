@@ -29,6 +29,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   needs_me: "open",
   slipping: "open",
   my_brief: "open",
+  get_bot_day: "open",
   add_task: "open",
   update_task: "open",
   update_tasks: "open",

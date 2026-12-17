@@ -305,6 +305,8 @@ const steps: readonly string[] = [
   `ALTER TABLE plan_version ADD COLUMN reviewed_at BIGINT;
    ALTER TABLE plan_updates ADD COLUMN seq BIGINT GENERATED ALWAYS AS IDENTITY;
    CREATE INDEX plan_updates_latest ON plan_updates(project_id,at DESC,seq DESC);`,
+  `ALTER TABLE plan_briefs ADD COLUMN marks JSONB NOT NULL DEFAULT '{}';
+   ALTER TABLE plan_briefs ADD COLUMN blocked JSONB NOT NULL DEFAULT '[]';`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

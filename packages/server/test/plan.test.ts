@@ -26,8 +26,8 @@ async function fixture() {
 test("API, MCP, context, leadership and snapshots", async () => {
   const { store, area, project } = await fixture()
   const actions = planActions(store, () => "/src/web")
-  expect(actionTools(actions)).toHaveLength(19)
-  expect(botTools(actions, "lead")).toHaveLength(18)
+  expect(actionTools(actions)).toHaveLength(20)
+  expect(botTools(actions, "lead")).toHaveLength(19)
   const call = (name: string, args: Record<string, unknown>, principal: string) =>
     gatewayContext.run({ principal, user: "local-owner" }, () =>
       runAction(
@@ -152,4 +152,42 @@ test("review, history, updates and atomic pruning", async () => {
   expect(snapshot.areas[0]?.closedWeeks.at(-1)).toBe(1)
   expect(snapshot.projects[0]?.pace.scope).toBe(1)
   expect(snapshot.totals.todo).toBe(0)
+})
+test("scheduled previews never consume slips, a worse mark is new once, and Friday updates clear", async () => {
+  let now = new Date("2026-12-17T12:00:00").getTime()
+  const store = new PlanStore(await memoryStore(), () => now)
+  stores.push(store)
+  const area = await store.area({ name: "Team", lead: "lead" }, "owner")
+  const project = await store.project({ areaId: area.id, name: "Site" }, "owner")
+  const task = await store.task({ text: "Late", projectId: project.id, due: "today" }, "owner")
+  expect(await store.pendingBriefs()).toEqual([])
+  now += 86400000
+  expect(await store.pendingBriefs()).toEqual(["lead"])
+  const b = await store.brief("lead")
+  expect(b.updatesDue[0]?.projectId).toBe(project.id)
+  expect(b.slipping[0]).toMatchObject({ id: task.id, new: true })
+  expect((await store.brief("lead")).slipping[0]?.new).toBeUndefined()
+  now += 7 * 86400000
+  expect((await store.brief("lead")).slipping[0]).toMatchObject({ new: true, mark: "off_track" })
+  await store.task({ id: task.id, status: "done" }, "bot:lead")
+  await store.postUpdate(project.id, { moved: "Shipped" }, "bot:lead")
+  expect(await store.pendingBriefs()).toEqual([])
+})
+test("bot day follows the actor and includes settled asks", async () => {
+  const { store, project } = await fixture()
+  const task = await store.task({ text: "Review", projectId: project.id }, "bot:clem")
+  await store.task({ text: "Elsewhere" }, "bot:clem")
+  await store.task({ id: task.id, status: "in_progress" }, "bot:clem")
+  const chat = new Store(store.db, { dataDir: "." })
+  const person = await chat.addPerson("Owner"),
+    bot = await chat.addBot("clem")
+  await chat.grant(person.id, bot.name, true)
+  const ask = await chat.ask(bot.id, { question: "Ready?", task: task.id })
+  await chat.askWithdraw(bot.id, { ask_id: ask.ask_id })
+  await store.task({ id: task.id, status: "done" }, "bot:clem")
+  const day = await store.botDay("clem", project.id)
+  expect(day.added.map((t) => t.id)).toEqual([task.id])
+  expect(day.closed[0]?.id).toBe(task.id)
+  expect(day.started[0]?.id).toBe(task.id)
+  expect(day.asks[0]?.id).toBe(ask.ask_id)
 })

@@ -247,6 +247,8 @@ export type PlanSnapshot = typeof PlanSnapshot.Type
 
 /** One row of Now's Slipping list, or of slipping(). */
 export const Slip = Schema.Struct({
+  /** This mark worsened since the carrying bot last read its brief. */
+  new: Schema.optionalKey(Schema.Boolean),
   kind: Schema.Literals(["task", "project", "milestone"]),
   id: Schema.String,
   title: Schema.String,

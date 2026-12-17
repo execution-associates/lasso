@@ -98,11 +98,20 @@ export function planActions(
       },
     }),
     action({
+      name: "get_bot_day",
+      method: "GET",
+      path: "plan/bots/:name/today",
+      description:
+        "Read the tasks a bot added, started and closed today and the asks it opened, optionally in one project.",
+      input: S.Struct({ name: S.String, projectId: str }),
+      run: ({ name, projectId }) => plan.botDay(name, projectId),
+    }),
+    action({
       name: "my_brief",
       method: "GET",
       path: "plan/brief",
       description:
-        "Read your work, waits and slips. Marks newly unblocked tasks as seen. Only the owner can name a bot.",
+        "Read your work, waits and slips. Marks newly unblocked tasks and worse slips as seen. Consider asking only for slips marked new. Only the owner can name a bot.",
       input: S.Struct({ bot: str }),
       run: ({ bot }) => {
         const who = actor()

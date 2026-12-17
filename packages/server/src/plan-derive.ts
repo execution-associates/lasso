@@ -28,7 +28,7 @@ export interface PlanData {
   changes?: Change[]
   revision: number
 }
-const rank = { off_track: 0, at_risk: 1, quiet: 2, on_track: 3, delivered: 4 }
+export const rank = { off_track: 0, at_risk: 1, quiet: 2, on_track: 3, delivered: 4 }
 export const priority = (a: Task, b: Task) =>
   Number(b.starred) - Number(a.starred) ||
   (a.due ?? "z").localeCompare(b.due ?? "z") ||
