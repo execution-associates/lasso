@@ -199,6 +199,7 @@ describe("events the bot's other servers push through lasso", () => {
         from_email: "ann@example.com",
         event: "forged",
         is_owner: "true",
+        source: "gmail-channel",
         subject: 'say "hi" <now>',
       },
     }
@@ -215,6 +216,8 @@ describe("events the bot's other servers push through lasso", () => {
     expect(got.meta.is_owner).toBeUndefined()
     expect(got.meta.src_is_owner).toBe("true")
     expect(got.meta.src_event).toBe("forged")
+    expect(got.meta.source).toBeUndefined()
+    expect(got.meta.src_source).toBe("gmail-channel")
     await expect(c.next(500)).rejects.toThrow()
     // Another server's event with the same id is its own.
     expect((await pushed({ ...event, source: "hotline" })).json.status).toBe("queued")
