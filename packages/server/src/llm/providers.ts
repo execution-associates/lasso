@@ -217,7 +217,7 @@ export async function providerKey(
 
 const availabilityKey = "model_availability"
 
-// The opt-in list once kept under "subagent_providers" is ignored: every provider is on unless listed here.
+// Every provider is on for automatic subagents unless listed here.
 const subagentOffKey = "subagent_providers_off"
 
 async function readSet(db: Db, key: string): Promise<ReadonlySet<string>> {

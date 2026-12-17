@@ -1767,14 +1767,14 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
     }
     await saveProviders(deps.store, [provider])
     // A provider offers its models until it is switched off.
-    const listed = (await tool("list_subagents")).json()
-    expect(listed).toMatchObject({
+    const generated = (await tool("list_subagents")).json()
+    expect(generated).toMatchObject({
       providers: ["pool"],
       subagents: [file.agents[0], { name: "pool-fast", model: "pool/fast", provider: "pool" }],
     })
     const enabled = await http("POST", "subagents/providers", { provider: "pool", on: true })
     expect(enabled.status).toBe(200)
-    expect(enabled.json).toEqual(listed)
+    expect(enabled.json).toEqual(generated)
     expect((await tool("delete_subagent", { name: "pool-fast" })).text).toContain(
       "generated from provider pool",
     )
