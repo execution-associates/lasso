@@ -232,3 +232,25 @@ test("Plan publishes only committed revisions", async () => {
   ).rejects.toThrow("rollback")
   expect(published).toEqual([await plan.revision()])
 })
+test("client groups span areas, and moves preserve prior scope, overdue and closure counts", async () => {
+  let now = new Date("2026-12-01T12:00:00").getTime()
+  const plan = new PlanStore(await memoryStore(), () => now)
+  stores.push(plan)
+  const area = await plan.area({ name: "Team" }, "owner"),
+    other = await plan.area({ name: "Team B" }, "owner")
+  const first = await plan.project({ areaId: area.id, name: "A", client: "Co" }, "owner")
+  const second = await plan.project({ areaId: other.id, name: "B", client: "Co" }, "owner")
+  await plan.project({ areaId: area.id, name: "C" }, "owner")
+  const t = await plan.task({ text: "Ship", due: "today", projectId: first.id }, "owner")
+  now += 14 * 86400000
+  await plan.task({ id: t.id, status: "done", due: null }, "owner")
+  now += 60000
+  await plan.task({ id: t.id, projectId: second.id }, "owner")
+  const { snapshot } = await plan.read(undefined, "client")
+  expect(snapshot.clients).toEqual([{ client: "Co", projectIds: [first.id, second.id] }])
+  const pace = snapshot.projects[0]!.pace
+  expect(pace.overdueWeeks.slice(-2)).toEqual([1, 0])
+  expect(pace.closedWeeks.at(-1)).toBe(1)
+  expect(pace.burnup.map((p) => p.scope)).toEqual([1, 1, 0])
+  expect(snapshot.projects[1]?.pace.done).toBe(1)
+})

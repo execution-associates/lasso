@@ -166,7 +166,9 @@ export const Pace = Schema.Struct({
   /** The date if scope keeps growing; "never" when growth ≥ pace. */
   ifGrows: Schema.NullOr(Schema.String),
   /** The open blocker with over a third of what is left behind it. */
-  heldUpBy: Schema.NullOr(Schema.Struct({ taskId: Schema.String, title: Schema.String, why: Schema.String })),
+  heldUpBy: Schema.NullOr(
+    Schema.Struct({ taskId: Schema.String, title: Schema.String, why: Schema.String }),
+  ),
   /** 8 weeks, oldest first. */
   closedWeeks: Schema.Array(Schema.Number),
   overdueWeeks: Schema.Array(Schema.Number),
@@ -212,7 +214,9 @@ export const ProjectView = Schema.Struct({
   pace: Pace,
   latestUpdate: Schema.NullOr(ProjectUpdate),
   /** The next open task by due date, for the one-line "next:" summary. */
-  next: Schema.NullOr(Schema.Struct({ taskId: Schema.String, title: Schema.String, due: Schema.NullOr(Day) })),
+  next: Schema.NullOr(
+    Schema.Struct({ taskId: Schema.String, title: Schema.String, due: Schema.NullOr(Day) }),
+  ),
 })
 export type ProjectView = typeof ProjectView.Type
 
@@ -242,6 +246,10 @@ export const PlanSnapshot = Schema.Struct({
   closedWeeks: Schema.Array(Schema.Number),
   overdueWeeks: Schema.Array(Schema.Number),
   lastReviewedAt: Schema.NullOr(Schema.Number),
+  /** In the client lens, projects grouped across areas without repeating the project payload. */
+  clients: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ client: Schema.String, projectIds: Schema.Array(Schema.String) })),
+  ),
 })
 export type PlanSnapshot = typeof PlanSnapshot.Type
 
@@ -287,7 +295,9 @@ export const Review = Schema.Struct({
   toRoute: Schema.Array(TaskView),
   prune: Schema.Array(TaskView),
   updates: Schema.Array(ProjectUpdate),
-  nextWeek: Schema.Array(Schema.Struct({ day: Day, text: Schema.String, kind: Schema.String, id: Schema.String })),
+  nextWeek: Schema.Array(
+    Schema.Struct({ day: Day, text: Schema.String, kind: Schema.String, id: Schema.String }),
+  ),
 })
 export type Review = typeof Review.Type
 

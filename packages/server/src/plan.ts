@@ -357,14 +357,14 @@ export class PlanStore {
   task(input: TaskInput, actor: string, repo?: string) {
     return this.write(async (data, now) => {
       const id = await this.change(data, now, input, actor, repo)
-      const old = input.id !== undefined
+      const updating = input.id !== undefined
       const view = byId((await this.read()).views, id)
       const dueText = view.due
         ? `, due ${new Date(view.due).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" })}`
         : ""
       return {
         ...view,
-        said: `${old ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.where}${dueText}. ${view.carriedBy ? `${view.carriedBy} has it` : "To route"}.`,
+        said: `${updating ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.where}${dueText}. ${view.carriedBy ? `${view.carriedBy} has it` : "To route"}.`,
       }
     })
   }
@@ -383,8 +383,10 @@ export class PlanStore {
     return this.write(async (data, now) => {
       const project = byId(derive(data, now).snapshot.projects, id)
       requireLead(actor, project.ledBy)
-      const [moved, next, ...rest] =
-        input.text?.trim().split(/\r?\n+|\s*;\s*|(?<=[.!?])\s+(?=Next:|In the way:)/i) ?? []
+      const text = input.text?.trim() ?? ""
+      const [moved, next, ...rest] = text.split(
+        /[;\n]/.test(text) ? /\r?\n+|\s*;\s*/ : /(?<=[.!?])\s+/,
+      )
       const update: ProjectUpdate = {
         id: newId(),
         projectId: id,

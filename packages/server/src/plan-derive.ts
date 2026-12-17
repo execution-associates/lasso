@@ -283,7 +283,18 @@ export function derive(
       }
     })
     .toSorted((a, b) => rank[a.health.mark] - rank[b.health.mark] || a.position - b.position)
+  const clients = new Map<string, string[]>()
+  if (clientOnly)
+    for (const p of projectViews) {
+      if (!p.client) continue
+      const group = clients.get(p.client) ?? []
+      group.push(p.id)
+      clients.set(p.client, group)
+    }
   const snapshot: PlanSnapshot = {
+    ...(clientOnly
+      ? { clients: Array.from(clients, ([client, projectIds]) => ({ client, projectIds })) }
+      : {}),
     revision,
     today,
     areas: areaViews,

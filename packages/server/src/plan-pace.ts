@@ -51,34 +51,43 @@ export function trends(data: PlanData, today: string, includes: (row: State) => 
     const start = new Date(`${plus(week, -6)}T00:00:00`).getTime()
     const end = new Date(`${plus(week, 1)}T00:00:00`).getTime()
     const closed = new Set<string>()
-    const added = new Set<string>()
     while (cursor < changes.length && changes[cursor]!.at < end) {
-      const { id, field, value, at } = changes[cursor++]!
-      const row: State = rows.get(id) ?? {
-        projectId: null,
-        areaId: null,
-        due: null,
-        status: "todo",
-      }
-      if (field === "status" && value === "done" && row.status !== "done" && at >= start)
+      const { id, at } = changes[cursor]!
+      const before = rows.get(id)
+      let row: State = before ?? { projectId: null, areaId: null, due: null, status: "todo" }
+      // One edit writes successive fields at the same instant. Count a
+      // closure in its destination even when status was recorded first.
+      do {
+        const { field, value } = changes[cursor++]!
+        row = { ...row, [field]: value }
+      } while (changes[cursor]?.id === id && changes[cursor]?.at === at)
+      rows.set(id, row)
+      const p = projects.get(row.projectId ?? "")
+      if (p && i < 4 && before?.projectId !== row.projectId) p.added++
+      if (
+        i <= 7 &&
+        at >= start &&
+        row.status === "done" &&
+        before?.status !== "done" &&
+        !closed.has(id) &&
+        includes(row)
+      ) {
         closed.add(id)
-      if (field === "projectId" && value && row.projectId !== value) added.add(id)
-      rows.set(id, { ...row, [field]: value })
+        for (const s of [total, p, areas.get(row.areaId ?? "")]) if (s) s.closedWeeks[7 - i]!++
+      }
     }
     for (const [id, s] of projects)
       if (starts.get(id)! >= i) s.burnup.push({ week, scope: 0, done: 0 })
-    for (const [id, row] of rows) {
+    for (const row of rows.values()) {
       const p = projects.get(row.projectId ?? "")
       const point = p?.burnup.at(-1)
       if (point && row.status !== "cancelled") {
         point.scope++
         if (row.status === "done") point.done++
       }
-      if (p && i < 4 && added.has(id)) p.added++
       if (i > 7 || !includes(row)) continue
       for (const s of [total, p, areas.get(row.areaId ?? "")]) {
         if (!s) continue
-        if (closed.has(id)) s.closedWeeks[7 - i]!++
         if (row.status !== "done" && row.status !== "cancelled" && row.due && row.due < week)
           s.overdueWeeks[7 - i]!++
       }
