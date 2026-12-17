@@ -113,6 +113,49 @@ function updateSections(text: string) {
     inTheWay: sections.inTheWay.join("\n"),
   }
 }
+const fieldNames: Record<string, string> = {
+  areaId: "area",
+  projectId: "project",
+  milestoneId: "milestone",
+  due: "due day",
+  repeat: "repeat",
+  notes: "notes",
+  owner: "bot",
+  agent: "agent",
+  title: "title",
+}
+/** One line of a task's history, in words: names, not ids. */
+function historyText(
+  snapshot: {
+    areas: readonly Area[]
+    projects: readonly Project[]
+    milestones: readonly Milestone[]
+  },
+  field: string,
+  from: unknown,
+  to: unknown,
+) {
+  const name = fieldNames[field] ?? field
+  if (to === null || to === "") return `Cleared ${name}`
+  if (field === "status") return `Moved to ${String(to).replace("_", " ")}`
+  if (field === "starred") return to ? "Starred" : "Unstarred"
+  if (field === "me") return to ? "Marked as only you can do it" : "No longer only you"
+  if (field === "notes") return "Edited the notes"
+  if (field === "due") return `Due ${String(to)}`
+  if (field === "outside" && typeof to === "object" && "who" in to)
+    return `Waiting on ${String(to.who)}`
+  if (field === "areaId" || field === "projectId" || field === "milestoneId") {
+    const project = snapshot.projects.find((p) => p.id === to)
+    const place =
+      field === "areaId"
+        ? snapshot.areas.find((a) => a.id === to)?.name
+        : field === "projectId"
+          ? project && projectName(project)
+          : snapshot.milestones.find((m) => m.id === to)?.name
+    return `${from === null ? "In" : "Moved to"} ${place ?? `another ${name}`}`
+  }
+  return `Set ${name} to ${typeof to === "object" ? JSON.stringify(to) : String(to)}`
+}
 export class PlanStore {
   constructor(
     readonly db: Db,
@@ -192,7 +235,7 @@ export class PlanStore {
   }
   get(id: string) {
     return this.db.tx(async () => {
-      const { views } = await this.read(),
+      const { views, snapshot } = await this.read(),
         task = findTask(views, id)
       const events = await this.db.all<{
         field: string
@@ -208,15 +251,15 @@ export class PlanStore {
       const history = events.flatMap(({ field, from, to, at, by }) => {
         if (field === "status" && from === null) return [{ at, by, text: `Created as ${to}` }]
         if (field === "unblocked") return [{ at, by, text: "Dependencies cleared" }]
-        if (field === "closedAt" || field === "createdAt") return []
+        if (field === "closedAt" || field === "createdAt" || (from === null && to === null))
+          return []
         if (field === "after" && Array.isArray(to)) {
           const names = to.map((parentId) => titles.get(parentId) ?? "Unknown task")
           return [
             { at, by, text: names.length ? `After ${names.join(", ")}` : "Cleared dependencies" },
           ]
         }
-        const value = typeof to === "object" ? JSON.stringify(to) : String(to)
-        return [{ at, by, text: to === null ? `Cleared ${field}` : `Set ${field} to ${value}` }]
+        return [{ at, by, text: historyText(snapshot, field, from, to) }]
       })
       return {
         ...task,

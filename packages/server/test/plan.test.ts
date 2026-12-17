@@ -339,3 +339,28 @@ test("updates preserve free prose and split only labelled lines", async () => {
     inTheWay: "Approval\n  Still waiting",
   })
 })
+
+test("history names places and says changes in words, never ids or raw values", async () => {
+  const { store, area, project } = await fixture()
+  const task = await store.task({ text: "Draft the brief", areaId: area.id }, "owner")
+  await store.task(
+    { id: task.id, projectId: project.id, starred: true, outside: { who: "Acme" } },
+    "owner",
+  )
+  await store.task({ id: task.id, status: "in_progress", notes: "Long notes" }, "owner")
+  const text = (await store.get(task.id)).history.map((h) => h.text)
+  expect(text).toEqual(
+    expect.arrayContaining([
+      "Created as todo",
+      "In Agency",
+      "In Acme · Portal",
+      "Starred",
+      "Waiting on Acme",
+      "Moved to in progress",
+      "Edited the notes",
+    ]),
+  )
+  expect(text.filter((line) => line.startsWith("Cleared"))).toEqual([])
+  expect(JSON.stringify(text)).not.toContain(area.id)
+  expect(JSON.stringify(text)).not.toContain(project.id)
+})
