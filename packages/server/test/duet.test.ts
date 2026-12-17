@@ -29,7 +29,9 @@ const terminal = (address: string, title: string): Terminal => ({
   createdMs: 0,
 })
 
-const fleet = { terminals: [terminal("t7", "Fix the login page")] } as unknown as Fleet
+const fleet = {
+  terminals: [terminal("t7", "Fix the login page"), terminal("macmini/t7", "Sign the Mac app")],
+} as unknown as Fleet
 
 const row = (id: string, status: string, created: string, title = duetTitle) => ({
   id,
@@ -202,4 +204,14 @@ test("the API's 400 session_inactive also moves to the next live coordinator", a
   const bad = fakeApi({ data: [row("session_a", "running", "2026-12-17T01:00:00Z")] }, [400])
   await expect(runAction(tools(bad.fetchFn).send, { message: "hi" })).rejects.toThrow("HTTP 400")
   expect(bad.seen.filter((one) => one.method === "POST")).toHaveLength(1)
+})
+
+test("an agent on another machine is named by its machine and its own terminal id", async () => {
+  const api = fakeApi({ data: [row("session_a", "running", "2026-12-17T01:00:00Z")] })
+  const answer = await runAction(tools(api.fetchFn).send, {
+    message: "notarized",
+    terminal: "t7",
+    machine: "macmini",
+  })
+  expect(answer).toMatchObject({ from: "Sign the Mac app (lasso macmini/t7)" })
 })

@@ -21,7 +21,7 @@ import { join } from "node:path"
 import { Schema } from "effect"
 import type { Fleet } from "@lasso/protocol"
 import { action, ActionError, type LassoAction } from "./actions.ts"
-import { agentEntry } from "./agents-find.ts"
+import { agentEntry, machineArg } from "./agents-find.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -203,7 +203,7 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
     action({
       name: "send_to_duet",
       description:
-        "Send a message to Stephan's current Duet coordinator (his day-running claude.ai session), found fresh so its rotations do not matter. It arrives as a cross-session message naming you as the sender. Pass your $HC_TERMINAL_ID as terminal so it says who you are. Keep it short: what happened and where the details are.",
+        "Send a message to Stephan's current Duet coordinator (his day-running claude.ai session), found fresh so its rotations do not matter. It arrives as a cross-session message naming you as the sender. Pass your $HC_TERMINAL_ID as terminal (and on another machine, machine) so it says who you are. Keep it short: what happened and where the details are.",
       method: "POST",
       path: "duet/send",
       input: S.Struct({
@@ -213,25 +213,37 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
             description: "Your $HC_TERMINAL_ID (such as t7), so the coordinator knows who sent it.",
           }),
         ),
+        machine: optional(
+          S.String.annotate({
+            description:
+              "On a machine other than lasso's: your machine's name as list_hosts shows it.",
+          }),
+        ),
         from: optional(
           S.String.annotate({
             description: "Who is sending, when you are not a lasso terminal; default: lasso.",
           }),
         ),
       }),
-      aliases: { pane_id: "terminal", text: "message" },
-      run: async ({ message, terminal, from: named }) => {
+      aliases: { pane_id: "terminal", text: "message", host: "machine" },
+      run: async ({ message, terminal, machine, from: named }) => {
         const body = message.trim()
         if (body === "") throw new ActionError("message is required")
         if (body.length > maxMessage) {
           throw new ActionError(`a message to Duet is at most ${maxMessage} characters`)
         }
-        const address = terminal?.trim() || undefined
+        const id = terminal?.trim() || undefined
+        // An agent elsewhere knows itself as t2; lasso lists it as macmini/t2.
+        const on = machineArg(machine)
+        const address = id && on !== null && on !== "" && !id.includes("/") ? `${on}/${id}` : id
         const sender = address
           ? deps.fleet().terminals.find((one) => one.address === address)
           : undefined
         if (address && !sender) {
-          throw new ActionError(`no terminal ${address} in lasso; pass your $HC_TERMINAL_ID`, 404)
+          throw new ActionError(
+            `no terminal ${address} in lasso; pass your $HC_TERMINAL_ID, and on another machine your machine too`,
+            404,
+          )
         }
         // One sender for every agent, so the coordinator can let lasso through once.
         const from = "lasso"
