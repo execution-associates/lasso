@@ -6,8 +6,11 @@
 // design's sample business instead, kept in this page's memory, so the
 // screens can be seen and tried. A built lasso never does.
 import {
+  type Mark,
   NeedsMe,
   PlanSnapshot,
+  ProjectUpdate,
+  Review,
   TaskStatus,
   TaskView,
   type PlanSnapshot as Snapshot,
@@ -15,7 +18,15 @@ import {
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { parseCapture, placeOf } from "./capture.ts"
-import { countsOf, fixtureNeedsMe, fixturePlan } from "./fixtures.ts"
+import {
+  type BotDay,
+  countsOf,
+  fixtureBotDay,
+  fixtureNeedsMe,
+  fixturePlan,
+  fixtureReview,
+  fixtureUpdates,
+} from "./fixtures.ts"
 
 export type Reply<A> =
   | { readonly ok: true; readonly value: A }
@@ -112,17 +123,29 @@ export const TaskChange = Schema.Struct({
     Schema.NullOr(Schema.Struct({ who: Schema.String, nudgeOn: Schema.NullOr(Schema.String) })),
   ),
   after: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The agent working it, by address, once one is started on it. */
+  agent: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type TaskChange = typeof TaskChange.Type
 
 /** The server's word on a write: the sentence it says back. */
 export interface Said {
   readonly said: string
+  /** The task written, when the answer names it. */
+  readonly taskId?: string
 }
 
 const saidOf = (body: unknown): Said => {
-  const said = (body as { readonly said?: unknown } | null)?.said
-  return { said: typeof said === "string" ? said : "" }
+  const answer = body as {
+    readonly said?: unknown
+    readonly task?: { readonly id?: unknown }
+  } | null
+  const said = answer?.said
+  const id = answer?.task?.id
+  return {
+    said: typeof said === "string" ? said : "",
+    ...(typeof id === "string" ? { taskId: id } : {}),
+  }
 }
 
 export const updateTask = async (id: string, change: TaskChange): Promise<Reply<Said>> => {
@@ -146,6 +169,170 @@ export interface NewTask {
 export const addTask = async (task: NewTask): Promise<Reply<Said>> => {
   const got = await decoded(request("POST", "/api/plan/tasks", task), saidOf)
   if (!got.ok && sampleOn(got.status) && sample !== null) return addSample(task)
+  return got
+}
+
+// Pace, updates, the weekly review and a bot's day (P3–4).
+
+const decodeUpdates = Schema.decodeUnknownSync(Schema.Array(ProjectUpdate))
+const decodeReview = Schema.decodeUnknownSync(Review)
+
+/** Updates written in the sample, past what the fixtures carry. */
+let sampleUpdates: ReadonlyArray<ProjectUpdate> = fixtureUpdates
+
+/** A project's written updates, latest first. */
+export const getUpdates = async (
+  projectId: string,
+): Promise<Reply<ReadonlyArray<ProjectUpdate>>> => {
+  const got = await decoded(
+    request("GET", `/api/plan/projects/${encodeURIComponent(projectId)}/updates`),
+    (body) =>
+      decodeUpdates(
+        Array.isArray(body) ? body : ((body as { updates?: unknown })?.updates ?? body),
+      ),
+  )
+  if (!got.ok && sampleOn(got.status))
+    return { ok: true, value: sampleUpdates.filter((one) => one.projectId === projectId) }
+  return got
+}
+
+/** A new update: the mark, then what moved, what is next, what is in the way. */
+export interface NewUpdate {
+  readonly mark?: Mark
+  readonly moved: string
+  readonly next: string
+  readonly inTheWay: string
+}
+
+export const postUpdate = async (projectId: string, update: NewUpdate): Promise<Reply<Said>> => {
+  const got = await decoded(
+    request("POST", `/api/plan/projects/${encodeURIComponent(projectId)}/updates`, update),
+    saidOf,
+  )
+  if (!got.ok && sampleOn(got.status) && sample !== null) {
+    const project = sample.projects.find((one) => one.id === projectId)
+    if (!project) return { ok: false, status: 404, reason: "No such project" }
+    const written: ProjectUpdate = {
+      id: `u-new-${Date.now()}`,
+      projectId,
+      mark: update.mark ?? project.health.mark,
+      moved: update.moved,
+      next: update.next,
+      inTheWay: update.inTheWay,
+      by: "owner",
+      at: Date.now(),
+    }
+    sampleUpdates = [written, ...sampleUpdates]
+    sample = {
+      ...sample,
+      revision: sample.revision + 1,
+      projects: sample.projects.map((one) =>
+        one.id === projectId ? { ...one, latestUpdate: written } : one,
+      ),
+    }
+    sampleChanged()
+    return { ok: true, value: { said: `Posted the update on ${project.name}.` } }
+  }
+  return got
+}
+
+export const getReview = async (): Promise<Reply<Review>> => {
+  const got = await decoded(request("GET", "/api/plan/review"), decodeReview)
+  if (!got.ok && sampleOn(got.status)) {
+    sample ??= fixturePlan()
+    return { ok: true, value: fixtureReview(sample) }
+  }
+  return got
+}
+
+export const markReviewed = async (): Promise<Reply<{ readonly lastReviewedAt: number }>> => {
+  const got = await decoded(request("POST", "/api/plan/review"), (body) => {
+    const at = (body as { lastReviewedAt?: unknown } | null)?.lastReviewedAt
+    return { lastReviewedAt: typeof at === "number" ? at : Date.now() }
+  })
+  if (!got.ok && sampleOn(got.status) && sample !== null) {
+    const now = Date.now()
+    sample = { ...sample, revision: sample.revision + 1, lastReviewedAt: now }
+    sampleChanged()
+    return { ok: true, value: { lastReviewedAt: now } }
+  }
+  return got
+}
+
+/** One change to several tasks: cancel them, keep them 30 days more, give them a day. */
+export const updateTasks = async (
+  ids: ReadonlyArray<string>,
+  change: TaskChange & { readonly keep?: boolean },
+): Promise<Reply<Said>> => {
+  const got = await decoded(request("PATCH", "/api/plan/tasks", { ids, ...change }), (body) => ({
+    said: Array.isArray(body)
+      ? `Changed ${body.length} ${body.length === 1 ? "task" : "tasks"}.`
+      : saidOf(body).said,
+  }))
+  if (!got.ok && sampleOn(got.status) && sample !== null) {
+    const { keep, ...rest } = change
+    const now = Date.now()
+    for (const id of ids) changeSample(id, rest)
+    if (keep === true && sample !== null)
+      sample = {
+        ...sample,
+        tasks: sample.tasks.map((one) =>
+          ids.includes(one.id) ? { ...one, keptAt: now, touchedAt: now, stale: false } : one,
+        ),
+      }
+    return {
+      ok: true,
+      value: { said: `Changed ${ids.length} ${ids.length === 1 ? "task" : "tasks"}.` },
+    }
+  }
+  return got
+}
+
+const decodeBotDay = (body: unknown): BotDay => {
+  const raw = body as Record<string, unknown>
+  const tasks = (key: string) =>
+    Array.isArray(raw?.[key])
+      ? (raw[key] as Array<unknown>).flatMap((one) => {
+          try {
+            return [decodeTask(one)]
+          } catch {
+            return []
+          }
+        })
+      : []
+  const asks = Array.isArray(raw?.asks)
+    ? (raw.asks as Array<Record<string, unknown>>).flatMap((one) =>
+        typeof one?.id === "string"
+          ? [
+              {
+                id: one.id,
+                question: typeof one.question === "string" ? one.question : "",
+                taskId: typeof one.taskId === "string" ? one.taskId : null,
+                at: typeof one.at === "number" ? one.at : Number(one.at ?? 0),
+              },
+            ]
+          : [],
+      )
+    : []
+  return {
+    bot: typeof raw?.bot === "string" ? raw.bot : "",
+    today: typeof raw?.today === "string" ? raw.today : "",
+    added: tasks("added"),
+    started: tasks("started"),
+    closed: tasks("closed"),
+    asks,
+  }
+}
+
+/** What a bot closed, started and added today, and the asks it opened. */
+export const getBotDay = async (bot: string, projectId: string | null): Promise<Reply<BotDay>> => {
+  const query = projectId === null ? "" : `?projectId=${encodeURIComponent(projectId)}`
+  const got = await decoded(
+    request("GET", `/api/plan/bots/${encodeURIComponent(bot)}/today${query}`),
+    decodeBotDay,
+  )
+  if (!got.ok && sampleOn(got.status) && sample !== null)
+    return { ok: true, value: fixtureBotDay(sample, bot, projectId) }
   return got
 }
 
@@ -223,6 +410,7 @@ const addSample = (input: NewTask): Reply<Said> => {
     ok: true,
     value: {
       said: `Added to ${task.where}${bot ? `. ${bot} has it.` : ", to route."}`,
+      taskId: task.id,
     },
   }
 }

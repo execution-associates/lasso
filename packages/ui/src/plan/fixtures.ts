@@ -13,7 +13,9 @@ import type {
   OutsideWait,
   Pace,
   PlanSnapshot,
+  ProjectUpdate,
   ProjectView,
+  Review,
   TaskStatus,
   TaskView,
 } from "@lasso/protocol"
@@ -694,12 +696,69 @@ const pace = (seed: ProjectSeed, tasks: ReadonlyArray<TaskView>): Pace => {
     projected: seed.onPaceFor !== undefined,
     onPaceFor: seed.onPaceFor ?? null,
     ifGrows: seed.id === "portal" ? "2027-02-19" : null,
-    heldUpBy: null,
+    heldUpBy:
+      seed.id === "portal"
+        ? { taskId: "t-sample", title: "Sample data for the charts", why: "Acme, 3d" }
+        : null,
     closedWeeks: seed.closedWeeks ?? [0, 1, 1, 2, 1, 2, 1, 2],
-    overdueWeeks: [0, 0, 0, 1, 0, 0, 0, 0],
-    burnup: [],
+    overdueWeeks: seed.id === "q4" ? [0, 0, 0, 0, 1, 1, 1, 1] : [0, 0, 0, 1, 0, 0, 0, 0],
+    burnup: seed.id === "portal" ? portalBurnup(scope, done) : [],
   }
 }
+
+/** Acme's portal week by week since it began: scope grew 2 a week, done 3 or 4. */
+const portalBurnup = (scope: number, done: number) =>
+  [
+    "2026-10-26",
+    "2026-11-02",
+    "2026-11-09",
+    "2026-11-16",
+    "2026-11-23",
+    "2026-11-30",
+    "2026-12-07",
+    "2026-12-14",
+  ].map((week, index, weeks) => {
+    const back = weeks.length - 1 - index
+    return {
+      week,
+      scope: Math.max(0, scope - back * 2),
+      done: Math.max(0, done - Math.round(back * 3.4)),
+    }
+  })
+
+/** The updates written on the sample's projects, latest first. */
+export const fixtureUpdates: ReadonlyArray<ProjectUpdate> = [
+  {
+    id: "u-portal-2",
+    projectId: "portal",
+    mark: "at_risk",
+    moved: "Billing shipped (11 of 11). Auth is in UAT with Acme.",
+    next: "Reports: usage query Thu, CSV export Fri.",
+    inTheWay: "Reports grew by 4. Acme owes sample data. The layouts need your sign-off.",
+    by: "bot:eba",
+    at: ago(5),
+  },
+  {
+    id: "u-portal-1",
+    projectId: "portal",
+    mark: "on_track",
+    moved: "Auth and accounts done. Billing half way.",
+    next: "Finish billing; start Reports.",
+    inTheWay: "Nothing.",
+    by: "bot:eba",
+    at: ago(12),
+  },
+  {
+    id: "u-launch-1",
+    projectId: "launch",
+    mark: "at_risk",
+    moved: "Email v3 is ready.",
+    next: "Seed list QA, then the send.",
+    inTheWay: "Seed list QA is the last gate and is 2 days late.",
+    by: "bot:stub",
+    at: hoursAgo(5),
+  },
+]
 
 /** The design's business as a snapshot: every area, project, milestone and task. */
 export const fixturePlan = (): PlanSnapshot => {
@@ -810,7 +869,7 @@ export const fixturePlan = (): PlanSnapshot => {
       counts: countsOf(mine),
       doneCount: mine.filter((task) => task.status === "done").length,
       pace: pace(seed, mine),
-      latestUpdate: null,
+      latestUpdate: fixtureUpdates.find((one) => one.projectId === seed.id) ?? null,
       next: next ? { taskId: next.id, title: next.title, due: next.due } : null,
     }
   })
@@ -838,6 +897,88 @@ export const fixturePlan = (): PlanSnapshot => {
     closedWeeks: [17, 19, 18, 22, 19, 23, 21, 23],
     overdueWeeks: [1, 1, 2, 1, 1, 2, 2, 2],
     lastReviewedAt: ago(5),
+    clients: [...new Set(projects.flatMap((one) => (one.client ? [one.client] : [])))]
+      .toSorted()
+      .map((client) => ({
+        client,
+        projectIds: projects.filter((one) => one.client === client).map((one) => one.id),
+      })),
+  }
+}
+
+/** This week's review of the sample business. */
+export const fixtureReview = (plan: PlanSnapshot = fixturePlan()): Review => {
+  const open = plan.tasks.filter(isOpen)
+  return {
+    weekOf: "2026-12-14",
+    lastReviewedAt: plan.lastReviewedAt,
+    delivered: {
+      closed: plan.closedWeeks.at(-1) ?? 0,
+      byArea: plan.areas
+        .map((area) => ({ areaId: area.id, closed: area.closedWeeks.at(-1) ?? 0 }))
+        .filter((one) => one.closed > 0)
+        .toSorted((a, b) => b.closed - a.closed),
+      projects: plan.projects.filter((one) => one.state === "delivered"),
+      milestones: plan.milestones.filter((one) => one.id === "m-email"),
+    },
+    slipped: open.filter((task) => task.overdue),
+    stalled: open.filter((task) =>
+      task.blocks.some((block) => block.kind === "outside" && block.since < ago(7)),
+    ),
+    toRoute: open.filter((task) => task.carriedBy === null),
+    prune: open
+      .filter((task) => task.stale || task.touchedAt < ago(18))
+      .toSorted((a, b) => a.touchedAt - b.touchedAt),
+    updates: fixtureUpdates.filter((one) => one.at > ago(1)),
+    nextWeek: [
+      {
+        day: "2026-12-19",
+        text: "Northwind's target date passes: move it?",
+        kind: "project",
+        id: "migration",
+      },
+      { day: "2026-12-23", text: "Reports milestone, 8 left", kind: "milestone", id: "m-reports" },
+      { day: "2026-12-25", text: "Ticket 500 launch", kind: "project", id: "launch" },
+    ],
+  }
+}
+
+/** What a bot did today, as get_bot_day answers. */
+export interface BotDay {
+  readonly bot: string
+  readonly today: string
+  readonly added: ReadonlyArray<TaskView>
+  readonly started: ReadonlyArray<TaskView>
+  readonly closed: ReadonlyArray<TaskView>
+  readonly asks: ReadonlyArray<{
+    readonly id: string
+    readonly question: string
+    readonly taskId: string | null
+    readonly at: number
+  }>
+}
+
+export const fixtureBotDay = (
+  plan: PlanSnapshot,
+  bot: string,
+  projectId: string | null,
+): BotDay => {
+  const mine = plan.tasks.filter(
+    (task) => task.carriedBy === bot && (projectId === null || task.projectId === projectId),
+  )
+  return {
+    bot,
+    today: plan.today,
+    added: [],
+    started: mine.filter((task) => task.status === "in_progress").slice(0, 1),
+    closed: mine.filter((task) => task.status === "done").slice(0, 2),
+    asks: mine.flatMap((task) =>
+      task.blocks.flatMap((block) =>
+        block.kind === "you" && block.since > ago(1)
+          ? [{ id: block.askId, question: block.question, taskId: task.id, at: block.since }]
+          : [],
+      ),
+    ),
   }
 }
 
