@@ -38,14 +38,14 @@ const filters = S.Struct({
   me: flag,
 })
 export type TaskFilter = typeof filters.Type
-const area = {
+const areaFields = {
   aliases: strings,
   lead: nullable,
   repos: strings,
   position: opt(S.Number),
   archived: opt(S.Boolean),
 }
-const project = {
+const projectFields = {
   client: nullable,
   target: nullable,
   lead: nullable,
@@ -180,7 +180,7 @@ export function planActions(
       path: "plan/projects/:id/updates",
       strict: true,
       description:
-        "Write a project update as owner or lead. Provide moved, next and inTheWay, or three lines of text. Mark defaults to project health.",
+        "Write a project update as owner or lead. Provide moved, next and inTheWay, or text with lines labelled Moved:, Next:, In the way:. Unlabelled text stays in moved. Mark defaults to project health.",
       input: S.Struct({
         id: S.String,
         mark: opt(Mark),
@@ -213,7 +213,7 @@ export function planActions(
       method: "GET",
       path: "plan/tasks",
       description:
-        "Find work by area, project, bot, status, blocker, due day, stale or needing you in person.",
+        "Find open work by area, project, bot, blocker, due day, stale or needing you in person. Set status to include only that status, including done or cancelled.",
       input: filters,
       run: (input) => plan.list(input),
     }),
@@ -223,7 +223,7 @@ export function planActions(
       path: "plan/areas",
       description:
         "Create an ongoing business area and optionally name its lead bot, aliases and repositories.",
-      input: S.Struct({ ...area, name: S.String }),
+      input: S.Struct({ ...areaFields, name: S.String }),
       run: (i) => plan.area(i, actor()),
     }),
     action({
@@ -231,7 +231,7 @@ export function planActions(
       method: "PATCH",
       path: "plan/areas/:id",
       description: "Rename an area, change its lead, aliases or repositories, or archive it.",
-      input: S.Struct({ ...area, id: S.String, name: str }),
+      input: S.Struct({ ...areaFields, id: S.String, name: str }),
       run: (i) => plan.area(i, actor()),
     }),
     action({
@@ -239,25 +239,33 @@ export function planActions(
       method: "POST",
       path: "plan/projects",
       description:
-        "Create a deliverable in an area with optional client, target day, lead bot and repositories.",
-      input: S.Struct({ ...project, name: S.String, areaId: S.String }),
-      run: (i) => plan.project(i, actor()),
+        "Create a deliverable. Supply area by name or alias, or areaId by id. Client, target day, lead and repositories are optional.",
+      input: S.Struct({ ...projectFields, name: S.String, areaId: str, area: str }),
+      run: ({ area, areaId, ...fields }) => {
+        if (area !== undefined && areaId !== undefined)
+          throw new ActionError("Give either area or areaId")
+        return plan.project({ ...fields, areaId: areaId ?? area ?? "" }, actor())
+      },
     }),
     action({
       name: "update_project",
       method: "PATCH",
       path: "plan/projects/:id",
       description: "Change a project or mark it delivered, cancelled or active.",
-      input: S.Struct({ ...project, name: str, id: S.String }),
+      input: S.Struct({ ...projectFields, name: str, id: S.String }),
       run: (i) => plan.project(i, actor()),
     }),
     action({
       name: "add_milestone",
       method: "POST",
       path: "plan/milestones",
-      description: "Add a dated checkpoint to a project.",
-      input: S.Struct({ ...milestone, name: S.String, projectId: S.String }),
-      run: (i) => plan.milestone(i, actor()),
+      description: "Add a dated checkpoint. Supply project by name or words, or projectId by id.",
+      input: S.Struct({ ...milestone, name: S.String, projectId: str, project: str }),
+      run: ({ project, projectId, ...fields }) => {
+        if (project !== undefined && projectId !== undefined)
+          throw new ActionError("Give either project or projectId")
+        return plan.milestone({ ...fields, projectId: projectId ?? project ?? "" }, actor())
+      },
     }),
     action({
       name: "update_milestone",

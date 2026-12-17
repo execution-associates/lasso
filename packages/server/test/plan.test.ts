@@ -254,3 +254,88 @@ test("client groups span areas, and moves preserve prior scope, overdue and clos
   expect(pace.burnup.map((p) => p.scope)).toEqual([1, 1, 0])
   expect(snapshot.projects[1]?.pace.done).toBe(1)
 })
+
+test("due filters show open work by default and honor explicit closed statuses", async () => {
+  const { store } = await fixture()
+  for (const status of ["todo", "in_progress", "done", "cancelled"] as const) {
+    await store.task({ text: "Dated", due: "today", status }, "owner")
+    await store.task({ text: "Undated", status }, "owner")
+  }
+  expect(await store.list({})).toHaveLength(4)
+  for (const due of ["today", "week", "none"] as const) {
+    expect((await store.list({ due })).map((t) => t.status).toSorted()).toEqual([
+      "in_progress",
+      "todo",
+    ])
+    for (const status of ["done", "cancelled"] as const)
+      expect((await store.list({ due, status })).map((t) => t.status)).toEqual([status])
+  }
+})
+
+test("spoken confirmations include other years and in-person preparation, dependency history uses titles", async () => {
+  const store = new PlanStore(await memoryStore(), () => new Date("2026-12-17T12:00:00").getTime())
+  stores.push(store)
+  const first = await store.task({ text: "Gather notes today" }, "owner")
+  expect(first.said).not.toContain("2026")
+  const second = await store.task({ text: "Sign dec 4 @me @eba", after: first.id }, "owner")
+  expect(second.due).toBe("2027-12-04")
+  expect(second.said).toContain("Saturday, Dec 4, 2027")
+  expect(second.said).toMatch(/marked as yours.*eba gets it ready/i)
+  await store.task({ id: second.id, after: [] }, "owner")
+  const { history } = await store.get(second.id)
+  expect(history.map((h) => h.text)).toContain("After Gather notes")
+  expect(history.map((h) => h.text)).toContain("Cleared dependencies")
+  expect(JSON.stringify(history)).not.toContain(first.id)
+})
+
+test("create projects and milestones by name or alias and refuse ambiguous parents", async () => {
+  const { store, area, project } = await fixture()
+  const actions = planActions(store)
+  const call = (name: string, args: Record<string, unknown>) =>
+    runAction(
+      actions.find((a) => a.name === name)!,
+      args,
+    )
+  expect(await call("add_project", { name: "Shop", client: "Acme", area: "exa" })).toMatchObject({
+    areaId: area.id,
+  })
+  expect(await call("add_project", { name: "New", areaId: "Agency" })).toMatchObject({
+    areaId: area.id,
+  })
+  expect(await call("add_milestone", { name: "Review", project: "EXA portal" })).toMatchObject({
+    projectId: project.id,
+  })
+  expect(await call("add_milestone", { name: "Launch", projectId: "Portal" })).toMatchObject({
+    projectId: project.id,
+  })
+  await expect(call("add_milestone", { name: "Beta", project: "Acme" })).rejects.toThrow(
+    /Portal.*Shop|Shop.*Portal/,
+  )
+  await store.area({ name: "Other", aliases: ["exa"] }, "owner")
+  await expect(call("add_project", { name: "New", area: "EXA" })).rejects.toThrow(
+    /Other.*Agency|Agency.*Other/,
+  )
+})
+
+test("updates preserve free prose and split only labelled lines", async () => {
+  const { store, project } = await fixture()
+  const text = "Shipped beta; waiting for approval.\nWe need a signature."
+  expect(await store.postUpdate(project.id, { text }, "owner")).toMatchObject({
+    moved: text,
+    next: "",
+    inTheWay: "",
+  })
+  expect(
+    await store.postUpdate(
+      project.id,
+      {
+        text: "Moved: Shipped; QA complete\r\nIn the way: Approval\r\n  Still waiting\r\nNEXT: Release",
+      },
+      "owner",
+    ),
+  ).toMatchObject({
+    moved: "Shipped; QA complete",
+    next: "Release",
+    inTheWay: "Approval\n  Still waiting",
+  })
+})

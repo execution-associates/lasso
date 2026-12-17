@@ -94,6 +94,25 @@ function dependencies(tasks: Task[], id: string, raw: string | readonly string[]
   }
   return after
 }
+// Only explicit line labels start a new section. Ordinary prose, including
+// punctuation and line breaks, stays together in the current section.
+function updateSections(text: string) {
+  const sections = { moved: [] as string[], next: [] as string[], inTheWay: [] as string[] }
+  let key: keyof typeof sections = "moved"
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*(moved|next|in the way)\s*:\s*/i.exec(line)
+    if (match) {
+      const label = match[1]!.toLowerCase()
+      key = label === "moved" ? "moved" : label === "next" ? "next" : "inTheWay"
+    }
+    sections[key].push(line.slice(match?.[0].length ?? 0))
+  }
+  return {
+    moved: sections.moved.join("\n"),
+    next: sections.next.join("\n"),
+    inTheWay: sections.inTheWay.join("\n"),
+  }
+}
 export class PlanStore {
   constructor(
     readonly db: Db,
@@ -156,7 +175,7 @@ export class PlanStore {
         (!where ||
           (t.areaId === where.areaId && (!where.projectId || t.projectId === where.projectId))) &&
         (!filter.owner || t.carriedBy === filter.owner.replace(/^@/, "")) &&
-        (!filter.status || filter.status === t.status) &&
+        (filter.status ? filter.status === t.status : open(t)) &&
         flag(filter.me, t.me) &&
         flag(filter.stale, t.stale) &&
         (!filter.blocked ||
@@ -185,10 +204,17 @@ export class PlanStore {
         'SELECT field,old_value AS "from",new_value AS "to",at,actor AS "by" FROM plan_task_events WHERE task_id=? ORDER BY seq',
         task.id,
       )
+      const titles = new Map(views.map((t) => [t.id, t.title]))
       const history = events.flatMap(({ field, from, to, at, by }) => {
         if (field === "status" && from === null) return [{ at, by, text: `Created as ${to}` }]
         if (field === "unblocked") return [{ at, by, text: "Dependencies cleared" }]
         if (field === "closedAt" || field === "createdAt") return []
+        if (field === "after" && Array.isArray(to)) {
+          const names = to.map((parentId) => titles.get(parentId) ?? "Unknown task")
+          return [
+            { at, by, text: names.length ? `After ${names.join(", ")}` : "Cleared dependencies" },
+          ]
+        }
         const value = typeof to === "object" ? JSON.stringify(to) : String(to)
         return [{ at, by, text: to === null ? `Cleared ${field}` : `Set ${field} to ${value}` }]
       })
@@ -241,7 +267,9 @@ export class PlanStore {
       await this.db.run("INSERT INTO plan_task_after VALUES (?,?)", task.id, predecessor)
     for (const key of Object.keys(task) as (keyof Task)[])
       if (
-        (old || ["status", "projectId", "areaId", "due"].includes(key)) &&
+        (old ||
+          ["status", "projectId", "areaId", "due"].includes(key) ||
+          (key === "after" && task.after.length > 0)) &&
         key !== "touchedAt" &&
         JSON.stringify(task[key]) !== JSON.stringify(old?.[key])
       )
@@ -360,11 +388,16 @@ export class PlanStore {
       const updating = input.id !== undefined
       const view = byId((await this.read()).views, id)
       const dueText = view.due
-        ? `, due ${new Date(view.due).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" })}`
+        ? `, due ${new Date(view.due).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric", ...(view.due.slice(0, 4) !== localDay(now).slice(0, 4) ? { year: "numeric" } : {}) })}`
         : ""
+      const handoff = view.me
+        ? `Marked as yours. ${view.carriedBy ? `${view.carriedBy} gets it ready` : "To route"}`
+        : view.carriedBy
+          ? `${view.carriedBy} has it`
+          : "To route"
       return {
         ...view,
-        said: `${updating ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.where}${dueText}. ${view.carriedBy ? `${view.carriedBy} has it` : "To route"}.`,
+        said: `${updating ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.where}${dueText}. ${handoff}.`,
       }
     })
   }
@@ -383,17 +416,14 @@ export class PlanStore {
     return this.write(async (data, now) => {
       const project = byId(derive(data, now).snapshot.projects, id)
       requireLead(actor, project.ledBy)
-      const text = input.text?.trim() ?? ""
-      const [moved, next, ...rest] = text.split(
-        /[;\n]/.test(text) ? /\r?\n+|\s*;\s*/ : /(?<=[.!?])\s+/,
-      )
+      const sections = updateSections(input.text ?? "")
       const update: ProjectUpdate = {
         id: newId(),
         projectId: id,
         mark: input.mark ?? project.health.mark,
-        moved: (input.moved ?? moved ?? "").replace(/^moved:\s*/i, "").trim(),
-        next: (input.next ?? next ?? "").replace(/^next:\s*/i, "").trim(),
-        inTheWay: (input.inTheWay ?? rest.join("\n")).replace(/^in the way:\s*/i, "").trim(),
+        moved: (input.moved ?? sections.moved).trim(),
+        next: (input.next ?? sections.next).trim(),
+        inTheWay: (input.inTheWay ?? sections.inTheWay).trim(),
         by: actor,
         at: now,
       }
@@ -586,7 +616,10 @@ export class PlanStore {
   project(input: Partial<Project>, actor: string) {
     return this.write(async (data, now) => {
       const old = input.id === undefined ? undefined : byId(data.projects, input.id)
-      const area = byId(data.areas, input.areaId ?? old?.areaId ?? "")
+      const query = input.areaId ?? old?.areaId
+      if (!query?.trim()) throw new ActionError("Name an area or give its id")
+      const { areaId } = locate({ areas: data.areas, projects: [] }, query)
+      const area = byId(data.areas, areaId ?? "")
       if (old && old.areaId !== area.id) throw new ActionError("A project stays in its area")
       requireLead(actor, old?.lead ?? area.lead)
       const state = input.state ?? old?.state ?? "active",
@@ -611,7 +644,11 @@ export class PlanStore {
   milestone({ remove, ...input }: Partial<Milestone> & { remove?: boolean }, actor: string) {
     return this.write(async (data, now) => {
       const old = input.id === undefined ? undefined : byId(data.milestones, input.id)
-      const project = byId(data.projects, input.projectId ?? old?.projectId ?? "")
+      const query = input.projectId ?? old?.projectId
+      if (!query?.trim()) throw new ActionError("Name a project or give its id")
+      const { projectId } = locate(data, query)
+      if (!projectId) throw new ActionError(`Name a project within ${query}`)
+      const project = byId(data.projects, projectId)
       if (old && old.projectId !== project.id)
         throw new ActionError("A milestone stays in its project")
       requireLead(actor, project.lead ?? byId(data.areas, project.areaId).lead)
