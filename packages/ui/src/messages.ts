@@ -111,10 +111,22 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedTaskDialog: {},
   SentTaskMessage: { said: Schema.String },
   FailedTaskMessage: { reason: Schema.String },
-  /** A rhythm's open circle, clicked: today's hit logged, or taken back with `undo`. */
-  LoggedRhythm: { id: Schema.String, undo: Schema.Boolean },
-  /** Lasso took a hit: what it said, with an Undo when it was logged (not taken back). */
-  LoggedHit: { id: Schema.String, undo: Schema.Boolean, said: Schema.String },
+  /**
+   * A rhythm's open circle, clicked: today's hit logged, or taken back with
+   * `undo`; with `day`, a past day's, from its strip or its menu.
+   */
+  LoggedRhythm: { id: Schema.String, undo: Schema.Boolean, day: Schema.optionalKey(Schema.String) },
+  /** Lasso took a hit: what it said, with an Undo (always for a past day; today's only when logged). */
+  LoggedHit: {
+    id: Schema.String,
+    undo: Schema.Boolean,
+    said: Schema.String,
+    day: Schema.optionalKey(Schema.String),
+  },
+  /** A rhythm row's right click, long press or ⋯: its menu, at that point. */
+  OpenedRhythmMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** Plan opened the Edit… a rhythm's menu asked for. */
+  StartedEditRhythm: {},
   /** Lasso took a write to Plan: what it said, and read Plan again. */
   WrotePlan: { said: Schema.String },
   FailedPlanWrite: { reason: Schema.String },

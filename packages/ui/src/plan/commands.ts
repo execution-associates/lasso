@@ -7,7 +7,9 @@ import {
   getNeedsMe,
   getPlan,
   logHit,
+  RhythmChange,
   sendToDuet,
+  updateRhythm,
   TaskChange,
   updateTask,
   updateTasks,
@@ -46,12 +48,33 @@ export const PatchTask = Command.make(
 /** Today's hit on a rhythm, or taken back. */
 export const LogHit = Command.make(
   "plan/LogHit",
-  { args: { id: Schema.String, undo: Schema.Boolean } },
-  ({ id, undo }) =>
+  { args: { id: Schema.String, undo: Schema.Boolean, day: Schema.optionalKey(Schema.String) } },
+  ({ id, undo, day }) =>
     Effect.promise(async () => {
-      const got = await logHit(id, undo ? { undo } : {})
+      const got = await logHit(id, {
+        ...(undo ? { undo } : {}),
+        ...(day === undefined ? {} : { day }),
+      })
       return got.ok
-        ? AppMessage.LoggedHit({ id, undo, said: got.value.said })
+        ? AppMessage.LoggedHit({
+            id,
+            undo,
+            said: day === undefined ? got.value.said : "",
+            ...(day === undefined ? {} : { day }),
+          })
+        : AppMessage.FailedPlanWrite({ reason: got.reason })
+    }),
+)
+
+/** A rhythm paused, counted again or archived from its menu. */
+export const ChangeRhythm = Command.make(
+  "plan/ChangeRhythm",
+  { args: { id: Schema.String, change: RhythmChange } },
+  ({ id, change }) =>
+    Effect.promise(async () => {
+      const got = await updateRhythm(id, change)
+      return got.ok
+        ? AppMessage.WrotePlan({ said: got.value.said })
         : AppMessage.FailedPlanWrite({ reason: got.reason })
     }),
 )

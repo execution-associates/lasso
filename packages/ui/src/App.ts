@@ -269,13 +269,23 @@ import {
 import {
   LoadNeedsMe,
   LoadPlan,
+  ChangeRhythm,
   LogHit,
   PatchTask,
   PatchTasks,
   SendToDuet,
   SettleTask,
 } from "./plan/commands.ts"
-import { withHit } from "./plan/rhythms.ts"
+import { withHitOn } from "./plan/rhythms.ts"
+import {
+  messageAboutRhythm,
+  pastDaysOf,
+  pastHitWords,
+  rhythmMenuChoice,
+  rhythmMenuItems,
+  rhythmMenuPages,
+  type RhythmMenuPage,
+} from "./plan/rhythmActions.ts"
 import { planRevisions, showingSample, type TaskChange } from "./plan/client.ts"
 import {
   carrierOf,
@@ -289,7 +299,7 @@ import {
   type TaskMenuPage,
 } from "./plan/taskActions.ts"
 import { isOpen, projectName, withChange } from "./plan/lens.ts"
-import { dayLabel } from "./plan/days.ts"
+import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { ExitedView } from "./agent/Exited.ts"
@@ -365,12 +375,15 @@ const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Comman
  * page is Done's, where it can be resumed. Only once a connected fleet is
  * read, so a live terminal that answers to the link always wins.
  */
-/** Today's hit on a rhythm drawn at once, in the Plan and in what Now draws, before lasso answers. */
-const hitLogged = (model: AppModel, id: string, on: boolean): AppModel => {
+/**
+ * A hit on a rhythm drawn at once, in the Plan and in what Now draws, before
+ * lasso answers: today's, or a past day's with `day`.
+ */
+const hitLogged = (model: AppModel, id: string, on: boolean, day?: string): AppModel => {
   const plan = model.plan
   const today = plan?.today
   const mark = (rhythm: RhythmView) =>
-    rhythm.id === id && today !== undefined ? withHit(rhythm, today, on) : rhythm
+    rhythm.id === id && today !== undefined ? withHitOn(rhythm, day ?? today, today, on) : rhythm
   return {
     ...model,
     plan:
@@ -378,7 +391,9 @@ const hitLogged = (model: AppModel, id: string, on: boolean): AppModel => {
         ? plan
         : { ...plan, rhythms: plan.rhythms.map(mark) },
     needsMe:
-      model.needsMe === null || model.needsMe.rhythmsToday === undefined
+      model.needsMe === null ||
+      model.needsMe.rhythmsToday === undefined ||
+      (day !== undefined && day !== today)
         ? model.needsMe
         : {
             ...model.needsMe,
@@ -874,6 +889,7 @@ const menuItemsOf = (
   const kind = folded ? raw.slice(0, -1) : raw
   const here = placeOf(model.route)
   if (kind === "task") return taskMenuOf(model, id)
+  if (kind === "rhythm") return rhythmMenuOf(model, id)
   if (kind === "new")
     return {
       label: "New",
@@ -1213,6 +1229,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   taskPicks: { ids: [], anchor: null },
   completing: [],
   taskDialog: null,
+  rhythmEdit: null,
 })
 
 /**
@@ -1298,8 +1315,8 @@ const openTaskMenu = (
   menus: model.menus + 1,
 })
 
-/** Who a task's "Message …" reaches: the live agent on it, else its running bot. */
-const taskCarrier = (model: AppModel, task: TaskView) =>
+/** Who a task's (or a rhythm's) "Message …" reaches: the live agent on it, else its running bot. */
+const taskCarrier = (model: AppModel, task: Pick<TaskView, "agent" | "carriedBy">) =>
   carrierOf(
     task,
     model.world.terminals
@@ -1339,6 +1356,54 @@ const taskMenuOf = (model: AppModel, id: string) => {
               .map((area) => ({ id: area.id, name: area.name })),
             bots: model.world.bots.map((bot) => bot.name),
           }),
+  }
+}
+
+/** A rhythm menu's target: `rhythm:<page>|<id>`. It reads the rhythm from the Plan as it draws. */
+const rhythmMenuTarget = (page: RhythmMenuPage, id: string) => `rhythm:${page}|${id}`
+
+const readRhythmTarget = (target: string) => {
+  const [page = "root", id = ""] = target.split("|")
+  return { page: rhythmMenuPages.find((one) => one === page) ?? "root", id }
+}
+
+const openRhythmMenu = (
+  model: AppModel,
+  page: RhythmMenuPage,
+  id: string,
+  at: { readonly x: number; readonly y: number },
+): AppModel => ({
+  ...model,
+  menu: { target: rhythmMenuTarget(page, id), x: at.x, y: at.y, n: model.menus + 1 },
+  menus: model.menus + 1,
+})
+
+/** The day a rhythm began, in Plan's time zone: no hit is marked before it. */
+const rhythmBegan = (plan: PlanSnapshot, rhythm: RhythmView) =>
+  dayOf(rhythm.createdAt, zoneOf(plan))
+
+/** Where a rhythm is drawn to edit: its area's page, or Plan's areas for one with no area. */
+const rhythmRoute = (rhythm: RhythmView): AppRoute =>
+  rhythm.areaId === null ? planRoute() : areaRoute(rhythm.areaId)
+
+const rhythmLink = (rhythm: RhythmView) =>
+  `${globalThis.location?.origin ?? ""}${href(rhythmRoute(rhythm))}`
+
+/** A rhythm's menu: the page it shows, for the rhythm the Plan still has. */
+const rhythmMenuOf = (model: AppModel, target: string) => {
+  const { page, id } = readRhythmTarget(target)
+  const plan = model.plan
+  const rhythm = plan?.rhythms?.find((one) => one.id === id)
+  if (plan === null || rhythm === undefined) return { label: "Rhythm", items: [] }
+  return {
+    label: page === "days" ? `${rhythm.name}: a past day` : rhythm.name,
+    items: rhythmMenuItems({
+      rhythm,
+      page,
+      carrier: taskCarrier(model, { agent: null, carriedBy: rhythm.carriedBy }),
+      today: plan.today,
+      began: rhythmBegan(plan, rhythm),
+    }),
   }
 }
 
@@ -1432,6 +1497,7 @@ export const App = Html.component({
         error?: boolean
         reopen?: string
         unlog?: string
+        rehit?: { id: string; day: string; on: boolean }
         restoreTasks?: ReadonlyArray<{ id: string; change: TaskChange }>
         restoreTheme?: { theme: ThemeDef; light: string; dark: string }
       } = {},
@@ -1445,6 +1511,7 @@ export const App = Html.component({
         error: options.error ?? false,
         ...(options.reopen === undefined ? {} : { reopen: options.reopen }),
         ...(options.unlog === undefined ? {} : { unlog: options.unlog }),
+        ...(options.rehit === undefined ? {} : { rehit: options.rehit }),
         ...(options.restoreTasks === undefined || options.restoreTasks.length === 0
           ? {}
           : { restoreTasks: options.restoreTasks }),
@@ -2276,6 +2343,74 @@ export const App = Html.component({
               })
           }
         }
+        if (kind === "rhythm") {
+          const target = readRhythmTarget(id)
+          const plan = model.plan
+          const rhythm = plan?.rhythms?.find((one) => one.id === target.id)
+          const choice = rhythmMenuChoice(message.id)
+          if (plan === null || rhythm === undefined || choice === null) return $.set(model)
+          const was = $.model.menu ?? { x: 0, y: 0 }
+          switch (choice.kind) {
+            case "page":
+              return $.set(openRhythmMenu(model, choice.page, rhythm.id, was))
+            case "hit": {
+              if (choice.day === null) {
+                const on = choice.on ?? !rhythm.doneToday
+                return $.set(hitLogged(model, rhythm.id, on)).run(
+                  LogHit.make({ id: rhythm.id, undo: !on }),
+                )
+              }
+              const past = pastDaysOf(rhythm, plan.today, rhythmBegan(plan, rhythm)).find(
+                (one) => one.day === choice.day,
+              )
+              if (past === undefined) return $.set(model)
+              return $.set(hitLogged(model, rhythm.id, !past.kept, past.day)).run(
+                LogHit.make({ id: rhythm.id, undo: past.kept, day: past.day }),
+              )
+            }
+            case "message": {
+              const carrier =
+                choice.to === "carrier"
+                  ? taskCarrier(model, { agent: null, carriedBy: rhythm.carriedBy })
+                  : null
+              if (choice.to === "carrier" && carrier === null) return $.set(model)
+              return $.set({
+                ...model,
+                taskDialog: {
+                  kind: "message",
+                  task: "",
+                  about: rhythm.name,
+                  to: carrier === null ? "duet" : "terminal",
+                  address: carrier?.address ?? "",
+                  label: carrier?.label ?? "Duet",
+                  text: messageAboutRhythm(rhythm, rhythmLink(rhythm)),
+                  sending: false,
+                  problem: null,
+                },
+              })
+            }
+            case "change":
+              return $.set(model).run(ChangeRhythm.make({ id: rhythm.id, change: choice.change }))
+            case "copy":
+              return $.set(model).run(
+                CopyText.make({
+                  text: rhythmLink(rhythm),
+                  done: "Copied the rhythm's link.",
+                  fallback: "The clipboard is not available here.",
+                }),
+              )
+            case "edit": {
+              const edit = { ...model, rhythmEdit: { id: rhythm.id, n: model.menus } }
+              // Where its rows draw the form: an area's page, Plan's areas, or the Tasks lens.
+              const place = placeOf(model.route)
+              const inPlace =
+                (place.kind === "area" && place.id === rhythm.areaId) ||
+                (place.kind === "plan" &&
+                  (place.lens === "tasks" || (place.lens === "areas" && rhythm.areaId === null)))
+              return inPlace ? $.set(edit) : $.set(edit).run(go(rhythmRoute(rhythm)))
+            }
+          }
+        }
         if (kind === "new") {
           const closed = { ...model, menu: null }
           if (message.id === "doc") return $.set(closed).run(MakeDoc.make())
@@ -2500,6 +2635,13 @@ export const App = Html.component({
           return $.set({ ...hitLogged(model, unlog, false), notice: null }).run(
             LogHit.make({ id: unlog, undo: true }),
           )
+        // A past day marked from a strip or a menu: marked back the other way.
+        const rehit = model.notice?.rehit
+        if (rehit !== undefined)
+          return $.set({
+            ...hitLogged(model, rehit.id, rehit.on, rehit.day),
+            notice: null,
+          }).run(LogHit.make({ id: rehit.id, undo: !rehit.on, day: rehit.day }))
         // A deleted theme: written back as the appearance saves, with the schemes it was used for.
         const restore = model.notice?.restoreTheme
         if (restore !== undefined) {
@@ -2613,6 +2755,10 @@ export const App = Html.component({
       }
       case "PickedTasks":
         return $.set({ ...model, taskPicks: { ids: message.ids, anchor: message.anchor } })
+      case "StartedEditRhythm":
+        return $.set({ ...model, rhythmEdit: null })
+      case "OpenedRhythmMenu":
+        return $.set(openRhythmMenu(model, "root", message.id, message))
       case "OpenedTaskMenu": {
         const picked = model.taskPicks.ids.includes(message.id)
         return $.set(
@@ -2685,11 +2831,30 @@ export const App = Html.component({
           ? $.set({ ...model, taskDialog: { ...dialog, sending: false, problem: message.reason } })
           : $.set(notice(model, message.reason, { error: true }))
       }
-      case "LoggedRhythm":
-        return $.set(hitLogged(model, message.id, !message.undo)).run(
-          LogHit.make({ id: message.id, undo: message.undo }),
+      case "LoggedRhythm": {
+        const day = message.day === model.plan?.today ? undefined : message.day
+        return $.set(hitLogged(model, message.id, !message.undo, day)).run(
+          LogHit.make({
+            id: message.id,
+            undo: message.undo,
+            ...(day === undefined ? {} : { day }),
+          }),
         )
+      }
       case "LoggedHit": {
+        if (message.day !== undefined) {
+          const rhythm = model.plan?.rhythms?.find((one) => one.id === message.id)
+          const said =
+            rhythm === undefined
+              ? message.undo
+                ? "Took that day back."
+                : "Logged that day."
+              : pastHitWords(rhythm, message.day, !message.undo)
+          const next = notice(model, said, {
+            rehit: { id: message.id, day: message.day, on: message.undo },
+          })
+          return $.set(next).run(LoadPlan.make()).run(LoadNeedsMe.make())
+        }
         const said =
           message.said !== "" ? message.said : message.undo ? "Took that back." : "Logged."
         const next = notice(model, said, message.undo ? {} : { unlog: message.id })
@@ -5592,6 +5757,7 @@ export const App = Html.component({
               bots: planBots(model),
               picks: model.taskPicks,
               completing: model.completing,
+              editRhythm: model.rhythmEdit,
               covered:
                 model.taskDialog !== null ||
                 model.sheet !== null ||
@@ -5606,7 +5772,10 @@ export const App = Html.component({
               OpenedCapture: () => AppMessage.OpenedCapture({ text: "" }),
               Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
               Failed: ({ reason }) => AppMessage.FailedPlanWrite({ reason }),
-              LoggedRhythm: ({ id, undo }) => AppMessage.LoggedRhythm({ id, undo }),
+              LoggedRhythm: ({ id, undo, day }) =>
+                AppMessage.LoggedRhythm({ id, undo, ...(day === undefined ? {} : { day }) }),
+              OpenedRhythmMenu: ({ id, x, y }) => AppMessage.OpenedRhythmMenu({ id, x, y }),
+              StartedEditRhythm: () => AppMessage.StartedEditRhythm(),
               CompletedTask: ({ id }) => AppMessage.CompletedTask({ id }),
               PickedTasks: ({ ids, anchor }) => AppMessage.PickedTasks({ ids, anchor }),
               OpenedTaskMenu: ({ id, x, y }) => AppMessage.OpenedTaskMenu({ id, x, y }),
@@ -5633,6 +5802,7 @@ export const App = Html.component({
               Wrote: ({ said }) => AppMessage.WrotePlan({ said }),
               Failed: ({ reason }) => AppMessage.FailedPlanWrite({ reason }),
               OpenedTaskMenu: ({ id, x, y }) => AppMessage.OpenedTaskMenu({ id, x, y }),
+              OpenedRhythmMenu: ({ id, x, y }) => AppMessage.OpenedRhythmMenu({ id, x, y }),
             },
           })
       }
@@ -5739,6 +5909,7 @@ export const App = Html.component({
                                 .children("Open"),
                             (model.notice.reopen !== undefined ||
                               model.notice.unlog !== undefined ||
+                              model.notice.rehit !== undefined ||
                               model.notice.restoreTasks !== undefined ||
                               model.notice.restoreTheme !== undefined ||
                               model.notice.undo.some(

@@ -30,7 +30,7 @@ import {
   fixtureUpdates,
 } from "./fixtures.ts"
 import { addDays } from "./days.ts"
-import { cadenceDayOf, cadenceWord, hitWords, mondayOf, parseEvery, withHit } from "./rhythms.ts"
+import { cadenceDayOf, cadenceWord, hitWords, mondayOf, parseEvery, withHitOn } from "./rhythms.ts"
 
 export type Reply<A> =
   | { readonly ok: true; readonly value: A }
@@ -439,7 +439,8 @@ export const logHit = async (
       }
     },
   )
-  if (!got.ok && sampleOn(got.status) && sample !== null) return logSampleHit(id, hit.undo === true)
+  if (!got.ok && sampleOn(got.status) && sample !== null)
+    return logSampleHit(id, hit.undo === true, hit.day)
   return got
 }
 
@@ -448,11 +449,14 @@ export const logHit = async (
 const logSampleHit = (
   id: string,
   undo: boolean,
+  day?: string,
 ): Reply<{ readonly rhythm: RhythmView; readonly said: string }> => {
   const plan = sample!
   const rhythm = plan.rhythms?.find((one) => one.id === id)
   if (!rhythm) return { ok: false, status: 404, reason: "No such rhythm" }
-  const after = withHit(rhythm, plan.today, !undo)
+  if (day !== undefined && day > plan.today)
+    return { ok: false, status: 400, reason: "A hit cannot be in the future." }
+  const after = withHitOn(rhythm, day ?? plan.today, plan.today, !undo)
   sample = {
     ...plan,
     revision: plan.revision + 1,

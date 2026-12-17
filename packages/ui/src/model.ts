@@ -35,6 +35,10 @@ export const Notice = Schema.Struct({
   reopen: Schema.optionalKey(Schema.String),
   /** A rhythm whose hit today its Undo takes back. */
   unlog: Schema.optionalKey(Schema.String),
+  /** A past day's hit just marked (`on`) or taken back: its Undo marks it back the other way. */
+  rehit: Schema.optionalKey(
+    Schema.Struct({ id: Schema.String, day: Schema.String, on: Schema.Boolean }),
+  ),
   /** Tasks just changed from a row, its menu or the bar of picked ones: each one's change back. */
   restoreTasks: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChange })),
@@ -117,6 +121,8 @@ export const TaskDialog = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("message"),
     task: Schema.String,
+    /** What it is about, when that is not a task (a rhythm's name). */
+    about: Schema.optionalKey(Schema.String),
     /** Duet, or the terminal of the bot or agent carrying it. */
     to: Schema.Literals(["duet", "terminal"]),
     address: Schema.String,
@@ -413,6 +419,8 @@ export const AppModel = Schema.Struct({
   /** Tasks whose ring was just pressed: drawn done for a moment before lasso is told. */
   completing: Schema.Array(Schema.String),
   taskDialog: Schema.NullOr(TaskDialog),
+  /** A rhythm's Edit… chosen from its menu: Plan opens its form in place, then says so. */
+  rhythmEdit: Schema.NullOr(Schema.Struct({ id: Schema.String, n: Schema.Number })),
 })
 export type AppModel = typeof AppModel.Type
 

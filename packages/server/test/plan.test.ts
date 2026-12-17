@@ -722,6 +722,26 @@ test("Plan rhythms share routes and tools, keep hits idempotent and do not count
   expect(await call("list_rhythms", { area: area.id })).toEqual([])
 })
 
+test("a past day's hit is logged and taken back by day, and a future day is refused", async () => {
+  const { store } = await fixture()
+  const now = new Date("2026-12-17T12:00:00").getTime()
+  const plan = new PlanStore(store.db, () => now)
+  const added = await plan.rhythm({ name: "Duolingo", area: "EXA", every: "daily" }, "owner")
+  const days = (got: { rhythm: { days: ReadonlyArray<{ day: string; state: string }> } }) =>
+    Object.fromEntries(got.rhythm.days.map((one) => [one.day, one.state]))
+  const kept = await plan.logHit({ rhythm: added.id, day: "2026-12-12" }, "owner")
+  expect(days(kept)["2026-12-12"]).toBe("hit")
+  expect(kept.rhythm.doneToday).toBe(false)
+  const back = await plan.logHit({ rhythm: added.id, day: "2026-12-12", undo: true }, "owner")
+  expect(days(back)["2026-12-12"]).not.toBe("hit")
+  await expect(plan.logHit({ rhythm: added.id, day: "2026-12-18" }, "owner")).rejects.toThrow(
+    "future",
+  )
+  await expect(
+    plan.logHit({ rhythm: added.id, day: "2026-12-18", undo: true }, "owner"),
+  ).rejects.toThrow("future")
+})
+
 test("private rhythms resolve only within caller visibility and revoke named owners atomically", async () => {
   const { store, area } = await fixture()
   const task = await store.task({ text: "First", areaId: area.id, owner: "coach" }, "owner")

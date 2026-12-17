@@ -24,6 +24,8 @@ export const ReviewMessage = UiSchema.TaggedEnum({
   Focused: { index: Schema.Number, pointer: Schema.Boolean },
   LeftRow: { key: Schema.String },
   OpenedRowMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** A rhythm row's right click or long press. */
+  OpenedRhythmRowMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
   Pressed: { digit: Schema.Number },
   PressedEnter: {},
   Acted: { section: Schema.String, id: Schema.String, digit: Schema.Number },
@@ -39,6 +41,8 @@ export const ReviewEvents = UiSchema.TaggedEnum({
   ChangedTask: { id: Schema.String, change: TaskChange },
   /** A row's right click or long press: the task's menu, drawn by the App. */
   OpenedTaskMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** A rhythm row's right click or long press: its menu, drawn by the App. */
+  OpenedRhythmMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
   OpenedTask: { id: Schema.String },
   /** A write the page made itself: its words, and the Plan to load again. */
   Wrote: { said: Schema.String },
@@ -258,6 +262,7 @@ export const ReviewView = Html.component({
     Focused: ($, { index, pointer }) =>
       pointer && index === $.model.focus ? $.model : $.evolve({ focus: index, pointed: pointer }),
     OpenedRowMenu: ($, { id, x, y }) => $.emit(ReviewEvents.OpenedTaskMenu({ id, x, y })),
+    OpenedRhythmRowMenu: ($, { id, x, y }) => $.emit(ReviewEvents.OpenedRhythmMenu({ id, x, y })),
     LeftRow: ($, { key }) =>
       $.model.pointed && reviewRows($.model.review, $.model.done)[$.model.focus]?.key === key
         ? $.evolve({ focus: -1, pointed: false })
@@ -675,6 +680,12 @@ const Rhythms = (ctx: Ctx, rhythms: ReadonlyArray<RhythmView>) => {
             .key(rhythm.id)
             .class(
               "plan-review-row plan-review-rhythm min-h-row rounded-control px-3 hover:bg-hover",
+            )
+            .attr("data-menu", "")
+            .on(
+              "contextmenu",
+              ({ x, y }) => ReviewMessage.OpenedRhythmRowMenu({ id: rhythm.id, x, y }),
+              { preventDefault: true },
             )
             .children(
               h.span.class("flex min-w-0 items-center gap-2").children(

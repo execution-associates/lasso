@@ -468,24 +468,30 @@ const RhythmsToday = (h: Html.H<AppMessage>, rhythms: ReadonlyArray<RhythmView>)
       h.ul.class("flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-1").children(
         ...rhythms.map((rhythm) => {
           const words = chipWords(rhythm)
-          return h.li.key(rhythm.id).children(
-            h.button
-              .class(
-                "now-rhythm group flex h-control cursor-pointer items-center gap-2 rounded-control px-2 text-13 hover:bg-hover",
-              )
-              .attr("type", "button")
-              .attr("title", `Log today's ${rhythm.name}`)
-              .attr("aria-label", `Log today's ${rhythm.name}${words ? `, ${words}` : ""}`)
-              .on("click", AppMessage.LoggedRhythm({ id: rhythm.id, undo: false }))
-              .children(
-                h.span
-                  .class("plan-rhythm-dot text-muted group-hover:text-accent")
-                  .attr("aria-hidden", "true")
-                  .children("○"),
-                h.span.class("text-strong").children(rhythm.name),
-                words !== "" && h.span.class("text-12 text-muted").children(words),
-              ),
-          )
+          return h.li
+            .key(rhythm.id)
+            .attr("data-menu", "")
+            .on("contextmenu", ({ x, y }) => AppMessage.OpenedRhythmMenu({ id: rhythm.id, x, y }), {
+              preventDefault: true,
+            })
+            .children(
+              h.button
+                .class(
+                  "now-rhythm group flex h-control cursor-pointer items-center gap-2 rounded-control px-2 text-13 hover:bg-hover",
+                )
+                .attr("type", "button")
+                .attr("title", `Log today's ${rhythm.name}`)
+                .attr("aria-label", `Log today's ${rhythm.name}${words ? `, ${words}` : ""}`)
+                .on("click", AppMessage.LoggedRhythm({ id: rhythm.id, undo: false }))
+                .children(
+                  h.span
+                    .class("plan-rhythm-dot text-muted group-hover:text-accent")
+                    .attr("aria-hidden", "true")
+                    .children("○"),
+                  h.span.class("text-strong").children(rhythm.name),
+                  words !== "" && h.span.class("text-12 text-muted").children(words),
+                ),
+            )
         }),
       ),
       h.span.class("flex-none text-12 text-muted max-md:hidden").children("click to log"),

@@ -244,3 +244,38 @@ export const hitWords = (rhythm: RhythmView, undone: boolean): string => {
   const said = chipWords(rhythm)
   return said === "" ? `Logged ${rhythm.name}.` : `${rhythm.name}: ${said}.`
 }
+
+/**
+ * The rhythm with a hit logged (or taken back) on any day up to today, as
+ * the page draws it before lasso answers: today as withHit says; a past
+ * day's cell kept or missed, and its week one more or one less. The streak
+ * and the mark wait for lasso's next snapshot.
+ */
+export const withHitOn = (
+  rhythm: RhythmView,
+  day: string,
+  today: string,
+  on: boolean,
+): RhythmView => {
+  if (day === today) return withHit(rhythm, today, on)
+  const was = rhythm.days.find((one) => one.day === day)
+  if (was !== undefined && (was.state === "hit") === on) return rhythm
+  const by = on ? 1 : -1
+  const weekly = rhythm.cadence.kind === "weekly"
+  const days = rhythm.days.map((one) =>
+    one.day === day
+      ? { day, state: on ? ("hit" as const) : weekly ? ("off" as const) : ("miss" as const) }
+      : one,
+  )
+  const week = mondayOf(day)
+  const weeks = rhythm.weeks.map((one) =>
+    one.week === week ? { ...one, hits: Math.max(0, one.hits + by) } : one,
+  )
+  const thisWeek = week === mondayOf(today)
+  return {
+    ...rhythm,
+    days,
+    weeks,
+    week: thisWeek ? { ...rhythm.week, hits: Math.max(0, rhythm.week.hits + by) } : rhythm.week,
+  }
+}

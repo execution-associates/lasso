@@ -128,8 +128,10 @@ export const TaskDialogView = (h: H, model: AppModel) => {
               parts
                 .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
                 .children(`Message ${dialog.label}`),
-              task !== undefined &&
-                h.p.class("truncate-1 text-12 text-muted").children(`About ${task.title}`),
+              (dialog.about ?? task?.title) !== undefined &&
+                h.p
+                  .class("truncate-1 text-12 text-muted")
+                  .children(`About ${dialog.about ?? task?.title}`),
             ),
           parts
             .initialFocus(h.textarea.class(areaClass("plan-message-text")))

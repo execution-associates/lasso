@@ -3,7 +3,7 @@
 // so each page keeps its own focus and what it has peeked open. The keys
 // move one hand along the ladder: j/k, → peeks, Enter opens, ← and Esc step
 // back up, v the board, b only what is blocked, [ and ] the status.
-import { Command, Component, UiSchema, type View } from "@effect/ui"
+import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import {
   type AreaView,
@@ -17,7 +17,7 @@ import {
   TaskStatus,
   type TaskView,
 } from "@lasso/protocol"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { Router } from "@effect/ui"
 import { Availability } from "../domain/world.ts"
 import { Icon } from "../icons.ts"
@@ -44,10 +44,10 @@ import { fieldClass } from "../ui/Field.ts"
 import {
   addRhythm,
   AreaChange,
+  RhythmChange,
   getBotDay,
   getUpdates,
   postUpdate,
-  RhythmChange,
   TaskChange,
   updateArea,
   updateRhythm,
@@ -55,6 +55,7 @@ import {
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import { boxSelection, clickSelection, type TaskSelection, toggleSelected } from "./taskActions.ts"
 import { cadenceWord, chipWords, rhythmsIn, statusOf, stripOf } from "./rhythms.ts"
+import { pastCellLabel, pastCellOf } from "./rhythmActions.ts"
 import { addDays, dayLabel, dayOf, shortDate, zoneOf } from "./days.ts"
 import { Burnup, PaceStats, UpdateEntry } from "./PacePanel.ts"
 import { areaClass } from "../ui/Field.ts"
@@ -174,7 +175,7 @@ const RhythmDraft = Schema.Struct({
   problem: Schema.NullOr(Schema.String),
 })
 
-/** A menu open on the page: + New's, or a rhythm's (`rhythm:<id>`), at the point it was opened. */
+/** A menu open on the page: + New's, at the point it was opened. (A rhythm's is the App's.) */
 const PageMenu = Schema.Struct({
   target: Schema.String,
   x: Schema.Number,
@@ -245,11 +246,17 @@ export const PlanViewMessage = UiSchema.TaggedEnum({
   ChangedArea: { change: AreaChange },
   WroteArea: { said: Schema.String },
   FailedArea: { reason: Schema.String },
-  // Menus: + New's (a task or a rhythm) and a rhythm's row menu.
+  // Menus: + New's (a task or a rhythm).
   OpenedMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
   ChoseMenu: { target: Schema.String, id: Schema.String },
   DismissedMenu: { n: Schema.Number },
-  // Rhythms: today's hit, a new one or an edit, pause and archive.
+  // Rhythms: a day's hit, its menu, a new one or an edit.
+  /** A past cell of a rhythm's strip: that day marked kept (`on`) or not. */
+  ToggledPastHit: { id: Schema.String, day: Schema.String, on: Schema.Boolean },
+  /** A rhythm row's right click, long press or ⋯. */
+  OpenedRhythmMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** The App's Edit… for a rhythm, from its menu. */
+  RequestedEditRhythm: { id: Schema.String },
   ToggledHit: { id: Schema.String, on: Schema.Boolean },
   StartedRhythm: { area: Schema.NullOr(Schema.String) },
   EditedRhythm: {
@@ -274,8 +281,12 @@ export const PlanViewEvents = UiSchema.TaggedEnum({
   Wrote: { said: Schema.String },
   /** A write the page made itself that lasso refused. */
   Failed: { reason: Schema.String },
-  /** A rhythm's open circle or today's cell: today's hit logged, or taken back. */
-  LoggedRhythm: { id: Schema.String, undo: Schema.Boolean },
+  /** A rhythm's open circle or a cell of its strip: that day's hit logged, or taken back. */
+  LoggedRhythm: { id: Schema.String, undo: Schema.Boolean, day: Schema.optionalKey(Schema.String) },
+  /** A rhythm row's right click, long press or ⋯: its menu, drawn by the App. */
+  OpenedRhythmMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** The Edit… the App asked for is open: it can let the request go. */
+  StartedEditRhythm: {},
   /** A task's ring, pressed: the App draws it done and tells lasso a moment later. */
   CompletedTask: { id: Schema.String },
   /** The tasks picked on the page now. */
@@ -437,7 +448,7 @@ const SaveRhythm = Command.make(
     }),
 )
 
-/** A rhythm paused, counted again, or archived from its row menu. */
+/** An archived rhythm restored from the foot of its area's Rhythms. */
 const ChangeRhythm = Command.make(
   "plan/ChangeRhythm",
   { args: { id: Schema.String, change: RhythmChange } },
@@ -833,6 +844,8 @@ export const PlanView = Html.component({
     completing: Schema.Array(Schema.String),
     /** A sheet, the New task box or the palette is over the page: its keys are theirs. */
     covered: Schema.Boolean,
+    /** A rhythm's Edit…, asked for from its menu, until the page says it opened it. */
+    editRhythm: Schema.NullOr(Schema.Struct({ id: Schema.String, n: Schema.Number })),
   }),
   model: PlanViewModel,
   message: PlanViewMessage,
@@ -1182,32 +1195,29 @@ export const PlanView = Html.component({
           },
         })
       }
-      const rhythmId = target.startsWith("rhythm:") ? target.slice("rhythm:".length) : null
-      const rhythm = $.props.plan?.rhythms?.find((one) => one.id === rhythmId)
-      if (rhythm === undefined) return closed
-      if (id === "edit")
-        return closed.evolve({
-          rhythmDraft: {
-            id: rhythm.id,
-            name: rhythm.name,
-            every: cadenceWord(rhythm.cadence),
-            area: rhythm.areaId,
-            owner: rhythm.owner,
-            saving: false,
-            problem: null,
-          },
-        })
-      const change =
-        id === "pause"
-          ? { paused: true }
-          : id === "resume"
-            ? { paused: false }
-            : id === "archive"
-              ? { archived: true }
-              : null
-      return change === null ? closed : closed.run(ChangeRhythm.make({ id: rhythm.id, change }))
+      return closed
     },
     ToggledHit: ($, { id, on }) => $.emit(PlanViewEvents.LoggedRhythm({ id, undo: !on })),
+    ToggledPastHit: ($, { id, day, on }) =>
+      $.emit(PlanViewEvents.LoggedRhythm({ id, undo: !on, day })),
+    OpenedRhythmMenu: ($, { id, x, y }) => $.emit(PlanViewEvents.OpenedRhythmMenu({ id, x, y })),
+    RequestedEditRhythm: ($, { id }) => {
+      const rhythm = $.props.plan?.rhythms?.find((one) => one.id === id)
+      const started = $.emit(PlanViewEvents.StartedEditRhythm())
+      return rhythm === undefined
+        ? started
+        : started.evolve({
+            rhythmDraft: {
+              id: rhythm.id,
+              name: rhythm.name,
+              every: cadenceWord(rhythm.cadence),
+              area: rhythm.areaId,
+              owner: rhythm.owner,
+              saving: false,
+              problem: null,
+            },
+          })
+    },
     StartedRhythm: ($, { area }) =>
       $.evolve({
         rhythmDraft: {
@@ -1256,8 +1266,20 @@ export const PlanView = Html.component({
         ? $.emit(PlanViewEvents.Failed({ reason }))
         : $.evolve({ rhythmDraft: { ...$.model.rhythmDraft, saving: false, problem: reason } }),
   },
-  subscriptions: ({ props }) =>
-    props.covered
+  subscriptions: ({ props }) => [
+    ...(props.editRhythm === null
+      ? []
+      : [
+          Subscription.make(
+            "edit-rhythm",
+            `${props.editRhythm.n}:${props.editRhythm.id}`,
+            (key: string) =>
+              Stream.make(
+                PlanViewMessage.RequestedEditRhythm({ id: key.slice(key.indexOf(":") + 1) }),
+              ),
+          ),
+        ]),
+    ...(props.covered
       ? []
       : [
           HtmlSubscription.shortcuts([
@@ -1281,7 +1303,8 @@ export const PlanView = Html.component({
                   { key: "]", message: PlanViewMessage.SteppedStatus({ by: 1 }) },
                 ]),
           ]),
-        ],
+        ]),
+  ],
   view: (h, model) => {
     const props = h.props
     const plan = props.plan
@@ -1442,33 +1465,19 @@ const newItems: ReadonlyArray<MenuItem> = [
   { id: "rhythm", label: "Rhythm", danger: false },
 ]
 
-/** The menu open on the page, if one is: + New's, or a rhythm's. */
+/** The menu open on the page, if one is: + New's. */
 const PageMenuOf = (ctx: Ctx) => {
-  const { h, model, plan } = ctx
+  const { h, model } = ctx
   const menu = model.menu
   if (menu === null) return false
-  const rhythm = menu.target.startsWith("rhythm:")
-    ? plan.rhythms?.find((one) => `rhythm:${one.id}` === menu.target)
-    : undefined
-  const items: ReadonlyArray<MenuItem> =
-    menu.target === "new"
-      ? newItems
-      : rhythm === undefined
-        ? []
-        : [
-            rhythm.paused
-              ? { id: "resume", label: "Resume", danger: false }
-              : { id: "pause", label: "Pause", danger: false },
-            { id: "edit", label: "Edit", danger: false },
-            { id: "archive", label: "Archive", danger: true, apart: true },
-          ]
+  const items: ReadonlyArray<MenuItem> = menu.target === "new" ? newItems : []
   return (
     items.length > 0 &&
     RowMenu<PlanViewMessage>(h, {
       key: `plan-menu-${menu.n}`,
       x: menu.x,
       y: menu.y,
-      label: rhythm === undefined ? "New" : rhythm.name,
+      label: "New",
       items,
       onChose: (id) => PlanViewMessage.ChoseMenu({ target: menu.target, id }),
       onDismissed: PlanViewMessage.DismissedMenu({ n: menu.n }),
@@ -2820,6 +2829,10 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView, short = false) => {
       rhythm.paused && "plan-rhythm-paused",
     )
     .attr("data-rhythm", rhythm.id)
+    .attr("data-menu", "")
+    .on("contextmenu", ({ x, y }) => PlanViewMessage.OpenedRhythmMenu({ id: rhythm.id, x, y }), {
+      preventDefault: true,
+    })
     .children(
       // Only a day it counts (or one already kept) can be logged; otherwise its place stays empty.
       !done && (!rhythm.dueToday || rhythm.paused)
@@ -2862,7 +2875,7 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView, short = false) => {
         .class("plan-rhythm-who flex min-w-0 justify-end")
         .children(BotName(h, rhythm.carriedBy)),
       MoreButton(h, `${rhythm.name}: pause, edit, archive`, (x, y) =>
-        PlanViewMessage.OpenedMenu({ target: `rhythm:${rhythm.id}`, x, y }),
+        PlanViewMessage.OpenedRhythmMenu({ id: rhythm.id, x, y }),
       ),
     )
 }
@@ -2876,6 +2889,7 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView, short = false) => {
 const Strip = (ctx: Ctx, rhythm: RhythmView, short = false) => {
   const { h, plan } = ctx
   const groups = stripOf(rhythm, plan.today, short)
+  const began = dayOf(rhythm.createdAt, zoneOf(plan))
   const span =
     rhythm.cadence.kind === "weekly" ? `${short ? 2 : 4} weeks` : `${short ? 7 : 14} days`
   return h.span
@@ -2901,8 +2915,29 @@ const Strip = (ctx: Ctx, rhythm: RhythmView, short = false) => {
                     .children(h.span.class("visually-hidden").children(cell.glyph)),
                 ),
               )
-          : group.cells.map((cell) =>
-              cell.today && !rhythm.paused
+          : group.cells.map((cell) => {
+              const past = pastCellOf(rhythm, cell.day, plan.today, began)
+              if (past !== null)
+                return h.button
+                  .key(cell.day ?? "")
+                  .class(
+                    "plan-strip-cell plan-strip-past cursor-pointer rounded-chip hover:bg-hover",
+                    cellTone[cell.state],
+                  )
+                  .attr("type", "button")
+                  .attr("role", "listitem")
+                  .attr("aria-label", pastCellLabel(past))
+                  .attr("title", pastCellLabel(past))
+                  .on(
+                    "click",
+                    PlanViewMessage.ToggledPastHit({
+                      id: rhythm.id,
+                      day: past.day,
+                      on: !past.kept,
+                    }),
+                  )
+                  .children(cell.glyph)
+              return cell.today && !rhythm.paused
                 ? h.button
                     .key(cell.day ?? "")
                     .class(
@@ -2927,8 +2962,8 @@ const Strip = (ctx: Ctx, rhythm: RhythmView, short = false) => {
                     .attr("role", "listitem")
                     .attr("aria-label", cell.label)
                     .attr("title", cell.label)
-                    .children(cell.glyph),
-            ),
+                    .children(cell.glyph)
+            }),
       ),
     )
 }
@@ -3773,6 +3808,12 @@ const BoardRhythms = (ctx: Ctx, rhythms: ReadonlyArray<RhythmView>) => {
                 rhythm.paused && "plan-rhythm-paused",
               )
               .attr("data-rhythm", rhythm.id)
+              .attr("data-menu", "")
+              .on(
+                "contextmenu",
+                ({ x, y }) => PlanViewMessage.OpenedRhythmMenu({ id: rhythm.id, x, y }),
+                { preventDefault: true },
+              )
               .children(
                 loggable
                   ? h.button
@@ -3803,7 +3844,7 @@ const BoardRhythms = (ctx: Ctx, rhythms: ReadonlyArray<RhythmView>) => {
                   .class("text-12", status.troubled ? "text-ink" : "text-muted")
                   .children(status.troubled ? status.text : chipWords(rhythm) || status.text),
                 MoreButton(h, `${rhythm.name}: pause, edit, archive`, (x, y) =>
-                  PlanViewMessage.OpenedMenu({ target: `rhythm:${rhythm.id}`, x, y }),
+                  PlanViewMessage.OpenedRhythmMenu({ id: rhythm.id, x, y }),
                 ),
               )
           }),
