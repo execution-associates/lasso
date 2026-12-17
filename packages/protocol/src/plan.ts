@@ -165,6 +165,66 @@ export const TaskView = Schema.Struct({
 })
 export type TaskView = typeof TaskView.Type
 
+/** How often a rhythm wants a hit. A week runs Monday to Sunday. docs/design/plan-rhythms.md. */
+export const Cadence = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("daily") }),
+  /** n hits on any days of the week. */
+  Schema.Struct({ kind: Schema.Literal("weekly"), times: Schema.Number }),
+  /** On these weekdays, 0 Monday to 6 Sunday. */
+  Schema.Struct({ kind: Schema.Literal("days"), days: Schema.Array(Schema.Number) }),
+])
+export type Cadence = typeof Cadence.Type
+
+/** A rate to keep (Duolingo daily, LinkedIn 3/week). Not a task: a miss is a gap, not a debt. */
+export const Rhythm = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  areaId: Schema.NullOr(Schema.String),
+  cadence: Cadence,
+  /** "daily", "3/week", "every Fri", "Mon Wed Fri": how it was said. */
+  every: Schema.String,
+  /** The bot named on it; null routes it as a task does (area lead, a bot or "you"). */
+  owner: Schema.NullOr(Schema.String),
+  paused: Schema.Boolean,
+  archived: Schema.Boolean,
+  createdAt: Schema.Number,
+})
+export type Rhythm = typeof Rhythm.Type
+
+/** One day a rhythm was kept. At most one a day per rhythm. */
+export const RhythmHit = Schema.Struct({
+  rhythmId: Schema.String,
+  day: Day,
+  /** "owner", "duet", "bot:clem", "job:<id>". */
+  by: Schema.String,
+  at: Schema.Number,
+  note: Schema.String,
+})
+export type RhythmHit = typeof RhythmHit.Type
+
+/** A rhythm with what the server works out: who carries it, its mark, its streak and strip. */
+export const RhythmView = Schema.Struct({
+  ...Rhythm.fields,
+  carriedBy: Schema.NullOr(Schema.String),
+  /** Carried by "you". Now's Rhythms today draws from these. */
+  yours: Schema.Boolean,
+  health: Health,
+  /** Days for daily, due days for on days, weeks met for weekly. */
+  streak: Schema.Number,
+  /** Today is a due day and has no hit yet. */
+  dueToday: Schema.Boolean,
+  doneToday: Schema.Boolean,
+  /** This week so far: hits, and the hits it wants (the due days, or n). */
+  week: Schema.Struct({ hits: Schema.Number, wants: Schema.Number, daysLeft: Schema.Number }),
+  /** Daily and on days: the last 14 days, oldest first. */
+  days: Schema.Array(
+    Schema.Struct({ day: Day, state: Schema.Literals(["hit", "miss", "off", "open", "future"]) }),
+  ),
+  /** Weekly: the last 4 weeks, oldest first, each with its hits and what it wanted. */
+  weeks: Schema.Array(Schema.Struct({ week: Day, hits: Schema.Number, wants: Schema.Number })),
+})
+export type RhythmView = typeof RhythmView.Type
+
 /** A project's numbers, all from its tasks; each task counts as one. */
 export const Pace = Schema.Struct({
   scope: Schema.Number,
@@ -261,6 +321,8 @@ export const PlanSnapshot = Schema.Struct({
   closedWeeks: Schema.Array(Schema.Number),
   overdueWeeks: Schema.Array(Schema.Number),
   lastReviewedAt: Schema.NullOr(Schema.Number),
+  /** Rates to keep, not tasks: never in counts, pace or the Tasks lens. */
+  rhythms: Schema.optionalKey(Schema.Array(RhythmView)),
   /** In the client lens, projects grouped across areas without repeating the project payload. */
   clients: Schema.optionalKey(
     Schema.Array(Schema.Struct({ client: Schema.String, projectIds: Schema.Array(Schema.String) })),
@@ -290,6 +352,8 @@ export const NeedsMe = Schema.Struct({
   onlyYou: Schema.Array(TaskView),
   /** Worst first, at most five. */
   slipping: Schema.Array(Slip),
+  /** His rhythms due today and not yet kept. */
+  rhythmsToday: Schema.optionalKey(Schema.Array(RhythmView)),
   /** "54 open · 16 in progress · 12 blocked · 4 to route". */
   rest: Counts,
 })
@@ -306,6 +370,8 @@ export const Review = Schema.Struct({
     milestones: Schema.Array(Milestone),
   }),
   slipped: Schema.Array(TaskView),
+  /** Each rhythm's week, misses first. */
+  rhythms: Schema.optionalKey(Schema.Array(RhythmView)),
   stalled: Schema.Array(TaskView),
   toRoute: Schema.Array(TaskView),
   prune: Schema.Array(TaskView),
@@ -326,6 +392,8 @@ export const Brief = Schema.Struct({
   blockedOutside: Schema.Array(TaskView),
   /** Its "me" tasks: what to have ready for Stephan. */
   hisToDo: Schema.Array(TaskView),
+  /** The rhythms it carries that are due today and not yet kept. */
+  rhythmsDue: Schema.optionalKey(Schema.Array(RhythmView)),
   slipping: Schema.Array(Slip),
   stale: Schema.Array(TaskView),
   /** Projects it leads whose weekly update is due. */
