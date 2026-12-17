@@ -237,6 +237,8 @@ export type AreaView = typeof AreaView.Type
 export const PlanSnapshot = Schema.Struct({
   revision: Schema.Number,
   today: Day,
+  /** IANA zone used for calendar days on this server. */
+  timeZone: Schema.optionalKey(Schema.String),
   areas: Schema.Array(AreaView),
   projects: Schema.Array(ProjectView),
   milestones: Schema.Array(Milestone),

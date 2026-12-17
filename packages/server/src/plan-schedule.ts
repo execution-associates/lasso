@@ -22,7 +22,14 @@ export async function sendBriefs(
     ? "Plan · Call my_brief(), work your list and write this week's due updates with post_update."
     : "Plan · Call my_brief() and work your list. Only newly worse slips are marked new."
   const results = await Promise.allSettled(
-    bots.map((bot) => chat.store.sendMessage(admin, bot, text, `plan-brief-${at}`)),
+    bots.map((bot) =>
+      chat.store.sendMessage(
+        admin,
+        bot,
+        text,
+        `plan-brief-${updates ? "updates" : "weekday"}-${at}`,
+      ),
+    ),
   )
   const failed = results.find((r) => r.status === "rejected")
   if (failed) throw failed.reason

@@ -29,6 +29,8 @@ async function fixture() {
 test("API, MCP, context, leadership and snapshots", async () => {
   const { store, area, project } = await fixture()
   const actions = planActions(store, () => "/src/web")
+  const snapshot = Schema.decodeUnknownSync(PlanSnapshot)((await store.read()).snapshot)
+  expect(snapshot.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
   expect(actionTools(actions)).toHaveLength(20)
   expect(botTools(actions, "lead")).toHaveLength(19)
   const call = (name: string, args: Record<string, unknown>, principal: string) =>
@@ -218,6 +220,11 @@ test("brief deliveries are quiet when empty or disabled and idempotent on replay
   await setSettings(plan.db, {}, { LASSO_PLAN_BRIEFS: "1", LASSO_PLAN_UPDATE_TIME: "14:30" })
   await sendBriefs(plan, chat, new Date("2026-12-18T14:30:00").getTime(), true)
   expect(await messages()).toHaveLength(2)
+  await setSettings(plan.db, {}, { LASSO_PLAN_BRIEF_TIME: "14:30" })
+  const sameTime = new Date("2026-12-18T14:30:00").getTime()
+  await sendBriefs(plan, chat, sameTime, false)
+  await sendBriefs(plan, chat, sameTime, true)
+  expect(await messages()).toHaveLength(3)
 })
 test("Plan publishes only committed revisions", async () => {
   const published: number[] = []

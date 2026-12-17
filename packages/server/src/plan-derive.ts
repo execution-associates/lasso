@@ -297,6 +297,7 @@ export function derive(
       : {}),
     revision,
     today,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     areas: areaViews,
     projects: projectViews,
     milestones: activeMilestones,
