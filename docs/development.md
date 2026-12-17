@@ -244,6 +244,9 @@ granted to each caller.
     unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
     restarts it only when the sum of its bundle (`dist/llm-service.js`) or
     of `/etc/lasso.env` changed (the stack's `restartOn`, Deploying).
+  - `set_subagent_provider` opts a gateway provider into automatic subagents.
+    `/api/subagents` offers each available model as `lasso:<provider>-<model>`,
+    including later additions. Entries in `models.json` win by name or model.
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.

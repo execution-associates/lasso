@@ -5,7 +5,7 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import type { ModelSettings } from "@lasso/protocol"
+import type { ModelSettings, Provider } from "@lasso/protocol"
 
 export const modelsPath = (): string =>
   process.env.LASSO_MODELS_FILE ?? join(homedir(), ".config", "lasso", "models.json")
@@ -39,6 +39,39 @@ export function validateAgents(input: unknown): ModelSettings["agents"] {
       ...(typeof agent.description === "string" ? { description: agent.description } : {}),
     }
   })
+}
+
+/** Explicit agents reserve both their names and their models. The first generated name wins. */
+export function generatedAgents(
+  providers: ReadonlyArray<Provider>,
+  explicit: ModelSettings["agents"],
+  offered: ReadonlySet<string>,
+) {
+  const names = new Set(explicit.map((agent) => agent.name))
+  const models = new Set(explicit.map((agent) => agent.model))
+  const agents = []
+  for (const provider of providers) {
+    if (!offered.has(provider.name) || provider.api === "subscription") continue
+    for (const { id, available, gone } of provider.models) {
+      const model = `${provider.name}/${id}`
+      if (available === false || gone || models.has(model)) continue
+      const name = model
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-/, "")
+        .slice(0, 63)
+        .replace(/-$/, "")
+      if (!nameRule.test(name) || names.has(name)) continue
+      names.add(name)
+      agents.push({
+        name,
+        model,
+        description: `A general-purpose worker on ${model}. Use only when asked for this model.`,
+        provider: provider.name,
+      })
+    }
+  }
+  return agents
 }
 
 export async function readModels(path = modelsPath()): Promise<Record<string, unknown>> {

@@ -22,6 +22,7 @@ import {
 import {
   ListSubagents,
   SaveSubagent,
+  SetSubagentProvider,
   SubagentsPanel,
   SubagentsPanelMessage,
 } from "./SubagentsPanel.ts"
@@ -194,6 +195,7 @@ describe("Settings › Models", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(SubagentsPanel, {
+          providers: [],
           models: poolOf(providers),
           chains: fallbacks.chains,
         })
@@ -214,6 +216,7 @@ describe("Settings › Models", () => {
           .toHaveText(
             /lasso:opus-worker.*claude\/opus.*then codex\/gpt-6\.2-sol → refuseless\/glm-5\.3.*high.*Hard problems/s,
           )
+        s.expect(HtmlLocator.role("switch")).toBeAbsent()
         s.click(button("Add a subagent"))
           .type(field("Name"), "glm")
           .change(combo("Model"), "refuseless/glm-5.3")
@@ -234,6 +237,81 @@ describe("Settings › Models", () => {
         ).emitted(SettingsSectionEvents.Noticed({ text: "Saved lasso:glm" }))
         s.resolve(ListSubagents, SubagentsPanelMessage.SucceededList({ subagents: [] }))
       }),
+  )
+
+  it.effect("subagents: offer a provider's models and customize a generated subagent", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SubagentsPanel, {
+        providers: ["codex", "refuseless"],
+        models: poolOf(providers),
+        chains: fallbacks.chains,
+      })
+      const manual = { name: "worker", model: "claude/opus" }
+      const generated = { name: "codex-gpt-6-2-sol", model: "codex/gpt-6.2-sol", provider: "codex" }
+      const offer = HtmlLocator.role("switch", { name: /Offer every codex model/ })
+      s.resolve(ListSubagents, SubagentsPanelMessage.SucceededList({ subagents: [manual] }))
+      s.expect(offer).toBeChecked(false)
+      s.click(offer).expectExact(SetSubagentProvider)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { provider: "codex", on: true })
+      s.expect(HtmlLocator.role("switch", { name: /Offer every refuseless model/ })).toBeDisabled()
+      s.resolve(
+        SetSubagentProvider,
+        SubagentsPanelMessage.SucceededToggle({
+          provider: "codex",
+          on: true,
+          providers: ["codex"],
+          subagents: [manual, generated],
+        }),
+      ).emitted(SettingsSectionEvents.Noticed({ text: "Offering every codex model" }))
+      s.expect(offer).toBeChecked()
+      s.expect(Locator.text("from codex")).toExist()
+      s.expect(button("Edit lasso:worker")).toExist()
+      s.expect(button("Remove lasso:worker")).toExist()
+      s.expect(button(`Remove lasso:${generated.name}`)).toBeAbsent()
+      s.click(button(`Customize lasso:${generated.name}`))
+        .type(field("When to use it"), "Code review")
+        .click(button("Save"))
+        .expectExact(SaveSubagent)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        draft: {
+          name: generated.name,
+          model: generated.model,
+          effort: "",
+          description: "Code review",
+        },
+        was: null,
+      })
+      const text = `Saved lasso:${generated.name}`
+      s.resolve(SaveSubagent, SubagentsPanelMessage.SucceededSave({ text })).emitted(
+        SettingsSectionEvents.Noticed({ text }),
+      )
+      const custom = { name: generated.name, model: generated.model, description: "Code review" }
+      s.resolve(
+        ListSubagents,
+        SubagentsPanelMessage.SucceededList({ providers: ["codex"], subagents: [manual, custom] }),
+      )
+      s.expect(button(`Remove lasso:${custom.name}`)).toExist()
+      s.click(offer).expectExact(SetSubagentProvider)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { provider: "codex", on: false })
+      s.resolve(
+        SetSubagentProvider,
+        SubagentsPanelMessage.SucceededToggle({
+          provider: "codex",
+          on: false,
+          providers: [],
+          subagents: [manual, custom],
+        }),
+      ).emitted(SettingsSectionEvents.Noticed({ text: "Stopped offering codex models" }))
+      s.expect(offer).toBeChecked(false)
+      s.click(offer).expectExact(SetSubagentProvider)
+      s.resolve(
+        SetSubagentProvider,
+        SubagentsPanelMessage.Failed({ reason: "Provider unavailable" }),
+      )
+      s.expect(Locator.text("Provider unavailable")).toExist()
+      s.expect(offer).toBeChecked(false)
+      s.expect(offer).toBeDisabled(false)
+    }),
   )
 
   it.effect(

@@ -193,6 +193,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   get_fallbacks: "admin",
   set_fallbacks: "admin",
   list_subagents: "admin",
+  set_subagent_provider: "admin",
   set_subagent: "admin",
   delete_subagent: "admin",
   list_seen: "admin",
