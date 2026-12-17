@@ -526,6 +526,9 @@ export const ReplyToolInput = Schema.Struct({
 export type ReplyToolInput = typeof ReplyToolInput.Type
 
 export const AskRequest = Schema.Struct({
+  task: Schema.optionalKey(Id).annotate({
+    description: "Plan task id waiting on your owner's answer.",
+  }),
   to: Schema.optionalKey(Id).annotate({
     description: "A person_id. Omit it to ask your owner. Anyone else needs reply_token.",
   }),

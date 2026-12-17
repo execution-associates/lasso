@@ -1680,6 +1680,11 @@ export class Store {
     await this.expireAsks()
     const out = await this.tx(async () => {
       const to = await this.askAddressee(botId, req)
+      if (
+        req.task !== undefined &&
+        !(await this.db.get("SELECT id FROM plan_tasks WHERE id = ?", req.task))
+      )
+        throw invalid("Unknown Plan task.")
       const conversation = await this.conversationOf(to.id, botId)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)
@@ -1691,10 +1696,11 @@ export class Store {
       const now = this.iso()
       if (req.dedupe_key !== undefined) {
         const updated = await this.db.get<{ id: string }>(
-          `UPDATE chat_asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
+          `UPDATE chat_asks SET task_id = COALESCE(?,task_id), question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
                revision = revision + 1, updated_at = ?
              WHERE person_id = ? AND bot_id = ? AND dedupe_key = ? AND state = 'open'
                AND category <> 'permission' RETURNING id`,
+          req.task ?? null,
           question,
           req.why ?? null,
           category,
@@ -1714,8 +1720,8 @@ export class Store {
       }
       const id = newId("ask")
       await this.db.run(
-        `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+        `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at, task_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
         id,
         to.id,
         botId,
@@ -1729,6 +1735,7 @@ export class Store {
         deadline,
         now,
         now,
+        req.task ?? null,
       )
       const ask = await this.announceAsk(id)
       if (category === "money" || category === "people") await this.notifyAsk(to.id, botId, ask)
@@ -1779,6 +1786,7 @@ export class Store {
     )
     if (!person) throw notFound()
     if (person.owner === 1) return person
+    if (req.task !== undefined) throw invalid("Only your owner can answer a Plan ask.")
     const proven =
       req.reply_token !== undefined &&
       (await this.openMessage(req.reply_token, { botId, personId: person.id }))

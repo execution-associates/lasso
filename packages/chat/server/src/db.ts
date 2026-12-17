@@ -223,6 +223,7 @@ const steps: readonly string[] = [
   CREATE INDEX chat_jobs_run ON chat_jobs(bot_id, run_state) WHERE run_state IS NOT NULL;
   CREATE UNIQUE INDEX chat_jobs_legacy_hook ON chat_jobs(legacy_hook) WHERE legacy_hook IS NOT NULL;
   `,
+  `ALTER TABLE chat_asks ADD COLUMN task_id TEXT;`,
 ]
 
 /** Brings chat's tables up to date. Safe on every start. */
