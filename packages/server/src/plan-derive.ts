@@ -14,6 +14,7 @@ import {
 } from "../../protocol/src/plan.ts"
 import { dayMs, localDay, open, plus, projectName } from "./plan-capture.ts"
 
+import { trends, type Change } from "./plan-pace.ts"
 export type AskBlock = Extract<Block, { kind: "you" }> & { taskId: string }
 export interface PlanData {
   areas: Area[]
@@ -21,6 +22,7 @@ export interface PlanData {
   milestones: Milestone[]
   tasks: Task[]
   asks: AskBlock[]
+  changes?: Change[]
   revision: number
 }
 const rank = { off_track: 0, at_risk: 1, quiet: 2, on_track: 3, delivered: 4 }
@@ -122,11 +124,14 @@ export function derive(
       (!clientOnly || p.client),
   )
   const ids = new Set(included.map((p) => p.id))
-  const selected = views.filter((t) =>
+  if (clientOnly)
+    included.sort((a, b) => a.client!.localeCompare(b.client!) || a.name.localeCompare(b.name))
+  const includes = (t: Pick<Task, "projectId" | "areaId">) =>
     t.projectId
       ? ids.has(t.projectId)
-      : !clientOnly && !at?.projectId && (!at?.areaId || t.areaId === at.areaId),
-  )
+      : !clientOnly && !at?.projectId && (!at?.areaId || t.areaId === at.areaId)
+  const selected = views.filter(includes)
+  const history = trends(data, today, includes)
   // Keep severity and age separate from the sentence that explains the mark.
   const slips: Slip[] = []
   const age = new Map<string, number>()
@@ -204,6 +209,8 @@ export function derive(
         issues.push(slip)
         slips.push(slip)
       }
+    const pace = history.pace(p.id, rows, all)
+    const delay = p.target && pace.onPaceFor ? days(pace.onPaceFor, p.target) : 0
     let mark: Health = health(rows, issues, p.createdAt)
     if (p.state !== "active")
       mark = {
@@ -212,12 +219,21 @@ export function derive(
       }
     else if (p.target && p.target < today)
       mark = { mark: "off_track", reason: `Target passed ${days(today, p.target)}d ago.` }
+    else if (delay > 0 && mark.mark !== "off_track") {
+      const finish = new Date(pace.onPaceFor!).toLocaleDateString("en-US", {
+        timeZone: "UTC",
+        month: "short",
+        day: "numeric",
+      })
+      mark = { mark: "at_risk", reason: `on pace for ${finish}, ${delay}d after its target` }
+      age.set(p.id, delay)
+    }
     if (p.target && p.target < today) age.set(p.id, days(today, p.target))
     if (
       !area.archived &&
       p.state === "active" &&
       mark.mark !== "on_track" &&
-      (!issues.length || (p.target && p.target < today))
+      (!issues.length || (delay > 0 && mark.mark === "at_risk") || (p.target && p.target < today))
     )
       slips.push({
         kind: "project",
@@ -237,19 +253,7 @@ export function derive(
       doneCount: done,
       latestUpdate: null,
       next: next ? { taskId: next.id, title: next.title, due: next.due } : null,
-      pace: {
-        scope: rows.filter((t) => t.status !== "cancelled").length,
-        done,
-        perWeek: 0,
-        growthPerWeek: 0,
-        projected: false,
-        onPaceFor: null,
-        ifGrows: null,
-        heldUpBy: null,
-        closedWeeks: [],
-        overdueWeeks: [],
-        burnup: [],
-      },
+      pace,
     }
   })
   const areaViews = areas
@@ -268,7 +272,12 @@ export function derive(
       for (const p of projectViews)
         if (p.areaId === a.id && p.state === "active" && rank[p.health.mark] < rank[mark.mark])
           mark = p.health
-      return { ...a, health: mark, counts: counts(rows), closedWeeks: [] }
+      return {
+        ...a,
+        health: mark,
+        counts: counts(rows),
+        closedWeeks: history.areas.get(a.id)!.closedWeeks,
+      }
     })
     .toSorted((a, b) => rank[a.health.mark] - rank[b.health.mark] || a.position - b.position)
   const snapshot: PlanSnapshot = {
@@ -279,8 +288,8 @@ export function derive(
     milestones: activeMilestones,
     tasks: selected.filter((t) => open(t) || (t.closedAt ?? 0) >= now - 30 * dayMs),
     totals: counts(selected),
-    closedWeeks: [],
-    overdueWeeks: [],
+    closedWeeks: history.total.closedWeeks,
+    overdueWeeks: history.total.overdueWeeks,
     lastReviewedAt: null,
   }
   return { snapshot, views, slips: slips.toSorted(worstFirst) }

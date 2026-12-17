@@ -121,6 +121,9 @@ export class PlanStore {
  UNION ALL SELECT a.task_id,a.id,a.question,b.name,(extract(epoch from a.created_at::timestamptz)*1000)::bigint FROM chat_asks a JOIN chat_bots b ON a.bot_id=b.id WHERE a.state='open' AND a.task_id IS NOT NULL ORDER BY since`)
     return {
       revision: await this.revision(),
+      changes: await this.db.all(
+        `SELECT task_id AS id, field, new_value AS value, at FROM plan_task_events WHERE field IN ('status','due','projectId','areaId') ORDER BY at,seq`,
+      ),
       areas: await this.rows<Area>("areas"),
       projects: await this.rows<Project>("projects"),
       milestones: await this.rows<Milestone>("milestones"),

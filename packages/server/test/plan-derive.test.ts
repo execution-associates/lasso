@@ -139,3 +139,38 @@ test("health prioritizes passed targets, then severe lateness, risk, quiet and o
   expect(health(data(task("quiet"))).mark).toBe("quiet")
   expect(health(data(task("fresh", { touchedAt: now }))).mark).toBe("on_track")
 })
+test("rolling pace, scope creep, projection thresholds and chains", () => {
+  const at = new Date("2026-12-16T12:00:00").getTime()
+  const d = data(
+    ...Array.from({ length: 38 }, (_, i) =>
+      task(String(i), {
+        createdAt: at - (i < 30 ? 40 : 4) * dayMs,
+        touchedAt: at,
+        status: i < 24 ? "done" : "todo",
+        closedAt: i < 10 ? at - 33 * dayMs : i < 24 ? at - 10 * dayMs : null,
+        after: i > 24 ? [String(i - 1)] : [],
+      }),
+    ),
+  )
+  d.projects[0] = { ...d.projects[0]!, createdAt: at - 40 * dayMs, target: "2027-01-08" }
+  const result = derive(d, at),
+    p = result.snapshot.projects[0]!
+  expect(p.pace).toMatchObject({
+    scope: 38,
+    done: 24,
+    perWeek: 3.5,
+    growthPerWeek: 2,
+    onPaceFor: "2027-01-13",
+    ifGrows: "2027-02-19",
+    heldUpBy: { taskId: "24" },
+  })
+  expect(p.health).toEqual({ mark: "at_risk", reason: "on pace for Jan 13, 5d after its target" })
+  expect(needsMe(result).slipping[0]?.id).toBe("p")
+  expect(p.pace.closedWeeks).toEqual([0, 0, 0, 10, 0, 0, 14, 0])
+  expect(p.pace.burnup.at(-1)).toMatchObject({ scope: 38, done: 24 })
+  d.projects[0] = { ...d.projects[0]!, createdAt: at - 20 * dayMs }
+  expect(derive(d, at).snapshot.projects[0]!.pace.projected).toBe(false)
+  d.projects[0] = { ...d.projects[0]!, createdAt: at - 40 * dayMs }
+  d.tasks.splice(10, 9)
+  expect(derive(d, at).snapshot.projects[0]!.pace.onPaceFor).toBeNull()
+})
