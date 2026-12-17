@@ -488,10 +488,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         { gateway: baseUrl === gatewayEndpoint, session: [], subagent: [], fast: [] },
       ]),
     )
+  // A failed read of the providers keeps the last good list: an empty one would
+  // have every session unregister its generated types for a turn.
+  let lastProviders: ReadonlyArray<Provider> = []
+  let lastOffered: ReadonlySet<string> = new Set()
   const listSubagents = async () => {
     const explicit = validateAgents(await readModels())
-    const offered = await subagentProviders(deps.store).catch(() => new Set<string>())
-    const providers = offered.size ? await listedProviders(deps.store).catch(() => []) : []
+    const offered = await subagentProviders(deps.store).catch(() => lastOffered)
+    lastOffered = offered
+    const providers = offered.size
+      ? await listedProviders(deps.store).catch(() => lastProviders)
+      : []
+    lastProviders = providers
     return {
       subagents: [...explicit, ...generatedAgents(providers, explicit, offered)],
       providers: [...offered].toSorted(),
