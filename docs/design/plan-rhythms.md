@@ -24,7 +24,7 @@ rhythm.
 - A week runs **Monday to Sunday**, in the server's time zone, the same week as the review.
 - A day is done when it has a hit. A **due day** is every day for daily, the named days for on
   days, and for n/week any day of the week until n hits are in.
-- Rhythms never count in task pace, closed counts, the Tasks lens or "open" counts.
+- Rhythms never count in task pace, closed counts, a group's task count or "open" counts.
 - A rhythm in a private area is private with it, under the same filter as tasks.
 
 ### 2 · Marks
@@ -60,8 +60,17 @@ rhythm.
 
  Bot      its brief and its day list the rhythms it carries that are due today
  Review   "Rhythms" in the week: each one's week, misses first
- Tasks    never
+ Tasks    beside the tasks, never among them or in their counts:
+          by area or bot   each group's rhythms as a block at its top, the area row
+                           with a short strip (7 days, or 2 weeks)
+          by project, status or due   one "Rhythms" group, first
+          board            one slim row of chips above the lanes
 ```
+
+- In the Tasks lens the Area and Bot menus apply to rhythms, Me keeps yours, Blocked hides them,
+  and Due this week keeps those due today. A **Rhythms** switch at the foot, beside Show stale and
+  Show closed, hides them; it is on by default and remembered. Rhythms take no part in picking
+  tasks or the task menu; a rhythm keeps its own ⋯ menu (pause, edit, archive).
 
 - The daily strip is the last 14 days. The weekly strip is the last 4 weeks, one cell per needed
   hit.

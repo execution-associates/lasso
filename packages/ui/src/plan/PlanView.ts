@@ -54,7 +54,7 @@ import {
 } from "./client.ts"
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import { boxSelection, clickSelection, type TaskSelection, toggleSelected } from "./taskActions.ts"
-import { cadenceWord, rhythmsIn, statusOf, stripOf } from "./rhythms.ts"
+import { cadenceWord, chipWords, rhythmsIn, statusOf, stripOf } from "./rhythms.ts"
 import { addDays, dayLabel, dayOf, shortDate, zoneOf } from "./days.ts"
 import { Burnup, PaceStats, UpdateEntry } from "./PacePanel.ts"
 import { areaClass } from "../ui/Field.ts"
@@ -79,6 +79,8 @@ import {
   looseTasks,
   noAreaOf,
   type GroupDrop,
+  rhythmsGroupKey,
+  rhythmsShown,
   type TaskGroup,
   type TasksFilter,
   type TasksGroupBy,
@@ -226,7 +228,7 @@ export const PlanViewMessage = UiSchema.TaggedEnum({
   CancelledUpdate: {},
   LoadedBotDay: { day: BotDaySummary },
   // The Tasks lens.
-  RecalledTasks: { by: GroupBy, folded: Schema.Array(Schema.String) },
+  RecalledTasks: { by: GroupBy, folded: Schema.Array(Schema.String), rhythms: Schema.Boolean },
   PickedGroupBy: { by: GroupBy },
   PickedAreaFilter: { area: Schema.NullOr(Schema.String) },
   PickedBotFilter: { bot: Schema.NullOr(Schema.String) },
@@ -234,6 +236,7 @@ export const PlanViewMessage = UiSchema.TaggedEnum({
   ToggledDueWeek: {},
   ToggledStale: {},
   ToggledShowClosed: {},
+  ToggledShowRhythms: {},
   ToggledFold: { key: Schema.String },
   DroppedOnGroup: { id: Schema.String, group: Schema.String, status: Schema.NullOr(TaskStatus) },
   // An area's settings: its lead, private, the bots that see it.
@@ -311,6 +314,8 @@ const PlanViewModel = Schema.Struct({
   dueWeek: Schema.Boolean,
   showStale: Schema.Boolean,
   showClosed: Schema.Boolean,
+  /** Rhythms beside the tasks: on unless he switched them off (remembered). */
+  showRhythms: Schema.Boolean,
   folded: Schema.Array(Schema.String),
   /** An area's settings, open under its head. */
   settingsOpen: Schema.Boolean,
@@ -507,6 +512,7 @@ const layoutKey = (at: PlanAt) =>
 
 const groupByKey = "lasso.plan.tasks.group"
 const foldedKey = "lasso.plan.tasks.folded"
+const rhythmsKey = "lasso.plan.tasks.rhythms"
 
 const isGroupBy = (value: string | null): value is TasksGroupBy =>
   tasksGroupBys.some((one) => one === value)
@@ -521,7 +527,11 @@ export const RecallTasks = Command.make("plan/RecallTasks", {}, () =>
     } catch {
       folded = []
     }
-    return PlanViewMessage.RecalledTasks({ by: isGroupBy(by) ? by : "area", folded })
+    return PlanViewMessage.RecalledTasks({
+      by: isGroupBy(by) ? by : "area",
+      folded,
+      rhythms: remembered(rhythmsKey) !== "off",
+    })
   }),
 )
 
@@ -582,6 +592,7 @@ const filterOf = (model: PlanViewModel): TasksFilter => ({
   dueWeek: model.dueWeek,
   stale: model.showStale,
   closed: model.showClosed,
+  rhythms: model.showRhythms,
 })
 
 /** How many cards an open lane shows a column before "N more". */
@@ -591,6 +602,8 @@ const laneFew = 3
  * The Tasks lens as drawn: its groups (on the board, its lanes, and one
  * lane when grouped by status), and what its foot counts. The board shows
  * what closed in the last 7 days, folded, unless closed ones are asked for.
+ * Rhythms ride in the list's groups; on the board they stand in one slim
+ * row above the lanes. They never count in "open".
  */
 export const tasksLensOf = (plan: PlanSnapshot, model: PlanViewModel) => {
   const filter = filterOf(model)
@@ -605,16 +618,29 @@ export const tasksLensOf = (plan: PlanSnapshot, model: PlanViewModel) => {
           (task.closedAt !== null && dayOf(task.closedAt, zoneOf(plan)) > weekAgo),
       )
     : shown.tasks
+  const rhythms = rhythmsShown(plan, filter)
   const groups: ReadonlyArray<TaskGroup> =
     board && model.groupBy === "status"
       ? tasks.length === 0
         ? []
-        : [{ key: "status:all", label: "Every task", lead: "", note: "", tasks, drop: null }]
-      : tasksGroups(plan, model.groupBy, tasks)
+        : [
+            {
+              key: "status:all",
+              label: "Every task",
+              lead: "",
+              note: "",
+              tasks,
+              rhythms: [],
+              drop: null,
+            },
+          ]
+      : tasksGroups(plan, model.groupBy, tasks, board ? [] : rhythms)
   const closedShown = tasks.filter((task) => !isOpen(task)).length
   return {
     groups,
     board,
+    /** The board's slim row of rhythms; the list carries them in its groups. */
+    rhythms: board ? rhythms : [],
     open: shown.open,
     stale: filter.stale ? 0 : shown.stale,
     closed: filter.closed ? 0 : shown.closed - (board ? closedShown : 0),
@@ -835,6 +861,7 @@ export const PlanView = Html.component({
       dueWeek: false,
       showStale: false,
       showClosed: false,
+      showRhythms: true,
       folded: [],
       settingsOpen: false,
       addingSeer: false,
@@ -1066,20 +1093,27 @@ export const PlanView = Html.component({
         : $.evolve({ writing: { ...$.model.writing, posting: false, problem: reason } }),
     CancelledUpdate: ($) => $.evolve({ writing: null }),
     LoadedBotDay: ($, { day }) => $.evolve({ botDay: day }),
-    RecalledTasks: ($, { by, folded }) => {
+    RecalledTasks: ($, { by, folded, rhythms }) => {
       const at = $.props.at
       const plan = $.props.plan
       // Opened on one group (from Plan's foot): grouped by area, that group open, the rest shut.
       if (at.kind !== "plan" || at.on === undefined || plan === null)
-        return $.evolve({ groupBy: by, folded })
+        return $.evolve({ groupBy: by, folded, showRhythms: rhythms })
       const open = (group: TaskGroup) =>
         at.on === "none"
           ? group.key === "area:none"
           : at.on === "route"
             ? group.lead === "to route"
             : group.key === `area:${at.on}`
-      const groups = tasksGroups(plan, "area", tasksShown(plan, filterOf($.model)).tasks)
+      const filter = { ...filterOf($.model), rhythms }
+      const groups = tasksGroups(
+        plan,
+        "area",
+        tasksShown(plan, filter).tasks,
+        rhythmsShown(plan, filter),
+      )
       return $.evolve({
+        showRhythms: rhythms,
         groupBy: "area",
         folded: groups.filter((group) => !open(group)).map((group) => group.key),
       })
@@ -1094,6 +1128,12 @@ export const PlanView = Html.component({
     ToggledDueWeek: ($) => $.evolve({ dueWeek: !$.model.dueWeek, focus: -1, held: null }),
     ToggledStale: ($) => $.evolve({ showStale: !$.model.showStale, focus: -1, held: null }),
     ToggledShowClosed: ($) => $.evolve({ showClosed: !$.model.showClosed, focus: -1, held: null }),
+    ToggledShowRhythms: ($) => {
+      const on = !$.model.showRhythms
+      return $.evolve({ showRhythms: on, focus: -1, held: null }).run(
+        RememberPlanValue.make({ key: rhythmsKey, value: on ? "on" : "off" }).pipe(Command.asNoop),
+      )
+    },
     ToggledFold: ($, { key }) =>
       (() => {
         const folded = fold($.model.folded, key, !$.model.folded.includes(key))
@@ -2768,7 +2808,7 @@ const ArchivedRhythms = (ctx: Ctx, archived: ReadonlyArray<RhythmView>) => {
 }
 
 /** A rhythm's row: its circle, name, how often, the strip, where it stands, and who keeps it. */
-const RhythmRow = (ctx: Ctx, rhythm: RhythmView) => {
+const RhythmRow = (ctx: Ctx, rhythm: RhythmView, short = false) => {
   const { h } = ctx
   const status = statusOf(rhythm)
   const done = rhythm.doneToday
@@ -2776,6 +2816,7 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView) => {
     .key(rhythm.id)
     .class(
       "plan-rhythm-row min-h-row rounded-control px-3 py-1 hover:bg-hover",
+      short && "plan-rhythm-row-short",
       rhythm.paused && "plan-rhythm-paused",
     )
     .attr("data-rhythm", rhythm.id)
@@ -2808,7 +2849,7 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView) => {
       h.span
         .class("plan-rhythm-every truncate-1 text-12 text-muted")
         .children(cadenceWord(rhythm.cadence)),
-      Strip(ctx, rhythm),
+      Strip(ctx, rhythm, short),
       h.span
         .class("plan-rhythm-status flex min-w-0 items-center gap-2 text-12")
         .children(
@@ -2832,13 +2873,15 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView) => {
  * the last 4 weeks, one cell per hit it wants. Today's cell logs or takes
  * back the hit.
  */
-const Strip = (ctx: Ctx, rhythm: RhythmView) => {
+const Strip = (ctx: Ctx, rhythm: RhythmView, short = false) => {
   const { h, plan } = ctx
-  const groups = stripOf(rhythm, plan.today)
+  const groups = stripOf(rhythm, plan.today, short)
+  const span =
+    rhythm.cadence.kind === "weekly" ? `${short ? 2 : 4} weeks` : `${short ? 7 : 14} days`
   return h.span
-    .class("plan-strip flex items-center font-mono text-12")
+    .class("plan-strip flex items-center overflow-hidden font-mono text-12")
     .attr("role", "list")
-    .attr("aria-label", rhythm.cadence.kind === "weekly" ? "The last 4 weeks" : "The last 14 days")
+    .attr("aria-label", `The last ${span}`)
     .children(
       groups.flatMap((group) =>
         rhythm.cadence.kind === "weekly"
@@ -3556,6 +3599,16 @@ const GroupHead = (ctx: Ctx, group: TaskGroup, folded: boolean) => {
   const { h } = ctx
   const key = `group:${group.key}`
   const open = group.tasks.filter(isOpen).length
+  // Rhythms never count as tasks: the Rhythms group counts its rhythms, and
+  // a group holding only rhythms shows no number.
+  const count =
+    group.key === rhythmsGroupKey
+      ? group.rhythms.length
+      : group.tasks.length === 0
+        ? null
+        : open > 0
+          ? open
+          : group.tasks.length
   const head = h.div
     .class(
       "plan-group-head flex min-h-row cursor-pointer items-center gap-2 rounded-control px-1",
@@ -3575,9 +3628,8 @@ const GroupHead = (ctx: Ctx, group: TaskGroup, folded: boolean) => {
         .attr("aria-hidden", "true")
         .children(Icon(h, "chevron")),
       h.span.class("min-w-0 truncate-1 text-13 font-medium text-strong").children(group.label),
-      h.span
-        .class("flex-none font-mono text-12 tabular text-muted")
-        .children(String(open > 0 ? open : group.tasks.length)),
+      count !== null &&
+        h.span.class("flex-none font-mono text-12 tabular text-muted").children(String(count)),
       group.lead !== "" &&
         h.span
           .class("flex-none text-12", group.lead === "to route" ? "text-warn" : "text-muted")
@@ -3640,14 +3692,125 @@ const TasksLens = (ctx: Ctx) => {
           .attr("aria-pressed", model.showClosed ? "true" : "false")
           .on("click", PlanViewMessage.ToggledShowClosed())
           .children(model.showClosed ? "Hide closed" : "Show closed"),
+        h.button
+          .class("plan-tasks-rhythms", buttonClass("quiet", model.showRhythms))
+          .attr("type", "button")
+          .attr("aria-pressed", model.showRhythms ? "true" : "false")
+          .on("click", PlanViewMessage.ToggledShowRhythms())
+          .children("Rhythms"),
       ),
     )
   const empty =
     lens.groups.length === 0 &&
+    lens.rhythms.length === 0 &&
     h.p.class("py-8 text-center text-13 text-muted").children("No task fits these filters.")
   return h.div
     .class("plan-tasks flex flex-col")
-    .children(empty, lens.board ? TasksBoard(ctx, lens.groups) : TasksList(ctx, lens.groups), foot)
+    .children(
+      empty,
+      lens.rhythms.length > 0 && BoardRhythms(ctx, lens.rhythms),
+      lens.board ? TasksBoard(ctx, lens.groups) : TasksList(ctx, lens.groups),
+      foot,
+    )
+}
+
+/**
+ * A group's rhythms in the Tasks lens: a compact block above its tasks, the
+ * area page's rows with a short strip, marked off from the tasks under it.
+ * A rhythm's own menu (pause, edit, archive) stays; none takes part in
+ * picking tasks or their menu.
+ */
+const GroupRhythms = (ctx: Ctx, group: TaskGroup) => {
+  const { h, model } = ctx
+  const draft = model.rhythmDraft
+  const own = group.key === rhythmsGroupKey
+  return h.div
+    .class(
+      "plan-tasks-rhythm-block flex flex-col pl-5",
+      !own && group.tasks.length > 0 && "mb-1 border-b border-line pb-1",
+    )
+    .attr("aria-label", `${group.label}: rhythms`)
+    .children(
+      !own && h.div.class("flex min-h-control items-center px-3").children(Kicker(h, "Rhythms")),
+      h.ul.class("flex flex-col").children(
+        group.rhythms.map((rhythm) =>
+          draft !== null && draft.id === rhythm.id
+            ? h.li
+                .key(rhythm.id)
+                .class("px-3 py-2")
+                .children(RhythmForm(ctx, draft, true))
+            : RhythmRow(ctx, rhythm, true),
+        ),
+      ),
+    )
+}
+
+/**
+ * The board's rhythms: one slim row above the lanes, a chip each (its
+ * circle to log today, its name, its streak or its week, its menu).
+ */
+const BoardRhythms = (ctx: Ctx, rhythms: ReadonlyArray<RhythmView>) => {
+  const { h, model } = ctx
+  const draft = model.rhythmDraft
+  const editing = draft !== null && rhythms.some((one) => one.id === draft.id) ? draft : null
+  return h.section
+    .class("plan-board-rhythms flex flex-col border-t border-line px-1 py-1")
+    .attr("aria-label", "Rhythms")
+    .children(
+      h.div.class("flex flex-wrap items-center gap-x-3 gap-y-1").children(
+        h.span
+          .class("flex min-h-control flex-none items-center px-2")
+          .children(Kicker(h, "Rhythms")),
+        h.ul.class("flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-1").children(
+          rhythms.map((rhythm) => {
+            const status = statusOf(rhythm)
+            const done = rhythm.doneToday
+            const loggable = done || (rhythm.dueToday && !rhythm.paused)
+            return h.li
+              .key(rhythm.id)
+              .class(
+                "plan-board-rhythm flex h-control items-center gap-2 rounded-control pr-1 pl-2 text-13 hover:bg-hover",
+                rhythm.paused && "plan-rhythm-paused",
+              )
+              .attr("data-rhythm", rhythm.id)
+              .children(
+                loggable
+                  ? h.button
+                      .class(
+                        "plan-rhythm-dot grid size-glyph cursor-pointer place-items-center leading-none",
+                        done ? "text-strong" : "text-muted hover:text-accent",
+                      )
+                      .attr("type", "button")
+                      .attr("aria-pressed", done ? "true" : "false")
+                      .attr(
+                        "aria-label",
+                        done ? `Take back today's ${rhythm.name}` : `Log today's ${rhythm.name}`,
+                      )
+                      .attr("title", done ? "Kept today · click to take it back" : "Log today")
+                      .on("click", PlanViewMessage.ToggledHit({ id: rhythm.id, on: !done }))
+                      .children(done ? "●" : "○")
+                  : h.span
+                      .class("plan-rhythm-dot grid size-glyph place-items-center text-faint")
+                      .attr("title", rhythm.paused ? "Paused" : "Not due today")
+                      .children(
+                        h.span
+                          .class("visually-hidden")
+                          .children(rhythm.paused ? "Paused" : "Not due today"),
+                      ),
+                h.span.class("text-strong").children(rhythm.name),
+                status.troubled && HealthMarkOf(h, rhythm.health.mark),
+                h.span
+                  .class("text-12", status.troubled ? "text-ink" : "text-muted")
+                  .children(status.troubled ? status.text : chipWords(rhythm) || status.text),
+                MoreButton(h, `${rhythm.name}: pause, edit, archive`, (x, y) =>
+                  PlanViewMessage.OpenedMenu({ target: `rhythm:${rhythm.id}`, x, y }),
+                ),
+              )
+          }),
+        ),
+      ),
+      editing !== null && h.div.class("px-2 py-2").children(RhythmForm(ctx, editing, true)),
+    )
 }
 
 const TasksList = (ctx: Ctx, groups: ReadonlyArray<TaskGroup>) => {
@@ -3672,7 +3835,9 @@ const TasksList = (ctx: Ctx, groups: ReadonlyArray<TaskGroup>) => {
         .attr("aria-label", group.label)
         .children(
           GroupHead(ctx, group, folded),
+          !folded && group.rhythms.length > 0 && GroupRhythms(ctx, group),
           !folded &&
+            shown.length > 0 &&
             h.ul
               .class("flex flex-col pl-5")
               .children(

@@ -344,6 +344,10 @@
 .plan-review-rhythm .plan-strip-cell {
   width: 0.7rem;
 }
+/* In the Tasks lens: the same row, its strip a week (or two weeks) long. */
+.plan-rhythm-row-short {
+  grid-template-columns: 16px minmax(6rem, 1fr) 5.5rem 7rem minmax(0, 13rem) 4rem 32px;
+}
 @container plan (max-width: 760px) {
   .plan-rhythm-row {
     grid-template-columns: 16px minmax(0, 1fr) 12rem 32px;

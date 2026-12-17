@@ -157,11 +157,16 @@ const dayState: Record<CellState, string> = {
 /**
  * The strip: the last 14 days (● hit, ○ missed, ◌ today open, blank for a day
  * that does not count, · to come), or for n/week the last 4 weeks, one cell
- * per hit it wanted (▮ a hit, ▯ a miss, · still to come this week).
+ * per hit it wanted (▮ a hit, ▯ a miss, · still to come this week). Short
+ * (the Tasks lens's rows): the last 7 days, or the last 2 weeks.
  */
-export const stripOf = (rhythm: RhythmView, today: string): ReadonlyArray<StripGroup> => {
+export const stripOf = (
+  rhythm: RhythmView,
+  today: string,
+  short = false,
+): ReadonlyArray<StripGroup> => {
   if (rhythm.cadence.kind !== "weekly") {
-    const cells = rhythm.days.map(({ day, state }): StripCell => {
+    const cells = (short ? rhythm.days.slice(-7) : rhythm.days).map(({ day, state }): StripCell => {
       const isToday = day === today
       return {
         glyph: dayGlyph[state],
@@ -175,7 +180,7 @@ export const stripOf = (rhythm: RhythmView, today: string): ReadonlyArray<StripG
   }
   const times = rhythm.cadence.times
   const thisWeek = mondayOf(today)
-  return rhythm.weeks.map(({ week, hits, wants }) => {
+  return (short ? rhythm.weeks.slice(-2) : rhythm.weeks).map(({ week, hits, wants }) => {
     const current = week === thisWeek
     const later = daysBetween(thisWeek, week) > 0
     const width = Math.max(wants === 0 ? times : wants, hits)
