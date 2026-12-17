@@ -382,7 +382,8 @@ them when changing the code they name.
   pushes the same event, the first is `queued` and the rest are `duplicate`.
   The session sees it as `event="external" origin="<source>"` with the
   server's meta beside it; a meta key chat's own events use (`is_owner`,
-  `reply_token`, `person` and the rest) is kept as `src_<key>`. An id must
+  `reply_token`, `person` and the rest), or `source`, which names the channel, is
+  kept as `src_<key>`. An id must
   stay unique for its source for good: one used again within the 30 days the
   row is kept is answered `duplicate` and never delivered.
 - **A relay of another major protocol is refused where the bot can read it.**

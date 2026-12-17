@@ -171,6 +171,8 @@ export interface StreamEventRow {
  * chat's own `is_owner` or `reply_token`.
  */
 const RESERVED_META = new Set([
+  // Claude Code names the channel with source=: a server's own source would read as a second one.
+  "source",
   "event",
   "event_id",
   "origin",
