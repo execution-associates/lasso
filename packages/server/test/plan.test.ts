@@ -537,8 +537,13 @@ test("Duet can append dated context and search it, including closed tasks", asyn
     )
   expect(await call("add_task", { text: "Loose end" })).toMatchObject({
     areaId: null,
-    said: expect.stringContaining("no area"),
+    said: "Added to Plan with no area yet.",
   })
+  await call("add_task", { text: "Call Mom about Christmas", notes: "She prefers the 23rd" })
+  expect(await call("list_tasks", { text: "mom  CHRISTMAS 23rd" })).toMatchObject([
+    { title: "Call Mom about Christmas" },
+  ])
+  expect(await call("list_tasks", { text: "mom easter" })).toEqual([])
   await call("add_task", { text: "Renew license #personal", notes: "First" })
   await call("update_task", { id: "Renew license", note: "Paid on card", status: "done" })
   expect(await call("list_tasks", { text: "CARD", status: "done" })).toMatchObject([

@@ -242,11 +242,13 @@ export class PlanStore {
       views,
       snapshot: { today, areas, projects },
     } = await this.read(undefined, undefined, actor)
-    const text = filter.text?.trim().toLowerCase()
+    // Every word, in any order, in the title or the notes: "mom christmas" finds
+    // "Call Mom about Christmas".
+    const words = filter.text?.toLowerCase().split(/\s+/).filter(Boolean) ?? []
     const where = filter.where ? locate({ areas, projects }, filter.where) : null
     return views.filter(
       (t) =>
-        (!text || t.title.toLowerCase().includes(text) || t.notes.toLowerCase().includes(text)) &&
+        words.every((w) => `${t.title}\n${t.notes}`.toLowerCase().includes(w)) &&
         (!where ||
           (t.areaId === where.areaId && (!where.projectId || t.projectId === where.projectId))) &&
         (!filter.owner || t.carriedBy === filter.owner.replace(/^@/, "")) &&
@@ -678,17 +680,19 @@ export class PlanStore {
       const dueText = view.due
         ? `, due ${new Date(view.due).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric", ...(view.due.slice(0, 4) !== localDay(now).slice(0, 4) ? { year: "numeric" } : {}) })}`
         : ""
+      // A task with no area is to file, not to route: routing is for an area no bot covers.
+      const unplaced = view.carriedBy ? "" : view.areaId ? "To route" : ""
       const handoff =
         view.carriedBy === leadYou
           ? "It’s yours"
           : view.me
-            ? `Marked as yours. ${view.carriedBy ? `${view.carriedBy} gets it ready` : "To route"}`
+            ? `Marked as yours${view.carriedBy ? `. ${view.carriedBy} gets it ready` : unplaced ? `. ${unplaced}` : ""}`
             : view.carriedBy
               ? `${view.carriedBy} has it`
-              : "To route"
+              : unplaced
       return {
         ...view,
-        said: `${updating ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.areaId ? view.where : "Plan with no area yet"}${dueText}. ${handoff}.${notice ? ` ${notice}` : ""}`,
+        said: `${updating ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.areaId ? view.where : "Plan with no area yet"}${dueText}.${handoff ? ` ${handoff}.` : ""}${notice ? ` ${notice}` : ""}`,
       }
     })
   }
