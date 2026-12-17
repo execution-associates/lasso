@@ -16,6 +16,7 @@ import {
 } from "../../protocol/src/plan.ts"
 import { dayMs, localDay, open, plus, projectName } from "./plan-capture.ts"
 
+import { rhythmView, type StoredRhythm } from "./plan-rhythms.ts"
 import { trends, type Change } from "./plan-pace.ts"
 export type AskBlock = Extract<Block, { kind: "you" }> & { taskId: string }
 export interface PlanData {
@@ -23,6 +24,8 @@ export interface PlanData {
   projects: Project[]
   milestones: Milestone[]
   tasks: Task[]
+  rhythms?: StoredRhythm[]
+  hits?: Map<string, Set<string>>
   asks: AskBlock[]
   updates?: ProjectUpdate[]
   lastReviewedAt?: number | null
@@ -43,7 +46,8 @@ export function visiblePlan(data: PlanData, actor: string): PlanData {
   const areaIds = new Set(areas.map((a) => a.id))
   const projects = data.projects.filter((p) => areaIds.has(p.areaId))
   const projectIds = new Set(projects.map((p) => p.id))
-  const visible = (t: Task) => !t.areaId || areaIds.has(t.areaId)
+  const visible = (t: Pick<Task, "areaId">) => !t.areaId || areaIds.has(t.areaId)
+  const rhythms = data.rhythms?.filter(visible) ?? []
   const assigned = (t: Task) => actor.startsWith("agent:") && t.agent === actor.slice(6)
   const hidden = new Map(
     data.tasks.filter((t) => !visible(t) && !assigned(t)).map((t) => [t.id, t]),
@@ -77,6 +81,8 @@ export function visiblePlan(data: PlanData, actor: string): PlanData {
     areas,
     projects,
     tasks,
+    rhythms,
+    hits: new Map(rhythms.map((r) => [r.id, data.hits?.get(r.id) ?? new Set<string>()])),
     privateBlocks,
     milestones: data.milestones.filter((m) => projectIds.has(m.projectId)),
     asks: data.asks.filter((a) => !hidden.has(a.taskId)),
@@ -196,6 +202,17 @@ export function derive(
         !at?.projectId &&
         (!at?.areaId || t.areaId === at.areaId)
   const selected = views.filter(includes)
+  const rhythms = (data.rhythms ?? [])
+    .filter((r) => !r.archived && includes({ areaId: r.areaId, projectId: null }))
+    .map((r) =>
+      rhythmView(
+        r,
+        data.hits?.get(r.id) ?? new Set(),
+        today,
+        areaById.get(r.areaId ?? "")?.lead ?? null,
+      ),
+    )
+    .toSorted((a, b) => a.createdAt - b.createdAt)
   const history = trends(data, today, includes)
   // Keep severity and age separate from the sentence that explains the mark.
   const slips: Slip[] = []
@@ -337,6 +354,11 @@ export function derive(
       for (const p of projectViews)
         if (p.areaId === a.id && p.state === "active" && rank[p.health.mark] < rank[mark.mark])
           mark = p.health
+      const worst = rhythms
+        .filter((r) => r.areaId === a.id)
+        .toSorted((x, y) => rank[x.health.mark] - rank[y.health.mark])[0]
+      if (worst && rank[worst.health.mark] <= rank.at_risk && rank[mark.mark] > rank.at_risk)
+        mark = { mark: "at_risk", reason: `${worst.name}: ${worst.health.reason}` }
       return {
         ...a,
         health: mark,
@@ -361,6 +383,7 @@ export function derive(
     today,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     areas: areaViews,
+    rhythms,
     projects: projectViews,
     milestones: activeMilestones,
     tasks: selected.filter((t) => open(t) || (t.closedAt ?? 0) >= now - 30 * dayMs),
@@ -393,6 +416,8 @@ export function needsMe({ snapshot, slips }: ReturnType<typeof derive>): NeedsMe
       task.blocks.flatMap((b) => (b.kind === "you" ? [{ askId: b.askId, task }] : [])),
     ),
     onlyYou,
+    toFile: tasks.filter((t) => open(t) && t.areaId === null),
+    rhythmsToday: (snapshot.rhythms ?? []).filter((r) => r.yours && r.dueToday && !r.doneToday),
     slipping: slips
       .filter((s) => s.bot !== leadYou && !onPlate.has(s.id))
       .slice(0, rules.slippingRows),

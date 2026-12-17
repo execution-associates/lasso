@@ -12,6 +12,16 @@ const opt = S.optionalKey,
   nullable = opt(S.NullOr(S.String)),
   strings = opt(S.Array(S.String)),
   flag = opt(S.Union([S.Boolean, S.Literals(["1", "0", "true", "false"])]))
+const rhythmFields = { area: nullable, owner: nullable }
+const rhythmInput = S.Struct({
+  ...rhythmFields,
+  id: str,
+  name: str,
+  every: str,
+  paused: opt(S.Boolean),
+  archived: opt(S.Boolean),
+})
+export type RhythmInput = typeof rhythmInput.Type
 const taskFields = {
   where: str,
   areaId: nullable,
@@ -99,7 +109,7 @@ export function planActions(
       method: "GET",
       path: "plan/needs-me",
       description:
-        "What needs my attention? Open decisions, tasks that are mine, and the five worst slips.",
+        "What needs my attention? Open decisions, my tasks and rhythms today, tasks to file, and the five worst slips.",
       run: async () => needsMe(await plan.read(undefined, undefined, actor())),
     }),
     action({
@@ -127,7 +137,7 @@ export function planActions(
       method: "GET",
       path: "plan/bots/:name/today",
       description:
-        "Read the tasks a bot added, started and closed today and the asks it opened, optionally in one project.",
+        "Read the tasks a bot added, started and closed today and the asks it opened, optionally in one project, plus its rhythms due today.",
       input: S.Struct({ name: S.String, projectId: str }),
       run: ({ name, projectId }) => {
         const who = actor()
@@ -141,7 +151,7 @@ export function planActions(
       method: "GET",
       path: "plan/brief",
       description:
-        "Read your tasks, waits and slips. Marks newly unblocked tasks and worse slips as seen. Consider asking only for slips marked new. Only the owner can name a bot.",
+        "Read your tasks, rhythms due today, waits and slips. Marks newly unblocked tasks and worse slips as seen. Consider asking only for slips marked new. Only the owner can name a bot.",
       input: S.Struct({ bot: str }),
       run: ({ bot }) => {
         const who = actor()
@@ -151,6 +161,45 @@ export function planActions(
           throw new ActionError("Read only your own brief", 403)
         return plan.brief(bot)
       },
+    }),
+    action({
+      name: "list_rhythms",
+      method: "GET",
+      path: "plan/rhythms",
+      description:
+        "See recurring rhythms, streaks and progress, optionally by area name, alias or id.",
+      input: S.Struct({ area: str }),
+      run: ({ area }) => plan.listRhythms(area, actor()),
+    }),
+    action({
+      name: "add_rhythm",
+      method: "POST",
+      path: "plan/rhythms",
+      strict: true,
+      description:
+        "Track a habit where missed days do not pile up. Use daily, every day, 3/week, 3 times a week, every Fri, Mon Wed Fri or weekdays. Give an area by name, alias or id, or omit it for no area. Owner defaults to its area lead.",
+      input: S.Struct({ name: S.String, every: S.String, ...rhythmFields }),
+      run: (input) => plan.rhythm(input, actor()),
+    }),
+    action({
+      name: "update_rhythm",
+      method: "PATCH",
+      path: "plan/rhythms/:id",
+      strict: true,
+      description:
+        "Change a rhythm by id. Pause or archive it, change its cadence with every, or clear area or owner with null.",
+      input: S.Struct({ ...rhythmInput.fields, id: S.String }),
+      run: (input) => plan.rhythm(input, actor()),
+    }),
+    action({
+      name: "log_hit",
+      method: "POST",
+      path: "plan/rhythms/:rhythm/hits",
+      strict: true,
+      description:
+        '“Did my Duolingo” → log_hit({rhythm:"duolingo"}). Use a name or id. Defaults to today, or give YYYY-MM-DD. One hit per day. Set undo to take it back. Returns the updated streak. Bots can log only their own rhythms.',
+      input: S.Struct({ rhythm: S.String, day: str, note: str, undo: opt(S.Boolean) }),
+      run: (input) => plan.logHit(input, actor()),
     }),
     action({
       name: "add_task",

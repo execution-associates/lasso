@@ -568,10 +568,14 @@ Duet in task history. The header never grants access. Bots use the same task too
 the areas they can see.
 
 ```
- needs_me()                           asks, tasks that are yours today, what is slipping
+ needs_me()                           asks, your tasks and rhythms today, tasks to file and slips
  add_task(text, where?, due?, …)      capture a task, keeping it in No area if unsure
  update_task(id, note?, …)            append a dated line or change status, place, waits and dates
  list_tasks(text?, where?, status?)   search titles and notes, including closed tasks by status
+ list_rhythms(area?)                  see streaks, misses and this week's progress
+ add_rhythm(name, every, area?, owner?)  daily, 3/week, every Fri, Mon Wed Fri or weekdays
+ update_rhythm(id, …)                 edit, pause, resume or archive a rhythm
+ log_hit(rhythm, day?, note?, undo?)  log once per day by name or id, or undo a hit
  add_area, update_area                set lead to you or a bot, set private and seenBy
  import_reminders(undo?)              import open reminders or undo a run for seven days
  my_brief()                           what a bot carries, what unblocked, what slips

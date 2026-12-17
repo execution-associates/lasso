@@ -315,6 +315,12 @@ const steps: readonly string[] = [
    ON CONFLICT DO NOTHING;`,
   `CREATE TABLE plan_reminder_runs (id TEXT PRIMARY KEY, expires BIGINT NOT NULL, added INTEGER NOT NULL, areas JSONB NOT NULL);
    ALTER TABLE plan_tasks ADD COLUMN reminder_id TEXT UNIQUE, ADD COLUMN import_run TEXT REFERENCES plan_reminder_runs;`,
+  `CREATE TABLE plan_rhythms (id TEXT PRIMARY KEY, data JSONB NOT NULL,
+    area_id TEXT GENERATED ALWAYS AS (data->>'areaId') STORED REFERENCES plan_areas);
+   CREATE TABLE plan_rhythm_hits (data JSONB NOT NULL,
+    rhythm_id TEXT GENERATED ALWAYS AS (data->>'rhythmId') STORED REFERENCES plan_rhythms,
+    day TEXT GENERATED ALWAYS AS (data->>'day') STORED,
+    PRIMARY KEY (rhythm_id,day));`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

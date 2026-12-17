@@ -6,6 +6,7 @@ const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const weekday = /^(sun(day)?|mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?)$/i
 export const dayMs = 86400000
 export const localDay = (now: number) => new Intl.DateTimeFormat("sv-SE").format(now)
+export const monday = (today: string) => plus(today, -((new Date(today).getUTCDay() + 6) % 7))
 export function plus(day: string, days: number) {
   const date = new Date(Date.parse(day) + days * dayMs)
   if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() > 9999)

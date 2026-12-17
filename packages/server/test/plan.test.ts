@@ -31,8 +31,8 @@ test("API, MCP, context, leadership and snapshots", async () => {
   const actions = planActions(store, () => "/src/web")
   const snapshot = Schema.decodeUnknownSync(PlanSnapshot)((await store.read()).snapshot)
   expect(snapshot.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
-  expect(actionTools(actions)).toHaveLength(21)
-  expect(botTools(actions, "lead")).toHaveLength(19)
+  expect(actionTools(actions)).toHaveLength(25)
+  expect(botTools(actions, "lead")).toHaveLength(23)
   const call = (name: string, args: Record<string, unknown>, principal: string) =>
     gatewayContext.run({ principal, user: "local-owner" }, () =>
       runAction(
@@ -489,14 +489,17 @@ test("private areas are scoped before counts, pace, waits, history, reviews and 
       expect(reply).not.toContain(word)
   }
   await expect(call("get_task", { id: secret.id })).rejects.toThrow("No matching")
+  for (const id of [secret.id, secret.title])
+    await expect(store.task({ id, title: "Edit" }, "bot:clem")).rejects.toThrow("No matching task")
   for (const input of [
     { text: "Test #personal" },
-    { id: secret.id, title: "Edit" },
     { text: "Test", projectId: secretProject.id },
     { id: child.id, areaId: personal.id },
   ])
     await expect(store.task(input, "bot:clem")).rejects.toThrow(/Move.*seenBy/)
-  await expect(store.bulk([secret.id], { status: "done" }, "bot:clem")).rejects.toThrow("seenBy")
+  await expect(store.bulk([secret.id], { status: "done" }, "bot:clem")).rejects.toThrow(
+    "No matching task",
+  )
   await expect(store.task({ text: "Test #personal @clem" }, "owner")).rejects.toThrow("seenBy")
   const chat = new Store(store.db, { dataDir: "." }),
     person = await chat.addPerson("Owner"),
@@ -652,4 +655,111 @@ test("private project leads need prior area access", async () => {
   expect(await store.project({ id: project.id, lead: "lead" }, "owner")).toMatchObject({
     lead: "lead",
   })
+})
+
+test("Plan rhythms share routes and tools, keep hits idempotent and do not count as tasks", async () => {
+  const { store, area } = await fixture()
+  const published: number[] = []
+  let now = new Date("2026-12-14T12:00:00").getTime()
+  const plan = new PlanStore(
+    store.db,
+    () => now,
+    (n) => published.push(n),
+  )
+  const actions = planActions(plan)
+  const call = (name: string, args: Record<string, unknown> = {}) =>
+    gatewayContext.run({ user: "local-owner", client: "Duet" }, () =>
+      runAction(
+        actions.find((a) => a.name === name)!,
+        args,
+      ),
+    )
+  const before = (await plan.read()).snapshot
+  const added = await plan.rhythm({ name: "Post", area: "EXA", every: "every day" }, "owner")
+  expect(added).toMatchObject({ areaId: area.id, carriedBy: "lead", every: "every day" })
+  expect((await plan.brief("lead")).rhythmsDue).toHaveLength(1)
+  expect((await plan.botDay("lead")).rhythmsDue).toHaveLength(1)
+  await expect(plan.logHit({ rhythm: "Post" }, "bot:clem")).rejects.toThrow("carry")
+  await plan.logHit({ rhythm: added.id }, "bot:lead")
+  expect((await plan.brief("lead")).rhythmsDue).toHaveLength(0)
+  expect(
+    await call("add_rhythm", { name: "Duolingo", area: "Personal", every: "daily" }),
+  ).toMatchObject({ yours: true })
+  expect(await call("needs_me")).toMatchObject({ rhythmsToday: [{ name: "Duolingo" }] })
+  expect(await call("log_hit", { rhythm: "duolingo", note: "lesson" })).toMatchObject({
+    said: "Duolingo: 1-day streak.",
+    rhythm: { doneToday: true },
+  })
+  const revision = await plan.revision()
+  await call("log_hit", { rhythm: "DUOLINGO", note: "duplicate" })
+  expect(await plan.revision()).toBe(revision)
+  expect(published).toHaveLength(4)
+  expect(published.at(-1)).toBe(revision)
+  expect(
+    await store.db.all("SELECT data FROM plan_rhythm_hits ORDER BY data->>'by'"),
+  ).toMatchObject([{ data: { by: "bot:lead" } }, { data: { by: "duet", note: "lesson" } }])
+  expect(await call("needs_me")).toMatchObject({ rhythmsToday: [] })
+  const url = new URL(`http://localhost/api/plan/rhythms/${added.id}/hits`)
+  const response = await serveAction(
+    new Request(url, { method: "POST", body: JSON.stringify({ undo: true }) }),
+    url,
+    ["plan", "rhythms", added.id, "hits"],
+    actions,
+  )
+  expect(await response!.json()).toMatchObject({ rhythm: { dueToday: true, streak: 0 } })
+  now = new Date("2026-12-17T12:00:00").getTime()
+  const after = Schema.decodeUnknownSync(PlanSnapshot)((await plan.read()).snapshot)
+  expect(after.areas.find((a) => a.id === area.id)?.health).toMatchObject({
+    mark: "at_risk",
+    reason: expect.stringContaining("Post: missed 3"),
+  })
+  expect(after.totals).toEqual(before.totals)
+  expect(after.closedWeeks).toEqual(before.closedWeeks)
+  expect(after.tasks).toEqual([])
+  expect((await plan.review()).rhythms?.[0]?.name).toBe("Post")
+  expect(await call("list_rhythms", { area: "EXA" })).toMatchObject([{ id: added.id }])
+  await call("update_rhythm", { id: added.id, archived: true })
+  expect(await call("list_rhythms", { area: area.id })).toEqual([])
+})
+
+test("private rhythms resolve only within caller visibility and revoke named owners atomically", async () => {
+  const { store, area } = await fixture()
+  const task = await store.task({ text: "First", areaId: area.id, owner: "coach" }, "owner")
+  const rhythm = await store.rhythm(
+    { name: "Walk", area: area.id, every: "daily", owner: "coach" },
+    "owner",
+  )
+  const loose = await store.rhythm({ name: "Walk", owner: "coach", every: "daily" }, "owner")
+  expect(loose.areaId).toBeNull()
+  await expect(store.logHit({ rhythm: "walk" }, "owner")).rejects.toThrow(
+    /Which rhythm.*Agency|Which rhythm.*No area/,
+  )
+  expect(await store.area({ id: area.id, private: true }, "owner")).toMatchObject({
+    said: expect.stringContaining("1 task and 1 rhythm"),
+  })
+  expect((await store.get(task.id)).owner).toBeNull()
+  expect((await store.listRhythms("Agency", "owner"))[0]?.owner).toBeNull()
+  expect((await store.logHit({ rhythm: "walk" }, "bot:coach")).rhythm.id).toBe(loose.id)
+  await expect(store.logHit({ rhythm: rhythm.id }, "bot:coach")).rejects.toThrow(
+    "No matching rhythm",
+  )
+  await expect(store.rhythm({ id: rhythm.id, paused: true }, "bot:coach")).rejects.toThrow(
+    "Unknown id",
+  )
+  await expect(
+    store.rhythm({ name: "Hidden", area: area.id, every: "daily", owner: "coach" }, "bot:coach"),
+  ).rejects.toThrow("No matching area")
+  await store.area({ id: area.id, seenBy: ["coach"] }, "owner")
+  await store.rhythm({ id: rhythm.id, owner: "coach" }, "owner")
+  await store.task({ id: task.id, owner: "coach" }, "owner")
+  expect(await store.area({ id: area.id, seenBy: [] }, "owner")).toMatchObject({
+    said: expect.stringContaining("1 task and 1 rhythm"),
+  })
+  expect((await store.listRhythms(area.id, "owner"))[0]?.carriedBy).toBe("lead")
+  expect((await store.get(task.id)).owner).toBeNull()
+  const unfiled = await store.task({ text: "Loose end" }, "owner")
+  const needs = planActions(store).find((a) => a.name === "needs_me")!
+  expect(await runAction(needs, {})).toMatchObject({ toFile: [{ id: unfiled.id }] })
+  await store.task({ id: unfiled.id, status: "done" }, "owner")
+  expect(await runAction(needs, {})).toMatchObject({ toFile: [] })
 })

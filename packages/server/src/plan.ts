@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import {
   type Mark,
+  type RhythmHit,
+  type RhythmView,
   leadYou,
   type Area,
   type Project,
@@ -27,7 +29,8 @@ import {
 import { derive, visiblePlan, planOwner, rank, type PlanData } from "./plan-derive.ts"
 import { weeklyReview, midnight, monday } from "./plan-review.ts"
 import type { ReminderRow } from "./plan-reminders.ts"
-import type { TaskInput, TaskFilter } from "./api-plan.ts"
+import { parseEvery, rhythmView, type StoredRhythm } from "./plan-rhythms.ts"
+import type { RhythmInput, TaskInput, TaskFilter } from "./api-plan.ts"
 
 const flag = (v: TaskFilter["me"], actual: boolean) =>
   v === undefined || actual === (v === true || v === "1" || v === "true")
@@ -183,6 +186,12 @@ function historyText(
   }
   return `Set ${name} to ${typeof to === "object" ? JSON.stringify(to) : String(to)}`
 }
+function rhythmArea(areas: readonly Area[], query: string) {
+  return locate({ areas, projects: [] }, required(query)).areaId
+}
+function dueForBot(rhythms: readonly RhythmView[] = [], bot: string) {
+  return rhythms.filter((r) => r.carriedBy === bot && !r.yours && r.dueToday && !r.doneToday)
+}
 export class PlanStore {
   constructor(
     readonly db: Db,
@@ -192,12 +201,20 @@ export class PlanStore {
   async revision() {
     return (await this.db.get<{ revision: number }>("SELECT revision FROM plan_version"))!.revision
   }
-  private async rows<T>(table: "areas" | "projects" | "milestones" | "tasks") {
+  private async rows<T>(table: "areas" | "projects" | "milestones" | "tasks" | "rhythms") {
     return (await this.db.all<{ data: T }>(`SELECT data FROM plan_${table} ORDER BY id`)).map(
       (r) => r.data,
     )
   }
   private async load(): Promise<PlanData> {
+    const hits = new Map<string, Set<string>>()
+    for (const { rhythm_id, day } of await this.db.all<{ rhythm_id: string; day: string }>(
+      "SELECT rhythm_id,day FROM plan_rhythm_hits",
+    )) {
+      const days = hits.get(rhythm_id) ?? new Set<string>()
+      days.add(day)
+      hits.set(rhythm_id, days)
+    }
     const tasks = await this.rows<Task>("tasks")
     const links = await this.db.all<{ task_id: string; predecessor: string }>(
       "SELECT * FROM plan_task_after ORDER BY task_id,predecessor",
@@ -214,6 +231,8 @@ export class PlanStore {
  UNION ALL SELECT a.task_id,a.id,a.question,b.name,(extract(epoch from a.created_at::timestamptz)*1000)::bigint FROM chat_asks a JOIN chat_bots b ON a.bot_id=b.id WHERE a.state='open' AND a.task_id IS NOT NULL ORDER BY since`)
     return {
       revision: await this.revision(),
+      rhythms: await this.rows<StoredRhythm>("rhythms"),
+      hits,
       lastReviewedAt: (await this.db.get<{ reviewed_at: number | null }>(
         "SELECT reviewed_at FROM plan_version",
       ))!.reviewed_at,
@@ -369,12 +388,6 @@ export class PlanStore {
     repo?: string,
   ) {
     const scoped = visiblePlan(data, actor)
-    if (
-      input.id &&
-      data.tasks.some((t) => t.id === input.id) &&
-      !scoped.tasks.some((t) => t.id === input.id)
-    )
-      throw privateRefusal()
     const old =
         input.id !== undefined ? byId(data.tasks, findTask(scoped.tasks, input.id).id) : undefined,
       id = old?.id ?? newId(),
@@ -650,9 +663,12 @@ export class PlanStore {
       for (const a of row.areas)
         await this.db.run(
           `DELETE FROM plan_areas WHERE id=? AND data=?::jsonb
-        AND NOT EXISTS (SELECT FROM plan_tasks WHERE area_id=?) AND NOT EXISTS (SELECT FROM plan_projects WHERE area_id=?)`,
+        AND NOT EXISTS (SELECT FROM plan_tasks WHERE area_id=?)
+        AND NOT EXISTS (SELECT FROM plan_projects WHERE area_id=?)
+        AND NOT EXISTS (SELECT FROM plan_rhythms WHERE area_id=?)`,
           a.id,
           JSON.stringify(a),
+          a.id,
           a.id,
           a.id,
         )
@@ -664,7 +680,10 @@ export class PlanStore {
   bulk(ids: readonly string[], patch: TaskInput & { keep?: boolean }, actor: string) {
     return this.write(async (data, now) => {
       if (!ids.length) throw new ActionError("Provide at least one task id")
-      const selected = new Set(ids.map((id) => byId(data.tasks, id).id))
+      const visible = new Set(visiblePlan(data, actor).tasks.map((t) => t.id))
+      const selected = new Set(ids)
+      for (const id of selected)
+        if (!visible.has(id)) throw new ActionError(`No matching task: ${id}`, 404)
       const notices = new Map<string, string>()
       for (const id of selected)
         notices.set(id, (await this.change(data, now, { ...patch, id }, actor)).notice)
@@ -741,6 +760,117 @@ export class PlanStore {
       return update
     })
   }
+  async listRhythms(area: string | undefined, actor: string) {
+    const { snapshot } = await this.read(undefined, undefined, actor)
+    const id = area === undefined ? undefined : rhythmArea(snapshot.areas, area)
+    return (snapshot.rhythms ?? []).filter((r) => id === undefined || r.areaId === id)
+  }
+  rhythm(input: RhythmInput, actor: string) {
+    return this.write(async (data, now) => {
+      const { areas, rhythms = [], hits } = visiblePlan(data, actor)
+      const old = input.id === undefined ? undefined : byId(rhythms, input.id)
+      const areaId =
+        input.area === undefined
+          ? (old?.areaId ?? null)
+          : input.area === null
+            ? null
+            : rhythmArea(areas, input.area)
+      const area = areas.find((a) => a.id === areaId)
+      const owner =
+        input.owner === undefined
+          ? (old?.owner ?? null)
+          : input.owner?.trim().replace(/^@/, "") || null
+      const canEdit = (who: string | null, where: string | null) =>
+        planOwner(actor) ||
+        (actor.startsWith("bot:") &&
+          actor !== `bot:${leadYou}` &&
+          (actor.slice(4) === who ||
+            areas.some((a) => a.id === where && actor.slice(4) === a.lead)))
+      if (
+        (old && !canEdit(old.owner, old.areaId)) ||
+        ((!old || old.areaId !== areaId) && !canEdit(owner, areaId))
+      )
+        throw new ActionError("You can only manage rhythms you carry or lead.", 403)
+      if (area?.private && owner && owner !== leadYou && !area.seenBy.includes(owner))
+        throw new ActionError("Add the bot to seenBy before assigning this rhythm.", 403)
+      const every = input.every ?? old?.every ?? ""
+      const paused = input.paused ?? old?.paused ?? false
+      const today = localDay(now)
+      const pauses = [...(old?.pauses ?? [])]
+      if (paused && !old?.paused) pauses.push({ from: today, until: null })
+      if (!paused && old?.paused && pauses.length)
+        pauses[pauses.length - 1] = { from: pauses.at(-1)!.from, until: today }
+      const saved = await this.put("rhythms", {
+        id: old?.id ?? newId(),
+        name: required(input.name ?? old?.name ?? ""),
+        areaId,
+        owner,
+        every,
+        cadence: parseEvery(every),
+        paused,
+        pauses,
+        archived: input.archived ?? old?.archived ?? false,
+        createdAt: old?.createdAt ?? now,
+      })
+      const view = rhythmView(saved, hits?.get(saved.id) ?? new Set(), today, area?.lead ?? null)
+      return { ...view, said: `${old ? "Updated" : "Added"} ${view.name}, ${view.every}.` }
+    })
+  }
+  logHit(input: { rhythm: string; day?: string; note?: string; undo?: boolean }, actor: string) {
+    return this.db.tx(async () => {
+      // Serialize against changes in ownership or visibility. Duplicate hits leave the revision alone.
+      await this.db.get("SELECT revision FROM plan_version FOR UPDATE")
+      const data = visiblePlan(await this.load(), actor)
+      const rows = (data.rhythms ?? []).filter((r) => !r.archived)
+      const query = required(input.rhythm)
+      const direct = rows.find((r) => r.id === query)
+      const matches = direct
+        ? [direct]
+        : rows.filter((r) => r.name.toLowerCase() === query.toLowerCase())
+      if (matches.length > 1)
+        throw new ActionError(
+          `Which rhythm? ${matches.map((r) => `${r.name} in ${data.areas.find((a) => a.id === r.areaId)?.name ?? "No area"} (${r.id})`).join(" or ")}`,
+        )
+      const r = matches[0]
+      if (!r) throw new ActionError("No matching rhythm", 404)
+      const lead = data.areas.find((a) => a.id === r.areaId)?.lead ?? null
+      const carrier = r.owner ?? lead
+      if (
+        !planOwner(actor) &&
+        !actor.startsWith("job:") &&
+        (!carrier || carrier === leadYou || actor !== `bot:${carrier}`)
+      )
+        throw new ActionError("Log hits only on rhythms you carry.", 403)
+      const now = this.now(),
+        today = localDay(now)
+      const day = dateOf(input.day ?? today, today)
+      if (day > today) throw new ActionError("A hit cannot be in the future.")
+      const hit: RhythmHit = {
+        rhythmId: r.id,
+        day,
+        at: now,
+        by: actor === "Duet" ? "duet" : planOwner(actor) ? "owner" : actor,
+        note: input.note ?? "",
+      }
+      const result = input.undo
+        ? await this.db.run("DELETE FROM plan_rhythm_hits WHERE rhythm_id=? AND day=?", r.id, day)
+        : await this.db.run(
+            "INSERT INTO plan_rhythm_hits(data) VALUES (?) ON CONFLICT DO NOTHING",
+            JSON.stringify(hit),
+          )
+      const days = data.hits?.get(r.id) ?? new Set<string>()
+      if (result.changes) {
+        if (input.undo) days.delete(day)
+        else days.add(day)
+        await this.db.run("UPDATE plan_version SET revision=revision+1")
+        this.db.afterCommit(() => this.changed?.(data.revision + 1))
+      }
+      const rhythm = rhythmView(r, days, today, lead)
+      const unit =
+        r.cadence.kind === "weekly" ? "week" : r.cadence.kind === "days" ? "due-day" : "day"
+      return { rhythm, said: `${r.name}: ${rhythm.streak}-${unit} streak.` }
+    })
+  }
   review(actor = "owner") {
     return this.db.tx(async () => weeklyReview(visiblePlan(await this.load(), actor), this.now()))
   }
@@ -777,6 +907,7 @@ export class PlanStore {
       return {
         bot,
         today: snapshot.today,
+        rhythmsDue: dueForBot(snapshot.rhythms, bot),
         added: matching("added"),
         started: matching("in_progress"),
         closed: matching("done"),
@@ -876,6 +1007,7 @@ export class PlanStore {
     const week = monday(snapshot.today)
     return {
       bot,
+      rhythmsDue: dueForBot(snapshot.rhythms, bot),
       covers: [...areas, ...projects].filter((a) => a.lead === bot).map((a) => a.name),
       carrying,
       unblocked: carrying.filter((t) => !t.blocks.length && ready.has(t.id)),
@@ -892,8 +1024,8 @@ export class PlanStore {
               .map((p) => ({ projectId: p.id, name: projectName(p) })),
     }
   }
-  private async put<T extends Area | Project | Milestone>(
-    table: "areas" | "projects" | "milestones",
+  private async put<T extends Area | Project | Milestone | StoredRhythm>(
+    table: "areas" | "projects" | "milestones" | "rhythms",
     record: T,
   ) {
     await this.db.run(
@@ -924,13 +1056,36 @@ export class PlanStore {
         ...input,
         name: required(input.name ?? old?.name ?? ""),
       }
+      let saved = area
+      const notices: string[] = []
       const { lead } = area
       if (area.private && lead && lead !== leadYou && !area.seenBy.includes(lead)) {
         if (!planOwner(actor)) throw new ActionError("Only the owner can change area privacy", 403)
-        const saved = await this.put("areas", { ...area, seenBy: [...area.seenBy, lead] })
-        return { ...saved, said: `Added ${lead} to seenBy so it can see and lead ${area.name}.` }
+        saved = { ...area, seenBy: [...area.seenBy, lead] }
+        notices.push(`Added ${lead} to seenBy so it can see and lead ${area.name}.`)
       }
-      return this.put("areas", area)
+      await this.put("areas", saved)
+      if (old && saved.private && (!old.private || input.seenBy !== undefined)) {
+        const lostAccess = (item: Pick<Task, "owner" | "areaId">) =>
+          item.areaId === saved.id &&
+          item.owner &&
+          item.owner !== leadYou &&
+          !saved.seenBy.includes(item.owner)
+        const tasks = data.tasks.filter(lostAccess)
+        const rhythms = (data.rhythms ?? []).filter(lostAccess)
+        for (const t of tasks) {
+          await this.db.run(
+            `UPDATE plan_tasks SET data=jsonb_set(data,'{owner}','null'::jsonb),import_run=NULL WHERE id=?`,
+            t.id,
+          )
+          await this.event(t.id, "owner", t.owner, null, now, actor)
+        }
+        for (const r of rhythms) await this.put("rhythms", { ...r, owner: null })
+        notices.push(
+          `Cleared named owners on ${tasks.length} task${tasks.length === 1 ? "" : "s"} and ${rhythms.length} rhythm${rhythms.length === 1 ? "" : "s"}.`,
+        )
+      }
+      return notices.length ? { ...saved, said: notices.join(" ") } : saved
     })
   }
   project(input: Partial<Project>, actor: string) {

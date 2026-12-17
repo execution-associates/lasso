@@ -1,14 +1,14 @@
 import { planRules, type Review } from "../../protocol/src/plan.ts"
-import { dayMs, open, plus, projectName } from "./plan-capture.ts"
-import { derive, type PlanData } from "./plan-derive.ts"
+import { dayMs, monday, open, plus, projectName } from "./plan-capture.ts"
+import { derive, rank, type PlanData } from "./plan-derive.ts"
 
-export const monday = (today: string) => plus(today, -((new Date(today).getUTCDay() + 6) % 7))
+export { monday }
 export const midnight = (day: string) => new Date(`${day}T00:00:00`).getTime()
 
 export function weeklyReview(data: PlanData, now: number): Review {
   const {
     views,
-    snapshot: { areas, projects, today, lastReviewedAt },
+    snapshot: { areas, projects, today, lastReviewedAt, rhythms = [] },
   } = derive(data, now)
   const weekOf = monday(today),
     start = midnight(weekOf)
@@ -39,6 +39,9 @@ export function weeklyReview(data: PlanData, now: number): Review {
   }
   return {
     weekOf,
+    rhythms: rhythms.toSorted(
+      (a, b) => rank[a.health.mark] - rank[b.health.mark] || a.name.localeCompare(b.name),
+    ),
     lastReviewedAt,
     delivered: {
       closed: delivered.length,
