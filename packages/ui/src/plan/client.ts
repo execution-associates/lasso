@@ -55,7 +55,8 @@ const decoded = async <A>(
 
 /** The sample business, while this dev page's lasso has no Plan. */
 let sample: Snapshot | null = null
-const sampleOn = (status: number) => import.meta.env.DEV && status === 404
+const sampleOn = (status: number) =>
+  (import.meta.env.DEV || import.meta.env.MODE === "demo") && status === 404
 
 export const getPlan = async (): Promise<Reply<Snapshot>> => {
   const got = await decoded(request("GET", "/api/plan"), decodePlan)

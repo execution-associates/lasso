@@ -6,6 +6,7 @@
     "check": "tsc -p .",
     "dev": "vite",
     "build": "vite build",
+    "demo": "vite build --config vite.demo.config.ts --mode demo",
     "test": "vitest run"
   },
   "dependencies": {
