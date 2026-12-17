@@ -37,8 +37,8 @@ import { Kicker } from "../ui/Kicker.ts"
 import { CardStrip, waitingKey } from "./Cards.ts"
 import type { NeedsMe, TaskView } from "@lasso/protocol"
 import { planRoute, projectRoute } from "../routes.ts"
-import { dayLabel } from "../plan/days.ts"
-import { countsLine } from "../plan/lens.ts"
+import { dayLabel, daysBetween } from "../plan/days.ts"
+import { byDay, countsLine, onlyYouOf, standsOf } from "../plan/lens.ts"
 import { HealthMarkOf } from "../plan/PlanView.ts"
 import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
@@ -378,10 +378,16 @@ const Cards = (
 const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
   const area = model.plan?.areas.find((one) => one.id === task.areaId)
   const today = model.plan?.today ?? task.due ?? ""
-  const note = task.notes
-    .split("\n")
-    .find((line) => line.trim() !== "")
-    ?.trim()
+  const stands = standsOf(task, model.now)
+  // Why it waits, when it does; else the first line of its notes.
+  const note =
+    stands.kind === "outside" || stands.kind === "task" || stands.kind === "hidden"
+      ? stands.text
+      : task.notes
+          .split("\n")
+          .find((line) => line.trim() !== "")
+          ?.trim()
+  const late = task.due !== null && task.overdue ? daysBetween(task.due, today) : 0
   return h.li
     .key(task.id)
     .class("now-me plan-me-row min-h-row items-center px-page py-1 hover:bg-hover")
@@ -410,7 +416,7 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
       h.span.class("plan-me-area truncate-1 text-12 text-muted").children(area?.name ?? ""),
       h.span
         .class("text-right font-mono text-11", task.overdue ? "text-bad" : "text-muted")
-        .children(task.due ? dayLabel(task.due, today) : ""),
+        .children(late > 0 ? `${late}d over` : task.due ? dayLabel(task.due, today) : ""),
       h.span.class("plan-me-note truncate-1 text-12 text-muted").children(note ?? ""),
     )
 }
@@ -423,13 +429,18 @@ const slipTarget = (model: AppModel, slip: NeedsMe["slipping"][number]) => {
   return { href: href(milestone ? projectRoute(milestone.projectId) : planRoute()) }
 }
 
-/** Below the asks: the work only the person can do, and what the bots carry that is slipping. */
+/** Below the asks: what is the person's own, and what the bots carry that is slipping. */
 const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
   const needs = model.needsMe
   if (needs === null || model.planState === "absent") return []
-  const onlyYou = needs.onlyYou.filter(
-    (task) => task.status !== "done" && task.status !== "cancelled",
-  )
+  // His, from life and work: drawn from the Plan itself once it is here, so a
+  // change shows at once; until then, as needs_me answered it.
+  const onlyYou =
+    model.plan !== null
+      ? onlyYouOf(model.plan)
+      : needs.onlyYou
+          .filter((task) => task.status !== "done" && task.status !== "cancelled")
+          .toSorted(byDay)
   return [
     onlyYou.length > 0 &&
       h.section
@@ -445,7 +456,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
                 .children(Kicker(h, "Only you", onlyYou.length)),
               h.span
                 .class("truncate-1 text-12 text-muted max-md:hidden")
-                .children("work that takes you in person"),
+                .children("yours, from your life and your work, in one list"),
             ),
           h.ul
             .class("flex flex-col py-1")

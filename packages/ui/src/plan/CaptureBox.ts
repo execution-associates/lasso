@@ -5,7 +5,7 @@
 // agent on it in its place's repo; Escape closes it.
 import { Command, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { PlanSnapshot, Project } from "@lasso/protocol"
+import { leadYou, PlanSnapshot, Project } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { Modal } from "../ui/Modal.ts"
 import { startAgent } from "../client.ts"
@@ -275,15 +275,21 @@ const Chips = (
   const who =
     unsettled && bot.how !== "named"
       ? "pick a place first"
-      : captured.me
-        ? bot.bot
-          ? `you · ${bot.bot} gets it ready`
-          : "you"
-        : bot.bot === null
-          ? "to route: no bot covers it"
-          : bot.how === "named"
+      : place.area === null && place.project === null && bot.how !== "named"
+        ? captured.me
+          ? "you · no area yet: to file"
+          : "no area yet: to file"
+        : bot.bot === leadYou
+          ? "yours: no bot carries it"
+          : captured.me
             ? bot.bot
-            : `${bot.bot}, its lead`
+              ? `you · ${bot.bot} gets it ready`
+              : "you"
+            : bot.bot === null
+              ? "to route: no bot covers it"
+              : bot.how === "named"
+                ? bot.bot
+                : `${bot.bot}, its lead`
   const chip = (hook: string, value: string, hint: string, tone = "text-ink") =>
     h.span
       .key(hook)
@@ -307,10 +313,10 @@ const Chips = (
       chip(
         "bot",
         who,
-        "@bot for another · @me if only you can",
+        "@bot for another · @me if it takes you in person",
         unsettled && bot.how !== "named"
           ? "text-muted"
-          : bot.bot === null
+          : bot.bot === null && place.area !== null
             ? "text-warn"
             : "text-ink",
       ),

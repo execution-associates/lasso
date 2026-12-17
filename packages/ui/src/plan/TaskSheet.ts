@@ -5,7 +5,7 @@
 // bot's change shows here the moment the Plan's revision moves.
 import { Command, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { PlanSnapshot, type TaskView } from "@lasso/protocol"
+import { leadYou, PlanSnapshot, type TaskView } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { areaRoute, href, projectRoute } from "../routes.ts"
 import { ago } from "../domain/time.ts"
@@ -161,12 +161,16 @@ const Line = (
 
 const howWords = (task: TaskView) =>
   task.carriedBy === null
-    ? "no bot covers it: to route"
-    : task.carriedHow === "named"
-      ? "named on it"
-      : task.carriedHow === "project"
-        ? "leads its project"
-        : "leads its area"
+    ? task.areaId === null
+      ? "no area yet: to file"
+      : "no bot covers it: to route"
+    : task.carriedBy === leadYou
+      ? "you lead its area: no bot carries it"
+      : task.carriedHow === "named"
+        ? "named on it"
+        : task.carriedHow === "project"
+          ? "leads its project"
+          : "leads its area"
 
 const Body = (
   h: H,
@@ -204,7 +208,7 @@ const Body = (
           .attr("aria-label", "Where")
           .children(
             ...(crumbs.length === 0
-              ? [h.span.children("No area: route it")]
+              ? [h.span.children("No area: file it")]
               : crumbs.flatMap((crumb, index) => [
                   index > 0 && h.span.key(`sep${index}`).attr("aria-hidden", "true").children("›"),
                   crumb,
@@ -298,7 +302,9 @@ const Body = (
           h.span
             .class("text-12 text-muted")
             .children(
-              task.carriedBy === null ? howWords(task) : `${task.carriedBy}, ${howWords(task)}`,
+              task.carriedBy === null || task.carriedBy === leadYou
+                ? howWords(task)
+                : `${task.carriedBy}, ${howWords(task)}`,
             ),
         ),
         task.agent !== null &&
