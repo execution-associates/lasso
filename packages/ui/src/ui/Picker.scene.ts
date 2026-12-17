@@ -3,7 +3,7 @@ import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Combobox } from "@effect/ui-kit"
 import { Effect } from "effect"
-import { Picker, PickerEvents } from "./Picker.ts"
+import { HoldFocusOnTrigger, Picker, PickerEvents } from "./Picker.ts"
 
 const props = {
   label: "Base branch",
@@ -25,6 +25,8 @@ describe("Picker", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(Picker, props)
         s.expect(Locator.text("main")).toExist()
+        // A click on the trigger keeps focus in the filter on a Mac's WebKit.
+        s.expectMount(HoldFocusOnTrigger())
         s.childEmit(Combobox, { _tag: "RequestedOpen", reason: "trigger-press" })
         s.expect(Locator.text("current")).toExist()
         s.childEmit(Combobox, {
