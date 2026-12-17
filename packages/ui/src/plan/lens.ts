@@ -43,6 +43,15 @@ export const areasWorstFirst = (plan: PlanSnapshot): ReadonlyArray<AreaView> =>
       (a, b) => markRank(a.health.mark) - markRank(b.health.mark) || a.position - b.position,
     )
 
+/**
+ * Is the task filed in an area Plan no longer lists (archived, or gone)?
+ * The Tasks lens gathers these under "Archived areas" so none goes undrawn.
+ */
+export const inArchivedArea = (plan: PlanSnapshot): ((task: TaskView) => boolean) => {
+  const live = new Set(plan.areas.filter((area) => !area.archived).map((area) => area.id))
+  return (task) => task.areaId !== null && !live.has(task.areaId)
+}
+
 /** An area's projects: the active ones worst first, by target within a mark. */
 export const projectsOf = (
   plan: PlanSnapshot,
@@ -91,13 +100,18 @@ export const areaSize = (plan: PlanSnapshot, area: AreaView): string => {
 
 export const openCount = (counts: Counts): number => counts.todo + counts.inProgress
 
-/** The rest of the work, in one line: `54 open · 16 in progress · 12 blocked · 4 to route`. */
-export const countsLine = (counts: Counts): string =>
+/**
+ * The rest of the work, in one line: `54 open · 16 in progress · 12 blocked · 3 to route · 2 to file`.
+ * The counts' toRoute holds tasks in an area nobody carries; `noArea` counts the tasks
+ * with no area, which are to file.
+ */
+export const countsLine = (counts: Counts, noArea = 0): string =>
   [
     `${openCount(counts)} open`,
     counts.inProgress > 0 && `${counts.inProgress} in progress`,
     counts.blocked > 0 && `${counts.blocked} blocked`,
     counts.toRoute > 0 && `${counts.toRoute} to route`,
+    noArea > 0 && `${noArea} to file`,
   ]
     .filter(Boolean)
     .join(" · ")
@@ -670,7 +684,10 @@ export const tasksGroupWords: Record<TasksGroupBy, string> = {
   due: "Due",
 }
 
-/** The lens's switches and menus. `area` is an area's id or "none"; `bot` a name, "you" or "route". */
+/**
+ * The lens's switches and menus. `area` is an area's id, "none" or "archived"
+ * (any area Plan no longer lists); `bot` a name, "you" or "route".
+ */
 export interface TasksFilter {
   readonly area: string | null
   readonly bot: string | null
@@ -720,9 +737,14 @@ const groupOrder = (a: TaskView, b: TaskView) =>
 /** Does the task pass the lens's menus and switches (stale and closed aside)? */
 export const passes = (plan: PlanSnapshot, filter: TasksFilter) => {
   const weekEnd = addDays(plan.today, 6)
+  const archived = inArchivedArea(plan)
   return (task: TaskView): boolean =>
     (filter.area === null ||
-      (filter.area === "none" ? task.areaId === null : task.areaId === filter.area)) &&
+      (filter.area === "none"
+        ? task.areaId === null
+        : filter.area === "archived"
+          ? archived(task)
+          : task.areaId === filter.area)) &&
     (filter.bot === null ||
       (filter.bot === "route"
         ? task.carriedBy === null && task.areaId !== null
@@ -752,8 +774,9 @@ export const tasksShown = (
 }
 
 /**
- * The lens's groups, in order: areas as Plan orders them with "No area"
- * last; projects by area then mark; the four statuses; bots by name with
+ * The lens's groups, in order: areas as Plan orders them, then "Archived
+ * areas" (tasks in an area Plan no longer lists), with "No area" last;
+ * projects by area then mark, then "Archived areas" and "No project"; the four statuses; bots by name with
  * "you", then "to route"; due by when. Empty groups are left out.
  */
 export const tasksGroups = (
@@ -770,6 +793,15 @@ export const tasksGroups = (
     tasks: sorted.filter((task) => task.areaId === null),
     drop: { areaId: null, projectId: null, milestoneId: null },
   }
+  const archived = inArchivedArea(plan)
+  const archivedAreas = (key: string): TaskGroup => ({
+    key,
+    label: "Archived areas",
+    lead: "",
+    note: "",
+    tasks: sorted.filter(archived),
+    drop: null,
+  })
   const groups = ((): ReadonlyArray<TaskGroup> => {
     switch (by) {
       case "area":
@@ -782,6 +814,7 @@ export const tasksGroups = (
             tasks: sorted.filter((task) => task.areaId === area.id),
             drop: { areaId: area.id, projectId: null, milestoneId: null },
           })),
+          archivedAreas("area:archived"),
           noArea,
         ]
       case "project": {
@@ -795,6 +828,7 @@ export const tasksGroups = (
             tasks: sorted.filter((task) => task.projectId === project.id),
             drop: { areaId: project.areaId, projectId: project.id, milestoneId: null },
           })),
+          archivedAreas("project:archived"),
           {
             key: "project:none",
             label: "No project",
@@ -802,8 +836,9 @@ export const tasksGroups = (
             note: "",
             tasks: sorted.filter(
               (task) =>
-                task.projectId === null ||
-                !projects.some((project) => project.id === task.projectId),
+                !archived(task) &&
+                (task.projectId === null ||
+                  !projects.some((project) => project.id === task.projectId)),
             ),
             drop: null,
           },

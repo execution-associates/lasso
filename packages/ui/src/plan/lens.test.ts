@@ -160,6 +160,9 @@ describe("Plan's lenses", () => {
     expect(countsLine({ ...plan.totals, todo: 38, inProgress: 16, blocked: 12, toRoute: 4 })).toBe(
       "54 open · 16 in progress · 12 blocked · 4 to route",
     )
+    expect(countsLine({ ...plan.totals, todo: 5, inProgress: 0, blocked: 0, toRoute: 3 }, 2)).toBe(
+      "5 open · 3 to route · 2 to file",
+    )
   })
 })
 

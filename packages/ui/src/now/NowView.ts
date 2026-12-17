@@ -38,7 +38,7 @@ import { CardStrip, waitingKey } from "./Cards.ts"
 import type { NeedsMe, TaskView } from "@lasso/protocol"
 import { planRoute, projectRoute } from "../routes.ts"
 import { dayLabel, daysBetween } from "../plan/days.ts"
-import { byDay, countsLine, onlyYouOf, standsOf } from "../plan/lens.ts"
+import { byDay, countsLine, noAreaOf, onlyYouOf, standsOf } from "../plan/lens.ts"
 import { HealthMarkOf } from "../plan/PlanView.ts"
 import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
@@ -526,7 +526,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
             h.a
               .class("text-muted hover:text-strong")
               .attr("href", href(planRoute()))
-              .children(countsLine(needs.rest)),
+              .children(countsLine(needs.rest, model.plan ? noAreaOf(model.plan).length : 0)),
           ),
       ),
   ]
