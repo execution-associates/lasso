@@ -15,7 +15,7 @@ import {
   type TaskStatus,
   type TaskView,
 } from "@lasso/protocol"
-import { addDays, dayOf, daysBetween, shortDate, sinceShort } from "./days.ts"
+import { addDays, daysBetween, shortDate, sinceShort } from "./days.ts"
 
 /** Worst first: off track, at risk, quiet, on track, delivered. */
 export const markRank = (mark: Mark): number =>
@@ -539,7 +539,7 @@ export const withChange = (
   }),
 })
 
-// Pace, clients and the review (P3).
+// Pace and the review (P3).
 
 const perWeekWords = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}/wk`
 
@@ -587,92 +587,6 @@ export const trendWord = (values: ReadonlyArray<number>, rising: string, falling
 /** The author of an update in words: "you" or the bot's name. */
 export const byWords = (by: string): string =>
   by === "owner" ? "you" : by.startsWith("bot:") ? by.slice(4) : by
-
-/** Projects by who they are for, clients in name order; work with no client is under Areas. */
-export const clientsLens = (plan: PlanSnapshot) => {
-  const active = plan.areas.filter((area) => !area.archived).map((area) => area.id)
-  const projects = plan.projects.filter(
-    (one) => active.includes(one.areaId) && one.state !== "cancelled",
-  )
-  const groups =
-    plan.clients ??
-    [...new Set(projects.flatMap((one) => (one.client ? [one.client] : [])))]
-      .toSorted((a, b) => a.localeCompare(b))
-      .map((client) => ({
-        client,
-        projectIds: projects.filter((one) => one.client === client).map((one) => one.id),
-      }))
-  const clients = groups
-    .map((group) => ({
-      client: group.client,
-      projects: group.projectIds
-        .flatMap((id) => projects.filter((one) => one.id === id))
-        .toSorted((a, b) => markRank(a.health.mark) - markRank(b.health.mark)),
-    }))
-    .filter((group) => group.projects.length > 0)
-  const without = projects.filter((one) => one.client === null && one.state === "active")
-  return { clients, without }
-}
-
-/** The clients' week in a line: "1 delivered · 2 at risk · 1 stalled on its client · 1 blocked on you". */
-export const clientsWeek = (
-  projects: ReadonlyArray<ProjectView>,
-  today: string,
-  timeZone?: string,
-): string => {
-  const weekAgo = addDays(today, -7)
-  const delivered = projects.filter(
-    (one) =>
-      one.state === "delivered" &&
-      one.closedAt !== null &&
-      dayOf(one.closedAt, timeZone) >= weekAgo,
-  ).length
-  const risky = projects.filter((one) => one.state === "active" && troubled(one.health.mark)).length
-  const stalled = projects.filter(
-    (one) => one.state === "active" && one.counts.blockedOutside > 0,
-  ).length
-  const onYou = projects.filter(
-    (one) => one.state === "active" && one.counts.blockedOnYou > 0,
-  ).length
-  const parts = [
-    delivered > 0 && `${delivered} delivered`,
-    risky > 0 && `${risky} not on track`,
-    stalled > 0 && `${stalled} on their client`,
-    onYou > 0 && `${onYou} blocked on you`,
-  ].filter(Boolean)
-  return parts.length === 0 ? "all on track" : parts.join(" · ")
-}
-
-/** The oldest outside wait among a project's open tasks, in days. */
-export const oldestOutside = (
-  plan: PlanSnapshot,
-  projectId: string,
-  nowMs: number,
-): number | null => {
-  const since = plan.tasks
-    .filter((task) => task.projectId === projectId && isOpen(task))
-    .flatMap((task) =>
-      task.blocks.flatMap((block) => (block.kind === "outside" ? [block.since] : [])),
-    )
-  return since.length === 0 ? null : Math.floor((nowMs - Math.min(...since)) / 86400000)
-}
-
-/**
- * A project stalled on its client, in days: its open work waits outside
- * (every open task blocked, one at least by someone outside), or it cannot be
- * projected while something waits outside. Null when it is not.
- */
-export const stalledDays = (
-  plan: PlanSnapshot,
-  project: ProjectView,
-  nowMs: number,
-): number | null => {
-  const counts = project.counts
-  if (project.state !== "active" || counts.blockedOutside === 0) return null
-  const open = openCount(counts)
-  const stuck = counts.blocked >= open || !project.pace.projected
-  return stuck ? oldestOutside(plan, project.id, nowMs) : null
-}
 
 // The Tasks lens: every task in one place, grouped, filtered, the stale and
 // the closed behind their switches.

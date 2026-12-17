@@ -75,7 +75,7 @@ lasso has the picture. Duet takes over what jessica did for you, so she leaves t
 
 ```
 ┌─ Plan ──────────────────────────────────────────────────────────────────────────────────── ⌘P ─┐
-│  [Areas | Clients | Upcoming | Blocked | Tasks]                    [Review the week]  [+ New]  │
+│  [Areas | Upcoming | Blocked | Tasks]                              [Review the week]  [+ New]  │
 │  Last 7 days    25 closed ▃▄▃▅▄▆▅▆   3 overdue ▁▁▂▁▁▂▂▃   13 blocked: 3 on you, 6 outside      │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │  ◆ EXA          1 of 4 projects off track               4 projects · 31 open ▃▄▅▄▆▅▆▆  eba     │
@@ -199,7 +199,7 @@ place, and the answer to "where is that one".
 
 ```
 ┌─ Plan · Tasks ──────────────────────────────────────────────────────────────────────────── ⌘P ─┐
-│  [Areas | Clients | Upcoming | Blocked | Tasks]                    [Review the week]  [+ New]  │
+│  [Areas | Upcoming | Blocked | Tasks]                              [Review the week]  [+ New]  │
 │  Group: Area ▾      Area ▾   Bot ▾   [Me]   [Blocked]   [Due this week]      [List | Board] v  │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │  ▾ EXA  31 · eba                                                   10 in progress · 8 blocked  │
@@ -244,7 +244,7 @@ place, and the answer to "where is that one".
 
 ```
 ┌─ Plan · Tasks ──────────────────────────────────────────────────────────────────────────── ⌘P ─┐
-│  [Areas | Clients | Upcoming | Blocked | Tasks]                    [Review the week]  [+ New]  │
+│  [Areas | Upcoming | Blocked | Tasks]                              [Review the week]  [+ New]  │
 │  Group: Area ▾      Area ▾   Bot ▾   [Me]   [Blocked]   [Due this week]      [List | Board] v  │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │               │ TODO 51                    │ IN PROGRESS 19             │ DONE 7d  │ CANCELLED │
@@ -436,7 +436,7 @@ Six pieces, in this order. None waits for an answer below.
 ```
 
 Unchanged on purpose: pace and the health rule, the review (its Slipped and Prune lists now hold
-yours too, and an area you lead owes no Friday update), the Clients lens, capture (`#personal` and
+yours too, and an area you lead owes no Friday update), capture (`#personal` and
 `@me` work as any place and mark do), and every limit a bot has in its instructions.
 
 ### Open questions for Stephan

@@ -37,7 +37,6 @@ export const AppRoute = Route.union({
   Plan: Route.make("/plan"),
   PlanUpcoming: Route.make("/plan/upcoming"),
   PlanBlocked: Route.make("/plan/blocked"),
-  PlanClients: Route.make("/plan/clients"),
   PlanTasks: Route.make("/plan/tasks"),
   /** The Tasks lens opened on one group: "none" (no area) or "route" (no bot covers it). */
   PlanTasksOn: Route.make("/plan/tasks/:on", { params: { on: Schema.String } }),
@@ -51,6 +50,8 @@ export const AppRoute = Route.union({
   /** The Library's old addresses, kept so their links still parse; App.ts redirects them. */
   OldDocs: Route.make("/docs"),
   OldDoc: Route.make("/docs/:id", { params: { id: Schema.String } }),
+  /** Plan's Clients lens's old address, kept so its links still parse; App.ts redirects it to Plan. */
+  OldPlanClients: Route.make("/plan/clients"),
   Agents: Route.make("/agents"),
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
   AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
@@ -71,8 +72,8 @@ export type AppRoute = typeof AppRoute.Type
 export const nowRoute: AppRoute = AppRoute.Now()
 export const docsRoute: AppRoute = AppRoute.Docs()
 
-/** Plan's lenses: by area, by client, by date, by what blocks it, every task. */
-export type PlanLens = "areas" | "clients" | "upcoming" | "blocked" | "tasks"
+/** Plan's lenses: by area, by date, by what blocks it, every task. */
+export type PlanLens = "areas" | "upcoming" | "blocked" | "tasks"
 
 /** The Tasks lens opened on a group: "none" (no area) or "route" (in an area no bot covers). */
 export const tasksRoute = (on?: string): AppRoute =>
@@ -85,9 +86,7 @@ export const planRoute = (lens: PlanLens = "areas"): AppRoute =>
       ? AppRoute.PlanUpcoming()
       : lens === "blocked"
         ? AppRoute.PlanBlocked()
-        : lens === "clients"
-          ? AppRoute.PlanClients()
-          : AppRoute.Plan()
+        : AppRoute.Plan()
 /** The weekly review. */
 export const reviewRoute = (): AppRoute => AppRoute.PlanReview()
 export const areaRoute = (id: string): AppRoute => AppRoute.PlanArea({ params: { id } })
@@ -138,13 +137,18 @@ export const askRoute = (ask: {
   return botRoute(ask.bot)
 }
 
-/** Where an old `/docs` link now is, in the Library; undefined for any other route. */
-export const libraryLinkOf = (route: AppRoute): AppRoute | undefined =>
+/**
+ * Where an old link now is: `/docs` in the Library, `/plan/clients` on Plan;
+ * undefined for any other route.
+ */
+export const oldLinkOf = (route: AppRoute): AppRoute | undefined =>
   route._tag === "OldDocs"
     ? docsRoute
     : route._tag === "OldDoc"
       ? docRoute(route.params.id)
-      : undefined
+      : route._tag === "OldPlanClients"
+        ? AppRoute.Plan()
+        : undefined
 
 export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
   AppRoute.SettingsAt({ params: { section } })
@@ -185,8 +189,8 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "plan", lens: "upcoming" }
     case "PlanBlocked":
       return { kind: "plan", lens: "blocked" }
-    case "PlanClients":
-      return { kind: "plan", lens: "clients" }
+    case "OldPlanClients":
+      return { kind: "plan", lens: "areas" }
     case "PlanTasks":
       return { kind: "plan", lens: "tasks" }
     case "PlanTasksOn":

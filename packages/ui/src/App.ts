@@ -258,7 +258,7 @@ import {
   askRoute,
   chatLinkOf,
   href,
-  libraryLinkOf,
+  oldLinkOf,
   docsRoute,
   planRoute,
   reviewRoute,
@@ -803,12 +803,6 @@ const planItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       id: "plan:blocked",
       label: "Plan: Blocked",
       hint: "What cannot move, and why",
-      group: "Plan",
-    },
-    {
-      id: "plan:clients",
-      label: "Plan: Clients",
-      hint: "Projects by who they are for",
       group: "Plan",
     },
     {
@@ -1478,7 +1472,7 @@ export const App = Html.component({
       return start.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
     if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
-    const chatLink = chatLinkOf($.props.route) ?? libraryLinkOf($.props.route)
+    const chatLink = chatLinkOf($.props.route) ?? oldLinkOf($.props.route)
     if (chatLink) return start.run(replace(chatLink))
     // A notification's ask: Now, without the `ask` a reload would open again.
     if ($.props.openAsk) return start.run(replace(nowRoute))
@@ -2058,7 +2052,7 @@ export const App = Html.component({
         if (isOldAlerts(route)) {
           return $.set({ ...model, route }).run(replace(settingsRoute("notifications")))
         }
-        const chatLink = chatLinkOf(route) ?? libraryLinkOf(route)
+        const chatLink = chatLinkOf(route) ?? oldLinkOf(route)
         if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
@@ -2227,10 +2221,7 @@ export const App = Html.component({
                 rest === "review"
                   ? reviewRoute()
                   : planRoute(
-                      rest === "upcoming" ||
-                        rest === "blocked" ||
-                        rest === "clients" ||
-                        rest === "tasks"
+                      rest === "upcoming" || rest === "blocked" || rest === "tasks"
                         ? rest
                         : "areas",
                     ),

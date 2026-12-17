@@ -61,10 +61,6 @@ import { Burnup, PaceStats, UpdateEntry } from "./PacePanel.ts"
 import { areaClass } from "../ui/Field.ts"
 import {
   againstTarget,
-  clientsLens,
-  clientsWeek,
-  oldestOutside,
-  stalledDays,
   byWords,
   paceLine,
   areasWorstFirst,
@@ -113,7 +109,7 @@ import {
 export const PlanAt = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("plan"),
-    lens: Schema.Literals(["areas", "clients", "upcoming", "blocked", "tasks"]),
+    lens: Schema.Literals(["areas", "upcoming", "blocked", "tasks"]),
     /** The Tasks lens opened on one group: "none" (no area) or "route". */
     on: Schema.optionalKey(Schema.String),
   }),
@@ -728,14 +724,6 @@ export const rowsOf = (props: Props, model: PlanViewModel): ReadonlyArray<FocusR
       return [head, ...tasks.map((one) => task(one.id, key))]
     })
   }
-  if (at.kind === "plan" && at.lens === "clients")
-    return clientsLens(plan).clients.flatMap((group) =>
-      group.projects.map((one) => ({
-        kind: "project" as const,
-        id: one.id,
-        key: `project:${one.id}`,
-      })),
-    )
   if (at.kind === "plan" && at.lens === "upcoming")
     return upcoming(plan).groups.flatMap((group) =>
       shownOf(model, group.group, group.tasks, 12).map((one) => task(one.id)),
@@ -1428,7 +1416,6 @@ const LensTabs = (ctx: Ctx, lens: PlanLens) => {
       .attr("aria-label", "Plan")
       .children(
         tab("areas", "Areas"),
-        tab("clients", "Clients"),
         tab("upcoming", "Upcoming"),
         tab("blocked", "Blocked"),
         tab("tasks", "Tasks"),
@@ -1493,48 +1480,32 @@ const PlanPage = (ctx: Ctx, lens: PlanLens) => {
   const overdueNow = plan.overdueWeeks.at(-1) ?? totals.overdue
   const summary = h.p
     .class("plan-summary flex flex-wrap items-baseline gap-x-6 gap-y-1 py-3 text-12 text-muted")
-    .children(
-      lens === "clients"
-        ? [
-            h.span.class("text-ink").children("This week"),
-            h.span.children(
-              clientsWeek(
-                clientsLens(plan).clients.flatMap((one) => one.projects),
-                plan.today,
-                zoneOf(plan),
-              ),
-            ),
+    .children([
+      h.span.class("text-ink").children("Last 7 days"),
+      h.span
+        .class("plan-strip-closed flex items-baseline gap-2")
+        .attr("title", `Closed per 7 days, 8 periods: ${plan.closedWeeks.join(", ")}`)
+        .children(
+          h.span.children(figure(plan.closedWeeks.at(-1) ?? 0), " closed"),
+          Spark(h, plan.closedWeeks),
+        ),
+      h.span
+        .class("plan-strip-overdue flex items-baseline gap-2")
+        .attr("title", `Overdue at each period's end: ${plan.overdueWeeks.join(", ")}`)
+        .children(h.span.children(figure(overdueNow), " overdue"), Spark(h, plan.overdueWeeks)),
+      totals.blocked > 0 &&
+        h.span.children(
+          figure(totals.blocked),
+          " blocked: ",
+          [
+            totals.blockedOnYou > 0 && `${totals.blockedOnYou} on you`,
+            totals.blockedOutside > 0 && `${totals.blockedOutside} outside`,
+            totals.blockedByTask > 0 && `${totals.blockedByTask} by a task`,
           ]
-        : [
-            h.span.class("text-ink").children("Last 7 days"),
-            h.span
-              .class("plan-strip-closed flex items-baseline gap-2")
-              .attr("title", `Closed per 7 days, 8 periods: ${plan.closedWeeks.join(", ")}`)
-              .children(
-                h.span.children(figure(plan.closedWeeks.at(-1) ?? 0), " closed"),
-                Spark(h, plan.closedWeeks),
-              ),
-            h.span
-              .class("plan-strip-overdue flex items-baseline gap-2")
-              .attr("title", `Overdue at each period's end: ${plan.overdueWeeks.join(", ")}`)
-              .children(
-                h.span.children(figure(overdueNow), " overdue"),
-                Spark(h, plan.overdueWeeks),
-              ),
-            totals.blocked > 0 &&
-              h.span.children(
-                figure(totals.blocked),
-                " blocked: ",
-                [
-                  totals.blockedOnYou > 0 && `${totals.blockedOnYou} on you`,
-                  totals.blockedOutside > 0 && `${totals.blockedOutside} outside`,
-                  totals.blockedByTask > 0 && `${totals.blockedByTask} by a task`,
-                ]
-                  .filter(Boolean)
-                  .join(", "),
-              ),
-          ],
-    )
+            .filter(Boolean)
+            .join(", "),
+        ),
+    ])
   return Page(
     h,
     h.h1.class("plan-heading").children("Plan"),
@@ -1549,132 +1520,10 @@ const PlanPage = (ctx: Ctx, lens: PlanLens) => {
       ? TasksLens(ctx)
       : lens === "areas"
         ? AreasLens(ctx)
-        : lens === "clients"
-          ? ClientsLens(ctx)
-          : lens === "upcoming"
-            ? UpcomingLens(ctx)
-            : BlockedLens(ctx),
+        : lens === "upcoming"
+          ? UpcomingLens(ctx)
+          : BlockedLens(ctx),
     PageMenuOf(ctx),
-  )
-}
-
-/** For the agency: the projects by who they are for, each with its date, its pace and where its work waits. */
-const ClientsLens = (ctx: Ctx) => {
-  const { h, plan } = ctx
-  const { clients, without } = clientsLens(plan)
-  const head = (text: string, extra = "") =>
-    h.span
-      .class("truncate-1 text-11 font-medium uppercase tracking-label text-muted", extra)
-      .children(text)
-  const num = (n: number, extra = "") =>
-    h.span
-      .class(
-        "plan-client-num text-right font-mono text-12",
-        n > 0 ? "text-ink" : "text-faint",
-        extra,
-      )
-      .children(n > 0 ? String(n) : "·")
-  const updateDay = (project: ProjectView) =>
-    project.latestUpdate === null
-      ? "none"
-      : dayLabel(dayOf(project.latestUpdate.at, zoneOf(plan)), plan.today)
-  const paceWords = (project: ProjectView) => {
-    if (project.state === "delivered")
-      return project.closedAt === null
-        ? "delivered"
-        : `delivered ${dayLabel(dayOf(project.closedAt, zoneOf(plan)), plan.today)}`
-    const stalled = stalledDays(plan, project, ctx.props.now)
-    if (stalled !== null) return `stalled ${stalled}d`
-    if (!project.pace.projected || project.pace.onPaceFor === null) return "too early"
-    const against = againstTarget(project)
-    return `${shortDate(project.pace.onPaceFor)}${against && against !== "on its target" ? ` · ${against.replace(" after target", " late")}` : ""}`
-  }
-  return h.div.class("plan-clients flex flex-col").children(
-    clients.length === 0
-      ? h.p.class("py-8 text-center text-13 text-muted").children("No project names a client yet.")
-      : [
-          h.div
-            .class("plan-client-row min-h-control border-b border-line px-3")
-            .attr("aria-hidden", "true")
-            .children(
-              h.span,
-              h.span,
-              head("target"),
-              head("on pace for"),
-              head("todo", "plan-client-num text-right"),
-              head("in progress", "plan-client-num text-right"),
-              head("on you", "plan-client-num text-right"),
-              head("on them", "plan-client-num text-right"),
-              head("upd.", "plan-client-num text-right"),
-            ),
-          ...clients.map((group) =>
-            h.section
-              .key(group.client)
-              .class("flex flex-col pt-2")
-              .attr("aria-label", group.client)
-              .children(
-                h.h2.class("px-3 py-1 text-13 font-medium text-strong").children(group.client),
-                h.ul.class("flex flex-col").children(
-                  ...group.projects.map((project) => {
-                    const key = `project:${project.id}`
-                    const waits = oldestOutside(plan, project.id, ctx.props.now)
-                    return h.li.key(project.id).children(
-                      h.a
-                        .class(
-                          "plan-client-row min-h-row rounded-control px-3 no-underline",
-                          rowClass(ctx, key),
-                        )
-                        .attr("data-row", key)
-                        .attr("href", href(projectRoute(project.id)))
-                        .on("pointermove", () => focusOn(ctx, key))
-                        .children(
-                          HealthMarkOf(h, project.health.mark),
-                          h.span.class("truncate-1 text-13 text-ink").children(project.name),
-                          h.span
-                            .class("font-mono text-11 text-muted")
-                            .children(project.target ? shortDate(project.target) : ""),
-                          h.span
-                            .class(
-                              "truncate-1 text-12",
-                              (againstTarget(project) ?? "").includes("after")
-                                ? "text-warn"
-                                : "text-muted",
-                            )
-                            .children(paceWords(project)),
-                          num(project.counts.todo),
-                          num(project.counts.inProgress),
-                          num(project.counts.blockedOnYou),
-                          h.span
-                            .class(
-                              "plan-client-num text-right font-mono text-12",
-                              project.counts.blockedOutside > 0 ? "text-ink" : "text-faint",
-                            )
-                            .children(
-                              project.counts.blockedOutside > 0
-                                ? `${project.counts.blockedOutside}${waits === null ? "" : ` · ${waits}d`}`
-                                : "·",
-                            ),
-                          h.span
-                            .class("plan-client-num text-right font-mono text-11 text-muted")
-                            .children(updateDay(project)),
-                        ),
-                    )
-                  }),
-                ),
-              ),
-          ),
-        ],
-    without.length > 0 &&
-      h.p
-        .class("border-t border-line px-3 pt-3 mt-3 text-12 text-muted")
-        .children(
-          `Work with no client (${without.map((one) => one.name).join(", ")}) is under `,
-          h.a
-            .class("text-muted hover:text-strong")
-            .attr("href", href(planRoute()))
-            .children("Areas"),
-          ".",
-        ),
   )
 }
 

@@ -3,15 +3,8 @@ import { describe, expect, it } from "vitest"
 import { repoFor } from "./CaptureBox.ts"
 import { saidOf } from "./client.ts"
 import { dayOf, zoneOf } from "./days.ts"
-import { fixtureNow, fixturePlan, fixtureReview } from "./fixtures.ts"
-import {
-  againstTarget,
-  clientsLens,
-  ifGrowsWords,
-  paceLine,
-  stalledDays,
-  trendWord,
-} from "./lens.ts"
+import { fixturePlan, fixtureReview } from "./fixtures.ts"
+import { againstTarget, ifGrowsWords, paceLine, trendWord } from "./lens.ts"
 import { moreWords } from "./PlanView.ts"
 import { burnupColumns } from "./PacePanel.ts"
 import { reviewRows } from "./ReviewView.ts"
@@ -77,22 +70,6 @@ describe("pace", () => {
   })
 })
 
-describe("clients", () => {
-  it("groups projects by client, and leaves work with no client to Areas", () => {
-    const { clients: _given, ...ungrouped } = plan
-    const { clients, without } = clientsLens(ungrouped)
-    const named = plan.projects.filter((one) => one.client !== null && one.state !== "cancelled")
-    expect(clients.flatMap((group) => group.projects).length).toBe(
-      named.filter((one) => plan.areas.some((area) => area.id === one.areaId && !area.archived))
-        .length,
-    )
-    expect(clients.map((group) => group.client)).toEqual(
-      clients.map((group) => group.client).toSorted((a, b) => a.localeCompare(b)),
-    )
-    expect(without.every((one) => one.client === null)).toBe(true)
-  })
-})
-
 describe("review", () => {
   const review = fixtureReview(plan)
   it("moves through every list that can be acted on, in order", () => {
@@ -147,15 +124,6 @@ describe("dayOf", () => {
     expect(zoneOf({ timeZone: "Asia/Tokyo" })).toBe("Asia/Tokyo")
     expect(zoneOf({})).toBeUndefined()
     expect(zoneOf(null)).toBeUndefined()
-  })
-})
-
-describe("clients lens words", () => {
-  it("calls a project stalled on its client in days, and one moving by its date", () => {
-    const migration = plan.projects.find((one) => one.id === "migration")!
-    expect(stalledDays(plan, migration, fixtureNow)).toBeGreaterThan(0)
-    const portal = plan.projects.find((one) => one.id === "portal")!
-    expect(stalledDays(plan, portal, fixtureNow)).toBeNull()
   })
 })
 

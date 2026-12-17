@@ -255,25 +255,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* The clients lens: a project's numbers in columns under their heads. On a narrow page the
-   numbers go and the mark, name, target and pace stay, one track each. */
-.plan-client-row {
-  display: grid;
-  grid-template-columns: 8px minmax(8rem, 1fr) 4.5rem minmax(
-      7rem,
-      9rem
-    ) 3.5rem 5.5rem 4rem 4.5rem 4rem;
-  column-gap: 12px;
-  align-items: center;
-}
-@container plan (max-width: 760px) {
-  .plan-client-row {
-    grid-template-columns: 8px minmax(0, 1fr) 3.5rem minmax(0, 8rem);
-  }
-  .plan-client-num {
-    display: none;
-  }
-}
 /* The weekly review: a list's number, its name, and its keys at the right. */
 .plan-review-row {
   display: grid;

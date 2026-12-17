@@ -1,4 +1,4 @@
-// The weekly review (§4h): one page, seven short lists, the ten minutes a week
+// The weekly review (§4g): one page, seven short lists, the ten minutes a week
 // that keep the dates under the marks true. j/k move through the rows that can
 // be acted on, the digits act on the row as Now's cards do, `a` cancels every
 // stale todo at once, and Mark reviewed says it was read through.

@@ -37,7 +37,7 @@ A hidden blocker reads “a private task”. A task can stay in No area until yo
 
  short cuts      a task may stay in No area or sit directly in an area
                  a project needs no milestones, and uses its area's lead unless it names one
-                 a client is a label on a project, not a level: Plan can be grouped by it
+                 a client is a label on a project, not a level: it shows beside the name
 ```
 
 Three pages (Plan, an area, a project) and one sheet (a task). Moving along it takes one hand:
@@ -60,7 +60,7 @@ The row is the same at every rung: mark, name, why, how much, which bot.
  TASK     title · where (area › project › milestone) · due · ★ · repeat · after · notes
 
  STATUS   todo  →  in progress  →  done            or cancelled
-          A todo may never be worked. Old ones are pruned, and never silently (4h).
+          A todo may never be worked. Old ones are pruned, and never silently (4g).
 
  OWNER    the bot you name (@eba), else the project’s lead, else the area’s.
           A lead of "you" makes it yours. A filed task with no owner or lead is "to route".
@@ -94,7 +94,7 @@ list, blocked makes the Blocked lens.
 - **“Me” marks anything that takes you in person.** A bot can still prepare the contract for your
   signature. Duet reads these tasks alongside everything you carry yourself.
 - **Todos are allowed to die.** One that nobody has touched in 30 days is stale. Stale todos are
-  put in front of you in a batch (4h); cancelling keeps them findable. Nothing is deleted
+  put in front of you in a batch (4g); cancelling keeps them findable. Nothing is deleted
   silently.
 - **Repeats** ("every Fri", "every 3 months") make the next copy when one is finished.
 - A row's last column is empty for a plain todo. Only what differs is said.
@@ -192,7 +192,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 ```
 ┌─ Plan ──────────────────────────────────────────────────────────────────────────────────── ⌘P ─┐
-│  [Areas | Clients | Upcoming | Blocked]                            [Review the week]  [+ New]  │
+│  [Areas | Upcoming | Blocked | Tasks]                              [Review the week]  [+ New]  │
 │  Last 7 days    23 closed ▃▄▃▅▄▆▅▆   2 overdue ▁▁▂▁▁▂▂▂   12 blocked: 3 on you, 5 outside      │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │  ◆ EXA          1 of 4 projects off track               4 projects · 31 open ▃▄▅▄▆▅▆▆  eba     │
@@ -218,8 +218,8 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 - **Detail only where there is trouble:** an area that is not on track shows the projects that put
   it there. `→` on any row shows the rest.
 - norm.game is quiet for a reason the row can now give: no bot covers it.
-- The lenses cut the same tasks four ways: by area, by client (4f), by date, by what blocks them
-  (4g).
+- The lenses cut the same tasks four ways: by area, by date, by what blocks them (4f), and every
+  task in one list (Tasks).
 
 ---
 
@@ -354,42 +354,11 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 ---
 
-### 4f · Plan by client · P3
-
-For the agency: the same projects, grouped by who they are for.
-
-```
-┌─ Plan · Clients ───────────────────────────────────────────────────────────────────────────────┐
-│  [Areas | Clients | Upcoming | Blocked]                            [Review the week]  [+ New]  │
-│  This week    1 delivered · 2 at risk · 1 stalled on its client · 1 blocked on you             │
-│ ────────────────────────────────────────────────────────────────────────────────────────────── │
-│                                                                           blocked              │
-│                        target   on pace for       todo   in progress  on you   on them   upd.  │
-│  Acme                                                                                          │
-│   ▲ Client portal      Jan 8    Jan 13 · 5d late  10     4            1        1 · 3d    Fri   │
-│   ● December retainer  Dec 31   too early         2      1                               Fri   │
-│  Northwind                                                                                     │
-│   ▲ Data migration     Dec 19   stalled 9d        2      3                     3 · 9d    Dec 4 │
-│  Halcyon                                                                                       │
-│   ✓ Brand site         Dec 18   delivered Tue                                            Tue   │
-│ ────────────────────────────────────────────────────────────────────────────────────────────── │
-│  Work with no client (Q4 close, OCAI, Ticket 500, lasso) is under Areas.                       │
-└────────────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
-- "On pace for" against the target is a client project in two columns.
-- The next four say where its open work is: todo, in progress, and of those how many are blocked
-  on you (asks) or on the client (count, and the oldest wait).
-- Northwind reads at a glance: three things started, and all three have been with the client for
-  nine days.
-
----
-
-### 4g · Plan by what blocks it · P2
+### 4f · Plan by what blocks it · P2
 
 ```
 ┌─ Plan · Blocked: what cannot move, and why ────────────────────────────────────────────────────┐
-│  [Areas | Clients | Upcoming | Blocked]                                          oldest first  │
+│  [Areas | Upcoming | Blocked | Tasks]                                            oldest first  │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │ ON YOU 3                      │ OUTSIDE 5                     │ BY ANOTHER TASK 4              │
 │ who asks, where, how long     │ each with its nudge day       │ and how that task stands       │
@@ -418,7 +387,7 @@ For the agency: the same projects, grouped by who they are for.
 
 ---
 
-### 4h · The weekly review, and pruning · P3
+### 4g · The weekly review, and pruning · P3
 
 It earns its place for one reason: worked-out health is only as good as the dates under it, and
 this is the ten minutes a week that keeps them true. You can open the review from Plan any day.
@@ -476,7 +445,7 @@ this is the ten minutes a week that keeps them true. You can open the review fro
 
 ---
 
-### 4i · Capturing a task · P1
+### 4h · Capturing a task · P1
 
 ```
 ┌─ New task ──────────────────────────────────────────────────────────────────────────── ⌘E ─┐
@@ -729,7 +698,6 @@ A bot reads its brief when it wakes, on a schedule or when something of its chan
  a task row: title, day, how it stands        the sheet: notes, history, blocked by, blocks
  a todo: nothing in its last column           its bot, on the sheet
  Done and Cancelled: a count                  ▸ the tasks
- nothing about clients                        the Clients lens, when you want that cut
 ```
 
 Four phases, in build order. They are an order of work, not checkpoints: all four are built on
@@ -752,8 +720,8 @@ this branch, one after the other, and you are asked only when something is truly
 
  3  PACE AND REVIEW    the Linear part
     the pace line and its panel (burnup, closed per week, overdue trend, projected finish,
-    "held up by") · late-on-pace joins the health rule · the Clients lens · written
-    updates · the weekly review, with Prune
+    "held up by") · late-on-pace joins the health rule · written updates · the weekly
+    review, with Prune
 
  4  BOTS THAT RUN THE WEEK
     a scheduled brief · the lead writes Friday's update · one ask per slip, and one ask to
