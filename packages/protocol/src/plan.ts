@@ -1,4 +1,4 @@
-// Plan: the business's areas, projects, milestones and tasks, as the server
+// Plan: Stephan's areas (his businesses and his life), projects, milestones and tasks, as the server
 // serves them and the UI draws them. The server works out everything derived
 // (a task's bot, what blocks it, each mark and its reason, pace), so the UI
 // and the MCP tools only show it. docs/design/plan.md is the design.
@@ -19,14 +19,21 @@ export type Mark = typeof Mark.Type
 export const Health = Schema.Struct({ mark: Mark, reason: Schema.String })
 export type Health = typeof Health.Type
 
-/** A company, a product, a community. Ongoing. One bot covers it: its lead. */
+/** Who leads an area when no bot does: Stephan himself. Its tasks are his, never to route. */
+export const leadYou = "you"
+
+/** A company, a product, a community, a part of life. Ongoing. Its lead covers it: a bot, or "you". */
 export const Area = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   /** Other names a phrase may use for it ("T500"). */
   aliases: Schema.Array(Schema.String),
-  /** The bot that covers it; null: no bot does, so its tasks are to route. */
+  /** The bot that covers it, or "you" (leadYou): his own; null: nobody does, so its tasks are to route. */
   lead: Schema.NullOr(Schema.String),
+  /** Only Stephan (and Duet, as him) sees it, and the bots in seenBy. Personal is private. */
+  private: Schema.Boolean,
+  /** The bots that may see a private area. */
+  seenBy: Schema.Array(Schema.String),
   /** Repository names (as list_repos gives them) whose agents belong here. */
   repos: Schema.Array(Schema.String),
   position: Schema.Number,
@@ -86,7 +93,7 @@ export const Task = Schema.Struct({
   status: TaskStatus,
   due: Schema.NullOr(Day),
   starred: Schema.Boolean,
-  /** A work task that takes Stephan in person: a call, a signature. Its bot still owns it. */
+  /** A task that takes Stephan in person: an errand, a call, a signature. Its bot, if any, still owns it. */
   me: Schema.Boolean,
   /** The bot named on it; null routes it (project lead, else area lead). */
   owner: Schema.NullOr(Schema.String),
@@ -126,9 +133,13 @@ export const Block = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("task"),
+    /** Empty when the blocker is in a private area the caller does not see. */
     taskId: Schema.String,
+    /** "a private task" when the caller does not see it. */
     title: Schema.String,
     status: TaskStatus,
+    /** Set when the blocker is hidden from the caller: only the day it is freed is told. */
+    private: Schema.optionalKey(Schema.Boolean),
   }),
 ])
 export type Block = typeof Block.Type
@@ -139,8 +150,10 @@ export const OwnerSource = Schema.Literals(["named", "project", "area"])
 /** A task with what the server works out about it. */
 export const TaskView = Schema.Struct({
   ...Task.fields,
-  /** The bot that carries it, after routing. */
+  /** The bot that carries it after routing, or "you" when the lead it reached is his own. */
   carriedBy: Schema.NullOr(Schema.String),
+  /** His: marked me, or carried by "you". Now's Only you and needs_me() draw from these. */
+  yours: Schema.Boolean,
   carriedHow: Schema.NullOr(OwnerSource),
   blocks: Schema.Array(Block),
   /** Ids of open tasks that come after this one. */
