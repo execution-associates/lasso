@@ -1,0 +1,885 @@
+// Plan's sample business, the one the design draws (docs/design/plan.md):
+// today is Wed Dec 16. The scenes and tests use it, and a dev server whose
+// lasso has no /api/plan yet shows it, so the screens can be looked at
+// before the server answers. Every derived field is worked out here the way
+// the server does, so the cuts read it as they would a real snapshot.
+import type {
+  AreaView,
+  Block,
+  Counts,
+  Health,
+  Milestone,
+  NeedsMe,
+  OutsideWait,
+  Pace,
+  PlanSnapshot,
+  ProjectView,
+  TaskStatus,
+  TaskView,
+} from "@lasso/protocol"
+import { isOpen, projectName } from "./lens.ts"
+
+export const fixtureNow = Date.parse("2026-12-16T17:00:00Z")
+const today = "2026-12-16"
+const day = 86400000
+const ago = (days: number) => fixtureNow - days * day
+const hoursAgo = (hours: number) => fixtureNow - hours * 3600000
+
+const health = (mark: Health["mark"], reason: string): Health => ({ mark, reason })
+
+interface AreaSeed {
+  readonly id: string
+  readonly name: string
+  readonly aliases?: ReadonlyArray<string>
+  readonly lead: string | null
+  readonly repos?: ReadonlyArray<string>
+  readonly health: Health
+  readonly closedWeeks: ReadonlyArray<number>
+}
+
+const areaSeeds: ReadonlyArray<AreaSeed> = [
+  {
+    id: "exa",
+    name: "EXA",
+    aliases: ["Execution Associates"],
+    lead: "eba",
+    repos: ["marketing-site", "legal"],
+    health: health("off_track", "1 of 4 projects off track"),
+    closedWeeks: [3, 4, 5, 4, 6, 5, 6, 6],
+  },
+  {
+    id: "t500",
+    name: "Ticket 500",
+    aliases: ["T500"],
+    lead: "stub",
+    repos: ["app"],
+    health: health("at_risk", "Launch is at risk"),
+    closedWeeks: [2, 3, 3, 5, 3, 5, 6, 5],
+  },
+  {
+    id: "norm",
+    name: "norm.game",
+    lead: null,
+    repos: ["norm"],
+    health: health("quiet", "Nothing has moved in 19 days"),
+    closedWeeks: [2, 1, 1, 1, 1, 1, 0, 0],
+  },
+  {
+    id: "ocai",
+    name: "OCAI",
+    aliases: ["Orange County AI"],
+    lead: "clem",
+    repos: ["scratch"],
+    health: health("on_track", "next: call Kaiser, today (you)"),
+    closedWeeks: [2, 3, 2, 3, 3, 2, 3, 3],
+  },
+  {
+    id: "lasso",
+    name: "lasso",
+    lead: "jessica",
+    repos: ["lasso"],
+    health: health("on_track", "v11 is on pace for Dec 30"),
+    closedWeeks: [5, 6, 5, 7, 6, 5, 6, 7],
+  },
+  {
+    id: "labs",
+    name: "52 Labs",
+    lead: "jessica",
+    health: health("on_track", "next: Q4 report, Dec 29"),
+    closedWeeks: [1, 1, 2, 1, 1, 1, 2, 1],
+  },
+]
+
+interface ProjectSeed {
+  readonly id: string
+  readonly areaId: string
+  readonly name: string
+  readonly client?: string
+  readonly target: string | null
+  readonly lead?: string
+  readonly repos?: ReadonlyArray<string>
+  readonly state?: ProjectView["state"]
+  readonly closedAt?: number
+  readonly health: Health
+  readonly perWeek?: number
+  readonly onPaceFor?: string
+  readonly closedWeeks?: ReadonlyArray<number>
+}
+
+const projectSeeds: ReadonlyArray<ProjectSeed> = [
+  {
+    id: "q4",
+    areaId: "exa",
+    name: "Q4 close",
+    target: "2026-12-31",
+    health: health("off_track", "Invoice Acme is 12d overdue, behind a task"),
+  },
+  {
+    id: "portal",
+    areaId: "exa",
+    name: "Client portal",
+    client: "Acme",
+    target: "2027-01-08",
+    repos: ["portal"],
+    health: health("at_risk", "on pace for Jan 13, 5d after its target"),
+    perWeek: 3.5,
+    onPaceFor: "2027-01-13",
+    closedWeeks: [3, 3, 4, 4, 4, 5, 4, 5],
+  },
+  {
+    id: "migration",
+    areaId: "exa",
+    name: "Data migration",
+    client: "Northwind",
+    target: "2026-12-19",
+    health: health("at_risk", "stalled: waiting on Northwind 9d"),
+  },
+  {
+    id: "retainer",
+    areaId: "exa",
+    name: "December retainer",
+    client: "Acme",
+    target: "2026-12-31",
+    health: health("on_track", "too early to project · nothing late"),
+  },
+  {
+    id: "brand",
+    areaId: "exa",
+    name: "Brand site",
+    client: "Halcyon",
+    target: "2026-12-18",
+    state: "delivered",
+    closedAt: ago(1),
+    health: health("delivered", "delivered Tue, 3 days early"),
+  },
+  {
+    id: "launch",
+    areaId: "t500",
+    name: "Launch",
+    target: "2026-12-25",
+    health: health("at_risk", "Seed list QA is 2d overdue · 9 days left"),
+  },
+  {
+    id: "meetup",
+    areaId: "ocai",
+    name: "January meetup",
+    target: "2027-01-14",
+    health: health("on_track", "nothing late"),
+  },
+  {
+    id: "v11",
+    areaId: "lasso",
+    name: "v11",
+    target: "2026-12-30",
+    repos: ["lasso"],
+    health: health("on_track", "on pace for Dec 30"),
+    perWeek: 6,
+    onPaceFor: "2026-12-30",
+  },
+]
+
+export const fixtureMilestones: ReadonlyArray<Milestone> = [
+  { id: "m-auth", projectId: "portal", name: "Auth and accounts", due: "2026-11-20", position: 0 },
+  { id: "m-billing", projectId: "portal", name: "Billing", due: "2026-12-11", position: 1 },
+  { id: "m-reports", projectId: "portal", name: "Reports", due: "2026-12-23", position: 2 },
+  { id: "m-launch", projectId: "portal", name: "Launch", due: "2027-01-08", position: 3 },
+  { id: "m-email", projectId: "launch", name: "Email ready", due: "2026-12-10", position: 0 },
+  { id: "m-golive", projectId: "launch", name: "Go live", due: "2026-12-25", position: 1 },
+]
+
+interface TaskSeed {
+  readonly id: string
+  readonly title: string
+  readonly area: string | null
+  readonly project?: string
+  readonly milestone?: string
+  readonly status?: TaskStatus
+  readonly due?: string
+  readonly starred?: boolean
+  readonly me?: boolean
+  readonly owner?: string
+  readonly notes?: string
+  readonly outside?: OutsideWait
+  readonly after?: ReadonlyArray<string>
+  readonly agent?: string
+  readonly ask?: {
+    readonly id: string
+    readonly by: string
+    readonly question: string
+    readonly since: number
+  }
+  readonly closedDaysAgo?: number
+  readonly touchedDaysAgo?: number
+  readonly repeat?: string
+}
+
+const seeds: ReadonlyArray<TaskSeed> = [
+  // EXA › Acme · Client portal
+  ...[
+    "Login and sessions",
+    "Password reset",
+    "Invite flow",
+    "Roles",
+    "SSO with Acme's IdP",
+    "Audit log",
+    "Account settings",
+    "Two-factor",
+    "Session timeout",
+  ].map((title, n): TaskSeed => ({
+    id: `t-auth-${n}`,
+    title,
+    area: "exa",
+    project: "portal",
+    milestone: "m-auth",
+    status: "done",
+    closedDaysAgo: 30 + n,
+  })),
+  ...[
+    "Stripe customer sync",
+    "Plans and prices",
+    "Checkout",
+    "Proration",
+    "Dunning emails",
+    "Tax rates",
+    "Receipts",
+    "Billing portal",
+    "Usage metering",
+  ].map((title, n): TaskSeed => ({
+    id: `t-billing-${n}`,
+    title,
+    area: "exa",
+    project: "portal",
+    milestone: "m-billing",
+    status: "done",
+    closedDaysAgo: 8 + n,
+  })),
+  {
+    id: "t-pdfs",
+    title: "Invoice PDFs",
+    area: "exa",
+    project: "portal",
+    milestone: "m-billing",
+    status: "done",
+    closedDaysAgo: 5,
+  },
+  {
+    id: "t-webhooks",
+    title: "Stripe webhooks",
+    area: "exa",
+    project: "portal",
+    milestone: "m-billing",
+    status: "done",
+    closedDaysAgo: 6,
+  },
+  {
+    id: "t-legacy",
+    title: "Legacy CSV import",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    status: "cancelled",
+    closedDaysAgo: 10,
+  },
+  ...["Report schema", "Date ranges", "Saved views", "Report API"].map((title, n): TaskSeed => ({
+    id: `t-reports-done-${n}`,
+    title,
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    status: "done",
+    closedDaysAgo: 1 + n,
+  })),
+  {
+    id: "t-usage",
+    title: "Usage report query",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    status: "in_progress",
+    due: "2026-12-17",
+    starred: true,
+    notes: "The query behind the usage chart: per seat, per day, over any range.",
+  },
+  {
+    id: "t-csv",
+    title: "CSV export",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    status: "in_progress",
+    due: "2026-12-18",
+    agent: "t12",
+  },
+  {
+    id: "t-layouts",
+    title: "Report layouts",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    status: "in_progress",
+    due: "2026-12-18",
+    starred: true,
+    ask: {
+      id: "ask-layouts",
+      by: "eba",
+      question: "The report layouts are ready. Sign off?",
+      since: ago(1),
+    },
+  },
+  {
+    id: "t-sample",
+    title: "Sample data for the charts",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    status: "in_progress",
+    outside: { who: "Acme", since: ago(3), nudgeOn: "2026-12-18" },
+  },
+  {
+    id: "t-charts",
+    title: "Chart components",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    due: "2026-12-21",
+    after: ["t-sample"],
+  },
+  {
+    id: "t-filters",
+    title: "Report filters",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    due: "2026-12-22",
+  },
+  {
+    id: "t-scheduled",
+    title: "Scheduled email reports",
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+    due: "2026-12-22",
+  },
+  ...["PDF export", "Report permissions", "Empty states"].map((title, n): TaskSeed => ({
+    id: `t-reports-${n}`,
+    title,
+    area: "exa",
+    project: "portal",
+    milestone: "m-reports",
+  })),
+  {
+    id: "t-uat",
+    title: "UAT with Acme's team",
+    area: "exa",
+    project: "portal",
+    milestone: "m-launch",
+    due: "2027-01-05",
+    after: ["t-charts"],
+  },
+  ...["DNS cutover", "Training session", "Go-live checklist", "Handover doc", "Support rota"].map(
+    (title, n): TaskSeed => ({
+      id: `t-launch-${n}`,
+      title,
+      area: "exa",
+      project: "portal",
+      milestone: "m-launch",
+    }),
+  ),
+  // EXA › Q4 close
+  {
+    id: "t-invoice",
+    title: "Invoice Acme for November",
+    area: "exa",
+    project: "q4",
+    due: "2026-12-04",
+    after: ["t-reconcile"],
+  },
+  {
+    id: "t-reconcile",
+    title: "Reconcile November hours",
+    area: "exa",
+    project: "q4",
+    status: "in_progress",
+    due: "2026-12-18",
+    starred: true,
+  },
+  { id: "t-books", title: "Close the books for Q4", area: "exa", project: "q4", due: "2026-12-31" },
+  { id: "t-1099", title: "Send the 1099s", area: "exa", project: "q4", due: "2027-01-15" },
+  {
+    id: "t-q4-done-0",
+    title: "October invoices",
+    area: "exa",
+    project: "q4",
+    status: "done",
+    closedDaysAgo: 12,
+  },
+  {
+    id: "t-q4-done-1",
+    title: "Expense report",
+    area: "exa",
+    project: "q4",
+    status: "done",
+    closedDaysAgo: 4,
+  },
+  // EXA › Northwind · Data migration
+  ...[
+    ["t-creds", "Prod credentials from Northwind"],
+    ["t-mapping", "Field mapping sign-off"],
+    ["t-dryrun", "Dry run import"],
+  ].map(([id, title]): TaskSeed => ({
+    id: id!,
+    title: title!,
+    area: "exa",
+    project: "migration",
+    status: "in_progress",
+    outside: { who: "Northwind", since: ago(9), nudgeOn: null },
+  })),
+  {
+    id: "t-cutover",
+    title: "Cutover plan",
+    area: "exa",
+    project: "migration",
+    due: "2026-12-19",
+  },
+  { id: "t-rollback", title: "Rollback plan", area: "exa", project: "migration" },
+  ...["Schema audit", "Export script", "Staging import", "Data checks", "Kickoff", "Access"].map(
+    (title, n): TaskSeed => ({
+      id: `t-migration-done-${n}`,
+      title,
+      area: "exa",
+      project: "migration",
+      status: "done",
+      closedDaysAgo: 10 + n,
+    }),
+  ),
+  // EXA › Acme · December retainer
+  {
+    id: "t-analytics",
+    title: "Monthly analytics report",
+    area: "exa",
+    project: "retainer",
+    due: "2026-12-28",
+    repeat: "monthly on the 28th",
+  },
+  {
+    id: "t-refresh",
+    title: "Content refresh",
+    area: "exa",
+    project: "retainer",
+    status: "in_progress",
+    due: "2026-12-23",
+  },
+  {
+    id: "t-seo",
+    title: "SEO fixes",
+    area: "exa",
+    project: "retainer",
+    due: "2026-12-30",
+  },
+  ...["Holiday banner", "Blog post", "Newsletter", "Landing page", "A/B test"].map(
+    (title, n): TaskSeed => ({
+      id: `t-retainer-done-${n}`,
+      title,
+      area: "exa",
+      project: "retainer",
+      status: "done",
+      closedDaysAgo: 2 + n * 2,
+    }),
+  ),
+  // EXA, in no project
+  {
+    id: "t-eo",
+    title: "Renew E&O insurance",
+    area: "exa",
+    due: "2027-01-05",
+    outside: { who: "Carrier", since: ago(12), nudgeOn: "2026-12-18" },
+  },
+  {
+    id: "t-sow",
+    title: "Sign the Acme SOW",
+    area: "exa",
+    due: today,
+    me: true,
+    notes: "eba put it in your mail\n\nThe SOW is v2, with the reports scope added.",
+  },
+  { id: "t-rate", title: "Update the rate card", area: "exa", after: ["t-eo"] },
+  {
+    id: "t-case",
+    title: "Redo the case-study template",
+    area: "exa",
+    touchedDaysAgo: 64,
+  },
+  { id: "t-site-copy", title: "Refresh the about page", area: "exa" },
+  // Ticket 500 › Launch
+  {
+    id: "t-seed",
+    title: "Seed list QA",
+    area: "t500",
+    project: "launch",
+    milestone: "m-golive",
+    status: "in_progress",
+    due: "2026-12-14",
+  },
+  {
+    id: "t-email",
+    title: "Send the launch email",
+    area: "t500",
+    project: "launch",
+    milestone: "m-golive",
+    due: "2026-12-18",
+    ask: {
+      id: "ask-email",
+      by: "stub",
+      question: "Send the launch email to all 4,210?",
+      since: hoursAgo(2),
+    },
+  },
+  {
+    id: "t-video",
+    title: "Record the launch video",
+    area: "t500",
+    project: "launch",
+    milestone: "m-golive",
+    due: "2026-12-18",
+    me: true,
+    starred: true,
+    notes: "stub wrote the script\n\nTwo minutes, the checkout flow end to end.",
+  },
+  {
+    id: "t-payout",
+    title: "Stripe payout hold",
+    area: "t500",
+    project: "launch",
+    milestone: "m-golive",
+    status: "in_progress",
+    outside: { who: "Stripe", since: ago(2), nudgeOn: "2026-12-21" },
+  },
+  {
+    id: "t-checkout",
+    title: "Checkout flow fix",
+    area: "t500",
+    project: "launch",
+    milestone: "m-golive",
+    status: "in_progress",
+    due: "2026-12-17",
+    agent: "t9",
+  },
+  {
+    id: "t-email-v3",
+    title: "Email v3",
+    area: "t500",
+    project: "launch",
+    milestone: "m-email",
+    status: "done",
+    closedDaysAgo: 6,
+  },
+  // OCAI
+  {
+    id: "t-kaiser",
+    title: "Call Kaiser about the sponsor agreement",
+    area: "ocai",
+    project: "meetup",
+    due: today,
+    me: true,
+    starred: true,
+    notes: "clem has your notes\n\nThey want logo placement and a talk slot.",
+  },
+  {
+    id: "t-venue",
+    title: "Book the venue for the January meetup",
+    area: "ocai",
+    project: "meetup",
+    due: "2026-12-18",
+  },
+  {
+    id: "t-kaiser-signed",
+    title: "Signed sponsor agreement",
+    area: "ocai",
+    project: "meetup",
+    status: "in_progress",
+    outside: { who: "Kaiser", since: ago(4), nudgeOn: "2026-12-17" },
+  },
+  {
+    id: "t-speakers",
+    title: "Confirm the speakers",
+    area: "ocai",
+    project: "meetup",
+    due: "2026-12-23",
+  },
+  { id: "t-deck", title: "Kaiser deck outline", area: "ocai", status: "in_progress", agent: "t14" },
+  { id: "t-newsletter", title: "December newsletter", area: "ocai", due: "2026-12-20" },
+  // lasso
+  {
+    id: "t-swipe",
+    title: "Fix inbox swipe",
+    area: "lasso",
+    project: "v11",
+    status: "in_progress",
+    agent: "t7",
+    ask: {
+      id: "ask-swipe",
+      by: "fix inbox swipe",
+      question: "Allow bun test?",
+      since: hoursAgo(0.05),
+    },
+  },
+  {
+    id: "t-notes",
+    title: "v11 release notes",
+    area: "lasso",
+    project: "v11",
+    due: "2026-12-29",
+  },
+  {
+    id: "t-plan-ui",
+    title: "Plan design",
+    area: "lasso",
+    project: "v11",
+    status: "in_progress",
+    due: "2026-12-22",
+    starred: true,
+  },
+  { id: "t-themes", title: "Theme gallery", area: "lasso", project: "v11", due: "2026-12-28" },
+  // 52 Labs
+  { id: "t-q4-report", title: "Q4 report", area: "labs", due: "2026-12-29" },
+  // norm.game: no bot covers it
+  {
+    id: "t-domain",
+    title: "Renew the norm.game domain",
+    area: "norm",
+    due: "2026-12-30",
+    touchedDaysAgo: 19,
+  },
+  { id: "t-matchmaking", title: "Patch the matchmaking bug", area: "norm", touchedDaysAgo: 19 },
+  { id: "t-press", title: "Update the press kit", area: "norm", touchedDaysAgo: 21 },
+  // In no area
+  { id: "t-accountant", title: "Find a new accountant", area: null },
+]
+
+const zero: Counts = {
+  todo: 0,
+  inProgress: 0,
+  blocked: 0,
+  blockedOnYou: 0,
+  blockedOutside: 0,
+  blockedByTask: 0,
+  overdue: 0,
+  toRoute: 0,
+}
+
+/** Open tasks added up, as the server adds them. */
+export const countsOf = (tasks: ReadonlyArray<TaskView>): Counts =>
+  tasks.filter(isOpen).reduce<Counts>(
+    (counts, task) => ({
+      todo: counts.todo + Number(task.status === "todo"),
+      inProgress: counts.inProgress + Number(task.status === "in_progress"),
+      blocked: counts.blocked + Number(task.blocks.length > 0),
+      blockedOnYou: counts.blockedOnYou + Number(task.blocks.some((b) => b.kind === "you")),
+      blockedOutside: counts.blockedOutside + Number(task.blocks.some((b) => b.kind === "outside")),
+      blockedByTask: counts.blockedByTask + Number(task.blocks.some((b) => b.kind === "task")),
+      overdue: counts.overdue + Number(task.overdue),
+      toRoute: counts.toRoute + Number(task.carriedBy === null),
+    }),
+    zero,
+  )
+
+const pace = (seed: ProjectSeed, tasks: ReadonlyArray<TaskView>): Pace => {
+  const scope = tasks.filter((task) => task.status !== "cancelled").length
+  const done = tasks.filter((task) => task.status === "done").length
+  return {
+    scope,
+    done,
+    perWeek: seed.perWeek ?? 0,
+    growthPerWeek: seed.id === "portal" ? 2 : 0,
+    projected: seed.onPaceFor !== undefined,
+    onPaceFor: seed.onPaceFor ?? null,
+    ifGrows: seed.id === "portal" ? "2027-02-19" : null,
+    heldUpBy: null,
+    closedWeeks: seed.closedWeeks ?? [0, 1, 1, 2, 1, 2, 1, 2],
+    overdueWeeks: [0, 0, 0, 1, 0, 0, 0, 0],
+    burnup: [],
+  }
+}
+
+/** The design's business as a snapshot: every area, project, milestone and task. */
+export const fixturePlan = (): PlanSnapshot => {
+  const areaOf = (id: string | null) => areaSeeds.find((one) => one.id === id)
+  const projectOf = (id: string | undefined) => projectSeeds.find((one) => one.id === id)
+  const titleOf = (id: string) => seeds.find((one) => one.id === id)?.title ?? id
+  const statusOf = (id: string) => seeds.find((one) => one.id === id)?.status ?? "todo"
+  const tasks: ReadonlyArray<TaskView> = seeds.map((seed) => {
+    const status = seed.status ?? "todo"
+    const project = projectOf(seed.project)
+    const area = areaOf(seed.area)
+    const milestone = fixtureMilestones.find((one) => one.id === seed.milestone)
+    const carriedBy = seed.owner ?? project?.lead ?? area?.lead ?? null
+    const carriedHow =
+      seed.owner !== undefined
+        ? ("named" as const)
+        : project?.lead !== undefined
+          ? ("project" as const)
+          : area?.lead
+            ? ("area" as const)
+            : null
+    const open = status === "todo" || status === "in_progress"
+    const blocks: Array<Block> = []
+    if (open && seed.ask)
+      blocks.push({
+        kind: "you",
+        askId: seed.ask.id,
+        by: seed.ask.by,
+        question: seed.ask.question,
+        since: seed.ask.since,
+      })
+    if (open && seed.outside)
+      blocks.push({
+        kind: "outside",
+        who: seed.outside.who,
+        since: seed.outside.since,
+        nudgeOn: seed.outside.nudgeOn,
+      })
+    for (const id of seed.after ?? []) {
+      const before = statusOf(id)
+      if (open && before !== "done" && before !== "cancelled")
+        blocks.push({ kind: "task", taskId: id, title: titleOf(id), status: before })
+    }
+    const touched = ago(seed.touchedDaysAgo ?? 1)
+    return {
+      id: seed.id,
+      title: seed.title,
+      notes: seed.notes ?? "",
+      areaId: seed.area,
+      projectId: seed.project ?? null,
+      milestoneId: seed.milestone ?? null,
+      status,
+      due: seed.due ?? null,
+      starred: seed.starred ?? false,
+      me: seed.me ?? false,
+      owner: seed.owner ?? null,
+      repeat: seed.repeat ?? null,
+      outside: seed.outside ?? null,
+      after: seed.after ?? [],
+      agent: seed.agent ?? null,
+      createdBy: "bot:eba",
+      createdAt: ago(40),
+      touchedAt: touched,
+      keptAt: null,
+      closedAt: seed.closedDaysAgo === undefined ? null : ago(seed.closedDaysAgo),
+      carriedBy,
+      carriedHow,
+      blocks,
+      blocking: seeds
+        .filter(
+          (one) =>
+            one.after?.includes(seed.id) &&
+            (one.status ?? "todo") !== "done" &&
+            (one.status ?? "todo") !== "cancelled",
+        )
+        .map((one) => one.id),
+      overdue: open && seed.due !== undefined && seed.due < today,
+      stale: open && status === "todo" && (seed.touchedDaysAgo ?? 0) >= 30,
+      where: [
+        area?.name ?? "No area",
+        project && projectName({ name: project.name, client: project.client ?? null }),
+        milestone?.name,
+      ]
+        .filter(Boolean)
+        .join(" › "),
+    }
+  })
+  const projects: ReadonlyArray<ProjectView> = projectSeeds.map((seed) => {
+    const mine = tasks.filter((task) => task.projectId === seed.id)
+    const area = areaOf(seed.areaId)
+    const next = mine
+      .filter((task) => isOpen(task) && task.due !== null)
+      .toSorted((a, b) => a.due!.localeCompare(b.due!))[0]
+    return {
+      id: seed.id,
+      areaId: seed.areaId,
+      name: seed.name,
+      client: seed.client ?? null,
+      target: seed.target,
+      lead: seed.lead ?? null,
+      repos: seed.repos ?? [],
+      state: seed.state ?? "active",
+      closedAt: seed.closedAt ?? null,
+      note: "",
+      createdAt: ago(60),
+      health: seed.health,
+      ledBy: seed.lead ?? area?.lead ?? null,
+      counts: countsOf(mine),
+      doneCount: mine.filter((task) => task.status === "done").length,
+      pace: pace(seed, mine),
+      latestUpdate: null,
+      next: next ? { taskId: next.id, title: next.title, due: next.due } : null,
+    }
+  })
+  const areas: ReadonlyArray<AreaView> = areaSeeds.map((seed, position) => ({
+    id: seed.id,
+    name: seed.name,
+    aliases: seed.aliases ?? [],
+    lead: seed.lead,
+    repos: seed.repos ?? [],
+    position,
+    archived: false,
+    createdAt: ago(200),
+    health: seed.health,
+    counts: countsOf(tasks.filter((task) => task.areaId === seed.id)),
+    closedWeeks: seed.closedWeeks,
+  }))
+  return {
+    revision: 1,
+    today,
+    areas,
+    projects,
+    milestones: fixtureMilestones,
+    tasks,
+    totals: countsOf(tasks),
+    closedWeeks: [17, 19, 18, 22, 19, 23, 21, 23],
+    overdueWeeks: [1, 1, 2, 1, 1, 2, 2, 2],
+    lastReviewedAt: ago(5),
+  }
+}
+
+/** What Now draws below the asks, from the same business. */
+export const fixtureNeedsMe = (plan: PlanSnapshot = fixturePlan()): NeedsMe => {
+  const task = (id: string) => plan.tasks.find((one) => one.id === id)!
+  return {
+    asks: plan.tasks.flatMap((one) =>
+      one.blocks.flatMap((block) =>
+        block.kind === "you" ? [{ askId: block.askId, task: one }] : [],
+      ),
+    ),
+    onlyYou: [task("t-kaiser"), task("t-sow"), task("t-video")],
+    slipping: [
+      {
+        kind: "task",
+        id: "t-invoice",
+        title: "Invoice Acme for November",
+        mark: "off_track",
+        reason: "12d overdue · after Reconcile November hours",
+        bot: "eba",
+        where: "EXA › Q4 close",
+      },
+      {
+        kind: "project",
+        id: "portal",
+        title: "Acme · Client portal",
+        mark: "at_risk",
+        reason: "on pace for Jan 13, 5d after its target",
+        bot: "eba",
+        where: "EXA",
+      },
+      {
+        kind: "task",
+        id: "t-seed",
+        title: "Seed list QA",
+        mark: "at_risk",
+        reason: "2d overdue · in progress",
+        bot: "stub",
+        where: "Ticket 500 › Launch",
+      },
+    ],
+    rest: plan.totals,
+  }
+}
