@@ -1766,13 +1766,15 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
       models: [{ id: "fast" }],
     }
     await saveProviders(deps.store, [provider])
-    const enabled = await http("POST", "subagents/providers", { provider: "pool", on: true })
-    expect(enabled.status).toBe(200)
-    expect(enabled.json).toMatchObject({
+    // A provider offers its models until it is switched off.
+    const generated = (await tool("list_subagents")).json()
+    expect(generated).toMatchObject({
       providers: ["pool"],
       subagents: [file.agents[0], { name: "pool-fast", model: "pool/fast", provider: "pool" }],
     })
-    expect((await tool("list_subagents")).json()).toEqual(enabled.json)
+    const enabled = await http("POST", "subagents/providers", { provider: "pool", on: true })
+    expect(enabled.status).toBe(200)
+    expect(enabled.json).toEqual(generated)
     expect((await tool("delete_subagent", { name: "pool-fast" })).text).toContain(
       "generated from provider pool",
     )
@@ -1794,6 +1796,10 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
       subagents: explicit,
     })
     expect((await http("GET", "subagents")).json).toEqual({ providers: [], subagents: explicit })
+    expect((await tool("set_subagent_provider", { provider: "pool", on: true })).json()).toEqual({
+      providers: ["pool"],
+      subagents: explicit,
+    })
 
     const fallbacks = (await tool("get_fallbacks")).json()
     expect(fallbacks.policy.retries).toBe(2)

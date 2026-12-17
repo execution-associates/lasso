@@ -217,7 +217,8 @@ export async function providerKey(
 
 const availabilityKey = "model_availability"
 
-const subagentKey = "subagent_providers"
+// Every provider is on for automatic subagents unless listed here.
+const subagentOffKey = "subagent_providers_off"
 
 async function readSet(db: Db, key: string): Promise<ReadonlySet<string>> {
   const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
@@ -265,8 +266,9 @@ export async function setModelAvailable(
   return setMembership(db, availabilityKey, id, !available)
 }
 
-export function subagentProviders(db: Db): Promise<ReadonlySet<string>> {
-  return readSet(db, subagentKey)
+/** The providers switched off for automatic subagents. Every other one offers its models. */
+export function subagentProvidersOff(db: Db): Promise<ReadonlySet<string>> {
+  return readSet(db, subagentOffKey)
 }
 
 export async function setSubagentProvider(
@@ -277,5 +279,5 @@ export async function setSubagentProvider(
   if (!nameRule.test(name)) throw new ProviderError(`${name} is not a provider name`)
   if (name === "claude")
     throw new ProviderError("The Claude subscription cannot offer automatic subagents")
-  return setMembership(db, subagentKey, name, on)
+  return setMembership(db, subagentOffKey, name, !on)
 }
