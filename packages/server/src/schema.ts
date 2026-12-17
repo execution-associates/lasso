@@ -312,11 +312,7 @@ const steps: readonly string[] = [
      'private',true,'seenBy','[]'::jsonb,'aliases','[]'::jsonb,'repos','[]'::jsonb,
      'createdAt',(extract(epoch from now())*1000)::bigint,'position',count(*),'archived',false)
    FROM plan_areas HAVING count(*) FILTER (WHERE lower(trim(data->>'name'))='personal')=0
-   ON CONFLICT DO NOTHING;
-   UPDATE plan_areas SET data=data || '{"private":true,"lead":"you"}'::jsonb
-     WHERE lower(trim(data->>'name'))='personal';
-   UPDATE plan_areas SET data=data || '{"lead":"you"}'::jsonb
-     WHERE lower(trim(data->>'name')) IN ('lasso','52 labs') AND coalesce(data->>'lead','jessica')='jessica';`,
+   ON CONFLICT DO NOTHING;`,
   `CREATE TABLE plan_reminder_runs (id TEXT PRIMARY KEY, expires BIGINT NOT NULL, added INTEGER NOT NULL, areas JSONB NOT NULL);
    ALTER TABLE plan_tasks ADD COLUMN reminder_id TEXT UNIQUE, ADD COLUMN import_run TEXT REFERENCES plan_reminder_runs;`,
 ]

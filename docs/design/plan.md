@@ -20,8 +20,9 @@ See [Plan v6](plan-v6.md) for the Tasks lens, privacy and the Reminders import.
  the task you say out loud                ←     files it here with add_task()
 ```
 
-You lead Personal, lasso and 52 Labs. Bots see a private area only when you add them to
-`seenBy`. A hidden blocker reads “a private task”. A task can stay in No area until you file it.
+Plan creates Personal as a private area you lead if it is missing. You can also lead lasso and 52 Labs.
+Making a bot the lead of a private area adds it to `seenBy`. A project lead needs access first.
+A hidden blocker reads “a private task”. A task can stay in No area until you file it.
 
 ---
 
@@ -62,7 +63,7 @@ The row is the same at every rung: mark, name, why, how much, which bot.
           A todo may never be worked. Old ones are pruned, and never silently (4h).
 
  OWNER    the bot you name (@eba), else the project’s lead, else the area’s.
-          A lead of "you" makes it yours. With no owner or lead, it is "to route".
+          A lead of "you" makes it yours. A filed task with no owner or lead is "to route".
 
  BLOCKED  not a status. A mark on top of one, with its reason:
    on you           an ask is open on it, and the ask is in the Inbox. The only "on you".
@@ -80,7 +81,7 @@ list, blocked makes the Blocked lens.
   progress when it or its agent starts, and to done when it finishes.
 - **Tasks inherit their lead.** A bot covers areas (and can be named on
   one project). A task filed in OCAI is clem's without anyone saying so. `@eba` overrides it.
-  Only what has no lead or owner shows up as "to route", a short list to clear.
+  A task with no area is "to file". A filed task with no lead or owner is "to route".
 - **Blocked on you is an open ask, and nothing else.** When a bot cannot go on without you, it
   asks; the task reads "eba ● asks you" and the card is in the Inbox. Answer it and the task moves
   again. There is nothing to keep in step.
@@ -622,7 +623,7 @@ How a phrase finds its place and its bot:
           4  otherwise        the area alone, or no area. Never a guess.
 
   WHO     the bot you named, else the project's lead, else the area's: clem.
-          Without a lead or named owner, it is "to route".
+          A filed task without a lead or named owner is "to route".
   YOU     a lead of "you" puts the task on your plate. Duet reads it here.
 
   →  OCAI › January meetup · Book the venue for the January meetup · Fri Dec 18 · todo · clem
@@ -768,7 +769,7 @@ you asks).
   mislead.
 - **Duet pulls.** It calls `needs_me()` and files tasks with `add_task()`. lasso pushes nothing to
   it.
-- **Reminders is read-only.** Import skips the old Reminders list. Undo keeps edited tasks.
+- **Reminders is read-only.** Import skips the old Reminders list and matches active areas by name or alias. Undo keeps edited tasks.
 
 ### Open questions, none of them blocking
 

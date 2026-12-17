@@ -138,6 +138,8 @@ export function findTask<T extends Task>(tasks: readonly T[], query: string) {
 }
 export const projectName = (p: Project) => (p.client ? `${p.client} · ${p.name}` : p.name)
 const areaNames = (a: Area) => [a.name, ...a.aliases]
+export const matchingAreas = (areas: readonly Area[], query: string) =>
+  areas.filter((a) => !a.archived && areaNames(a).some((n) => normalize(n) === normalize(query)))
 export function locate(
   { areas, projects }: { areas: readonly Area[]; projects: readonly Project[] },
   where?: string,
@@ -152,11 +154,9 @@ export function locate(
     (p) => p.state === "active" && areas.some((a) => a.id === p.areaId && !a.archived),
   )
   if (!project && !area) {
-    const candidates = areas.filter(
-      (a) =>
-        !a.archived &&
-        areaNames(a).some((n) => (q ? normalize(n) === normalize(q) : contains(title, n))),
-    )
+    const candidates = q
+      ? matchingAreas(areas, q)
+      : areas.filter((a) => !a.archived && areaNames(a).some((n) => contains(title, n)))
     // What was said must be sure or refused; a title's words only place it when one matches.
     if (!q && candidates.length > 1) return { areaId: null, projectId: null }
     area = q

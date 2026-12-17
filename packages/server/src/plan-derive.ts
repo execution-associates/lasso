@@ -101,7 +101,7 @@ export function counts(tasks: readonly TaskView[]): Counts {
     blockedOutside: blocked("outside"),
     blockedByTask: blocked("task"),
     overdue: active.filter((t) => t.overdue).length,
-    toRoute: active.filter((t) => !t.carriedBy).length,
+    toRoute: active.filter((t) => !t.carriedBy && t.areaId !== null).length,
   }
 }
 const days = (today: string, due: string) => (Date.parse(today) - Date.parse(due)) / dayMs

@@ -140,7 +140,7 @@ test("review, history, updates and atomic pruning", async () => {
   expect(review.prune.map((t) => t.id)).toEqual([first.id, second.id])
   expect(review.slipped[0]?.id).toBe(first.id)
   expect(review.stalled[0]?.id).toBe(second.id)
-  expect(review.toRoute[0]?.id).toBe(second.id)
+  expect(review.toRoute).toEqual([])
   expect(review.nextWeek[0]?.day).toBe(p.target!)
   expect(review.updates).toEqual([update])
   await store.markReviewed()
@@ -578,4 +578,78 @@ test("legacy public areas default to shared and private project updates follow a
   await expect(store.area({ id: area.id, seenBy: ["lead"] }, "bot:lead")).rejects.toThrow()
   await store.area({ id: area.id, seenBy: ["clem"] }, "owner")
   expect(await store.updates(project.id, "bot:clem")).toMatchObject([{ moved: "Private notes" }])
+})
+
+test("Reminders ignores an archived area with the list name", async () => {
+  const { store, area } = await fixture()
+  await store.area({ id: area.id, archived: true }, "owner")
+  await store.importReminders(
+    [{ id: "1", title: "Invoice", list: "Agency", completed: false }],
+    "owner",
+  )
+  const active = (await store.read()).snapshot.areas.find(
+    (a) => a.name === "Agency" && !a.archived,
+  )!
+  expect(active.id).not.toBe(area.id)
+  expect(await store.list({})).toMatchObject([{ areaId: active.id }])
+})
+
+test("Reminders matches active area aliases case-insensitively", async () => {
+  const { store, area } = await fixture()
+  await store.importReminders(
+    [{ id: "1", title: "Invoice", list: "eXa", completed: false }],
+    "owner",
+  )
+  expect(await store.list({})).toMatchObject([{ areaId: area.id }])
+})
+
+test("only filed tasks without a carrier need routing in totals and review", async () => {
+  const { store } = await fixture()
+  const area = await store.area({ name: "Events" }, "owner")
+  await store.task({ text: "Unfiled" }, "owner")
+  const filed = await store.task({ text: "Book venue", areaId: area.id }, "owner")
+  expect((await store.read()).snapshot.totals.toRoute).toBe(1)
+  expect((await store.review()).toRoute.map((t) => t.id)).toEqual([filed.id])
+})
+
+test("private area leads get access and only the owner can grant it", async () => {
+  const { store, area } = await fixture()
+  expect(await store.area({ id: area.id, private: true }, "owner")).toMatchObject({
+    seenBy: ["lead"],
+    said: expect.stringContaining("Added lead to seenBy"),
+  })
+  await expect(store.area({ id: area.id, lead: "other" }, "bot:lead")).rejects.toThrow("owner")
+  const created = await store.area(
+    { name: "Health", private: true, lead: "coach", seenBy: ["helper"] },
+    "owner",
+  )
+  expect(created).toMatchObject({
+    seenBy: ["helper", "coach"],
+    said: expect.stringContaining("Added coach to seenBy"),
+  })
+  expect(await store.area({ id: created.id, lead: "helper" }, "owner")).toMatchObject({
+    seenBy: ["helper", "coach"],
+  })
+  expect(await store.area({ id: created.id, lead: "new" }, "owner")).toMatchObject({
+    seenBy: ["helper", "coach", "new"],
+    said: expect.stringContaining("Added new to seenBy"),
+  })
+})
+
+test("private project leads need prior area access", async () => {
+  const { store, area, project } = await fixture()
+  await store.area({ id: area.id, private: true }, "owner")
+  await expect(
+    store.project({ areaId: area.id, name: "New", lead: "other" }, "owner"),
+  ).rejects.toThrow("Add other to seenBy on Agency")
+  await expect(store.project({ id: project.id, lead: "other" }, "owner")).rejects.toThrow(
+    "Add other to seenBy on Agency",
+  )
+  expect(await store.project({ id: project.id, lead: null }, "owner")).toMatchObject({ lead: null })
+  expect(await store.project({ id: project.id, lead: "you" }, "owner")).toMatchObject({
+    lead: "you",
+  })
+  expect(await store.project({ id: project.id, lead: "lead" }, "owner")).toMatchObject({
+    lead: "lead",
+  })
 })

@@ -122,7 +122,7 @@ test("routing, independent blocks and stale exceptions", () => {
   expect(lookup("loose")).toMatchObject({ stale: true, carriedBy: "aBot" })
   expect(lookup("later").stale || lookup("keep").stale).toBe(false)
   expect(result.snapshot.totals).toMatchObject({
-    toRoute: 1,
+    toRoute: 0,
     blocked: 1,
     blockedOnYou: 1,
     blockedOutside: 1,

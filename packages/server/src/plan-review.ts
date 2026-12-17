@@ -52,7 +52,7 @@ export function weeklyReview(data: PlanData, now: number): Review {
     stalled: remaining
       .filter((t) => t.outside && now - t.outside.since > planRules.outsideStallDays * dayMs)
       .toSorted((a, b) => a.outside!.since - b.outside!.since),
-    toRoute: remaining.filter((t) => !t.carriedBy),
+    toRoute: remaining.filter((t) => !t.carriedBy && t.areaId !== null),
     prune: remaining.filter((t) => t.stale).toSorted((a, b) => a.touchedAt - b.touchedAt),
     updates: (data.updates ?? []).filter((u) => lastReviewedAt === null || u.at > lastReviewedAt),
     nextWeek: nextWeek.toSorted((a, b) => a.day.localeCompare(b.day)),

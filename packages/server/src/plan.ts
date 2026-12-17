@@ -18,6 +18,7 @@ import {
   findTask,
   localDay,
   locate,
+  matchingAreas,
   nextRepeat,
   open,
   plus,
@@ -559,10 +560,10 @@ export class PlanStore {
           key = name.toLowerCase()
         let area: Area | undefined
         if (key !== "inbox") {
-          const matches = data.areas.filter((a) => a.name.trim().toLowerCase() === key)
+          const matches = matchingAreas(data.areas, name)
           if (matches.length > 1)
             throw new ActionError(
-              `More than one area is named ${name}. Rename one before importing.`,
+              `More than one area matches ${name}. Check names and aliases before importing.`,
             )
           area = matches[0]
           if (!area) {
@@ -909,7 +910,7 @@ export class PlanStore {
       if (!planOwner(actor) && (input.private !== undefined || input.seenBy !== undefined))
         throw new ActionError("Only the owner can change area privacy", 403)
       requireLead(actor, old?.lead)
-      return this.put("areas", {
+      const area: Area = {
         id: newId(),
         lead: null,
         private: false,
@@ -922,7 +923,14 @@ export class PlanStore {
         ...old,
         ...input,
         name: required(input.name ?? old?.name ?? ""),
-      })
+      }
+      const { lead } = area
+      if (area.private && lead && lead !== leadYou && !area.seenBy.includes(lead)) {
+        if (!planOwner(actor)) throw new ActionError("Only the owner can change area privacy", 403)
+        const saved = await this.put("areas", { ...area, seenBy: [...area.seenBy, lead] })
+        return { ...saved, said: `Added ${lead} to seenBy so it can see and lead ${area.name}.` }
+      }
+      return this.put("areas", area)
     })
   }
   project(input: Partial<Project>, actor: string) {
@@ -935,6 +943,12 @@ export class PlanStore {
       const area = byId(data.areas, areaId ?? "")
       if (old && old.areaId !== area.id) throw new ActionError("A project stays in its area")
       requireLead(actor, old?.lead ?? area.lead)
+      const lead = input.lead === undefined ? old?.lead : input.lead
+      if (area.private && lead && lead !== leadYou && !area.seenBy.includes(lead))
+        throw new ActionError(
+          `Add ${lead} to seenBy on ${area.name} before making it project lead.`,
+          403,
+        )
       const state = input.state ?? old?.state ?? "active",
         target = input.target === undefined ? old?.target : input.target
       return this.put("projects", {
