@@ -95,6 +95,8 @@ test("agent and chat asks bump revision and clear independently", async () => {
     bot = await chat.addBot("clem")
   await chat.grant(person.id, bot.name, true)
   const pending = await chat.ask(bot.id, { question: "Ship?", task: task.id })
+  expect(ask.task).toBe(task.id)
+  expect((await chat.getAsk(person.id, pending.ask_id)).task).toBe(task.id)
   expect((await store.get(task.id)).blocks).toHaveLength(2)
   await asks.drop(ask.id)
   expect((await store.get(task.id)).blocks[0]).toMatchObject({ kind: "you", by: "clem" })

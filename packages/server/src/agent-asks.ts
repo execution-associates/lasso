@@ -76,6 +76,7 @@ export interface NewAsk {
 type State = "open" | "answered" | "dropped" | "withdrawn" | "expired"
 
 interface Row {
+  task_id: string | null
   id: string
   terminal: string
   session: string | null
@@ -143,6 +144,7 @@ export interface AgentAskStatus {
 
 /** An ask as the UI reads it: the shape of a bot's ask, with who asked. */
 export interface AgentAskView {
+  readonly task?: string
   readonly id: string
   readonly bot: ""
   readonly question: string
@@ -257,6 +259,7 @@ export class AgentAsks {
     return {
       id: row.id,
       bot: "",
+      ...(row.task_id ? { task: row.task_id } : {}),
       question: row.question,
       ...(row.why ? { why: row.why } : {}),
       category: "other",

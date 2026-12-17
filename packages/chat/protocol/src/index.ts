@@ -129,6 +129,7 @@ export const AskAnswer = Schema.Struct({
 })
 
 export const Ask = Schema.Struct({
+  task: Schema.optionalKey(Schema.String),
   id: Schema.String,
   bot: Schema.String,
   question: Schema.String,

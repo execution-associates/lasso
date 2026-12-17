@@ -100,6 +100,7 @@ export interface ConversationRow {
   bot: string
 }
 interface AskRow {
+  task_id: string | null
   id: string
   person_id: string
   bot_id: string
@@ -149,7 +150,7 @@ export interface StreamEventRow {
 const MESSAGE_COLS =
   "seq, id, thread_id, role, text, done, state, client_id, in_reply_to, ask_id, job_id, moved_from, created_at, (SELECT b.name FROM chat_threads t JOIN chat_bots b ON b.id = t.bot_id WHERE t.id = chat_messages.thread_id) AS bot"
 const ASK_COLS =
-  "a.id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at"
+  "a.id, a.task_id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at"
 /** A relayed approval is its owner's alone: no other grant sees or answers it. */
 const ASK_VISIBLE = "(a.category <> 'permission' OR g.owner = 1)"
 
@@ -180,6 +181,7 @@ function toMessage(r: MessageRow): Message {
 
 function toAsk(r: AskRow): Ask {
   return {
+    ...(r.task_id ? { task: r.task_id } : {}),
     id: r.id,
     bot: r.bot,
     question: r.question,
@@ -1334,6 +1336,7 @@ export class Store {
       }
     }
     meta.ask_id = ask.id
+    if (ask.task_id) meta.task = cleanAttr(ask.task_id)
     if (ask.dedupe_key) meta.dedupe_key = cleanAttr(ask.dedupe_key)
     meta.question = cleanAttr(ask.question)
     meta.category = ask.category
