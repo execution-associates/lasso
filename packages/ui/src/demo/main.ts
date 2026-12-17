@@ -16,12 +16,23 @@ import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
 import { AppRoute } from "../routes.ts"
 import { installDemo } from "./mock.ts"
 
-// The demo ships no wallpaper files: let every built-in theme paint its colour
-// and texture instead of pointing at images the demo's host does not carry.
+// The demo carries the dark theme's wallpapers beside its bundle. The light
+// theme's backdrops are not shipped, so it paints its colour and texture only.
+const demoWallpapers = `${import.meta.env.BASE_URL}wallpapers`
 for (const theme of builtInThemes) {
-  const writable = theme as unknown as { wallpapers: Array<unknown>; backdrop: string }
-  writable.wallpapers = []
-  writable.backdrop = "none"
+  const writable = theme as unknown as {
+    wallpapers: Array<{ id: string; image: string; thumb: string }>
+    backdrop: string
+  }
+  if (theme.id !== "execution-associates") {
+    writable.wallpapers = []
+    writable.backdrop = "none"
+    continue
+  }
+  writable.wallpapers = writable.wallpapers.map((one) => ({
+    ...one,
+    image: `${demoWallpapers}/${theme.id}/${one.id}.webp`,
+  }))
 }
 
 installDemo()

@@ -143,10 +143,9 @@ const appearance: Appearance = {
   mode: "dark",
   light: "ocai",
   dark: "execution-associates",
-  prefs: {
-    "execution-associates": { texture: "subtle", backdrop: "none", dim: 0.55 },
-    ocai: { texture: "subtle", backdrop: "none", dim: 0.55 },
-  },
+  // Empty prefs: each theme uses its own defaults, so the dark theme paints
+  // its Night backdrop (02-night) just as a fresh lasso does.
+  prefs: {},
 }
 
 const models: ModelSettings = {

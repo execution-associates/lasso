@@ -10,6 +10,9 @@ export default mergeConfig(
   base,
   defineConfig({
     base: "/js/lasso-demo/",
+    // The wallpapers the demo uses are copied beside the bundle by the website;
+    // skip copying every public file into dist-demo.
+    publicDir: false,
     build: {
       outDir: "dist-demo",
       emptyOutDir: true,
