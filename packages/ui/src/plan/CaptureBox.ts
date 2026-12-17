@@ -141,7 +141,8 @@ export const Capture = Html.component({
 }).make({
   init: ($) => $.set({ text: $.props.text, pending: false, said: null, error: false }),
   update: {
-    Typed: ($, { text }) => $.evolve({ text }),
+    // An edit answers a refusal ("Which one? …"), so the refusal goes with it.
+    Typed: ($, { text }) => $.evolve($.model.error ? { text, said: null, error: false } : { text }),
     Submitted: ($) => {
       const text = $.model.text.trim()
       if (text === "" || $.model.pending) return $.model
@@ -222,8 +223,9 @@ export const Capture = Html.component({
                 model.said !== null &&
                   h.span
                     .class(
-                      "plan-capture-said min-w-0 flex-1 truncate-1",
-                      model.error ? "text-bad" : "text-ink",
+                      "plan-capture-said min-w-0 flex-1",
+                      // A refusal names its candidates in full, so it wraps.
+                      model.error ? "basis-full text-bad" : "truncate-1 text-ink",
                     )
                     .attr("role", model.error ? "alert" : "status")
                     .children(model.said),
