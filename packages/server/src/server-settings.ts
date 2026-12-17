@@ -49,6 +49,8 @@ const each =
 const hostName = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i
 const email = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 
+const checkBriefTime = (value: string) =>
+  /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : "a time in HH:MM (24-hour clock)"
 export const serverSettings: ReadonlyArray<ServerSetting> = [
   {
     name: "LASSO_ACCESS_EMAILS",
@@ -278,6 +280,35 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
+    name: "LASSO_PLAN_BRIEFS",
+    section: "agents",
+    kind: "switch",
+    label: "Plan briefs",
+    hint: "Send leads a chat message when their brief has work to review.",
+    localOnly: false,
+    live: true,
+  },
+  {
+    name: "LASSO_PLAN_BRIEF_TIME",
+    section: "agents",
+    kind: "text",
+    label: "Weekday brief",
+    hint: "Server time, HH:MM. Defaults to 08:00.",
+    check: checkBriefTime,
+    localOnly: false,
+    live: true,
+  },
+  {
+    name: "LASSO_PLAN_UPDATE_TIME",
+    section: "agents",
+    kind: "text",
+    label: "Friday project updates",
+    hint: "Server time, HH:MM. Defaults to 15:00.",
+    check: checkBriefTime,
+    localOnly: false,
+    live: true,
+  },
+  {
     name: "LASSO_ADMIN_PERSON",
     section: "agents",
     label: "Administrator in chat",
@@ -319,6 +350,15 @@ const writeJson = (db: Db, key: string, value: Record<string, string>) =>
     key,
     JSON.stringify(value),
   )
+
+export async function planScheduleSettings(db: Db) {
+  const values = await readJson(db, kvKey)
+  return {
+    enabled: values.LASSO_PLAN_BRIEFS !== "0",
+    weekday: values.LASSO_PLAN_BRIEF_TIME || "08:00",
+    friday: values.LASSO_PLAN_UPDATE_TIME || "15:00",
+  }
+}
 
 /** A setting's value as kept: "" when unset. */
 export async function settingValue(db: Db, name: string): Promise<string> {

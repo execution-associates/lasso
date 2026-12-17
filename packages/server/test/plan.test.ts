@@ -4,6 +4,9 @@ import { Store } from "@lasso/chat-server"
 import { PlanSnapshot, NeedsMe, Brief, Review } from "../../protocol/src/plan.ts"
 import { memoryStore } from "../src/store.ts"
 import { PlanStore } from "../src/plan.ts"
+import { sendBriefs } from "../src/plan-schedule.ts"
+import { setSettings } from "../src/server-settings.ts"
+import { Chat } from "../src/chat.ts"
 import { AgentAsks } from "../src/agent-asks.ts"
 import { planActions } from "../src/api-plan.ts"
 import { actionTools, runAction, serveAction } from "../src/actions.ts"
@@ -190,4 +193,27 @@ test("bot day follows the actor and includes settled asks", async () => {
   expect(day.closed[0]?.id).toBe(task.id)
   expect(day.started[0]?.id).toBe(task.id)
   expect(day.asks[0]?.id).toBe(ask.ask_id)
+})
+test("brief deliveries are quiet when empty or disabled and idempotent on replay", async () => {
+  const at = new Date("2026-12-17T08:00:00").getTime()
+  const plan = new PlanStore(await memoryStore(), () => at)
+  stores.push(plan)
+  const chat = new Chat({ db: plan.db, dataDir: ".", runnerTickMs: 0 })
+  const person = await chat.adminPersonId(),
+    bot = await chat.store.addBot("alex")
+  await chat.store.grant(person, bot.name, true)
+  const area = await plan.area({ name: "Team", lead: bot.name }, "owner")
+  const messages = () => plan.db.all("SELECT text FROM chat_messages")
+  await sendBriefs(plan, chat, at, false)
+  expect(await messages()).toHaveLength(0)
+  await plan.task({ text: "Ship", areaId: area.id, due: "2026-12-14" }, "owner")
+  await sendBriefs(plan, chat, at, false)
+  await sendBriefs(plan, chat, at, false)
+  expect(await messages()).toEqual([{ text: expect.stringContaining("my_brief()") }])
+  await setSettings(plan.db, {}, { LASSO_PLAN_BRIEFS: "0" })
+  await sendBriefs(plan, chat, at + 86400000, false)
+  expect(await messages()).toHaveLength(1)
+  await setSettings(plan.db, {}, { LASSO_PLAN_BRIEFS: "1", LASSO_PLAN_UPDATE_TIME: "14:30" })
+  await sendBriefs(plan, chat, new Date("2026-12-18T14:30:00").getTime(), true)
+  expect(await messages()).toHaveLength(2)
 })

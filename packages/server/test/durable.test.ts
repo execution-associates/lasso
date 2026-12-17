@@ -22,6 +22,7 @@ beforeAll(async () => {
   w = await world(h)
   const updates = { passAt: async () => false } as unknown as ClaudeUpdates
   work = await startDurable({
+    brief: async () => {},
     share: async (job, input) => {
       if (runShare) return runShare(job, input)
       shareSteps.push(job + input)
@@ -178,6 +179,8 @@ test("the updates' schedule follows the setting", async () => {
   await work.schedule("04:00", "America/Los_Angeles")
   await work.schedule("04:00", "America/Los_Angeles")
   await work.schedule("05:30", "UTC")
+  await work.scheduleBriefs("08:00", "15:00")
+  await work.scheduleBriefs("08:30", "14:15")
 })
 
 test("share workflows resume by generation and email without repeating completed steps", async () => {
