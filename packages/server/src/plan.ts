@@ -41,6 +41,25 @@ function requireLead(actor: string, lead?: string | null) {
   if (actor !== "owner" && actor !== `bot:${lead ?? ""}`)
     throw new ActionError("Only the owner or lead can change this", 403)
 }
+// Both single and bulk writes reach this check inside the same transaction
+// that resolves the task's location and inherited lead.
+function requireTaskAccess(data: PlanData, actor: string, task: Task, destination = false) {
+  if (!actor.startsWith("bot:")) return
+  const bot = actor.slice(4)
+  if (
+    bot &&
+    (task.owner === bot ||
+      data.projects.some((p) => p.id === task.projectId && p.lead === bot) ||
+      data.areas.some((a) => a.id === task.areaId && a.lead === bot))
+  )
+    return
+  throw new ActionError(
+    destination
+      ? "You can move tasks only where you carry them or lead the destination project or area."
+      : "You can change only tasks you carry or tasks in a project or area you lead.",
+    403,
+  )
+}
 function context(data: PlanData, actor: string, repo?: string) {
   const areas = data.areas.filter((a) => !a.archived)
   const matches = (r: string) => r === repo || r === repo?.split("/").at(-1)
@@ -328,6 +347,7 @@ export class PlanStore {
     const old = input.id !== undefined ? findTask(data.tasks, input.id) : undefined,
       id = old?.id ?? newId(),
       today = localDay(now)
+    if (old) requireTaskAccess(data, actor, old)
     const parsed = capture(input.text ?? "", today)
     const day = (raw: string | null | undefined) => (raw == null ? null : dateOf(raw, today))
     const status = input.status ?? old?.status ?? "todo"
@@ -370,6 +390,20 @@ export class PlanStore {
             ? old.closedAt
             : now
           : null,
+    }
+    if (
+      old &&
+      (old.areaId !== task.areaId ||
+        old.projectId !== task.projectId ||
+        old.milestoneId !== task.milestoneId)
+    ) {
+      // A simultaneous reassignment cannot grant access to the destination.
+      requireTaskAccess(
+        data,
+        actor,
+        { ...task, owner: task.owner === old.owner ? task.owner : null },
+        true,
+      )
     }
     const due = task.repeat !== null ? nextRepeat(task.repeat, task.due ?? today) : null
     const series = old

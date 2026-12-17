@@ -364,3 +364,40 @@ test("history names places and says changes in words, never ids or raw values", 
   expect(JSON.stringify(text)).not.toContain(area.id)
   expect(JSON.stringify(text)).not.toContain(project.id)
 })
+
+test("bots need task access at both ends of a move and may read only their own day", async () => {
+  const { store, area, project } = await fixture()
+  const other = await store.area({ name: "Other", lead: "other" }, "owner")
+  const task = await store.task({ text: "Check", projectId: project.id, owner: "named" }, "owner")
+  const outside = await store.task({ text: "Elsewhere", areaId: other.id }, "owner")
+  const actions = planActions(store)
+  const call = (bot: string, name: string, args: Record<string, unknown>) =>
+    gatewayContext.run({ user: "local-owner", principal: `bot:${bot}` }, () =>
+      runAction(
+        actions.find((a) => a.name === name)!,
+        args,
+      ),
+    )
+  for (const bot of ["named", "lead", "clem"])
+    await call(bot, "update_task", { id: task.id, title: bot })
+  await expect(
+    call("other", "update_task", { id: task.id, areaId: other.id }),
+  ).rejects.toMatchObject({ status: 403 })
+  await expect(
+    call("lead", "update_task", { id: task.id, areaId: other.id, owner: "lead" }),
+  ).rejects.toMatchObject({ status: 403 })
+  await expect(
+    call("lead", "update_tasks", { ids: [task.id, outside.id], status: "done" }),
+  ).rejects.toMatchObject({ status: 403 })
+  expect((await store.get(task.id)).status).toBe("todo")
+  await expect(
+    call("other", "update_tasks", { ids: [outside.id], where: area.name }),
+  ).rejects.toMatchObject({ status: 403 })
+  await call("lead", "update_tasks", { ids: [task.id], areaId: area.id })
+  expect((await store.get(task.id)).projectId).toBeNull()
+  await store.task({ id: task.id, areaId: other.id }, "owner")
+  expect(await call("other", "get_bot_day", { name: "other" })).toMatchObject({ bot: "other" })
+  await expect(call("other", "get_bot_day", { name: "clem" })).rejects.toMatchObject({
+    status: 403,
+  })
+})

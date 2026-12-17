@@ -104,7 +104,12 @@ export function planActions(
       description:
         "Read the tasks a bot added, started and closed today and the asks it opened, optionally in one project.",
       input: S.Struct({ name: S.String, projectId: str }),
-      run: ({ name, projectId }) => plan.botDay(name, projectId),
+      run: ({ name, projectId }) => {
+        const who = actor()
+        if (who !== "owner" && who !== `bot:${name}`)
+          throw new ActionError("You can read only your own bot day.", 403)
+        return plan.botDay(name, projectId)
+      },
     }),
     action({
       name: "my_brief",
