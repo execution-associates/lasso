@@ -89,6 +89,12 @@ const AddAndStart = Command.make(
         ...(where ? {} : { areaId: context.areaId, projectId: context.projectId }),
       })
       if (!added.ok) return CaptureMessage.Failed({ reason: added.reason })
+      const taskId = added.value.taskId
+      // Without the new task's id the agent could not be tied to it: start none.
+      if (taskId === undefined)
+        return CaptureMessage.Failed({
+          reason: "Added the task, but the answer did not name it, so no agent was started.",
+        })
       const started = await startAgent({ cwd, prompt: title, checkout: "worktree", title, scheme })
       if (!started.ok)
         return CaptureMessage.Failed({
@@ -100,14 +106,11 @@ const AddAndStart = Command.make(
           reason:
             "Added the task; the agent is starting without an address yet, so tie it from the task.",
         })
-      const taskId = added.value.taskId
-      if (taskId !== undefined) {
-        const linked = await updateTask(taskId, { agent: address })
-        if (!linked.ok)
-          return CaptureMessage.Failed({
-            reason: `Started ${address}, but could not tie it to the task: ${linked.reason}`,
-          })
-      }
+      const linked = await updateTask(taskId, { agent: address })
+      if (!linked.ok)
+        return CaptureMessage.Failed({
+          reason: `Started ${address}, but could not tie it to the task: ${linked.reason}`,
+        })
       return CaptureMessage.StartedAgent({
         said: `Added it and started ${address} on it.`,
         address,

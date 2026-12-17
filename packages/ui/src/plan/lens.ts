@@ -13,7 +13,7 @@ import type {
   TaskStatus,
   TaskView,
 } from "@lasso/protocol"
-import { addDays, daysBetween, shortDate, sinceShort } from "./days.ts"
+import { addDays, dayOf, daysBetween, shortDate, sinceShort } from "./days.ts"
 
 /** Worst first: off track, at risk, quiet, on track, delivered. */
 export const markRank = (mark: Mark): number =>
@@ -547,13 +547,17 @@ export const clientsLens = (plan: PlanSnapshot) => {
 }
 
 /** The clients' week in a line: "1 delivered · 2 at risk · 1 stalled on its client · 1 blocked on you". */
-export const clientsWeek = (projects: ReadonlyArray<ProjectView>, today: string): string => {
+export const clientsWeek = (
+  projects: ReadonlyArray<ProjectView>,
+  today: string,
+  timeZone?: string,
+): string => {
   const weekAgo = addDays(today, -7)
   const delivered = projects.filter(
     (one) =>
       one.state === "delivered" &&
       one.closedAt !== null &&
-      new Date(one.closedAt).toISOString().slice(0, 10) >= weekAgo,
+      dayOf(one.closedAt, timeZone) >= weekAgo,
   ).length
   const risky = projects.filter((one) => one.state === "active" && troubled(one.health.mark)).length
   const stalled = projects.filter(

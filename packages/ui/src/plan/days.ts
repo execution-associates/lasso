@@ -1,12 +1,43 @@
 // Calendar days as Plan says them. A day is `YYYY-MM-DD` in the server's
 // zone and the snapshot carries its `today`, so every sum here is in days and
-// never reads the browser's clock or zone.
+// never reads the browser's clock; an instant becomes a day only in the
+// Plan's zone (`dayOf`).
 
 const dayMs = 86400000
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 const utc = (day: string): number => Date.parse(`${day}T00:00:00Z`)
+
+/**
+ * The day an instant falls on in the Plan's zone (the server's, an IANA name
+ * the snapshot carries), or the browser's when it names none. Never UTC: an
+ * evening in California is still that day.
+ */
+export const dayOf = (ms: number, timeZone?: string): string => {
+  const parts = (zone: string | undefined) =>
+    new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      ...(zone === undefined ? {} : { timeZone: zone }),
+    }).formatToParts(ms)
+  let got: ReadonlyArray<Intl.DateTimeFormatPart>
+  try {
+    got = parts(timeZone)
+  } catch {
+    // A zone this browser does not know: its own.
+    got = parts(undefined)
+  }
+  const part = (type: string) => got.find((one) => one.type === type)?.value ?? ""
+  return `${part("year")}-${part("month")}-${part("day")}`
+}
+
+/** The Plan's zone, when the snapshot names one. */
+export const zoneOf = (plan: object | null): string | undefined => {
+  const zone = (plan as { readonly timeZone?: unknown } | null)?.timeZone
+  return typeof zone === "string" && zone !== "" ? zone : undefined
+}
 
 /** Days from `from` to `to`: positive when `to` is later. */
 export const daysBetween = (from: string, to: string): number =>

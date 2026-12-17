@@ -135,13 +135,15 @@ export interface Said {
   readonly taskId?: string
 }
 
-const saidOf = (body: unknown): Said => {
+/** The answer's words and the task it names: add_task and update_task answer with the TaskView itself, flat (`{ ...view, said }`); `{ task, said }` is read too. */
+export const saidOf = (body: unknown): Said => {
   const answer = body as {
     readonly said?: unknown
+    readonly id?: unknown
     readonly task?: { readonly id?: unknown }
   } | null
   const said = answer?.said
-  const id = answer?.task?.id
+  const id = answer?.task?.id ?? answer?.id
   return {
     said: typeof said === "string" ? said : "",
     ...(typeof id === "string" ? { taskId: id } : {}),

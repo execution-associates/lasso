@@ -1,6 +1,8 @@
 import type { ProjectView } from "@lasso/protocol"
 import { describe, expect, it } from "vitest"
 import { repoFor } from "./CaptureBox.ts"
+import { saidOf } from "./client.ts"
+import { dayOf, zoneOf } from "./days.ts"
 import { fixturePlan, fixtureReview } from "./fixtures.ts"
 import { againstTarget, clientsLens, ifGrowsWords, paceLine, trendWord } from "./lens.ts"
 import { burnupColumns } from "./PacePanel.ts"
@@ -109,5 +111,33 @@ describe("⌘↵", () => {
       `/src/${area.repos[0]}`,
     )
     expect(repoFor(plan, "Fix it", { areaId: area.id, projectId: null }, [])).toBeNull()
+  })
+})
+
+describe("answers", () => {
+  it("reads the new task's id from add_task's flat TaskView, or from a nested task", () => {
+    expect(saidOf({ id: "t-1", title: "x", said: "Added x." })).toEqual({
+      said: "Added x.",
+      taskId: "t-1",
+    })
+    expect(saidOf({ task: { id: "t-2" }, said: "ok" }).taskId).toBe("t-2")
+    expect(saidOf({ said: "ok" }).taskId).toBeUndefined()
+  })
+})
+
+describe("dayOf", () => {
+  // 2026-12-17 05:30 UTC is still Dec 16 in California, already Dec 17 in Tokyo.
+  const at = Date.parse("2026-12-17T05:30:00Z")
+  it("says the day in the Plan's zone, not UTC", () => {
+    expect(dayOf(at, "America/Los_Angeles")).toBe("2026-12-16")
+    expect(dayOf(at, "Asia/Tokyo")).toBe("2026-12-17")
+  })
+  it("falls back to the browser's zone for an unknown one", () => {
+    expect(dayOf(at, "Not/AZone")).toBe(dayOf(at))
+  })
+  it("reads the zone the snapshot names", () => {
+    expect(zoneOf({ timeZone: "Asia/Tokyo" })).toBe("Asia/Tokyo")
+    expect(zoneOf({})).toBeUndefined()
+    expect(zoneOf(null)).toBeUndefined()
   })
 })

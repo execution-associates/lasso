@@ -12,7 +12,7 @@ import { Kicker } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { ShowPlanRow } from "./PlanView.ts"
 import { getReview, markReviewed, TaskChange, updateTasks } from "./client.ts"
-import { addDays, daysBetween, dayLabel, longDate, shortDate } from "./days.ts"
+import { addDays, dayLabel, dayOf, daysBetween, longDate, shortDate, zoneOf } from "./days.ts"
 import { byWords, markWords, sparkline } from "./lens.ts"
 
 export const ReviewMessage = UiSchema.TaggedEnum({
@@ -346,9 +346,7 @@ export const ReviewView = Html.component({
     const ctx: Ctx = { h, review, plan, model, rows, focusKey, bots: props.bots, now: props.now }
     const lists = listsOf(review, model.done)
     const reviewedDay =
-      review.lastReviewedAt === null
-        ? null
-        : new Date(review.lastReviewedAt).toISOString().slice(0, 10)
+      review.lastReviewedAt === null ? null : dayOf(review.lastReviewedAt, zoneOf(plan))
     return frame(
       h.nav
         .class("plan-crumbs flex items-center gap-2 pt-6 text-13 text-muted max-md:pt-4")
@@ -521,7 +519,7 @@ const Delivered = (ctx: Ctx) => {
                 project.closedAt !== null &&
                 h.span
                   .class("text-12 text-muted")
-                  .children(deliveredWords(project.target, project.closedAt)),
+                  .children(deliveredWords(project.target, project.closedAt, zoneOf(plan))),
             ),
         ),
         ...review.delivered.milestones.map((milestone) => {
@@ -542,8 +540,8 @@ const Delivered = (ctx: Ctx) => {
     )
 }
 
-const deliveredWords = (target: string, closedAt: number) => {
-  const day = new Date(closedAt).toISOString().slice(0, 10)
+const deliveredWords = (target: string, closedAt: number, timeZone?: string) => {
+  const day = dayOf(closedAt, timeZone)
   const early = daysBetween(day, target)
   return early > 0 ? `${early} days early` : early < 0 ? `${-early} days late` : "on its target"
 }

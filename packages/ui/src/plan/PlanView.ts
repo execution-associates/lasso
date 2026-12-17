@@ -37,7 +37,7 @@ import { Kicker, kickerClass } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { getBotDay, getUpdates, postUpdate, TaskChange } from "./client.ts"
-import { dayLabel, shortDate } from "./days.ts"
+import { dayLabel, dayOf, shortDate, zoneOf } from "./days.ts"
 import { Burnup, PaceStats, UpdateEntry } from "./PacePanel.ts"
 import { areaClass } from "../ui/Field.ts"
 import {
@@ -782,7 +782,7 @@ const LensTabs = (ctx: Ctx, lens: PlanLens) => {
         "title",
         ctx.plan.lastReviewedAt === null
           ? "Never reviewed"
-          : `Last reviewed ${dayLabel(new Date(ctx.plan.lastReviewedAt).toISOString().slice(0, 10), ctx.plan.today)}`,
+          : `Last reviewed ${dayLabel(dayOf(ctx.plan.lastReviewedAt, zoneOf(ctx.plan)), ctx.plan.today)}`,
       )
       .children("Review the week"),
     NewButton(h, "New task"),
@@ -817,6 +817,7 @@ const PlanPage = (ctx: Ctx, lens: PlanLens) => {
               clientsWeek(
                 clientsLens(plan).clients.flatMap((one) => one.projects),
                 plan.today,
+                zoneOf(plan),
               ),
             ),
           ]
@@ -882,12 +883,12 @@ const ClientsLens = (ctx: Ctx) => {
   const updateDay = (project: ProjectView) =>
     project.latestUpdate === null
       ? "none"
-      : dayLabel(new Date(project.latestUpdate.at).toISOString().slice(0, 10), plan.today)
+      : dayLabel(dayOf(project.latestUpdate.at, zoneOf(plan)), plan.today)
   const paceWords = (project: ProjectView) => {
     if (project.state === "delivered")
       return project.closedAt === null
         ? "delivered"
-        : `delivered ${dayLabel(new Date(project.closedAt).toISOString().slice(0, 10), plan.today)}`
+        : `delivered ${dayLabel(dayOf(project.closedAt, zoneOf(plan)), plan.today)}`
     if (project.counts.blockedOutside > 0 && project.health.reason.startsWith("stalled"))
       return project.health.reason
     if (!project.pace.projected || project.pace.onPaceFor === null) return "too early"
@@ -1883,7 +1884,7 @@ const PaceAndUpdate = (ctx: Ctx, project: ProjectView) => {
               h.span
                 .class("text-muted")
                 .children(
-                  `${dayLabel(new Date(latest.at).toISOString().slice(0, 10), plan.today)} · ${byWords(latest.by)}: `,
+                  `${dayLabel(dayOf(latest.at, zoneOf(plan)), plan.today)} · ${byWords(latest.by)}: `,
                 ),
               `"${[latest.moved, latest.next, latest.inTheWay].filter((one) => one !== "").join(" ")}"`,
             ),
@@ -2008,7 +2009,9 @@ const UpdatesList = (ctx: Ctx, project: ProjectView) => {
           : h.div
               .class("flex flex-col divide-y divide-line")
               .children(
-                ...updates.map((update, index) => UpdateEntry(h, update, plan.today, index < 2)),
+                ...updates.map((update, index) =>
+                  UpdateEntry(h, update, plan.today, index < 2, zoneOf(plan)),
+                ),
               ),
     )
 }

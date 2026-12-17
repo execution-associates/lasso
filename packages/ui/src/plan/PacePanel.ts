@@ -5,7 +5,7 @@
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { ProjectUpdate, ProjectView } from "@lasso/protocol"
-import { addDays, daysBetween, longDate, shortDate } from "./days.ts"
+import { addDays, dayOf, daysBetween, longDate, shortDate } from "./days.ts"
 import { againstTarget, byWords, ifGrowsWords, markWords, sparkline, trendWord } from "./lens.ts"
 
 const monthNames = [
@@ -222,8 +222,9 @@ export const UpdateEntry = <M>(
   update: ProjectUpdate,
   today: string,
   full: boolean,
+  timeZone?: string,
 ) => {
-  const day = new Date(update.at).toISOString().slice(0, 10)
+  const day = dayOf(update.at, timeZone)
   const head = h.p
     .class("flex min-w-0 flex-wrap items-center gap-x-2 text-12 text-muted")
     .children(
