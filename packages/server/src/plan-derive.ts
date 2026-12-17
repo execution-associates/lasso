@@ -203,7 +203,13 @@ export function derive(
         (!at?.areaId || t.areaId === at.areaId)
   const selected = views.filter(includes)
   const rhythms = (data.rhythms ?? [])
-    .filter((r) => !r.archived && includes({ areaId: r.areaId, projectId: null }))
+    // A rhythm rests with its archived area: no row, no mark, nothing due.
+    .filter(
+      (r) =>
+        !r.archived &&
+        !areaById.get(r.areaId ?? "")?.archived &&
+        includes({ areaId: r.areaId, projectId: null }),
+    )
     .map((r) =>
       rhythmView(
         r,

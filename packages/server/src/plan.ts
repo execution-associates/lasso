@@ -29,7 +29,15 @@ import {
 import { derive, visiblePlan, planOwner, rank, type PlanData } from "./plan-derive.ts"
 import { weeklyReview, midnight, monday } from "./plan-review.ts"
 import type { ReminderRow } from "./plan-reminders.ts"
-import { parseEvery, rhythmView, type StoredRhythm } from "./plan-rhythms.ts"
+import {
+  cadenceWords,
+  findRhythm,
+  hitDay,
+  hitWords,
+  parseEvery,
+  rhythmView,
+  type StoredRhythm,
+} from "./plan-rhythms.ts"
 import type { RhythmInput, TaskInput, TaskFilter } from "./api-plan.ts"
 
 const flag = (v: TaskFilter["me"], actual: boolean) =>
@@ -813,7 +821,17 @@ export class PlanStore {
         createdAt: old?.createdAt ?? now,
       })
       const view = rhythmView(saved, hits?.get(saved.id) ?? new Set(), today, area?.lead ?? null)
-      return { ...view, said: `${old ? "Updated" : "Added"} ${view.name}, ${view.every}.` }
+      const said =
+        old && saved.archived !== old.archived
+          ? saved.archived
+            ? `Archived ${view.name}.`
+            : `${view.name} is back.`
+          : old && paused !== old.paused
+            ? paused
+              ? `Paused ${view.name}: no misses while it rests.`
+              : `${view.name} counts again.`
+            : `${old ? "Updated" : "Added"} ${view.name}, ${cadenceWords(view.cadence)}${area ? ` in ${area.name}` : ""}${view.carriedBy && !view.yours ? `. ${view.carriedBy} keeps it` : ""}.`
+      return { ...view, said }
     })
   }
   logHit(input: { rhythm: string; day?: string; note?: string; undo?: boolean }, actor: string) {
@@ -822,28 +840,23 @@ export class PlanStore {
       await this.db.get("SELECT revision FROM plan_version FOR UPDATE")
       const data = visiblePlan(await this.load(), actor)
       const rows = (data.rhythms ?? []).filter((r) => !r.archived)
-      const query = required(input.rhythm)
-      const direct = rows.find((r) => r.id === query)
-      const matches = direct
-        ? [direct]
-        : rows.filter((r) => r.name.toLowerCase() === query.toLowerCase())
-      if (matches.length > 1)
-        throw new ActionError(
-          `Which rhythm? ${matches.map((r) => `${r.name} in ${data.areas.find((a) => a.id === r.areaId)?.name ?? "No area"} (${r.id})`).join(" or ")}`,
-        )
-      const r = matches[0]
-      if (!r) throw new ActionError("No matching rhythm", 404)
+      const r = findRhythm(
+        rows,
+        required(input.rhythm),
+        (r) => data.areas.find((a) => a.id === r.areaId)?.name ?? "No area",
+      )
       const lead = data.areas.find((a) => a.id === r.areaId)?.lead ?? null
-      const carrier = r.owner ?? lead
+      // A bot logs what it carries, or one of his it can see: his posting rhythm kept by its job.
+      // data is already scoped to what the caller can see, and `by` is always the caller.
+      const carrier = r.owner ?? (r.areaId === null ? leadYou : lead)
       if (
         !planOwner(actor) &&
-        !actor.startsWith("job:") &&
-        (!carrier || carrier === leadYou || actor !== `bot:${carrier}`)
+        !(actor.startsWith("bot:") && (carrier === leadYou || actor === `bot:${carrier}`))
       )
-        throw new ActionError("Log hits only on rhythms you carry.", 403)
+        throw new ActionError("Log hits only on rhythms you carry or that are his.", 403)
       const now = this.now(),
         today = localDay(now)
-      const day = dateOf(input.day ?? today, today)
+      const day = hitDay(input.day ?? today, today)
       if (day > today) throw new ActionError("A hit cannot be in the future.")
       const hit: RhythmHit = {
         rhythmId: r.id,
@@ -866,9 +879,7 @@ export class PlanStore {
         this.db.afterCommit(() => this.changed?.(data.revision + 1))
       }
       const rhythm = rhythmView(r, days, today, lead)
-      const unit =
-        r.cadence.kind === "weekly" ? "week" : r.cadence.kind === "days" ? "due-day" : "day"
-      return { rhythm, said: `${r.name}: ${rhythm.streak}-${unit} streak.` }
+      return { rhythm, said: hitWords(rhythm, day, today, input.undo === true) }
     })
   }
   review(actor = "owner") {
@@ -926,12 +937,16 @@ export class PlanStore {
       const data = await this.load()
       const { areas, projects } = data
       const active = new Set(areas.filter((a) => !a.archived).map((a) => a.id))
-      const leads = new Set(
-        [
+      const leads = new Set([
+        ...[
           ...areas.filter((a) => !a.archived),
           ...projects.filter((p) => active.has(p.areaId) && p.state === "active"),
         ].map((a) => a.lead),
-      )
+        // A bot named on a rhythm wakes for it even where it leads nothing.
+        ...(data.rhythms ?? [])
+          .filter((r) => !r.archived && (r.areaId === null || active.has(r.areaId)))
+          .map((r) => r.owner),
+      ])
       const bots: string[] = []
       for (const bot of leads) {
         if (!bot || bot === leadYou) continue
@@ -940,7 +955,13 @@ export class PlanStore {
           derive(visiblePlan(data, `bot:${bot}`), this.now()),
           false,
         )
-        if (b.unblocked.length || b.slipping.length || b.stale.length || b.updatesDue.length)
+        if (
+          b.unblocked.length ||
+          b.slipping.length ||
+          b.stale.length ||
+          b.updatesDue.length ||
+          b.rhythmsDue?.length
+        )
           bots.push(bot)
       }
       return bots
@@ -1081,8 +1102,14 @@ export class PlanStore {
           await this.event(t.id, "owner", t.owner, null, now, actor)
         }
         for (const r of rhythms) await this.put("rhythms", { ...r, owner: null })
+        // A project lead that can no longer see the area cannot lead it either.
+        const projects = data.projects.filter((p) =>
+          lostAccess({ areaId: p.areaId, owner: p.lead }),
+        )
+        for (const p of projects) await this.put("projects", { ...p, lead: null })
+        const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
         notices.push(
-          `Cleared named owners on ${tasks.length} task${tasks.length === 1 ? "" : "s"} and ${rhythms.length} rhythm${rhythms.length === 1 ? "" : "s"}.`,
+          `Cleared named owners on ${count(tasks.length, "task")} and ${count(rhythms.length, "rhythm")}${projects.length ? `, and the lead on ${count(projects.length, "project")}` : ""}.`,
         )
       }
       return notices.length ? { ...saved, said: notices.join(" ") } : saved

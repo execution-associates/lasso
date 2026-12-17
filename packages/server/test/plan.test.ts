@@ -763,3 +763,31 @@ test("private rhythms resolve only within caller visibility and revoke named own
   await store.task({ id: unfiled.id, status: "done" }, "owner")
   expect(await runAction(needs, {})).toMatchObject({ toFile: [] })
 })
+
+test("rhythms wake the bots named on them, rest with an archived area, and his can be kept by a bot", async () => {
+  const { store, area, project } = await fixture()
+  const media = await store.area({ name: "Media", lead: "you" }, "owner")
+  await store.rhythm({ name: "LinkedIn", area: media.id, every: "daily", owner: "poster" }, "owner")
+  expect(await store.pendingBriefs()).toContain("poster")
+  // His posting rhythm, kept by a bot's job: the bot logs it, and the hit says so.
+  const mine = await store.rhythm({ name: "Tweet", area: media.id, every: "daily" }, "owner")
+  expect(mine).toMatchObject({ yours: true })
+  expect((await store.logHit({ rhythm: "tweet" }, "bot:poster")).rhythm.doneToday).toBe(true)
+  expect(
+    await store.db.all("SELECT data->>'by' AS by FROM plan_rhythm_hits WHERE rhythm_id=?", mine.id),
+  ).toEqual([{ by: "bot:poster" }])
+  await store.rhythm({ name: "Ads", area: media.id, every: "daily", owner: "clem" }, "owner")
+  await expect(store.logHit({ rhythm: "ads" }, "bot:poster")).rejects.toThrow("carry")
+  await expect(store.logHit({ rhythm: "tweet" }, "job:x")).rejects.toThrow("carry")
+  // An archived area's rhythms are off every list.
+  await store.area({ id: media.id, archived: true }, "owner")
+  expect((await store.read()).snapshot.rhythms).toEqual([])
+  expect((await store.review()).rhythms).toEqual([])
+  expect(await store.pendingBriefs()).not.toContain("poster")
+  expect((await store.brief("poster")).rhythmsDue).toEqual([])
+  // A project lead that can no longer see the area loses it with the rest.
+  expect(await store.area({ id: area.id, private: true }, "owner")).toMatchObject({
+    said: expect.stringContaining("and the lead on 1 project"),
+  })
+  expect((await store.read()).snapshot.projects.find((p) => p.id === project.id)?.lead).toBeNull()
+})

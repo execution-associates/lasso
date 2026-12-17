@@ -6,23 +6,35 @@ import {
   type RhythmView,
 } from "../../protocol/src/plan.ts"
 import { ActionError } from "./actions.ts"
-import { localDay, monday, plus } from "./plan-capture.ts"
+import { dateOf, localDay, monday, plus } from "./plan-capture.ts"
 
 const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const weekday = (day: string) => (new Date(day).getUTCDay() + 6) % 7
 export function parseEvery(raw: string): Cadence {
-  const phrase = raw.trim().toLowerCase().replace(/\s+/g, " ")
-  if (phrase === "daily" || phrase === "every day") return { kind: "daily" }
-  if (phrase === "weekdays") return { kind: "days", days: [0, 1, 2, 3, 4] }
-  const weekly = /^([1-7])(?:\/week| times a week)$/.exec(phrase)
+  // The same spoken forms Plan's rhythm form takes: "weekly", "3x a week", "Mon, Wed and Fri", "fridays".
+  const phrase = raw
+    .trim()
+    .toLowerCase()
+    .replace(/,/g, " ")
+    .replace(/ and /g, " ")
+    .replace(/\s+/g, " ")
+  if (["daily", "every day", "everyday", "each day"].includes(phrase)) return { kind: "daily" }
+  if (phrase === "weekdays" || phrase === "every weekday")
+    return { kind: "days", days: [0, 1, 2, 3, 4] }
+  if (phrase === "weekly" || phrase === "once a week") return { kind: "weekly", times: 1 }
+  const weekly = /^([1-7]) ?(?:x|times?)? ?(?:\/|a|per|each) ?(?:week|wk)$/.exec(phrase)
   if (weekly) return { kind: "weekly", times: Number(weekly[1]) }
   const words = phrase.replace(/^every /, "").split(" ")
-  const days = words.map((w) =>
-    names.findIndex((name) => [name.toLowerCase(), name.slice(0, 3).toLowerCase()].includes(w)),
-  )
+  const days = words.map((w) => {
+    const word = w.replace(/s$/, "")
+    return word.length < 3 ? -1 : names.findIndex((name) => name.toLowerCase().startsWith(word))
+  })
   if (
     !days.includes(-1) &&
-    (words.length === 1) === phrase.startsWith("every ") &&
+    // One day takes "every" or a plural ("every Fri", "fridays"); several take neither.
+    (words.length === 1
+      ? phrase.startsWith("every ") || words[0]!.endsWith("s")
+      : !phrase.startsWith("every ")) &&
     new Set(days).size === days.length
   )
     return { kind: "days", days: days.sort((a, b) => a - b) }
@@ -45,7 +57,8 @@ export function rhythmView(
   // A manually backfilled hit can extend a streak. It cannot create earlier obligations.
   let earliest = start
   for (const day of hits) if (day < earliest) earliest = day
-  const carriedBy = r.owner ?? lead
+  // With no area there is no lead to route to: it is his, as Plan's owner.
+  const carriedBy = r.owner ?? (r.areaId === null ? leadYou : lead)
   const due = (day: string) => cadence.kind !== "days" || cadence.days.includes(weekday(day))
   const active = (day: string) =>
     !paused &&
@@ -140,7 +153,7 @@ export function rhythmView(
     else if (misses.length)
       health = {
         mark: "at_risk",
-        reason: `missed ${misses.map(missedDay).join(" and ")}`,
+        reason: `missed ${misses.toReversed().map(missedDay).join(" and ")}`,
       }
   }
   return {
@@ -155,4 +168,69 @@ export function rhythmView(
     days,
     weeks,
   }
+}
+
+/** What log_hit says back, in the words Plan's rows use: "Duolingo: 13-day streak.", "Workout: 2 of 3 this week." */
+export function hitWords(rhythm: RhythmView, day: string, today: string, undo: boolean) {
+  const when =
+    day === today
+      ? "today's"
+      : `${new Date(day).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" })}'s`
+  if (undo) return `Took back ${when} ${rhythm.name}.`
+  const n = rhythm.streak
+  const { cadence } = rhythm
+  if (cadence.kind === "weekly")
+    return `${rhythm.name}: ${rhythm.week.hits} of ${rhythm.week.wants} this week.`
+  if (n <= 0) return `Logged ${rhythm.name}.`
+  if (cadence.kind === "daily") return `${rhythm.name}: ${n}-day streak.`
+  const only = cadence.days.length === 1 ? names[cadence.days[0]!] : undefined
+  return `${rhythm.name}: ${only ? `${n} ${only}${n === 1 ? "" : "s"} running` : `${n} in a row`}.`
+}
+
+/** A hit's day as said: a date, "yesterday", or a weekday or "Dec 16" meaning the last one, not the next. */
+export function hitDay(raw: string, today: string) {
+  const said = raw.trim().toLowerCase()
+  if (said === "yesterday") return plus(today, -1)
+  const day = dateOf(raw, today)
+  if (day <= today || /^\d{4}-/.test(said) || said === "tomorrow" || said === "next week")
+    return day
+  if (/^[a-z]+$/.test(said)) return plus(day, -7)
+  // "Dec 16" said on Dec 17 is this year's, which dateOf reads as next year's.
+  const lastYear = `${Number(day.slice(0, 4)) - 1}${day.slice(4)}`
+  return day.slice(0, 4) > today.slice(0, 4) && plus(lastYear, 0) === lastYear ? lastYear : day
+}
+
+/** The rhythm log_hit means: an id, its name, or else the one name that begins with or is said in it. */
+export function findRhythm<R extends Rhythm>(
+  rows: readonly R[],
+  raw: string,
+  where: (r: R) => string,
+) {
+  const query = raw.trim().toLowerCase()
+  const direct = rows.find((r) => r.id === raw.trim())
+  if (direct) return direct
+  const named = (test: (name: string) => boolean) => rows.filter((r) => test(r.name.toLowerCase()))
+  let matches = named((name) => name === query)
+  // Else the name it begins ("linkedin p", three letters at least) or the name said inside it ("did my duolingo").
+  if (!matches.length)
+    matches = named(
+      (name) =>
+        (query.length >= 3 && name.startsWith(query)) ||
+        new RegExp(`\\b${literal(name)}\\b`).test(query),
+    )
+  if (matches.length > 1)
+    throw new ActionError(
+      `Which rhythm? ${matches.map((r) => `${r.name} in ${where(r)} (${r.id})`).join(" or ")}`,
+    )
+  if (!matches[0]) throw new ActionError("No matching rhythm", 404)
+  return matches[0]
+}
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** How often in Plan's words: "daily", "3/week", "every Fri", "Mon Wed Fri". */
+export function cadenceWords(cadence: Cadence) {
+  if (cadence.kind === "daily") return "daily"
+  if (cadence.kind === "weekly") return `${cadence.times}/week`
+  const days = cadence.days.map((d) => names[d]!.slice(0, 3))
+  return days.length === 1 ? `every ${days[0]}` : days.join(" ")
 }

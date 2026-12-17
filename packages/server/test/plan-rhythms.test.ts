@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test"
-import { parseEvery, rhythmView, type StoredRhythm } from "../src/plan-rhythms.ts"
+import {
+  findRhythm,
+  hitDay,
+  hitWords,
+  parseEvery,
+  rhythmView,
+  type StoredRhythm,
+} from "../src/plan-rhythms.ts"
 import { plus } from "../src/plan-capture.ts"
 import { midnight } from "../src/plan-review.ts"
 
@@ -35,6 +42,15 @@ test("cadence accepts spoken forms and rejects impossible or ambiguous ones", ()
   expect(parseEvery("every Fri")).toEqual({ kind: "days", days: [4] })
   expect(parseEvery("Mon Wed Fri")).toEqual({ kind: "days", days: [0, 2, 4] })
   expect(parseEvery("weekdays")).toEqual({ kind: "days", days: [0, 1, 2, 3, 4] })
+  // What Plan's rhythm form takes, the server takes too.
+  for (const phrase of ["weekly", "once a week"])
+    expect(parseEvery(phrase)).toEqual({ kind: "weekly", times: 1 })
+  for (const phrase of ["3x a week", "3 per week", "3 x/week"])
+    expect(parseEvery(phrase)).toEqual({ kind: "weekly", times: 3 })
+  for (const phrase of ["fridays", "every friday"])
+    expect(parseEvery(phrase)).toEqual({ kind: "days", days: [4] })
+  expect(parseEvery("Mon, Wed and Fri")).toEqual({ kind: "days", days: [0, 2, 4] })
+  expect(parseEvery("tues thurs")).toEqual({ kind: "days", days: [1, 3] })
   for (const phrase of [
     "",
     "8/week",
@@ -164,4 +180,46 @@ test("backfilled days can extend a streak without adding earlier misses", () => 
   })
   expect(view("daily", 0, [-2, 0])).toMatchObject({ streak: 1, health: { mark: "on_track" } })
   expect(view("3/week", 0, [-3, -2, -1])).toMatchObject({ streak: 1, health: { mark: "on_track" } })
+})
+
+test("a rhythm with no area and no owner is his", () => {
+  expect(view("daily", 0, [], { areaId: null })).toMatchObject({ carriedBy: "you", yours: true })
+})
+
+test("misses read oldest first", () => {
+  expect(view("daily", 7, [0, 1, 2, 4, 6]).health).toEqual({
+    mark: "at_risk",
+    reason: "missed Thu and Sat",
+  })
+})
+
+test("log_hit's words, its day and its name", () => {
+  const today = day(3)
+  expect(hitWords(view("daily", 3, [1, 2, 3]), today, today, false)).toBe("Study: 3-day streak.")
+  expect(hitWords(view("3/week", 3, [3]), today, today, false)).toBe("Study: 1 of 3 this week.")
+  expect(hitWords(view("every Thu", 3, [3]), today, today, false)).toBe(
+    "Study: 1 Thursday running.",
+  )
+  expect(hitWords(view("daily", 3), today, today, true)).toBe("Took back today's Study.")
+  expect(hitWords(view("daily", 3), day(1), today, true)).toBe("Took back Dec 15's Study.")
+  expect(hitDay("yesterday", today)).toBe(day(2))
+  expect(hitDay("mon", today)).toBe(day(0))
+  expect(hitDay("thu", today)).toBe(today)
+  expect(hitDay("fri", today)).toBe(day(-3))
+  expect(hitDay("dec 16", today)).toBe(day(2))
+  expect(hitDay("dec 20", today)).toBe("2026-12-20")
+  const rows = [
+    { ...view("daily", 0), id: "a", name: "Duolingo" },
+    { ...view("daily", 0), id: "b", name: "LinkedIn post" },
+    { ...view("daily", 0), id: "c", name: "LinkedIn comment" },
+  ]
+  const where = () => "Personal"
+  expect(findRhythm(rows, "DUOLINGO", where).id).toBe("a")
+  expect(findRhythm(rows, "did my duolingo", where).id).toBe("a")
+  expect(findRhythm(rows, "linkedin p", where).id).toBe("b")
+  expect(() => findRhythm(rows, "du", where)).toThrow("No matching rhythm")
+  expect(() => findRhythm(rows, "linkedin", where)).toThrow(
+    /Which rhythm\? LinkedIn post .* or LinkedIn comment/,
+  )
+  expect(() => findRhythm(rows, "walk", where)).toThrow("No matching rhythm")
 })
