@@ -23,7 +23,17 @@ export type ReminderRow = typeof Reminder.Type & { list: string }
 export async function readReminders(gateway: Pick<Gateway, "callTool">, caller: Caller = owner) {
   async function read(tool: "list_lists" | "list_reminders", args: Record<string, unknown>) {
     const reply = object(
-      await gateway.callTool(caller, "apple-reminders", tool, { arguments: args }),
+      await gateway
+        .callTool(caller, "apple-reminders", tool, { arguments: args })
+        .catch((error: unknown) => {
+          // No connector named apple-reminders: say so, not "unknown gateway server".
+          if (error instanceof ActionError && error.status === 404)
+            throw new ActionError(
+              "Apple Reminders is not connected to lasso's gateway (apple-reminders). Nothing imported.",
+              503,
+            )
+          throw error
+        }),
     )
     if (reply.isError) throw new ActionError("Could not read Apple Reminders.", 502)
     if (reply.structuredContent) return reply.structuredContent

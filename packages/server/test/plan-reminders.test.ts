@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { actionTools, serveAction } from "../src/actions.ts"
+import { ActionError, actionTools, runAction, serveAction } from "../src/actions.ts"
 import { planActions } from "../src/api-plan.ts"
 import { botTools } from "../src/bot-tools.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
@@ -124,6 +124,33 @@ test("a partial Reminders response or invalid due date leaves the entire plan un
       store.importReminders([first, { ...first, id: "2", due: "not a date" }], "owner"),
     ).rejects.toThrow("day")
     expect((await store.read()).snapshot.areas.map((a) => a.name)).toEqual(["Personal"])
+    expect(await store.list({})).toEqual([])
+  } finally {
+    await db.close()
+  }
+})
+
+test("an import without the Reminders connector fails cleanly and imports nothing", async () => {
+  const db = await memoryStore(),
+    store = new PlanStore(db)
+  try {
+    const actions = planActions(store, undefined, {
+      async callTool() {
+        throw new ActionError("unknown gateway server", 404)
+      },
+    })
+    const run = (args: Record<string, unknown>) =>
+      gatewayContext.run({ user: "local-owner" }, () =>
+        runAction(
+          actions.find((a) => a.name === "import_reminders")!,
+          args,
+        ),
+      )
+    await expect(run({})).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining("not connected"),
+    })
+    await expect(run({ undo: "nope" })).rejects.toMatchObject({ status: 410 })
     expect(await store.list({})).toEqual([])
   } finally {
     await db.close()
