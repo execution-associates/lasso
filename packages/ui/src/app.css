@@ -482,8 +482,6 @@
   body {
     height: 100%;
     background: var(--ink);
-    /* A sideways trackpad swipe stays lasso's (the inbox's carousel), never the browser's Back. */
-    overscroll-behavior-x: none;
   }
 
   body {

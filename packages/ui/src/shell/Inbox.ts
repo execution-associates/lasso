@@ -56,6 +56,9 @@ const carousel = (name: string, whole?: string) =>
                     ...(whole === undefined ? {} : { [whole]: { active: false } }),
                   },
                 },
+                // Its wheel listener (not passive) cancels a sideways swipe
+                // over the strip, so the swipe turns a card and never reaches
+                // the browser's Back, which works everywhere else.
                 [WheelGesturesPlugin()],
               ),
             ),
