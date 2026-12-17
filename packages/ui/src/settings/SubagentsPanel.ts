@@ -7,6 +7,7 @@ import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
 import { Panel } from "../ui/Panel.ts"
+import { Switch } from "../ui/Switch.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, Empty, ErrorLine } from "./parts.ts"
@@ -16,6 +17,7 @@ export const Subagent = Schema.Struct({
   model: Schema.String,
   effort: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
+  provider: Schema.optional(Schema.String),
 })
 export type Subagent = typeof Subagent.Type
 
@@ -30,8 +32,16 @@ const Draft = Schema.Struct({
 type Draft = typeof Draft.Type
 const Slot = Schema.Literals(["name", "model", "effort", "description"])
 
+const list = {
+  subagents: Schema.Array(Subagent),
+  providers: Schema.optional(Schema.Array(Schema.String)),
+}
+const toggle = { provider: Schema.String, on: Schema.Boolean }
+
 export const SubagentsPanelMessage = UiSchema.TaggedEnum({
-  SucceededList: { subagents: Schema.Array(Subagent) },
+  SucceededList: list,
+  ToggledProvider: toggle,
+  SucceededToggle: { ...list, ...toggle },
   FailedList: { reason: Schema.String },
   ClickedAdd: {},
   ClickedEdit: { name: Schema.String },
@@ -46,18 +56,33 @@ export const SubagentsPanelMessage = UiSchema.TaggedEnum({
 })
 const M = SubagentsPanelMessage
 
-const decodeList = Schema.decodeUnknownSync(Schema.Struct({ subagents: Schema.Array(Subagent) }))
+const decodeList = Schema.decodeUnknownSync(Schema.Struct(list))
 
 export const ListSubagents = Command.make("settings/ListSubagents", {}, () =>
   Effect.promise(async () => {
     const answer = await request("GET", "/api/subagents")
     if (!answer.ok) return M.FailedList({ reason: answer.reason })
     try {
-      return M.SucceededList({ subagents: decodeList(answer.body).subagents })
+      return M.SucceededList(decodeList(answer.body))
     } catch {
       return M.FailedList({ reason: "lasso's answer made no sense" })
     }
   }),
+)
+
+export const SetSubagentProvider = Command.make(
+  "settings/SetSubagentProvider",
+  { args: toggle },
+  ({ provider, on }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", "/api/subagents/providers", { provider, on })
+      if (!answer.ok) return M.Failed({ reason: answer.reason })
+      try {
+        return M.SucceededToggle({ ...decodeList(answer.body), provider, on })
+      } catch {
+        return M.Failed({ reason: "lasso's answer made no sense" })
+      }
+    }),
 )
 
 export const SaveSubagent = Command.make(
@@ -105,11 +130,13 @@ export const SubagentsPanel = Html.component({
   props: Schema.Struct({
     /** The pool's model ids, for the model picker. */
     models: Schema.Array(Schema.String),
+    providers: Schema.Array(Schema.String),
     /** Each model's fallbacks, to show what a subagent falls back to. */
     chains: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   }),
   model: Schema.Struct({
     subagents: Schema.NullOr(Schema.Array(Subagent)),
+    enabled: Schema.Array(Schema.String),
     error: Schema.NullOr(Schema.String),
     editing: Schema.NullOr(Schema.String),
     draft: Draft,
@@ -123,6 +150,7 @@ export const SubagentsPanel = Html.component({
   init: ($) =>
     $.set({
       subagents: null,
+      enabled: [],
       error: null,
       editing: null,
       draft: blank,
@@ -130,8 +158,17 @@ export const SubagentsPanel = Html.component({
       confirming: null,
     }).run(ListSubagents.make()),
   update: {
-    SucceededList: ($, { subagents }) => $.evolve({ subagents }),
-    FailedList: ($, { reason }) => $.evolve({ error: reason }),
+    SucceededList: ($, { subagents, providers }) =>
+      $.evolve({ subagents, enabled: providers ?? [], busy: false }),
+    ToggledProvider: ($, { provider, on }) =>
+      $.evolve({ busy: true, error: null }).run(SetSubagentProvider.make({ provider, on })),
+    SucceededToggle: ($, { subagents, providers, provider, on }) =>
+      $.evolve({ subagents, enabled: providers ?? [], busy: false }).emit(
+        SettingsSectionEvents.Noticed({
+          text: on ? `Offering every ${provider} model` : `Stopped offering ${provider} models`,
+        }),
+      ),
+    FailedList: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedAdd: ($) =>
       $.evolve({
         editing: "new",
@@ -161,19 +198,23 @@ export const SubagentsPanel = Html.component({
       if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(draft.name.trim()))
         return $.evolve({ error: "A name is lowercase letters, digits and hyphens." })
       if (draft.model.trim() === "") return $.evolve({ error: "Pick its model." })
+      const original = $.model.subagents?.find((one) => one.name === editing)
       return $.evolve({ busy: true, error: null }).run(
-        SaveSubagent.make({ draft, was: editing === "new" ? null : editing }),
+        SaveSubagent.make({
+          draft,
+          was: editing === "new" || !original || original.provider ? null : editing,
+        }),
       )
     },
     SucceededSave: ($, { text }) =>
-      $.evolve({ busy: false, editing: null })
+      $.evolve({ editing: null })
         .run(ListSubagents.make())
         .emit(SettingsSectionEvents.Noticed({ text })),
     Failed: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedRemove: ($, { name }) => $.evolve({ confirming: name }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
     ClickedConfirmRemove: ($, { name }) =>
-      $.evolve({ confirming: null }).run(DeleteSubagent.make({ name })),
+      $.evolve({ busy: true, confirming: null }).run(DeleteSubagent.make({ name })),
   },
   view: (h, model) => {
     const { draft } = model
@@ -258,10 +299,33 @@ export const SubagentsPanel = Html.component({
           "Any Claude Code session with the lasso mod can launch these, in a terminal or in claude.ai and the desktop app.",
         actions:
           model.editing === null
-            ? [Button(h, { label: "Add a subagent" }).on("click", M.ClickedAdd())]
+            ? [
+                Button(h, { label: "Add a subagent" })
+                  .disabled(model.busy)
+                  .on("click", M.ClickedAdd()),
+              ]
             : [],
       },
       model.error !== null && ErrorLine(h, model.error),
+      h.props.providers.length > 0 &&
+        model.subagents !== null &&
+        h.div.class("flex flex-col gap-3").children(
+          h.p
+            .class("text-12 text-muted")
+            .children(
+              "New models are included automatically. Custom subagents take priority when the name or model matches.",
+            ),
+          h.props.providers.map((provider) => {
+            const on = model.enabled.includes(provider)
+            return Switch(h, {
+              on,
+              label: `Offer every ${provider} model`,
+              hint: `Launch as lasso:${provider}-<model>`,
+              disabled: model.busy || model.editing !== null || model.confirming !== null,
+              message: M.ToggledProvider({ provider, on: !on }),
+            }).key(provider)
+          }),
+        ),
       model.subagents === null && model.error === null
         ? Skeleton(h, { label: "Loading the subagents…", rows: 2 })
         : subagents.length === 0
@@ -280,10 +344,17 @@ export const SubagentsPanel = Html.component({
               ],
               rows: subagents.map((one) => {
                 const chain = h.props.chains[one.model] ?? []
+                const action = one.provider ? "Customize" : "Edit"
                 return {
                   key: one.name,
                   cells: [
-                    h.span.class("font-mono text-13 text-strong").children(`lasso:${one.name}`),
+                    h.span
+                      .class("flex min-w-0 flex-col")
+                      .children(
+                        Trunc(h, `lasso:${one.name}`, "font-mono text-13 text-strong"),
+                        one.provider &&
+                          h.span.class("text-12 text-muted").children(`from ${one.provider}`),
+                      ),
                     h.span
                       .class("flex min-w-0 flex-col")
                       .children(
@@ -293,7 +364,7 @@ export const SubagentsPanel = Html.component({
                       ),
                     one.effort ?? h.span.class("text-muted").children("default"),
                     one.description ?? "",
-                    model.confirming === one.name
+                    !one.provider && model.confirming === one.name
                       ? Confirm(h, {
                           question: `Remove lasso:${one.name}?`,
                           yes: "Remove",
@@ -304,14 +375,19 @@ export const SubagentsPanel = Html.component({
                       : h.span.class("flex items-center gap-3").children(
                           Button(h, {
                             kind: "link",
-                            label: "Edit",
-                            ariaLabel: `Edit lasso:${one.name}`,
-                          }).on("click", M.ClickedEdit({ name: one.name })),
-                          Button(h, {
-                            kind: "link",
-                            label: "Remove",
-                            ariaLabel: `Remove lasso:${one.name}`,
-                          }).on("click", M.ClickedRemove({ name: one.name })),
+                            label: action,
+                            ariaLabel: `${action} lasso:${one.name}`,
+                          })
+                            .disabled(model.busy)
+                            .on("click", M.ClickedEdit({ name: one.name })),
+                          !one.provider &&
+                            Button(h, {
+                              kind: "link",
+                              label: "Remove",
+                              ariaLabel: `Remove lasso:${one.name}`,
+                            })
+                              .disabled(model.busy)
+                              .on("click", M.ClickedRemove({ name: one.name })),
                         ),
                   ],
                 }

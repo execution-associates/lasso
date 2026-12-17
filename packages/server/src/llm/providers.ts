@@ -217,9 +217,10 @@ export async function providerKey(
 
 const availabilityKey = "model_availability"
 
-/** The models switched off (`<provider>/<model>`): offered nowhere and served by no one. */
-export async function unavailableModels(db: Db): Promise<ReadonlySet<string>> {
-  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", availabilityKey)
+const subagentKey = "subagent_providers"
+
+async function readSet(db: Db, key: string): Promise<ReadonlySet<string>> {
+  const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
   if (!row) return new Set()
   try {
     const parsed: unknown = JSON.parse(row.value)
@@ -227,6 +228,30 @@ export async function unavailableModels(db: Db): Promise<ReadonlySet<string>> {
   } catch {
     return new Set()
   }
+}
+
+function setMembership(
+  db: Db,
+  key: string,
+  value: string,
+  on: boolean,
+): Promise<ReadonlySet<string>> {
+  return db.tx(async () => {
+    const values = new Set(await readSet(db, key))
+    if (on) values.add(value)
+    else values.delete(value)
+    await db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      JSON.stringify([...values].toSorted()),
+    )
+    return values
+  })
+}
+
+/** The models switched off (`<provider>/<model>`): offered nowhere and served by no one. */
+export function unavailableModels(db: Db): Promise<ReadonlySet<string>> {
+  return readSet(db, availabilityKey)
 }
 
 /** Switches one model on or off. */
@@ -237,15 +262,20 @@ export async function setModelAvailable(
 ): Promise<ReadonlySet<string>> {
   if (!/^[^\s/]+\/\S+$/.test(id))
     throw new ProviderError(`${id} is not a model id (<provider>/<model>)`)
-  return db.tx(async () => {
-    const off = new Set(await unavailableModels(db))
-    if (available) off.delete(id)
-    else off.add(id)
-    await db.run(
-      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      availabilityKey,
-      JSON.stringify([...off].sort()),
-    )
-    return off
-  })
+  return setMembership(db, availabilityKey, id, !available)
+}
+
+export function subagentProviders(db: Db): Promise<ReadonlySet<string>> {
+  return readSet(db, subagentKey)
+}
+
+export async function setSubagentProvider(
+  db: Db,
+  name: string,
+  on: boolean,
+): Promise<ReadonlySet<string>> {
+  if (!nameRule.test(name)) throw new ProviderError(`${name} is not a provider name`)
+  if (name === "claude")
+    throw new ProviderError("The Claude subscription cannot offer automatic subagents")
+  return setMembership(db, subagentKey, name, on)
 }

@@ -1726,11 +1726,11 @@ test("a model profile is never a remembered default", async () => {
 })
 
 test("subagents, fallbacks and a model switched off, over the actions", async () => {
-  const { tool } = await world()
+  const { tool, deps, http } = await world()
   const dir = mkdtempSync(join(tmpdir(), "lasso-models-"))
   process.env.LASSO_MODELS_FILE = join(dir, "models.json")
   try {
-    expect((await tool("list_subagents")).json()).toEqual({ subagents: [] })
+    expect((await tool("list_subagents")).json()).toEqual({ subagents: [], providers: [] })
     await tool("set_subagent", {
       name: "codex",
       model: "codex/gpt-6.2-sol",
@@ -1754,6 +1754,46 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
       (await tool("list_subagents")).json().subagents.map((one: { name: string }) => one.name),
     ).toEqual(["codex"])
     expect((await tool("delete_subagent", { name: "glm" })).error).toBe(true)
+
+    for (const provider of ["claude", "Bad Name"]) {
+      expect((await tool("set_subagent_provider", { provider, on: true })).error).toBe(true)
+    }
+    const provider = {
+      name: "pool",
+      api: "openai-chat",
+      baseUrl: "http://127.0.0.1:9",
+      key: "env:POOL_KEY",
+      models: [{ id: "fast" }],
+    }
+    await saveProviders(deps.store, [provider])
+    const enabled = await http("POST", "subagents/providers", { provider: "pool", on: true })
+    expect(enabled.status).toBe(200)
+    expect(enabled.json).toMatchObject({
+      providers: ["pool"],
+      subagents: [file.agents[0], { name: "pool-fast", model: "pool/fast", provider: "pool" }],
+    })
+    expect((await tool("list_subagents")).json()).toEqual(enabled.json)
+    expect((await tool("delete_subagent", { name: "pool-fast" })).text).toContain(
+      "generated from provider pool",
+    )
+    await saveProviders(deps.store, [{ ...provider, models: [...provider.models, { id: "new" }] }])
+    await tool("set_model_available", { model: "pool/fast", available: false })
+    expect((await tool("list_subagents")).json().subagents).toMatchObject([
+      file.agents[0],
+      { name: "pool-new", provider: "pool" },
+    ])
+    const override = { name: "pool-new", model: "pool/new", description: "Custom" }
+    await tool("set_subagent", override)
+    const explicit = [file.agents[0], override]
+    expect((await tool("list_subagents")).json()).toEqual({
+      providers: ["pool"],
+      subagents: explicit,
+    })
+    expect((await tool("set_subagent_provider", { provider: "pool", on: false })).json()).toEqual({
+      providers: [],
+      subagents: explicit,
+    })
+    expect((await http("GET", "subagents")).json).toEqual({ providers: [], subagents: explicit })
 
     const fallbacks = (await tool("get_fallbacks")).json()
     expect(fallbacks.policy.retries).toBe(2)
