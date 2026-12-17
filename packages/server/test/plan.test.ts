@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Store } from "@lasso/chat-server"
-import { PlanSnapshot, NeedsMe, Brief } from "../../protocol/src/plan.ts"
+import { PlanSnapshot, NeedsMe, Brief, Review } from "../../protocol/src/plan.ts"
 import { memoryStore } from "../src/store.ts"
 import { PlanStore } from "../src/plan.ts"
 import { AgentAsks } from "../src/agent-asks.ts"
@@ -26,8 +26,8 @@ async function fixture() {
 test("API, MCP, context, leadership and snapshots", async () => {
   const { store, area, project } = await fixture()
   const actions = planActions(store, () => "/src/web")
-  expect(actionTools(actions)).toHaveLength(14)
-  expect(botTools(actions, "lead")).toHaveLength(14)
+  expect(actionTools(actions)).toHaveLength(19)
+  expect(botTools(actions, "lead")).toHaveLength(18)
   const call = (name: string, args: Record<string, unknown>, principal: string) =>
     gatewayContext.run({ principal, user: "local-owner" }, () =>
       runAction(
@@ -103,4 +103,53 @@ test("agent and chat asks bump revision and clear independently", async () => {
   await chat.askWithdraw(bot.id, { ask_id: pending.ask_id })
   expect((await store.get(task.id)).blocks).toHaveLength(0)
   expect(await store.revision()).toBe(before + 4)
+})
+test("review, history, updates and atomic pruning", async () => {
+  let now = new Date("2026-11-01T12:00:00").getTime()
+  const store = new PlanStore(await memoryStore(), () => now)
+  stores.push(store)
+  const area = await store.area({ name: "Team", lead: "lead" }, "owner")
+  const p = await store.project({ areaId: area.id, name: "Site", target: "2026-12-21" }, "owner")
+  const m = await store.milestone({ projectId: p.id, name: "Beta" }, "owner")
+  if (!("id" in m)) throw Error("expected milestone")
+  const first = await store.task({ text: "First", projectId: p.id, due: "2026-11-03" }, "owner")
+  now += 86400000
+  const second = await store.task({ text: "Second", outside: { who: "Client" } }, "owner")
+  now = new Date("2026-12-16T12:00:00").getTime()
+  await store.task({ text: "Release", milestoneId: m.id, status: "done" }, "bot:lead")
+  await expect(store.postUpdate(p.id, { text: "no" }, "bot:other")).rejects.toThrow("lead")
+  const update = await store.postUpdate(
+    p.id,
+    { text: "Moved: Beta\nNext: GA\nIn the way: Budget" },
+    "bot:lead",
+  )
+  expect(update).toMatchObject({ mark: "off_track", moved: "Beta", next: "GA", inTheWay: "Budget" })
+  const review = Schema.decodeUnknownSync(Review)(await store.review())
+  expect(review.delivered).toMatchObject({
+    closed: 1,
+    milestones: [m],
+    byArea: [{ areaId: area.id, closed: 1 }],
+  })
+  expect(review.prune.map((t) => t.id)).toEqual([first.id, second.id])
+  expect(review.slipped[0]?.id).toBe(first.id)
+  expect(review.stalled[0]?.id).toBe(second.id)
+  expect(review.toRoute[0]?.id).toBe(second.id)
+  expect(review.nextWeek[0]?.day).toBe(p.target!)
+  expect(review.updates).toEqual([update])
+  await store.markReviewed()
+  expect((await store.review()).updates).toEqual([])
+  await expect(
+    store.bulk([first.id, "missing"], { status: "cancelled" }, "owner"),
+  ).rejects.toThrow()
+  expect((await store.review()).prune).toHaveLength(2)
+  await store.bulk([first.id, second.id], { keep: true }, "owner")
+  expect((await store.review()).prune).toHaveLength(0)
+  expect((await store.get(first.id)).keptAt).toBe(now)
+  await store.bulk([first.id, second.id], { status: "cancelled" }, "owner")
+  const { snapshot } = await store.read()
+  expect(snapshot.projects[0]?.latestUpdate).toEqual(update)
+  expect(snapshot.overdueWeeks.slice(-2)).toEqual([1, 0])
+  expect(snapshot.areas[0]?.closedWeeks.at(-1)).toBe(1)
+  expect(snapshot.projects[0]?.pace.scope).toBe(1)
+  expect(snapshot.totals.todo).toBe(0)
 })

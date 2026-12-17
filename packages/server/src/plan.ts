@@ -7,6 +7,7 @@ import {
   type Task,
   type Milestone,
   type Brief,
+  type ProjectUpdate,
 } from "../../protocol/src/plan.ts"
 import { ActionError } from "./actions.ts"
 import {
@@ -20,6 +21,7 @@ import {
   plus,
 } from "./plan-capture.ts"
 import { derive, type PlanData } from "./plan-derive.ts"
+import { weeklyReview } from "./plan-review.ts"
 import type { TaskInput, TaskFilter } from "./api-plan.ts"
 
 const flag = (v: TaskFilter["me"], actual: boolean) =>
@@ -121,6 +123,10 @@ export class PlanStore {
  UNION ALL SELECT a.task_id,a.id,a.question,b.name,(extract(epoch from a.created_at::timestamptz)*1000)::bigint FROM chat_asks a JOIN chat_bots b ON a.bot_id=b.id WHERE a.state='open' AND a.task_id IS NOT NULL ORDER BY since`)
     return {
       revision: await this.revision(),
+      lastReviewedAt: (await this.db.get<{ reviewed_at: number | null }>(
+        "SELECT reviewed_at FROM plan_version",
+      ))!.reviewed_at,
+      updates: await this.updates(),
       changes: await this.db.all(
         `SELECT task_id AS id, field, new_value AS value, at FROM plan_task_events WHERE field IN ('status','due','projectId','areaId') ORDER BY at,seq`,
       ),
@@ -237,92 +243,117 @@ export class PlanStore {
       )
         await this.event(task.id, key, old?.[key], task[key], task.touchedAt, actor)
   }
+  private async change(
+    data: PlanData,
+    now: number,
+    input: TaskInput & { keep?: boolean },
+    actor: string,
+    repo?: string,
+  ) {
+    const old = input.id !== undefined ? findTask(data.tasks, input.id) : undefined,
+      id = old?.id ?? newId(),
+      today = localDay(now)
+    const parsed = capture(input.text ?? "", today)
+    const day = (raw: string | null | undefined) => (raw == null ? null : dateOf(raw, today))
+    const status = input.status ?? old?.status ?? "todo"
+    const after = input.after ?? parsed.after
+    const task: Task = {
+      id,
+      title: required(input.title ?? old?.title ?? parsed.title),
+      status,
+      notes: input.notes ?? old?.notes ?? "",
+      ...location(data, input, old, parsed, context(data, actor, repo)),
+      after: after === undefined ? (old?.after ?? []) : dependencies(data.tasks, id, after),
+      due: input.due === undefined ? (old?.due ?? parsed.due) : day(input.due),
+      me: input.me ?? old?.me ?? parsed.me,
+      starred: input.starred ?? old?.starred ?? parsed.starred,
+      owner:
+        input.owner === undefined
+          ? (old?.owner ?? parsed.owner)
+          : input.owner === null
+            ? null
+            : required(input.owner.replace(/^@/, "")),
+      repeat: input.repeat === undefined ? (old?.repeat ?? null) : input.repeat,
+      agent: input.agent === undefined ? (old?.agent ?? null) : input.agent,
+      outside:
+        input.outside === undefined
+          ? (old?.outside ?? null)
+          : input.outside
+            ? {
+                who: required(input.outside.who),
+                since: old?.outside?.who === input.outside.who ? old.outside.since : now,
+                nudgeOn: day(input.outside.nudgeOn),
+              }
+            : null,
+      createdBy: old?.createdBy ?? actor,
+      createdAt: old?.createdAt ?? now,
+      touchedAt: now,
+      keptAt: input.keep ? now : (old?.keptAt ?? null),
+      closedAt:
+        status === "done" || status === "cancelled"
+          ? status === old?.status
+            ? old.closedAt
+            : now
+          : null,
+    }
+    const due = task.repeat !== null ? nextRepeat(task.repeat, task.due ?? today) : null
+    const series = old
+      ? (await this.db.get<{ series: string }>("SELECT series FROM plan_tasks WHERE id=?", id))!
+          .series
+      : id
+    if (
+      old &&
+      !open(old) &&
+      open(task) &&
+      (await this.db.get(
+        "SELECT id FROM plan_tasks WHERE series=? AND data->>'status' IN ('todo','in_progress')",
+        series,
+      ))
+    )
+      throw new ActionError("This repeat already has an open copy")
+    await this.save(task, actor, series, old)
+    if (old && open(old) && !open(task)) {
+      for (const child of data.tasks)
+        if (
+          open(child) &&
+          child.after.includes(id) &&
+          !child.after.some((other) => other !== id && open(byId(data.tasks, other)))
+        )
+          await this.event(child.id, "unblocked", id, null, now, actor)
+    }
+    if (due && status === "done" && (!old || open(old)))
+      await this.save(
+        {
+          ...task,
+          id: newId(),
+          due,
+          status: "todo",
+          outside: null,
+          after: [],
+          agent: null,
+          createdBy: actor,
+          createdAt: now,
+          closedAt: null,
+          keptAt: null,
+        },
+        actor,
+        series,
+      )
+    if (old) data.tasks[data.tasks.indexOf(old)] = task
+    return id
+  }
+  bulk(ids: readonly string[], patch: TaskInput & { keep?: boolean }, actor: string) {
+    return this.write(async (data, now) => {
+      if (!ids.length) throw new ActionError("Provide at least one task id")
+      const selected = new Set(ids.map((id) => byId(data.tasks, id).id))
+      for (const id of selected) await this.change(data, now, { ...patch, id }, actor)
+      return (await this.read()).views.filter((t) => selected.has(t.id))
+    })
+  }
   task(input: TaskInput, actor: string, repo?: string) {
     return this.write(async (data, now) => {
-      const old = input.id !== undefined ? findTask(data.tasks, input.id) : undefined,
-        id = old?.id ?? newId(),
-        today = localDay(now)
-      const parsed = capture(input.text ?? "", today)
-      const day = (raw: string | null | undefined) => (raw == null ? null : dateOf(raw, today))
-      const status = input.status ?? old?.status ?? "todo"
-      const after = input.after ?? parsed.after
-      const task: Task = {
-        id,
-        title: required(input.title ?? old?.title ?? parsed.title),
-        status,
-        notes: input.notes ?? old?.notes ?? "",
-        ...location(data, input, old, parsed, context(data, actor, repo)),
-        after: after === undefined ? (old?.after ?? []) : dependencies(data.tasks, id, after),
-        due: input.due === undefined ? (old?.due ?? parsed.due) : day(input.due),
-        me: input.me ?? old?.me ?? parsed.me,
-        starred: input.starred ?? old?.starred ?? parsed.starred,
-        owner:
-          input.owner === undefined
-            ? (old?.owner ?? parsed.owner)
-            : input.owner === null
-              ? null
-              : required(input.owner.replace(/^@/, "")),
-        repeat: input.repeat === undefined ? (old?.repeat ?? null) : input.repeat,
-        agent: input.agent === undefined ? (old?.agent ?? null) : input.agent,
-        outside:
-          input.outside === undefined
-            ? (old?.outside ?? null)
-            : input.outside
-              ? {
-                  who: required(input.outside.who),
-                  since: old?.outside?.who === input.outside.who ? old.outside.since : now,
-                  nudgeOn: day(input.outside.nudgeOn),
-                }
-              : null,
-        createdBy: old?.createdBy ?? actor,
-        createdAt: old?.createdAt ?? now,
-        touchedAt: now,
-        keptAt: old?.keptAt ?? null,
-        closedAt: status === "done" || status === "cancelled" ? (old?.closedAt ?? now) : null,
-      }
-      const due = task.repeat !== null ? nextRepeat(task.repeat, task.due ?? today) : null
-      const series = old
-        ? (await this.db.get<{ series: string }>("SELECT series FROM plan_tasks WHERE id=?", id))!
-            .series
-        : id
-      if (
-        old &&
-        !open(old) &&
-        open(task) &&
-        (await this.db.get(
-          "SELECT id FROM plan_tasks WHERE series=? AND data->>'status' IN ('todo','in_progress')",
-          series,
-        ))
-      )
-        throw new ActionError("This repeat already has an open copy")
-      await this.save(task, actor, series, old)
-      if (old && open(old) && !open(task)) {
-        for (const child of data.tasks)
-          if (
-            open(child) &&
-            child.after.includes(id) &&
-            !child.after.some((other) => other !== id && open(byId(data.tasks, other)))
-          )
-            await this.event(child.id, "unblocked", id, null, now, actor)
-      }
-      if (due && status === "done" && (!old || open(old)))
-        await this.save(
-          {
-            ...task,
-            id: newId(),
-            due,
-            status: "todo",
-            outside: null,
-            after: [],
-            agent: null,
-            createdBy: actor,
-            createdAt: now,
-            closedAt: null,
-            keptAt: null,
-          },
-          actor,
-          series,
-        )
+      const id = await this.change(data, now, input, actor, repo)
+      const old = input.id !== undefined
       const view = byId((await this.read()).views, id)
       const dueText = view.due
         ? `, due ${new Date(view.due).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" })}`
@@ -331,6 +362,54 @@ export class PlanStore {
         ...view,
         said: `${old ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.where}${dueText}. ${view.carriedBy ? `${view.carriedBy} has it` : "To route"}.`,
       }
+    })
+  }
+  async updates(projectId?: string) {
+    const rows = await this.db.all<{ data: ProjectUpdate }>(
+      `SELECT data FROM plan_updates ${projectId === undefined ? "" : "WHERE project_id=?"} ORDER BY at DESC,seq DESC`,
+      ...(projectId === undefined ? [] : [projectId]),
+    )
+    return rows.map((r) => r.data)
+  }
+  postUpdate(
+    id: string,
+    input: Partial<Pick<ProjectUpdate, "mark" | "moved" | "next" | "inTheWay">> & { text?: string },
+    actor: string,
+  ) {
+    return this.write(async (data, now) => {
+      const project = byId(derive(data, now).snapshot.projects, id)
+      requireLead(actor, project.ledBy)
+      const [moved, next, ...rest] =
+        input.text?.trim().split(/\r?\n+|\s*;\s*|(?<=[.!?])\s+(?=Next:|In the way:)/i) ?? []
+      const update: ProjectUpdate = {
+        id: newId(),
+        projectId: id,
+        mark: input.mark ?? project.health.mark,
+        moved: (input.moved ?? moved ?? "").replace(/^moved:\s*/i, "").trim(),
+        next: (input.next ?? next ?? "").replace(/^next:\s*/i, "").trim(),
+        inTheWay: (input.inTheWay ?? rest.join("\n")).replace(/^in the way:\s*/i, "").trim(),
+        by: actor,
+        at: now,
+      }
+      if (!update.moved && !update.next && !update.inTheWay)
+        throw new ActionError("Write an update")
+      await this.db.run(
+        "INSERT INTO plan_updates(id,project_id,data,at) VALUES (?,?,?,?)",
+        update.id,
+        id,
+        JSON.stringify(update),
+        now,
+      )
+      return update
+    })
+  }
+  review() {
+    return this.db.tx(async () => weeklyReview(await this.load(), this.now()))
+  }
+  markReviewed() {
+    return this.write(async (_data, now) => {
+      await this.db.run("UPDATE plan_version SET reviewed_at=?", now)
+      return { lastReviewedAt: now }
     })
   }
   brief(bot: string) {

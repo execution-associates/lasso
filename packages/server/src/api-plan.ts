@@ -1,5 +1,5 @@
 import { Schema as S } from "effect"
-import { TaskStatus, ProjectState, planRules } from "../../protocol/src/plan.ts"
+import { Mark, TaskStatus, ProjectState, planRules } from "../../protocol/src/plan.ts"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { gatewayContext } from "./gateway/http.ts"
 import { plus } from "./plan-capture.ts"
@@ -135,6 +135,60 @@ export function planActions(
         "Change work by id or words from its open title. Move with where, wait with after or outside, clear outside or due with null. Repeat every Friday, every N days/weeks/months or monthly on the 1st.",
       input: S.Struct({ id: S.String, title: str, ...taskFields }),
       run: (input) => plan.task(input, actor()),
+    }),
+    action({
+      name: "update_tasks",
+      method: "PATCH",
+      path: "plan/tasks",
+      strict: true,
+      description:
+        "Edit tasks together by id. Use keep to defer pruning for 30 days, or status cancelled to prune.",
+      input: S.Struct({ ids: S.Array(S.String), title: str, ...taskFields, keep: opt(S.Boolean) }),
+      run: ({ ids, ...patch }) => plan.bulk(ids, patch, actor()),
+    }),
+    action({
+      name: "review",
+      method: "GET",
+      path: "plan/review",
+      description:
+        "Review this week's delivery, slips, stalled waits, routing, pruning, written updates and upcoming dates.",
+      run: () => plan.review(),
+    }),
+    action({
+      name: "mark_reviewed",
+      method: "POST",
+      path: "plan/review",
+      description: "Mark the weekly review read through now.",
+      run: () => {
+        if (actor() !== "owner")
+          throw new ActionError("Only the owner can mark the review read", 403)
+        return plan.markReviewed()
+      },
+    }),
+    action({
+      name: "post_update",
+      method: "POST",
+      path: "plan/projects/:id/updates",
+      strict: true,
+      description:
+        "Write a project update as owner or lead. Provide moved, next and inTheWay, or three lines of text. Mark defaults to project health.",
+      input: S.Struct({
+        id: S.String,
+        mark: opt(Mark),
+        moved: str,
+        next: str,
+        inTheWay: str,
+        text: str,
+      }),
+      run: ({ id, ...input }) => plan.postUpdate(id, input, actor()),
+    }),
+    action({
+      name: "list_updates",
+      method: "GET",
+      path: "plan/projects/:id/updates",
+      description: "List written project updates, latest first.",
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) => plan.updates(id),
     }),
     action({
       name: "get_task",

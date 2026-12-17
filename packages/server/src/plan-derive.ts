@@ -7,6 +7,7 @@ import {
   type Milestone,
   type PlanSnapshot,
   type Project,
+  type ProjectUpdate,
   type Slip,
   type Task,
   type TaskView,
@@ -22,6 +23,8 @@ export interface PlanData {
   milestones: Milestone[]
   tasks: Task[]
   asks: AskBlock[]
+  updates?: ProjectUpdate[]
+  lastReviewedAt?: number | null
   changes?: Change[]
   revision: number
 }
@@ -251,7 +254,7 @@ export function derive(
       ledBy,
       counts: counts(rows),
       doneCount: done,
-      latestUpdate: null,
+      latestUpdate: data.updates?.find((u) => u.projectId === p.id) ?? null,
       next: next ? { taskId: next.id, title: next.title, due: next.due } : null,
       pace,
     }
@@ -290,7 +293,7 @@ export function derive(
     totals: counts(selected),
     closedWeeks: history.total.closedWeeks,
     overdueWeeks: history.total.overdueWeeks,
-    lastReviewedAt: null,
+    lastReviewedAt: data.lastReviewedAt ?? null,
   }
   return { snapshot, views, slips: slips.toSorted(worstFirst) }
 }

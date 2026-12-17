@@ -302,6 +302,9 @@ const steps: readonly string[] = [
     FOR EACH ROW EXECUTE FUNCTION plan_ask_changed();
   CREATE TRIGGER chat_plan AFTER INSERT OR UPDATE OF state,task_id,question OR DELETE ON chat_asks
     FOR EACH ROW EXECUTE FUNCTION plan_ask_changed();`,
+  `ALTER TABLE plan_version ADD COLUMN reviewed_at BIGINT;
+   ALTER TABLE plan_updates ADD COLUMN seq BIGINT GENERATED ALWAYS AS IDENTITY;
+   CREATE INDEX plan_updates_latest ON plan_updates(project_id,at DESC,seq DESC);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */
