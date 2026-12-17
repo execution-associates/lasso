@@ -137,7 +137,12 @@ export function locate(
         !a.archived &&
         areaNames(a).some((n) => (q ? normalize(n) === normalize(q) : contains(title, n))),
     )
-    area = unique(candidates, (a) => a.name)
+    // What was said must be sure or refused; a title's words only place it when one matches.
+    area = q
+      ? unique(candidates, (a) => a.name)
+      : candidates.length === 1
+        ? candidates[0]
+        : undefined
     if (q && !area)
       project = unique(
         active.filter((p) => {
@@ -156,10 +161,10 @@ export function locate(
   if (!project && title) {
     const scope = active.filter((p) => !area || p.areaId === area.id)
     const named = scope.filter((p) => contains(title, p.name))
-    project = unique(
-      named.length ? named : scope.filter((p) => p.client && contains(title, p.client)),
-      label,
-    )
+    const guesses = named.length
+      ? named
+      : scope.filter((p) => p.client && contains(title, p.client))
+    if (guesses.length === 1) project = guesses[0]
   }
   return { areaId: project?.areaId ?? area?.id ?? null, projectId: project?.id ?? null }
 }

@@ -79,6 +79,9 @@ test("capture and match the deepest sure place", () => {
   expect(locate(d, "EXA", "Prepare Q4 close").projectId).toBe("p")
   d.projects.push({ ...d.projects[0]!, id: "p2", name: "Q1 close" })
   expect(() => locate(d, "Acme")).toThrow(/Q4 close.*Q1 close/)
+  // A title that names two projects' client is placed in the area alone, never refused.
+  expect(locate(d, "EXA", "Send Acme the invoice")).toEqual({ areaId: "a", projectId: null })
+  expect(locate(d, undefined, "Send Acme the invoice")).toEqual({ areaId: null, projectId: null })
   expect(dateOf("dec 4", "2026-12-17")).toBe("2027-12-04")
 })
 test("repeats advance weekdays, intervals and month ends", () => {
