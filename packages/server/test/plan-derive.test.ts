@@ -211,3 +211,24 @@ test("pace at both thresholds projects, faster growth never converges", () => {
     heldUpBy: null,
   })
 })
+test("day words inside a title survive while marked and trailing dates are captured", () => {
+  const day = "2026-12-16"
+  expect(capture("Plan the sat launch", day)).toMatchObject({
+    title: "Plan the sat launch",
+    due: null,
+  })
+  expect(capture("Plan the sat launch fri", day)).toMatchObject({
+    title: "Plan the sat launch",
+    due: "2026-12-18",
+  })
+  expect(capture("Plan the launch @eva fri after deposit", day)).toMatchObject({
+    title: "Plan the launch",
+    due: "2026-12-18",
+    owner: "eva",
+  })
+  expect(capture("Plan the launch ! fri after deposit", day)).toMatchObject({
+    title: "Plan the launch",
+    due: "2026-12-18",
+    starred: true,
+  })
+})

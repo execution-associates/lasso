@@ -348,7 +348,11 @@ export class PlanStore {
       id = old?.id ?? newId(),
       today = localDay(now)
     if (old) requireTaskAccess(data, actor, old)
-    const parsed = capture(input.text ?? "", today)
+    const parsed = capture(
+      input.text ?? "",
+      today,
+      input.after === undefined ? data.tasks : undefined,
+    )
     const day = (raw: string | null | undefined) => (raw == null ? null : dateOf(raw, today))
     const status = input.status ?? old?.status ?? "todo"
     const after = input.after ?? parsed.after

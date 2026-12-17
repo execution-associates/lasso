@@ -408,3 +408,20 @@ test("bots need task access at both ends of a move and may read only their own d
     status: 403,
   })
 })
+test("after in prose stays in the title unless it finds an open task", async () => {
+  const { store, area } = await fixture()
+  const text = "Send recap after the client call"
+  const first = await store.task({ text: `${text} #exa` }, "owner")
+  expect(first).toMatchObject({ title: text, areaId: area.id, after: [] })
+  await store.task({ id: first.id, status: "done" }, "owner")
+  const parent = await store.task({ text: "The client call" }, "owner")
+  expect(await store.task({ text }, "owner")).toMatchObject({
+    title: "Send recap",
+    after: [parent.id],
+  })
+  await store.task({ text: "The client call again" }, "owner")
+  await expect(store.task({ text }, "owner")).rejects.toThrow("Which one?")
+  await expect(store.task({ text: "Explicit", after: "missing" }, "owner")).rejects.toThrow(
+    "No matching task",
+  )
+})

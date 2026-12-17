@@ -51,12 +51,28 @@ export function nextRepeat(raw: string, day: string) {
   date.setUTCDate(Math.min(wanted, date.getUTCDate()))
   return date.toISOString().slice(0, 10)
 }
-export function capture(text: string, today: string) {
+export function capture(text: string, today: string, tasks?: readonly Task[]) {
   let owner: string | null = null,
     me = false,
     starred = false,
     due: string | null = null
   const rest = text
+    .replace(
+      /\b(?:due\s+)?(today|tomorrow|next week|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:st|nd|rd|th)?|\d{4}-\d\d-\d\d)\b/gi,
+      (raw: string, day: string, offset: number) => {
+        // A day in prose ("Plan the sat launch") is part of the title. A
+        // trailing day may be followed by capture flags rather than prose.
+        if (due !== null) return raw
+        const before = text.slice(0, offset),
+          tail = text.slice(offset + raw.length)
+        const marked =
+          /(?:^|\s)@\S+\s+$|!\s+$/.test(before) ||
+          /(?:^|\s)#\S+[^#!@]*\s$/i.test(before.split(/\s+after\s+/i).at(-1) ?? "")
+        if (!marked && !/^(?:\s*@[-.\w]+|\s*!)*\s*$/.test(tail)) return raw
+        due = dateOf(day, today)
+        return " "
+      },
+    )
     .replace(/(?:^|\s)@([\w.-]+)/g, (_, name: string) => {
       if (name === "me") me = true
       else owner = name
@@ -66,21 +82,21 @@ export function capture(text: string, today: string) {
       starred = true
       return " "
     })
-    .replace(
-      /\b(?:due\s+)?(today|tomorrow|next week|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:st|nd|rd|th)?|\d{4}-\d\d-\d\d)\b/i,
-      (_, day: string) => {
-        due = dateOf(day, today)
-        return " "
-      },
-    )
   const parts = rest.split(/(\s+after\s+|(?:^|\s)#)/i)
+  let title = parts[0] ?? ""
   let where: string | undefined, after: string | undefined
   for (let i = 1; i < parts.length; i += 2) {
     if (parts[i]?.includes("#")) where = parts[i + 1]?.trim()
-    else after = parts[i + 1]?.trim()
+    else {
+      const words = parts[i + 1]?.trim() ?? ""
+      // Only inferred dependencies are optional. Ambiguous phrases still ask
+      // which task, and an explicit after field always requires a match.
+      if (tasks && !matchingTask(tasks.filter(open), words)) title += parts[i] + words
+      else after = words
+    }
   }
   return {
-    title: parts[0]?.trim().replace(/\s+/g, " ") ?? "",
+    title: title.trim().replace(/\s+/g, " "),
     where,
     after,
     owner,
@@ -106,13 +122,17 @@ function unique<T extends { id: string }>(values: readonly T[], label: (t: T) =>
   return values[0]
 }
 export const open = (task: Task) => task.status === "todo" || task.status === "in_progress"
-export function findTask<T extends Task>(tasks: readonly T[], query: string) {
-  const task =
+function matchingTask<T extends Task>(tasks: readonly T[], query: string) {
+  return (
     tasks.find((t) => t.id === query) ??
     unique(
       tasks.filter((t) => open(t) && matches(t.title, query)),
       (t) => t.title,
     )
+  )
+}
+export function findTask<T extends Task>(tasks: readonly T[], query: string) {
+  const task = matchingTask(tasks, query)
   if (!task) throw new ActionError(`No matching task: ${query}`, 404)
   return task
 }
