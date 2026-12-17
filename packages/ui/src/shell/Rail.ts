@@ -42,6 +42,8 @@ import {
   href,
   nowRoute,
   docsRoute,
+  planRoute,
+  inPlan,
   parkedRoute,
   type Place,
   settingsRoute,
@@ -53,6 +55,8 @@ import { BotPicture } from "../ui/BotPicture.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { List, type Movable, Row, rowFoldClass } from "../ui/Row.ts"
+import { areaOfRepo, planCount } from "../plan/lens.ts"
+import type { Mark as HealthMark } from "@lasso/protocol"
 
 /** Where a list of rows sits: the rail's 8px inset, or a page's padding. */
 export type Inset = "rail" | "page"
@@ -262,6 +266,8 @@ const GroupHead = (
   action?: View.Input<AppMessage, never>,
   /** The menu target a right click opens, if the group has one. */
   menu?: string,
+  /** An area's health, shown when it is not on track. */
+  health?: HealthMark,
 ) => {
   const head = h.div
     .class(
@@ -286,6 +292,12 @@ const GroupHead = (
             .attr("aria-hidden", "true")
             .children(Icon(h, "chevron")),
           h.span.class("min-w-0 flex-1").children(GroupName(h, name)),
+          health !== undefined &&
+            h.span
+              .class("mark flex-none")
+              .attr("data-kind", `plan-${health}`)
+              .attr("title", health.replace("_", " "))
+              .children(h.span.class("visually-hidden").children(health.replace("_", " "))),
         ),
       action ?? false,
     )
@@ -299,6 +311,51 @@ const GroupHead = (
 /** A group's menu target: the group's name and its terminals, for "Close all". */
 export const groupMenuTarget = (name: string, ids: ReadonlyArray<string>): string =>
   `group:${JSON.stringify({ name, ids })}`
+
+/**
+ * The grouped agents, a group to an area where Plan puts its repo in one:
+ * several repos of an area merge under its name (per machine). The rest keep
+ * their project's group.
+ */
+const byArea = (
+  groups: ReadonlyArray<{
+    readonly name: string
+    readonly machine: string | null
+    readonly terminals: ReadonlyArray<Terminal>
+  }>,
+  model: AppModel,
+): ReadonlyArray<{
+  readonly name: string
+  readonly machine: string | null
+  readonly terminals: ReadonlyArray<Terminal>
+  /** The first repo's name, which a "New" agent starts in. */
+  readonly repo: string
+  readonly health?: HealthMark
+}> => {
+  const plain = groups.map((group) => ({
+    ...group,
+    repo: group.name.split(" · ")[0] ?? group.name,
+  }))
+  if (model.plan === null || model.agentOrder === "priority") return plain
+  const areas = areaOfRepo(model.plan)
+  const merged = new Map<string, (typeof plain)[number] & { health?: HealthMark }>()
+  for (const group of plain) {
+    const area = areas.get(group.repo)
+    const name = area
+      ? group.machine === null
+        ? area.name
+        : `${area.name} · ${group.machine}`
+      : group.name
+    const had = merged.get(name)
+    merged.set(
+      name,
+      had
+        ? { ...had, terminals: [...had.terminals, ...group.terminals] }
+        : { ...group, name, ...(area ? { health: area.health.mark } : {}) },
+    )
+  }
+  return [...merged.values()]
+}
 
 /** The agents, grouped by project; groups and rows that need him come first. */
 export const AgentGroups = (
@@ -353,12 +410,14 @@ export const AgentGroups = (
         ]
   // This machine's groups first, named by its hostname; what asks first within each machine.
   const groups = byMachine(
-    needsFirst(byProject(listed, model.world.core), (group) => group.terminals.some(asks)),
+    needsFirst(byArea(byProject(listed, model.world.core), model), (group) =>
+      group.terminals.some(asks),
+    ),
   )
   return [
     ...top,
     ...groups.map((group) => {
-      const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
+      const project = model.world.projects.find((one) => one.name === group.repo)
       const foldKey = `group:${which}:${group.name}`
       const open = model.folded[foldKey] !== true
       return h.section
@@ -393,6 +452,7 @@ export const AgentGroups = (
                   group.terminals.map((terminal) => idOf(terminal)),
                 )
               : undefined,
+            group.health !== undefined && group.health !== "on_track" ? group.health : undefined,
           ),
           open &&
             List(
@@ -763,6 +823,85 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
     .attr("aria-current", here ? "page" : undefined)
     .children(Icon(h, "now"))
 
+/**
+ * The three places under the wordmark: Now, Plan and the Library, one row.
+ * Plan counts only the areas at risk or off track; on a good day it is bare.
+ */
+const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const risky = planCount(model.plan)
+  const link = (
+    hook: string,
+    label: string,
+    to: string,
+    here: boolean,
+    title: string,
+    count = 0,
+    keys?: string,
+  ) =>
+    h.a
+      .class(
+        hook,
+        "rail-place inline-flex h-control min-w-0 flex-1 items-center justify-center gap-2 rounded-control px-2 text-13 font-medium no-underline",
+        here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
+      )
+      .attr("href", to)
+      .attr("title", title)
+      .attr("aria-label", count > 0 ? `${label}, ${count} at risk or off track` : label)
+      .attr("aria-keyshortcuts", keys)
+      .attr("aria-current", here ? "page" : undefined)
+      .children(
+        h.span.class("truncate-1").children(label),
+        count > 0 &&
+          h.span
+            .class("rail-place-count font-mono text-11 tabular text-accent")
+            .children(String(count)),
+      )
+  return h.div
+    .class("rail-places flex flex-none items-center gap-1 px-2 pb-2")
+    .attr("aria-label", "Places")
+    .children(
+      link("rail-place-now", "Now", href(nowRoute), place.kind === "now", "Now · ⌘U"),
+      model.planState !== "absent" &&
+        link(
+          "rail-plan",
+          "Plan",
+          href(planRoute()),
+          inPlan(place),
+          risky > 0 ? `Plan · ${risky} at risk or off track · g p` : "Plan · g p",
+          risky,
+        ),
+      link(
+        "rail-docs",
+        "Library",
+        href(docsRoute),
+        place.kind === "docs" || place.kind === "doc",
+        "Library · g l",
+      ),
+    )
+}
+
+/** Plan as an icon in the folded strip, with its mark while an area is at risk or off track. */
+const PlanLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const here = inPlan(place)
+  const risky = planCount(model.plan)
+  return h.a
+    .class(
+      "strip-plan relative grid size-control flex-none place-items-center rounded-control no-underline",
+      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
+    )
+    .attr("href", href(planRoute()))
+    .attr("aria-label", risky > 0 ? `Plan, ${risky} at risk or off track` : "Plan")
+    .attr("title", "Plan · g p")
+    .attr("aria-current", here ? "page" : undefined)
+    .children(
+      Icon(h, "plan"),
+      risky > 0 &&
+        h.span
+          .class("strip-pin-mark absolute right-0 top-0 grid")
+          .children(h.span.class("mark").attr("data-kind", "plan-at_risk")),
+    )
+}
+
 const DocsLink = (h: Html.H<AppMessage>, place: Place, strip = false) => {
   const here = place.kind === "docs" || place.kind === "doc"
   return h.a
@@ -779,7 +918,7 @@ const DocsLink = (h: Html.H<AppMessage>, place: Place, strip = false) => {
 }
 
 /** On Settings, the gear returns to the page it was opened from. */
-const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+export const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const here = place.kind === "settings"
   const label = here ? "Close Settings" : "Settings"
   return h.a
@@ -837,6 +976,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .attr("aria-current", place.kind === "now" ? "page" : undefined)
             .children("Lasso"),
         ),
+        Places(h, model, place),
       ),
       h.div
         .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
@@ -892,7 +1032,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         .children(
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
-          DocsLink(h, place),
           h.span.class("flex-1").attr("aria-hidden", "true"),
           SettingsLink(h, model, place),
           NewMenuButton(h, model.tip, "rail"),
@@ -1002,6 +1141,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .attr("aria-label", "Lasso")
     .children(
       NowLink(h, needs, place.kind === "now"),
+      model.planState !== "absent" && PlanLink(h, model, place),
       DocsLink(h, place, true),
       pinned.length > 0 &&
         h.div
@@ -1017,7 +1157,11 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     )
 }
 
-/** Below 860px: Now, Bots, Agents, Docs and Settings along the bottom, 56px, on every page, so any page can reach the others. */
+/**
+ * Below 860px: Now, Bots, Agents, the Library and Plan along the bottom, 56px,
+ * on every page, so any page can reach the others. Settings is the gear in
+ * Now's app bar.
+ */
 export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const botsNeed = model.world.bots.filter(
@@ -1074,7 +1218,9 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             place.kind === "doc" || place.kind === "docs",
             0,
           ),
-          tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
+          model.planState === "absent"
+            ? tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0)
+            : tab(href(planRoute()), "Plan", "plan", inPlan(place), planCount(model.plan)),
         ),
     )
 }

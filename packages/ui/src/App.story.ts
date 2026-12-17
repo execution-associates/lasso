@@ -1,4 +1,5 @@
 import { Component, Router } from "@effect/ui"
+import { LoadNeedsMe, LoadPlan } from "./plan/commands.ts"
 import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
@@ -88,6 +89,8 @@ const story = (
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
+      .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+      .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     return s
@@ -803,6 +806,8 @@ describe("the app", () => {
         .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
         .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
         .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
+        .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+        .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       if (s.pending.some((run) => run.command.name === RenderTexture.name))
         s.resolve(RenderTexture, Component.noop)
       assert.deepStrictEqual(s.model.panes["t1"], {

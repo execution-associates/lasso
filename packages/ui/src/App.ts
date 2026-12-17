@@ -142,6 +142,8 @@ import {
   whereOf,
   reachOf,
   isTerminal,
+  markOf,
+  runningAgents,
 } from "./domain/fleet.ts"
 import {
   addressOf,
@@ -253,7 +255,15 @@ import {
   chatLinkOf,
   href,
   libraryLinkOf,
+  docsRoute,
+  planRoute,
+  areaRoute,
+  projectRoute,
 } from "./routes.ts"
+import { LoadNeedsMe, LoadPlan, PatchTask } from "./plan/commands.ts"
+import { planRevisions } from "./plan/client.ts"
+import { isOpen, projectName, withChange } from "./plan/lens.ts"
+import { dayLabel } from "./plan/days.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { ExitedView } from "./agent/Exited.ts"
@@ -261,7 +271,18 @@ import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./ag
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { doneAskRoute, pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import {
+  doneAskRoute,
+  pinLink,
+  doneSection,
+  Rail,
+  RailStrip,
+  TabBar,
+  timeOf,
+} from "./shell/Rail.ts"
+import { type PlanAgent, type PlanAt, type PlanBot, PlanView } from "./plan/PlanView.ts"
+import { TaskSheet } from "./plan/TaskSheet.ts"
+import { Capture } from "./plan/CaptureBox.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
@@ -672,6 +693,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     hint: "What needs you, what is working",
     group: "Actions",
   })
+  items.push(...planItems(model))
   for (const project of world.projects) {
     items.push({
       id: `new:${project.path}`,
@@ -700,6 +722,52 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     group: "Actions",
   })
   return items
+}
+
+/** Plan in the palette: its lenses, every area and active project, and every open task. */
+const planItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
+  const plan = model.plan
+  if (model.planState === "absent") return []
+  const lenses: ReadonlyArray<PaletteItem> = [
+    { id: "plan:areas", label: "Plan", hint: "Every area, worst first", group: "Plan" },
+    { id: "plan:upcoming", label: "Plan: Upcoming", hint: "Open tasks by date", group: "Plan" },
+    {
+      id: "plan:blocked",
+      label: "Plan: Blocked",
+      hint: "What cannot move, and why",
+      group: "Plan",
+    },
+  ]
+  if (plan === null) return lenses
+  const areaName = (id: string | null) => plan.areas.find((one) => one.id === id)?.name ?? ""
+  return [
+    ...lenses,
+    ...plan.areas
+      .filter((area) => !area.archived)
+      .map((area): PaletteItem => ({
+        id: `area:${area.id}`,
+        label: area.name,
+        hint: area.health.reason,
+        meta: area.lead ?? "to route",
+        group: "Plan",
+      })),
+    ...plan.projects
+      .filter((project) => project.state === "active")
+      .map((project): PaletteItem => ({
+        id: `project:${project.id}`,
+        label: projectName(project),
+        hint: project.health.reason,
+        meta: areaName(project.areaId),
+        group: "Plan",
+      })),
+    ...plan.tasks.filter(isOpen).map((task): PaletteItem => ({
+      id: `task:${task.id}`,
+      label: task.title,
+      hint: task.where,
+      meta: task.due === null ? (task.carriedBy ?? "") : dayLabel(task.due, plan.today),
+      group: "Tasks",
+    })),
+  ]
 }
 
 /** A group menu's target, as `groupMenuTarget` wrote it: the group's name and its terminals' ids. */
@@ -746,7 +814,8 @@ const menuItemsOf = (
       items: [
         { id: "agent", label: "New agent", danger: false },
         { id: "terminal", label: "New terminal", danger: false },
-        { id: "doc", label: "New doc", danger: false, apart: true },
+        { id: "task", label: "New task", danger: false, apart: true },
+        { id: "doc", label: "New doc", danger: false },
       ],
     }
   if (kind === "group") {
@@ -1068,6 +1137,11 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themePreview: { screen: "home", device: "desktop", compare: false, side: "preview" },
   themeAgents: {},
   importProblems: [],
+  plan: null,
+  planState: "unknown",
+  needsMe: null,
+  sheet: null,
+  capture: { open: false, text: "", n: 0 },
   made: 0,
 })
 
@@ -1077,6 +1151,53 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
  * components keep only what is theirs alone: the launcher's fields, the
  * palette's query, a menu's focus, a bot's chat, a settings section.
  */
+/** The agents as Plan's rows and panels show them: where each works, its mark and its time. */
+const planAgents = (model: AppModel): ReadonlyArray<PlanAgent> =>
+  runningAgents(model.world).map((terminal) => ({
+    address: terminal.address,
+    id: idOf(terminal),
+    title: titleOf(terminal),
+    repo: projectOf(terminal).split(" · ")[0] ?? "",
+    mark: markOf(terminal, model.seen),
+    time: timeOf(model, terminal),
+  }))
+
+/** The bots as Plan's lead panels show them: their state and their open asks. */
+const planBots = (model: AppModel): ReadonlyArray<PlanBot> => {
+  const asks = openAsks(model.world.asks)
+  return model.world.bots.map((bot) => ({
+    name: bot.name,
+    state: botState(model.world, bot),
+    asks: asks.filter((ask) => ask.bot === bot.name).length,
+  }))
+}
+
+/** Where a task's page sits: its project, else its area, else Plan. */
+const planAtOfTask = (model: AppModel, id: string): PlanAt => {
+  const task = model.plan?.tasks.find((one) => one.id === id)
+  if (task?.projectId) return { kind: "project", id: task.projectId }
+  if (task?.areaId) return { kind: "area", id: task.areaId }
+  return { kind: "plan", lens: "areas" }
+}
+
+/** The area or project a new task starts on: the one being looked at. */
+const captureContext = (model: AppModel) => {
+  const place = placeOf(model.route)
+  const at: PlanAt | null =
+    place.kind === "area" || place.kind === "project"
+      ? { kind: place.kind, id: place.id }
+      : place.kind === "task"
+        ? planAtOfTask(model, place.id)
+        : null
+  if (at?.kind === "project") {
+    const project = model.plan?.projects.find((one) => one.id === at.id)
+    return { areaId: project?.areaId ?? null, projectId: at.id }
+  }
+  return { areaId: at?.kind === "area" ? at.id : null, projectId: null }
+}
+
+const planKey = (at: PlanAt) => (at.kind === "plan" ? `plan:${at.lens}` : `${at.kind}:${at.id}`)
+
 export const App = Html.component({
   name: "App",
   props: AppProps,
@@ -1107,6 +1228,8 @@ export const App = Html.component({
       .run(LoadUsage.make())
       .run(LoadMeeting.make())
       .run(LoadAppearance.make())
+      .run(LoadPlan.make())
+      .run(LoadNeedsMe.make())
     const tag = $.props.route._tag
     if (fromChanges && onChanges) {
       return start.run(savePane(first.id, onChanges.kept)).run(replace(agentRoute(first.id)))
@@ -1679,6 +1802,7 @@ export const App = Html.component({
           palette: false,
           help: false,
           inbox: false,
+          sheet: null,
         }
         // An old link to an agent's Changes view: its Files, on what changed.
         if (place.kind === "agent" && place.tab === "changes") {
@@ -1810,6 +1934,18 @@ export const App = Html.component({
             return openCreator(closed, "git", rest)
           case "term":
             return openCreator(closed, "terminal", rest)
+          case "plan":
+            return $.set(closed).run(
+              go(planRoute(rest === "upcoming" || rest === "blocked" ? rest : "areas")),
+            )
+          case "area":
+            return $.set(closed).run(go(areaRoute(rest)))
+          case "project":
+            return $.set(closed).run(go(projectRoute(rest)))
+          case "task":
+            return $.set({ ...closed, sheet: rest })
+          case "newtask":
+            return $.set({ ...closed, capture: { open: true, text: rest, n: model.capture.n + 1 } })
           case "park-quiet":
             return park(quiet(shownWorld(model), seenOf(model)).map(idOf))
           case "park-done":
@@ -1847,6 +1983,11 @@ export const App = Html.component({
         if (kind === "new") {
           const closed = { ...model, menu: null }
           if (message.id === "doc") return $.set(closed).run(MakeDoc.make())
+          if (message.id === "task")
+            return $.set({
+              ...closed,
+              capture: { open: true, text: "", n: model.capture.n + 1 },
+            })
           return openCreator(closed, message.id === "terminal" ? "terminal" : "last", "")
         }
         if (kind === "group") {
@@ -2056,6 +2197,73 @@ export const App = Html.component({
         )
         return $.set({ ...model, held, notice: null })
       }
+      case "LoadedPlan":
+        return $.set({ ...model, plan: message.plan, planState: "present" })
+      case "FailedPlan":
+        // A lasso with no Plan says so once; any other failure keeps what was read.
+        return message.status === 404
+          ? $.set({ ...model, planState: model.plan === null ? "absent" : model.planState })
+          : model
+      case "LoadedNeedsMe":
+        return $.set({ ...model, needsMe: message.needsMe })
+      case "ChangedPlanRevision":
+        return model.planState === "absent" || model.plan?.revision === message.revision
+          ? model
+          : $.set(model).run(LoadPlan.make()).run(LoadNeedsMe.make())
+      case "OpenedTask":
+        return $.set({ ...model, sheet: message.id, palette: false, menu: null })
+      case "ClosedTask": {
+        const place = placeOf(model.route)
+        // A task's own address goes back to the page it sits on.
+        if (place.kind === "task") {
+          const task = model.plan?.tasks.find((one) => one.id === place.id)
+          return $.set({ ...model, sheet: null }).run(
+            replace(
+              task?.projectId
+                ? projectRoute(task.projectId)
+                : task?.areaId
+                  ? areaRoute(task.areaId)
+                  : planRoute(),
+            ),
+          )
+        }
+        return $.set({ ...model, sheet: null })
+      }
+      case "OpenedCapture":
+        return $.set({
+          ...model,
+          capture: { open: true, text: message.text, n: model.capture.n + 1 },
+          palette: false,
+          menu: null,
+        })
+      case "ClosedCapture":
+        return $.set({ ...model, capture: { ...model.capture, open: false } })
+      case "ChangedTask": {
+        const plan =
+          model.plan === null ? null : withChange(model.plan, message.id, message.change, now)
+        const needsMe =
+          model.needsMe === null
+            ? null
+            : {
+                ...model.needsMe,
+                onlyYou: model.needsMe.onlyYou.flatMap((task) => {
+                  if (task.id !== message.id) return [task]
+                  const changed = plan?.tasks.find((one) => one.id === task.id)
+                  return changed === undefined || isOpen(changed) ? [changed ?? task] : []
+                }),
+              }
+        return $.set({ ...model, plan, needsMe }).run(
+          PatchTask.make({ id: message.id, change: message.change }),
+        )
+      }
+      case "WrotePlan": {
+        const next = message.said === "" ? model : notice(model, message.said)
+        return $.set(next).run(LoadPlan.make()).run(LoadNeedsMe.make())
+      }
+      case "FailedPlanWrite":
+        return $.set(notice(model, message.reason, { error: true }))
+          .run(LoadPlan.make())
+          .run(LoadNeedsMe.make())
       case "Noticed":
         return $.set(notice(model, message.text))
       case "Answered":
@@ -4403,6 +4611,9 @@ export const App = Html.component({
     Subscription.make("clock", "1 second", (every) =>
       Stream.tick(every).pipe(Stream.map(() => AppMessage.Ticked({ now: Date.now() }))),
     ),
+    Subscription.make("plan-revision", "live", () =>
+      planRevisions.pipe(Stream.map((revision) => AppMessage.ChangedPlanRevision({ revision }))),
+    ),
     Subscription.make("fleet", "live", () =>
       fleetChanges.pipe(
         Stream.map((fleet) =>
@@ -4521,7 +4732,20 @@ export const App = Html.component({
     HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
       AppMessage.ChangedWide({ at: "1248", on }),
     ),
-    HtmlSubscription.shortcuts([
+    HtmlSubscription.keySequences([
+      // ⌘E: a new task, from anywhere; it starts where the page is.
+      {
+        key: "e",
+        mod: true,
+        whileTyping: true,
+        message: model.capture.open
+          ? AppMessage.ClosedCapture()
+          : AppMessage.OpenedCapture({ text: "" }),
+      },
+      // g then a letter: the three places.
+      { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
+      { keys: ["g", "p"], message: AppMessage.ClickedGo({ route: planRoute() }) },
+      { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
       {
         key: "k",
         mod: true,
@@ -4903,6 +5127,33 @@ export const App = Html.component({
         }
         case "settings":
           return SettingsView(h, model, place.section)
+        case "plan":
+        case "area":
+        case "project":
+        case "task": {
+          const at: PlanAt =
+            place.kind === "plan"
+              ? { kind: "plan", lens: place.lens }
+              : place.kind === "task"
+                ? planAtOfTask(model, place.id)
+                : { kind: place.kind, id: place.id }
+          return PlanView(h, {
+            key: planKey(at),
+            props: {
+              plan: model.plan,
+              state: model.planState,
+              at,
+              now: model.now,
+              agents: planAgents(model),
+              bots: planBots(model),
+            },
+            onEmit: {
+              OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
+              ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
+              OpenedCapture: () => AppMessage.OpenedCapture({ text: "" }),
+            },
+          })
+        }
       }
     })()
     const inside = place.kind === "agent" || place.kind === "bot"
@@ -5074,10 +5325,38 @@ export const App = Html.component({
               Created: (created) => AppMessage.CreatedAgent(created),
             },
           }),
+        (model.sheet !== null || place.kind === "task") &&
+          TaskSheet(h, {
+            key: `sheet:${model.sheet ?? (place.kind === "task" ? place.id : "")}`,
+            props: {
+              id: model.sheet ?? (place.kind === "task" ? place.id : ""),
+              plan: model.plan,
+              now: model.now,
+              bots: world.bots.map((bot) => bot.name),
+            },
+            onEmit: {
+              Closed: () => AppMessage.ClosedTask(),
+              ChangedTask: ({ id, change }) => AppMessage.ChangedTask({ id, change }),
+              OpenedTask: ({ id }) => AppMessage.OpenedTask({ id }),
+            },
+          }),
+        model.capture.open &&
+          Capture(h, {
+            key: `capture:${model.capture.n}`,
+            props: { plan: model.plan, context: captureContext(model), text: model.capture.text },
+            onEmit: {
+              Closed: () => AppMessage.ClosedCapture(),
+              Added: () => AppMessage.ChangedPlanRevision({ revision: -1 }),
+            },
+          }),
         model.palette &&
           Palette(h, {
             key: "palette",
-            props: { items: paletteItems(held), loading: !world.fleetLoaded },
+            props: {
+              items: paletteItems(held),
+              loading: !world.fleetLoaded,
+              newTask: model.planState !== "absent",
+            },
             onEmit: {
               Chose: ({ id }) => AppMessage.ChosePalette({ id }),
               Dismissed: () => AppMessage.DismissedPalette(),

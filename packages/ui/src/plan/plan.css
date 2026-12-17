@@ -1,0 +1,203 @@
+/* Plan: its marks, and the columns its rows share down a list. */
+
+/* A health mark: the status square, coloured for where a thing stands. */
+.mark[data-kind="plan-off_track"] {
+  background: var(--coral);
+  box-shadow: none;
+}
+.mark[data-kind="plan-at_risk"] {
+  background: var(--warn);
+  box-shadow: none;
+}
+.mark[data-kind="plan-quiet"] {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.mark[data-kind="plan-on_track"] {
+  background: var(--good);
+  box-shadow: none;
+}
+.mark[data-kind="plan-delivered"] {
+  box-shadow: inset 0 0 0 1px var(--good);
+}
+
+.plan-heading {
+  margin: 40px 0 20px;
+  color: var(--white);
+  font-family: var(--display, var(--sans));
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.plan-title {
+  color: var(--white);
+  font-family: var(--display, var(--sans));
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+}
+@media (max-width: 859.98px) {
+  .plan-heading {
+    margin: 20px 0 12px;
+    font-size: 24px;
+  }
+}
+
+/* The block characters of a sparkline sit on one baseline, a little apart. */
+.plan-spark {
+  letter-spacing: 1px;
+  line-height: 1;
+}
+
+/* Plan's line for an area: mark, name, why, how much, the weeks, its bot. */
+.plan-area-row {
+  display: grid;
+  grid-template-columns: 8px minmax(6rem, 9rem) minmax(0, 1fr) auto 4.5rem 4.5rem;
+  column-gap: 12px;
+  align-items: center;
+}
+/* A project under its area: indented past the area's mark, then why and its target. */
+.plan-sub-row {
+  display: grid;
+  grid-template-columns: 8px minmax(8rem, 15rem) minmax(0, 1fr) 4.5rem;
+  column-gap: 12px;
+  align-items: center;
+  padding-left: 32px;
+}
+/* A task: its box, its star, its title, its day and how it stands. */
+.plan-task-row {
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) 4.5rem minmax(0, 13rem);
+  column-gap: 8px;
+  align-items: center;
+}
+.plan-task-row[data-where] {
+  grid-template-columns: 16px 16px minmax(0, 1fr) minmax(0, 11rem) 4.5rem minmax(0, 11rem);
+}
+/* An area's project: two lines, its numbers at the right of the first. */
+.plan-project-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) 4.5rem 5.5rem;
+  column-gap: 12px;
+  align-items: baseline;
+}
+.plan-more-sub {
+  padding-left: 52px;
+}
+.plan-ms-count {
+  width: 4.5rem;
+}
+.plan-ms-state {
+  width: 8rem;
+}
+.plan-side {
+  width: 288px;
+}
+.plan-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+}
+.plan-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
+  gap: 0;
+}
+.plan-drop-on {
+  background: color-mix(in srgb, var(--peach) 8%, transparent);
+}
+
+@container plan (max-width: 760px) {
+  .plan-area-row {
+    grid-template-columns: 8px minmax(0, 1fr) auto 4.5rem;
+  }
+  .plan-area-why,
+  .plan-area-spark {
+    display: none;
+  }
+  .plan-sub-row {
+    grid-template-columns: 8px minmax(0, 1fr) 4.5rem;
+    padding-left: 20px;
+  }
+  .plan-sub-why {
+    display: none;
+  }
+  .plan-task-row,
+  .plan-task-row[data-where] {
+    grid-template-columns: 16px 16px minmax(0, 1fr) 4.5rem;
+  }
+  .plan-task-where,
+  .plan-task-stands {
+    display: none;
+  }
+  .plan-columns,
+  .plan-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1199.98px) {
+  .plan-side {
+    width: 100%;
+  }
+}
+
+/* A task's sheet: down the right edge, the list it came from still in view;
+   the whole screen on a phone. */
+.modal-viewport[data-place="side"] .modal-popup {
+  width: 560px;
+  max-width: 100%;
+  min-height: 100%;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+}
+@media (width < 860px) {
+  .modal-viewport[data-place="side"] {
+    padding: 0;
+  }
+  .modal-viewport[data-place="side"] .modal-popup {
+    width: 100%;
+    border-width: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+}
+.plan-sheet-grid {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 8px;
+  align-items: center;
+}
+.plan-notes {
+  min-height: 7rem;
+  resize: vertical;
+}
+.plan-when {
+  width: 3rem;
+}
+
+/* Now's "me" tasks and slips: the columns line up down each list. */
+.plan-me-row {
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) minmax(0, 7rem) 4.5rem minmax(0, 14rem);
+  column-gap: 8px;
+}
+.plan-slip-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 15rem) minmax(0, 1fr) 5rem;
+  column-gap: 12px;
+  align-items: center;
+}
+@media (width < 860px) {
+  .plan-me-row {
+    grid-template-columns: 16px 16px minmax(0, 1fr) 4.5rem;
+  }
+  .plan-me-area,
+  .plan-me-note,
+  .plan-slip-why {
+    display: none;
+  }
+  .plan-slip-row {
+    grid-template-columns: 8px minmax(0, 1fr) 5rem;
+  }
+}

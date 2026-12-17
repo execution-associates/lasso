@@ -26,9 +26,10 @@ export interface ModalOptions<Msg> {
   readonly popupClass?: string
   /**
    * Where the popup sits: centred by default; near the top, so it grows
-   * downwards (search); or near the top and a full-screen sheet on a phone.
+   * downwards (search); near the top and a full-screen sheet on a phone; or
+   * a panel down the right edge, full height (a task beside its list).
    */
-  readonly place?: "center" | "top" | "sheet"
+  readonly place?: "center" | "top" | "sheet" | "side"
   /** False leaves focus where it is on open (the field inside autofocuses itself). */
   readonly initialFocus?: boolean
   /** The control to return focus to, including when a pointer press did not focus it. */
@@ -57,10 +58,11 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
           dialog
             .viewport(
               h.div.class(
-                "modal-viewport fixed inset-0 flex justify-center overflow-y-auto p-4",
+                "modal-viewport fixed inset-0 flex overflow-y-auto",
+                options.place === "side" ? "items-stretch justify-end p-0" : "justify-center p-4",
                 options.place === undefined || options.place === "center"
                   ? "items-center max-md:p-3"
-                  : "items-start pt-8",
+                  : options.place !== "side" && "items-start pt-8",
                 options.place === "top" && "max-md:p-3",
                 options.place === "sheet" && "max-md:p-0",
               ),

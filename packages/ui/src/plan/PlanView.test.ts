@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest"
+import { fixtureNow, fixturePlan } from "./fixtures.ts"
+import { areasWorstFirst, projectsOf, troubleOf } from "./lens.ts"
+import { rowsOf } from "./PlanView.ts"
+
+const plan = fixturePlan()
+const props = (at: Parameters<typeof rowsOf>[0]["at"]) => ({
+  plan,
+  state: "present" as const,
+  at,
+  now: fixtureNow,
+  agents: [],
+  bots: [],
+})
+const model = (over: Partial<Parameters<typeof rowsOf>[1]> = {}) => ({
+  focus: -1,
+  peeked: [],
+  more: [],
+  layout: "list" as const,
+  blockedOnly: false,
+  closedOpen: [],
+  projectsDone: false,
+  ...over,
+})
+
+describe("Plan's keys walk the rows as drawn", () => {
+  it("lists each area, worst first, with only the projects in trouble under it", () => {
+    const rows = rowsOf(props({ kind: "plan", lens: "areas" }), model())
+    const areas = rows.filter((row) => row.kind === "area").map((row) => row.id)
+    expect(areas).toEqual(areasWorstFirst(plan).map((area) => area.id))
+    const exa = troubleOf(plan, "exa").shown.map((project) => project.id)
+    const under = rows.filter((row) => row.kind === "project" && row.parent === "area:exa")
+    expect(under.map((row) => row.id)).toEqual(exa)
+  })
+
+  it("peeking an area shows all its open projects; peeking a project its next tasks", () => {
+    const peeked = rowsOf(props({ kind: "plan", lens: "areas" }), model({ peeked: ["area:exa"] }))
+    const under = peeked.filter((row) => row.kind === "project" && row.parent === "area:exa")
+    expect(under.map((row) => row.id)).toEqual(projectsOf(plan, "exa").map((one) => one.id))
+    const tasks = rowsOf(
+      props({ kind: "plan", lens: "areas" }),
+      model({ peeked: ["project:portal"] }),
+    ).filter((row) => row.kind === "task" && row.parent === "project:portal")
+    expect(tasks.length).toBeGreaterThan(0)
+    expect(tasks.length).toBeLessThanOrEqual(5)
+  })
+
+  it("b leaves only blocked tasks, on the list and on the board", () => {
+    const blocked = (layout: "list" | "board") =>
+      rowsOf(props({ kind: "project", id: "portal" }), model({ blockedOnly: true, layout }))
+        .map((row) => plan.tasks.find((task) => task.id === row.id))
+        .every((task) => task !== undefined && task.blocks.length > 0)
+    expect(blocked("list")).toBe(true)
+    expect(blocked("board")).toBe(true)
+  })
+
+  it("the board keeps Done and Cancelled shut until opened", () => {
+    const shut = rowsOf(props({ kind: "project", id: "portal" }), model({ layout: "board" }))
+    const statusOf = (id: string) => plan.tasks.find((task) => task.id === id)?.status
+    expect(shut.some((row) => statusOf(row.id) === "done")).toBe(false)
+    const open = rowsOf(
+      props({ kind: "project", id: "portal" }),
+      model({ layout: "board", closedOpen: ["done"] }),
+    )
+    expect(open.some((row) => statusOf(row.id) === "done")).toBe(
+      plan.tasks.some((task) => task.projectId === "portal" && task.status === "done"),
+    )
+  })
+})

@@ -23,7 +23,7 @@ import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
 import { projectOfParked } from "../domain/parked.ts"
 import { agentRoute, href, parkedRoute } from "../routes.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
-import { doneAskRoute, StripPin } from "../shell/Rail.ts"
+import { doneAskRoute, SettingsLink, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
 import { countWord, Mark, MoreButton, NewMenuButton, SearchButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
@@ -35,6 +35,11 @@ import { SwipeAway } from "../ui/Swipe.ts"
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { CardStrip, waitingKey } from "./Cards.ts"
+import type { NeedsMe, TaskView } from "@lasso/protocol"
+import { planRoute, projectRoute } from "../routes.ts"
+import { dayLabel } from "../plan/days.ts"
+import { countsLine } from "../plan/lens.ts"
+import { HealthMarkOf } from "../plan/PlanView.ts"
 import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
 /**
@@ -369,6 +374,153 @@ const Cards = (
     )
 }
 
+/** One "me" task: done in a click, starred in another, where it sits, its day, its notes' first line. */
+const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
+  const area = model.plan?.areas.find((one) => one.id === task.areaId)
+  const today = model.plan?.today ?? task.due ?? ""
+  const note = task.notes
+    .split("\n")
+    .find((line) => line.trim() !== "")
+    ?.trim()
+  return h.li
+    .key(task.id)
+    .class("now-me plan-me-row min-h-row items-center px-page py-1 hover:bg-hover")
+    .children(
+      h.input
+        .class("plan-check size-glyph cursor-pointer")
+        .attr("type", "checkbox")
+        .attr("aria-label", `Mark ${task.title} done`)
+        .checked(false)
+        .on("change", AppMessage.ChangedTask({ id: task.id, change: { status: "done" } })),
+      h.button
+        .class(
+          "plan-star grid size-glyph cursor-pointer place-items-center text-11 leading-none",
+          task.starred ? "text-accent" : "text-faint hover:text-muted",
+        )
+        .attr("type", "button")
+        .attr("aria-pressed", task.starred ? "true" : "false")
+        .attr("aria-label", task.starred ? `Unstar ${task.title}` : `Star ${task.title}`)
+        .on("click", AppMessage.ChangedTask({ id: task.id, change: { starred: !task.starred } }))
+        .children(task.starred ? "★" : "☆"),
+      h.button
+        .class("min-w-0 cursor-pointer truncate-1 text-left text-13 text-strong hover:underline")
+        .attr("type", "button")
+        .on("click", AppMessage.OpenedTask({ id: task.id }))
+        .children(task.title),
+      h.span.class("plan-me-area truncate-1 text-12 text-muted").children(area?.name ?? ""),
+      h.span
+        .class("text-right font-mono text-11", task.overdue ? "text-bad" : "text-muted")
+        .children(task.due ? dayLabel(task.due, today) : ""),
+      h.span.class("plan-me-note truncate-1 text-12 text-muted").children(note ?? ""),
+    )
+}
+
+/** What a slip opens: the task's sheet, or the project's page. */
+const slipTarget = (model: AppModel, slip: NeedsMe["slipping"][number]) => {
+  if (slip.kind === "task") return { open: AppMessage.OpenedTask({ id: slip.id }) }
+  if (slip.kind === "project") return { href: href(projectRoute(slip.id)) }
+  const milestone = model.plan?.milestones.find((one) => one.id === slip.id)
+  return { href: href(milestone ? projectRoute(milestone.projectId) : planRoute()) }
+}
+
+/** Below the asks: the work only the person can do, and what the bots carry that is slipping. */
+const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
+  const needs = model.needsMe
+  if (needs === null || model.planState === "absent") return []
+  const onlyYou = needs.onlyYou.filter(
+    (task) => task.status !== "done" && task.status !== "cancelled",
+  )
+  return [
+    onlyYou.length > 0 &&
+      h.section
+        .key("only-you")
+        .class("list list-panel now-only-you", panelClass)
+        .attr("aria-label", "Only you")
+        .children(
+          h.div
+            .class("list-head flex items-center gap-3 border-b border-line px-page py-2")
+            .children(
+              h.h2
+                .class("flex min-h-control min-w-0 flex-1 items-center")
+                .children(Kicker(h, "Only you", onlyYou.length)),
+              h.span
+                .class("truncate-1 text-12 text-muted max-md:hidden")
+                .children("work that takes you in person"),
+            ),
+          h.ul
+            .class("flex flex-col py-1")
+            .children(...onlyYou.map((task) => MeLine(h, model, task))),
+        ),
+    h.section
+      .key("slipping")
+      .class("list list-panel now-slipping", panelClass)
+      .attr("aria-label", "Slipping")
+      .children(
+        h.div
+          .class(
+            "list-head flex items-center gap-3 px-page py-2",
+            needs.slipping.length > 0 && "border-b border-line",
+          )
+          .children(
+            h.h2
+              .class("flex min-h-control min-w-0 flex-1 items-center")
+              .children(Kicker(h, "Slipping", needs.slipping.length || undefined)),
+            h.span
+              .class("truncate-1 text-12 text-muted max-md:hidden")
+              .children(
+                needs.slipping.length === 0
+                  ? "nothing is slipping"
+                  : "what your bots carry that is off its date",
+              ),
+            h.a
+              .class("now-plan-link", buttonClass("quiet"), "no-underline")
+              .attr("href", href(planRoute()))
+              .children("Plan →"),
+          ),
+        needs.slipping.length > 0 &&
+          h.ul.class("flex flex-col py-1").children(
+            ...needs.slipping.slice(0, 5).map((slip) => {
+              const target = slipTarget(model, slip)
+              const body = [
+                HealthMarkOf(h, slip.mark),
+                h.span.class("truncate-1 text-13 text-strong").children(slip.title),
+                h.span.class("plan-slip-why truncate-1 text-12 text-muted").children(slip.reason),
+                h.span
+                  .class("truncate-1 text-right text-12 text-muted")
+                  .children(slip.bot ?? "to route"),
+              ]
+              return h.li.key(`${slip.kind}:${slip.id}`).children(
+                "href" in target
+                  ? h.a
+                      .class("plan-slip-row min-h-row px-page text-ink no-underline hover:bg-hover")
+                      .attr("href", target.href)
+                      .children(...body)
+                  : h.button
+                      .class(
+                        "plan-slip-row min-h-row w-full cursor-pointer px-page text-left hover:bg-hover",
+                      )
+                      .attr("type", "button")
+                      .on("click", target.open)
+                      .children(...body),
+              )
+            }),
+          ),
+        h.p
+          .class(
+            "now-rest px-page pb-2 text-12 text-muted",
+            needs.slipping.length > 0 ? "pt-1" : "pt-0",
+          )
+          .children(
+            needs.slipping.length > 0 ? "the rest is in hand: " : "in hand: ",
+            h.a
+              .class("text-muted hover:text-strong")
+              .attr("href", href(planRoute()))
+              .children(countsLine(needs.rest)),
+          ),
+      ),
+  ]
+}
+
 /**
  * Home: a row with the next meeting (with a calendar set up; else a sentence
  * counting what needs the person), the cards that need the person (oldest
@@ -409,7 +561,12 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         label: "Pinned",
         items: pinned.map((one) => StripPin(h, model, one, { kind: "now" }, "now")),
       },
-      controls: [SearchButton(h), NewMenuButton(h, model.tip, "now")],
+      // With Plan on the tab bar, Settings is a gear here.
+      controls: [
+        SearchButton(h),
+        model.planState !== "absent" && SettingsLink(h, model, { kind: "now" }),
+        NewMenuButton(h, model.tip, "now"),
+      ],
     }),
     // With a calendar set up, one row: the next meeting (what is pinned is the
     // sidebar's on a wide screen; a phone has both in its app bar, above).
@@ -451,6 +608,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 && Cards(h, model, blocked, focus),
+      ...PlanLists(h, model),
       // What is working now, then what is done and quiet.
       busy.length > 0 &&
         ListPanel(h, {
