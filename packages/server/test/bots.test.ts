@@ -108,6 +108,14 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
       return { ANTHROPIC_MODEL: "deepseek/v4-flash" }
     },
     tap: async (spec) => (spec.machine ? undefined : tapped),
+    pushEnv: async (spec) => {
+      if (spec.name === "unprovisioned") throw new Error("no .mcp.json")
+      return {
+        LASSO_URL: "http://127.0.0.1:8787",
+        LASSO_BOT: spec.name,
+        LASSO_CHANNEL_TOKEN: `token-${spec.name}`,
+      }
+    },
   }
   const db = await memoryStore()
   dbs.push(db)
@@ -665,4 +673,44 @@ test("a bot checks the default configuration if fnox cannot list or read the con
   expect(runs).toHaveLength(2)
   for (const run of runs) expect(run.argv).toContain(root)
   expect(logs).toEqual(["lasso mod on local: could not read fnox config, checking the default"])
+})
+
+test("a bot whose channels push through lasso hands them its relay's address and token as it starts", async () => {
+  const { bots, runs } = await world()
+  await bots.save({ name: "plain", folder: "/bots/plain" })
+  const chat = { channel: "lasso-chat", pushViaLasso: true }
+  await bots.save({ name: "pushing", folder: "/bots/pushing", ...chat })
+  await bots.save({ name: "unprovisioned", folder: "/bots/u", ...chat })
+  // Without lasso-chat as its channel a pushed event would reach no session.
+  await bots.save({ name: "chatless", folder: "/bots/c", pushViaLasso: true })
+  await bots.tick()
+  const env = (name: string) =>
+    runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
+  expect(env("plain")).toEqual({ LASSO_SESSION: "1" })
+  expect(env("pushing")).toEqual({
+    LASSO_SESSION: "1",
+    LASSO_URL: "http://127.0.0.1:8787",
+    LASSO_BOT: "pushing",
+    LASSO_CHANNEL_TOKEN: "token-pushing",
+  })
+  // What it cannot be handed costs the push, never the launch.
+  expect(env("unprovisioned")).toEqual({ LASSO_SESSION: "1" })
+  expect(env("chatless")).toEqual({ LASSO_SESSION: "1" })
+  expect((await bots.spec("pushing")).pushViaLasso).toBe(true)
+  expect((await bots.spec("plain")).pushViaLasso).toBe(false)
+})
+
+test("the bot's own terminal is its newest live one on its machine, and unknown while herdr-core is not reached", async () => {
+  const { bots, terminals, setConnected } = await world()
+  await bots.save({ name: "jess", folder: "/bots/jess", autostart: false })
+  expect(await bots.ownTerminal("jess")).toBeNull()
+  terminals.push(
+    { ...terminal("t4", "jess"), createdMs: 1 },
+    { ...terminal("t9", "jess"), createdMs: 2 },
+  )
+  terminals.push({ ...terminal("macmini/t2", "jess"), createdMs: 3 })
+  expect(await bots.ownTerminal("jess")).toBe("t9")
+  expect(await bots.ownTerminal("nobody")).toBeNull()
+  setConnected(false)
+  expect(await bots.ownTerminal("jess")).toBeUndefined()
 })

@@ -223,6 +223,18 @@ const steps: readonly string[] = [
   CREATE INDEX chat_jobs_run ON chat_jobs(bot_id, run_state) WHERE run_state IS NOT NULL;
   CREATE UNIQUE INDEX chat_jobs_legacy_hook ON chat_jobs(legacy_hook) WHERE legacy_hook IS NOT NULL;
   `,
+  // Events a bot's other MCP servers (its Gmail, Mattermost, hotline) hand
+  // lasso to pass on, each once per (bot, source, id): every session that
+  // loaded the server pushes the same event, and only the first is kept.
+  `
+  ALTER TABLE chat_bot_events DROP CONSTRAINT chat_bot_events_kind_check;
+  ALTER TABLE chat_bot_events ADD CONSTRAINT chat_bot_events_kind_check CHECK (kind IN
+    ('message', 'ask_answered', 'ask_expired', 'ask_dropped', 'job', 'permission', 'external'));
+  ALTER TABLE chat_bot_events ADD COLUMN source TEXT;
+  ALTER TABLE chat_bot_events ADD COLUMN external_id TEXT;
+  CREATE UNIQUE INDEX chat_bot_events_external ON chat_bot_events(bot_id, source, external_id)
+      WHERE external_id IS NOT NULL;
+  `,
   `ALTER TABLE chat_asks ADD COLUMN task_id TEXT;`,
 ]
 

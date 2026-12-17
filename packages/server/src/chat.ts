@@ -147,7 +147,8 @@ export class Chat {
       path.startsWith("/relay/") ||
       path.startsWith("/bot/v1/") ||
       path.startsWith("/hooks/jobs/") ||
-      // A webhook moved from lasso 8, at its old address.
+      // What the bot's other servers push (`/hooks/bots/<bot>`), and a job
+      // webhook moved from lasso 8 at its old address (`/hooks/bots/<bot>/<job>`).
       path.startsWith("/hooks/bots/") ||
       (path === "/mcp" && (request.headers.get("authorization") ?? "").startsWith("Bearer pb_"))
     return bot ? this.app.fetch(request) : undefined

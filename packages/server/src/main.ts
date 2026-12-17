@@ -1,6 +1,6 @@
 import { libraryActions } from "./library.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { docScope, Shares } from "./shares.ts"
+import { docScope, personOwner, Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
@@ -38,6 +38,7 @@ import {
 } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
+import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
@@ -86,7 +87,14 @@ import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
 import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
-import { startBotGateway, ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
+import {
+  chatServer,
+  readMcpFile,
+  startBotGateway,
+  ProvisionError,
+  type ProvisionSettings,
+  toolsPath,
+} from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
 import { serveTranscriptImage } from "./transcript-image.ts"
@@ -462,6 +470,10 @@ const chat: Chat = new Chat({
     ((await adminPush.kindsOf(deviceId)) === undefined ||
       (payload.ask_id !== undefined && (await pushGate?.allows(`ask:${payload.ask_id}`)) === true)),
   log: (line) => console.log(line),
+  // Only a relay in the bot's own terminal is handed its events: another
+  // Claude Code session in the bot's folder loads its .mcp.json, relay and
+  // all, but not its channel.
+  botTerminal: (name) => bots.ownTerminal(name),
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
@@ -608,6 +620,16 @@ const bots = new Bots(store, {
     })
   },
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
+  // Its relay's own address and token, which its channel servers push with.
+  pushEnv: async (bot: BotSpec): Promise<Record<string, string>> => {
+    const env = (await readMcpFile(folderOf(bot))).mcpServers?.[chatServer]?.env as
+      | Record<string, unknown>
+      | undefined
+    const url = env?.LASSO_CHAT_URL
+    const token = env?.LASSO_CHAT_TOKEN
+    if (typeof url !== "string" || typeof token !== "string") return {}
+    return { LASSO_URL: url, LASSO_BOT: bot.name, LASSO_CHANNEL_TOKEN: token }
+  },
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
   // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
   browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
@@ -1159,7 +1181,8 @@ shares.identity = (page) => {
 shares.owners = async () => {
   const current = fleet.snapshot()
   if (!current.connected) return undefined
-  const refs = new Set(bots.names().map((name) => "bot:" + name))
+  // The person owns the shares they made of pages whose agent had ended.
+  const refs = new Set([personOwner, ...bots.names().map((name) => "bot:" + name)])
   for (const t of current.terminals)
     if (t.live) {
       const owner = pageOwnerAt(current.terminals, t.address)
@@ -1290,6 +1313,8 @@ const actions: ReadonlyArray<LassoAction> = [
     actions: () => actions,
     hostname: machineName().split(".")[0] ?? "this machine",
   }),
+  // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
+  ...duetActions({ fleet: () => fleet.snapshot() }),
 ]
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)

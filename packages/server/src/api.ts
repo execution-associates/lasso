@@ -1027,6 +1027,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     args: optional(S.Array(S.String)),
     autostart: optional(S.Boolean),
     ownMcpOnly: optional(S.Boolean),
+    pushViaLasso: optional(
+      S.Boolean.annotate({
+        description:
+          "Its channel servers (mail, Mattermost, hotline) hand each event to lasso, which passes it to the bot's own session once, instead of each notifying every session that loaded it (a fork in its folder included). Lasso gives them LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN as the session starts; a server that does not read them keeps notifying. Reaches the session at its next start (restart_bot). Off unless turned on.",
+      }),
+    ),
   }
   type BotInput = Partial<BotSpec> & { name: string }
 

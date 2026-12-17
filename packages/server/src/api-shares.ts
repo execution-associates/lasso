@@ -53,7 +53,7 @@ export async function shareRoute(request: Request, shares: Shares, local: boolea
       if (!page || !id) throw Error(shareErrors.page)
       if (action === "save")
         return Response.json(
-          await shares.save(page, id, config, undefined, local, undefined, revision),
+          await shares.save(page, id, config, undefined, local, undefined, revision, true),
         )
       else if (action === "forget" && slug) await shares.forget(page, id, slug)
       else if (action === "remove") {

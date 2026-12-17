@@ -130,7 +130,14 @@ interface AskRow {
 export interface BotEventRow {
   id: number
   bot_id: string
-  kind: "message" | "ask_answered" | "ask_expired" | "ask_dropped" | "job" | "permission"
+  kind:
+    | "message"
+    | "ask_answered"
+    | "ask_expired"
+    | "ask_dropped"
+    | "job"
+    | "permission"
+    | "external"
   person_id: string | null
   device_id: string | null
   thread_id: string | null
@@ -139,7 +146,19 @@ export interface BotEventRow {
   job_id: string | null
   body: string
   count: number
+  source?: string | null
+  external_id?: string | null
   created_at: string
+}
+
+/** An event one of a bot's other MCP servers hands lasso to pass on (`POST /hooks/bots/<bot>`). */
+export interface ExternalEvent {
+  /** The server it came from, such as `gmail-channel`. */
+  source: string
+  /** The server's own id for it: the same event pushed again is kept once. */
+  id: string
+  content: string
+  meta: Record<string, string>
 }
 export interface StreamEventRow {
   id: number
@@ -147,6 +166,63 @@ export interface StreamEventRow {
   data: string
   /** False when the person no longer holds the bot the event is about. */
   visible: number
+}
+
+/**
+ * Attribute names chat's own events carry. A pushing server's meta under one
+ * of these is kept as `src_<name>`, so an outside email can never read as
+ * chat's own `is_owner` or `reply_token`.
+ */
+const RESERVED_META = new Set([
+  "event",
+  "event_id",
+  "origin",
+  "person",
+  "person_id",
+  "is_owner",
+  "message_id",
+  "sent_at",
+  "reply_token",
+  "ask_id",
+  "dedupe_key",
+  "question",
+  "choice",
+  "choice_label",
+  "other",
+  "job",
+  "job_id",
+  "count",
+  "trigger",
+  "fired_at",
+  "time_zone",
+  "owner",
+  "owner_id",
+  "watch",
+  "webhook_payloads",
+  "attachments",
+])
+const reservedMeta = (key: string): boolean =>
+  RESERVED_META.has(key) || key.startsWith("attachment")
+
+/** An external event as the channel shows it: its server's words and facts, marked with where they came from. */
+function externalEvent(e: BotEventRow): BotEvent | null {
+  let body: { content?: unknown; meta?: unknown }
+  try {
+    body = JSON.parse(e.body)
+  } catch {
+    return null
+  }
+  if (typeof body.content !== "string") return null
+  const meta: Record<string, string> = {}
+  if (typeof body.meta === "object" && body.meta !== null) {
+    for (const [key, value] of Object.entries(body.meta)) {
+      if (typeof value === "string") meta[reservedMeta(key) ? `src_${key}` : key] = cleanAttr(value)
+    }
+  }
+  meta.event = "external"
+  meta.event_id = String(e.id)
+  meta.origin = cleanAttr(e.source ?? "")
+  return { id: e.id, content: neutralizeBody(body.content), meta }
 }
 
 const MESSAGE_COLS =
@@ -1224,6 +1300,8 @@ export class Store {
         let built: BotEvent | null
         if (e.kind === "job") {
           built = await this.jobs.buildEvent(e)
+        } else if (e.kind === "external") {
+          built = externalEvent(e)
         } else {
           const who = e.person_id
             ? await this.db.get<{ name: string; owner: number }>(
@@ -1641,6 +1719,29 @@ export class Store {
     if (ask.task && this.taskAskChanged) this.db.afterCommit(this.taskAskChanged)
     await this.emit(row.person_id, row.bot_id, "ask", { ask })
     return ask
+  }
+
+  /**
+   * Queues an event one of the bot's other MCP servers pushed. Each session
+   * that loaded the server pushes the same event; the first is kept and the
+   * rest are `duplicate`, so it reaches the bot's session once.
+   */
+  async pushExternal(botId: string, event: ExternalEvent): Promise<"queued" | "duplicate"> {
+    const inserted = (
+      await this.db.run(
+        `INSERT INTO chat_bot_events (bot_id, kind, source, external_id, body, state, created_at)
+           VALUES (?, 'external', ?, ?, ?, 'queued', ?)
+           ON CONFLICT (bot_id, source, external_id) WHERE external_id IS NOT NULL DO NOTHING`,
+        botId,
+        event.source,
+        event.id,
+        JSON.stringify({ content: event.content, meta: event.meta }),
+        this.iso(),
+      )
+    ).changes
+    if (inserted === 0) return "duplicate"
+    this.wake("bot", botId)
+    return "queued"
   }
 
   private async queueAskEvent(
