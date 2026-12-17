@@ -93,7 +93,8 @@ test("agent and chat asks bump revision and clear independently", async () => {
     { address: "t7", title: "Review" },
     { question: "Ready?", task: task.id },
   )
-  const chat = new Store(store.db, { dataDir: "." })
+  let notifications = 0
+  const chat = new Store(store.db, { dataDir: ".", taskAskChanged: () => notifications++ })
   const person = await chat.addPerson("Owner"),
     bot = await chat.addBot("clem")
   await chat.grant(person.id, bot.name, true)
@@ -106,6 +107,7 @@ test("agent and chat asks bump revision and clear independently", async () => {
   await chat.askWithdraw(bot.id, { ask_id: pending.ask_id })
   expect((await store.get(task.id)).blocks).toHaveLength(0)
   expect(await store.revision()).toBe(before + 4)
+  expect(notifications).toBe(2)
 })
 test("review, history, updates and atomic pruning", async () => {
   let now = new Date("2026-11-01T12:00:00").getTime()
@@ -216,4 +218,17 @@ test("brief deliveries are quiet when empty or disabled and idempotent on replay
   await setSettings(plan.db, {}, { LASSO_PLAN_BRIEFS: "1", LASSO_PLAN_UPDATE_TIME: "14:30" })
   await sendBriefs(plan, chat, new Date("2026-12-18T14:30:00").getTime(), true)
   expect(await messages()).toHaveLength(2)
+})
+test("Plan publishes only committed revisions", async () => {
+  const published: number[] = []
+  const plan = new PlanStore(await memoryStore(), Date.now, (revision) => published.push(revision))
+  stores.push(plan)
+  await plan.task({ text: "One" }, "owner")
+  await expect(
+    plan.db.tx(async () => {
+      await plan.task({ text: "Rollback" }, "owner")
+      throw Error("rollback")
+    }),
+  ).rejects.toThrow("rollback")
+  expect(published).toEqual([await plan.revision()])
 })

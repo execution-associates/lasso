@@ -220,8 +220,7 @@ function themeStream(request: Request): Response {
   })
 }
 
-// One revision check per process covers writes from chat, agents and other
-// listeners. Fleet clients can refetch Plan even when no terminal changed.
+// Plan and linked asks publish after commit. A slow check covers other processes.
 let planRevision = 0
 let planListeners = 0
 function fleetStream(request: Request): Response {
@@ -229,7 +228,7 @@ function fleetStream(request: Request): Response {
   let stop = () => {}
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      planListeners++
+      if (++planListeners === 1) refreshPlan()
       const unwatch = fleet.watch((value) => {
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify({ ...value, planRevision })}\n\n`),
@@ -451,6 +450,7 @@ let pushGate: PushGate | undefined
 const apns = new Apns({ log: (line) => console.log(line) })
 const chat: Chat = new Chat({
   db: store,
+  taskAskChanged: refreshPlan,
   transports: { [apnsTransport]: apns },
   dataDir: stateDir(),
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
@@ -465,7 +465,7 @@ const chat: Chat = new Chat({
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
-const planStore = new PlanStore(store)
+const planStore = new PlanStore(store, Date.now, publishPlan)
 const adminPush: AdminPush = new AdminPush(chat)
 // Agents' asks (agent-asks.ts): lasso's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
@@ -477,6 +477,7 @@ let askTerminals = fleet.snapshot().terminals
 const agentAsks = new AgentAsks(store, {
   terminals: () => askTerminals,
   changed: (ask) => {
+    if (ask.task) store.afterCommit(refreshPlan)
     askDelivery?.kick()
     void chat
       .adminPersonId()
@@ -1182,23 +1183,20 @@ const placeOf = (address: string) => {
     : undefined
 }
 const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
-planRevision = await planStore.revision().catch(() => 0)
-let readingPlan = false
-setInterval(async () => {
-  if (!planListeners || readingPlan) return
-  readingPlan = true
-  try {
-    const revision = await planStore.revision()
-    if (revision > planRevision) {
-      planRevision = revision
-      fleet.refresh()
-    }
-  } catch {
-    /* Retry on the next tick if Postgres is reconnecting. */
-  } finally {
-    readingPlan = false
-  }
-}, 1000).unref()
+function publishPlan(revision: number) {
+  if (revision <= planRevision) return
+  planRevision = revision
+  if (planListeners) fleet.refresh()
+}
+function refreshPlan() {
+  if (planListeners)
+    void planStore
+      .revision()
+      .then(publishPlan)
+      .catch(() => {})
+}
+publishPlan(await planStore.revision().catch(() => 0))
+setInterval(refreshPlan, 30_000).unref()
 const actions: ReadonlyArray<LassoAction> = [
   ...planActions(planStore, (address) => {
     const labels = fleet.snapshot().terminals.find((t) => t.address === address)?.labels

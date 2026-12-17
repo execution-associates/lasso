@@ -98,6 +98,7 @@ export class PlanStore {
   constructor(
     readonly db: Db,
     readonly now = Date.now,
+    readonly changed?: (revision: number) => void,
   ) {}
   async revision() {
     return (await this.db.get<{ revision: number }>("SELECT revision FROM plan_version"))!.revision
@@ -204,7 +205,9 @@ export class PlanStore {
   private async write<T>(fn: (data: PlanData, now: number) => Promise<T>) {
     return this.db.tx(async () => {
       await this.db.run("UPDATE plan_version SET revision=revision+1")
-      return fn(await this.load(), this.now())
+      const data = await this.load()
+      this.db.afterCommit(() => this.changed?.(data.revision))
+      return fn(data, this.now())
     })
   }
   private async event(

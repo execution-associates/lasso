@@ -27,6 +27,8 @@ import { type Db, isConflict } from "./pg.ts"
 import { isZone, minuteOfDay, nextClockTime } from "./tz.ts"
 
 export interface StoreOptions {
+  /** A task-linked ask changed, after commit. */
+  taskAskChanged?: () => void
   /** The clock, in milliseconds. Tests move it. */
   now?: () => number
   /**
@@ -214,6 +216,7 @@ function toAsk(r: AskRow): Ask {
  */
 export class Store {
   private readonly now: () => number
+  private readonly taskAskChanged: (() => void) | undefined
   private readonly leaseMs: number
   private readonly askUndoMs: number
   private readonly permissionTtlMs: number
@@ -230,6 +233,7 @@ export class Store {
     readonly db: Db,
     options: StoreOptions,
   ) {
+    this.taskAskChanged = options.taskAskChanged
     this.now = options.now ?? Date.now
     this.leaseMs = options.leaseMs ?? 60_000
     this.askUndoMs = options.askUndoMs ?? 60_000
@@ -1634,6 +1638,7 @@ export class Store {
   private async announceAsk(id: string): Promise<Ask> {
     const row = (await this.askRow(id)) as AskRow
     const ask = toAsk(row)
+    if (ask.task && this.taskAskChanged) this.db.afterCommit(this.taskAskChanged)
     await this.emit(row.person_id, row.bot_id, "ask", { ask })
     return ask
   }
