@@ -21,6 +21,7 @@ import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
+import { notePlanRevision } from "./plan/client.ts"
 
 const message = (text: string, error = false) => AppMessage.Answered({ text, error })
 
@@ -894,7 +895,9 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
             clearTimeout(down)
             down = undefined
             try {
-              Queue.offerUnsafe(changes, decodeFleet(JSON.parse(event.data)))
+              const raw: unknown = JSON.parse(event.data)
+              notePlanRevision((raw as { readonly planRevision?: unknown } | null)?.planRevision)
+              Queue.offerUnsafe(changes, decodeFleet(raw))
             } catch {
               // A frame that does not decode is skipped; the next one is whole.
             }

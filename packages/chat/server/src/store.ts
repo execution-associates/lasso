@@ -27,6 +27,8 @@ import { type Db, isConflict } from "./pg.ts"
 import { isZone, minuteOfDay, nextClockTime } from "./tz.ts"
 
 export interface StoreOptions {
+  /** A task-linked ask changed, after commit. */
+  taskAskChanged?: () => void
   /** The clock, in milliseconds. Tests move it. */
   now?: () => number
   /**
@@ -100,6 +102,7 @@ export interface ConversationRow {
   bot: string
 }
 interface AskRow {
+  task_id: string | null
   id: string
   person_id: string
   bot_id: string
@@ -227,7 +230,7 @@ function externalEvent(e: BotEventRow): BotEvent | null {
 const MESSAGE_COLS =
   "seq, id, thread_id, role, text, done, state, client_id, in_reply_to, ask_id, job_id, moved_from, created_at, (SELECT b.name FROM chat_threads t JOIN chat_bots b ON b.id = t.bot_id WHERE t.id = chat_messages.thread_id) AS bot"
 const ASK_COLS =
-  "a.id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at"
+  "a.id, a.task_id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at"
 /** A relayed approval is its owner's alone: no other grant sees or answers it. */
 const ASK_VISIBLE = "(a.category <> 'permission' OR g.owner = 1)"
 
@@ -258,6 +261,7 @@ function toMessage(r: MessageRow): Message {
 
 function toAsk(r: AskRow): Ask {
   return {
+    ...(r.task_id ? { task: r.task_id } : {}),
     id: r.id,
     bot: r.bot,
     question: r.question,
@@ -290,6 +294,7 @@ function toAsk(r: AskRow): Ask {
  */
 export class Store {
   private readonly now: () => number
+  private readonly taskAskChanged: (() => void) | undefined
   private readonly leaseMs: number
   private readonly askUndoMs: number
   private readonly permissionTtlMs: number
@@ -306,6 +311,7 @@ export class Store {
     readonly db: Db,
     options: StoreOptions,
   ) {
+    this.taskAskChanged = options.taskAskChanged
     this.now = options.now ?? Date.now
     this.leaseMs = options.leaseMs ?? 60_000
     this.askUndoMs = options.askUndoMs ?? 60_000
@@ -1414,6 +1420,7 @@ export class Store {
       }
     }
     meta.ask_id = ask.id
+    if (ask.task_id) meta.task = cleanAttr(ask.task_id)
     if (ask.dedupe_key) meta.dedupe_key = cleanAttr(ask.dedupe_key)
     meta.question = cleanAttr(ask.question)
     meta.category = ask.category
@@ -1711,6 +1718,7 @@ export class Store {
   private async announceAsk(id: string): Promise<Ask> {
     const row = (await this.askRow(id)) as AskRow
     const ask = toAsk(row)
+    if (ask.task && this.taskAskChanged) this.db.afterCommit(this.taskAskChanged)
     await this.emit(row.person_id, row.bot_id, "ask", { ask })
     return ask
   }
@@ -1783,6 +1791,30 @@ export class Store {
     await this.expireAsks()
     const out = await this.tx(async () => {
       const to = await this.askAddressee(botId, req)
+      // A deduplicated ask can retain its existing task even without req.task.
+      const task =
+        req.task ??
+        (req.dedupe_key === undefined
+          ? null
+          : (
+              await this.db.get<{ task_id: string | null }>(
+                `SELECT task_id FROM chat_asks WHERE person_id=? AND bot_id=? AND dedupe_key=? AND state='open' AND category <> 'permission'`,
+                to.id,
+                botId,
+                req.dedupe_key,
+              )
+            )?.task_id)
+      if (task !== undefined && task !== null) {
+        const row = await this.db.get<{ allowed: boolean }>(
+          `SELECT NOT COALESCE((a.data->>'private')::boolean,false)
+          OR COALESCE(a.data->'seenBy' @> jsonb_build_array(b.name),false) AS allowed
+          FROM plan_tasks t LEFT JOIN plan_areas a ON a.id=t.area_id JOIN chat_bots b ON b.id=? WHERE t.id=?`,
+          botId,
+          task,
+        )
+        if (!row) throw invalid("Unknown Plan task.")
+        if (!row.allowed) throw invalid("Private area. Move the task or add the bot to seenBy.")
+      }
       const conversation = await this.conversationOf(to.id, botId)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)
@@ -1794,10 +1826,11 @@ export class Store {
       const now = this.iso()
       if (req.dedupe_key !== undefined) {
         const updated = await this.db.get<{ id: string }>(
-          `UPDATE chat_asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
+          `UPDATE chat_asks SET task_id = COALESCE(?,task_id), question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
                revision = revision + 1, updated_at = ?
              WHERE person_id = ? AND bot_id = ? AND dedupe_key = ? AND state = 'open'
                AND category <> 'permission' RETURNING id`,
+          req.task ?? null,
           question,
           req.why ?? null,
           category,
@@ -1817,8 +1850,8 @@ export class Store {
       }
       const id = newId("ask")
       await this.db.run(
-        `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+        `INSERT INTO chat_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at, task_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
         id,
         to.id,
         botId,
@@ -1832,6 +1865,7 @@ export class Store {
         deadline,
         now,
         now,
+        req.task ?? null,
       )
       const ask = await this.announceAsk(id)
       if (category === "money" || category === "people") await this.notifyAsk(to.id, botId, ask)
@@ -1882,6 +1916,7 @@ export class Store {
     )
     if (!person) throw notFound()
     if (person.owner === 1) return person
+    if (req.task !== undefined) throw invalid("Only your owner can answer a Plan ask.")
     const proven =
       req.reply_token !== undefined &&
       (await this.openMessage(req.reply_token, { botId, personId: person.id }))

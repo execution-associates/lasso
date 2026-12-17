@@ -14,6 +14,7 @@
 @import "./surfaces.css";
 @import "./docs/DocPage.css";
 @import "./docs/DocsIndex.css";
+@import "./plan/plan.css";
 
 @theme inline {
   /* Only the scale: no default palette, sizes, radii or spacing multiplier. */
@@ -326,6 +327,11 @@
 }
 
 /* A menu item: 36px, 16px at the sides. */
+/* A menu never taller than the window less its margins (menuMargin, shell/Menu.ts). */
+@utility max-h-menu {
+  max-height: calc(100dvh - 16px);
+}
+
 @utility h-menu-item {
   height: 36px;
 }
@@ -481,8 +487,6 @@
   body {
     height: 100%;
     background: var(--ink);
-    /* A sideways trackpad swipe stays lasso's (the inbox's carousel), never the browser's Back. */
-    overscroll-behavior-x: none;
   }
 
   body {

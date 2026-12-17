@@ -125,6 +125,7 @@ export const ASK_USER = {
         type: "boolean",
         description: "True only when you cannot go on at all without the answer: it sorts first.",
       },
+      task: { type: "string", description: "Plan task id waiting on this answer." },
       dedupe_key: {
         type: "string",
         description: "While an ask of yours with this key is open, asking again returns it.",

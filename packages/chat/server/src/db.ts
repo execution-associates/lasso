@@ -235,6 +235,7 @@ const steps: readonly string[] = [
   CREATE UNIQUE INDEX chat_bot_events_external ON chat_bot_events(bot_id, source, external_id)
       WHERE external_id IS NOT NULL;
   `,
+  `ALTER TABLE chat_asks ADD COLUMN task_id TEXT;`,
 ]
 
 /** Brings chat's tables up to date. Safe on every start. */

@@ -34,11 +34,24 @@ export type SettingsSection = typeof SettingsSection.Type
 export const AppRoute = Route.union({
   Home: Route.make("/"),
   Now: Route.make("/now"),
+  Plan: Route.make("/plan"),
+  PlanUpcoming: Route.make("/plan/upcoming"),
+  PlanBlocked: Route.make("/plan/blocked"),
+  PlanTasks: Route.make("/plan/tasks"),
+  /** The Tasks lens opened on one group: "none" (no area) or "route" (no bot covers it). */
+  PlanTasksOn: Route.make("/plan/tasks/:on", { params: { on: Schema.String } }),
+  PlanReview: Route.make("/plan/review"),
+  PlanArea: Route.make("/plan/area/:id", { params: { id: Schema.String } }),
+  PlanProject: Route.make("/plan/project/:id", { params: { id: Schema.String } }),
+  /** A task's own address: its project's (or area's) page, its sheet open over it. */
+  PlanTask: Route.make("/plan/task/:id", { params: { id: Schema.String } }),
   Docs: Route.make("/library"),
   Doc: Route.make("/library/:id", { params: { id: Schema.String } }),
   /** The Library's old addresses, kept so their links still parse; App.ts redirects them. */
   OldDocs: Route.make("/docs"),
   OldDoc: Route.make("/docs/:id", { params: { id: Schema.String } }),
+  /** Plan's Clients lens's old address, kept so its links still parse; App.ts redirects it to Plan. */
+  OldPlanClients: Route.make("/plan/clients"),
   Agents: Route.make("/agents"),
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
   AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
@@ -58,6 +71,27 @@ export type AppRoute = typeof AppRoute.Type
 
 export const nowRoute: AppRoute = AppRoute.Now()
 export const docsRoute: AppRoute = AppRoute.Docs()
+
+/** Plan's lenses: by area, by date, by what blocks it, every task. */
+export type PlanLens = "areas" | "upcoming" | "blocked" | "tasks"
+
+/** The Tasks lens opened on a group: "none" (no area) or "route" (in an area no bot covers). */
+export const tasksRoute = (on?: string): AppRoute =>
+  on === undefined ? AppRoute.PlanTasks() : AppRoute.PlanTasksOn({ params: { on } })
+
+export const planRoute = (lens: PlanLens = "areas"): AppRoute =>
+  lens === "tasks"
+    ? AppRoute.PlanTasks()
+    : lens === "upcoming"
+      ? AppRoute.PlanUpcoming()
+      : lens === "blocked"
+        ? AppRoute.PlanBlocked()
+        : AppRoute.Plan()
+/** The weekly review. */
+export const reviewRoute = (): AppRoute => AppRoute.PlanReview()
+export const areaRoute = (id: string): AppRoute => AppRoute.PlanArea({ params: { id } })
+export const projectRoute = (id: string): AppRoute => AppRoute.PlanProject({ params: { id } })
+export const taskRoute = (id: string): AppRoute => AppRoute.PlanTask({ params: { id } })
 export const docRoute = (id: string): AppRoute => AppRoute.Doc({ params: { id } })
 export const agentsRoute: AppRoute = AppRoute.Agents()
 export const botsRoute: AppRoute = AppRoute.Bots()
@@ -103,13 +137,18 @@ export const askRoute = (ask: {
   return botRoute(ask.bot)
 }
 
-/** Where an old `/docs` link now is, in the Library; undefined for any other route. */
-export const libraryLinkOf = (route: AppRoute): AppRoute | undefined =>
+/**
+ * Where an old link now is: `/docs` in the Library, `/plan/clients` on Plan;
+ * undefined for any other route.
+ */
+export const oldLinkOf = (route: AppRoute): AppRoute | undefined =>
   route._tag === "OldDocs"
     ? docsRoute
     : route._tag === "OldDoc"
       ? docRoute(route.params.id)
-      : undefined
+      : route._tag === "OldPlanClients"
+        ? AppRoute.Plan()
+        : undefined
 
 export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
   AppRoute.SettingsAt({ params: { section } })
@@ -117,9 +156,22 @@ export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
 /** The printed href of a route, for links. */
 export const href = (route: AppRoute): string => AppRoute.print(route)
 
+/** Whether the person is somewhere in Plan: a lens, an area, a project or a task. */
+export const inPlan = (place: Place): boolean =>
+  place.kind === "plan" ||
+  place.kind === "review" ||
+  place.kind === "area" ||
+  place.kind === "project" ||
+  place.kind === "task"
+
 /** Where the person is, as the rail and the tab bar mark it. */
 export type Place =
   | { readonly kind: "now" }
+  | { readonly kind: "plan"; readonly lens: PlanLens; readonly on?: string }
+  | { readonly kind: "review" }
+  | { readonly kind: "area"; readonly id: string }
+  | { readonly kind: "project"; readonly id: string }
+  | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "docs" }
   | { readonly kind: "doc"; readonly id: string }
   | { readonly kind: "agents" }
@@ -131,6 +183,26 @@ export type Place =
 
 export const placeOf = (route: AppRoute): Place => {
   switch (route._tag) {
+    case "Plan":
+      return { kind: "plan", lens: "areas" }
+    case "PlanUpcoming":
+      return { kind: "plan", lens: "upcoming" }
+    case "PlanBlocked":
+      return { kind: "plan", lens: "blocked" }
+    case "OldPlanClients":
+      return { kind: "plan", lens: "areas" }
+    case "PlanTasks":
+      return { kind: "plan", lens: "tasks" }
+    case "PlanTasksOn":
+      return { kind: "plan", lens: "tasks", on: route.params.on }
+    case "PlanReview":
+      return { kind: "review" }
+    case "PlanArea":
+      return { kind: "area", id: route.params.id }
+    case "PlanProject":
+      return { kind: "project", id: route.params.id }
+    case "PlanTask":
+      return { kind: "task", id: route.params.id }
     case "Docs":
     case "OldDocs":
       return { kind: "docs" }

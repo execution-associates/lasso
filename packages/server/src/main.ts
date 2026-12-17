@@ -38,6 +38,7 @@ import {
 } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
+import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
@@ -67,6 +68,7 @@ import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
 import { refusedRoute, serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import {
+  planScheduleSettings,
   pageQuietMs,
   serverSettings,
   setSettings,
@@ -106,6 +108,9 @@ import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { DocStore } from "./docs.ts"
 import { ownerAccess } from "./doc-access.ts"
+import { sendBriefs } from "./plan-schedule.ts"
+import { PlanStore } from "./plan.ts"
+import { planActions } from "./api-plan.ts"
 import { docActions } from "./api-docs.ts"
 import { DocSockets, type DocSocketData } from "./docs-socket.ts"
 import { PageState } from "./page-state.ts"
@@ -223,16 +228,24 @@ function themeStream(request: Request): Response {
   })
 }
 
+// Plan and linked asks publish after commit. A slow check covers other processes.
+let planRevision = 0
+let planListeners = 0
 function fleetStream(request: Request): Response {
   const encoder = new TextEncoder()
   let stop = () => {}
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
+      if (++planListeners === 1) refreshPlan()
       const unwatch = fleet.watch((value) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`))
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ ...value, planRevision })}\n\n`),
+        )
       })
       const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 8000)
       stop = () => {
+        stop = () => {}
+        planListeners--
         unwatch()
         clearInterval(beat)
       }
@@ -445,6 +458,7 @@ let pushGate: PushGate | undefined
 const apns = new Apns({ log: (line) => console.log(line) })
 const chat: Chat = new Chat({
   db: store,
+  taskAskChanged: refreshPlan,
   transports: { [apnsTransport]: apns },
   dataDir: stateDir(),
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
@@ -463,6 +477,7 @@ const chat: Chat = new Chat({
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
+const planStore = new PlanStore(store, Date.now, publishPlan)
 const adminPush: AdminPush = new AdminPush(chat)
 // Agents' asks (agent-asks.ts): lasso's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
@@ -474,6 +489,7 @@ let askTerminals = fleet.snapshot().terminals
 const agentAsks = new AgentAsks(store, {
   terminals: () => askTerminals,
   changed: (ask) => {
+    if (ask.task) store.afterCommit(refreshPlan)
     askDelivery?.kick()
     void chat
       .adminPersonId()
@@ -688,6 +704,7 @@ const sharingReady = Promise.withResolvers<void>()
 let durable: DurableWork | undefined
 const durableStarting = runsLoops
   ? startDurable({
+      brief: (at, updates) => sendBriefs(planStore, chat, at, updates),
       share: async (job, text) => {
         await sharingReady.promise
         await shares.step(job, text)
@@ -699,6 +716,7 @@ const durableStarting = runsLoops
     })
       .then((work) => {
         durable = work
+        syncBriefSchedules(work)
         chat.store.jobs.dispatch = work.dispatch
         chat.store.jobs.watcher = work.watch
         chat.store.jobs.runEnded = work.ended
@@ -709,9 +727,15 @@ const durableStarting = runsLoops
         return undefined
       })
   : Promise.resolve(undefined)
+function syncBriefSchedules(work: DurableWork) {
+  void planScheduleSettings(store)
+    .then((s) => work.scheduleBriefs(s.weekday, s.friday, s.timeZone))
+    .catch((error: unknown) => console.log(`plan brief schedule: ${error}`))
+}
 setInterval(() => {
   if (!runner.held()) return
   if (durable) {
+    syncBriefSchedules(durable)
     // The schedule follows the setting, which any lasso on the database may change.
     const work = durable
     void claudeUpdates
@@ -1182,7 +1206,29 @@ const placeOf = (address: string) => {
     : undefined
 }
 const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
+function publishPlan(revision: number) {
+  if (revision <= planRevision) return
+  planRevision = revision
+  if (planListeners) fleet.refresh()
+}
+function refreshPlan() {
+  if (planListeners)
+    void planStore
+      .revision()
+      .then(publishPlan)
+      .catch(() => {})
+}
+publishPlan(await planStore.revision().catch(() => 0))
+setInterval(refreshPlan, 30_000).unref()
 const actions: ReadonlyArray<LassoAction> = [
+  ...planActions(
+    planStore,
+    (address) => {
+      const labels = fleet.snapshot().terminals.find((t) => t.address === address)?.labels
+      return labels?.["lasso.repo"] ?? labels?.["lasso.project"]
+    },
+    gateway,
+  ),
   ...lassoActions(deps),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
@@ -1267,6 +1313,8 @@ const actions: ReadonlyArray<LassoAction> = [
     actions: () => actions,
     hostname: machineName().split(".")[0] ?? "this machine",
   }),
+  // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
+  ...duetActions({ fleet: () => fleet.snapshot() }),
 ]
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)

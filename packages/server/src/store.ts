@@ -36,8 +36,9 @@ export const databaseUrl = (): string | undefined =>
 
 /** Applies lasso's and chat's migrations. */
 export async function migrateAll(db: Db): Promise<void> {
-  await migrateLasso(db)
+  // Plan attaches a trigger to chat_asks once both ask tables exist.
   await migrateChat(db)
+  await migrateLasso(db)
 }
 
 /**

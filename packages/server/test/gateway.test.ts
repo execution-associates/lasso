@@ -248,6 +248,15 @@ test("listener roles and bot token precedence", async () => {
     )
   const bot = { authorization: `Bearer ${token}`, "X-Lasso-Terminal": "t4" }
   expect(who("local")).toEqual(owner)
+  expect(who("access", { "X-Lasso-Client": "Duet" })).toEqual({
+    ...owner,
+    access: true,
+    client: "Duet",
+  })
+  expect(who("local", { ...bot, "X-Lasso-Client": "Duet" })).toEqual({
+    ...owner,
+    principal: "bot:j",
+  })
   expect(who("local", { "X-Lasso-Terminal": "h/t7" })?.principal).toBe("agent:h/t7")
   expect(who("local", bot)?.principal).toBe("bot:j")
   expect(who("bots", bot)?.principal).toBe("bot:j")

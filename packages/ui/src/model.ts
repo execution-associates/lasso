@@ -9,6 +9,9 @@ import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
 import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
+import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
+import { Availability } from "./domain/world.ts"
+import { TaskChange } from "./plan/client.ts"
 
 /**
  * An action held for the few seconds its Undo shows, then sent. Until then
@@ -30,6 +33,16 @@ export const Notice = Schema.Struct({
   open: Schema.NullOr(Schema.String),
   /** A dropped ask its Undo brings back, while chat still lets it. */
   reopen: Schema.optionalKey(Schema.String),
+  /** A rhythm whose hit today its Undo takes back. */
+  unlog: Schema.optionalKey(Schema.String),
+  /** A past day's hit just marked (`on`) or taken back: its Undo marks it back the other way. */
+  rehit: Schema.optionalKey(
+    Schema.Struct({ id: Schema.String, day: Schema.String, on: Schema.Boolean }),
+  ),
+  /** Tasks just changed from a row, its menu or the bar of picked ones: each one's change back. */
+  restoreTasks: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChange })),
+  ),
   /** A deleted theme its Undo writes back, and the light and dark picks it had. */
   restoreTheme: Schema.optionalKey(
     Schema.Struct({ theme: ThemeDef, light: Schema.String, dark: Schema.String }),
@@ -93,6 +106,38 @@ export const ChatFile = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 })
 export type ChatFile = typeof ChatFile.Type
+
+/** The tasks picked on the page, to act on together, and the one a shift-click ranges from. */
+export const TaskPicks = Schema.Struct({
+  ids: Schema.Array(Schema.String),
+  anchor: Schema.NullOr(Schema.String),
+})
+
+/**
+ * A small dialog about tasks: a message about one, to the bot or agent
+ * carrying it or to Duet; or a due day picked for one or several.
+ */
+export const TaskDialog = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("message"),
+    task: Schema.String,
+    /** What it is about, when that is not a task (a rhythm's name). */
+    about: Schema.optionalKey(Schema.String),
+    /** Duet, or the terminal of the bot or agent carrying it. */
+    to: Schema.Literals(["duet", "terminal"]),
+    address: Schema.String,
+    label: Schema.String,
+    text: Schema.String,
+    sending: Schema.Boolean,
+    problem: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("due"),
+    ids: Schema.Array(Schema.String),
+    day: Schema.String,
+  }),
+])
+export type TaskDialog = typeof TaskDialog.Type
 
 /** Where an ask a notification opened shows: Now's carousel (a phone) or the Inbox's (a desk). */
 export const OpenAsk = Schema.Struct({
@@ -357,8 +402,25 @@ export const AppModel = Schema.Struct({
   /** The themes this page saved lately, as files: their echo from the folder is not news. */
   themeEchoes: Schema.Array(Schema.String),
   importProblems: Schema.Array(Schema.String),
+  /** Plan's snapshot, every lens cut from it; null until read. */
+  plan: Schema.NullOr(PlanSnapshot),
+  /** Whether lasso answers for Plan: unknown until it does, absent on one with no /api/plan. */
+  planState: Availability,
+  /** What Now draws below the asks: the work only the person can do, what is slipping. */
+  needsMe: Schema.NullOr(NeedsMe),
+  /** The task whose sheet is open over the page, by id. */
+  sheet: Schema.NullOr(Schema.String),
+  /** The New task box (⌘E): open or not, the text it opened with, and `n` for a fresh one each time. */
+  capture: Schema.Struct({ open: Schema.Boolean, text: Schema.String, n: Schema.Number }),
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
+  /** Tasks picked on the page on screen. */
+  taskPicks: TaskPicks,
+  /** Tasks whose ring was just pressed: drawn done for a moment before lasso is told. */
+  completing: Schema.Array(Schema.String),
+  taskDialog: Schema.NullOr(TaskDialog),
+  /** A rhythm's Edit… chosen from its menu: Plan opens its form in place, then says so. */
+  rhythmEdit: Schema.NullOr(Schema.Struct({ id: Schema.String, n: Schema.Number })),
 })
 export type AppModel = typeof AppModel.Type
 

@@ -1,4 +1,5 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
+import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "@effect/ui"
 import { Menu, MenuEvents } from "@effect/ui-kit"
 import { AnswerPastes } from "../now/answerFiles.ts"
@@ -45,6 +46,8 @@ const appearance = Effect.gen(function* () {
     .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
     .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
     .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
+    .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+    .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
   if (s.pending.some((run) => run.command.name === RenderTexture.name))
     s.resolve(RenderTexture, Component.noop)
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))

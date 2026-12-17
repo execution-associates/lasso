@@ -267,6 +267,62 @@ const steps: readonly string[] = [
   CREATE INDEX library_pages_by_time ON library_pages(opened_at);`,
   // A bot whose channel servers push through lasso (bots.ts, `pushViaLasso`).
   `ALTER TABLE bots ADD COLUMN push_via_lasso BIGINT NOT NULL DEFAULT 0;`,
+  // Plan stores each wire record without its derived fields. Generated keys
+  // enforce references while leaving notes, aliases and wait details together.
+  `CREATE TABLE plan_areas (id TEXT PRIMARY KEY, data JSONB NOT NULL);
+  CREATE TABLE plan_projects (id TEXT PRIMARY KEY, data JSONB NOT NULL,
+    area_id TEXT GENERATED ALWAYS AS (data->>'areaId') STORED NOT NULL REFERENCES plan_areas);
+  CREATE TABLE plan_milestones (id TEXT PRIMARY KEY, data JSONB NOT NULL,
+    project_id TEXT GENERATED ALWAYS AS (data->>'projectId') STORED NOT NULL REFERENCES plan_projects);
+  CREATE TABLE plan_tasks (id TEXT PRIMARY KEY, data JSONB NOT NULL,
+    area_id TEXT GENERATED ALWAYS AS (data->>'areaId') STORED REFERENCES plan_areas,
+    project_id TEXT GENERATED ALWAYS AS (data->>'projectId') STORED REFERENCES plan_projects,
+    milestone_id TEXT GENERATED ALWAYS AS (data->>'milestoneId') STORED REFERENCES plan_milestones,
+    series TEXT NOT NULL);
+  CREATE UNIQUE INDEX plan_one_open_copy ON plan_tasks(series) WHERE data->>'status' IN ('todo','in_progress');
+  CREATE TABLE plan_task_after (task_id TEXT REFERENCES plan_tasks, predecessor TEXT REFERENCES plan_tasks,
+    PRIMARY KEY(task_id,predecessor), CHECK(task_id <> predecessor));
+  CREATE TABLE plan_task_events (seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES plan_tasks, field TEXT NOT NULL, old_value JSONB, new_value JSONB,
+    at BIGINT NOT NULL, actor TEXT NOT NULL);
+  CREATE INDEX plan_history ON plan_task_events(task_id, seq);
+  CREATE TABLE plan_updates (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES plan_projects,
+    data JSONB NOT NULL, at BIGINT NOT NULL);
+  CREATE TABLE plan_briefs (bot TEXT PRIMARY KEY, at BIGINT NOT NULL, seq BIGINT NOT NULL);
+  CREATE TABLE plan_version (singleton BOOLEAN PRIMARY KEY CHECK(singleton), revision BIGINT NOT NULL);
+  INSERT INTO plan_version VALUES (true,0);
+  ALTER TABLE agent_asks ADD COLUMN task_id TEXT REFERENCES plan_tasks;
+  ALTER TABLE chat_asks ADD FOREIGN KEY (task_id) REFERENCES plan_tasks;
+  CREATE FUNCTION plan_ask_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF NEW.task_id IS NOT NULL OR OLD.task_id IS NOT NULL THEN
+      UPDATE plan_version SET revision = revision + 1;
+    END IF;
+    RETURN NULL;
+  END; $$;
+  CREATE TRIGGER agent_plan AFTER INSERT OR UPDATE OF state,task_id,question OR DELETE ON agent_asks
+    FOR EACH ROW EXECUTE FUNCTION plan_ask_changed();
+  CREATE TRIGGER chat_plan AFTER INSERT OR UPDATE OF state,task_id,question OR DELETE ON chat_asks
+    FOR EACH ROW EXECUTE FUNCTION plan_ask_changed();`,
+  `ALTER TABLE plan_version ADD COLUMN reviewed_at BIGINT;
+   ALTER TABLE plan_updates ADD COLUMN seq BIGINT GENERATED ALWAYS AS IDENTITY;
+   CREATE INDEX plan_updates_latest ON plan_updates(project_id,at DESC,seq DESC);`,
+  `ALTER TABLE plan_briefs ADD COLUMN marks JSONB NOT NULL DEFAULT '{}';
+   ALTER TABLE plan_briefs ADD COLUMN blocked JSONB NOT NULL DEFAULT '[]';`,
+  `INSERT INTO plan_areas(id,data)
+   SELECT 'personal', jsonb_build_object('id','personal','name','Personal','lead','you',
+     'private',true,'seenBy','[]'::jsonb,'aliases','[]'::jsonb,'repos','[]'::jsonb,
+     'createdAt',(extract(epoch from now())*1000)::bigint,'position',count(*),'archived',false)
+   FROM plan_areas HAVING count(*) FILTER (WHERE lower(trim(data->>'name'))='personal')=0
+   ON CONFLICT DO NOTHING;`,
+  `CREATE TABLE plan_reminder_runs (id TEXT PRIMARY KEY, expires BIGINT NOT NULL, added INTEGER NOT NULL, areas JSONB NOT NULL);
+   ALTER TABLE plan_tasks ADD COLUMN reminder_id TEXT UNIQUE, ADD COLUMN import_run TEXT REFERENCES plan_reminder_runs;`,
+  `CREATE TABLE plan_rhythms (id TEXT PRIMARY KEY, data JSONB NOT NULL,
+    area_id TEXT GENERATED ALWAYS AS (data->>'areaId') STORED REFERENCES plan_areas);
+   CREATE TABLE plan_rhythm_hits (data JSONB NOT NULL,
+    rhythm_id TEXT GENERATED ALWAYS AS (data->>'rhythmId') STORED REFERENCES plan_rhythms,
+    day TEXT GENERATED ALWAYS AS (data->>'day') STORED,
+    PRIMARY KEY (rhythm_id,day));`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

@@ -95,7 +95,14 @@ export const ModelsSection = Html.component({
       }),
       ClaudeApiPanel(h, { props: {}, onEmit: { Noticed: relay.Noticed } }),
       ProfilesSection(h, { props: { providers }, onEmit: relay }),
-      SubagentsPanel(h, { props: { models, chains }, onEmit: relay }),
+      SubagentsPanel(h, {
+        props: {
+          models,
+          chains,
+          providers: providers.filter((p) => p.api !== "subscription").map((p) => p.name),
+        },
+        onEmit: relay,
+      }),
       model.fallbacks === null
         ? Panel(
             h,

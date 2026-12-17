@@ -1,4 +1,5 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
+import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "@effect/ui"
 import { AnswerPastes } from "../now/answerFiles.ts"
 import { PaintChrome } from "./chrome.ts"
@@ -71,6 +72,8 @@ const scene = (asks = examples, route = nowRoute) =>
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
+      .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+      .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).

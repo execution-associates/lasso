@@ -21,6 +21,8 @@ import { UsageProvider } from "./domain/world.ts"
 import { Appearance, ChatFile } from "./model.ts"
 import { AppRoute } from "./routes.ts"
 import { AnswerFileEvent } from "./now/answerFiles.ts"
+import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
+import { TaskChange } from "./plan/client.ts"
 
 const SeenMarks = Schema.Record(Schema.String, Schema.Number)
 const Kind = Schema.Literals(["git", "scratch", "terminal"])
@@ -71,6 +73,63 @@ export const AppMessage = UiSchema.TaggedEnum({
   SettingsChanged: {
     what: Schema.Literals(["models", "providers", "machines", "projects", "usage", "calendar"]),
   },
+
+  // Plan.
+  LoadedPlan: { plan: PlanSnapshot },
+  FailedPlan: { status: Schema.Number, reason: Schema.String },
+  LoadedNeedsMe: { needsMe: NeedsMe },
+  /** The fleet stream carried a new plan revision: read Plan again if it moved. */
+  ChangedPlanRevision: { revision: Schema.Number },
+  /** A task's sheet, over the page on screen; closed again. */
+  OpenedTask: { id: Schema.String },
+  ClosedTask: {},
+  /** The New task box (⌘E, + › New task, ⌘K's last row), with what was typed. */
+  OpenedCapture: { text: Schema.String },
+  ClosedCapture: {},
+  /** A change to a task from a row, a card or its sheet, on its way to lasso. */
+  ChangedTask: { id: Schema.String, change: TaskChange },
+  /** A task's ring, pressed: drawn done at once, told to lasso a moment later (pressed again, kept open). */
+  CompletedTask: { id: Schema.String },
+  /** The moment after a ring was pressed: now lasso hears it. */
+  SettledTask: { id: Schema.String },
+  /** One change to several tasks at once (the bar of picked ones, a selection's menu). */
+  ChangedTasks: { ids: Schema.Array(Schema.String), change: TaskChange },
+  /** Lasso took a change to tasks: its words, and each task's change back for Undo. */
+  WroteTasks: {
+    said: Schema.String,
+    restore: Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChange })),
+  },
+  /** The tasks picked on the page, after a pick box, x, a shift- or ⌘-click, Esc or Clear. */
+  PickedTasks: { ids: Schema.Array(Schema.String), anchor: Schema.NullOr(Schema.String) },
+  /** A task row's right click or long press: its menu, or the picked ones' when it is one of them. */
+  OpenedTaskMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** A button of the bar of picked ones that opens a list: status, due, area or bot. */
+  OpenedPicksMenu: { page: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** The task dialog's text, its due day, sent, or closed. */
+  EditedTaskDialog: { text: Schema.String },
+  SubmittedTaskDialog: {},
+  ClosedTaskDialog: {},
+  SentTaskMessage: { said: Schema.String },
+  FailedTaskMessage: { reason: Schema.String },
+  /**
+   * A rhythm's open circle, clicked: today's hit logged, or taken back with
+   * `undo`; with `day`, a past day's, from its strip or its menu.
+   */
+  LoggedRhythm: { id: Schema.String, undo: Schema.Boolean, day: Schema.optionalKey(Schema.String) },
+  /** Lasso took a hit: what it said, with an Undo (always for a past day; today's only when logged). */
+  LoggedHit: {
+    id: Schema.String,
+    undo: Schema.Boolean,
+    said: Schema.String,
+    day: Schema.optionalKey(Schema.String),
+  },
+  /** A rhythm row's right click, long press or ⋯: its menu, at that point. */
+  OpenedRhythmMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** Plan opened the Edit… a rhythm's menu asked for. */
+  StartedEditRhythm: {},
+  /** Lasso took a write to Plan: what it said, and read Plan again. */
+  WrotePlan: { said: Schema.String },
+  FailedPlanWrite: { reason: Schema.String },
 
   // The server, read.
   ChangedFleet: { fleet: Fleet },
