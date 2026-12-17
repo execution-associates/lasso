@@ -174,3 +174,37 @@ test("rolling pace, scope creep, projection thresholds and chains", () => {
   d.tasks.splice(10, 9)
   expect(derive(d, at).snapshot.projects[0]!.pace.onPaceFor).toBeNull()
 })
+
+test("a dated task inherits a late upstream dependency across projects", () => {
+  const d = data(
+    task("source", { projectId: null, due: plus(today, -2), touchedAt: now }),
+    task("middle", { after: ["source"], touchedAt: now }),
+    task("deliver", { after: ["middle"], due: plus(today, 4), touchedAt: now }),
+  )
+  const result = derive(d, now, { areaId: "a", projectId: "p" })
+  expect(result.snapshot.projects[0]?.health).toMatchObject({
+    mark: "at_risk",
+    reason: expect.stringContaining("source"),
+  })
+  expect(result.snapshot.projects[0]?.pace.heldUpBy?.taskId).toBe("source")
+  expect(result.slips[0]?.id).toBe("deliver")
+})
+
+test("pace at both thresholds projects, faster growth never converges", () => {
+  const d = data(
+    ...Array.from({ length: 6 }, (_, i) =>
+      task(String(i), { createdAt: now - 20 * dayMs, status: "done", closedAt: now - dayMs }),
+    ),
+    task("one", { createdAt: now - 20 * dayMs }),
+    task("two", { createdAt: now - 20 * dayMs, after: ["one"] }),
+    task("three", { createdAt: now - 20 * dayMs }),
+  )
+  d.projects[0] = { ...d.projects[0]!, createdAt: now - 21 * dayMs }
+  expect(derive(d, now).snapshot.projects[0]?.pace).toMatchObject({
+    projected: true,
+    perWeek: 1.5,
+    growthPerWeek: 2.25,
+    ifGrows: "never",
+    heldUpBy: null,
+  })
+})
