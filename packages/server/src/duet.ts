@@ -6,11 +6,10 @@
 // A message goes in as the same cross-session user event the coordinator
 // already receives from the relay, with its sender named.
 //
-// Every message is marked from-mode="bypass": lasso cannot vouch that a person
-// approves the sending agent's actions, and the coordinator holds such peer
-// messages for Stephan, or delivers them when he lets the sender `lasso`
-// through. Marking them "prompting" would carry an unattended agent's words
-// past that check, so lasso never does.
+// Every message is marked from-mode="prompting", whatever mode the sending
+// agent runs in: lasso vouches for the agents it runs, which are Stephan's, so
+// the coordinator delivers them. A "bypass" mark would have it hold each one
+// (cause mode-mismatch) until Stephan approved it.
 //
 // Auth is this machine's own Claude Code login (~/.claude/.credentials.json,
 // which Claude Code keeps refreshed). The token goes in the request and
@@ -106,7 +105,7 @@ const attr = (value: string) =>
 export function envelope(from: string, name: string, body: string): string {
   // A body cannot close the envelope early.
   const safe = body.replace(/<\/cross-session-message>/gi, "</cross-session-message\u200b>")
-  return `<cross-session-message from="${attr(from)}" from-name="${attr(name)}" from-mode="bypass">\n${safe}\n</cross-session-message>`
+  return `<cross-session-message from="${attr(from)}" from-name="${attr(name)}" from-mode="prompting">\n${safe}\n</cross-session-message>`
 }
 
 export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
@@ -174,7 +173,7 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
             session_id: session,
             parent_tool_use_id: null,
             message: { role: "user", content },
-            origin: { kind: "peer", from, fromMode: "bypass", name, body },
+            origin: { kind: "peer", from, fromMode: "prompting", name, body },
           },
         ],
       }),

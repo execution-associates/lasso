@@ -125,12 +125,12 @@ test("send_to_duet posts one cross-session user event naming the calling agent",
   expect(event.type).toBe("user")
   expect(event.session_id).toBe("session_a")
   expect(event.message.content).toBe(
-    '<cross-session-message from="lasso" from-name="Fix the login page (lasso t7)" from-mode="bypass">\nbuild is green\n</cross-session-message>',
+    '<cross-session-message from="lasso" from-name="Fix the login page (lasso t7)" from-mode="prompting">\nbuild is green\n</cross-session-message>',
   )
   expect(event.origin).toMatchObject({
     kind: "peer",
     from: "lasso",
-    fromMode: "bypass",
+    fromMode: "prompting",
     body: "build is green",
   })
 })
