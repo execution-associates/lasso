@@ -1,5 +1,6 @@
 import {
   planRules as rules,
+  leadYou,
   type Area,
   type Block,
   type Counts,
@@ -26,7 +27,62 @@ export interface PlanData {
   updates?: ProjectUpdate[]
   lastReviewedAt?: number | null
   changes?: Change[]
+  privateBlocks?: Map<string, Block[]>
   revision: number
+}
+export const planOwner = (actor: string) =>
+  actor === "owner" || actor === "admin" || actor === "Duet"
+
+// Scope the input, before resolving names, calculating health, replaying pace or
+// ranking slips. Only the status of an open, hidden predecessor crosses the boundary.
+export function visiblePlan(data: PlanData, actor: string): PlanData {
+  if (planOwner(actor)) return data
+  const areas = data.areas.filter(
+    (a) => !a.private || (actor.startsWith("bot:") && a.seenBy.includes(actor.slice(4))),
+  )
+  const areaIds = new Set(areas.map((a) => a.id))
+  const projects = data.projects.filter((p) => areaIds.has(p.areaId))
+  const projectIds = new Set(projects.map((p) => p.id))
+  const visible = (t: Task) => !t.areaId || areaIds.has(t.areaId)
+  const assigned = (t: Task) => actor.startsWith("agent:") && t.agent === actor.slice(6)
+  const hidden = new Map(
+    data.tasks.filter((t) => !visible(t) && !assigned(t)).map((t) => [t.id, t]),
+  )
+  const privateBlocks = new Map<string, Block[]>()
+  const tasks = data.tasks
+    .filter((t) => !hidden.has(t.id))
+    .map((t) => {
+      const after = t.after.filter((id) => {
+        const parent = hidden.get(id)
+        if (!parent) return true
+        if (open(parent)) {
+          const blocks = privateBlocks.get(t.id) ?? []
+          blocks.push({
+            kind: "task",
+            taskId: "",
+            title: "a private task",
+            status: parent.status,
+            private: true,
+          })
+          privateBlocks.set(t.id, blocks)
+        }
+        return false
+      })
+      return visible(t)
+        ? { ...t, after }
+        : { ...t, after, areaId: null, projectId: null, milestoneId: null }
+    })
+  return {
+    ...data,
+    areas,
+    projects,
+    tasks,
+    privateBlocks,
+    milestones: data.milestones.filter((m) => projectIds.has(m.projectId)),
+    asks: data.asks.filter((a) => !hidden.has(a.taskId)),
+    updates: (data.updates ?? []).filter((u) => projectIds.has(u.projectId)),
+    changes: (data.changes ?? []).filter((c) => !hidden.has(c.id)),
+  }
 }
 export const rank = { off_track: 0, at_risk: 1, quiet: 2, on_track: 3, delivered: 4 }
 export const priority = (a: Task, b: Task) =>
@@ -74,15 +130,18 @@ export function derive(
       if (open(t)) {
         for (const { taskId, ...ask } of asks) if (taskId === t.id) blocks.push(ask)
         if (t.outside) blocks.push({ kind: "outside", ...t.outside })
+        blocks.push(...(data.privateBlocks?.get(t.id) ?? []))
         for (const id of t.after) {
           const parent = byId.get(id)
           if (parent && open(parent))
             blocks.push({ kind: "task", taskId: id, title: parent.title, status: parent.status })
         }
       }
+      const carriedBy = t.owner ?? p?.lead ?? a?.lead ?? null
       return {
         ...t,
-        carriedBy: t.owner ?? p?.lead ?? a?.lead ?? null,
+        carriedBy,
+        yours: t.me || carriedBy === leadYou,
         carriedHow: t.owner ? "named" : p?.lead ? "project" : a?.lead ? "area" : null,
         blocks,
         blocking,
@@ -132,7 +191,10 @@ export function derive(
   const includes = (t: Pick<Task, "projectId" | "areaId">) =>
     t.projectId
       ? ids.has(t.projectId)
-      : !clientOnly && !at?.projectId && (!at?.areaId || t.areaId === at.areaId)
+      : (!t.areaId || areaById.has(t.areaId)) &&
+        !clientOnly &&
+        !at?.projectId &&
+        (!at?.areaId || t.areaId === at.areaId)
   const selected = views.filter(includes)
   const history = trends(data, today, includes)
   // Keep severity and age separate from the sentence that explains the mark.
@@ -182,7 +244,7 @@ export function derive(
   const activeMilestones = milestones.filter((m) =>
     included.some((p) => p.id === m.projectId && p.state === "active"),
   )
-  const onTrack: Health = { mark: "on_track", reason: "No late work or stalled waits." }
+  const onTrack: Health = { mark: "on_track", reason: "No late tasks or stalled waits." }
   function health(rows: readonly TaskView[], issues: readonly Slip[], created: number): Health {
     const worst = issues.toSorted(worstFirst)[0]
     if (worst) return { mark: worst.mark, reason: `${worst.title} · ${worst.reason}` }
@@ -311,17 +373,29 @@ export function derive(
 }
 export function needsMe({ snapshot, slips }: ReturnType<typeof derive>): NeedsMe {
   const { today, tasks, totals } = snapshot
+  const onlyYou = tasks
+    .filter(
+      (t) =>
+        open(t) &&
+        t.yours &&
+        ((t.due && t.due <= today) || (t.starred && (!t.due || t.due <= plus(today, 6)))),
+    )
+    .toSorted(
+      (a, b) =>
+        (a.due ?? "z").localeCompare(b.due ?? "z") ||
+        Number(b.starred) - Number(a.starred) ||
+        Number(b.status === "in_progress") - Number(a.status === "in_progress") ||
+        a.createdAt - b.createdAt,
+    )
+  const onPlate = new Set(onlyYou.map((t) => t.id))
   return {
     asks: tasks.flatMap((task) =>
       task.blocks.flatMap((b) => (b.kind === "you" ? [{ askId: b.askId, task }] : [])),
     ),
-    onlyYou: tasks.filter(
-      (t) =>
-        open(t) &&
-        t.me &&
-        ((t.due && t.due <= today) || (t.starred && (!t.due || t.due <= plus(today, 6)))),
-    ),
-    slipping: slips.slice(0, rules.slippingRows),
+    onlyYou,
+    slipping: slips
+      .filter((s) => s.bot !== leadYou && !onPlate.has(s.id))
+      .slice(0, rules.slippingRows),
     rest: totals,
   }
 }

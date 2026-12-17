@@ -39,6 +39,8 @@ function data(...tasks: Task[]): PlanData {
       {
         id: "a",
         name: "Agency",
+        private: false,
+        seenBy: [],
         aliases: ["EXA"],
         lead: "aBot",
         repos: [],
@@ -231,4 +233,19 @@ test("day words inside a title survive while marked and trailing dates are captu
     due: "2026-12-18",
     starred: true,
   })
+})
+
+test("Only you orders by due day and keeps your late tasks out of Now’s five slips", () => {
+  const result = needsMe(
+    derive(
+      data(
+        task("late", { owner: "you", due: plus(today, -1) }),
+        task("starred", { me: true, due: today, starred: true }),
+        task("bot", { due: plus(today, -2) }),
+      ),
+      now,
+    ),
+  )
+  expect(result.onlyYou.map((t) => t.id)).toEqual(["late", "starred"])
+  expect(result.slipping.map((s) => s.id)).toEqual(["bot"])
 })

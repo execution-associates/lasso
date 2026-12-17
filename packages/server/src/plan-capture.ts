@@ -158,6 +158,7 @@ export function locate(
         areaNames(a).some((n) => (q ? normalize(n) === normalize(q) : contains(title, n))),
     )
     // What was said must be sure or refused; a title's words only place it when one matches.
+    if (!q && candidates.length > 1) return { areaId: null, projectId: null }
     area = q
       ? unique(candidates, (a) => a.name)
       : candidates.length === 1
@@ -176,7 +177,7 @@ export function locate(
         }),
         label,
       )
-    if (q && !area && !project) throw new ActionError(`No matching area or project: ${q}`)
+    if (q && !area && !project) throw new ActionError(`No matching area or project: ${q}`, 404)
   }
   if (!project && title) {
     const scope = active.filter((p) => !area || p.areaId === area.id)

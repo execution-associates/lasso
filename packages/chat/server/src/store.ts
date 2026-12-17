@@ -1688,11 +1688,30 @@ export class Store {
     await this.expireAsks()
     const out = await this.tx(async () => {
       const to = await this.askAddressee(botId, req)
-      if (
-        req.task !== undefined &&
-        !(await this.db.get("SELECT id FROM plan_tasks WHERE id = ?", req.task))
-      )
-        throw invalid("Unknown Plan task.")
+      // A deduplicated ask can retain its existing task even without req.task.
+      const task =
+        req.task ??
+        (req.dedupe_key === undefined
+          ? null
+          : (
+              await this.db.get<{ task_id: string | null }>(
+                `SELECT task_id FROM chat_asks WHERE person_id=? AND bot_id=? AND dedupe_key=? AND state='open' AND category <> 'permission'`,
+                to.id,
+                botId,
+                req.dedupe_key,
+              )
+            )?.task_id)
+      if (task !== undefined && task !== null) {
+        const row = await this.db.get<{ allowed: boolean }>(
+          `SELECT NOT COALESCE((a.data->>'private')::boolean,false)
+          OR COALESCE(a.data->'seenBy' @> jsonb_build_array(b.name),false) AS allowed
+          FROM plan_tasks t LEFT JOIN plan_areas a ON a.id=t.area_id JOIN chat_bots b ON b.id=? WHERE t.id=?`,
+          botId,
+          task,
+        )
+        if (!row) throw invalid("Unknown Plan task.")
+        if (!row.allowed) throw invalid("Private area. Move the task or add the bot to seenBy.")
+      }
       const conversation = await this.conversationOf(to.id, botId)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)

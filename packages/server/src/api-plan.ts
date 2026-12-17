@@ -3,7 +3,7 @@ import { Mark, TaskStatus, ProjectState, planRules } from "../../protocol/src/pl
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { gatewayContext } from "./gateway/http.ts"
 import { plus } from "./plan-capture.ts"
-import { needsMe } from "./plan-derive.ts"
+import { needsMe, planOwner } from "./plan-derive.ts"
 import type { PlanStore } from "./plan.ts"
 const opt = S.optionalKey,
   str = opt(S.String),
@@ -26,9 +26,10 @@ const taskFields = {
   after: opt(S.Union([S.String, S.Array(S.String)])),
   outside: opt(S.NullOr(S.Struct({ who: S.String, nudgeOn: nullable }))),
 }
-const taskInput = S.Struct({ ...taskFields, id: str, title: str, text: str })
+const taskInput = S.Struct({ ...taskFields, note: str, id: str, title: str, text: str })
 export type TaskInput = typeof taskInput.Type
 const filters = S.Struct({
+  text: str,
   where: str,
   owner: str,
   status: opt(TaskStatus),
@@ -39,6 +40,8 @@ const filters = S.Struct({
 })
 export type TaskFilter = typeof filters.Type
 const areaFields = {
+  private: opt(S.Boolean),
+  seenBy: strings,
   aliases: strings,
   lead: nullable,
   repos: strings,
@@ -54,7 +57,10 @@ const projectFields = {
   note: str,
 }
 const milestone = { due: nullable, position: opt(S.Number) }
-const actor = () => gatewayContext.getStore()?.principal ?? "owner"
+const actor = () => {
+  const caller = gatewayContext.getStore()
+  return caller?.principal ?? (caller?.client === "Duet" ? "Duet" : "owner")
+}
 export function planActions(
   plan: PlanStore,
   repoOf: (address: string) => string | undefined = () => undefined,
@@ -67,15 +73,15 @@ export function planActions(
       description:
         "See areas, projects, milestones and tasks with health and blockers. Limit at to a name or id, or by client to client projects.",
       input: S.Struct({ at: str, by: opt(S.Literals(["area", "client"])) }),
-      run: async ({ at, by }) => (await plan.read(at, by)).snapshot,
+      run: async ({ at, by }) => (await plan.read(at, by, actor())).snapshot,
     }),
     action({
       name: "needs_me",
       method: "GET",
       path: "plan/needs-me",
       description:
-        "What needs my attention? Open decisions, work only I can do, and the five worst slips.",
-      run: async () => needsMe(await plan.read()),
+        "What needs my attention? Open decisions, tasks that are mine, and the five worst slips.",
+      run: async () => needsMe(await plan.read(undefined, undefined, actor())),
     }),
     action({
       name: "slipping",
@@ -85,7 +91,7 @@ export function planActions(
         "List the worst five late or stalled tasks, milestones and projects, with reasons and responsible bots.",
       input: S.Struct({ window: opt(S.Literals(["today", "week"])) }),
       run: async ({ window }) => {
-        const { slips, views, snapshot } = await plan.read()
+        const { slips, views, snapshot } = await plan.read(undefined, undefined, actor())
         const end = window === "week" ? plus(snapshot.today, 6) : snapshot.today
         return slips
           .filter(
@@ -106,9 +112,9 @@ export function planActions(
       input: S.Struct({ name: S.String, projectId: str }),
       run: ({ name, projectId }) => {
         const who = actor()
-        if (who !== "owner" && who !== `bot:${name}`)
+        if (!planOwner(who) && who !== `bot:${name}`)
           throw new ActionError("You can read only your own bot day.", 403)
-        return plan.botDay(name, projectId)
+        return plan.botDay(name, projectId, who)
       },
     }),
     action({
@@ -116,13 +122,13 @@ export function planActions(
       method: "GET",
       path: "plan/brief",
       description:
-        "Read your work, waits and slips. Marks newly unblocked tasks and worse slips as seen. Consider asking only for slips marked new. Only the owner can name a bot.",
+        "Read your tasks, waits and slips. Marks newly unblocked tasks and worse slips as seen. Consider asking only for slips marked new. Only the owner can name a bot.",
       input: S.Struct({ bot: str }),
       run: ({ bot }) => {
         const who = actor()
         if (who.startsWith("bot:") && bot === undefined) bot = who.slice(4)
         if (!bot?.trim()) throw new ActionError("Name the bot for this brief")
-        if (who !== "owner" && who !== `bot:${bot}`)
+        if (!planOwner(who) && who !== `bot:${bot}`)
           throw new ActionError("Read only your own brief", 403)
         return plan.brief(bot)
       },
@@ -133,7 +139,7 @@ export function planActions(
       path: "plan/tasks",
       strict: true,
       description:
-        "Capture work, e.g. “Book venue #meetup fri ! @me after deposit”. ! stars, @bot assigns, @me needs you in person. Explicit fields override text. Ask which if ambiguous.",
+        "Capture a task, e.g. “Book venue #meetup fri ! @me after deposit”. ! stars, @bot assigns, @me needs you in person. Explicit fields override text. Without a sure match it stays in No area.",
       input: S.Struct({ text: S.String, ...taskFields }),
       run: (input) => {
         const who = actor()
@@ -146,8 +152,8 @@ export function planActions(
       path: "plan/tasks/:id",
       strict: true,
       description:
-        "Change work by id or words from its open title. Move with where, wait with after or outside, clear outside or due with null. Repeat every Friday, every N days/weeks/months or monthly on the 1st.",
-      input: S.Struct({ id: S.String, title: str, ...taskFields }),
+        "Append a dated line with note. Change a task by id or words from its open title. Move with where, wait with after or outside, clear outside or due with null. Repeat every Friday, every N days/weeks/months or monthly on the 1st.",
+      input: S.Struct({ id: S.String, title: str, note: str, ...taskFields }),
       run: (input) => plan.task(input, actor()),
     }),
     action({
@@ -166,7 +172,7 @@ export function planActions(
       path: "plan/review",
       description:
         "Review this week's delivery, slips, stalled waits, routing, pruning, written updates and upcoming dates.",
-      run: () => plan.review(),
+      run: () => plan.review(actor()),
     }),
     action({
       name: "mark_reviewed",
@@ -174,7 +180,7 @@ export function planActions(
       path: "plan/review",
       description: "Mark the weekly review read through now.",
       run: () => {
-        if (actor() !== "owner")
+        if (!planOwner(actor()))
           throw new ActionError("Only the owner can mark the review read", 403)
         return plan.markReviewed()
       },
@@ -202,32 +208,32 @@ export function planActions(
       path: "plan/projects/:id/updates",
       description: "List written project updates, latest first.",
       input: S.Struct({ id: S.String }),
-      run: ({ id }) => plan.updates(id),
+      run: ({ id }) => plan.updates(id, actor()),
     }),
     action({
       name: "get_task",
       method: "GET",
       path: "plan/tasks/:id",
       description:
-        "Read one task by id or words in its open title, with history and the work it blocks.",
+        "Read one task by id or words in its open title, with history and the tasks it blocks.",
       input: S.Struct({ id: S.String }),
-      run: ({ id }) => plan.get(id),
+      run: ({ id }) => plan.get(id, actor()),
     }),
     action({
       name: "list_tasks",
       method: "GET",
       path: "plan/tasks",
       description:
-        "Find open work by area, project, bot, blocker, due day, stale or needing you in person. Set status to include only that status, including done or cancelled.",
+        "Search titles and notes with text. Find open tasks by area, project, bot, blocker, due day, stale or needing you in person. Set status to include only that status, including done or cancelled.",
       input: filters,
-      run: (input) => plan.list(input),
+      run: (input) => plan.list(input, actor()),
     }),
     action({
       name: "add_area",
       method: "POST",
       path: "plan/areas",
       description:
-        "Create an ongoing business area and optionally name its lead bot, aliases and repositories.",
+        "Create an area. Set lead to you or a bot name, private to restrict access and seenBy to list bots with access.",
       input: S.Struct({ ...areaFields, name: S.String }),
       run: (i) => plan.area(i, actor()),
     }),
@@ -235,7 +241,8 @@ export function planActions(
       name: "update_area",
       method: "PATCH",
       path: "plan/areas/:id",
-      description: "Rename an area, change its lead, aliases or repositories, or archive it.",
+      description:
+        "Rename an area, change lead (you or a bot), private, seenBy, aliases or repositories, or archive it.",
       input: S.Struct({ ...areaFields, id: S.String, name: str }),
       run: (i) => plan.area(i, actor()),
     }),

@@ -156,7 +156,7 @@ test("review, history, updates and atomic pruning", async () => {
   const { snapshot } = await store.read()
   expect(snapshot.projects[0]?.latestUpdate).toEqual(update)
   expect(snapshot.overdueWeeks.slice(-2)).toEqual([1, 0])
-  expect(snapshot.areas[0]?.closedWeeks.at(-1)).toBe(1)
+  expect(snapshot.areas.find((a) => a.id === area.id)?.closedWeeks.at(-1)).toBe(1)
   expect(snapshot.projects[0]?.pace.scope).toBe(1)
   expect(snapshot.totals.todo).toBe(0)
 })
@@ -424,4 +424,153 @@ test("after in prose stays in the title unless it finds an open task", async () 
   await expect(store.task({ text: "Explicit", after: "missing" }, "owner")).rejects.toThrow(
     "No matching task",
   )
+})
+
+test("private areas are scoped before counts, pace, waits, history, reviews and bot days", async () => {
+  const { store, project } = await fixture()
+  const actions = planActions(store)
+  const call = (name: string, args: Record<string, unknown> = {}, principal = "bot:clem") =>
+    gatewayContext.run({ user: "local-owner", principal }, () =>
+      runAction(
+        actions.find((a) => a.name === name)!,
+        args,
+      ),
+    )
+  const personal = (await store.read()).snapshot.areas.find((a) => a.name === "Personal")!
+  expect(personal).toMatchObject({ private: true, lead: "you", seenBy: [] })
+  const secretProject = await store.project(
+    { name: "Confidential", areaId: personal.id, client: "Secret Co" },
+    "owner",
+  )
+  const secret = await store.task(
+    { text: "Medical records", projectId: secretProject.id, due: "2020-01-01", notes: "Sensitive" },
+    "owner",
+  )
+  expect(secret).toMatchObject({ carriedBy: "you", yours: true, me: false })
+  expect((await store.review()).toRoute).toHaveLength(0)
+  expect(
+    Schema.decodeUnknownSync(NeedsMe)(await call("needs_me", {}, "owner")).onlyYou[0]?.id,
+  ).toBe(secret.id)
+  const child = await store.task(
+    { text: "Follow up", projectId: project.id, after: secret.id, due: "today" },
+    "owner",
+  )
+  const childView = await store.task({ id: child.id, starred: true }, "bot:clem")
+  expect(childView.after).toEqual([])
+  expect(childView.blocks).toEqual([
+    { kind: "task", taskId: "", title: "a private task", status: "todo", private: true },
+  ])
+  await store.task({ id: child.id, after: [] }, "bot:clem")
+  expect((await store.get(child.id)).after).toEqual([secret.id])
+  const snapshot = Schema.decodeUnknownSync(PlanSnapshot)(await call("plan"))
+  expect(snapshot.totals).toMatchObject({ todo: 1, blockedByTask: 1, overdue: 0 })
+  expect(snapshot.overdueWeeks.every((n) => !n)).toBe(true)
+  for (const [name, args] of [
+    ["plan", {}],
+    ["plan", { by: "client" }],
+    ["get_task", { id: child.id }],
+    ["list_tasks", {}],
+    ["my_brief", {}],
+    ["review", {}],
+    ["needs_me", {}],
+    ["slipping", {}],
+    ["get_bot_day", { name: "clem" }],
+  ] as const) {
+    const reply = JSON.stringify(await call(name, args))
+    for (const word of [
+      secret.id,
+      secret.title,
+      secret.notes,
+      secretProject.id,
+      secretProject.name,
+      personal.name,
+      "Secret Co",
+    ])
+      expect(reply).not.toContain(word)
+  }
+  await expect(call("get_task", { id: secret.id })).rejects.toThrow("No matching")
+  for (const input of [
+    { text: "Test #personal" },
+    { id: secret.id, title: "Edit" },
+    { text: "Test", projectId: secretProject.id },
+    { id: child.id, areaId: personal.id },
+  ])
+    await expect(store.task(input, "bot:clem")).rejects.toThrow(/Move.*seenBy/)
+  await expect(store.bulk([secret.id], { status: "done" }, "bot:clem")).rejects.toThrow("seenBy")
+  await expect(store.task({ text: "Test #personal @clem" }, "owner")).rejects.toThrow("seenBy")
+  const chat = new Store(store.db, { dataDir: "." }),
+    person = await chat.addPerson("Owner"),
+    bot = await chat.addBot("clem")
+  await chat.grant(person.id, bot.name, true)
+  await expect(chat.ask(bot.id, { task: secret.id, question: "Ready?" })).rejects.toThrow("seenBy")
+  await store.area({ id: personal.id, seenBy: ["clem"] }, "owner")
+  await chat.ask(bot.id, { task: secret.id, question: "Ready?" })
+  await store.task({ id: secret.id, owner: "clem" }, "owner")
+  expect(await call("get_task", { id: secret.id })).toMatchObject({ title: secret.title })
+  expect((await store.brief("clem")).carrying.some((t) => t.id === secret.id)).toBe(true)
+  await store.area({ id: personal.id, seenBy: [] }, "owner")
+  expect((await store.brief("clem")).carrying.some((t) => t.id === secret.id)).toBe(false)
+  expect(JSON.stringify(await call("get_bot_day", { name: "clem" }))).not.toContain(secret.id)
+  await store.task({ id: secret.id, title: "Private edit" }, "owner")
+  expect(
+    (
+      await store.task(
+        { id: secret.id, projectId: project.id, title: "Released", notes: "" },
+        "owner",
+      )
+    ).said,
+  ).toContain("including clem")
+  const released = JSON.stringify(await call("get_task", { id: secret.id }))
+  for (const word of ["Private edit", secret.notes, secret.title, personal.id, secretProject.id])
+    expect(released).not.toContain(word)
+})
+
+test("Duet can append dated context and search it, including closed tasks", async () => {
+  const { store } = await fixture(),
+    actions = planActions(store)
+  const call = (name: string, args: Record<string, unknown>) =>
+    gatewayContext.run({ user: "local-owner", client: "Duet" }, () =>
+      runAction(
+        actions.find((a) => a.name === name)!,
+        args,
+      ),
+    )
+  expect(await call("add_task", { text: "Loose end" })).toMatchObject({
+    areaId: null,
+    said: expect.stringContaining("no area"),
+  })
+  await call("add_task", { text: "Renew license #personal", notes: "First" })
+  await call("update_task", { id: "Renew license", note: "Paid on card", status: "done" })
+  expect(await call("list_tasks", { text: "CARD", status: "done" })).toMatchObject([
+    {
+      title: "Renew license",
+      notes: expect.stringMatching(/^First\n\d{4}-\d\d-\d\d · Paid on card$/),
+    },
+  ])
+  const task = (await store.list({ text: "RENEW", status: "done" }))[0]!
+  expect((await store.get(task.id)).history.every((h) => h.by === "Duet")).toBe(true)
+})
+
+test("legacy public areas default to shared and private project updates follow access", async () => {
+  const { store, area, project } = await fixture()
+  await store.db.run(`UPDATE plan_areas SET data=data-'private'-'seenBy' WHERE id=?`, area.id)
+  expect((await store.read(undefined, undefined, "bot:clem")).snapshot.areas).toMatchObject([
+    { private: false, seenBy: [] },
+  ])
+  await store.postUpdate(project.id, { text: "Private notes" }, "owner")
+  const delegated = await store.task(
+    { text: "Delegated", projectId: project.id, agent: "t7" },
+    "owner",
+  )
+  await store.task({ text: "Separate", projectId: project.id }, "owner")
+  await store.area({ id: area.id, private: true }, "owner")
+  expect(await store.updates(project.id, "bot:clem")).toEqual([])
+  expect((await store.read(undefined, undefined, "agent:t7")).views).toMatchObject([
+    { id: delegated.id, areaId: null, projectId: null },
+  ])
+  expect((await store.read(undefined, undefined, "admin")).views).toHaveLength(2)
+  await expect(store.postUpdate(project.id, { text: "Blocked" }, "bot:clem")).rejects.toThrow()
+  await expect(store.area({ id: area.id, seenBy: ["lead"] }, "bot:lead")).rejects.toThrow()
+  await store.area({ id: area.id, seenBy: ["clem"] }, "owner")
+  expect(await store.updates(project.id, "bot:clem")).toMatchObject([{ moved: "Private notes" }])
 })

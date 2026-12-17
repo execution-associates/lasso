@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import {
   type Mark,
+  leadYou,
   type Area,
   type Project,
   type Task,
@@ -21,7 +22,7 @@ import {
   plus,
   projectName,
 } from "./plan-capture.ts"
-import { derive, rank, type PlanData } from "./plan-derive.ts"
+import { derive, visiblePlan, planOwner, rank, type PlanData } from "./plan-derive.ts"
 import { weeklyReview, midnight, monday } from "./plan-review.ts"
 import type { TaskInput, TaskFilter } from "./api-plan.ts"
 
@@ -37,8 +38,11 @@ function byId<T extends { id: string }>(rows: readonly T[], id: string) {
   if (!row) throw new ActionError(`Unknown id: ${id}`, 404)
   return row
 }
+function privateRefusal() {
+  return new ActionError("Private area. Move the task or add the bot to seenBy.", 403)
+}
 function requireLead(actor: string, lead?: string | null) {
-  if (actor !== "owner" && actor !== `bot:${lead ?? ""}`)
+  if (!planOwner(actor) && (lead === leadYou || actor !== `bot:${lead ?? ""}`))
     throw new ActionError("Only the owner or lead can change this", 403)
 }
 // Both single and bulk writes reach this check inside the same transaction
@@ -48,6 +52,7 @@ function requireTaskAccess(data: PlanData, actor: string, task: Task, destinatio
   const bot = actor.slice(4)
   if (
     bot &&
+    bot !== leadYou &&
     (task.owner === bot ||
       data.projects.some((p) => p.id === task.projectId && p.lead === bot) ||
       data.areas.some((a) => a.id === task.areaId && a.lead === bot))
@@ -72,7 +77,7 @@ function context(data: PlanData, actor: string, repo?: string) {
       return new Set(projects.map((p) => p.areaId)).size === 1 ? projects[0]?.areaId : undefined
   }
   const candidates = areas.filter((a) =>
-    repo ? a.repos.some(matches) : a.lead && actor === `bot:${a.lead}`,
+    repo ? a.repos.some(matches) : a.lead && a.lead !== leadYou && actor === `bot:${a.lead}`,
   )
   return candidates.length === 1 ? candidates[0]?.id : undefined
 }
@@ -102,9 +107,9 @@ function location(
   if (aid != null) byId(data.areas, aid)
   return { areaId: aid ?? null, projectId: p?.id ?? null, milestoneId: m?.id ?? null }
 }
-function dependencies(tasks: Task[], id: string, raw: string | readonly string[]) {
+function dependencies(tasks: Task[], id: string, raw: string | readonly string[], visible: Task[]) {
   const after = [
-    ...new Set((typeof raw === "string" ? [raw] : raw).map((q) => findTask(tasks, q).id)),
+    ...new Set((typeof raw === "string" ? [raw] : raw).map((q) => findTask(visible, q).id)),
   ]
   const seen = new Set(after)
   for (const key of seen) {
@@ -209,31 +214,37 @@ export class PlanStore {
       lastReviewedAt: (await this.db.get<{ reviewed_at: number | null }>(
         "SELECT reviewed_at FROM plan_version",
       ))!.reviewed_at,
-      updates: await this.updates(),
+      updates: await this.allUpdates(),
       changes: await this.db.all(
         `SELECT task_id AS id, field, new_value AS value, at FROM plan_task_events WHERE field IN ('status','due','projectId','areaId') ORDER BY at,seq`,
       ),
-      areas: await this.rows<Area>("areas"),
+      areas: (await this.rows<Area>("areas")).map((a) => ({
+        ...a,
+        private: a.private ?? false,
+        seenBy: a.seenBy ?? [],
+      })),
       projects: await this.rows<Project>("projects"),
       milestones: await this.rows<Milestone>("milestones"),
       tasks: tasks.map((t) => ({ ...t, after: after.get(t.id) ?? [] })),
       asks: asks.map(({ task, id, ...a }) => ({ ...a, kind: "you", taskId: task, askId: id })),
     }
   }
-  read(at?: string, by?: string) {
+  read(at?: string, by?: string, actor = "owner") {
     return this.db.tx(async () => {
-      const data = await this.load()
+      const data = visiblePlan(await this.load(), actor)
       return derive(data, this.now(), at ? locate(data, at) : undefined, by === "client")
     })
   }
-  async list(filter: TaskFilter) {
+  async list(filter: TaskFilter, actor = "owner") {
     const {
       views,
       snapshot: { today, areas, projects },
-    } = await this.read()
+    } = await this.read(undefined, undefined, actor)
+    const text = filter.text?.trim().toLowerCase()
     const where = filter.where ? locate({ areas, projects }, filter.where) : null
     return views.filter(
       (t) =>
+        (!text || t.title.toLowerCase().includes(text) || t.notes.toLowerCase().includes(text)) &&
         (!where ||
           (t.areaId === where.areaId && (!where.projectId || t.projectId === where.projectId))) &&
         (!filter.owner || t.carriedBy === filter.owner.replace(/^@/, "")) &&
@@ -252,9 +263,9 @@ export class PlanStore {
                 : t.due && t.due >= today && t.due <= plus(today, 6))),
     )
   }
-  get(id: string) {
+  get(id: string, actor = "owner") {
     return this.db.tx(async () => {
-      const { views, snapshot } = await this.read(),
+      const { views, snapshot } = await this.read(undefined, undefined, actor),
         task = findTask(views, id)
       const events = await this.db.all<{
         field: string
@@ -266,6 +277,14 @@ export class PlanStore {
         'SELECT field,old_value AS "from",new_value AS "to",at,actor AS "by" FROM plan_task_events WHERE task_id=? ORDER BY seq',
         task.id,
       )
+      // Raw before/after values can contain previous private notes and foreign ids.
+      if (!planOwner(actor)) {
+        const lastMove = events.findLastIndex(
+          (e) =>
+            e.field === "areaId" && e.from !== null && !snapshot.areas.some((a) => a.id === e.from),
+        )
+        if (lastMove >= 0) events.splice(0, lastMove + 1)
+      }
       const titles = new Map(views.map((t) => [t.id, t.title]))
       const history = events.flatMap(({ field, from, to, at, by }) => {
         if (field === "status" && from === null) return [{ at, by, text: `Created as ${to}` }]
@@ -273,7 +292,7 @@ export class PlanStore {
         if (field === "closedAt" || field === "createdAt" || (from === null && to === null))
           return []
         if (field === "after" && Array.isArray(to)) {
-          const names = to.map((parentId) => titles.get(parentId) ?? "Unknown task")
+          const names = to.map((parentId) => titles.get(parentId) ?? "a private task")
           return [
             { at, by, text: names.length ? `After ${names.join(", ")}` : "Cleared dependencies" },
           ]
@@ -282,7 +301,7 @@ export class PlanStore {
       })
       return {
         ...task,
-        events,
+        events: planOwner(actor) ? events : [],
         history,
         blockingTasks: views.filter((t) => task.blocking.includes(t.id)),
       }
@@ -344,25 +363,57 @@ export class PlanStore {
     actor: string,
     repo?: string,
   ) {
-    const old = input.id !== undefined ? findTask(data.tasks, input.id) : undefined,
+    const scoped = visiblePlan(data, actor)
+    if (
+      input.id &&
+      data.tasks.some((t) => t.id === input.id) &&
+      !scoped.tasks.some((t) => t.id === input.id)
+    )
+      throw privateRefusal()
+    const old =
+        input.id !== undefined ? byId(data.tasks, findTask(scoped.tasks, input.id).id) : undefined,
       id = old?.id ?? newId(),
       today = localDay(now)
     if (old) requireTaskAccess(data, actor, old)
     const parsed = capture(
       input.text ?? "",
       today,
-      input.after === undefined ? data.tasks : undefined,
+      input.after === undefined ? scoped.tasks : undefined,
     )
     const day = (raw: string | null | undefined) => (raw == null ? null : dateOf(raw, today))
     const status = input.status ?? old?.status ?? "todo"
     const after = input.after ?? parsed.after
+    // A restricted editor can only replace the links it saw. Preserve hidden
+    // predecessors, including those already complete, for the owner.
+    const hiddenAfter =
+      old && after !== undefined && scoped !== data
+        ? old.after.filter((parent) => !scoped.tasks.some((t) => t.id === parent))
+        : []
+    const notes = input.notes ?? old?.notes ?? ""
+    let place
+    try {
+      place = location(scoped, input, old, parsed, context(scoped, actor, repo))
+    } catch (error) {
+      if (!planOwner(actor) && error instanceof ActionError && error.status === 404)
+        throw new ActionError(
+          "Unknown or private destination. Move the task or add the bot to seenBy.",
+          403,
+        )
+      throw error
+    }
     const task: Task = {
       id,
       title: required(input.title ?? old?.title ?? parsed.title),
       status,
-      notes: input.notes ?? old?.notes ?? "",
-      ...location(data, input, old, parsed, context(data, actor, repo)),
-      after: after === undefined ? (old?.after ?? []) : dependencies(data.tasks, id, after),
+      notes:
+        input.note === undefined
+          ? notes
+          : [notes, `${today} · ${required(input.note)}`].filter(Boolean).join("\n"),
+      ...place,
+      after:
+        after === undefined
+          ? (old?.after ?? [])
+          : [...dependencies(data.tasks, id, after, scoped.tasks), ...hiddenAfter],
       due: input.due === undefined ? (old?.due ?? parsed.due) : day(input.due),
       me: input.me ?? old?.me ?? parsed.me,
       starred: input.starred ?? old?.starred ?? parsed.starred,
@@ -395,6 +446,21 @@ export class PlanStore {
             : now
           : null,
     }
+    const area = data.areas.find((a) => a.id === task.areaId)
+    if (
+      area?.private &&
+      task.owner &&
+      !area.seenBy.includes(task.owner) &&
+      (old?.owner !== task.owner || old.areaId !== task.areaId || input.owner !== undefined)
+    )
+      throw privateRefusal()
+    if (
+      old &&
+      !planOwner(actor) &&
+      data.areas.some((a) => a.id === old.areaId && a.private) &&
+      (task.areaId !== old.areaId || task.agent !== old.agent)
+    )
+      throw privateRefusal()
     if (
       old &&
       (old.areaId !== task.areaId ||
@@ -453,39 +519,61 @@ export class PlanStore {
         series,
       )
     if (old) data.tasks[data.tasks.indexOf(old)] = task
-    return id
+    const revealed =
+      old && old.areaId !== task.areaId && data.areas.some((a) => a.id === old.areaId && a.private)
+    const lead =
+      task.owner ?? data.projects.find((p) => p.id === task.projectId)?.lead ?? area?.lead
+    const audience = area?.private
+      ? area.seenBy.join(", ")
+      : lead && lead !== leadYou
+        ? `All bots, including ${lead},`
+        : "All bots"
+    return { id, notice: revealed && audience ? `${audience} will now see this task.` : "" }
   }
   bulk(ids: readonly string[], patch: TaskInput & { keep?: boolean }, actor: string) {
     return this.write(async (data, now) => {
       if (!ids.length) throw new ActionError("Provide at least one task id")
       const selected = new Set(ids.map((id) => byId(data.tasks, id).id))
-      for (const id of selected) await this.change(data, now, { ...patch, id }, actor)
-      return (await this.read()).views.filter((t) => selected.has(t.id))
+      const notices = new Map<string, string>()
+      for (const id of selected)
+        notices.set(id, (await this.change(data, now, { ...patch, id }, actor)).notice)
+      return (await this.read(undefined, undefined, actor)).views
+        .filter((t) => selected.has(t.id))
+        .map((t) => (notices.get(t.id) ? { ...t, said: notices.get(t.id) } : t))
     })
   }
   task(input: TaskInput, actor: string, repo?: string) {
     return this.write(async (data, now) => {
-      const id = await this.change(data, now, input, actor, repo)
+      const { id, notice } = await this.change(data, now, input, actor, repo)
       const updating = input.id !== undefined
-      const view = byId((await this.read()).views, id)
+      const view = byId((await this.read(undefined, undefined, actor)).views, id)
       const dueText = view.due
         ? `, due ${new Date(view.due).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric", ...(view.due.slice(0, 4) !== localDay(now).slice(0, 4) ? { year: "numeric" } : {}) })}`
         : ""
-      const handoff = view.me
-        ? `Marked as yours. ${view.carriedBy ? `${view.carriedBy} gets it ready` : "To route"}`
-        : view.carriedBy
-          ? `${view.carriedBy} has it`
-          : "To route"
+      const handoff =
+        view.carriedBy === leadYou
+          ? "It’s yours"
+          : view.me
+            ? `Marked as yours. ${view.carriedBy ? `${view.carriedBy} gets it ready` : "To route"}`
+            : view.carriedBy
+              ? `${view.carriedBy} has it`
+              : "To route"
       return {
         ...view,
-        said: `${updating ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.where}${dueText}. ${handoff}.`,
+        said: `${updating ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.areaId ? view.where : "Plan with no area yet"}${dueText}. ${handoff}.${notice ? ` ${notice}` : ""}`,
       }
     })
   }
-  async updates(projectId?: string) {
+  async updates(projectId?: string, actor = "owner") {
+    return this.db.tx(async () =>
+      (visiblePlan(await this.load(), actor).updates ?? []).filter(
+        (u) => !projectId || u.projectId === projectId,
+      ),
+    )
+  }
+  private async allUpdates() {
     const rows = await this.db.all<{ data: ProjectUpdate }>(
-      `SELECT data FROM plan_updates ${projectId === undefined ? "" : "WHERE project_id=?"} ORDER BY at DESC,seq DESC`,
-      ...(projectId === undefined ? [] : [projectId]),
+      `SELECT data FROM plan_updates ORDER BY at DESC,seq DESC`,
     )
     return rows.map((r) => r.data)
   }
@@ -495,7 +583,7 @@ export class PlanStore {
     actor: string,
   ) {
     return this.write(async (data, now) => {
-      const project = byId(derive(data, now).snapshot.projects, id)
+      const project = byId(derive(visiblePlan(data, actor), now).snapshot.projects, id)
       requireLead(actor, project.ledBy)
       const sections = updateSections(input.text ?? "")
       const update: ProjectUpdate = {
@@ -520,8 +608,8 @@ export class PlanStore {
       return update
     })
   }
-  review() {
-    return this.db.tx(async () => weeklyReview(await this.load(), this.now()))
+  review(actor = "owner") {
+    return this.db.tx(async () => weeklyReview(visiblePlan(await this.load(), actor), this.now()))
   }
   markReviewed() {
     return this.write(async (_data, now) => {
@@ -529,9 +617,9 @@ export class PlanStore {
       return { lastReviewedAt: now }
     })
   }
-  botDay(bot: string, projectId?: string) {
+  botDay(bot: string, projectId?: string, actor = "owner") {
     return this.db.tx(async () => {
-      const { views, snapshot } = await this.read()
+      const { views, snapshot } = await this.read(undefined, undefined, actor)
       const start = midnight(snapshot.today)
       const events = await this.db.all<{ id: string; status: string; added: boolean }>(
         `SELECT task_id AS id,new_value AS status,old_value='null'::jsonb AS added FROM plan_task_events WHERE field='status' AND at>=? AND actor=?`,
@@ -559,18 +647,20 @@ export class PlanStore {
         added: matching("added"),
         started: matching("in_progress"),
         closed: matching("done"),
-        asks: asks.filter((a) => !projectId || tasks.some((t) => t.id === a.taskId)),
+        asks: asks.filter((a) => (!projectId && !a.taskId) || tasks.some((t) => t.id === a.taskId)),
       }
     })
   }
   brief(bot: string) {
-    return this.db.tx(async () => this.buildBrief(bot, derive(await this.load(), this.now()), true))
+    return this.db.tx(async () =>
+      this.buildBrief(bot, derive(visiblePlan(await this.load(), `bot:${bot}`), this.now()), true),
+    )
   }
   // A scheduled nudge must leave the unread changes for my_brief itself.
   pendingBriefs() {
     return this.db.tx(async () => {
-      const result = derive(await this.load(), this.now())
-      const { areas, projects } = result.snapshot
+      const data = await this.load()
+      const { areas, projects } = data
       const active = new Set(areas.filter((a) => !a.archived).map((a) => a.id))
       const leads = new Set(
         [
@@ -580,8 +670,12 @@ export class PlanStore {
       )
       const bots: string[] = []
       for (const bot of leads) {
-        if (!bot) continue
-        const b = await this.buildBrief(bot, result, false)
+        if (!bot || bot === leadYou) continue
+        const b = await this.buildBrief(
+          bot,
+          derive(visiblePlan(data, `bot:${bot}`), this.now()),
+          false,
+        )
         if (b.unblocked.length || b.slipping.length || b.stale.length || b.updatesDue.length)
           bots.push(bot)
       }
@@ -602,7 +696,7 @@ export class PlanStore {
     const projects = snapshot.projects.filter(
       (p) => p.state === "active" && areas.some((a) => a.id === p.areaId),
     )
-    const led = projects.filter((p) => p.ledBy === bot)
+    const led = projects.filter((p) => p.ledBy === bot && p.ledBy !== leadYou)
     const carrying = views.filter(
       (t) =>
         open(t) &&
@@ -678,11 +772,16 @@ export class PlanStore {
   }
   area(input: Partial<Area>, actor: string) {
     return this.write(async (data, now) => {
-      const old = input.id === undefined ? undefined : byId(data.areas, input.id)
+      const old =
+        input.id === undefined ? undefined : byId(visiblePlan(data, actor).areas, input.id)
+      if (!planOwner(actor) && (input.private !== undefined || input.seenBy !== undefined))
+        throw new ActionError("Only the owner can change area privacy", 403)
       requireLead(actor, old?.lead)
       return this.put("areas", {
         id: newId(),
         lead: null,
+        private: false,
+        seenBy: [],
         aliases: [],
         repos: [],
         position: data.areas.length,
@@ -696,6 +795,7 @@ export class PlanStore {
   }
   project(input: Partial<Project>, actor: string) {
     return this.write(async (data, now) => {
+      data = visiblePlan(data, actor)
       const old = input.id === undefined ? undefined : byId(data.projects, input.id)
       const query = input.areaId ?? old?.areaId
       if (!query?.trim()) throw new ActionError("Name an area or give its id")
@@ -724,6 +824,7 @@ export class PlanStore {
   }
   milestone({ remove, ...input }: Partial<Milestone> & { remove?: boolean }, actor: string) {
     return this.write(async (data, now) => {
+      data = visiblePlan(data, actor)
       const old = input.id === undefined ? undefined : byId(data.milestones, input.id)
       const query = input.projectId ?? old?.projectId
       if (!query?.trim()) throw new ActionError("Name a project or give its id")

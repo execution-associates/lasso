@@ -307,6 +307,16 @@ const steps: readonly string[] = [
    CREATE INDEX plan_updates_latest ON plan_updates(project_id,at DESC,seq DESC);`,
   `ALTER TABLE plan_briefs ADD COLUMN marks JSONB NOT NULL DEFAULT '{}';
    ALTER TABLE plan_briefs ADD COLUMN blocked JSONB NOT NULL DEFAULT '[]';`,
+  `INSERT INTO plan_areas(id,data)
+   SELECT 'personal', jsonb_build_object('id','personal','name','Personal','lead','you',
+     'private',true,'seenBy','[]'::jsonb,'aliases','[]'::jsonb,'repos','[]'::jsonb,
+     'createdAt',(extract(epoch from now())*1000)::bigint,'position',count(*),'archived',false)
+   FROM plan_areas HAVING count(*) FILTER (WHERE lower(trim(data->>'name'))='personal')=0
+   ON CONFLICT DO NOTHING;
+   UPDATE plan_areas SET data=data || '{"private":true,"lead":"you"}'::jsonb
+     WHERE lower(trim(data->>'name'))='personal';
+   UPDATE plan_areas SET data=data || '{"lead":"you"}'::jsonb
+     WHERE lower(trim(data->>'name')) IN ('lasso','52 labs') AND coalesce(data->>'lead','jessica')='jessica';`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */
