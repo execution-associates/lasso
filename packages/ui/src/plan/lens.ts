@@ -2,16 +2,17 @@
 // that put an area off track, open tasks by date, what blocks what, a
 // project's tasks by milestone or by status. Pure: the server works out
 // every mark and its reason, and this only sorts and groups.
-import type {
-  AreaView,
-  Block,
-  Counts,
-  Mark,
-  Milestone,
-  PlanSnapshot,
-  ProjectView,
-  TaskStatus,
-  TaskView,
+import {
+  leadYou,
+  type AreaView,
+  type Block,
+  type Counts,
+  type Mark,
+  type Milestone,
+  type PlanSnapshot,
+  type ProjectView,
+  type TaskStatus,
+  type TaskView,
 } from "@lasso/protocol"
 import { addDays, dayOf, daysBetween, shortDate, sinceShort } from "./days.ts"
 
@@ -204,9 +205,47 @@ export const blockedLens = (
     onYou: of("you"),
     outside: of("outside"),
     byTask: of("task"),
-    toRoute: open.filter((task) => task.carriedBy === null),
+    toRoute: toRouteOf(plan),
   }
 }
+
+/** Open tasks in an area no bot covers and he does not lead: to route. */
+export const toRouteOf = (plan: PlanSnapshot): ReadonlyArray<TaskView> =>
+  plan.tasks.filter((task) => isOpen(task) && task.areaId !== null && task.carriedBy === null)
+
+/** Open tasks in no area: written down and not filed yet. */
+export const noAreaOf = (plan: PlanSnapshot): ReadonlyArray<TaskView> =>
+  plan.tasks.filter((task) => isOpen(task) && task.areaId === null)
+
+/** The area's lead in words: a bot's name, "you", or "to route". */
+export const leadWords = (lead: string | null): string => lead ?? "to route"
+
+/** An area he leads: no bot carries it. */
+export const ledByYou = (area: { readonly lead: string | null }): boolean => area.lead === leadYou
+
+/**
+ * Now's Only you: what is his (marked me, or in an area he leads), open, and
+ * due today, overdue, or starred this week. Life and work in one list, by day.
+ */
+export const onlyYouOf = (plan: PlanSnapshot): ReadonlyArray<TaskView> => {
+  const weekEnd = addDays(plan.today, 6)
+  return plan.tasks
+    .filter(
+      (task) =>
+        isOpen(task) &&
+        task.yours &&
+        ((task.due !== null && task.due <= plan.today) ||
+          (task.starred && (task.due === null || task.due <= weekEnd))),
+    )
+    .toSorted(byDay)
+}
+
+/** Soonest due first, undated last; starred first on a day, then the older. */
+export const byDay = (a: TaskView, b: TaskView): number =>
+  (a.due ?? "9999").localeCompare(b.due ?? "9999") ||
+  Number(b.starred) - Number(a.starred) ||
+  Number(b.status === "in_progress") - Number(a.status === "in_progress") ||
+  a.createdAt - b.createdAt
 
 /** Why the tasks to route have no bot: `3 in norm.game, which no bot covers · 1 with no area`. */
 export const toRouteWhy = (plan: PlanSnapshot, tasks: ReadonlyArray<TaskView>): string => {
@@ -232,6 +271,8 @@ export type Stands =
   | { readonly kind: "you"; readonly by: string; readonly text: string }
   | { readonly kind: "outside"; readonly text: string }
   | { readonly kind: "task"; readonly text: string; readonly taskId: string }
+  /** A blocker in a private area the caller does not see: only that it waits. */
+  | { readonly kind: "hidden"; readonly text: string }
   | { readonly kind: "agent"; readonly agent: string }
   | { readonly kind: "working"; readonly bot: string; readonly text: string }
   | { readonly kind: "me"; readonly text: string }
@@ -243,10 +284,12 @@ export const standsOf = (task: TaskView, nowMs: number): Stands => {
   if (block?.kind === "outside")
     return { kind: "outside", text: `→ ${block.who} · ${sinceShort(block.since, nowMs)}` }
   if (block?.kind === "task")
-    return { kind: "task", text: `after ${block.title}`, taskId: block.taskId }
+    return block.private === true || block.taskId === ""
+      ? { kind: "hidden", text: "after a private task" }
+      : { kind: "task", text: `after ${block.title}`, taskId: block.taskId }
   if (task.agent !== null && task.status === "in_progress")
     return { kind: "agent", agent: task.agent }
-  if (task.status === "in_progress" && task.carriedBy !== null)
+  if (task.status === "in_progress" && task.carriedBy !== null && task.carriedBy !== leadYou)
     return { kind: "working", bot: task.carriedBy, text: `${task.carriedBy} working` }
   if (task.me) return { kind: "me", text: "you" }
   return { kind: "none" }
@@ -604,4 +647,253 @@ export const stalledDays = (
   const open = openCount(counts)
   const stuck = counts.blocked >= open || !project.pace.projected
   return stuck ? oldestOutside(plan, project.id, nowMs) : null
+}
+
+// The Tasks lens: every task in one place, grouped, filtered, the stale and
+// the closed behind their switches.
+
+export type TasksGroupBy = "area" | "project" | "status" | "bot" | "due"
+
+export const tasksGroupBys: ReadonlyArray<TasksGroupBy> = [
+  "area",
+  "project",
+  "status",
+  "bot",
+  "due",
+]
+
+export const tasksGroupWords: Record<TasksGroupBy, string> = {
+  area: "Area",
+  project: "Project",
+  status: "Status",
+  bot: "Bot",
+  due: "Due",
+}
+
+/** The lens's switches and menus. `area` is an area's id or "none"; `bot` a name, "you" or "route". */
+export interface TasksFilter {
+  readonly area: string | null
+  readonly bot: string | null
+  /** Me: only what is his. */
+  readonly mine: boolean
+  readonly blocked: boolean
+  readonly dueWeek: boolean
+  readonly stale: boolean
+  readonly closed: boolean
+}
+
+export const noFilter: TasksFilter = {
+  area: null,
+  bot: null,
+  mine: false,
+  blocked: false,
+  dueWeek: false,
+  stale: false,
+  closed: false,
+}
+
+/** What a drop on a group sets on the task: its place, its status or its bot. Null: it takes no drop. */
+export type GroupDrop =
+  | { readonly areaId: string | null; readonly projectId: null; readonly milestoneId: null }
+  | { readonly areaId: string; readonly projectId: string; readonly milestoneId: null }
+  | { readonly status: TaskStatus }
+  | { readonly owner: string }
+
+export interface TaskGroup {
+  /** Stable across renders and visits: what a fold remembers. */
+  readonly key: string
+  readonly label: string
+  /** Who carries it, after the count: a bot, "you", "to route"; "" says nothing. */
+  readonly lead: string
+  /** Quiet words at the group's right edge ("to file"), past its numbers. */
+  readonly note: string
+  readonly tasks: ReadonlyArray<TaskView>
+  readonly drop: GroupDrop | null
+}
+
+const closedOrder = (a: TaskView, b: TaskView) => (b.closedAt ?? 0) - (a.closedAt ?? 0)
+
+/** Open first, soonest due first; then the closed, newest first. */
+const groupOrder = (a: TaskView, b: TaskView) =>
+  Number(!isOpen(a)) - Number(!isOpen(b)) || (isOpen(a) ? byDay(a, b) : closedOrder(a, b))
+
+/** Does the task pass the lens's menus and switches (stale and closed aside)? */
+export const passes = (plan: PlanSnapshot, filter: TasksFilter) => {
+  const weekEnd = addDays(plan.today, 6)
+  return (task: TaskView): boolean =>
+    (filter.area === null ||
+      (filter.area === "none" ? task.areaId === null : task.areaId === filter.area)) &&
+    (filter.bot === null ||
+      (filter.bot === "route"
+        ? task.carriedBy === null && task.areaId !== null
+        : task.carriedBy === filter.bot)) &&
+    (!filter.mine || task.yours) &&
+    (!filter.blocked || task.blocks.length > 0) &&
+    (!filter.dueWeek || (task.due !== null && task.due <= weekEnd))
+}
+
+/** The tasks the lens draws, and what its foot says is hidden. */
+export const tasksShown = (
+  plan: PlanSnapshot,
+  filter: TasksFilter,
+): {
+  readonly tasks: ReadonlyArray<TaskView>
+  readonly open: number
+  readonly stale: number
+  readonly closed: number
+} => {
+  const kept = plan.tasks.filter(passes(plan, filter))
+  const stale = kept.filter((task) => isOpen(task) && task.stale).length
+  const closed = kept.filter((task) => !isOpen(task)).length
+  const tasks = kept.filter(
+    (task) => (filter.closed || isOpen(task)) && (filter.stale || !task.stale || !isOpen(task)),
+  )
+  return { tasks, open: tasks.filter(isOpen).length, stale, closed }
+}
+
+/**
+ * The lens's groups, in order: areas as Plan orders them with "No area"
+ * last; projects by area then mark; the four statuses; bots by name with
+ * "you", then "to route"; due by when. Empty groups are left out.
+ */
+export const tasksGroups = (
+  plan: PlanSnapshot,
+  by: TasksGroupBy,
+  tasks: ReadonlyArray<TaskView>,
+): ReadonlyArray<TaskGroup> => {
+  const sorted = tasks.toSorted(groupOrder)
+  const noArea: TaskGroup = {
+    key: "area:none",
+    label: "No area",
+    lead: "",
+    note: "to file",
+    tasks: sorted.filter((task) => task.areaId === null),
+    drop: { areaId: null, projectId: null, milestoneId: null },
+  }
+  const groups = ((): ReadonlyArray<TaskGroup> => {
+    switch (by) {
+      case "area":
+        return [
+          ...areasWorstFirst(plan).map((area): TaskGroup => ({
+            key: `area:${area.id}`,
+            label: area.name,
+            lead: leadWords(area.lead),
+            note: "",
+            tasks: sorted.filter((task) => task.areaId === area.id),
+            drop: { areaId: area.id, projectId: null, milestoneId: null },
+          })),
+          noArea,
+        ]
+      case "project": {
+        const projects = areasWorstFirst(plan).flatMap((area) => projectsOf(plan, area.id))
+        return [
+          ...projects.map((project): TaskGroup => ({
+            key: `project:${project.id}`,
+            label: projectName(project),
+            lead: leadWords(project.ledBy),
+            note: plan.areas.find((one) => one.id === project.areaId)?.name ?? "",
+            tasks: sorted.filter((task) => task.projectId === project.id),
+            drop: { areaId: project.areaId, projectId: project.id, milestoneId: null },
+          })),
+          {
+            key: "project:none",
+            label: "No project",
+            lead: "",
+            note: "",
+            tasks: sorted.filter(
+              (task) =>
+                task.projectId === null ||
+                !projects.some((project) => project.id === task.projectId),
+            ),
+            drop: null,
+          },
+        ]
+      }
+      case "status":
+        return statuses.map((status): TaskGroup => ({
+          key: `status:${status}`,
+          label: statusWords[status],
+          lead: "",
+          note: "",
+          tasks: sorted.filter((task) => task.status === status),
+          drop: { status },
+        }))
+      case "bot": {
+        const bots = [
+          ...new Set(
+            sorted.flatMap((task) =>
+              task.carriedBy !== null && task.carriedBy !== leadYou ? [task.carriedBy] : [],
+            ),
+          ),
+        ].toSorted((a, b) => a.localeCompare(b))
+        return [
+          ...bots.map((bot): TaskGroup => ({
+            key: `bot:${bot}`,
+            label: bot,
+            lead: "",
+            note: "",
+            tasks: sorted.filter((task) => task.carriedBy === bot),
+            drop: { owner: bot },
+          })),
+          {
+            key: "bot:you",
+            label: "You",
+            lead: "",
+            note: "no bot",
+            tasks: sorted.filter((task) => task.carriedBy === leadYou),
+            drop: null,
+          },
+          {
+            key: "bot:route",
+            label: "To route",
+            lead: "",
+            note: "no bot covers it",
+            tasks: sorted.filter((task) => task.carriedBy === null && task.areaId !== null),
+            drop: null,
+          },
+          noArea,
+        ]
+      }
+      case "due": {
+        const weekEnd = addDays(plan.today, 6)
+        const when = (task: TaskView) =>
+          task.due === null
+            ? "none"
+            : task.due < plan.today
+              ? "overdue"
+              : task.due === plan.today
+                ? "today"
+                : task.due <= weekEnd
+                  ? "week"
+                  : "later"
+        return (
+          [
+            ["overdue", "Overdue"],
+            ["today", "Today"],
+            ["week", "This week"],
+            ["later", "Later"],
+            ["none", "No date"],
+          ] as const
+        ).map(([key, label]): TaskGroup => ({
+          key: `due:${key}`,
+          label,
+          lead: "",
+          note: "",
+          tasks: sorted.filter((task) => when(task) === key),
+          drop: null,
+        }))
+      }
+    }
+  })()
+  return groups.filter((group) => group.tasks.length > 0)
+}
+
+/** A group's numbers at its right: "10 in progress · 8 blocked", of its open tasks. */
+export const groupLine = (tasks: ReadonlyArray<TaskView>): string => {
+  const open = tasks.filter(isOpen)
+  const inProgress = open.filter((task) => task.status === "in_progress").length
+  const blocked = open.filter((task) => task.blocks.length > 0).length
+  return [inProgress > 0 && `${inProgress} in progress`, blocked > 0 && `${blocked} blocked`]
+    .filter(Boolean)
+    .join(" · ")
 }

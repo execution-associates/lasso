@@ -6,6 +6,7 @@
 // design's sample business instead, kept in this page's memory, so the
 // screens can be seen and tried. A built lasso never does.
 import {
+  leadYou,
   type Mark,
   NeedsMe,
   PlanSnapshot,
@@ -171,6 +172,23 @@ export interface NewTask {
 export const addTask = async (task: NewTask): Promise<Reply<Said>> => {
   const got = await decoded(request("POST", "/api/plan/tasks", task), saidOf)
   if (!got.ok && sampleOn(got.status) && sample !== null) return addSample(task)
+  return got
+}
+
+/** What an area's settings change: its lead ("you" for his own), private, the bots that see it. */
+export const AreaChange = Schema.Struct({
+  lead: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  private: Schema.optionalKey(Schema.Boolean),
+  seenBy: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+export type AreaChange = typeof AreaChange.Type
+
+export const updateArea = async (id: string, change: AreaChange): Promise<Reply<Said>> => {
+  const got = await decoded(
+    request("PATCH", `/api/plan/areas/${encodeURIComponent(id)}`, change),
+    saidOf,
+  )
+  if (!got.ok && sampleOn(got.status) && sample !== null) return changeSampleArea(id, change)
   return got
 }
 
@@ -355,14 +373,66 @@ const touched = (task: TaskView, change: TaskChange): TaskView => {
   }
 }
 
+/** Who carries a task after its place or its area's lead changed, as the server works it out. */
+const rerouted = (plan: Snapshot, task: TaskView): TaskView => {
+  const area = plan.areas.find((one) => one.id === task.areaId)
+  const project = plan.projects.find((one) => one.id === task.projectId)
+  const carriedBy = task.owner ?? project?.lead ?? area?.lead ?? null
+  return {
+    ...task,
+    carriedBy,
+    carriedHow: task.owner ? "named" : project?.lead ? "project" : area?.lead ? "area" : null,
+    yours: task.me || carriedBy === leadYou,
+    where: [area?.name ?? "No area", project?.name].filter(Boolean).join(" › "),
+  }
+}
+
 const changeSample = (id: string, change: TaskChange): Reply<Said> => {
   const plan = sample!
   const task = plan.tasks.find((one) => one.id === id)
   if (!task) return { ok: false, status: 404, reason: "No such task" }
-  const tasks = plan.tasks.map((one) => (one.id === id ? touched(one, change) : one))
+  const tasks = plan.tasks.map((one) =>
+    one.id === id ? rerouted(plan, touched(one, change)) : one,
+  )
   sample = { ...plan, revision: plan.revision + 1, tasks, totals: countsOf(tasks) }
   sampleChanged()
+  const moved = tasks.find((one) => one.id === id)!
+  if (change.areaId !== undefined && change.areaId !== task.areaId) {
+    const from = plan.areas.find((one) => one.id === task.areaId)
+    const to = plan.areas.find((one) => one.id === change.areaId)
+    const shown =
+      from?.private === true && to?.private !== true
+        ? moved.carriedBy !== null && moved.carriedBy !== leadYou
+          ? ` ${moved.carriedBy} will see this.`
+          : " Your bots will see this."
+        : ""
+    return { ok: true, value: { said: `Moved ${task.title} to ${to?.name ?? "No area"}.${shown}` } }
+  }
   return { ok: true, value: { said: `Changed ${task.title}.` } }
+}
+
+const changeSampleArea = (id: string, change: AreaChange): Reply<Said> => {
+  const plan = sample!
+  const area = plan.areas.find((one) => one.id === id)
+  if (!area) return { ok: false, status: 404, reason: "No such area" }
+  const areas = plan.areas.map((one) => (one.id === id ? { ...one, ...change } : one))
+  const next = { ...plan, areas }
+  const tasks = plan.tasks.map((one) => (one.areaId === id ? rerouted(next, one) : one))
+  sample = { ...next, revision: plan.revision + 1, tasks, totals: countsOf(tasks) }
+  sampleChanged()
+  const said =
+    change.lead !== undefined
+      ? change.lead === leadYou
+        ? `${area.name} is yours: no bot carries it.`
+        : change.lead === null
+          ? `No bot covers ${area.name}: its tasks are to route.`
+          : `${change.lead} leads ${area.name}.`
+      : change.private !== undefined
+        ? change.private
+          ? `${area.name} is private: no bot sees it.`
+          : `${area.name} is open to your bots.`
+        : `Changed who sees ${area.name}.`
+  return { ok: true, value: { said } }
 }
 
 const addSample = (input: NewTask): Reply<Said> => {
@@ -398,6 +468,7 @@ const addSample = (input: NewTask): Reply<Said> => {
     keptAt: null,
     closedAt: null,
     carriedBy: bot,
+    yours: captured.me || bot === leadYou,
     carriedHow: captured.owner ? "named" : place.project?.lead ? "project" : bot ? "area" : null,
     blocks: [],
     blocking: [],
@@ -411,7 +482,10 @@ const addSample = (input: NewTask): Reply<Said> => {
   return {
     ok: true,
     value: {
-      said: `Added to ${task.where}${bot ? `. ${bot} has it.` : ", to route."}`,
+      said:
+        task.areaId === null
+          ? "Added, with no area yet."
+          : `Added to ${task.where}${bot === leadYou ? ". It is yours." : bot ? `. ${bot} has it.` : ", to route."}`,
       taskId: task.id,
     },
   }

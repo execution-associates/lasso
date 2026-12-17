@@ -10,7 +10,12 @@ import {
   byMilestone,
   countsLine,
   milestoneState,
+  noAreaOf,
+  noFilter,
+  onlyYouOf,
   planCount,
+  tasksGroups,
+  tasksShown,
   sparkline,
   standing,
   standsOf,
@@ -39,12 +44,14 @@ describe("Plan's lenses", () => {
     expect(areasWorstFirst(plan).map((area) => area.name)).toEqual([
       "EXA",
       "Ticket 500",
+      "Personal",
       "norm.game",
       "OCAI",
       "lasso",
       "52 Labs",
     ])
-    expect(planCount(plan)).toBe(2)
+    // Personal counts: an overdue errand puts it at risk like anything else.
+    expect(planCount(plan)).toBe(3)
     expect(planCount(null)).toBe(0)
   })
 
@@ -62,8 +69,9 @@ describe("Plan's lenses", () => {
   it("puts open tasks by date: overdue, today, this week, later", () => {
     const { groups, undated } = upcoming(plan)
     expect(groups.map((one) => one.group)).toEqual(["overdue", "today", "week", "later"])
-    expect(groups[0]!.tasks.map((one) => one.title)).toEqual([
+    expect(groups[0]!.tasks.map((one) => one.title).toSorted()).toEqual([
       "Invoice Acme for November",
+      "Renew the car registration",
       "Seed list QA",
     ])
     expect(groups[1]!.tasks.map((one) => one.title)).toContain("Sign the Acme SOW")
@@ -82,10 +90,14 @@ describe("Plan's lenses", () => {
     ])
     expect(lens.outside[0]!.task.title).toBe("Renew E&O insurance")
     expect(lens.byTask.map((one) => one.block.title)).toContain("Reconcile November hours")
-    expect(lens.toRoute.map((one) => one.title)).toHaveLength(4)
-    expect(toRouteWhy(plan, lens.toRoute)).toBe(
-      "3 in norm.game, which no bot covers · 1 with no area",
-    )
+    // An area he leads is never to route, and a task with no area is to file, not to route.
+    expect(lens.toRoute.map((one) => one.title)).toHaveLength(3)
+    expect(toRouteWhy(plan, lens.toRoute)).toBe("3 in norm.game, which no bot covers")
+    expect(noAreaOf(plan).map((one) => one.title)).toEqual([
+      "Look into the Costco business card",
+      "Ask the CPA about an S corp for 52 Labs",
+      "Find a notary near the office",
+    ])
   })
 
   it("says how a task stands: why it is blocked, else who is on it, else nothing", () => {
@@ -195,5 +207,97 @@ describe("the capture line", () => {
     expect(botOf(parseCapture("x", plan.today), norm).bot).toBeNull()
     expect(afterOf(plan, "reconcile")?.title).toBe("Reconcile November hours")
     expect(afterOf(plan, "report")).toBeNull()
+  })
+})
+
+describe("Plan v6: his own areas, private areas, the Tasks lens", () => {
+  it("gives Only you what is his, life and work, due or overdue or starred this week, by day", () => {
+    const mine = onlyYouOf(plan)
+    expect(mine.every((one) => one.yours)).toBe(true)
+    expect(mine.map((one) => one.title).slice(0, 4)).toEqual([
+      "Renew the car registration",
+      "Call Kaiser about the sponsor agreement",
+      "Sign the Acme SOW",
+      "Pick up dry cleaning",
+    ])
+    const areas = new Set(mine.map((one) => one.areaId))
+    expect(areas.has("personal") && areas.has("exa")).toBe(true)
+    // Not due and not starred: not on the plate yet.
+    expect(mine.map((one) => one.id)).not.toContain("t-dentist")
+  })
+
+  it("says a hidden blocker only waits, and links nowhere", () => {
+    const hidden = {
+      ...task("t-send-sow"),
+      blocks: [
+        {
+          kind: "task" as const,
+          taskId: "",
+          title: "a private task",
+          status: "todo" as const,
+          private: true,
+        },
+      ],
+    }
+    expect(standsOf(hidden, fixtureNow)).toEqual({ kind: "hidden", text: "after a private task" })
+    expect(standsOf(task("t-send-sow"), fixtureNow)).toMatchObject({
+      kind: "task",
+      text: "after Get the Acme SOW notarized",
+    })
+  })
+
+  it("groups every task by area in Plan's order, with No area last", () => {
+    const shown = tasksShown(plan, noFilter)
+    const groups = tasksGroups(plan, "area", shown.tasks)
+    expect(groups.map((one) => one.label)).toEqual([
+      ...areasWorstFirst(plan).map((one) => one.name),
+      "No area",
+    ])
+    expect(groups.find((one) => one.label === "Personal")?.lead).toBe("you")
+    expect(groups.find((one) => one.label === "norm.game")?.lead).toBe("to route")
+    expect(groups.at(-1)?.note).toBe("to file")
+    // Soonest due first inside a group.
+    const exa = groups[0]!.tasks.filter((one) => one.due !== null).map((one) => one.due!)
+    expect(exa).toEqual(exa.toSorted())
+  })
+
+  it("hides the stale and the closed until asked, and counts them", () => {
+    const shut = tasksShown(plan, noFilter)
+    expect(shut.tasks.some((one) => one.stale)).toBe(false)
+    expect(shut.tasks.some((one) => one.status === "done")).toBe(false)
+    expect(shut.stale).toBeGreaterThan(0)
+    expect(shut.closed).toBeGreaterThan(0)
+    const all = tasksShown(plan, { ...noFilter, stale: true, closed: true })
+    expect(all.tasks.length).toBe(plan.tasks.length)
+  })
+
+  it("filters by area, bot, Me, blocked and due this week", () => {
+    const only = (filter: Partial<typeof noFilter>) =>
+      tasksShown(plan, { ...noFilter, ...filter }).tasks
+    expect(only({ area: "none" }).every((one) => one.areaId === null)).toBe(true)
+    expect(only({ bot: "eba" }).every((one) => one.carriedBy === "eba")).toBe(true)
+    expect(only({ bot: "route" }).every((one) => one.areaId === "norm")).toBe(true)
+    expect(only({ mine: true }).every((one) => one.yours)).toBe(true)
+    expect(only({ blocked: true }).every((one) => one.blocks.length > 0)).toBe(true)
+    expect(
+      only({ dueWeek: true }).every((one) => one.due !== null && one.due <= "2026-12-22"),
+    ).toBe(true)
+  })
+
+  it("groups by status, bot and due, each group with what a drop on it sets", () => {
+    const shown = tasksShown(plan, noFilter).tasks
+    expect(tasksGroups(plan, "status", shown).map((one) => one.drop)).toEqual([
+      { status: "todo" },
+      { status: "in_progress" },
+    ])
+    const bots = tasksGroups(plan, "bot", shown).map((one) => one.label)
+    expect(bots.slice(-3)).toEqual(["You", "To route", "No area"])
+    expect(tasksGroups(plan, "due", shown).map((one) => one.label)).toEqual([
+      "Overdue",
+      "Today",
+      "This week",
+      "Later",
+      "No date",
+    ])
   })
 })

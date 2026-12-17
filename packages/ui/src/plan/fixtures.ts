@@ -19,7 +19,7 @@ import type {
   TaskStatus,
   TaskView,
 } from "@lasso/protocol"
-import { isOpen, projectName } from "./lens.ts"
+import { isOpen, onlyYouOf, projectName } from "./lens.ts"
 
 export const fixtureNow = Date.parse("2026-12-16T17:00:00Z")
 const today = "2026-12-16"
@@ -34,6 +34,8 @@ interface AreaSeed {
   readonly name: string
   readonly aliases?: ReadonlyArray<string>
   readonly lead: string | null
+  readonly private?: boolean
+  readonly seenBy?: ReadonlyArray<string>
   readonly repos?: ReadonlyArray<string>
   readonly health: Health
   readonly closedWeeks: ReadonlyArray<number>
@@ -59,6 +61,14 @@ const areaSeeds: ReadonlyArray<AreaSeed> = [
     closedWeeks: [2, 3, 3, 5, 3, 5, 6, 5],
   },
   {
+    id: "personal",
+    name: "Personal",
+    lead: "you",
+    private: true,
+    health: health("at_risk", "Car registration is 2d overdue"),
+    closedWeeks: [3, 2, 3, 3, 2, 3, 3, 2],
+  },
+  {
     id: "norm",
     name: "norm.game",
     lead: null,
@@ -78,7 +88,7 @@ const areaSeeds: ReadonlyArray<AreaSeed> = [
   {
     id: "lasso",
     name: "lasso",
-    lead: "jessica",
+    lead: "you",
     repos: ["lasso"],
     health: health("on_track", "v11 is on pace for Dec 30"),
     closedWeeks: [5, 6, 5, 7, 6, 5, 6, 7],
@@ -86,7 +96,7 @@ const areaSeeds: ReadonlyArray<AreaSeed> = [
   {
     id: "labs",
     name: "52 Labs",
-    lead: "jessica",
+    lead: "you",
     health: health("on_track", "next: Q4 report, Dec 29"),
     closedWeeks: [1, 1, 2, 1, 1, 1, 2, 1],
   },
@@ -177,6 +187,20 @@ const projectSeeds: ReadonlyArray<ProjectSeed> = [
     health: health("on_track", "on pace for Dec 30"),
     perWeek: 6,
     onPaceFor: "2026-12-30",
+  },
+  {
+    id: "taxes",
+    areaId: "personal",
+    name: "Taxes 2026",
+    target: "2027-04-15",
+    health: health("on_track", "next: gather the 1099s, Jan 15"),
+  },
+  {
+    id: "japan",
+    areaId: "personal",
+    name: "Japan in April",
+    target: "2027-03-20",
+    health: health("on_track", "next: book the Kyoto nights, Jan 4"),
   },
 ]
 
@@ -654,8 +678,92 @@ const seeds: ReadonlyArray<TaskSeed> = [
   },
   { id: "t-matchmaking", title: "Patch the matchmaking bug", area: "norm", touchedDaysAgo: 19 },
   { id: "t-press", title: "Update the press kit", area: "norm", touchedDaysAgo: 21 },
-  // In no area
-  { id: "t-accountant", title: "Find a new accountant", area: null },
+  // Personal: his own, and private
+  {
+    id: "t-dry-cleaning",
+    title: "Pick up dry cleaning",
+    area: "personal",
+    due: today,
+    me: true,
+  },
+  {
+    id: "t-registration",
+    title: "Renew the car registration",
+    area: "personal",
+    status: "in_progress",
+    due: "2026-12-14",
+    outside: { who: "DMV", since: ago(12), nudgeOn: null },
+  },
+  { id: "t-dentist", title: "Book a dentist cleaning", area: "personal", due: "2026-12-22" },
+  {
+    id: "t-mom",
+    title: "Call Mom about Christmas",
+    area: "personal",
+    due: "2026-12-19",
+    starred: true,
+    me: true,
+    notes: "Sun: she prefers the 23rd.",
+  },
+  {
+    id: "t-notarize",
+    title: "Get the Acme SOW notarized",
+    area: "personal",
+    due: "2026-12-17",
+    me: true,
+  },
+  {
+    id: "t-1099s",
+    title: "Gather the 1099s",
+    area: "personal",
+    project: "taxes",
+    status: "in_progress",
+    due: "2027-01-15",
+  },
+  { id: "t-receipts", title: "Scan the medical receipts", area: "personal", project: "taxes" },
+  { id: "t-cpa-docs", title: "Send the CPA the organizer", area: "personal", project: "taxes" },
+  ...["Last year's return", "Estimated payments"].map((title, n): TaskSeed => ({
+    id: `t-taxes-done-${n}`,
+    title,
+    area: "personal",
+    project: "taxes",
+    status: "done",
+    closedDaysAgo: 3 + n * 4,
+  })),
+  {
+    id: "t-kyoto",
+    title: "Book the Kyoto nights",
+    area: "personal",
+    project: "japan",
+    due: "2027-01-04",
+  },
+  { id: "t-rail", title: "Price the rail pass", area: "personal", project: "japan" },
+  ...["Flights", "Tokyo hotel", "Passport check"].map((title, n): TaskSeed => ({
+    id: `t-japan-done-${n}`,
+    title,
+    area: "personal",
+    project: "japan",
+    status: "done",
+    closedDaysAgo: 2 + n * 3,
+  })),
+  {
+    id: "t-gutters",
+    title: "Clean the gutters",
+    area: "personal",
+    status: "cancelled",
+    closedDaysAgo: 2,
+  },
+  // EXA work that waits on a personal task
+  {
+    id: "t-send-sow",
+    title: "Send Acme the signed SOW",
+    area: "exa",
+    due: "2026-12-18",
+    after: ["t-notarize"],
+  },
+  // In no area: written down, not filed yet
+  { id: "t-costco", title: "Look into the Costco business card", area: null },
+  { id: "t-scorp", title: "Ask the CPA about an S corp for 52 Labs", area: null },
+  { id: "t-notary", title: "Find a notary near the office", area: null },
 ]
 
 const zero: Counts = {
@@ -680,7 +788,7 @@ export const countsOf = (tasks: ReadonlyArray<TaskView>): Counts =>
       blockedOutside: counts.blockedOutside + Number(task.blocks.some((b) => b.kind === "outside")),
       blockedByTask: counts.blockedByTask + Number(task.blocks.some((b) => b.kind === "task")),
       overdue: counts.overdue + Number(task.overdue),
-      toRoute: counts.toRoute + Number(task.carriedBy === null),
+      toRoute: counts.toRoute + Number(task.carriedBy === null && task.areaId !== null),
     }),
     zero,
   )
@@ -825,6 +933,7 @@ export const fixturePlan = (): PlanSnapshot => {
       keptAt: null,
       closedAt: seed.closedDaysAgo === undefined ? null : ago(seed.closedDaysAgo),
       carriedBy,
+      yours: (seed.me ?? false) || carriedBy === "you",
       carriedHow,
       blocks,
       blocking: seeds
@@ -878,6 +987,8 @@ export const fixturePlan = (): PlanSnapshot => {
     name: seed.name,
     aliases: seed.aliases ?? [],
     lead: seed.lead,
+    private: seed.private ?? false,
+    seenBy: seed.seenBy ?? [],
     repos: seed.repos ?? [],
     position,
     archived: false,
@@ -984,14 +1095,13 @@ export const fixtureBotDay = (
 
 /** What Now draws below the asks, from the same business. */
 export const fixtureNeedsMe = (plan: PlanSnapshot = fixturePlan()): NeedsMe => {
-  const task = (id: string) => plan.tasks.find((one) => one.id === id)!
   return {
     asks: plan.tasks.flatMap((one) =>
       one.blocks.flatMap((block) =>
         block.kind === "you" ? [{ askId: block.askId, task: one }] : [],
       ),
     ),
-    onlyYou: [task("t-kaiser"), task("t-sow"), task("t-video")],
+    onlyYou: onlyYouOf(plan),
     slipping: [
       {
         kind: "task",
