@@ -1198,10 +1198,14 @@ function refreshPlan() {
 publishPlan(await planStore.revision().catch(() => 0))
 setInterval(refreshPlan, 30_000).unref()
 const actions: ReadonlyArray<LassoAction> = [
-  ...planActions(planStore, (address) => {
-    const labels = fleet.snapshot().terminals.find((t) => t.address === address)?.labels
-    return labels?.["lasso.repo"] ?? labels?.["lasso.project"]
-  }),
+  ...planActions(
+    planStore,
+    (address) => {
+      const labels = fleet.snapshot().terminals.find((t) => t.address === address)?.labels
+      return labels?.["lasso.repo"] ?? labels?.["lasso.project"]
+    },
+    gateway,
+  ),
   ...lassoActions(deps),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),

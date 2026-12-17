@@ -31,7 +31,7 @@ test("API, MCP, context, leadership and snapshots", async () => {
   const actions = planActions(store, () => "/src/web")
   const snapshot = Schema.decodeUnknownSync(PlanSnapshot)((await store.read()).snapshot)
   expect(snapshot.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
-  expect(actionTools(actions)).toHaveLength(20)
+  expect(actionTools(actions)).toHaveLength(21)
   expect(botTools(actions, "lead")).toHaveLength(19)
   const call = (name: string, args: Record<string, unknown>, principal: string) =>
     gatewayContext.run({ principal, user: "local-owner" }, () =>

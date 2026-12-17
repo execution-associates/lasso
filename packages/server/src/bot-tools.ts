@@ -36,6 +36,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   post_update: "open",
   list_updates: "open",
   review: "open",
+  import_reminders: "admin",
   mark_reviewed: "admin",
   get_task: "open",
   list_tasks: "open",

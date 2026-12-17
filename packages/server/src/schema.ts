@@ -317,6 +317,8 @@ const steps: readonly string[] = [
      WHERE lower(trim(data->>'name'))='personal';
    UPDATE plan_areas SET data=data || '{"lead":"you"}'::jsonb
      WHERE lower(trim(data->>'name')) IN ('lasso','52 labs') AND coalesce(data->>'lead','jessica')='jessica';`,
+  `CREATE TABLE plan_reminder_runs (id TEXT PRIMARY KEY, expires BIGINT NOT NULL, added INTEGER NOT NULL, areas JSONB NOT NULL);
+   ALTER TABLE plan_tasks ADD COLUMN reminder_id TEXT UNIQUE, ADD COLUMN import_run TEXT REFERENCES plan_reminder_runs;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

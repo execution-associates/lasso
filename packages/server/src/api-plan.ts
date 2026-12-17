@@ -4,6 +4,8 @@ import { action, ActionError, type LassoAction } from "./actions.ts"
 import { gatewayContext } from "./gateway/http.ts"
 import { plus } from "./plan-capture.ts"
 import { needsMe, planOwner } from "./plan-derive.ts"
+import type { Gateway } from "./gateway/catalog.ts"
+import { readReminders } from "./plan-reminders.ts"
 import type { PlanStore } from "./plan.ts"
 const opt = S.optionalKey,
   str = opt(S.String),
@@ -64,8 +66,25 @@ const actor = () => {
 export function planActions(
   plan: PlanStore,
   repoOf: (address: string) => string | undefined = () => undefined,
+  gateway?: Pick<Gateway, "callTool">,
 ): readonly LassoAction[] {
   return [
+    action({
+      name: "import_reminders",
+      method: "POST",
+      path: "plan/import-reminders",
+      strict: true,
+      description:
+        "Import open Apple Reminders except the Reminders list. Leaves Apple unchanged. Pass undo with a runId within seven days to remove untouched imports. Owner only.",
+      input: S.Struct({ undo: str }),
+      run: async ({ undo }) => {
+        const who = actor()
+        if (!planOwner(who)) throw new ActionError("Only the owner can import reminders", 403)
+        if (undo !== undefined) return plan.undoReminders(undo, who)
+        if (!gateway) throw new ActionError("Reminders gateway unavailable", 503)
+        return plan.importReminders(await readReminders(gateway, gatewayContext.getStore()), who)
+      },
+    }),
     action({
       name: "plan",
       method: "GET",

@@ -14,6 +14,7 @@ import { ActionError } from "./actions.ts"
 import {
   capture,
   dateOf,
+  dayMs,
   findTask,
   localDay,
   locate,
@@ -24,6 +25,7 @@ import {
 } from "./plan-capture.ts"
 import { derive, visiblePlan, planOwner, rank, type PlanData } from "./plan-derive.ts"
 import { weeklyReview, midnight, monday } from "./plan-review.ts"
+import type { ReminderRow } from "./plan-reminders.ts"
 import type { TaskInput, TaskFilter } from "./api-plan.ts"
 
 const flag = (v: TaskFilter["me"], actual: boolean) =>
@@ -338,7 +340,7 @@ export class PlanStore {
   private async save(task: Task, actor: string, series: string, old?: Task) {
     const { after, ...fields } = task
     await this.db.run(
-      "INSERT INTO plan_tasks(id,data,series) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+      "INSERT INTO plan_tasks(id,data,series) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,import_run=NULL",
       task.id,
       JSON.stringify(fields),
       series,
@@ -529,6 +531,132 @@ export class PlanStore {
         ? `All bots, including ${lead},`
         : "All bots"
     return { id, notice: revealed && audience ? `${audience} will now see this task.` : "" }
+  }
+  importReminders(rows: readonly ReminderRow[], actor: string) {
+    if (!planOwner(actor)) throw new ActionError("Owner required", 403)
+    return this.write(async (data, now) => {
+      const run = newId(),
+        expires = now + 7 * dayMs
+      const known = new Set(
+        (
+          await this.db.all<{ reminder_id: string }>(
+            "SELECT reminder_id FROM plan_tasks WHERE reminder_id IS NOT NULL",
+          )
+        ).map((r) => r.reminder_id),
+      )
+      const areas: Area[] = [],
+        taskIds: string[] = [],
+        counts = new Map<string, number>(),
+        lists = new Set<string>()
+      for (const r of rows) {
+        if (r.completed || known.has(r.id) || r.list.toLowerCase() === "reminders") continue
+        if (!taskIds.length)
+          await this.db.run("INSERT INTO plan_reminder_runs VALUES (?,?,0,'[]')", run, expires)
+        known.add(required(r.id))
+        const name = required(r.list),
+          key = name.toLowerCase()
+        let area: Area | undefined
+        if (key !== "inbox") {
+          const matches = data.areas.filter((a) => a.name.trim().toLowerCase() === key)
+          if (matches.length > 1)
+            throw new ActionError(
+              `More than one area is named ${name}. Rename one before importing.`,
+            )
+          area = matches[0]
+          if (!area) {
+            area = await this.put("areas", {
+              id: newId(),
+              name,
+              lead: leadYou,
+              private: key === "personal",
+              seenBy: [],
+              repos: [],
+              aliases: [],
+              position: data.areas.length,
+              archived: false,
+              createdAt: now,
+            })
+            data.areas.push(area)
+            areas.push(area)
+          }
+        }
+        const time = !r.all_day && r.due?.split("T")[1]?.slice(0, 5)
+        const { id } = await this.change(
+          data,
+          now,
+          {
+            title: r.title.trim() || "Untitled reminder",
+            areaId: area?.id ?? null,
+            due: r.due?.slice(0, 10) ?? null,
+            notes: [r.notes, time && `Due at ${time}`].filter(Boolean).join("\n"),
+            starred: r.flagged || r.priority === "high",
+          },
+          actor,
+        )
+        await this.db.run(
+          "UPDATE plan_tasks SET reminder_id=?,import_run=? WHERE id=?",
+          r.id,
+          run,
+          id,
+        )
+        taskIds.push(id)
+        lists.add(name)
+        const label = area?.name ?? "No area"
+        counts.set(label, (counts.get(label) ?? 0) + 1)
+      }
+      const added = taskIds.length
+      if (added)
+        await this.db.run(
+          "UPDATE plan_reminder_runs SET added=?,areas=? WHERE id=?",
+          added,
+          JSON.stringify(areas),
+          run,
+        )
+      return {
+        added,
+        lists: lists.size,
+        counts: Object.fromEntries(counts),
+        newAreas: areas.map((a) => a.name),
+        taskIds,
+        runId: added ? run : null,
+        undoUntil: added ? expires : null,
+      }
+    })
+  }
+  undoReminders(run: string, actor: string) {
+    if (!planOwner(actor)) throw new ActionError("Owner required", 403)
+    return this.write(async (_data, now) => {
+      const row = await this.db.get<{ expires: number; added: number; areas: Area[] }>(
+        "SELECT * FROM plan_reminder_runs WHERE id=?",
+        run,
+      )
+      if (!row || now >= row.expires) throw new ActionError("Unknown or expired import", 410)
+      // save() clears import_run on any subsequent edit, even at the same
+      // timestamp. Also retain tasks used in a dependency or an ask.
+      const untouched = await this.db.all<{ id: string }>(
+        `SELECT id FROM plan_tasks t WHERE import_run=?
+        AND NOT EXISTS (SELECT FROM plan_task_after WHERE predecessor=t.id OR task_id=t.id)
+        AND NOT EXISTS (SELECT FROM agent_asks WHERE task_id=t.id)
+        AND NOT EXISTS (SELECT FROM chat_asks WHERE task_id=t.id)`,
+        run,
+      )
+      for (const { id } of untouched) {
+        await this.db.run("DELETE FROM plan_task_events WHERE task_id=?", id)
+        await this.db.run("DELETE FROM plan_tasks WHERE id=?", id)
+      }
+      for (const a of row.areas)
+        await this.db.run(
+          `DELETE FROM plan_areas WHERE id=? AND data=?::jsonb
+        AND NOT EXISTS (SELECT FROM plan_tasks WHERE area_id=?) AND NOT EXISTS (SELECT FROM plan_projects WHERE area_id=?)`,
+          a.id,
+          JSON.stringify(a),
+          a.id,
+          a.id,
+        )
+      await this.db.run("UPDATE plan_tasks SET import_run=NULL WHERE import_run=?", run)
+      await this.db.run("DELETE FROM plan_reminder_runs WHERE id=?", run)
+      return { removed: untouched.length, kept: row.added - untouched.length }
+    })
   }
   bulk(ids: readonly string[], patch: TaskInput & { keep?: boolean }, actor: string) {
     return this.write(async (data, now) => {
