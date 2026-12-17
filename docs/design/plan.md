@@ -46,7 +46,7 @@ Duet shows them in your day.
 
 ---
 
-### 1 · The ladder  ·  P1 areas, projects and tasks, P2 milestones
+### 1 · The ladder · P1 areas, projects and tasks, P2 milestones
 
 ```
  PLAN            the business: every company and product you run, one line each         ⌘P
@@ -74,7 +74,7 @@ The row is the same at every rung: mark, name, why, how much, which bot.
 
 ---
 
-### 2 · A task: its status, its bot, and what blocks it  ·  P1, outside and "after" P2
+### 2 · A task: its status, its bot, and what blocks it · P1, outside and "after" P2
 
 ```
  TASK     title · where (area › project › milestone) · due · ★ · repeat · after · notes
@@ -122,7 +122,7 @@ list, blocked makes the Blocked lens.
 
 ---
 
-### 3 · The shell  ·  P1 the row, P2 the heads
+### 3 · The shell · P1 the row, P2 the heads
 
 ```
   TODAY                                 AFTER
@@ -164,7 +164,7 @@ is at risk or off track. Phone: Plan takes Settings' tab (the phone frame is in 
 
 ---
 
-### 4a · Now  ·  P1 the first two lists, P2 Slipping
+### 4a · Now · P1 the first two lists, P2 Slipping
 
 ```
 ┌─ Now ──────────────────────────────────────────────────────────────────────────────────────────┐
@@ -210,7 +210,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 ---
 
-### 4b · Plan: everything  ·  P1 the rows, P3 the trend
+### 4b · Plan: everything · P1 the rows, P3 the trend
 
 ```
 ┌─ Plan ──────────────────────────────────────────────────────────────────────────────────── ⌘P ─┐
@@ -245,7 +245,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 ---
 
-### 4c · An area  ·  P1, the marks P2
+### 4c · An area · P1, the marks P2
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -278,7 +278,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 ---
 
-### 4d · A project, as a list  ·  P1, milestones and blocked P2, PACE and UPDATE P3
+### 4d · A project, as a list · P1, milestones and blocked P2, PACE and UPDATE P3
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -340,7 +340,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 ---
 
-### 4e · The same project, as a board  ·  P2
+### 4e · The same project, as a board · P2
 
 `v` on an area or a project. It is a layout, not a page: same header, same tasks, same keys.
 
@@ -376,7 +376,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 
 ---
 
-### 4f · Plan by client  ·  P3
+### 4f · Plan by client · P3
 
 For the agency: the same projects, grouped by who they are for.
 
@@ -407,7 +407,7 @@ For the agency: the same projects, grouped by who they are for.
 
 ---
 
-### 4g · Plan by what blocks it  ·  P2
+### 4g · Plan by what blocks it · P2
 
 ```
 ┌─ Plan · Blocked: what cannot move, and why ────────────────────────────────────────────────────┐
@@ -440,7 +440,7 @@ For the agency: the same projects, grouped by who they are for.
 
 ---
 
-### 4h · The weekly review, and pruning  ·  P3
+### 4h · The weekly review, and pruning · P3
 
 It earns its place for one reason: worked-out health is only as good as the dates under it, and
 this is the ten minutes a week that keeps them true. jessica puts "Your week is ready to review"
@@ -499,7 +499,7 @@ in the Inbox on Friday; the button is always on Plan.
 
 ---
 
-### 4i · Capturing a task  ·  P1
+### 4i · Capturing a task · P1
 
 ```
 ┌─ New task ──────────────────────────────────────────────────────────────────────────── ⌘E ─┐
@@ -534,7 +534,10 @@ in the Inbox on Friday; the button is always on Plan.
 
 ---
 
-### 5 · Pace, exactly  ·  P3
+### 5 · Pace, exactly · P3
+
+Pace uses rolling seven-day periods ending today in the server's time zone. The weekly review
+starts on Monday. Each past week uses the task status, dates and location recorded at the time.
 
 A project's numbers, all from its tasks:
 
@@ -581,7 +584,7 @@ The lead writes it on Friday; you can write one too.
 
 ---
 
-### 6 · From Duet, by voice  ·  P1 to P3, marked on each tool
+### 6 · From Duet, by voice · P1 to P3, marked on each tool
 
 Duet is where you talk. lasso gives it eight tools for the business side, so one voice reaches
 both lists. Bots use the same tools, limited to what they cover.
@@ -657,7 +660,7 @@ How a phrase finds its place and its bot:
 
 ---
 
-### 7 · Bots carry the work  ·  P1 the tools and the brief, P4 the schedule
+### 7 · Bots carry the work · P1 the tools and the brief, P4 the schedule
 
 What each bot covers is the whole of the routing table:
 
@@ -669,6 +672,12 @@ What each bot covers is the whole of the routing table:
            and across all of it: she routes what no bot covers
  nobody    norm.game                          3 to route
 ```
+
+By default, lasso messages leads at 08:00 on weekdays and asks for updates at 15:00 on Fridays,
+in server time. Settings › Server controls both times and the switch for scheduled briefs.
+A lead gets a message only for newly unblocked work, slips, stale todos or updates due.
+The message leaves the brief unread. Calling `my_brief()` marks changes as seen, including
+slips flagged `new` because the mark got worse since that bot's last brief.
 
 A bot reads its brief when it wakes, on a schedule or when something of its changes:
 
