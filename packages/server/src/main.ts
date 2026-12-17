@@ -99,6 +99,8 @@ import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { DocStore } from "./docs.ts"
 import { ownerAccess } from "./doc-access.ts"
+import { PlanStore } from "./plan.ts"
+import { planActions } from "./api-plan.ts"
 import { docActions } from "./api-docs.ts"
 import { DocSockets, type DocSocketData } from "./docs-socket.ts"
 import { PageState } from "./page-state.ts"
@@ -216,16 +218,25 @@ function themeStream(request: Request): Response {
   })
 }
 
+// One revision check per process covers writes from chat, agents and other
+// listeners. Fleet clients can refetch Plan even when no terminal changed.
+let planRevision = 0
+let planListeners = 0
 function fleetStream(request: Request): Response {
   const encoder = new TextEncoder()
   let stop = () => {}
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
+      planListeners++
       const unwatch = fleet.watch((value) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`))
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ ...value, planRevision })}\n\n`),
+        )
       })
       const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 8000)
       stop = () => {
+        stop = () => {}
+        planListeners--
         unwatch()
         clearInterval(beat)
       }
@@ -1160,7 +1171,29 @@ const placeOf = (address: string) => {
     : undefined
 }
 const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
+const planStore = new PlanStore(store)
+planRevision = await planStore.revision().catch(() => 0)
+let readingPlan = false
+setInterval(async () => {
+  if (!planListeners || readingPlan) return
+  readingPlan = true
+  try {
+    const revision = await planStore.revision()
+    if (revision > planRevision) {
+      planRevision = revision
+      fleet.refresh()
+    }
+  } catch {
+    /* Retry on the next tick if Postgres is reconnecting. */
+  } finally {
+    readingPlan = false
+  }
+}, 1000).unref()
 const actions: ReadonlyArray<LassoAction> = [
+  ...planActions(planStore, (address) => {
+    const labels = fleet.snapshot().terminals.find((t) => t.address === address)?.labels
+    return labels?.["lasso.repo"] ?? labels?.["lasso.project"]
+  }),
   ...lassoActions(deps),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),

@@ -1,0 +1,445 @@
+import { randomBytes } from "node:crypto"
+import type { Db } from "@lasso/chat-server/pg"
+import {
+  planRules,
+  type Area,
+  type Project,
+  type Task,
+  type Milestone,
+  type Brief,
+} from "../../protocol/src/plan.ts"
+import { ActionError } from "./actions.ts"
+import {
+  capture,
+  dateOf,
+  findTask,
+  localDay,
+  locate,
+  nextRepeat,
+  open,
+  plus,
+} from "./plan-capture.ts"
+import { derive, type PlanData } from "./plan-derive.ts"
+import type { TaskInput, TaskFilter } from "./api-plan.ts"
+
+const flag = (v: TaskFilter["me"], actual: boolean) =>
+  v === undefined || actual === (v === true || v === "1" || v === "true")
+const newId = () => randomBytes(9).toString("base64url")
+function required(value: string) {
+  if (!value.trim()) throw new ActionError("A non-empty name or title is required")
+  return value.trim()
+}
+function byId<T extends { id: string }>(rows: readonly T[], id: string) {
+  const row = rows.find((r) => r.id === id)
+  if (!row) throw new ActionError(`Unknown id: ${id}`, 404)
+  return row
+}
+function requireLead(actor: string, lead?: string | null) {
+  if (actor !== "owner" && actor !== `bot:${lead ?? ""}`)
+    throw new ActionError("Only the owner or lead can change this", 403)
+}
+function context(data: PlanData, actor: string, repo?: string) {
+  const areas = data.areas.filter((a) => !a.archived)
+  const matches = (r: string) => r === repo || r === repo?.split("/").at(-1)
+  if (repo) {
+    const projects = data.projects.filter(
+      (p) => p.state === "active" && p.repos.some(matches) && areas.some((a) => a.id === p.areaId),
+    )
+    if (projects.length === 1) return projects[0]?.id
+    if (projects.length > 1)
+      return new Set(projects.map((p) => p.areaId)).size === 1 ? projects[0]?.areaId : undefined
+  }
+  const candidates = areas.filter((a) =>
+    repo ? a.repos.some(matches) : a.lead && actor === `bot:${a.lead}`,
+  )
+  return candidates.length === 1 ? candidates[0]?.id : undefined
+}
+function location(
+  data: PlanData,
+  input: TaskInput,
+  old: Task | undefined,
+  parsed: ReturnType<typeof capture>,
+  fallback?: string,
+) {
+  const { areaId, projectId, milestoneId } = input
+  const explicit = areaId !== undefined || projectId !== undefined || milestoneId !== undefined
+  const where = input.where ?? parsed.where
+  if (!explicit && !where && old)
+    return { areaId: old.areaId, projectId: old.projectId, milestoneId: old.milestoneId }
+  if (!explicit) {
+    return { ...locate(data, where, old ? "" : parsed.title, fallback), milestoneId: null }
+  }
+  const m = milestoneId ? byId(data.milestones, milestoneId) : null
+  const pid =
+    m?.projectId ??
+    (projectId !== undefined ? projectId : areaId !== undefined ? null : old?.projectId)
+  const p = pid ? byId(data.projects, pid) : null
+  const aid = p?.areaId ?? (areaId !== undefined ? areaId : old?.areaId)
+  if ((areaId != null && aid !== areaId) || (projectId != null && pid !== projectId))
+    throw new ActionError("Area, project and milestone must belong together")
+  if (aid != null) byId(data.areas, aid)
+  return { areaId: aid ?? null, projectId: p?.id ?? null, milestoneId: m?.id ?? null }
+}
+function dependencies(tasks: Task[], id: string, raw: string | readonly string[]) {
+  const after = [
+    ...new Set((typeof raw === "string" ? [raw] : raw).map((q) => findTask(tasks, q).id)),
+  ]
+  const seen = new Set(after)
+  for (const key of seen) {
+    if (key === id) throw new ActionError("A task cannot depend on itself, even indirectly")
+    for (const ancestor of byId(tasks, key).after) seen.add(ancestor)
+  }
+  return after
+}
+export class PlanStore {
+  constructor(
+    readonly db: Db,
+    readonly now = Date.now,
+  ) {}
+  async revision() {
+    return (await this.db.get<{ revision: number }>("SELECT revision FROM plan_version"))!.revision
+  }
+  private async rows<T>(table: "areas" | "projects" | "milestones" | "tasks") {
+    return (await this.db.all<{ data: T }>(`SELECT data FROM plan_${table} ORDER BY id`)).map(
+      (r) => r.data,
+    )
+  }
+  private async load(): Promise<PlanData> {
+    const tasks = await this.rows<Task>("tasks")
+    const links = await this.db.all<{ task_id: string; predecessor: string }>(
+      "SELECT * FROM plan_task_after ORDER BY task_id,predecessor",
+    )
+    const after = new Map<string, string[]>()
+    for (const l of links) after.set(l.task_id, [...(after.get(l.task_id) ?? []), l.predecessor])
+    const asks = await this.db.all<{
+      task: string
+      id: string
+      question: string
+      by: string
+      since: number
+    }>(`SELECT task_id AS task,id,question,COALESCE(NULLIF(terminal,''),title) AS by,created_ms AS since FROM agent_asks WHERE state='open' AND task_id IS NOT NULL
+ UNION ALL SELECT a.task_id,a.id,a.question,b.name,(extract(epoch from a.created_at::timestamptz)*1000)::bigint FROM chat_asks a JOIN chat_bots b ON a.bot_id=b.id WHERE a.state='open' AND a.task_id IS NOT NULL ORDER BY since`)
+    return {
+      revision: await this.revision(),
+      areas: await this.rows<Area>("areas"),
+      projects: await this.rows<Project>("projects"),
+      milestones: await this.rows<Milestone>("milestones"),
+      tasks: tasks.map((t) => ({ ...t, after: after.get(t.id) ?? [] })),
+      asks: asks.map(({ task, id, ...a }) => ({ ...a, kind: "you", taskId: task, askId: id })),
+    }
+  }
+  read(at?: string, by?: string) {
+    return this.db.tx(async () => {
+      const data = await this.load()
+      return derive(data, this.now(), at ? locate(data, at) : undefined, by === "client")
+    })
+  }
+  async list(filter: TaskFilter) {
+    const {
+      views,
+      snapshot: { today, areas, projects },
+    } = await this.read()
+    const where = filter.where ? locate({ areas, projects }, filter.where) : null
+    return views.filter(
+      (t) =>
+        (!where ||
+          (t.areaId === where.areaId && (!where.projectId || t.projectId === where.projectId))) &&
+        (!filter.owner || t.carriedBy === filter.owner.replace(/^@/, "")) &&
+        (!filter.status || filter.status === t.status) &&
+        flag(filter.me, t.me) &&
+        flag(filter.stale, t.stale) &&
+        (!filter.blocked ||
+          t.blocks.some((b) => filter.blocked === "any" || b.kind === filter.blocked)) &&
+        (!filter.due ||
+          (filter.due === "overdue"
+            ? t.overdue
+            : filter.due === "none"
+              ? !t.due
+              : filter.due === "today"
+                ? t.due === today
+                : t.due && t.due >= today && t.due <= plus(today, 6))),
+    )
+  }
+  get(id: string) {
+    return this.db.tx(async () => {
+      const { views } = await this.read(),
+        task = findTask(views, id)
+      const events = await this.db.all<{
+        field: string
+        from: unknown
+        to: unknown
+        at: number
+        by: string
+      }>(
+        'SELECT field,old_value AS "from",new_value AS "to",at,actor AS "by" FROM plan_task_events WHERE task_id=? ORDER BY seq',
+        task.id,
+      )
+      const history = events.flatMap(({ field, from, to, at, by }) => {
+        if (field === "status" && from === null) return [{ at, by, text: `Created as ${to}` }]
+        if (field === "unblocked") return [{ at, by, text: "Dependencies cleared" }]
+        if (field === "closedAt" || field === "createdAt") return []
+        const value = typeof to === "object" ? JSON.stringify(to) : String(to)
+        return [{ at, by, text: to === null ? `Cleared ${field}` : `Set ${field} to ${value}` }]
+      })
+      return {
+        ...task,
+        events,
+        history,
+        blockingTasks: views.filter((t) => task.blocking.includes(t.id)),
+      }
+    })
+  }
+  // Serialize changes before reading dependencies. Every part of a write,
+  // including its events, repeat and revision, commits or retries together.
+  private async write<T>(fn: (data: PlanData, now: number) => Promise<T>) {
+    return this.db.tx(async () => {
+      await this.db.run("UPDATE plan_version SET revision=revision+1")
+      return fn(await this.load(), this.now())
+    })
+  }
+  private async event(
+    id: string,
+    field: string,
+    from: unknown,
+    to: unknown,
+    at: number,
+    actor: string,
+  ) {
+    await this.db.run(
+      "INSERT INTO plan_task_events(task_id,field,old_value,new_value,at,actor) VALUES (?,?,?,?,?,?)",
+      id,
+      field,
+      JSON.stringify(from ?? null),
+      JSON.stringify(to),
+      at,
+      actor,
+    )
+  }
+  private async save(task: Task, actor: string, series: string, old?: Task) {
+    const { after, ...fields } = task
+    await this.db.run(
+      "INSERT INTO plan_tasks(id,data,series) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+      task.id,
+      JSON.stringify(fields),
+      series,
+    )
+    await this.db.run("DELETE FROM plan_task_after WHERE task_id=?", task.id)
+    for (const predecessor of after)
+      await this.db.run("INSERT INTO plan_task_after VALUES (?,?)", task.id, predecessor)
+    for (const key of Object.keys(task) as (keyof Task)[])
+      if (
+        (old || ["status", "projectId", "areaId", "due"].includes(key)) &&
+        key !== "touchedAt" &&
+        JSON.stringify(task[key]) !== JSON.stringify(old?.[key])
+      )
+        await this.event(task.id, key, old?.[key], task[key], task.touchedAt, actor)
+  }
+  task(input: TaskInput, actor: string, repo?: string) {
+    return this.write(async (data, now) => {
+      const old = input.id !== undefined ? findTask(data.tasks, input.id) : undefined,
+        id = old?.id ?? newId(),
+        today = localDay(now)
+      const parsed = capture(input.text ?? "", today)
+      const day = (raw: string | null | undefined) => (raw == null ? null : dateOf(raw, today))
+      const status = input.status ?? old?.status ?? "todo"
+      const after = input.after ?? parsed.after
+      const task: Task = {
+        id,
+        title: required(input.title ?? old?.title ?? parsed.title),
+        status,
+        notes: input.notes ?? old?.notes ?? "",
+        ...location(data, input, old, parsed, context(data, actor, repo)),
+        after: after === undefined ? (old?.after ?? []) : dependencies(data.tasks, id, after),
+        due: input.due === undefined ? (old?.due ?? parsed.due) : day(input.due),
+        me: input.me ?? old?.me ?? parsed.me,
+        starred: input.starred ?? old?.starred ?? parsed.starred,
+        owner:
+          input.owner === undefined
+            ? (old?.owner ?? parsed.owner)
+            : input.owner === null
+              ? null
+              : required(input.owner.replace(/^@/, "")),
+        repeat: input.repeat === undefined ? (old?.repeat ?? null) : input.repeat,
+        agent: input.agent === undefined ? (old?.agent ?? null) : input.agent,
+        outside:
+          input.outside === undefined
+            ? (old?.outside ?? null)
+            : input.outside
+              ? {
+                  who: required(input.outside.who),
+                  since: old?.outside?.who === input.outside.who ? old.outside.since : now,
+                  nudgeOn: day(input.outside.nudgeOn),
+                }
+              : null,
+        createdBy: old?.createdBy ?? actor,
+        createdAt: old?.createdAt ?? now,
+        touchedAt: now,
+        keptAt: old?.keptAt ?? null,
+        closedAt: status === "done" || status === "cancelled" ? (old?.closedAt ?? now) : null,
+      }
+      const due = task.repeat !== null ? nextRepeat(task.repeat, task.due ?? today) : null
+      const series = old
+        ? (await this.db.get<{ series: string }>("SELECT series FROM plan_tasks WHERE id=?", id))!
+            .series
+        : id
+      if (
+        old &&
+        !open(old) &&
+        open(task) &&
+        (await this.db.get(
+          "SELECT id FROM plan_tasks WHERE series=? AND data->>'status' IN ('todo','in_progress')",
+          series,
+        ))
+      )
+        throw new ActionError("This repeat already has an open copy")
+      await this.save(task, actor, series, old)
+      if (old && open(old) && !open(task)) {
+        for (const child of data.tasks)
+          if (
+            open(child) &&
+            child.after.includes(id) &&
+            !child.after.some((other) => other !== id && open(byId(data.tasks, other)))
+          )
+            await this.event(child.id, "unblocked", id, null, now, actor)
+      }
+      if (due && status === "done" && (!old || open(old)))
+        await this.save(
+          {
+            ...task,
+            id: newId(),
+            due,
+            status: "todo",
+            outside: null,
+            after: [],
+            agent: null,
+            createdBy: actor,
+            createdAt: now,
+            closedAt: null,
+            keptAt: null,
+          },
+          actor,
+          series,
+        )
+      const view = byId((await this.read()).views, id)
+      const dueText = view.due
+        ? `, due ${new Date(view.due).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" })}`
+        : ""
+      return {
+        ...view,
+        said: `${old ? `Updated ${view.title} (${view.status.replace("_", " ")}) in` : "Added to"} ${view.where}${dueText}. ${view.carriedBy ? `${view.carriedBy} has it` : "To route"}.`,
+      }
+    })
+  }
+  brief(bot: string) {
+    return this.write(async (data, now): Promise<Brief> => {
+      const { snapshot, views, slips } = derive(data, now)
+      const carrying = views.filter((t) => open(t) && t.carriedBy === bot)
+      // Sequence numbers break ties when several writes share a millisecond.
+      const freed = await this.db.all<{ task_id: string }>(
+        `SELECT task_id FROM plan_task_events WHERE field='unblocked' AND seq>COALESCE((SELECT seq FROM plan_briefs WHERE bot=?),0)`,
+        bot,
+      )
+      await this.db.run(
+        "INSERT INTO plan_briefs VALUES (?,?,(SELECT COALESCE(MAX(seq),0) FROM plan_task_events)) ON CONFLICT(bot) DO UPDATE SET at=excluded.at,seq=excluded.seq",
+        bot,
+        now,
+      )
+      return {
+        bot,
+        covers: [
+          ...snapshot.areas.filter((a) => !a.archived && a.lead === bot),
+          ...snapshot.projects.filter((p) => p.state === "active" && p.lead === bot),
+        ].map((a) => a.name),
+        carrying,
+        unblocked: carrying.filter(
+          (t) => !t.blocks.length && freed.some((f) => f.task_id === t.id),
+        ),
+        blockedOnYou: carrying.filter((t) => t.blocks.some((b) => b.kind === "you")),
+        blockedOutside: carrying.filter((t) => t.outside),
+        hisToDo: carrying.filter((t) => t.me),
+        slipping: slips.filter((s) => s.bot === bot).slice(0, planRules.slippingRows),
+        stale: carrying.filter((t) => t.stale),
+        updatesDue: [],
+      }
+    })
+  }
+  private async put<T extends Area | Project | Milestone>(
+    table: "areas" | "projects" | "milestones",
+    record: T,
+  ) {
+    await this.db.run(
+      `INSERT INTO plan_${table}(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`,
+      record.id,
+      JSON.stringify(record),
+    )
+    return record
+  }
+  area(input: Partial<Area>, actor: string) {
+    return this.write(async (data, now) => {
+      const old = input.id === undefined ? undefined : byId(data.areas, input.id)
+      requireLead(actor, old?.lead)
+      return this.put("areas", {
+        id: newId(),
+        lead: null,
+        aliases: [],
+        repos: [],
+        position: data.areas.length,
+        archived: false,
+        createdAt: now,
+        ...old,
+        ...input,
+        name: required(input.name ?? old?.name ?? ""),
+      })
+    })
+  }
+  project(input: Partial<Project>, actor: string) {
+    return this.write(async (data, now) => {
+      const old = input.id === undefined ? undefined : byId(data.projects, input.id)
+      const area = byId(data.areas, input.areaId ?? old?.areaId ?? "")
+      if (old && old.areaId !== area.id) throw new ActionError("A project stays in its area")
+      requireLead(actor, old?.lead ?? area.lead)
+      const state = input.state ?? old?.state ?? "active",
+        target = input.target === undefined ? old?.target : input.target
+      return this.put("projects", {
+        id: newId(),
+        lead: null,
+        client: null,
+        repos: [],
+        note: "",
+        createdAt: now,
+        ...old,
+        ...input,
+        areaId: area.id,
+        state,
+        target: target == null ? null : dateOf(target, localDay(now)),
+        closedAt: state === "active" ? null : (old?.closedAt ?? now),
+        name: required(input.name ?? old?.name ?? ""),
+      })
+    })
+  }
+  milestone({ remove, ...input }: Partial<Milestone> & { remove?: boolean }, actor: string) {
+    return this.write(async (data, now) => {
+      const old = input.id === undefined ? undefined : byId(data.milestones, input.id)
+      const project = byId(data.projects, input.projectId ?? old?.projectId ?? "")
+      if (old && old.projectId !== project.id)
+        throw new ActionError("A milestone stays in its project")
+      requireLead(actor, project.lead ?? byId(data.areas, project.areaId).lead)
+      if (remove && old) {
+        if (data.tasks.some((t) => t.milestoneId === old.id))
+          throw new ActionError("Only an empty milestone can be removed")
+        await this.db.run("DELETE FROM plan_milestones WHERE id=?", old.id)
+        return { removed: old.id }
+      }
+      const due = input.due === undefined ? old?.due : input.due
+      return this.put("milestones", {
+        id: newId(),
+        position: data.milestones.length,
+        ...old,
+        ...input,
+        projectId: project.id,
+        due: due == null ? null : dateOf(due, localDay(now)),
+        name: required(input.name ?? old?.name ?? ""),
+      })
+    })
+  }
+}

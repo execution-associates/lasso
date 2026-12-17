@@ -53,14 +53,17 @@ export function derive(
   const { tasks, areas, projects, milestones, asks, revision } = data
   const today = localDay(now)
   const byId = new Map(tasks.map((t) => [t.id, t]))
+  const areaById = new Map(areas.map((area) => [area.id, area]))
+  const projectById = new Map(projects.map((project) => [project.id, project]))
+  const milestoneById = new Map(milestones.map((m) => [m.id, m]))
   const waiting = new Map<string, string[]>()
   for (const t of tasks.filter(open))
     for (const id of t.after) waiting.set(id, [...(waiting.get(id) ?? []), t.id])
   const views = tasks
     .map((t): TaskView => {
-      const a = areas.find((a) => a.id === t.areaId),
-        p = projects.find((p) => p.id === t.projectId),
-        m = milestones.find((m) => m.id === t.milestoneId)
+      const a = areaById.get(t.areaId ?? ""),
+        p = projectById.get(t.projectId ?? ""),
+        m = milestoneById.get(t.milestoneId ?? "")
       const blocking = waiting.get(t.id) ?? []
       const blocks: Block[] = []
       if (open(t)) {
@@ -87,7 +90,7 @@ export function derive(
         where: [a?.name, p && projectName(p), m?.name].filter(Boolean).join(" › ") || "Plan",
       }
     })
-    .sort(priority)
+    .toSorted(priority)
   const all = new Map(views.map((t) => [t.id, t]))
   const stalled = (t: TaskView) =>
     t.blocks.find(
@@ -124,7 +127,12 @@ export function derive(
       ? ids.has(t.projectId)
       : !clientOnly && !at?.projectId && (!at?.areaId || t.areaId === at.areaId),
   )
+  // Keep severity and age separate from the sentence that explains the mark.
   const slips: Slip[] = []
+  const age = new Map<string, number>()
+  const worstFirst = (a: Slip, b: Slip) =>
+    rank[a.mark] - rank[b.mark] || (age.get(b.id) ?? 0) - (age.get(a.id) ?? 0)
+
   const active = selected.filter(
     (t) =>
       open(t) &&
@@ -144,6 +152,15 @@ export function derive(
           ? `Waiting on ${wait.kind === "you" ? "you" : wait.who} for ${Math.floor((now - wait.since) / dayMs)}d`
           : null
     if (reason)
+      age.set(
+        t.id,
+        t.overdue
+          ? days(today, t.due!)
+          : wait && wait.kind !== "task"
+            ? (now - wait.since) / dayMs
+            : 0,
+      )
+    if (reason)
       slips.push({
         kind: "task",
         id: t.id,
@@ -159,7 +176,7 @@ export function derive(
   )
   const onTrack: Health = { mark: "on_track", reason: "No late work or stalled waits." }
   function health(rows: readonly TaskView[], issues: readonly Slip[], created: number): Health {
-    const worst = issues.toSorted((a, b) => rank[a.mark] - rank[b.mark])[0]
+    const worst = issues.toSorted(worstFirst)[0]
     if (worst) return { mark: worst.mark, reason: `${worst.title} · ${worst.reason}` }
     const last = rows.reduce((time, t) => Math.max(time, t.touchedAt), created)
     return rows.some(open) && now - last >= rules.quietDays * dayMs
@@ -172,7 +189,7 @@ export function derive(
     const ledBy = p.lead ?? area.lead,
       where = [area.name, projectName(p)].join(" › ")
     const issues = slips.filter((s) => s.kind === "task" && all.get(s.id)?.projectId === p.id)
-    for (const m of activeMilestones.filter((m) => m.projectId === p.id))
+    for (const m of activeMilestones.filter((item) => item.projectId === p.id))
       if (m.due && m.due < today && active.some((t) => t.milestoneId === m.id)) {
         const slip: Slip = {
           kind: "milestone",
@@ -183,6 +200,7 @@ export function derive(
           bot: ledBy,
           where,
         }
+        age.set(m.id, days(today, m.due))
         issues.push(slip)
         slips.push(slip)
       }
@@ -194,6 +212,7 @@ export function derive(
       }
     else if (p.target && p.target < today)
       mark = { mark: "off_track", reason: `Target passed ${days(today, p.target)}d ago.` }
+    if (p.target && p.target < today) age.set(p.id, days(today, p.target))
     if (
       !area.archived &&
       p.state === "active" &&
@@ -208,7 +227,7 @@ export function derive(
         bot: ledBy,
         where: area.name,
       })
-    const next = rows.filter(open).sort((a, b) => (a.due ?? "z").localeCompare(b.due ?? "z"))[0]
+    const next = rows.filter(open).toSorted((a, b) => (a.due ?? "z").localeCompare(b.due ?? "z"))[0]
     const done = rows.filter((t) => t.status === "done").length
     return {
       ...p,
@@ -251,7 +270,7 @@ export function derive(
           mark = p.health
       return { ...a, health: mark, counts: counts(rows), closedWeeks: [] }
     })
-    .sort((a, b) => rank[a.health.mark] - rank[b.health.mark] || a.position - b.position)
+    .toSorted((a, b) => rank[a.health.mark] - rank[b.health.mark] || a.position - b.position)
   const snapshot: PlanSnapshot = {
     revision,
     today,
@@ -264,12 +283,7 @@ export function derive(
     overdueWeeks: [],
     lastReviewedAt: null,
   }
-  slips.sort(
-    (a, b) =>
-      rank[a.mark] - rank[b.mark] ||
-      (Number.parseInt(b.reason) || 0) - (Number.parseInt(a.reason) || 0),
-  )
-  return { snapshot, views, slips }
+  return { snapshot, views, slips: slips.toSorted(worstFirst) }
 }
 export function needsMe({ snapshot, slips }: ReturnType<typeof derive>): NeedsMe {
   const { today, tasks, totals } = snapshot

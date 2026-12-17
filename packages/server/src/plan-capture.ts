@@ -117,6 +117,7 @@ export function findTask<T extends Task>(tasks: readonly T[], query: string) {
   return task
 }
 export const projectName = (p: Project) => (p.client ? `${p.client} · ${p.name}` : p.name)
+const areaNames = (a: Area) => [a.name, ...a.aliases]
 export function locate(
   { areas, projects }: { areas: readonly Area[]; projects: readonly Project[] },
   where?: string,
@@ -124,7 +125,6 @@ export function locate(
   context?: string,
 ) {
   const q = where ?? context
-  const areaNames = (a: Area) => [a.name, ...a.aliases]
   const label = (p: Project) => `${areas.find((a) => a.id === p.areaId)?.name} › ${projectName(p)}`
   let project = projects.find((p) => p.id === q)
   let area = areas.find((a) => a.id === q)
@@ -153,14 +153,13 @@ export function locate(
       )
     if (q && !area && !project) throw new ActionError(`No matching area or project: ${q}`)
   }
-  if (!project && title)
+  if (!project && title) {
+    const scope = active.filter((p) => !area || p.areaId === area.id)
+    const named = scope.filter((p) => contains(title, p.name))
     project = unique(
-      active.filter(
-        (p) =>
-          (!area || p.areaId === area.id) &&
-          (contains(title, p.name) || (!!p.client && contains(title, p.client))),
-      ),
+      named.length ? named : scope.filter((p) => p.client && contains(title, p.client)),
       label,
     )
+  }
   return { areaId: project?.areaId ?? area?.id ?? null, projectId: project?.id ?? null }
 }

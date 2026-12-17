@@ -24,6 +24,21 @@ import { serveMcp, type Tool } from "./mcp.ts"
 export type BotAccess = "open" | "self" | "browsers" | "admin"
 
 export const botAccess: Readonly<Record<string, BotAccess>> = {
+  // The Plan actions check the principal for leadership and brief access.
+  plan: "open",
+  needs_me: "open",
+  slipping: "open",
+  my_brief: "open",
+  add_task: "open",
+  update_task: "open",
+  get_task: "open",
+  list_tasks: "open",
+  add_area: "open",
+  update_area: "open",
+  add_project: "open",
+  update_project: "open",
+  add_milestone: "open",
+  update_milestone: "open",
   list_docs: "admin",
   create_doc: "admin",
   read_doc: "admin",

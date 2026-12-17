@@ -1,0 +1,208 @@
+import { Schema as S } from "effect"
+import { TaskStatus, ProjectState, planRules } from "../../protocol/src/plan.ts"
+import { action, ActionError, type LassoAction } from "./actions.ts"
+import { gatewayContext } from "./gateway/http.ts"
+import { plus } from "./plan-capture.ts"
+import { needsMe } from "./plan-derive.ts"
+import type { PlanStore } from "./plan.ts"
+const opt = S.optionalKey,
+  str = opt(S.String),
+  nullable = opt(S.NullOr(S.String)),
+  strings = opt(S.Array(S.String)),
+  flag = opt(S.Union([S.Boolean, S.Literals(["1", "0", "true", "false"])]))
+const taskFields = {
+  where: str,
+  areaId: nullable,
+  projectId: nullable,
+  milestoneId: nullable,
+  notes: str,
+  status: opt(TaskStatus),
+  due: nullable,
+  starred: opt(S.Boolean),
+  me: opt(S.Boolean),
+  owner: nullable,
+  repeat: nullable,
+  agent: nullable,
+  after: opt(S.Union([S.String, S.Array(S.String)])),
+  outside: opt(S.NullOr(S.Struct({ who: S.String, nudgeOn: nullable }))),
+}
+const taskInput = S.Struct({ ...taskFields, id: str, title: str, text: str })
+export type TaskInput = typeof taskInput.Type
+const filters = S.Struct({
+  where: str,
+  owner: str,
+  status: opt(TaskStatus),
+  blocked: opt(S.Literals(["you", "outside", "task", "any"])),
+  due: opt(S.Literals(["overdue", "today", "week", "none"])),
+  stale: flag,
+  me: flag,
+})
+export type TaskFilter = typeof filters.Type
+const area = {
+  aliases: strings,
+  lead: nullable,
+  repos: strings,
+  position: opt(S.Number),
+  archived: opt(S.Boolean),
+}
+const project = {
+  client: nullable,
+  target: nullable,
+  lead: nullable,
+  repos: strings,
+  state: opt(ProjectState),
+  note: str,
+}
+const milestone = { due: nullable, position: opt(S.Number) }
+const actor = () => gatewayContext.getStore()?.principal ?? "owner"
+export function planActions(
+  plan: PlanStore,
+  repoOf: (address: string) => string | undefined = () => undefined,
+): readonly LassoAction[] {
+  return [
+    action({
+      name: "plan",
+      method: "GET",
+      path: "plan",
+      description:
+        "See areas, projects, milestones and tasks with health and blockers. Limit at to a name or id, or by client to client projects.",
+      input: S.Struct({ at: str, by: opt(S.Literals(["area", "client"])) }),
+      run: async ({ at, by }) => (await plan.read(at, by)).snapshot,
+    }),
+    action({
+      name: "needs_me",
+      method: "GET",
+      path: "plan/needs-me",
+      description:
+        "What needs my attention? Open decisions, work only I can do, and the five worst slips.",
+      run: async () => needsMe(await plan.read()),
+    }),
+    action({
+      name: "slipping",
+      method: "GET",
+      path: "plan/slipping",
+      description:
+        "List the worst five late or stalled tasks, milestones and projects, with reasons and responsible bots.",
+      input: S.Struct({ window: opt(S.Literals(["today", "week"])) }),
+      run: async ({ window }) => {
+        const { slips, views, snapshot } = await plan.read()
+        const end = window === "week" ? plus(snapshot.today, 6) : snapshot.today
+        return slips
+          .filter(
+            (s) =>
+              !window ||
+              s.kind !== "task" ||
+              !views.some((t) => t.id === s.id && t.due && t.due > end),
+          )
+          .slice(0, planRules.slippingRows)
+      },
+    }),
+    action({
+      name: "my_brief",
+      method: "GET",
+      path: "plan/brief",
+      description:
+        "Read your work, waits and slips. Marks newly unblocked tasks as seen. Only the owner can name a bot.",
+      input: S.Struct({ bot: str }),
+      run: ({ bot }) => {
+        const who = actor()
+        if (who.startsWith("bot:") && bot === undefined) bot = who.slice(4)
+        if (!bot?.trim()) throw new ActionError("Name the bot for this brief")
+        if (who !== "owner" && who !== `bot:${bot}`)
+          throw new ActionError("Read only your own brief", 403)
+        return plan.brief(bot)
+      },
+    }),
+    action({
+      name: "add_task",
+      method: "POST",
+      path: "plan/tasks",
+      strict: true,
+      description:
+        "Capture work, e.g. “Book venue #meetup fri ! @me after deposit”. ! stars, @bot assigns, @me needs you in person. Explicit fields override text. Ask which if ambiguous.",
+      input: S.Struct({ text: S.String, ...taskFields }),
+      run: (input) => {
+        const who = actor()
+        return plan.task(input, who, who.startsWith("agent:") ? repoOf(who.slice(6)) : undefined)
+      },
+    }),
+    action({
+      name: "update_task",
+      method: "PATCH",
+      path: "plan/tasks/:id",
+      strict: true,
+      description:
+        "Change work by id or words from its open title. Move with where, wait with after or outside, clear outside or due with null. Repeat every Friday, every N days/weeks/months or monthly on the 1st.",
+      input: S.Struct({ id: S.String, title: str, ...taskFields }),
+      run: (input) => plan.task(input, actor()),
+    }),
+    action({
+      name: "get_task",
+      method: "GET",
+      path: "plan/tasks/:id",
+      description:
+        "Read one task by id or words in its open title, with history and the work it blocks.",
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) => plan.get(id),
+    }),
+    action({
+      name: "list_tasks",
+      method: "GET",
+      path: "plan/tasks",
+      description:
+        "Find work by area, project, bot, status, blocker, due day, stale or needing you in person.",
+      input: filters,
+      run: (input) => plan.list(input),
+    }),
+    action({
+      name: "add_area",
+      method: "POST",
+      path: "plan/areas",
+      description:
+        "Create an ongoing business area and optionally name its lead bot, aliases and repositories.",
+      input: S.Struct({ ...area, name: S.String }),
+      run: (i) => plan.area(i, actor()),
+    }),
+    action({
+      name: "update_area",
+      method: "PATCH",
+      path: "plan/areas/:id",
+      description: "Rename an area, change its lead, aliases or repositories, or archive it.",
+      input: S.Struct({ ...area, id: S.String, name: str }),
+      run: (i) => plan.area(i, actor()),
+    }),
+    action({
+      name: "add_project",
+      method: "POST",
+      path: "plan/projects",
+      description:
+        "Create a deliverable in an area with optional client, target day, lead bot and repositories.",
+      input: S.Struct({ ...project, name: S.String, areaId: S.String }),
+      run: (i) => plan.project(i, actor()),
+    }),
+    action({
+      name: "update_project",
+      method: "PATCH",
+      path: "plan/projects/:id",
+      description: "Change a project or mark it delivered, cancelled or active.",
+      input: S.Struct({ ...project, name: str, id: S.String }),
+      run: (i) => plan.project(i, actor()),
+    }),
+    action({
+      name: "add_milestone",
+      method: "POST",
+      path: "plan/milestones",
+      description: "Add a dated checkpoint to a project.",
+      input: S.Struct({ ...milestone, name: S.String, projectId: S.String }),
+      run: (i) => plan.milestone(i, actor()),
+    }),
+    action({
+      name: "update_milestone",
+      method: "PATCH",
+      path: "plan/milestones/:id",
+      description: "Rename, reschedule, reorder or remove an empty milestone.",
+      input: S.Struct({ ...milestone, id: S.String, name: str, remove: opt(S.Boolean) }),
+      run: (i) => plan.milestone(i, actor()),
+    }),
+  ]
+}
