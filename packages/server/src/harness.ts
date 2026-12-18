@@ -213,54 +213,7 @@ export const ompPresetNames = (text: string | undefined): ReadonlyArray<string> 
     .filter(([, preset]) => isMapping(preset))
     .map(([name]) => name)
 
-/**
- * A preset as config-overlay keys. It rides this run's `--config` overlay
- * alongside the theme and plan mode, leaving the person's config alone.
- * It carries the preset's roles verbatim, a null for every role the global or
- * project config assigns and the preset leaves out (what a switch clears; a
- * null in an overlay is omp's "unset"), and its thinking level. A preset is
- * resolved whole from the project config first, then the global one, never
- * merged across them. `--model` and `--thinking` still win for the main
- * session. Throws when neither defines it, naming the ones that exist.
- */
-export const ompPresetOverlay = (
-  name: string,
-  global: string | undefined,
-  project?: string | undefined,
-): Yaml => {
-  const layers = [parseYaml(project), parseYaml(global)]
-  const preset = layers
-    .map((layer) => layer?.modelPresets)
-    .map((presets) => (isMapping(presets) ? presets[name] : undefined))
-    .find(isMapping)
-  if (preset === undefined) {
-    const defined = [...new Set([...ompPresetNames(project), ...ompPresetNames(global)])]
-    throw new Error(
-      defined.length === 0
-        ? `omp model preset ${name} not found: that machine's omp config defines no presets`
-        : `omp model preset ${name} not found (defined there: ${defined.join(", ")})`,
-    )
-  }
-  const roles: Record<string, string | null> = {}
-  for (const [role, selector] of mapping(preset.modelRoles)) {
-    if (typeof selector === "string" && selector.trim() !== "") roles[role] = selector
-  }
-  for (const layer of [...layers].reverse()) {
-    for (const [role] of mapping(layer?.modelRoles)) if (!(role in roles)) roles[role] = null
-  }
-  const thinking = preset.defaultThinkingLevel
-  return {
-    ...(Object.keys(roles).length > 0 ? { modelRoles: roles } : {}),
-    ...(typeof thinking === "string" && thinking.trim() !== ""
-      ? { defaultThinkingLevel: thinking }
-      : {}),
-  }
-}
-
-/**
- * One run's overlay as text: YAML's flow form (JSON is YAML), so a selector a
- * block scalar would misread (`@slow`, a bare `null`) is always quoted.
- */
+/** One run's theme and plan settings, encoded as JSON (valid YAML). */
 export const ompOverlayText = (keys: Yaml, what: string): string =>
   `# lasso's omp overlay for this run: ${what}.\n${JSON.stringify(keys, null, 2)}\n`
 
@@ -283,6 +236,7 @@ export interface OmpLaunch {
   readonly note?: string | undefined
   /** The per-launch extension on lasso's own machine. */
   readonly extension?: string | undefined
+  readonly preset?: string | undefined
   readonly model?: string | undefined
   readonly effort?: string | undefined
   readonly advisor?: boolean | undefined
@@ -342,6 +296,7 @@ export const splitArgs = (text: string): ReadonlyArray<string> => {
 export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   const argv = ["omp", "--yolo"]
   if (launch.overlay) argv.push("--config", launch.overlay)
+  if (launch.preset) argv.push("--preset", launch.preset)
   if (launch.extension) argv.push("--extension", launch.extension)
   const model = launch.model?.trim()
   if (model) argv.push("--model", model)

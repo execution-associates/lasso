@@ -32,11 +32,9 @@ import { Tip } from "../ui/Tip.ts"
  * A looping carousel on a slide strip: says which card is selected each time
  * a drag or a swipe settles on one, and scrolls to the card the model asks
  * for (the arrows, the dots, a key) when that differs. Embla watches its
- * slides, so a card answered away re-measures the strip by itself. `whole`
- * is a media query under which it stands still and leaves the strip to CSS
- * (Now's two columns).
+ * slides, so a card answered away re-measures the strip by itself.
  */
-const carousel = (name: string, whole?: string) =>
+const carousel = (name: string) =>
   Mount.makeStream(
     name,
     { args: { index: Schema.Number } },
@@ -51,10 +49,7 @@ const carousel = (name: string, whole?: string) =>
                   startIndex: index,
                   duration: 20,
                   loop: true,
-                  breakpoints: {
-                    "(prefers-reduced-motion: reduce)": { duration: 0 },
-                    ...(whole === undefined ? {} : { [whole]: { active: false } }),
-                  },
+                  breakpoints: { "(prefers-reduced-motion: reduce)": { duration: 0 } },
                 },
                 // Its wheel listener (not passive) cancels a sideways swipe
                 // over the strip, so the swipe turns a card and never reaches
@@ -93,8 +88,8 @@ const carousel = (name: string, whole?: string) =>
 /** The Inbox's carousel. */
 export const InboxCarousel = carousel("InboxCarousel")
 
-/** Now's cards: a carousel while they stand in one column, a grid of two from lg up. */
-export const NowCarousel = carousel("NowCarousel", "(min-width: 1200px)")
+/** Now's cards: a looping carousel like the Inbox's. */
+export const NowCarousel = carousel("NowCarousel")
 
 /**
  * How many asks the agent or bot on screen has open: what the Inbox's door

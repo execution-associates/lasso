@@ -711,6 +711,7 @@ export const CardStrip = (
         .attr("aria-roledescription", "card")
         .attr("aria-label", `${index + 1} of ${count}`)
         .attr("aria-hidden", options.hideOthers && !focused ? "true" : undefined)
+        .attr("inert", options.hideOthers && !focused ? "" : undefined)
         .children(
           one.kind === "agent"
             ? AgentCard(h, model, one.terminal, focused, at)

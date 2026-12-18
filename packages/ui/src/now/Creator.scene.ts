@@ -412,7 +412,7 @@ describe("the new-agent dialog", () => {
       // omp's presets on that machine, none picked until one is chosen.
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toHaveValue("")
       s.change(HtmlLocator.role("combobox", { name: "Model preset" }), "cyber")
-      s.emitted(CreatorEvents.Changed({ change: { ompPreset: "cyber" } }))
+      s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toHaveValue("cyber")
       s.type(field("Prompt (optional)"), "Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(

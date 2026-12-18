@@ -11,6 +11,49 @@ import type { Scheme } from "./claude-theme.ts"
 const names = { dark: "lasso-dark", light: "lasso-light" } as const
 export const ompThemePin = { theme: names }
 
+/** The environment variable pointing a standalone `omp` at the overlay for its terminal's screen. */
+export const ompConfigEnv = "LASSO_OMP_CONFIG"
+
+/**
+ * A PATH shim for `omp` in a shell lasso leaves behind: it adds the
+ * terminal's pinned theme overlay to every run. herdr-core answers the OSC 11
+ * query with its own dark default whatever lasso shows, so an `omp` started
+ * without an overlay picks the wrong palette; this shim makes it moot, also
+ * behind the person's own omp function (which ends in `command omp`).
+ */
+export const ompShim = `#!/bin/sh
+# lasso's omp: pins the palette of the screen this terminal began on.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+IFS=:
+for d in $PATH; do
+  [ -n "$d" ] || continue
+  same=$(CDPATH= cd -- "$d" 2>/dev/null && pwd) || continue
+  [ "$same" != "$dir" ] || continue
+  [ -f "$d/omp" ] && [ -x "$d/omp" ] || continue
+  if [ -n "\${LASSO_OMP_CONFIG:-}" ] && [ -r "$LASSO_OMP_CONFIG" ]; then
+    exec "$d/omp" --config "$LASSO_OMP_CONFIG" "$@"
+  fi
+  exec "$d/omp" "$@"
+done
+printf 'omp: not found on PATH\\n' >&2
+exit 127
+`
+
+/**
+ * The rcfile of the shell lasso leaves after an omp agent exits: the login
+ * profile and the person's own rc as a login bash reads them, then lasso's omp
+ * shim first on PATH (a login profile resets PATH, so the shim has to go on
+ * after the rc, not before the shell starts).
+ */
+export const ompBashrc = `# lasso's shell after an omp agent exits.
+if [ -f /etc/profile ]; then . /etc/profile; fi
+if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+elif [ -f "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
+elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"
+fi
+if [ -d "$HOME/.lasso/omp/bin" ]; then export PATH="$HOME/.lasso/omp/bin:$PATH"; fi
+`
+
 const themeSchema =
   "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/theme-schema.json"
 

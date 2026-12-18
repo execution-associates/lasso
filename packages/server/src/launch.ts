@@ -16,8 +16,19 @@ export function fromLoginShell(
 ): ReadonlyArray<string> {
   if (process.env.LASSO_LAUNCH_SHELL === "0" || argv.length === 0) return argv
   // `"$@"` hands over the arguments untouched, so nothing is re-quoted.
+  // A shell that stays for an omp agent reads lasso's rcfile, which runs the
+  // person's own bashrc and then puts lasso's omp shim first on PATH (the
+  // login profile resets PATH), so an `omp` restarted there (or behind the
+  // person's own omp function, which runs `command omp`) keeps the palette
+  // pinned for the terminal's screen.
   return options.stay
-    ? ["bash", "-lic", '"$@"; exec bash -li', "lasso", ...argv]
+    ? [
+        "bash",
+        "-lic",
+        '"$@"; if [ -n "$LASSO_OMP_CONFIG" ] && [ -f "$HOME/.lasso/omp/bashrc" ]; then exec bash --rcfile "$HOME/.lasso/omp/bashrc" -i; fi; exec bash -li',
+        "lasso",
+        ...argv,
+      ]
     : ["bash", "-lic", 'exec "$@"', "lasso", ...argv]
 }
 
