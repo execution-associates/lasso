@@ -1549,7 +1549,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     join(ompHome, "config.yml"),
     "defaultThinkingLevel: high\r\ntodo:\r\n  enabled: true\r\ntheme:\r\n  dark: lasso\r\n  light: lasso",
   )
-  const { tool, runs, terminals, deps } = await world({ claudeHome, ompHome })
+  const { tool, runs, terminals, deps, calls } = await world({ claudeHome, ompHome })
   const ompFile = (scheme: string) =>
     JSON.parse(readFileSync(join(ompHome, "themes", `lasso-${scheme}.json`), "utf8")) as {
       name: string
@@ -1603,6 +1603,14 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   expect(light.labels).toMatchObject({ "lasso.scheme": "light" })
   expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
   expect(shellPalette(light)).toEqual(pinned(theme.light))
+  const lightLabels = light.labels as Record<string, string>
+  expect(lightLabels["lasso.ompConfig"]).toBe(
+    (light.argv as string[])[(light.argv as string[]).indexOf("--config") + 1],
+  )
+  expect(lightLabels["lasso.ompShellConfig"]).toBe(
+    (light.env as Record<string, string>)["LASSO_OMP_CONFIG"],
+  )
+  terminals.push(terminal("t9", { live: true, labels: lightLabels }))
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
   await tool("report_scheme", { scheme: "dark" })
   expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)

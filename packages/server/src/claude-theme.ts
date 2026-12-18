@@ -75,6 +75,8 @@ export interface ClaudeThemeDeps {
   readonly themes?: { readonly get: (id: string) => ThemeFile | undefined }
   /** omp uses both palettes, independently of the last reporting screen. */
   readonly omp?: OmpTheme | undefined
+  /** Repaints live omp agents pinned to the previous palette (all on a fixed switch, else one screen's). */
+  readonly syncOmpLive?: ((scheme: Scheme, screen?: string) => Promise<void>) | undefined
   readonly log?: (line: string) => void
 }
 
@@ -137,6 +139,19 @@ export class ClaudeTheme {
     await this.syncClaude()
   }
 
+  /** A screen with this id reports its scheme in system mode: only its own live omp agents repaint. */
+  async reportScreen(screen: string, scheme: Scheme): Promise<void> {
+    const mode = (await this.appearance()).mode
+    if (mode === "light" || mode === "dark") return
+    try {
+      await this.deps.syncOmpLive?.(scheme, screen)
+    } catch (error) {
+      this.deps.log?.(
+        `omp live theme: ${error instanceof Error ? error.message : "could not be written"}`,
+      )
+    }
+  }
+
   /** Brings this machine (and every machine written on) in line with the choice and scheme. */
   async sync(): Promise<void> {
     try {
@@ -145,6 +160,16 @@ export class ClaudeTheme {
       this.deps.log?.(
         `omp theme: ${error instanceof Error ? error.message : "could not be written"}`,
       )
+    }
+    const mode = (await this.appearance()).mode
+    if (mode === "light" || mode === "dark") {
+      try {
+        await this.deps.syncOmpLive?.(mode)
+      } catch (error) {
+        this.deps.log?.(
+          `omp live theme: ${error instanceof Error ? error.message : "could not be written"}`,
+        )
+      }
     }
     await this.syncClaude()
   }

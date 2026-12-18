@@ -1,7 +1,7 @@
 import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
-import { PaintChrome } from "./shell/chrome.ts"
+import { PaintChrome, screenId } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
@@ -3674,6 +3674,7 @@ export const App = Html.component({
             autoTitle: message.autoTitle,
             named: message.named,
             scheme: activeTheme(model).scheme,
+            screen: screenId,
             extraArgs: message.extraArgs,
             attachments: message.attachments,
           }),

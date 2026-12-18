@@ -62,8 +62,16 @@ import { BrowserTokens } from "./browsers.ts"
 import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
-import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
-import { OmpTheme, ompBashrc, ompConfigEnv, ompShim, ompThemePin } from "./omp-theme.ts"
+import { ClaudeTheme, lassoThemeName, type Scheme } from "./claude-theme.ts"
+import {
+  OmpTheme,
+  ompBashrc,
+  ompConfigEnv,
+  ompOverlayLabels,
+  ompShim,
+  ompThemePin,
+  repinOmpOverlay,
+} from "./omp-theme.ts"
 import { prepareOmpExtension } from "./omp-live.ts"
 import { ThemeStore } from "./themes.ts"
 import {
@@ -575,6 +583,79 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return made.stdout.trim()
   }
 
+  const readOmpOverlay = async (
+    machine: string | null,
+    file: string,
+  ): Promise<string | undefined> => {
+    const got = await shellOn(machine, ["sh", "-c", 'cat -- "$1"', "sh", file]).catch(
+      () => undefined,
+    )
+    return got?.code === 0 ? got.stdout : undefined
+  }
+
+  /** Rewrites an overlay in place so omp's settings watcher repaints the running session. */
+  const rewriteOmpOverlay = async (
+    machine: string | null,
+    file: string,
+    body: string,
+  ): Promise<void> => {
+    const made = await shellOn(
+      machine,
+      ["sh", "-c", 'umask 077 && cat > "$1.$$" && mv -f "$1.$$" "$1"', "sh", file],
+      body,
+    ).catch(() => undefined)
+    if (made?.code !== 0) throw new Error("could not rewrite omp's config overlay")
+  }
+
+  /**
+   * Repaints live omp agents pinned to another scheme: their overlays pinned
+   * the palette they started on, so a scheme change rewrites them and their
+   * terminals' `lasso.scheme` label. With `screen`, only the agents that
+   * screen launched; without, every live one (a fixed appearance switch).
+   */
+  const syncOmpLive = async (scheme: Scheme, screen?: string): Promise<void> => {
+    const live = fleet().terminals.filter(
+      (one) => one.live && (screen === undefined || one.labels["lasso.screen"] === screen),
+    )
+    await Promise.all(
+      live.map(async (one) => {
+        if (one.labels["lasso.scheme"] === scheme) return
+        const files = [
+          one.labels[ompOverlayLabels.agent],
+          one.labels[ompOverlayLabels.shell],
+        ].filter((file): file is string => typeof file === "string" && file !== "")
+        if (files.length === 0) return
+        const machine = machineOfAddress(one.address)
+        let any = false
+        let complete = true
+        for (const file of files) {
+          const text = await readOmpOverlay(machine, file)
+          if (text === undefined) {
+            complete = false
+            continue
+          }
+          any = true
+          const next = repinOmpOverlay(text, scheme)
+          if (next === undefined) {
+            complete = false
+            continue
+          }
+          if (next === text) continue
+          const wrote = await rewriteOmpOverlay(machine, file, next).then(
+            () => true,
+            () => false,
+          )
+          if (!wrote) complete = false
+        }
+        if (!any || !complete) return
+        await call("terminal.label", {
+          terminal: one.address,
+          labels: { "lasso.scheme": scheme },
+        }).catch(() => undefined)
+      }),
+    )
+  }
+
   /** Keep both palettes available for standalone omp and per-screen launches. */
   const ompTheme =
     deps.ompHome === undefined
@@ -605,6 +686,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           home: deps.claudeHome,
           themes: deps.settings?.themes ?? new ThemeStore(),
           omp: ompTheme,
+          ...(ompTheme ? { syncOmpLive } : {}),
           writeOn: async (machine, body) => {
             const made = await shellOn(
               machine,
@@ -655,12 +737,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     machine: string | null,
     labels: Record<string, string>,
   ): Promise<void> => {
+    delete labels[ompOverlayLabels.shell]
     if (!ompTheme) return
     const look = await ompLook(machine, labels).catch(() => undefined)
     if (!look) return
     if (!(await ensureOmpShim(machine))) return
     try {
-      env[ompConfigEnv] = await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine)
+      const file = await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine)
+      env[ompConfigEnv] = file
+      labels[ompOverlayLabels.shell] = file
     } catch {
       // The agent still starts on its own overlay.
     }
@@ -1366,6 +1451,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "The creating screen's colour scheme. Selects omp's Lasso palette or Claude Code's ANSI scheme.",
           }),
         ),
+        screen: optional(
+          S.String.annotate({
+            description:
+              "The creating browser's id. A scheme change reported by that screen repaints the omp agents it launched; old screens leave them alone.",
+          }),
+        ),
         attachments: optional(
           S.Array(S.String).annotate({
             description:
@@ -1651,6 +1742,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             : []),
         ]
         if (!sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        if (args.screen) labels["lasso.screen"] = args.screen
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
           const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine), {
@@ -1763,6 +1855,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))
           const off = await botServersOff(cwd)
           if (off.length > 0) withClaudeSettings(claude, { disabledMcpjsonServers: off })
+          const overlay = sdk ? undefined : await ompOverlay()
+          if (overlay) labels[ompOverlayLabels.agent] = overlay
           const argv = sdk
             ? [
                 ...(deps.sdkRunner ?? [process.execPath, "sdk-run"]),
@@ -1777,7 +1871,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                   sdkKey,
                 ),
               ]
-            : await argvFor(await ompOverlay())
+            : await argvFor(overlay)
           if (omp) await ompShellEnv(env, machine, labels)
           const ran = await handed.run({
             argv,
@@ -2564,11 +2658,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const channels = channelsFromLabels(labels)
         let argv: ReadonlyArray<string>
         if (labels["lasso.harness"] === "omp") {
+          const overlay = await resumeOmpLook(machine, labels)
+          if (overlay) labels[ompOverlayLabels.agent] = overlay
+          else delete labels[ompOverlayLabels.agent]
           argv = ompArgv({
             skillDirs: handed.skillDirs,
             prompt: "",
             ...(await ompBridge(machine, labels)),
-            overlay: await resumeOmpLook(machine, labels),
+            overlay,
             extra: session?.kind === "omp" ? ["--resume", session.path] : ["--continue"],
           })
           await ompShellEnv(env, machine, labels)
@@ -2659,11 +2756,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             selected ?? undefined,
           )
           if (labels["lasso.harness"] === "omp") {
+            const overlay = await resumeOmpLook(machine, labels)
+            if (overlay) labels[ompOverlayLabels.agent] = overlay
+            else delete labels[ompOverlayLabels.agent]
             taken.params.argv = ompArgv({
               skillDirs: handed.skillDirs,
               prompt: "",
               ...(await ompBridge(machine, labels)),
-              overlay: await resumeOmpLook(machine, labels),
+              overlay,
               extra: (taken.params.argv as string[]).slice(1),
             })
             taken.params.stay = true
