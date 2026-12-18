@@ -32,6 +32,17 @@ test("a plain URL a program prints is a clickable link", async () => {
     try {
       link?.activate(new MouseEvent("mouseup"), url)
       expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer")
+      open.mockClear()
+      link?.activate(new MouseEvent("mouseup", { button: 2 }), url)
+      expect(open).not.toHaveBeenCalled()
+      // A drag selection ending on the URL leaves text selected.
+      const selected = vi.spyOn(term, "getSelection").mockReturnValue(url)
+      try {
+        link?.activate(new MouseEvent("mouseup"), url)
+        expect(open).not.toHaveBeenCalled()
+      } finally {
+        selected.mockRestore()
+      }
     } finally {
       open.mockRestore()
     }
