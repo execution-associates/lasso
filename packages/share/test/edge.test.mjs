@@ -16,6 +16,23 @@ test("publish, sign in and load the capability document", async (t) => {
   assert.ok(html.includes(`window.__lassoBridge="${hello.secret}"`))
   assert.ok(html.includes("__lassoStorage"))
 })
+test("a signed-in guest of another share cannot open a named page", async (t) => {
+  const x = await local(t)
+  const invited = "reader@h-bar.solutions"
+  const { base } = await x.setup("deck", { people: { [invited]: "view" } })
+  await x.publish("deck")
+  await x.setup("other")
+  const outsider = await x.login("other")
+  assert.equal((await (await x.guest(base, outsider)).next("close")).code, 4001)
+  assert.equal((await x.api("deck", "invite", { email })).status, 400)
+  const guest = await x.guest(base, await x.login("deck", invited))
+  const hello = await guest.next("hello")
+  assert.equal(hello.viewer.name, invited)
+  assert.match(
+    await (await x.fetch(`${base}_p/${hello.token}/index.html`)).text(),
+    /<p>Example<\/p>/,
+  )
+})
 const emit = (ws, n) =>
   ws.send({ type: "event", name: "pick", who: email, data: { n, label: "hello" } })
 const other = "other@example.test"

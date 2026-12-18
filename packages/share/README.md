@@ -27,6 +27,10 @@ Lasso opens signed `GET /_lasso/link/<slug>` over WSS. One link per share. JSON 
 
 Guests GET the base and `_shell.js`, POST `{email}` to `_auth/request`, and GET `_auth?t=…` to confirm a one-use link. Same-origin POST to that URL exchanges it. The shell opens `_ws` and receives `hello` with a version capability for `_p/<token>/index.html`. Public documents use an extra `d` capability for private storage. A cookie-free public socket gets an ephemeral identity and cannot persist `mine`. A public Page visit renews the same device’s 30-day cookie when fewer than 15 days remain. A 180-day returning-browser cookie reserves sign-in requests for that address on this share and grants no access. HEAD works on shell and asset routes. Malformed and multiple byte ranges return the full response. Unsatisfiable single ranges return 416. Page assets work without cookies, so treat capability URLs as bearer credentials and keep request URLs out of logs.
 
+Signing in to a mail provider does not create a share session. After requesting a link,
+guests can open it from their inbox or paste it into the requesting tab, then choose
+Continue. The link works once and expires after seven days.
+
 ## Limits
 
 State values use up to 256 KiB. Quotas include UTF-8 key bytes. Shared state allows 5,000 keys including pending deletes and 10 MiB. Each guest may allocate 1,000 shared keys. Anonymous writers together may allocate 1,000. Each signed viewer gets 500 personal keys and 2 MiB. Each anonymous device gets 100 keys and 256 KiB. Anonymous data expires after 30 days of inactivity. Each address gets eight devices and 1 MiB. The total is 8 MiB or 10,000 keys. Eviction starts with the writer’s address, then devices inactive for seven days, otherwise the write fails. Documents inline up to 256 KiB of local storage.

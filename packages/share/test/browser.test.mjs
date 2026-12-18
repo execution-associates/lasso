@@ -31,13 +31,18 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     })
     await page.goto(base)
     await page.waitForSelector("input", { visible: true })
-    await page.type("input", email)
+    await page.type("input", email.toUpperCase())
     await page.click("button")
     await until(() => x.mail.length)
     const url = x.mail[0].text.match(/https:\/\/\S+/)[0]
-    await page.goto(url).catch(() => {
-      throw new Error("Local sign-in failed")
-    })
+    await page.waitForSelector('input[type="url"]')
+    await page.type("input", url.replace("/board/", "/other/"))
+    await page.click("button")
+    assert.equal(page.url(), base)
+    await page.evaluate(() => document.querySelector("input").select())
+    await page.type("input", url)
+    await Promise.all([page.waitForNavigation(), page.click("button")])
+    assert.equal(await page.$eval("[data-confirm] p", (p) => p.textContent), `Continue as ${email}`)
     await Promise.all([page.waitForNavigation(), page.click("button")])
     async function frameWith(label) {
       await page.waitForSelector("iframe")

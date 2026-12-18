@@ -59,9 +59,15 @@
     <main>
       <form hidden>
         <h1>Open a shared page</h1>
-        <label
-          >Email address<input type="email" required maxlength="254" autocomplete="email" /></label
-        ><button>Email me a link</button>
+        <p class="instructions">
+          Open the link in your invitation and select Continue. Signing in to Google alone won’t
+          open this share.
+        </p>
+        <label>
+          <span>Email address on the invitation</span>
+          <input type="email" required maxlength="254" autocomplete="email" />
+        </label>
+        <button>Email me a link</button>
       </form>
       <p role="status">Connecting…</p>
     </main>

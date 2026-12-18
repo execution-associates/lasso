@@ -6,7 +6,7 @@ import {
   queuePageState,
 } from "../../ui/src/agent/page-bridge.ts"
 const form = document.querySelector("form")!,
-  statusLine = document.querySelector("p")!
+  statusLine = document.querySelector<HTMLElement>('[role="status"], [data-confirm] p')!
 form.addEventListener("submit", async (e) => {
   e.preventDefault()
   if (form.hasAttribute("data-confirm")) {
@@ -19,7 +19,22 @@ form.addEventListener("submit", async (e) => {
     }
     return
   }
-  const email = form.querySelector("input")!.value
+  const input = form.querySelector("input")!
+  if (input.type === "url") {
+    const link = new URL(input.value)
+    const auth = new URL("_auth", location.href)
+    const token = link.searchParams.get("t")
+    if (link.origin === auth.origin && link.pathname === auth.pathname && token) {
+      auth.searchParams.set("t", token)
+      location.assign(auth)
+    } else statusLine.textContent = "Paste the sign-in link from the invitation for this share."
+    return
+  }
+  const email = input.value
+  const button = form.querySelector("button")!
+  if (button.disabled) return
+  button.disabled = true
+  statusLine.textContent = "Requesting a link…"
   try {
     const response = await fetch("_auth/request", {
       method: "POST",
@@ -27,9 +42,23 @@ form.addEventListener("submit", async (e) => {
       body: JSON.stringify({ email }),
     })
     if (!response.ok) throw new Error()
-    statusLine.textContent = "If this address has access, check your email for a link."
+    form.querySelector("h1")!.textContent = "Check your email"
+    form.querySelector(".instructions")!.textContent =
+      `If ${email} has access, open the link in your email and select Continue. Check spam if it’s missing.`
+    input.value = ""
+    input.type = "url"
+    input.autocomplete = "off"
+    input.removeAttribute("maxlength")
+    form.querySelector("label span")!.textContent = "Or paste the emailed link here"
+    button.textContent = "Open sign-in link"
+    const retry = document.createElement("a")
+    retry.href = "./"
+    retry.textContent = "Try another address"
+    statusLine.replaceChildren(retry)
   } catch {
     statusLine.textContent = "Could not request a link. Please try again."
+  } finally {
+    button.disabled = false
   }
 })
 let frame: HTMLIFrameElement | undefined, detach: (() => void) | undefined
@@ -164,8 +193,7 @@ function connect() {
     if (e.code === 4001 || e.code === 4002) {
       clear()
       form.hidden = e.code !== 4001
-      statusLine.textContent =
-        e.code === 4001 ? "Use the address that received the invitation." : "Nothing here yet."
+      statusLine.textContent = e.code === 4001 ? "" : "Nothing here yet."
       return
     }
     statusLine.textContent = e.code === 4003 ? "Too many connections. Retrying…" : "Reconnecting…"
