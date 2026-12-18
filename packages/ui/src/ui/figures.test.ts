@@ -87,4 +87,11 @@ describe("sanitizeSvg", () => {
     expect(isSvgSource("not svg")).toBe(false)
     expect(sanitizeSvg("<svg><rect/>")).toBeUndefined()
   })
+
+  it("keeps a fence with nothing safe left as code", () => {
+    expect(
+      isSvgSource('<svg viewBox="0 0 10 10"><foreignObject><div>x</div></foreignObject></svg>'),
+    ).toBe(false)
+    expect(isSvgSource('<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>')).toBe(false)
+  })
 })

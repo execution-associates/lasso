@@ -177,9 +177,6 @@ const parseSvgRoot = (source: string): Element | undefined => {
   return root
 }
 
-/** Whether `source` is a complete, parseable SVG document. */
-export const isSvgSource = (source: string): boolean => parseSvgRoot(source) !== undefined
-
 /** Rebuilds `node` with only the safe figure elements and attributes. */
 const safeSvgNode = (node: Element, depth: number, count: { n: number }): Element | undefined => {
   if (++count.n > MAX_SVG_NODES || depth > 64) return undefined
@@ -213,6 +210,29 @@ const safeSvgNode = (node: Element, depth: number, count: { n: number }): Elemen
 export const sanitizeSvg = (source: string): Element | undefined => {
   const root = parseSvgRoot(source)
   return root === undefined ? undefined : safeSvgNode(root, 0, { n: 0 })
+}
+
+/** SVG fence sources already checked, so a live reply's re-renders don't parse them again. */
+const svgSources = new Map<string, boolean>()
+const SVG_SOURCE_CACHE_LIMIT = 256
+
+/**
+ * Whether `source` is a complete SVG document with something safe left to
+ * draw: a fence whose elements are all dropped stays a code block, so the
+ * person never loses its text.
+ */
+export const isSvgSource = (source: string): boolean => {
+  const cached = svgSources.get(source)
+  if (cached !== undefined) {
+    svgSources.delete(source)
+    svgSources.set(source, cached)
+    return cached
+  }
+  const svg = sanitizeSvg(source)
+  const ok = svg !== undefined && svg.childNodes.length > 0
+  if (svgSources.size >= SVG_SOURCE_CACHE_LIMIT) svgSources.delete(svgSources.keys().next().value!)
+  svgSources.set(source, ok)
+  return ok
 }
 
 /** Mounts a sanitized SVG into the host node. */
