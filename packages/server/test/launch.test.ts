@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fromLoginShell, programEnv } from "../src/launch.ts"
-import { ompShim } from "../src/omp-theme.ts"
+import { ompBashrc, ompShim } from "../src/omp-theme.ts"
 
 test("a program starts from the login shell with its arguments untouched", async () => {
   const argv = fromLoginShell(["printf", "%s|", "a b", "$HOME", "it's", '"q"'])
@@ -57,4 +57,13 @@ test("lasso's omp shim adds the terminal's theme overlay and runs the real omp",
   expect(await run({ LASSO_OMP_CONFIG: overlay })).toBe(`--config\n${overlay}\n-c\nhello\n`)
   expect(await run({})).toBe(`-c\nhello\n`)
   expect(readFileSync(join(bin, "omp"), "utf8")).toBe(ompShim)
+  // A PATH entry naming the same directory with a trailing slash must not
+  // re-exec the shim forever.
+  const child = Bun.spawn([join(bin, "omp"), "-c", "hello"], {
+    env: { PATH: `${bin}/:${real}:/usr/bin:/bin`, LASSO_OMP_CONFIG: overlay },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  expect(await new Response(child.stdout).text()).toBe(`--config\n${overlay}\n-c\nhello\n`)
+  expect(await child.exited).toBe(0)
 })

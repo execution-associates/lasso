@@ -26,7 +26,9 @@ export const ompShim = `#!/bin/sh
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 IFS=:
 for d in $PATH; do
-  [ -n "$d" ] && [ "$d" != "$dir" ] || continue
+  [ -n "$d" ] || continue
+  same=$(CDPATH= cd -- "$d" 2>/dev/null && pwd) || continue
+  [ "$same" != "$dir" ] || continue
   [ -f "$d/omp" ] && [ -x "$d/omp" ] || continue
   if [ -n "\${LASSO_OMP_CONFIG:-}" ] && [ -r "$LASSO_OMP_CONFIG" ]; then
     exec "$d/omp" --config "$LASSO_OMP_CONFIG" "$@"
@@ -38,12 +40,17 @@ exit 127
 `
 
 /**
- * The rcfile of the shell lasso leaves after an omp agent exits: the person's
- * own bashrc, then lasso's omp shim first on PATH (a login profile resets PATH,
- * so the shim has to go on after the rc, not before the shell starts).
+ * The rcfile of the shell lasso leaves after an omp agent exits: the login
+ * profile and the person's own rc as a login bash reads them, then lasso's omp
+ * shim first on PATH (a login profile resets PATH, so the shim has to go on
+ * after the rc, not before the shell starts).
  */
 export const ompBashrc = `# lasso's shell after an omp agent exits.
-if [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
+if [ -f /etc/profile ]; then . /etc/profile; fi
+if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+elif [ -f "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
+elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"
+fi
 if [ -d "$HOME/.lasso/omp/bin" ]; then export PATH="$HOME/.lasso/omp/bin:$PATH"; fi
 `
 
