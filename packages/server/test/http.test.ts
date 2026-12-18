@@ -89,7 +89,7 @@ test("parallel requests keep their admitted identity and decode path parameters 
   }
 })
 
-test("real listeners isolate bot routes and preserve JSON, streams, uploads and upgrades", async () => {
+test("without a core, real listeners still isolate bots and serve JSON, streams and uploads", async () => {
   const { db, address } = await scratchDb(migrateAll)
   const home = await mkdtemp(join(tmpdir(), "lasso-http-"))
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts")], {
@@ -101,6 +101,7 @@ test("real listeners isolate bot routes and preserve JSON, streams, uploads and 
       LASSO_PORT: "0",
       LASSO_LISTEN_BOTS: "127.0.0.1:0",
       LASSO_STATE_DIR: home,
+      LASSO_HC_SOCKET: join(home, "absent.sock"),
     },
     stdout: "pipe",
     stderr: "inherit",
@@ -157,16 +158,6 @@ test("real listeners isolate bot routes and preserve JSON, streams, uploads and 
     })
     expect(file.status).toBe(206)
     expect(await file.text()).toBe("bcd")
-    for (const path of ["/ws/term?t=t1", "/ws/docs/missing"]) {
-      const { promise, resolve, reject } = Promise.withResolvers<void>()
-      const socket = new WebSocket(local.replace("http:", "ws:") + path)
-      socket.addEventListener("open", () => {
-        socket.close()
-        resolve()
-      })
-      socket.addEventListener("error", () => reject(new Error(`upgrade failed: ${path}`)))
-      await promise
-    }
   } finally {
     child.kill("SIGKILL")
     await child.exited

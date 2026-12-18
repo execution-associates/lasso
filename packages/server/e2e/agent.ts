@@ -1,0 +1,85 @@
+import assert from "node:assert/strict"
+import { expect } from "bun:test"
+import type { Parked } from "@lasso/protocol"
+import type { AgentAskView } from "../src/agent-asks.ts"
+import { chooseMenu, installCli, type System } from "./system.ts"
+
+export async function run(s: System) {
+  await installCli(s.home, "agent")
+  const { page, base } = s
+  const shown = (text: string) =>
+    page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
+  async function press(selector: string) {
+    await page.waitForSelector(selector, { visible: true })
+    await page.focus(selector)
+    await page.keyboard.press("Enter")
+  }
+  async function send(text: string) {
+    await page.waitForSelector("textarea[data-chat-draft]", { visible: true })
+    await page.type("textarea[data-chat-draft]", text)
+    await press(".compose-send:not([disabled])")
+  }
+
+  await page.goto(`${base}/agents`)
+  await press('button[aria-label="New agent"]')
+  await press('xpath///button[contains(@class,"creator-kind") and contains(.,"Scratch")]')
+  await page.type('textarea[aria-label="Prompt (optional)"]', "Survey the harbor")
+  await press('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  await shown("Echo Survey the harbor")
+  const address = new URL(page.url()).pathname.split("/")[2]!
+  assert.match(address, /^t[0-9a-z]+$/)
+  await send("Report the weather")
+  await shown("Echo Report the weather")
+
+  async function ask(question: string) {
+    await send(`ASK: ${question}`)
+    return s.until(async () => {
+      const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
+      return asks.find((one) => one.question === question && one.agent.address === address)
+    }, "question from this agent")
+  }
+  async function answer(key: "y" | "d") {
+    await press('button.inbox-button[aria-label*="need you"]')
+    await page.waitForSelector(".inbox-slide button::-p-text(Alpha)")
+    await page.keyboard.press(key)
+    await page.waitForSelector(".inbox-empty")
+    await press(".inbox-close")
+  }
+
+  // The first answer must arrive on the PTY. A waiting Monitor consumes its
+  // answer instead of also pushing it, so exercise that with a separate ask.
+  const pushed = await ask("Which deployment lane should I use?")
+  await answer("y")
+  const receipt = `Acknowledged: [lasso inbox] ${pushed.id} answered alpha Alpha`
+  await shown(receipt)
+  const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks?state=closed")
+  assert.equal(asks.find((one) => one.id === pushed.id)?.answer?.choice, "alpha")
+
+  const pulled = await ask("Which lane should I reserve?")
+  const waitUrl = `${base}/api/agent-asks/${pulled.id}/wait`
+  assert.equal((await fetch(`${waitUrl}?timeout=0`)).status, 204)
+  const [delivered] = await Promise.all([
+    fetch(`${waitUrl}?timeout=15`, { signal: AbortSignal.timeout(20000) }),
+    answer("d"),
+  ])
+  assert.equal(delivered.status, 200)
+  assert.equal(await delivered.text(), `${pulled.id} answered beta Beta\n`)
+  const status = await fetch(`${base}/api/agent-asks/mine/${pulled.id}`, {
+    headers: { "x-lasso-terminal": address },
+  })
+  expect(await status.json()).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
+
+  await chooseMenu(page, ".header-menu", "Archive")
+  const parked = await s.until(async () => {
+    const archived = await s.api<{ parked: Parked[] }>("parked")
+    return archived.parked.find((one) => one.address === address && one.session)
+  }, "original session in Done")
+  await page.goto(`${base}/parked/${parked.id}`)
+  await shown(receipt)
+  await press(".parked-resume")
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  assert.notEqual(new URL(page.url()).pathname.split("/")[2], address)
+  await shown(receipt)
+  await send("Continue")
+  await shown("Remembered Survey the harbor. Received Continue")
+}

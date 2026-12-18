@@ -1,11 +1,12 @@
 import { libraryActions } from "./library.ts"
+import { Context, Layer } from "effect"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { docScope, personOwner, Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
@@ -21,8 +22,6 @@ import {
   terminalKind,
   workingFor,
 } from "@lasso/protocol"
-import { accessFromEnv } from "./access.ts"
-import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
 import { Health } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
@@ -43,7 +42,6 @@ import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
-import { Access, publicHostname } from "./cloudflare.ts"
 import { botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
@@ -59,11 +57,10 @@ import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
 import { TapClient, tapEnv } from "./tap-client.ts"
 import { NetworkSecretsSync } from "./network-secrets.ts"
-import { Lease } from "./lease.ts"
 import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
-import { type DurableWork, startDurable } from "./durable.ts"
+import type { DurableWork } from "./durable.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
@@ -74,11 +71,24 @@ import {
   serverSettings,
   setSettings,
   settingsView,
-  startSettings,
 } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
-import { Gateway } from "./gateway/catalog.ts"
+import {
+  accessLive,
+  buildLayer,
+  Durable,
+  durableLive,
+  FrontDoor,
+  frontDoorLive,
+  gatewayLive,
+  HttpListeners,
+  httpListenersLive,
+  ModelGateway,
+  ServerAccess,
+  shutdownLive,
+  startRuntime,
+} from "./runtime.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
@@ -103,7 +113,7 @@ import { localFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
-import { databaseUrl, openStore, stateDir } from "./store.ts"
+import { databaseUrl, stateDir } from "./store.ts"
 import { LlmService, sessionGateway } from "./llm-service.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
@@ -304,19 +314,15 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 }
 
 // The lasso that runs the loops owns the database (and on PGlite serves it);
-// a dev server beside it (LASSO_RUNNER=0) connects to production's.
-const store = await openStore({
-  owner: process.env.LASSO_RUNNER !== "0",
-  // The owner's lock went with its connection: the next start takes it again.
-  lost: (why) => {
-    console.error(`lasso: lost the database's owner lock (${why}); exiting to start again`)
-    process.exit(1)
-  },
-}).catch((error: unknown) => {
+// a dev server beside it (LASSO_RUNNER=0) connects to production's. The
+// database and settings are production Effect layers; each later resource is
+// acquired into the same runtime and released in reverse order.
+const started = await startRuntime().catch((error: unknown) => {
   // Said plainly: it says what to do about it.
   console.error(`lasso: ${error instanceof Error ? error.message : error}`)
   process.exit(1)
 })
+const { runtime, store, settingsStart, runsLoops, runner } = started
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const assetTokens = await pageTokens(store)
@@ -328,7 +334,6 @@ fleet.queued = () => chatQueue.known()
 // holds anew comes in first, then the environment is made the database's, so
 // everything below that reads `process.env.LASSO_…` reads the database.
 // Only the lasso that runs the loops brings the environment's in: a dev server beside it reads.
-const settingsStart = await startSettings(store, process.env, process.env.LASSO_RUNNER !== "0")
 if (settingsStart.imported.length > 0) {
   console.log(`settings: brought into the database: ${settingsStart.imported.join(", ")}`)
 }
@@ -337,11 +342,6 @@ if (settingsStart.unused.length > 0) {
     `settings: these environment lines are no longer read, the database holds them: ${settingsStart.unused.join(", ")}`,
   )
 }
-// The once-only work (lease.ts) runs in whichever lasso on this database holds
-// the runner lease; LASSO_RUNNER=0 (a dev server beside production) never takes it.
-const runsLoops = process.env.LASSO_RUNNER !== "0"
-const runner = new Lease(store, "runner", 30_000, runsLoops)
-await runner.hold()
 let shuttingDown = false
 const commands = new Commands(store, {
   created: (address) => {
@@ -395,7 +395,8 @@ if (runsLoops)
 }
 const profiles = new Profiles(store)
 /** Lasso's own model gateway, as a session on this machine reaches it. */
-const gatewayUrl = `http://127.0.0.1:${port}/llm`
+// Port zero asks Bun to allocate a port. Give sessions the bound address.
+const gatewayUrl = () => `http://127.0.0.1:${server.port}/llm`
 /** The gateway in its own process (`lasso llm`): sessions go there while it answers. */
 const llmService = new LlmService()
 await llmService.check()
@@ -432,21 +433,14 @@ const docSockets = new DocSockets(docs, ownerAccess)
 const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
+    if (shuttingDown) return
     shuttingDown = true
-    void Promise.allSettled([
-      commands.stop(),
-      browserManager.stopAll(),
-      eventDelivery?.stop(),
-      docs.close().catch(() => console.error("Doc shutdown failed")),
-    ])
-      // DBOS before the database its steps write to.
-      .then(() => Promise.race([durableStarting.then((work) => work?.close()), Bun.sleep(8000)]))
-      .catch(() => undefined)
-      .then(() => runner.release())
-      .catch(() => undefined)
-      // The database last, so a restart opens it without recovering it.
-      .then(() => Promise.race([store.close(), Bun.sleep(5000)]))
-      .catch(() => undefined)
+    // Layers release in reverse acquisition order: listeners and cleanup
+    // tasks, DBOS before the database its steps write to, the runner lease,
+    // then the database last, so a restart opens it without recovering it.
+    void runtime
+      .dispose()
+      .catch((error) => console.error("Server shutdown failed", error))
       .finally(() => process.exit(0))
   })
 }
@@ -615,7 +609,8 @@ const bots = new Bots(store, {
     if (!profile) throw new ProfileError(`no model profile ${bot.profile}`)
     // The gateway is on this machine's loopback; a bot elsewhere does not reach it.
     return profileEnv(profile, {
-      gateway: bot.machine === null ? sessionGateway(gatewayUrl, llmService.current()) : undefined,
+      gateway:
+        bot.machine === null ? sessionGateway(gatewayUrl(), llmService.current()) : undefined,
       resolve: resolveRef,
       db: store,
     })
@@ -702,9 +697,11 @@ const claudeUpdates = new ClaudeUpdates({
 // beside the rest, not before it; should it fail, jobs fire as chat fires
 // them by itself and the updates run on the minute below.
 const sharingReady = Promise.withResolvers<void>()
-let durable: DurableWork | undefined
-const durableStarting = runsLoops
-  ? startDurable({
+const durableService = Context.get(
+  await buildLayer(
+    runtime,
+    durableLive({
+      enabled: runsLoops,
       brief: (at, updates) => sendBriefs(planStore, chat, at, updates),
       share: async (job, text) => {
         await sharingReady.promise
@@ -713,32 +710,40 @@ const durableStarting = runsLoops
       url: databaseUrl() as string,
       jobs: chat.store.jobs,
       updates: claudeUpdates,
-      log: (line) => console.log(line),
-    })
-      .then((work) => {
-        durable = work
+      onStarted: (work) => {
         syncBriefSchedules(work)
         chat.store.jobs.dispatch = work.dispatch
         chat.store.jobs.watcher = work.watch
         chat.store.jobs.runEnded = work.ended
-        return work
-      })
-      .catch((error: unknown) => {
-        console.log(`durable: not started, so nothing is durable: ${error}`)
-        return undefined
-      })
-  : Promise.resolve(undefined)
+      },
+      log: (line) => console.log(line),
+    }),
+  ),
+  Durable,
+)
+const durableStarting = durableService.starting
 function syncBriefSchedules(work: DurableWork) {
   void planScheduleSettings(store)
     .then((s) => work.scheduleBriefs(s.weekday, s.friday, s.timeZone))
     .catch((error: unknown) => console.log(`plan brief schedule: ${error}`))
 }
+await buildLayer(
+  runtime,
+  shutdownLive(async () => {
+    await Promise.allSettled([
+      commands.stop(),
+      browserManager.stopAll(),
+      eventDelivery?.stop(),
+      docs.close().catch(() => console.error("Doc shutdown failed")),
+    ])
+  }),
+)
 setInterval(() => {
   if (!runner.held()) return
-  if (durable) {
-    syncBriefSchedules(durable)
+  const work = durableService.current()
+  if (work) {
+    syncBriefSchedules(work)
     // The schedule follows the setting, which any lasso on the database may change.
-    const work = durable
     void claudeUpdates
       .settings()
       .then((settings) => work.schedule(settings.time, settings.timezone))
@@ -985,26 +990,9 @@ if (pagePush && runsLoops) {
 const projectList = new Projects(store)
 // Lasso's Cloudflare Access applications, and its admins: the settings' and those added.
 // Read at each use, so a change in Settings › Server applies at once.
-const frontDoor = await Access.open(
-  store,
-  {
-    get token() {
-      return process.env.LASSO_CLOUDFLARE_API_TOKEN || undefined
-    },
-    get account() {
-      return process.env.LASSO_CLOUDFLARE_ACCOUNT_ID || undefined
-    },
-    get hostname() {
-      return publicHostname(process.env)
-    },
-    get envAdmins() {
-      return (process.env.LASSO_ACCESS_EMAILS ?? "")
-        .split(",")
-        .map((one) => one.trim())
-        .filter((one) => one !== "")
-    },
-  },
-  () => bots.names(),
+const frontDoor = Context.get(
+  await buildLayer(runtime, frontDoorLive({ bots: () => bots.names() })),
+  FrontDoor,
 )
 
 // Agents' answers to send_agent's messages, read from their machines through herdr-core.
@@ -1016,34 +1004,12 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   })
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
-const gateway = await Gateway.open(store, {
-  home: realpathSync(stateDir()),
-  origins: () => {
-    const hostname = publicHostname(process.env)
-    const extra = process.env.LASSO_LISTEN_BOTS
-    const ports = [
-      port,
-      accessListenerWant(process.env, true, true).at?.port,
-      extra ? loopback(extra).port : undefined,
-    ]
-    return [
-      ...(hostname ? [`https://${hostname}`] : []),
-      ...(process.env.LASSO_HOSTNAMES ?? "")
-        .split(",")
-        .map((h) => h.trim())
-        .filter(Boolean)
-        .map((h) => `https://${h}`),
-      ...ports.flatMap((p) =>
-        p ? [`http://127.0.0.1:${p}`, `http://localhost:${p}`, `http://[::1]:${p}`] : [],
-      ),
-    ]
-  },
-})
-await gateway.skills.warm()
-gateway.start()
+const gateway = Context.get(await buildLayer(runtime, gatewayLive({ port })), ModelGateway)
+// Layer acquisition yields to the event loop. Do not reconcile omp files
+// against the first fleet snapshot until the listener's port is available.
+const listening = Promise.withResolvers<void>()
 const deps: ApiDeps = {
-  // The initial snapshot can reconcile omp files using the bound listener port.
-  watchFleet: (listener) => queueMicrotask(() => fleet.watch(listener)),
+  watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
   replies,
   asks: agentAsks,
@@ -1127,7 +1093,9 @@ const deps: ApiDeps = {
     agentConfigDir: join(stateDir(), "agent-browsers"),
     devtools: () => Bun.which("chrome-devtools-mcp"),
   },
-  gatewayUrl,
+  get gatewayUrl() {
+    return gatewayUrl()
+  },
   llmService,
   tap,
   // The runner is this very program: the compiled binary, or bun with this file.
@@ -1138,16 +1106,13 @@ const deps: ApiDeps = {
 // The Files tab's reads and saves, and open_file, by which an agent shows a file.
 const settingsWithListener = async () => ({
   ...(await settingsView(store, process.env)),
-  accessListener: accessListener.status(),
+  accessListener: access.status(),
 })
 const changeSettings = async (change: Readonly<Record<string, string>>) => {
   const names = await setSettings(store, process.env, change)
   // Access's team, audiences and service tokens: the verifier is made again,
   // and the Access listener opens, moves or closes to match.
-  if (names.some((name) => accessNames.has(name))) {
-    access = accessFromEnv(process.env, () => frontDoor.admins())
-    reconcileAccess()
-  }
+  if (names.some((name) => accessNames.has(name))) access.reload()
   // The admins: lasso's own Access application and the bots' admit the new list.
   if (names.includes("LASSO_ACCESS_EMAILS")) void frontDoor.adminsChanged()
   return names
@@ -1565,7 +1530,18 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // jobs' webhooks), so a bot elsewhere never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
 // Made again when an Access setting changes (Settings › Server).
-let access = accessFromEnv(process.env, () => frontDoor.admins())
+// The listener a tunnel points at: from LASSO_LISTEN_ACCESS, or the port in
+// Settings › Server (a dev server, LASSO_RUNNER=0, never takes that one).
+const access = Context.get(
+  await buildLayer(
+    runtime,
+    accessLive({
+      env: process.env,
+      listen: (hostname, at) => listen("access", hostname, at),
+    }).pipe(Layer.provide(Layer.succeed(FrontDoor, frontDoor))),
+  ),
+  ServerAccess,
+)
 const accessNames = new Set(
   serverSettings.filter((one) => one.section === "access").map((one) => one.name),
 )
@@ -1759,7 +1735,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         assetTokens,
         health,
         registry: gateway.registry,
-        verify: (token) => access?.verify(token) ?? Promise.resolve(undefined),
+        verify: (token) => access.verify(token),
       })
       if (entry instanceof Response) return entry
       const upgrade = (data: Socket) =>
@@ -1846,25 +1822,18 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
   })
 
-// The listener a tunnel points at: from LASSO_LISTEN_ACCESS, or the port in
-// Settings › Server (a dev server, LASSO_RUNNER=0, never takes that one).
-const accessListener = new AccessListener(
-  (hostname, at) => listen("access", hostname, at),
-  (line) => console.log(line),
+const listeners = Context.get(
+  await buildLayer(runtime, httpListenersLive({ port, env: process.env, listen })),
+  HttpListeners,
 )
-const reconcileAccess = () =>
-  accessListener.reconcile(accessListenerWant(process.env, access !== undefined, runsLoops))
-
-const server = listen("local", "127.0.0.1", port)
+const server = listeners.local
 console.log(`lasso listening on http://${server.hostname}:${server.port}`)
 
-const botsAddress = process.env.LASSO_LISTEN_BOTS
-const botsServer = botsAddress
-  ? listen("bots", loopback(botsAddress).hostname, loopback(botsAddress).port)
-  : undefined
+const botsServer = listeners.bots
+listening.resolve()
 if (botsServer) {
   console.log(`lasso listening for bots on http://${botsServer.hostname}:${botsServer.port}`)
 }
 
-const accessAtStart = reconcileAccess()
+const accessAtStart = access.reconcile()
 if (accessAtStart.problem) console.log(`lasso's Access listener: ${accessAtStart.problem}`)

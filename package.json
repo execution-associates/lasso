@@ -12,11 +12,11 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "bun run --filter '*' check",
+    "check": "scripts/verify.sh check",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "bun test"
+    "test": "scripts/verify.sh test"
   },
   "devDependencies": {
     "@types/bun": "latest",

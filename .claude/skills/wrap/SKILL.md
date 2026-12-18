@@ -38,13 +38,15 @@ The reviewer gets only the diff, this repo's CLAUDE.md and what the change is fo
 - **Ordinary changes:** one review, asked for concrete bugs with a failure scenario each. Fix what it confirms, commit, and note what you dismissed and why.
 - **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, database migrations (`schema.ts`, chat's `db.ts`), `deploy.sh`, `alchemy.sh`, `infra/` or `install.sh`. Ask for a thorough review of races, failure paths and security, fix confirmed issues and proceed to verification. Once verification passes and blockers are resolved, merge without another approval. Report material findings and any remaining caveats in the release summary.
 
+For behavior changes, include in the review whether the changed workflow is covered through the real application. A simulated command result alone is not end-to-end evidence. Retain focused coverage for edge cases, not a duplicate happy path.
+
 ## 3. Verify
 
 ```bash
 mise run verify
 ```
 
-It runs every check and test at once and prints the output of the ones that fail. If one fails, fix it here, commit, and run it again. Never on main. It ends with `verified: tree <hash>` when it passed with nothing uncommitted: that is what lets step 5 build without running them a second time, so nothing is committed after it.
+This is the single release gate. It includes the browser journeys in the server tests and prints the output of failed jobs. Do not run a separate end-to-end suite or substitute a subset. If anything fails, fix it here, commit, and run verification again. Never on main. It ends with `verified: tree <hash>` when it passed with nothing uncommitted: that is what lets step 5 build without running them a second time, so nothing is committed after it.
 
 ## 4. Land, under the lock
 

@@ -1,0 +1,48 @@
+import { beforeAll, describe, test } from "bun:test"
+import { resolve } from "node:path"
+import { relayBinary } from "../../chat/e2e/test/spawn.ts"
+import { journey } from "./system.ts"
+import { run as restart } from "./restart.ts"
+import { run as docs } from "./docs.ts"
+import { run as agent } from "./agent.ts"
+import { run as bot } from "./bot.ts"
+import { run as library } from "./library.ts"
+import { run as pins } from "./pins.ts"
+
+describe("Lasso through Chrome and its public listeners", () => {
+  beforeAll(async () => {
+    // Build once, outside the individual journey deadlines. Never serve a
+    // developer's existing dist or depend on a running dev server.
+    relayBinary()
+    await Bun.$`bunx vite build --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
+      resolve(import.meta.dir, "../../ui"),
+    )
+  }, 180_000)
+
+  test(
+    "settings and a live terminal survive a server restart",
+    () => journey("restart", restart),
+    90_000,
+  )
+  test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
+  test(
+    "Library search, layout, rename, archive, history and deletion",
+    () => journey("library", library),
+    90_000,
+  )
+  test(
+    "an agent receives its Inbox answer and resumes the same conversation",
+    () => journey("agent", agent),
+    90_000,
+  )
+  test(
+    "a bot connects through the relay and remembers the conversation after restart",
+    () => journey("bot", bot),
+    90_000,
+  )
+  test(
+    "pinned bots keep the same order across Chrome, HTTP and MCP",
+    () => journey("pins", pins),
+    90_000,
+  )
+})

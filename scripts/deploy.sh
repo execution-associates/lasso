@@ -27,16 +27,10 @@ isb up -d >/dev/null
 isb exec dev -- bash -lc '
   set -e
   bun install --frozen-lockfile >/dev/null
-  (cd packages/share && bun run build)
   if [ "$1" != yes ]; then
-    (cd packages/server && bunx tsc -p .)
-    (cd packages/ui && bunx tsc -p .)
-    # The tests run on a throwaway Postgres in the sandbox.
-    LASSO_TEST_DATABASE_URL=$(scripts/sandbox-postgres.sh)
-    export LASSO_TEST_DATABASE_URL
-    bun test --timeout 20000 packages/server >/dev/null
-    bun test --timeout 20000 packages/chat >/dev/null
-    (cd packages/ui && bun run test >/dev/null)
+    scripts/verify-jobs.sh all
+  else
+    (cd packages/share && bun run build)
   fi
   (cd packages/ui && bunx vite build >/dev/null)
   mkdir -p dist
