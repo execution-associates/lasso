@@ -55,6 +55,7 @@ import {
   type OmpCatalogModel,
   parseOmpCatalog,
   ompOverlayText,
+  ompPresetNames,
 } from "./harness.ts"
 import { browserActions, type BrowserDeps } from "./api-browsers.ts"
 import { BrowserTokens } from "./browsers.ts"
@@ -1692,6 +1693,25 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           return Object.keys(file?.mcpServers ?? {})
         }
         const launch = async (cwd: string) => {
+          if (preset !== "") {
+            // Reject typos before opening a terminal. omp resolves the preset's contents.
+            const names = async (script: string) => {
+              const read = await shellOn(machine, ["sh", "-c", script, "sh", cwd])
+              return read.code === 0 ? ompPresetNames(read.stdout) : []
+            }
+            const [project, global] = await Promise.all([
+              names('cat -- "$1/.omp/config.yml"'),
+              names('cat -- "$HOME/.omp/agent/config.yml"'),
+            ])
+            const defined = new Set([...project, ...global])
+            if (!defined.has(preset)) {
+              throw new ActionError(
+                defined.size === 0
+                  ? `omp model preset ${preset} not found: that machine's omp config defines no presets`
+                  : `omp model preset ${preset} not found (defined there: ${[...defined].join(", ")})`,
+              )
+            }
+          }
           // Whoever started it chose the folder: lasso answers its trust dialog.
           labels[trustedLabel] = cwd
           if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))

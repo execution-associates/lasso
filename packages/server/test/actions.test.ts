@@ -575,6 +575,15 @@ modelPresets:
     expect(plain.error).toBeFalsy()
     expect(runs[1]?.argv).not.toContain("--preset")
     expect(runs[1]?.argv).not.toContain("--config")
+    const missing = await tool("create_agent", {
+      project: "lasso",
+      prompt: "go",
+      checkout: "none",
+      harness: "omp",
+      preset: "nope",
+    })
+    expect(missing.text).toContain("defined there: cyber")
+    expect(runs).toHaveLength(2)
     const harnesses = await tool("list_harnesses", {})
     const omp = JSON.parse(harnesses.text).harnesses.find((one: { id: string }) => one.id === "omp")
     expect(omp.presets).toEqual(["cyber"])
