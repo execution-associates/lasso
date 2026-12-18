@@ -1,0 +1,85 @@
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { SettingsSectionEvents } from "./events.ts"
+import {
+  AgentSecretsPanel,
+  AgentSecretsPanelMessage as M,
+  LoadAgentSecrets,
+  RemoveAgentSecret,
+  SaveAgentSecret,
+} from "./AgentSecretsPanel.ts"
+
+const field = (name: string) => HtmlLocator.role("textbox", { name })
+const button = (name: string) => HtmlLocator.role("button", { name })
+const runpod = {
+  name: "RUNPOD_API_KEY",
+  note: "RunPod jobs",
+  reference: "op://Agents/runpod/credential",
+  updatedAt: "2026-12-18T00:00:00.000Z",
+  kind: "reference" as const,
+  readAt: "2026-12-18T00:10:00.000Z",
+  served: 3,
+}
+const none = { secrets: [] }
+const one = { secrets: [runpod] }
+
+describe("Settings › Server › Secrets for agents", () => {
+  it.effect("adds a secret, which the list shows only by where it comes from", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+      s.expect(Locator.text("No secrets for agents yet.")).toExist()
+      s.type(field("Name"), " RUNPOD_API_KEY ")
+      s.type(HtmlLocator.label("Value"), "op://Agents/runpod/credential")
+      s.type(field("Note"), "RunPod jobs")
+      s.click(button("Add")).expectExact(SaveAgentSecret)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        name: "RUNPOD_API_KEY",
+        value: "op://Agents/runpod/credential",
+        note: "RunPod jobs",
+      })
+      s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
+        SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
+      )
+      s.expect(Locator.text("Served 3 times")).toExist()
+      s.expect(HtmlLocator.label("Value")).toHaveAttribute("type", "password")
+    }),
+  )
+
+  it.effect("changes a note without sending a value, so the saved one stays", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      s.resolve(LoadAgentSecrets, M.Loaded({ loaded: one }))
+      s.click(button("Change RUNPOD_API_KEY"))
+      s.type(field("Note"), "RunPod GPU jobs")
+      s.click(button("Save")).expectExact(SaveAgentSecret)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        name: "RUNPOD_API_KEY",
+        value: "",
+        note: "RunPod GPU jobs",
+      })
+      s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
+        SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
+      )
+      s.expect(button("Add")).toExist()
+    }),
+  )
+
+  it.effect("removes a secret once asked twice, and says why a change was refused", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      s.resolve(LoadAgentSecrets, M.Loaded({ loaded: one }))
+      s.click(button("Remove RUNPOD_API_KEY"))
+      s.click(button("Remove")).expectExact(RemoveAgentSecret)
+      s.resolve(
+        RemoveAgentSecret,
+        M.Failed({ reason: "the secrets for agents change only from this machine" }),
+      )
+      s.expect(HtmlLocator.role("alert")).toHaveText(
+        "the secrets for agents change only from this machine",
+      )
+    }),
+  )
+})

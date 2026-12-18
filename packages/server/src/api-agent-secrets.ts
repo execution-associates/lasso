@@ -28,7 +28,7 @@ export function agentSecretActions(secrets: AgentSecrets): ReadonlyArray<LassoAc
     action({
       name: "list_secrets",
       description:
-        "The secrets lasso keeps for agents (Settings › Secrets): each one's name, note, whether it is typed or a reference (op://vault/item/field or env:NAME, shown as written), when lasso last read it, how often it served it and, when it could not be read, why (problem). Never a value. An agent on this machine reads one with `lasso secret get NAME`, runs a command with some as its environment with `lasso secret exec NAME… -- command`, and reads any op:// reference, cached, with `lasso secret read op://…`.",
+        "The secrets lasso keeps for agents (Settings › Server › Secrets for agents): each one's name, note, whether it is typed or a reference (op://vault/item/field or env:NAME, shown as written), when lasso last read it, how often it served it and, when it could not be read, why (problem). Never a value. An agent on this machine reads one with `lasso secret get NAME`, runs a command with some as its environment with `lasso secret exec NAME… -- command`, and reads any op:// reference, cached, with `lasso secret read op://…`.",
       method: "GET",
       path: secretsPath,
       run: answer,

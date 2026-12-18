@@ -19,6 +19,7 @@ import { KeysButton } from "../shell/Rail.ts"
 import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
 import { NetworkSecretsPanel } from "./NetworkSecretsPanel.ts"
+import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 
@@ -117,6 +118,7 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       return PanelStack(
         h,
         ServerPanel(h, { props: {}, onEmit }),
+        AgentSecretsPanel(h, { props: {}, onEmit }),
         NetworkSecretsPanel(h, { props: {}, onEmit }),
       )
   }

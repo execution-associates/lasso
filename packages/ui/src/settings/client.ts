@@ -264,6 +264,41 @@ export const loadNextMeeting = () =>
       Schema.decodeUnknownSync(Schema.Struct({ meeting: Schema.NullOr(Meeting) }))(body).meeting,
   )("GET", "/api/calendar/next")
 
+// --------------------------------------------------------- secrets for agents
+
+/** A secret lasso keeps for agents (list_secrets): what it is and how it is read, never its value. */
+export const AgentSecret = Schema.Struct({
+  name: Schema.String,
+  note: Schema.optionalKey(Schema.String),
+  /** The op:// or env: reference, as written, when the value is read from one. */
+  reference: Schema.optionalKey(Schema.String),
+  updatedAt: Schema.String,
+  kind: Schema.Literals(["typed", "reference"]),
+  /** When lasso last read it, for a reference. */
+  readAt: Schema.optionalKey(Schema.String),
+  served: Schema.Number,
+  /** Why lasso could not read it when it last tried. */
+  problem: Schema.optionalKey(Schema.String),
+})
+export type AgentSecret = typeof AgentSecret.Type
+export const AgentSecrets = Schema.Struct({ secrets: Schema.Array(AgentSecret) })
+export type AgentSecrets = typeof AgentSecrets.Type
+const decodeAgentSecrets = Schema.decodeUnknownSync(AgentSecrets)
+
+/** `GET /api/secrets` (list_secrets). */
+export const loadAgentSecrets = () => send(decodeAgentSecrets)("GET", "/api/secrets")
+
+/** `PUT /api/secrets` (set_secret): add one, or change one by its name; an empty value keeps it. */
+export const saveAgentSecret = (change: {
+  readonly name: string
+  readonly value?: string
+  readonly note?: string
+}) => send(decodeAgentSecrets)("PUT", "/api/secrets", change)
+
+/** `DELETE /api/secrets/:name` (remove_secret). */
+export const removeAgentSecret = (name: string) =>
+  send(decodeAgentSecrets)("DELETE", `/api/secrets/${segment(name)}`)
+
 // --------------------------------------------------------- network secrets
 
 /** A network secret: the header the tap sets on requests to its host. Its secret never comes. */
