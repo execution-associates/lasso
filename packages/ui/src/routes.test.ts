@@ -10,6 +10,7 @@ import {
   href,
   oldLinkOf,
   placeOf,
+  planRoute,
 } from "./routes.ts"
 
 test("Library links open the index and document, old /docs links too", () => {
@@ -26,7 +27,19 @@ test("Plan's old Clients address opens Plan", () => {
   const old = Option.getOrThrow(AppRoute.parse("/plan/clients"))
   expect(oldLinkOf(old)).toEqual(AppRoute.Plan())
   expect(href(oldLinkOf(old)!)).toBe("/plan")
-  expect(placeOf(old)).toEqual({ kind: "plan", lens: "areas" })
+  expect(placeOf(old)).toEqual({ kind: "plan", lens: "upcoming" })
+})
+
+test("Plan opens on Upcoming, and Areas has its own address", () => {
+  expect(placeOf(Option.getOrThrow(AppRoute.parse("/plan")))).toEqual({
+    kind: "plan",
+    lens: "upcoming",
+  })
+  expect(href(planRoute("areas"))).toBe("/plan/areas")
+  expect(placeOf(Option.getOrThrow(AppRoute.parse("/plan/areas")))).toEqual({
+    kind: "plan",
+    lens: "areas",
+  })
 })
 
 describe("askRoute", () => {
