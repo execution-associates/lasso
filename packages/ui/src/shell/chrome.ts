@@ -11,7 +11,11 @@ import { remembered, remember } from "../storage.ts"
 /** This browser's stable id across reloads, so one screen's scheme change repaints only its agents. */
 const screenKey = "lasso.screen"
 const kept = remembered(screenKey)
-export const screenId = kept ?? crypto.randomUUID()
+export const screenId =
+  kept ??
+  [...crypto.getRandomValues(new Uint32Array(4))]
+    .map((n) => n.toString(16).padStart(8, "0"))
+    .join("")
 if (kept === null) remember(screenKey, screenId)
 
 const paint = (color: string, scheme: string) => {

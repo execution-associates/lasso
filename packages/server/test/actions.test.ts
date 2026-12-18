@@ -1340,7 +1340,13 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
     terminal("macmini/t4", {
       program: "omp",
       cwd: "/srv/x",
-      labels: { "lasso.kind": "agent", "lasso.harness": "omp", "lasso.model": "@slow" },
+      labels: {
+        "lasso.kind": "agent",
+        "lasso.harness": "omp",
+        "lasso.model": "@slow",
+        "lasso.screen": "screen-a",
+        "lasso.scheme": "light",
+      },
     }),
   )
   const made = await tool("create_agent", { fork: true, parent: "macmini/t4", prompt: "go" })
@@ -1358,6 +1364,8 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
     "lasso.parent": "macmini/t4",
     "lasso.forkOf": "2026-12-15_abc",
     "lasso.forkFrom": "macmini/t4",
+    "lasso.screen": "screen-a",
+    "lasso.scheme": "light",
   })
   // omp names its own session: lasso records none for it.
   expect(run.labels).not.toHaveProperty("lasso.forkSession")

@@ -1741,7 +1741,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ? ["--resume", session.id, "--fork-session", "--session-id", forkId]
             : []),
         ]
-        if (!sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (args.screen) labels["lasso.screen"] = args.screen
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
