@@ -257,7 +257,7 @@ const CreatorModel = Schema.Struct({
   /** What each of that machine's omp roles (@slow) resolves to. */
   ompAliases: Schema.Record(Schema.String, Schema.String),
   ompEfforts: Schema.Array(Schema.String),
-  /** omp's model preset ("" for none: omp's own roles), that machine's presets, and the one picked last. */
+  /** Launch-only selection, available presets, and any explicitly configured picker default. */
   ompPreset: Schema.String,
   ompPresets: Schema.Array(Schema.String),
   presetDefault: Schema.String,
@@ -692,9 +692,6 @@ const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsCh
   const out: Record<string, unknown> = {
     ...(agent && has("kind") ? { kind } : {}),
     ...(agent && has("harness") ? { harness: model.harness } : {}),
-    ...(agent && has("preset") && model.harness === "omp"
-      ? { ompPreset: empty(model.ompPreset) }
-      : {}),
     ...(agent && has("extraArgs") && model.harness !== "claude-sdk"
       ? { extraArgs: empty(model.extraArgs.trim()) }
       : {}),
@@ -923,7 +920,6 @@ export const Creator = Html.component({
         !model.touched.includes("ompEffort") && remembered.effort !== undefined
           ? remembered.effort
           : model.ompEffort
-      // omp's preset picked last; LoadedHarnesses drops it when that machine has no such preset.
       const presetDefault = defaults.ompPreset ?? ""
       const ompPreset =
         !model.touched.includes("ompPreset") && harness === "omp" ? presetDefault : model.ompPreset
@@ -1117,7 +1113,6 @@ export const Creator = Html.component({
         harness: value === "omp" || value === "claude-sdk" ? value : ("claude" as const),
         ompModel: "",
         ompEffort: "",
-        // Presets are omp's: switching to it lands on the one picked last.
         ompPreset:
           value === "omp" && $.model.ompPresets.includes($.model.presetDefault)
             ? $.model.presetDefault
@@ -1125,7 +1120,7 @@ export const Creator = Html.component({
         extraArgs: "",
         touched: touch($.model, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
         changed: [
-          ...$.model.changed.filter((field) => !["preset", "extraArgs"].includes(field)),
+          ...$.model.changed.filter((field) => field !== "extraArgs"),
           ...($.model.changed.includes("harness") ? [] : ["harness"]),
         ],
       }
@@ -1137,15 +1132,8 @@ export const Creator = Html.component({
       $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
     PickedOmpEffort: ($, { value }) =>
       $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
-    PickedOmpPreset: ($, { value }) => {
-      const model = {
-        ...$.model,
-        ompPreset: value,
-        touched: touch($.model, "ompPreset"),
-        changed: change($.model, "preset"),
-      }
-      return keep($.set(model), model, $.props)
-    },
+    PickedOmpPreset: ($, { value }) =>
+      $.evolve({ ompPreset: value, touched: touch($.model, "ompPreset") }),
     LoadedHarnesses: ($, { machine, models, aliases, efforts, presets }) => {
       const asked = $.model.machine === ($.props.machines[0]?.name ?? "") ? "" : $.model.machine
       return machine !== asked

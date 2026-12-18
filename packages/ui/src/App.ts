@@ -3624,10 +3624,6 @@ export const App = Html.component({
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
                 harness: message.harness,
                 extraArgs: message.extraArgs === "" ? null : message.extraArgs,
-                // Never the model and effort: each opening starts on the defaults.
-                ...(message.harness === "omp"
-                  ? { ompPreset: message.preset === "" ? null : message.preset }
-                  : {}),
               }),
           ...(git
             ? {
