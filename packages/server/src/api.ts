@@ -63,7 +63,7 @@ import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
-import { OmpTheme, ompThemePin } from "./omp-theme.ts"
+import { OmpTheme, ompBashrc, ompConfigEnv, ompShim, ompThemePin } from "./omp-theme.ts"
 import { prepareOmpExtension } from "./omp-live.ts"
 import { ThemeStore } from "./themes.ts"
 import {
@@ -529,6 +529,32 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return { code: ran.code ?? 1, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
   }
 
+  /** Installs lasso's omp shim and its bashrc once per machine, for a shell lasso leaves behind. */
+  const shimmed = new Set<string>()
+  const ensureOmpShim = async (machine: string | null): Promise<boolean> => {
+    const key = machine ?? ""
+    if (shimmed.has(key)) return true
+    const write = (name: string, mode: string, body: string) =>
+      shellOn(
+        machine,
+        [
+          "sh",
+          "-c",
+          'umask 077 && mkdir -p "$HOME/.lasso/omp/bin" && cat > "$HOME/.lasso/omp/$1.$$" && chmod "$2" "$HOME/.lasso/omp/$1.$$" && mv -f "$HOME/.lasso/omp/$1.$$" "$HOME/.lasso/omp/$1"',
+          "sh",
+          name,
+          mode,
+        ],
+        body,
+      )
+        .then((one) => one.code === 0)
+        .catch(() => false)
+    if (!(await write("bin/omp", "700", ompShim))) return false
+    if (!(await write("bashrc", "600", ompBashrc))) return false
+    shimmed.add(key)
+    return true
+  }
+
   /** Writes an omp config overlay on the agent's machine and answers its path there. */
   const writeOmpOverlay = async (body: string, machine: string | null = null): Promise<string> => {
     const name = crypto.randomUUID()
@@ -618,6 +644,26 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const resumeOmpLook = async (machine: string | null, labels: Record<string, string>) => {
     const look = await ompLook(machine, labels)
     return look ? await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine) : undefined
+  }
+  /**
+   * Gives the shell lasso leaves after an omp agent exits the terminal's
+   * pinned palette: every `omp` typed there (even after the agent is closed
+   * and restarted) gets an overlay, since herdr-core's OSC 11 reply is dark.
+   */
+  const ompShellEnv = async (
+    env: Record<string, string>,
+    machine: string | null,
+    labels: Record<string, string>,
+  ): Promise<void> => {
+    if (!ompTheme) return
+    const look = await ompLook(machine, labels).catch(() => undefined)
+    if (!look) return
+    if (!(await ensureOmpShim(machine))) return
+    try {
+      env[ompConfigEnv] = await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine)
+    } catch {
+      // The agent still starts on its own overlay.
+    }
   }
   // A theme file written by anyone (an agent at the theme editor's side) may be the one in use.
   deps.settings?.themes?.watch(() => void claudeTheme?.sync())
@@ -1732,6 +1778,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 ),
               ]
             : await argvFor(await ompOverlay())
+          if (omp) await ompShellEnv(env, machine, labels)
           const ran = await handed.run({
             argv,
             cwd,
@@ -2524,6 +2571,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             overlay: await resumeOmpLook(machine, labels),
             extra: session?.kind === "omp" ? ["--resume", session.path] : ["--continue"],
           })
+          await ompShellEnv(env, machine, labels)
         } else {
           await tapInto(machine, env, labels)
           const scheme = labels["lasso.scheme"]
@@ -2626,6 +2674,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...(labels["lasso.harness"] === "omp" ? {} : await resumeEnvironment(machine, labels)),
             ...handed.env,
           }
+          if (labels["lasso.harness"] === "omp") await ompShellEnv(env, machine, labels)
           // Its channels again, for Claude Code; omp has none.
           const channels =
             labels["lasso.harness"] === "omp"
