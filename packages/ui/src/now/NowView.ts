@@ -305,13 +305,11 @@ const CountsHead = (
     )
 
 /**
- * What needs the person. Two columns from lg up, the two cards of a row as
- * tall as each other with their answers at the foot; in one column the cards sit
- * on a looping carousel, as the Inbox's do, each as tall as the tallest so
- * what follows stays put as they turn: a swipe, a trackpad's two-finger
- * swipe or the arrows at the foot move one card, and back from the first is
- * the last. The card on screen is the focused one, so the digits, y and n
- * answer it.
+ * What needs the person. The cards sit on a looping carousel, as the Inbox's
+ * do, each as tall as the tallest so what follows stays put as they turn: a
+ * swipe, a trackpad's two-finger swipe or the arrows at the foot move one
+ * card, and back from the first is the last. The card on screen is the
+ * focused one, so the digits, y and n answer it.
  */
 const Cards = (
   h: Html.H<AppMessage>,
@@ -325,7 +323,7 @@ const Cards = (
     .attr("aria-label", "Needs you")
     .children(
       h.div
-        .class("cards-viewport carousel overflow-hidden overscroll-x-none lg:overflow-visible")
+        .class("cards-viewport carousel overflow-hidden overscroll-x-none")
         .attr("aria-roledescription", "carousel")
         .onMount(
           NowCarousel({ index: focus }).pipe(Mount.map((to) => AppMessage.WentInbox({ to }))),
@@ -335,14 +333,14 @@ const Cards = (
             items: blocked,
             focus,
             refs: true,
-            hideOthers: false,
-            stripClass: "cards-strip max-lg:-ml-3 lg:grid lg:grid-cols-2 lg:gap-3",
-            slideClass: "cards-slide max-lg:pl-3",
+            hideOthers: true,
+            stripClass: "cards-strip -ml-3",
+            slideClass: "cards-slide pl-3",
           }),
         ),
-      // In one column: where the carousel stands, and the way back and on.
+      // Where the carousel stands, and the way back and on.
       count > 1 &&
-        h.div.class("cards-foot flex items-center gap-2 pt-4 lg:hidden").children(
+        h.div.class("cards-foot flex items-center gap-2 pt-4").children(
           h.button
             .class("cards-prev", buttonClass("icon"))
             .attr("type", "button")
