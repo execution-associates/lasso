@@ -7,19 +7,16 @@ import { envNameRule } from "./fnox.ts"
 export const usage = `lasso secret: the secrets lasso keeps for agents, on this machine.
 
   lasso secret get NAME                 prints one secret's value
-  lasso secret read op://vault/item/field
-                                        prints a 1Password reference's value, read by
-                                        lasso and cached there (for scripts that ran op read)
   lasso secret exec [ITEM]... -- COMMAND [ARG]...
-                                        runs COMMAND with secrets in its environment. ITEM is
-                                        NAME (sets NAME), VAR=NAME, or VAR=op://… . Any variable
-                                        already holding op://… is read too, as op run does.
+                                        runs COMMAND with secrets in its environment.
+                                        ITEM is NAME (sets NAME) or VAR=NAME (sets VAR).
   lasso secret list                     the secrets' names and notes, never a value
-  lasso secret set NAME [--note TEXT]   adds or changes one; the value (typed, or a
-                                        reference such as op://… or env:NAME) comes on stdin
+  lasso secret set NAME [--note TEXT]   adds or changes one; the value comes on stdin
+  lasso secret set NAME --1password op://vault/item/field [--note TEXT]
+                                        reads that one's value from 1Password instead
   lasso secret rm NAME                  removes one
 
-  --fresh (get, read, exec) reads past lasso's cache.
+  --fresh (get, exec) asks 1Password again rather than lasso's hour-old copy.
 `
 
 const base = (): string => {
@@ -69,10 +66,9 @@ interface ValuesAnswer {
 
 async function values(
   names: ReadonlyArray<string>,
-  references: ReadonlyArray<string>,
   fresh: boolean,
 ): Promise<Record<string, string>> {
-  const got = (await call("POST", "secrets/values", { names, references, fresh })) as ValuesAnswer
+  const got = (await call("POST", "secrets/values", { names, fresh })) as ValuesAnswer
   const missing = Object.entries(got.missing ?? {})
   if (missing.length > 0) {
     throw new CliError(missing.map(([asked, why]) => `lasso secret: ${asked}: ${why}`).join("\n"))
@@ -90,30 +86,21 @@ const readStdin = async (): Promise<string> => {
   return (await new Response(Bun.stdin.stream()).text()).replace(/^\s+|\s+$/g, "")
 }
 
-/** Where an exec item's value comes from, and the variable it sets. */
-export function planExec(
-  items: ReadonlyArray<string>,
-  env: Readonly<Record<string, string | undefined>>,
-): { names: Map<string, string>; references: Map<string, string> } {
-  const names = new Map<string, string>()
-  const references = new Map<string, string>()
-  // As `op run`: a variable that already holds a reference gets its value.
-  for (const [variable, value] of Object.entries(env)) {
-    if (value?.startsWith("op://") && envNameRule.test(variable)) references.set(variable, value)
-  }
+/** Which secret each variable an exec sets is given: variable to name. */
+export function planExec(items: ReadonlyArray<string>): Map<string, string> {
+  const plan = new Map<string, string>()
   for (const item of items) {
     const at = item.indexOf("=")
     const variable = at === -1 ? item : item.slice(0, at)
-    const source = at === -1 ? item : item.slice(at + 1)
+    const name = at === -1 ? item : item.slice(at + 1)
     if (!envNameRule.test(variable))
       throw new CliError(`lasso secret exec: ${item} names no variable`, 2)
-    references.delete(variable)
-    names.delete(variable)
-    if (source.startsWith("op://")) references.set(variable, source)
-    else if (envNameRule.test(source)) names.set(variable, source)
-    else throw new CliError(`lasso secret exec: ${item}: a secret's name or an op:// reference`, 2)
+    if (!envNameRule.test(name)) {
+      throw new CliError(`lasso secret exec: ${item}: not a secret's name`, 2)
+    }
+    plan.set(variable, name)
   }
-  return { names, references }
+  return plan
 }
 
 async function exec(args: ReadonlyArray<string>, fresh: boolean): Promise<number> {
@@ -121,16 +108,11 @@ async function exec(args: ReadonlyArray<string>, fresh: boolean): Promise<number
   if (split === -1 || split === args.length - 1) {
     throw new CliError("lasso secret exec: give the command after --", 2)
   }
-  const plan = planExec(args.slice(0, split), process.env)
-  const got = await values(
-    [...new Set(plan.names.values())],
-    [...new Set(plan.references.values())],
-    fresh,
-  )
+  const plan = planExec(args.slice(0, split))
+  const got = await values([...new Set(plan.values())], fresh)
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value
-  for (const [variable, name] of plan.names) env[variable] = got[name] as string
-  for (const [variable, reference] of plan.references) env[variable] = got[reference] as string
+  for (const [variable, name] of plan) env[variable] = got[name] as string
   const command = args.slice(split + 1)
   const child = Bun.spawn([...command], {
     env,
@@ -142,6 +124,15 @@ async function exec(args: ReadonlyArray<string>, fresh: boolean): Promise<number
     process.on(signal, () => child.kill(signal))
   }
   return child.exited
+}
+
+/** The value after a flag, or undefined when the flag is absent; refused when it has none. */
+const flag = (args: ReadonlyArray<string>, name: string, usage: string): string | undefined => {
+  const at = args.indexOf(name)
+  if (at === -1) return undefined
+  const value = args[at + 1]
+  if (value === undefined || value.startsWith("--")) throw new CliError(usage, 2)
+  return value
 }
 
 /** Runs `lasso secret …`; answers the exit code. */
@@ -157,33 +148,23 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
       case "get": {
         const name = rest[0]
         if (!name || rest.length !== 1) throw new CliError("lasso secret get NAME", 2)
-        process.stdout.write((await values([name], [], fresh))[name] ?? "")
-        return 0
-      }
-      case "read": {
-        const reference = rest[0]
-        if (!reference?.startsWith("op://") || rest.length !== 1) {
-          throw new CliError("lasso secret read op://vault/item/field", 2)
-        }
-        process.stdout.write((await values([], [reference], fresh))[reference] ?? "")
+        process.stdout.write((await values([name], fresh))[name] ?? "")
         return 0
       }
       case "exec":
         return await exec(rest, fresh)
       case "list": {
         const got = (await call("GET", "secrets")) as {
-          secrets?: Array<{
-            name: string
-            note?: string
-            kind: string
-            reference?: string
-            problem?: string
-          }>
+          secrets?: Array<{ name: string; note?: string; onePassword?: string; problem?: string }>
         }
         for (const one of got.secrets ?? []) {
-          const from = one.reference ?? "typed"
           console.log(
-            [one.name, from, one.note ?? "", one.problem ? `problem: ${one.problem}` : ""]
+            [
+              one.name,
+              one.onePassword ? `1Password ${one.onePassword}` : "",
+              one.note ?? "",
+              one.problem ? `problem: ${one.problem}` : "",
+            ]
               .filter((part) => part !== "")
               .join("\t"),
           )
@@ -191,14 +172,15 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
         return 0
       }
       case "set": {
+        const setUsage =
+          "lasso secret set NAME [--note TEXT], the value on stdin; or --1password op://vault/item/field"
         const name = rest[0]
-        const at = rest.indexOf("--note")
-        const note = at === -1 ? undefined : rest[at + 1]
-        if (!name || name.startsWith("-") || (at !== -1 && note === undefined)) {
-          throw new CliError("lasso secret set NAME [--note TEXT], the value on stdin", 2)
-        }
-        const value = await readStdin()
-        await call("PUT", "secrets", { name, value, ...(note === undefined ? {} : { note }) })
+        if (!name || name.startsWith("-")) throw new CliError(setUsage, 2)
+        const note = flag(rest, "--note", setUsage)
+        const onePassword = flag(rest, "--1password", setUsage)
+        const change =
+          onePassword === undefined ? { name, value: await readStdin() } : { name, onePassword }
+        await call("PUT", "secrets", { ...change, ...(note === undefined ? {} : { note }) })
         console.error(`lasso secret: ${name} is set`)
         return 0
       }

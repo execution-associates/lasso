@@ -28,7 +28,7 @@ export function agentSecretActions(secrets: AgentSecrets): ReadonlyArray<LassoAc
     action({
       name: "list_secrets",
       description:
-        "The secrets lasso keeps for agents (Settings › Server › Secrets for agents): each one's name, note, whether it is typed or a reference (op://vault/item/field or env:NAME, shown as written), when lasso last read it, how often it served it and, when it could not be read, why (problem). Never a value. An agent on this machine reads one with `lasso secret get NAME`, runs a command with some as its environment with `lasso secret exec NAME… -- command`, and reads any op:// reference, cached, with `lasso secret read op://…`.",
+        "The secrets lasso keeps for agents (Settings › Server › Secrets for agents): each one's name, note, when it was changed, when lasso last served it and how often. Never a value. A secret set to be read from 1Password shows its op:// reference (onePassword) and, when 1Password could not give it, why (problem). An agent on this machine reads one with `lasso secret get NAME`, or runs a command with some in its environment with `lasso secret exec NAME… -- command`.",
       method: "GET",
       path: secretsPath,
       run: answer,
@@ -36,12 +36,13 @@ export function agentSecretActions(secrets: AgentSecrets): ReadonlyArray<LassoAc
     action({
       name: setSecretTool,
       description:
-        "Add a secret for agents, or change one by its name; what is not given stays. name: an environment variable's (STRIPE_API_KEY), which is also the variable `lasso secret exec` sets. value: the secret typed, kept in lasso's secrets and never returned, or a reference read when it is asked for (op://vault/item/field from 1Password, env:NAME from lasso's own environment); required for a new secret, \"\" keeps the saved one. note: what it is for. Only on this machine's local listener; refused through Access.",
+        'Add a secret for agents, or change one by its name; what is not given stays. name: an environment variable\'s (STRIPE_API_KEY), which is also the variable `lasso secret exec` sets. value: the secret itself, kept in lasso and never returned; a new secret needs one, "" keeps the saved one. onePassword: optional, instead of a value, an op://vault/item/field reference lasso reads from 1Password (cached an hour); "" stops that, and a value given does too. note: what it is for. Only on this machine\'s local listener; refused through Access.',
       method: "PUT",
       path: secretsPath,
       input: S.Struct({
         name: S.String,
         value: optional(S.String),
+        onePassword: optional(S.String),
         note: optional(S.String),
       }),
       run: async (change) => {

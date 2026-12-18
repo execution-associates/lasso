@@ -16,34 +16,40 @@ const button = (name: string) => HtmlLocator.role("button", { name })
 const runpod = {
   name: "RUNPOD_API_KEY",
   note: "RunPod jobs",
-  reference: "op://Agents/runpod/credential",
   updatedAt: "2026-12-18T00:00:00.000Z",
-  kind: "reference" as const,
   readAt: "2026-12-18T00:10:00.000Z",
   served: 3,
+}
+const fal = {
+  name: "FAL_KEY",
+  onePassword: "op://Agents/fal/credential",
+  updatedAt: "2026-12-18T00:00:00.000Z",
+  served: 0,
 }
 const none = { secrets: [] }
 const one = { secrets: [runpod] }
 
 describe("Settings › Server › Secrets for agents", () => {
-  it.effect("adds a secret, which the list shows only by where it comes from", () =>
+  it.effect("adds a secret kept in lasso, which the list never shows the value of", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, {})
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
       s.expect(Locator.text("No secrets for agents yet.")).toExist()
       s.type(field("Name"), " RUNPOD_API_KEY ")
-      s.type(HtmlLocator.label("Value"), "op://Agents/runpod/credential")
+      s.type(HtmlLocator.label("Value"), "rp-0123456789")
       s.type(field("Note"), "RunPod jobs")
       s.click(button("Add")).expectExact(SaveAgentSecret)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         name: "RUNPOD_API_KEY",
-        value: "op://Agents/runpod/credential",
+        value: "rp-0123456789",
+        onePassword: "",
         note: "RunPod jobs",
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
         SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
       )
       s.expect(Locator.text("Served 3 times")).toExist()
+      s.expect(Locator.text("In Lasso")).toExist()
       s.expect(HtmlLocator.label("Value")).toHaveAttribute("type", "password")
     }),
   )
@@ -58,12 +64,33 @@ describe("Settings › Server › Secrets for agents", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         name: "RUNPOD_API_KEY",
         value: "",
+        onePassword: "",
         note: "RunPod GPU jobs",
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
         SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
       )
       s.expect(button("Add")).toExist()
+    }),
+  )
+
+  it.effect("reads one from 1Password only when set so, and a typed value takes it back", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      s.resolve(LoadAgentSecrets, M.Loaded({ loaded: { secrets: [fal] } }))
+      s.expect(Locator.text("1Password op://Agents/fal/credential")).toExist()
+      s.click(button("Change FAL_KEY"))
+      s.type(HtmlLocator.label("Value"), "fal-typed")
+      s.click(button("Save")).expectExact(SaveAgentSecret)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        name: "FAL_KEY",
+        value: "fal-typed",
+        onePassword: "",
+        note: "",
+      })
+      s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "FAL_KEY" })).emitted(
+        SettingsSectionEvents.Noticed({ text: "Saved FAL_KEY." }),
+      )
     }),
   )
 

@@ -270,14 +270,13 @@ export const loadNextMeeting = () =>
 export const AgentSecret = Schema.Struct({
   name: Schema.String,
   note: Schema.optionalKey(Schema.String),
-  /** The op:// or env: reference, as written, when the value is read from one. */
-  reference: Schema.optionalKey(Schema.String),
+  /** The op:// reference, as written, when its value is read from 1Password instead of kept in lasso. */
+  onePassword: Schema.optionalKey(Schema.String),
   updatedAt: Schema.String,
-  kind: Schema.Literals(["typed", "reference"]),
-  /** When lasso last read it, for a reference. */
+  /** When lasso last served it. */
   readAt: Schema.optionalKey(Schema.String),
   served: Schema.Number,
-  /** Why lasso could not read it when it last tried. */
+  /** Why 1Password could not give it when lasso last asked. */
   problem: Schema.optionalKey(Schema.String),
 })
 export type AgentSecret = typeof AgentSecret.Type
@@ -292,6 +291,7 @@ export const loadAgentSecrets = () => send(decodeAgentSecrets)("GET", "/api/secr
 export const saveAgentSecret = (change: {
   readonly name: string
   readonly value?: string
+  readonly onePassword?: string
   readonly note?: string
 }) => send(decodeAgentSecrets)("PUT", "/api/secrets", change)
 
