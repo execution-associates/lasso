@@ -15,8 +15,8 @@ import { focusUnderOutsidePress } from "./ui/pressThrough.ts"
 
 /**
  * The ask a notification opened this page at (`/now?ask=…`, askLink): in the
- * Inbox's carousel on a desk (the desktop app, or Now wide enough for its two
- * columns), else in Now's own, on a phone.
+ * Inbox's carousel on a desk (the desktop app, or a wide viewport), else in
+ * Now's own, on a phone.
  */
 const openAsk = () => {
   const id = new URLSearchParams(location.search).get("ask")

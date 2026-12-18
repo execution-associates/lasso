@@ -307,7 +307,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedInbox: {},
   /** ⌘U: Now, closing the Inbox if it is open. */
   PressedNowKey: {},
-  /** The Inbox's carousel, or Now's in one column, moved a card (wrapping) or to one. */
+  /** The Inbox's carousel, or Now's, moved a card (wrapping) or to one. */
   MovedInbox: { by: Schema.Number },
   WentInbox: { to: Schema.Number },
   ToggledExpand: { key: Schema.String },
