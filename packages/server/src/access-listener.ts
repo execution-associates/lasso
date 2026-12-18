@@ -77,6 +77,14 @@ export class AccessListener {
   status(): AccessListenerStatus {
     return this.current
   }
+
+  /** Stops the listener now, as lasso shuts down. */
+  close(): void {
+    if (!this.opened) return
+    this.opened.server.stop(true)
+    this.opened = undefined
+    this.current = { ...this.current, listening: false }
+  }
 }
 
 /** A loopback address ("127.0.0.1:8096", "localhost:8096" or "8096"); anything else is refused. */

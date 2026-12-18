@@ -1046,7 +1046,7 @@ checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
 ```sh
 mise run install
 mise run check      # tsc, oxlint, oxfmt --check
-mise run test       # the server's, chat's (end-to-end through the relay), the relay's and the UI's
+mise run test       # includes the Chrome journeys, server, chat, relay, mod, desktop and UI tests
 mise run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
 mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/lasso-chat-relay*
 mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
@@ -1055,6 +1055,24 @@ mise run plan       # what a deploy would change
 mise run deploy     # build a release; the host installs it and restarts lasso.service
 mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
+
+Prefer a journey in `packages/server/e2e` for new behavior that crosses the UI,
+HTTP, storage or terminal boundary. Start with the user's action, wait for an
+observable result, and check it from the other side (the other editor, the
+agent, or a fresh server). Don't resolve a UI command by hand in these tests.
+Keep focused tests for cases such as malformed input, access rules and races.
+
+The server's Bun tests discover the browser journeys like any other test.
+They build the UI and relay once and run each journey with
+a private home, Postgres database, herdr-core, Lasso process and Chrome profile.
+No model account is needed. The browser sees the same HTTP and WebSocket
+listeners as a normal session. `mise run install` supplies Chrome and copies
+`hc` into the sandbox; have `hc` on the host's PATH before installing.
+
+`mise run test` (also `bun run test` at the root) is the full suite.
+`mise run verify` adds the static checks. CI and an unstamped deploy call the
+same job list, `scripts/verify-jobs.sh`. Wrap runs `mise run verify` once for
+the tree it lands. A focused run during development is not a release gate.
 
 `mise run dev` (`scripts/dev.sh`) runs Vite in a sandbox of its own
 (`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
@@ -1673,10 +1691,16 @@ report. Lasso writes `lasso-dark.json` and `lasso-light.json` under
 `~/.omp/agent/themes/` and sets `theme.dark` and `theme.light` in both
 `~/.omp/agent/config.yml` and each new agent's overlay. Agents on other
 machines get both files there too. herdr-core answers omp's OSC 11 query with
-a dark default whatever lasso shows, so the shell lasso leaves after an omp
-agent exits gets `LASSO_OMP_CONFIG` (the screen's pinned palette) and
+a dark default whatever lasso shows, so each agent's overlay pins both slots
+to the palette of the screen it started on, and the shell lasso leaves after
+an omp agent exits gets `LASSO_OMP_CONFIG` (the same pinned palette) and
 `~/.lasso/omp/bin` first on PATH: lasso's `omp` shim adds that overlay to
 every omp started there, including one restarted after closing the agent.
+The agents' shell and agent overlay paths are kept on their terminal labels;
+a fixed Appearance scheme switch (Light or Dark) rewrites every live agent's
+overlays and `lasso.scheme` label, and in System mode a screen reporting its
+own scheme (`report_scheme` with its browser id) rewrites just the agents that
+screen launched, so another screen's report leaves them alone.
 
 A secret reference, for lasso's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with

@@ -28,23 +28,26 @@ jobs:
         with:
           go-version-file: relay/go.mod
       - run: bun install --frozen-lockfile
-      - run: cd packages/share && bun run build
-      - name: Typecheck
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install desktop and browser dependencies
         run: |
-          (cd packages/server && bunx tsc -p .)
-          (cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)
-          (cd packages/chat && bunx tsc -p .)
-      - name: Lint and format
-        run: |
-          bunx oxlint
-          bunx oxfmt --check
-          test -z "$(gofmt -l relay)"
-          (cd relay && go vet ./...)
-      - name: Test
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSLo "$RUNNER_TEMP/core.tar.gz" https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz
+          echo "3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df  $RUNNER_TEMP/core.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/core.tar.gz" -C "$HOME/.local/bin" herdr-core
+          ln -s herdr-core "$HOME/.local/bin/hc"
+          bunx @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/browsers"
+      - name: Verify
         env:
           LASSO_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
-        run: |
-          bun test --timeout 20000 packages/server
-          bun test --timeout 20000 packages/chat
-          (cd relay && go test ./...)
-          (cd packages/ui && bun run test)
+        run: scripts/verify-jobs.sh all

@@ -69,11 +69,11 @@ export const restartBot = async (name: string): Promise<Reply<undefined>> => {
 export const stopBot = (name: string) => call(ignore)("POST", `${bot(name)}/stop`)
 
 const Connected = Schema.Struct({
-  connected: Schema.Struct({ chat: Schema.Boolean, gate: Schema.Boolean }),
+  connected: Schema.Struct({ chat: Schema.Boolean, tools: Schema.Boolean }),
 })
 
 /**
- * POST /api/bots/:name/connect -> {connected: {chat, gate}}: lasso makes
+ * POST /api/bots/:name/connect -> {connected: {chat, tools}}: lasso makes
  * the bot's chat inbox and writes it into the folder's `.mcp.json`.
  */
 export const connectBot = (name: string) =>

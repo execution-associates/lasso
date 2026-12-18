@@ -2,7 +2,8 @@
 // themes (config.yml's theme.dark and theme.light) by the terminal's ground,
 // and repaints a running session when the file of the theme it shows changes.
 // Keep the palettes separate: another screen reporting its scheme must not
-// change the colours of a terminal that's already open.
+// change the colours of a terminal that's already open; a fixed appearance
+// scheme change instead rewrites the live agents' overlays (api.ts).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { builtInThemeFiles, mixHex, type ThemeFile } from "@lasso/protocol"
@@ -10,6 +11,30 @@ import type { Scheme } from "./claude-theme.ts"
 
 const names = { dark: "lasso-dark", light: "lasso-light" } as const
 export const ompThemePin = { theme: names }
+
+/** Terminal labels holding the overlay paths of a live omp agent and its stay shell. */
+export const ompOverlayLabels = {
+  agent: "lasso.ompConfig",
+  shell: "lasso.ompShellConfig",
+} as const
+
+/**
+ * Rewrites an overlay's pinned palette, leaving every other key (plan mode,
+ * for example) as it was. Undefined when the file is not a config mapping.
+ */
+export const repinOmpOverlay = (text: string, scheme: Scheme): string | undefined => {
+  let parsed: unknown
+  try {
+    parsed = Bun.YAML.parse(text)
+  } catch {
+    return undefined
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined
+  const name = names[scheme]
+  const next = { ...(parsed as Record<string, unknown>), theme: { dark: name, light: name } }
+  const comment = text.startsWith("#") ? text.slice(0, Math.max(0, text.indexOf("\n") + 1)) : ""
+  return `${comment}${JSON.stringify(next, null, 2)}\n`
+}
 
 /** The environment variable pointing a standalone `omp` at the overlay for its terminal's screen. */
 export const ompConfigEnv = "LASSO_OMP_CONFIG"

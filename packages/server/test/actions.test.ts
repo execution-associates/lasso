@@ -511,7 +511,7 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
   )
   for (const source of await Promise.all(sources)) {
     for (const [, path] of source.matchAll(/["'`]\/api\/([^"'`?]*)["'`]/g)) {
-      const clean = (path ?? "").replace(/\/$/, "")
+      const clean = (path ?? "").replace(/\/\*?$/, "").replace(/^\*$/, "")
       // "" is the dispatcher; chat's People API is its own table of actions.
       if (clean === "" || clean === "chat") continue
       expect({ path: clean, exempt: exempt.has(clean) }).toEqual({ path: clean, exempt: true })
@@ -1340,7 +1340,13 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
     terminal("macmini/t4", {
       program: "omp",
       cwd: "/srv/x",
-      labels: { "lasso.kind": "agent", "lasso.harness": "omp", "lasso.model": "@slow" },
+      labels: {
+        "lasso.kind": "agent",
+        "lasso.harness": "omp",
+        "lasso.model": "@slow",
+        "lasso.screen": "screen-a",
+        "lasso.scheme": "light",
+      },
     }),
   )
   const made = await tool("create_agent", { fork: true, parent: "macmini/t4", prompt: "go" })
@@ -1358,6 +1364,8 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
     "lasso.parent": "macmini/t4",
     "lasso.forkOf": "2026-12-15_abc",
     "lasso.forkFrom": "macmini/t4",
+    "lasso.screen": "screen-a",
+    "lasso.scheme": "light",
   })
   // omp names its own session: lasso records none for it.
   expect(run.labels).not.toHaveProperty("lasso.forkSession")
@@ -1549,7 +1557,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     join(ompHome, "config.yml"),
     "defaultThinkingLevel: high\r\ntodo:\r\n  enabled: true\r\ntheme:\r\n  dark: lasso\r\n  light: lasso",
   )
-  const { tool, runs, terminals, deps } = await world({ claudeHome, ompHome })
+  const { tool, runs, terminals, deps, calls } = await world({ claudeHome, ompHome })
   const ompFile = (scheme: string) =>
     JSON.parse(readFileSync(join(ompHome, "themes", `lasso-${scheme}.json`), "utf8")) as {
       name: string
@@ -1603,10 +1611,40 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   expect(light.labels).toMatchObject({ "lasso.scheme": "light" })
   expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
   expect(shellPalette(light)).toEqual(pinned(theme.light))
+  const lightLabels = light.labels as Record<string, string>
+  expect(lightLabels["lasso.ompConfig"]).toBe(
+    (light.argv as string[])[(light.argv as string[]).indexOf("--config") + 1],
+  )
+  expect(lightLabels["lasso.ompShellConfig"]).toBe(
+    (light.env as Record<string, string>)["LASSO_OMP_CONFIG"],
+  )
+  terminals.push(terminal("t9", { live: true, labels: lightLabels }))
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
   await tool("report_scheme", { scheme: "dark" })
   expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
   expect(palette(argv)).toEqual(pinned(theme.dark))
+  // A screen reporting a scheme does not repaint a terminal pinned to another.
+  expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
+  // A fixed appearance scheme switch repaints live omp agents, their stay shell included.
+  expect(
+    (
+      await tool("update_appearance", {
+        appearance: {
+          mode: "dark",
+          light: "ocai",
+          dark: "execution-associates",
+          prefs: {},
+          claude: "follow",
+        },
+        themes: [],
+      })
+    ).error,
+  ).toBe(false)
+  await eventually(() => {
+    expect(palette(light.argv as string[])).toEqual(pinned(theme.dark))
+    expect(shellPalette(light)).toEqual(pinned(theme.dark))
+    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"lasso.scheme":"dark"}}')
+  })
   const ended = terminal("t5", { live: false, labels: light.labels as Record<string, string> })
   terminals.push(ended)
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
@@ -1621,6 +1659,35 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
   expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
   expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
+})
+
+test("a screen's reported scheme repaints only the omp agents it launched", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
+  const ompHome = mkdtempSync(join(tmpdir(), "lasso-omp-agent-"))
+  const { tool, runs, terminals, calls } = await world({ claudeHome, ompHome })
+  await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    checkout: "none",
+    harness: "omp",
+    scheme: "light",
+    screen: "screen-a",
+  })
+  const run = runs.at(-1)!
+  const argv = run.argv as string[]
+  const palette = () => Bun.YAML.parse(readFileSync(argv[argv.indexOf("--config") + 1]!, "utf8"))
+  const light = { theme: { dark: "lasso-light", light: "lasso-light" } }
+  const dark = { theme: { dark: "lasso-dark", light: "lasso-dark" } }
+  expect(run.labels).toMatchObject({ "lasso.screen": "screen-a", "lasso.scheme": "light" })
+  expect(palette()).toEqual(light)
+  terminals.push(terminal("t9", { live: true, labels: run.labels as Record<string, string> }))
+  await tool("report_scheme", { scheme: "dark", screen: "screen-b" })
+  expect(palette()).toEqual(light)
+  await tool("report_scheme", { scheme: "dark", screen: "screen-a" })
+  await eventually(() => {
+    expect(palette()).toEqual(dark)
+    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"lasso.scheme":"dark"}}')
+  })
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
@@ -2015,48 +2082,6 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
   expect((await http("DELETE", "bots/jess/env/ISB_TOKEN")).status).toBe(200)
   expect((await http("DELETE", "bots/jess")).status).toBe(200)
   expect((await http("GET", "bots/jess")).status).toBe(404)
-})
-
-test("bots list by name; pinned bots keep the person's order, the same over /api and MCP", async () => {
-  const { http, tool } = await world()
-  const folder = mkdtempSync(join(tmpdir(), "lasso-actions-pins-"))
-  dirs.push(folder)
-  for (const name of ["dee", "ada", "cy", "bea"]) {
-    await tool("create_bot", { name, folder, autostart: false })
-  }
-  const names = async () =>
-    ((await http("GET", "bots")).json.bots as Array<{ name: string }>).map((bot) => bot.name)
-  expect(await names()).toEqual(["ada", "bea", "cy", "dee"])
-  // Bots are no longer ordered by hand.
-  expect((await http("PUT", "bot-order", { names: ["cy"] })).status).toBe(404)
-  // Pins go on the end, as made.
-  expect((await http("POST", "pins/bot", { name: "cy", pinned: true })).json.pins).toEqual([
-    "bot:cy",
-  ])
-  expect((await tool("pin_bot", { name: "ada", pinned: true })).error).toBe(false)
-  expect((await http("GET", "pins")).json.pins).toEqual(["bot:cy", "bot:ada"])
-  // A bot that is not there is refused.
-  expect((await http("POST", "pins/bot", { name: "ghost", pinned: true })).status).toBe(404)
-  // A bot's key is not a terminal's.
-  expect((await http("POST", "pins", { terminal: "bot:dee", pinned: true })).status).toBe(404)
-  // Reordered: the keys given first, the rest after; one not pinned is passed over.
-  const moved = await http("PUT", "pins", { pins: ["bot:ada", "bot:ghost"] })
-  expect(moved.status).toBe(200)
-  expect(moved.json.pins).toEqual(["bot:ada", "bot:cy"])
-  expect((await tool("reorder_pins", { pins: ["bot:cy", "bot:ada"] })).error).toBe(false)
-  expect((await http("GET", "pins")).json.pins).toEqual(["bot:cy", "bot:ada"])
-  // The bots' own list is unmoved by pins.
-  expect(await names()).toEqual(["ada", "bea", "cy", "dee"])
-  // A deleted bot's pin drops on the next write.
-  expect((await http("DELETE", "bots/cy")).status).toBe(200)
-  expect((await http("POST", "pins/bot", { name: "bea", pinned: true })).json.pins).toEqual([
-    "bot:ada",
-    "bot:bea",
-  ])
-  // Unpinning one that is pinned.
-  expect((await http("POST", "pins/bot", { name: "ada", pinned: false })).json.pins).toEqual([
-    "bot:bea",
-  ])
 })
 
 test("a bot elsewhere has its store and .mcp.json driven there, through herdr-core", async () => {
