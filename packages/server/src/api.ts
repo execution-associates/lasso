@@ -1742,6 +1742,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             : []),
         ]
         if (args.screen) labels["lasso.screen"] = args.screen
+        else if (source?.labels["lasso.screen"])
+          labels["lasso.screen"] = source.labels["lasso.screen"]
+        if (!sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        else if (omp && source?.labels["lasso.scheme"]) {
+          labels["lasso.scheme"] = source.labels["lasso.scheme"]
+        }
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
           const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine), {
