@@ -67,3 +67,24 @@ test("lasso's omp shim adds the terminal's theme overlay and runs the real omp",
   expect(await new Response(child.stdout).text()).toBe(`--config\n${overlay}\n-c\nhello\n`)
   expect(await child.exited).toBe(0)
 })
+
+test("lasso's rcfile keeps the login profile and puts the omp shim first on PATH", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
+  mkdirSync(join(home, ".lasso", "omp", "bin"), { recursive: true })
+  writeFileSync(join(home, ".bash_profile"), "MARK=yes\nPATH=/usr/bin:/bin\n")
+  writeFileSync(join(home, ".lasso", "omp", "bin", "omp"), "#!/bin/sh\nexit 0\n")
+  chmodSync(join(home, ".lasso", "omp", "bin", "omp"), 0o755)
+  writeFileSync(join(home, ".lasso", "omp", "bashrc"), ompBashrc)
+  const child = Bun.spawn(["bash", "--rcfile", join(home, ".lasso", "omp", "bashrc"), "-i"], {
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  child.stdin.write('echo "$MARK|$PATH"\n')
+  child.stdin.end()
+  expect(await new Response(child.stdout).text()).toContain(
+    `yes|${join(home, ".lasso", "omp", "bin")}:/`,
+  )
+  await child.exited
+})
