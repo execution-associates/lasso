@@ -511,7 +511,7 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
   )
   for (const source of await Promise.all(sources)) {
     for (const [, path] of source.matchAll(/["'`]\/api\/([^"'`?]*)["'`]/g)) {
-      const clean = (path ?? "").replace(/\/$/, "")
+      const clean = (path ?? "").replace(/\/\*?$/, "").replace(/^\*$/, "")
       // "" is the dispatcher; chat's People API is its own table of actions.
       if (clean === "" || clean === "chat") continue
       expect({ path: clean, exempt: exempt.has(clean) }).toEqual({ path: clean, exempt: true })
