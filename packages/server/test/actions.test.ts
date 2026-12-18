@@ -530,7 +530,7 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
 
 // ---- the same action, as a route and as a tool --------------------------------
 
-test("an omp agent takes one of its machine's model presets through its run's overlay, never the config", async () => {
+test("omp resolves its own preset while the overlay carries only plan mode", async () => {
   const { tool, runs } = await world()
   const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
   const was = process.env.HOME
@@ -560,13 +560,21 @@ modelPresets:
     const argv = runs[0]?.argv as Array<string>
     expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
     expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
-      modelRoles: { default: "c/abl:high", slow: "@task", vision: null },
-      defaultThinkingLevel: "high",
       plan: { enabled: true, defaultOnStartup: true },
     })
+    expect(argv.slice(4, 6)).toEqual(["--preset", "cyber"])
     expect(runs[0]).toMatchObject({ labels: { "lasso.preset": "cyber" } })
     // The person's own config is never written.
     expect(readFileSync(join(home, ".omp", "agent", "config.yml"), "utf8")).toBe(config)
+    const plain = await tool("create_agent", {
+      project: "lasso",
+      prompt: "go",
+      checkout: "none",
+      harness: "omp",
+    })
+    expect(plain.error).toBeFalsy()
+    expect(runs[1]?.argv).not.toContain("--preset")
+    expect(runs[1]?.argv).not.toContain("--config")
     const missing = await tool("create_agent", {
       project: "lasso",
       prompt: "go",
@@ -575,6 +583,7 @@ modelPresets:
       preset: "nope",
     })
     expect(missing.text).toContain("defined there: cyber")
+    expect(runs).toHaveLength(2)
     const harnesses = await tool("list_harnesses", {})
     const omp = JSON.parse(harnesses.text).harnesses.find((one: { id: string }) => one.id === "omp")
     expect(omp.presets).toEqual(["cyber"])
@@ -1570,6 +1579,15 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     Bun.YAML.parse(readFileSync(args[args.indexOf("--config") + 1]!, "utf8"))
   const pinned = (name: string) => ({ theme: { dark: name, light: name } })
   expect(palette(argv)).toEqual(pinned(theme.dark))
+  // The shell the agent leaves behind pins omp again through lasso's shim,
+  // whatever the terminal emulator answers OSC 11.
+  const shellPalette = (run: Record<string, unknown>) => {
+    const env = run.env as Record<string, string> | undefined
+    const file = env?.["LASSO_OMP_CONFIG"]
+    expect(file).toBeString()
+    return Bun.YAML.parse(readFileSync(file!, "utf8"))
+  }
+  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.dark))
   await tool("create_agent", {
     project: "lasso",
     prompt: "go",
@@ -1578,11 +1596,13 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     scheme: "light",
   })
   expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
+  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
   // A tool launch without a browser inherits the reported scheme once.
   await tool("create_agent", { project: "lasso", prompt: "go", checkout: "none", harness: "omp" })
   const light = runs.at(-1)!
   expect(light.labels).toMatchObject({ "lasso.scheme": "light" })
   expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
+  expect(shellPalette(light)).toEqual(pinned(theme.light))
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
   await tool("report_scheme", { scheme: "dark" })
   expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
@@ -1591,6 +1611,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   terminals.push(ended)
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
   expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
+  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
   const parked = await deps.parked.park(ended, {
     path: join(ompHome, "sessions", "first.jsonl"),
     machine: null,
@@ -1599,6 +1620,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   })
   expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
   expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
+  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {

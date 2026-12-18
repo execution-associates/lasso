@@ -7,7 +7,6 @@ import {
   ompModelSelector,
   ompOverlayText,
   ompPresetNames,
-  ompPresetOverlay,
   ompRoleModels,
   parseOmpCatalog,
   splitArgs,
@@ -35,6 +34,7 @@ test("omp's argv: --yolo, the overlay first, model, thinking, advisor, the promp
   expect(
     ompArgv({
       prompt: "--plan fix it",
+      preset: "my preset",
       model: " openai-codex/gpt-5.6-sol ",
       effort: "high",
       advisor: true,
@@ -45,6 +45,8 @@ test("omp's argv: --yolo, the overlay first, model, thinking, advisor, the promp
     "--yolo",
     "--config",
     "/h/.lasso/omp/x.yml",
+    "--preset",
+    "my preset",
     "--model",
     "openai-codex/gpt-5.6-sol",
     "--thinking",
@@ -129,34 +131,8 @@ test("omp lists a machine's model presets in config order, a null entry not one"
   expect(ompHarness(undefined).presets).toEqual([])
 })
 
-test("a preset becomes an overlay: its roles, a null for each role it leaves out, its thinking", () => {
-  expect(ompPresetOverlay("cyber", presetsConfig)).toEqual({
-    modelRoles: {
-      default: "refuseless/deepseek-abl:high,refuseless/glm-flash:high",
-      slow: "@task",
-      vision: null,
-    },
-    defaultThinkingLevel: "high",
-  })
-  // The project's own preset wins whole; roles the project assigns are cleared too.
-  const project = `
-modelRoles:
-  task: local/qwen
-modelPresets:
-  plain:
-    modelRoles:
-      default: local/llama
-`
-  expect(ompPresetOverlay("plain", presetsConfig, project)).toEqual({
-    modelRoles: { default: "local/llama", slow: null, vision: null, task: null },
-  })
-  expect(() => ompPresetOverlay("nope", presetsConfig)).toThrow(/defined there: cyber, plain/)
-  expect(() => ompPresetOverlay("hidden", presetsConfig)).toThrow(/not found/)
-  expect(() => ompPresetOverlay("cyber", undefined)).toThrow(/defines no presets/)
-})
-
-test("the overlay text reads back as the same keys, a selector like @task kept a string", () => {
-  const keys = ompPresetOverlay("cyber", presetsConfig)
+test("the overlay carries the theme alongside plan mode", () => {
+  const keys = { theme: { dark: "lasso-dark", light: "lasso-light" } }
   const text = ompOverlayText({ ...keys, plan: { enabled: true, defaultOnStartup: true } }, "test")
   expect(text.startsWith("# lasso's omp overlay")).toBe(true)
   expect(Bun.YAML.parse(text)).toEqual({ ...keys, plan: { enabled: true, defaultOnStartup: true } })

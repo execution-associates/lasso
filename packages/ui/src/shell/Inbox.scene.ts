@@ -81,7 +81,7 @@ const scene = (asks = examples, route = nowRoute) =>
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
     s.expectMount(pageMotion(route))
-    // Now's cards stand on their own carousel (one column).
+    // Now's cards stand on their own carousel.
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))
     return s
   })
@@ -181,7 +181,7 @@ describe("the Inbox", () => {
   )
 
   it.effect(
-    "on Now, in one column, the cards are a carousel: back from the first is the last, and a swipe it settles is the model's",
+    "on Now the cards are a carousel: back from the first is the last, and a swipe it settles is the model's",
     () =>
       Effect.gen(function* () {
         const s = yield* scene()
