@@ -665,6 +665,16 @@ five-minute intervals during editing and the last editor leaving.
 `blocksOf(event.fragment)` synchronously. `source` identifies the sending
 socket for echo suppression. Agent authorship is metadata and grants no access.
 
+## Secrets for agents
+
+Agents and scripts on a machine get their keys from lasso instead of from 1Password themselves (`agent-secrets.ts`, `secret-cli.ts`).
+
+- A secret has a name (`RUNPOD_API_KEY`), an optional note, and either a typed value or a reference (`op://…`, `env:NAME`), kept in the `secrets` table as `agent-secret:<NAME>`; the list of names and notes lives in kv `agent_secrets`.
+- `list_secrets`, `set_secret` and `remove_secret` are actions, so the UI, the API and MCP all have them. None returns a value. Setting and removing are local-only, like the other secret-changing tools.
+- `lasso secret get NAME`, `lasso secret read op://vault/item/field` and `lasso secret exec [NAME | VAR=NAME | VAR=op://…]... -- cmd` read values through `POST /api/secrets/values`. That route answers only on the local listener and is not an action, so a value never lands in an MCP transcript. `exec` also resolves any variable already holding an `op://` reference, as `op run` does.
+- lasso caches each value for an hour and shares reads in flight, so a hundred agents asking for one key make one 1Password read. When a read fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` skips the cache.
+- `lasso secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history.
+
 ## Scheduled commands
 
 On the admin `/mcp` endpoint, call `schedule_command` with one of these argument sets.

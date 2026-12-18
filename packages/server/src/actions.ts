@@ -107,6 +107,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     why: "the mod's word that its own turn ended or began, for the queue's delivery: the caller is the calling session (the mod's x-lasso-terminal header), never an argument (chat-queue.ts)",
   },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
+  {
+    path: "secrets/values",
+    why: "secrets' values, for agents and scripts on this machine through `lasso secret`: the local listener only, never a tool, whose answer a transcript keeps (agent-secrets.ts)",
+  },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
     path: "pages",

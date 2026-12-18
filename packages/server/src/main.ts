@@ -66,6 +66,8 @@ import { type DurableWork, startDurable } from "./durable.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
+import { agentSecretActions } from "./api-agent-secrets.ts"
+import { AgentSecrets, serveSecretValues } from "./agent-secrets.ts"
 import { refusedRoute, serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import {
   planScheduleSettings,
@@ -135,7 +137,10 @@ import { Drafts } from "./drafts.ts"
 // Anything else on the command line is a mistake (an old CLI's `lasso mcp …`): starting the
 // server for it would run a second lasso on this user's state.
 const command = process.argv[2]
-if (command !== undefined && !["--version", "version", "sdk-run", "tap", "llm"].includes(command)) {
+if (
+  command !== undefined &&
+  !["--version", "version", "sdk-run", "tap", "llm", "secret"].includes(command)
+) {
   console.error(
     `lasso: unknown command ${JSON.stringify(command)}; run lasso with no arguments for the server`,
   )
@@ -153,6 +158,13 @@ if (process.argv[2] === "--version" || process.argv[2] === "version") {
 if (process.argv[2] === "sdk-run") {
   const { runSdkAgent } = await import("./sdk/runner.ts")
   process.exit(await runSdkAgent(process.argv[3] ?? ""))
+}
+
+// `lasso secret …`: an agent's or a script's way to the secrets lasso keeps
+// for agents (secret-cli.ts, agent-secrets.ts), never the server.
+if (process.argv[2] === "secret") {
+  const { runSecretCli } = await import("./secret-cli.ts")
+  process.exit(await runSecretCli(process.argv.slice(3)))
 }
 
 // `lasso tap`: the proxy Claude Code agents go out through, so their Chats
@@ -404,6 +416,8 @@ const tap = new TapClient()
 // The network secrets the tap gives allow-listed hosts (network-secrets.ts):
 // handed to it by the lasso that runs the loops, again whenever it restarts.
 const networkSecrets = new NetworkSecretsSync(store, tap)
+// The secrets agents read through lasso, cached in its memory (agent-secrets.ts).
+const agentSecrets = new AgentSecrets(store)
 if (runsLoops) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
@@ -1256,6 +1270,7 @@ const actions: ReadonlyArray<LassoAction> = [
     settings: () => readCalendar(store),
     save: (settings) => writeCalendar(store, settings),
   }),
+  ...agentSecretActions(agentSecrets),
   ...networkSecretActions({
     db: store,
     view: () => networkSecrets.view(),
@@ -1705,6 +1720,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         fleet.refresh()
         return json({ ok: true })
       }
+      // Secrets' values, for agents and scripts on this machine: the local listener
+      // only, and never an action, so never in a tool's answer (agent-secrets.ts).
+      if (url.pathname === "/api/secrets/values") {
+        return role === "local"
+          ? serveSecretValues(request, agentSecrets)
+          : json({ error: "not found" }, 404)
+      }
       // Agents' asks: the asking agent's side, the Monitor's waits and the person's (agent-asks-http.ts).
       if (url.pathname === "/api/agent-asks" || url.pathname.startsWith("/api/agent-asks/")) {
         return (
@@ -1774,7 +1796,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           {
             error: offLocal.includes("network_secret")
               ? "the network secrets change only from this machine"
-              : "the Access settings change only from this machine",
+              : offLocal.endsWith("_secret")
+                ? "the secrets for agents change only from this machine"
+                : "the Access settings change only from this machine",
           },
           403,
         )

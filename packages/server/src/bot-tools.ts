@@ -143,6 +143,10 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   get_network_secrets: "admin",
   set_network_secret: "admin",
   remove_network_secret: "admin",
+  // Secrets for agents: a bot has its own fnox store, never lasso's.
+  list_secrets: "admin",
+  set_secret: "admin",
+  remove_secret: "admin",
   update_claude_updates: "admin",
   add_machine: "admin",
   add_push_device: "admin",
