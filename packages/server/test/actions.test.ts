@@ -1615,6 +1615,28 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   await tool("report_scheme", { scheme: "dark" })
   expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
   expect(palette(argv)).toEqual(pinned(theme.dark))
+  // A screen reporting a scheme does not repaint a terminal pinned to another.
+  expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
+  // A fixed appearance scheme switch repaints live omp agents, their stay shell included.
+  expect(
+    (
+      await tool("update_appearance", {
+        appearance: {
+          mode: "dark",
+          light: "ocai",
+          dark: "execution-associates",
+          prefs: {},
+          claude: "follow",
+        },
+        themes: [],
+      })
+    ).error,
+  ).toBe(false)
+  await eventually(() => {
+    expect(palette(light.argv as string[])).toEqual(pinned(theme.dark))
+    expect(shellPalette(light)).toEqual(pinned(theme.dark))
+    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"lasso.scheme":"dark"}}')
+  })
   const ended = terminal("t5", { live: false, labels: light.labels as Record<string, string> })
   terminals.push(ended)
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
@@ -1629,6 +1651,35 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
   expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
   expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
+})
+
+test("a screen's reported scheme repaints only the omp agents it launched", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
+  const ompHome = mkdtempSync(join(tmpdir(), "lasso-omp-agent-"))
+  const { tool, runs, terminals, calls } = await world({ claudeHome, ompHome })
+  await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    checkout: "none",
+    harness: "omp",
+    scheme: "light",
+    screen: "screen-a",
+  })
+  const run = runs.at(-1)!
+  const argv = run.argv as string[]
+  const palette = () => Bun.YAML.parse(readFileSync(argv[argv.indexOf("--config") + 1]!, "utf8"))
+  const light = { theme: { dark: "lasso-light", light: "lasso-light" } }
+  const dark = { theme: { dark: "lasso-dark", light: "lasso-dark" } }
+  expect(run.labels).toMatchObject({ "lasso.screen": "screen-a", "lasso.scheme": "light" })
+  expect(palette()).toEqual(light)
+  terminals.push(terminal("t9", { live: true, labels: run.labels as Record<string, string> }))
+  await tool("report_scheme", { scheme: "dark", screen: "screen-b" })
+  expect(palette()).toEqual(light)
+  await tool("report_scheme", { scheme: "dark", screen: "screen-a" })
+  await eventually(() => {
+    expect(palette()).toEqual(dark)
+    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"lasso.scheme":"dark"}}')
+  })
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
