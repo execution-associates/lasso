@@ -637,6 +637,8 @@ export const StartAgent = Command.make(
       named: Schema.Boolean,
       /** The scheme this screen shows: Claude Code paints its session for it. */
       scheme: Schema.Literals(["light", "dark"]),
+      /** This browser's id: reported scheme changes repaint only the agents it launched. */
+      screen: Schema.String,
       extraArgs: Schema.String,
       attachments: Schema.Array(Schema.String),
     },

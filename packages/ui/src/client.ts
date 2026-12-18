@@ -339,6 +339,8 @@ export const startAgent = (body: {
   readonly attachments?: ReadonlyArray<string>
   /** The scheme the creating screen shows, for Claude Code's theme. */
   readonly scheme?: "light" | "dark"
+  /** The creating browser's id, for repainting its agents' omp palettes on a scheme switch. */
+  readonly screen?: string
 }) =>
   read(
     Schema.decodeUnknownSync(

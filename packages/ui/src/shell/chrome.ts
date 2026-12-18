@@ -6,6 +6,17 @@
 import { Mount } from "@effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../client.ts"
+import { remembered, remember } from "../storage.ts"
+
+/** This browser's stable id across reloads, so one screen's scheme change repaints only its agents. */
+const screenKey = "lasso.screen"
+const kept = remembered(screenKey)
+export const screenId =
+  kept ??
+  [...crypto.getRandomValues(new Uint32Array(4))]
+    .map((n) => n.toString(16).padStart(8, "0"))
+    .join("")
+if (kept === null) remember(screenKey, screenId)
 
 const paint = (color: string, scheme: string) => {
   const root = document.documentElement
@@ -36,7 +47,9 @@ let shown: string | undefined
 const report = (scheme: string) => {
   if (scheme !== "light" && scheme !== "dark") return
   shown = scheme
-  void request("POST", "/api/appearance/scheme", { scheme }).catch(() => undefined)
+  void request("POST", "/api/appearance/scheme", { scheme, screen: screenId }).catch(
+    () => undefined,
+  )
 }
 const again = () => {
   if (document.visibilityState === "visible" && shown !== undefined) report(shown)
