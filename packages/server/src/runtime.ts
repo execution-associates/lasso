@@ -155,6 +155,7 @@ export class ModelGateway extends Context.Service<ModelGateway, Gateway>()("lass
 
 export interface GatewayOptions {
   readonly port: number
+  readonly listeners: () => HttpListenersResource | undefined
   readonly env?: Record<string, string | undefined>
   readonly home?: string
 }
@@ -172,10 +173,13 @@ export function gatewayLive(options: GatewayOptions): Layer.Layer<ModelGateway, 
             origins: () => {
               const hostname = publicHostname(env)
               const extra = env.LASSO_LISTEN_BOTS
+              // The registry opens before the listeners. Once bound, port zero
+              // must resolve to the actual callback and self-origin addresses.
+              const bound = options.listeners()
               const ports = [
-                options.port,
+                bound?.local.port ?? options.port,
                 accessListenerWant(env, true, true).at?.port,
-                extra ? loopback(extra).port : undefined,
+                bound?.bots?.port ?? (extra ? loopback(extra).port : undefined),
               ]
               return [
                 ...(hostname ? [`https://${hostname}`] : []),

@@ -38,6 +38,8 @@ export async function run(s: System) {
     `127.0.0.1:${port}`,
   )
   async function assertAdmission() {
+    const gateway = await s.api<{ callbackUrl: string }>("gateway/settings")
+    assert.equal(gateway.callbackUrl, `${base}/gw/oauth/callback`)
     assert.equal(await (await fetch(`${access}/healthz`)).text(), "ok")
     for (const path of ["/api/fleet", "/api/server-settings", "/ws/term?t=t1", "/mcp"]) {
       assert.equal((await fetch(access + path)).status, 403, path)

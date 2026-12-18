@@ -83,6 +83,7 @@ import {
   frontDoorLive,
   gatewayLive,
   HttpListeners,
+  type HttpListenersResource,
   httpListenersLive,
   ModelGateway,
   ServerAccess,
@@ -1004,7 +1005,11 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   })
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
-const gateway = Context.get(await buildLayer(runtime, gatewayLive({ port })), ModelGateway)
+let listeners: HttpListenersResource | undefined
+const gateway = Context.get(
+  await buildLayer(runtime, gatewayLive({ port, listeners: () => listeners })),
+  ModelGateway,
+)
 // Layer acquisition yields to the event loop. Do not reconcile omp files
 // against the first fleet snapshot until the listener's port is available.
 const listening = Promise.withResolvers<void>()
@@ -1822,7 +1827,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
   })
 
-const listeners = Context.get(
+listeners = Context.get(
   await buildLayer(runtime, httpListenersLive({ port, env: process.env, listen })),
   HttpListeners,
 )
