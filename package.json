@@ -1,6 +1,6 @@
 {
   "name": "lasso",
-  "version": "10.23.9",
+  "version": "10.24.0",
   "private": true,
   "workspaces": [
     "packages/docs",
@@ -12,11 +12,11 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "bun run --filter '*' check",
+    "check": "scripts/verify.sh check",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "bun test"
+    "test": "scripts/verify.sh test"
   },
   "devDependencies": {
     "@types/bun": "latest",

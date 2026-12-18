@@ -20,7 +20,7 @@ description = "Typecheck, lint and format check"
 run = "scripts/verify.sh check"
 
 [tasks.test]
-description = "Run the tests: the share Worker and shell, lasso's server, chat (its end-to-end suite builds and runs the relay), the mod's panes skill, the relay's own, and the UI's"
+description = "Run the entire suite, including the real browser journeys"
 run = "scripts/verify.sh test"
 
 [tasks.verify]

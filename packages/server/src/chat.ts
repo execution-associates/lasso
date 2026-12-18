@@ -17,6 +17,9 @@ import {
 } from "@lasso/chat-server"
 import type { Db } from "@lasso/chat-server/pg"
 
+// Includes the old /hooks/bots/<bot>/<job> addresses of migrated jobs.
+export const botPrefixes = ["/relay", "/bot/v1", "/hooks/jobs", "/hooks/bots"] as const
+
 export interface ChatOptions extends StoreOptions, AppOptions, PushOptions {
   /** lasso's database, with chat's tables brought up to date (openStore). */
   readonly db: Db
@@ -144,12 +147,7 @@ export class Chat {
   serveBot(request: Request, url: URL): Promise<Response> | undefined {
     const path = url.pathname
     const bot =
-      path.startsWith("/relay/") ||
-      path.startsWith("/bot/v1/") ||
-      path.startsWith("/hooks/jobs/") ||
-      // What the bot's other servers push (`/hooks/bots/<bot>`), and a job
-      // webhook moved from lasso 8 at its old address (`/hooks/bots/<bot>/<job>`).
-      path.startsWith("/hooks/bots/") ||
+      botPrefixes.some((prefix) => path.startsWith(`${prefix}/`)) ||
       (path === "/mcp" && (request.headers.get("authorization") ?? "").startsWith("Bearer pb_"))
     return bot ? this.app.fetch(request) : undefined
   }

@@ -1,4 +1,5 @@
 /** The channel as a child process, with an MCP client from the SDK standing in for Claude Code. */
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -12,7 +13,12 @@ let built: string | undefined
  */
 export function relayBinary(): string {
   if (built) return built
-  const out = join(ROOT, ".dev", "test-bin", "lasso-chat-relay")
+  // The chat and server test processes build and execute the relay concurrently.
+  const parent = join(ROOT, ".dev", "test-bin")
+  mkdirSync(parent, { recursive: true })
+  const dir = mkdtempSync(join(parent, "relay-"))
+  process.once("exit", () => rmSync(dir, { recursive: true, force: true }))
+  const out = join(dir, "lasso-chat-relay")
   const made = Bun.spawnSync(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", out, "."], {
     cwd: join(ROOT, "relay"),
     env: { ...process.env, CGO_ENABLED: "0" },

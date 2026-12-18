@@ -1,0 +1,279 @@
+import { scratchDb } from "@lasso/chat-server/pg"
+import { Context, Effect, Layer } from "effect"
+import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import puppeteer, { type Browser, type Page } from "puppeteer-core"
+import { migrateAll } from "../src/store.ts"
+import { relayBinary } from "../../chat/e2e/test/spawn.ts"
+
+export interface System {
+  readonly base: string
+  readonly bots: string
+  readonly home: string
+  readonly env: Record<string, string>
+  readonly browser: Browser
+  readonly page: Page
+  restart(): Promise<void>
+  api<T>(path: string, body?: unknown, method?: string): Promise<T>
+  tool<T>(name: string, args: Record<string, unknown>): Promise<T>
+  until: typeof until
+}
+
+const root = resolve(import.meta.dir, "../../..")
+const host = "127.0.0.1"
+
+export async function chooseMenu(page: Page, trigger: string, label: string) {
+  await page.click(trigger)
+  await page.waitForSelector(".menu-item", { visible: true })
+  for (const item of await page.$$(".menu-item")) {
+    if ((await item.evaluate((node) => node.textContent?.trim())) === label) {
+      await item.click()
+      return
+    }
+  }
+  throw new Error(`No ${label} in the open menu`)
+}
+
+export async function installCli(home: string, kind: "agent" | "bot") {
+  const program = join(import.meta.dir, `${kind}-program.ts`)
+  await writeFile(
+    join(home, "bin/claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`,
+    { mode: 0o755 },
+  )
+}
+
+export async function until<T>(
+  check: () => Promise<T | undefined | false>,
+  description: string,
+): Promise<T> {
+  const end = Date.now() + 15000
+  do {
+    const result = await check()
+    if (result) return result
+    await Bun.sleep(40)
+  } while (Date.now() < end)
+  throw new Error(`Timed out waiting for ${description}`)
+}
+
+function command(env: Record<string, string>, ...cmd: string[]) {
+  const result = Bun.spawnSync(cmd, { env, cwd: env.HOME!, timeout: 10000 })
+  if (!result.success) throw new Error(`${cmd.join(" ")}: ${result.stderr.toString()}`)
+}
+
+const App = Context.Service<System>("lasso/e2e/System")
+
+// The application runs as its own process so a restart is a genuine cold start.
+// Only the database and core outlive it. The owning scope also cleans up a
+// partially started journey (Chrome failure, failed assertion or server exit).
+const live = Layer.effect(
+  App,
+  Effect.gen(function* () {
+    const home = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(homedir(), "lasso-e2e-"))),
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    )
+    const { address } = yield* Effect.acquireRelease(
+      Effect.promise(() => scratchDb(migrateAll)),
+      ({ db }) => Effect.promise(() => db.close()),
+    )
+    const project = join(home, "projects/app")
+    for (const dir of ["bin", "bots", "state", "projects/app"]) {
+      yield* Effect.promise(() => mkdir(join(home, dir), { recursive: true }))
+    }
+    const env: Record<string, string> = {
+      HOME: home,
+      XDG_RUNTIME_DIR: home,
+      SHELL: "/bin/bash",
+      LANG: "C.UTF-8",
+      PATH: [
+        join(home, "bin"),
+        dirname(process.execPath),
+        join(homedir(), ".local/bin"),
+        "/usr/bin",
+        "/bin",
+      ].join(":"),
+      LASSO_HC_SOCKET: join(home, "herdr-core/default.sock"),
+      LASSO_RELAY: relayBinary(),
+      LASSO_STATE_DIR: join(home, "state"),
+      LASSO_CHECKOUTS_DIR: join(home, "checkouts"),
+      LASSO_PROJECT_ROOTS: join(home, "projects"),
+      LASSO_LAUNCH_SHELL: "0",
+      LASSO_TAP: "0",
+      LASSO_UI_DIR: resolve(root, ".dev/e2e/ui"),
+      LASSO_DEV_MOD_DIR: join(root, "mod"),
+      LASSO_RUNNER: "1",
+      LASSO_PORT: "0",
+      LASSO_LISTEN_BOTS: `${host}:0`,
+    }
+    command(env, "git", "init", "-q", project)
+    command(
+      env,
+      "git",
+      "-C",
+      project,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.test",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "Initial",
+    )
+    yield* Effect.acquireRelease(
+      Effect.sync(() => command(env, "hc", "server", "start")),
+      () => Effect.sync(() => command(env, "hc", "server", "stop")),
+    )
+    const log = join(home, "server.log")
+    let processHandle: Bun.Subprocess | undefined
+    async function stop() {
+      const child = processHandle
+      if (!child) return
+      child.kill("SIGTERM")
+      const kill = setTimeout(() => child.kill("SIGKILL"), 18000)
+      try {
+        const code = await child.exited
+        if (code !== 0) throw new Error(`Server exited ${code} (${child.signalCode})`)
+      } finally {
+        clearTimeout(kill)
+        processHandle = undefined
+      }
+    }
+    yield* Effect.addFinalizer(() => Effect.promise(stop))
+    async function start() {
+      // The previous process announced these same ports; never use its readiness.
+      await Bun.write(log, "")
+      const child = Bun.spawn([process.execPath, join(root, "packages/server/src/main.ts")], {
+        env: { ...env, LASSO_DATABASE_URL: address },
+        cwd: root,
+        stdout: Bun.file(log),
+        stderr: "inherit",
+      })
+      processHandle = child
+      const listeners = await until(async () => {
+        const text = await readFile(log, "utf8")
+        if (child.exitCode !== null) throw new Error(`Lasso exited during startup: ${text}`)
+        const base = /lasso listening on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
+        const bots = /listening for bots on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
+        if (base && bots) return { base, bots }
+      }, "Lasso listeners")
+      env.LASSO_PORT = new URL(listeners.base).port
+      env.LASSO_LISTEN_BOTS = new URL(listeners.bots).host
+      await until(async () => {
+        const response = await fetch(`${listeners.base}/api/fleet`, {
+          signal: AbortSignal.timeout(5000),
+        })
+        const fleet = (await response.json()) as { connected: boolean }
+        return fleet.connected
+      }, "herdr-core subscription")
+      return listeners
+    }
+    const { base, bots } = yield* Effect.promise(start)
+    const [executablePath] = new Bun.Glob(
+      "chrome-headless-shell/*/*/chrome-headless-shell",
+    ).scanSync({ cwd: join(homedir(), "browsers"), absolute: true })
+    if (!executablePath) throw new Error("Missing sandbox Chrome; run mise run install")
+    const browser = yield* Effect.acquireRelease(
+      Effect.promise(() =>
+        puppeteer.launch({
+          executablePath,
+          headless: "shell",
+          userDataDir: join(home, "chrome"),
+          defaultViewport: { width: 1360, height: 900 },
+          args: [
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-background-networking",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+          ],
+        }),
+      ),
+      (instance) => Effect.promise(() => instance.close()),
+    )
+    const page = yield* Effect.promise(() => browser.newPage())
+    page.setDefaultTimeout(15000)
+    yield* Effect.promise(async () => {
+      await page.goto(`${base}/now`, { waitUntil: "domcontentloaded" })
+      await page.waitForSelector("#app button")
+    })
+    return App.of({
+      home,
+      env,
+      base,
+      bots,
+      browser,
+      page,
+      until,
+      async restart() {
+        await stop()
+        await start()
+      },
+      async tool<T>(name: string, args: Record<string, unknown>) {
+        const response = await fetch(`${base}/mcp`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+          signal: AbortSignal.timeout(10000),
+        })
+        if (!response.ok) throw new Error(`${name}: MCP returned ${response.status}`)
+        const reply = (await response.json()) as {
+          error?: { message: string }
+          result?: { isError?: boolean; content: Array<{ text: string }> }
+        }
+        const text = reply.result?.content[0]?.text
+        if (!text || reply.result?.isError)
+          throw new Error(`${name}: ${reply.error?.message ?? text}`)
+        return JSON.parse(text) as T
+      },
+      async api<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
+        const response = await fetch(`${base}/api/${path}`, {
+          method,
+          signal: AbortSignal.timeout(10000),
+          ...(body === undefined
+            ? {}
+            : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+        })
+        if (!response.ok)
+          throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`)
+        return (await response.json()) as T
+      },
+    })
+  }),
+)
+
+export function journey(name: string, run: (system: System) => Promise<void>) {
+  return Effect.runPromise(
+    Effect.provide(
+      Effect.gen(function* () {
+        const system = yield* App
+        yield* Effect.promise(async () => {
+          const errors: unknown[] = []
+          system.page.on("pageerror", (error) => errors.push(error))
+          try {
+            await run(system)
+            if (errors.length) throw new AggregateError(errors, "Uncaught error in Chrome")
+          } catch (error) {
+            // A renderer that stopped answering must not hide the first failure.
+            console.error(`${name} failed at ${system.page.url()}`)
+            await Promise.race([
+              system.page
+                .screenshot({ path: `${root}/.dev/e2e/${name}-failed.png` })
+                .catch((cause: unknown) => console.error("Failure screenshot unavailable:", cause)),
+              Bun.sleep(3000),
+            ])
+            throw error
+          }
+          await system.page.screenshot({ path: `${root}/.dev/e2e/${name}.png` })
+        })
+      }),
+      live,
+    ),
+  )
+}

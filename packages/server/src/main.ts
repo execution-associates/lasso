@@ -1,11 +1,12 @@
 import { libraryActions } from "./library.ts"
+import { Context, Layer } from "effect"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { docScope, personOwner, Shares } from "./shares.ts"
 import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
@@ -21,10 +22,8 @@ import {
   terminalKind,
   workingFor,
 } from "@lasso/protocol"
-import { accessFromEnv } from "./access.ts"
-import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
 import { Health } from "./healthz.ts"
-import { actionTools, apiSegments, chatTools, type LassoAction, serveAction } from "./actions.ts"
+import { actionTools, chatTools, type LassoAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskOrphans } from "./ask-orphans.ts"
@@ -43,7 +42,6 @@ import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
-import { Access, publicHostname } from "./cloudflare.ts"
 import { botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
@@ -51,6 +49,7 @@ import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { listenerEntry } from "./listener-entry.ts"
+import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { makeSessionMod } from "./session-mod.ts"
@@ -58,32 +57,45 @@ import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
 import { TapClient, tapEnv } from "./tap-client.ts"
 import { NetworkSecretsSync } from "./network-secrets.ts"
-import { Lease } from "./lease.ts"
 import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
-import { type DurableWork, startDurable } from "./durable.ts"
+import type { DurableWork } from "./durable.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
-import { refusedRoute, serverSettingActions, toolsFor } from "./api-server-settings.ts"
+import { serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import {
   planScheduleSettings,
   pageQuietMs,
   serverSettings,
   setSettings,
   settingsView,
-  startSettings,
 } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
-import { Gateway } from "./gateway/catalog.ts"
+import {
+  accessLive,
+  buildLayer,
+  Durable,
+  durableLive,
+  FrontDoor,
+  frontDoorLive,
+  gatewayLive,
+  HttpListeners,
+  type HttpListenersResource,
+  httpListenersLive,
+  ModelGateway,
+  ServerAccess,
+  shutdownLive,
+  startRuntime,
+} from "./runtime.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
-import { Chat } from "./chat.ts"
+import { botPrefixes, Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
 import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
@@ -102,7 +114,7 @@ import { localFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
-import { databaseUrl, openStore, stateDir } from "./store.ts"
+import { databaseUrl, stateDir } from "./store.ts"
 import { LlmService, sessionGateway } from "./llm-service.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
@@ -303,19 +315,15 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 }
 
 // The lasso that runs the loops owns the database (and on PGlite serves it);
-// a dev server beside it (LASSO_RUNNER=0) connects to production's.
-const store = await openStore({
-  owner: process.env.LASSO_RUNNER !== "0",
-  // The owner's lock went with its connection: the next start takes it again.
-  lost: (why) => {
-    console.error(`lasso: lost the database's owner lock (${why}); exiting to start again`)
-    process.exit(1)
-  },
-}).catch((error: unknown) => {
+// a dev server beside it (LASSO_RUNNER=0) connects to production's. The
+// database and settings are production Effect layers; each later resource is
+// acquired into the same runtime and released in reverse order.
+const started = await startRuntime().catch((error: unknown) => {
   // Said plainly: it says what to do about it.
   console.error(`lasso: ${error instanceof Error ? error.message : error}`)
   process.exit(1)
 })
+const { runtime, store, settingsStart, runsLoops, runner } = started
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const assetTokens = await pageTokens(store)
@@ -327,7 +335,6 @@ fleet.queued = () => chatQueue.known()
 // holds anew comes in first, then the environment is made the database's, so
 // everything below that reads `process.env.LASSO_…` reads the database.
 // Only the lasso that runs the loops brings the environment's in: a dev server beside it reads.
-const settingsStart = await startSettings(store, process.env, process.env.LASSO_RUNNER !== "0")
 if (settingsStart.imported.length > 0) {
   console.log(`settings: brought into the database: ${settingsStart.imported.join(", ")}`)
 }
@@ -336,11 +343,6 @@ if (settingsStart.unused.length > 0) {
     `settings: these environment lines are no longer read, the database holds them: ${settingsStart.unused.join(", ")}`,
   )
 }
-// The once-only work (lease.ts) runs in whichever lasso on this database holds
-// the runner lease; LASSO_RUNNER=0 (a dev server beside production) never takes it.
-const runsLoops = process.env.LASSO_RUNNER !== "0"
-const runner = new Lease(store, "runner", 30_000, runsLoops)
-await runner.hold()
 let shuttingDown = false
 const commands = new Commands(store, {
   created: (address) => {
@@ -394,7 +396,8 @@ if (runsLoops)
 }
 const profiles = new Profiles(store)
 /** Lasso's own model gateway, as a session on this machine reaches it. */
-const gatewayUrl = `http://127.0.0.1:${port}/llm`
+// Port zero asks Bun to allocate a port. Give sessions the bound address.
+const gatewayUrl = () => `http://127.0.0.1:${server.port}/llm`
 /** The gateway in its own process (`lasso llm`): sessions go there while it answers. */
 const llmService = new LlmService()
 await llmService.check()
@@ -431,21 +434,14 @@ const docSockets = new DocSockets(docs, ownerAccess)
 const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
+    if (shuttingDown) return
     shuttingDown = true
-    void Promise.allSettled([
-      commands.stop(),
-      browserManager.stopAll(),
-      eventDelivery?.stop(),
-      docs.close().catch(() => console.error("Doc shutdown failed")),
-    ])
-      // DBOS before the database its steps write to.
-      .then(() => Promise.race([durableStarting.then((work) => work?.close()), Bun.sleep(8000)]))
-      .catch(() => undefined)
-      .then(() => runner.release())
-      .catch(() => undefined)
-      // The database last, so a restart opens it without recovering it.
-      .then(() => Promise.race([store.close(), Bun.sleep(5000)]))
-      .catch(() => undefined)
+    // Layers release in reverse acquisition order: listeners and cleanup
+    // tasks, DBOS before the database its steps write to, the runner lease,
+    // then the database last, so a restart opens it without recovering it.
+    void runtime
+      .dispose()
+      .catch((error) => console.error("Server shutdown failed", error))
       .finally(() => process.exit(0))
   })
 }
@@ -614,7 +610,8 @@ const bots = new Bots(store, {
     if (!profile) throw new ProfileError(`no model profile ${bot.profile}`)
     // The gateway is on this machine's loopback; a bot elsewhere does not reach it.
     return profileEnv(profile, {
-      gateway: bot.machine === null ? sessionGateway(gatewayUrl, llmService.current()) : undefined,
+      gateway:
+        bot.machine === null ? sessionGateway(gatewayUrl(), llmService.current()) : undefined,
       resolve: resolveRef,
       db: store,
     })
@@ -701,9 +698,11 @@ const claudeUpdates = new ClaudeUpdates({
 // beside the rest, not before it; should it fail, jobs fire as chat fires
 // them by itself and the updates run on the minute below.
 const sharingReady = Promise.withResolvers<void>()
-let durable: DurableWork | undefined
-const durableStarting = runsLoops
-  ? startDurable({
+const durableService = Context.get(
+  await buildLayer(
+    runtime,
+    durableLive({
+      enabled: runsLoops,
       brief: (at, updates) => sendBriefs(planStore, chat, at, updates),
       share: async (job, text) => {
         await sharingReady.promise
@@ -712,32 +711,40 @@ const durableStarting = runsLoops
       url: databaseUrl() as string,
       jobs: chat.store.jobs,
       updates: claudeUpdates,
-      log: (line) => console.log(line),
-    })
-      .then((work) => {
-        durable = work
+      onStarted: (work) => {
         syncBriefSchedules(work)
         chat.store.jobs.dispatch = work.dispatch
         chat.store.jobs.watcher = work.watch
         chat.store.jobs.runEnded = work.ended
-        return work
-      })
-      .catch((error: unknown) => {
-        console.log(`durable: not started, so nothing is durable: ${error}`)
-        return undefined
-      })
-  : Promise.resolve(undefined)
+      },
+      log: (line) => console.log(line),
+    }),
+  ),
+  Durable,
+)
+const durableStarting = durableService.starting
 function syncBriefSchedules(work: DurableWork) {
   void planScheduleSettings(store)
     .then((s) => work.scheduleBriefs(s.weekday, s.friday, s.timeZone))
     .catch((error: unknown) => console.log(`plan brief schedule: ${error}`))
 }
+await buildLayer(
+  runtime,
+  shutdownLive(async () => {
+    await Promise.allSettled([
+      commands.stop(),
+      browserManager.stopAll(),
+      eventDelivery?.stop(),
+      docs.close().catch(() => console.error("Doc shutdown failed")),
+    ])
+  }),
+)
 setInterval(() => {
   if (!runner.held()) return
-  if (durable) {
-    syncBriefSchedules(durable)
+  const work = durableService.current()
+  if (work) {
+    syncBriefSchedules(work)
     // The schedule follows the setting, which any lasso on the database may change.
-    const work = durable
     void claudeUpdates
       .settings()
       .then((settings) => work.schedule(settings.time, settings.timezone))
@@ -984,26 +991,9 @@ if (pagePush && runsLoops) {
 const projectList = new Projects(store)
 // Lasso's Cloudflare Access applications, and its admins: the settings' and those added.
 // Read at each use, so a change in Settings › Server applies at once.
-const frontDoor = await Access.open(
-  store,
-  {
-    get token() {
-      return process.env.LASSO_CLOUDFLARE_API_TOKEN || undefined
-    },
-    get account() {
-      return process.env.LASSO_CLOUDFLARE_ACCOUNT_ID || undefined
-    },
-    get hostname() {
-      return publicHostname(process.env)
-    },
-    get envAdmins() {
-      return (process.env.LASSO_ACCESS_EMAILS ?? "")
-        .split(",")
-        .map((one) => one.trim())
-        .filter((one) => one !== "")
-    },
-  },
-  () => bots.names(),
+const frontDoor = Context.get(
+  await buildLayer(runtime, frontDoorLive({ bots: () => bots.names() })),
+  FrontDoor,
 )
 
 // Agents' answers to send_agent's messages, read from their machines through herdr-core.
@@ -1015,34 +1005,16 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   })
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
-const gateway = await Gateway.open(store, {
-  home: realpathSync(stateDir()),
-  origins: () => {
-    const hostname = publicHostname(process.env)
-    const extra = process.env.LASSO_LISTEN_BOTS
-    const ports = [
-      port,
-      accessListenerWant(process.env, true, true).at?.port,
-      extra ? loopback(extra).port : undefined,
-    ]
-    return [
-      ...(hostname ? [`https://${hostname}`] : []),
-      ...(process.env.LASSO_HOSTNAMES ?? "")
-        .split(",")
-        .map((h) => h.trim())
-        .filter(Boolean)
-        .map((h) => `https://${h}`),
-      ...ports.flatMap((p) =>
-        p ? [`http://127.0.0.1:${p}`, `http://localhost:${p}`, `http://[::1]:${p}`] : [],
-      ),
-    ]
-  },
-})
-await gateway.skills.warm()
-gateway.start()
+let listeners: HttpListenersResource | undefined
+const gateway = Context.get(
+  await buildLayer(runtime, gatewayLive({ port, listeners: () => listeners })),
+  ModelGateway,
+)
+// Layer acquisition yields to the event loop. Do not reconcile omp files
+// against the first fleet snapshot until the listener's port is available.
+const listening = Promise.withResolvers<void>()
 const deps: ApiDeps = {
-  // The initial snapshot can reconcile omp files using the bound listener port.
-  watchFleet: (listener) => queueMicrotask(() => fleet.watch(listener)),
+  watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
   replies,
   asks: agentAsks,
@@ -1126,7 +1098,9 @@ const deps: ApiDeps = {
     agentConfigDir: join(stateDir(), "agent-browsers"),
     devtools: () => Bun.which("chrome-devtools-mcp"),
   },
-  gatewayUrl,
+  get gatewayUrl() {
+    return gatewayUrl()
+  },
   llmService,
   tap,
   // The runner is this very program: the compiled binary, or bun with this file.
@@ -1137,16 +1111,13 @@ const deps: ApiDeps = {
 // The Files tab's reads and saves, and open_file, by which an agent shows a file.
 const settingsWithListener = async () => ({
   ...(await settingsView(store, process.env)),
-  accessListener: accessListener.status(),
+  accessListener: access.status(),
 })
 const changeSettings = async (change: Readonly<Record<string, string>>) => {
   const names = await setSettings(store, process.env, change)
   // Access's team, audiences and service tokens: the verifier is made again,
   // and the Access listener opens, moves or closes to match.
-  if (names.some((name) => accessNames.has(name))) {
-    access = accessFromEnv(process.env, () => frontDoor.admins())
-    reconcileAccess()
-  }
+  if (names.some((name) => accessNames.has(name))) access.reload()
   // The admins: lasso's own Access application and the bots' admit the new list.
   if (names.includes("LASSO_ACCESS_EMAILS")) void frontDoor.adminsChanged()
   return names
@@ -1563,9 +1534,19 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // a bot reaches with its own token (chat's relay wire, its MCP, its API and
 // jobs' webhooks), so a bot elsewhere never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
-type Role = "local" | "access" | "bots"
 // Made again when an Access setting changes (Settings › Server).
-let access = accessFromEnv(process.env, () => frontDoor.admins())
+// The listener a tunnel points at: from LASSO_LISTEN_ACCESS, or the port in
+// Settings › Server (a dev server, LASSO_RUNNER=0, never takes that one).
+const access = Context.get(
+  await buildLayer(
+    runtime,
+    accessLive({
+      env: process.env,
+      listen: (hostname, at) => listen("access", hostname, at),
+    }).pipe(Layer.provide(Layer.succeed(FrontDoor, frontDoor))),
+  ),
+  ServerAccess,
+)
 const accessNames = new Set(
   serverSettings.filter((one) => one.section === "access").map((one) => one.name),
 )
@@ -1578,123 +1559,116 @@ const health = new Health(() => {
 
 const pasteUploads = new PasteUploads({ call })
 
-const listen = (role: Role, hostname: string, listenPort: number) =>
-  Bun.serve<Socket>({
-    hostname,
-    port: listenPort,
-    // Streams and terminal sockets stay open for hours and may say nothing
-    // for a while; Bun's default closes a response after ten idle seconds.
-    idleTimeout: 0,
-    async fetch(request, bunServer) {
-      const url = new URL(request.url)
-      const entry = await listenerEntry(request, url, role, {
-        assetTokens,
-        health,
-        registry: gateway.registry,
-        verify: (token) => access?.verify(token) ?? Promise.resolve(undefined),
-      })
-      if (entry instanceof Response) return entry
-      const { caller, socket } = entry
-      if (socket) {
-        if (bunServer.upgrade(request, { data: socket })) return undefined as unknown as Response
-        return new Response("expected a websocket", { status: 400 })
-      }
-      if (request.headers.get("accept")?.includes("text/event-stream")) {
-        bunServer.timeout(request, 0)
-      }
-      // A bot's token is read from the database before the caller is decided.
-      const resolveGatewayCaller = async () => {
-        const held = /^Bearer\s+(lbt_\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
-        const named = held ? await botToolTokens.botOf(held) : undefined
-        return gatewayCaller(request, role, caller, frontDoor.admins(), (token) =>
-          token === held && named && bots.names().includes(named) ? named : undefined,
-        )
-      }
-      if (url.pathname.startsWith("/gw/"))
-        return gatewayRoute(request, gateway, await resolveGatewayCaller())
-      // A browser's DevTools, for whoever holds its address (cdp.ts): on this
-      // machine's listeners, the bots one included, never behind Access.
-      if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
-        return serveCdp(request, url, cdpDeps, (data) => bunServer.upgrade(request, { data }))
-      }
-      // What a bot reaches with its own token, on this machine's listeners.
+const notFound = () => new Response("not found", { status: 404 })
+const apiMissing = () => json({ error: "not found" }, 404)
+const events = (request: Request) => request.headers.get("accept")?.includes("text/event-stream")
+
+function routesFor(role: Role) {
+  const local = role === "local"
+  const fallback: Handler = role === "bots" ? notFound : ({ url }) => staticFile(url.pathname)
+  const resolveGatewayCaller = async ({ request, caller }: Admitted) => {
+    const held = /^Bearer\s+(lbt_\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
+    const named = held ? await botToolTokens.botOf(held) : undefined
+    return gatewayCaller(request, role, caller, frontDoor.admins(), (token) =>
+      token === held && named && bots.names().includes(named) ? named : undefined,
+    )
+  }
+  // Bridge the admitted Effect request to the shared MCP/action implementations.
+  const withCaller = async <A>(entry: Admitted, run: () => Promise<A>) =>
+    gatewayContext.run(await resolveGatewayCaller(entry), () =>
+      actionContext.run({ local, caller: entry.caller?.email || "owner" }, run),
+    )
+
+  // Effect wildcards include their bare prefix. Keep /gw distinct from /gw/,
+  // and similarly for paths where the bare name belongs to a different handler.
+  const routes = [
+    route("/gw", fallback),
+    route("/gw/*", async (entry) =>
+      gatewayRoute(entry.request, gateway, await resolveGatewayCaller(entry)),
+    ),
+    route("/mcp", (entry) => {
+      const { request, url, caller } = entry
       if (role !== "access") {
-        if (url.pathname === toolsPath) {
-          return serveBotTools(
-            request,
-            botToolTokens,
-            (name) => bots.names().includes(name),
-            botToolsFor,
-          )
-        }
-        const forBot = chat.serveBot(request, url)
-        if (forBot) return forBot
+        const bot = chat.serveBot(request, url)
+        if (bot) return bot
       }
-      if (role === "bots") return new Response("not found", { status: 404 })
-      // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
-      if (url.pathname === "/api/shares") return shareRoute(request, shares, role === "local")
-      if (url.pathname === "/api/cloudflare")
-        return new CfAccounts(store).route(request, role === "local")
-      if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
-      // The same, in parts, for a file bigger than one request may carry.
-      if (url.pathname.startsWith("/api/paste-file/")) return pasteUploads.serve(request, url)
-      // A file's bytes for the Files viewer: pictures, video and sound with Range (file-media.ts).
-      if (url.pathname === "/api/file/raw") return serveFileRaw(request, url, call)
-      if (url.pathname.startsWith("/api/pages/"))
-        return pageRoute(
-          request,
-          { store, call, messages: pageMessages, sink: pageEvents, state: pageState },
-          caller?.email || "owner",
-        )
-      // One image of a chat, by the ref its transcript page carries (transcript-image.ts).
-      const imaged = /^\/api\/(terminals|parked)\/([^/]+)\/transcript\/image$/.exec(url.pathname)
-      if (imaged && request.method === "GET") {
-        let which: string
-        try {
-          which = decodeURIComponent(imaged[2]!)
-        } catch {
-          return new Response("not found", { status: 404 })
-        }
-        return serveTranscriptImage(
-          url,
-          async () => {
-            if (imaged[1] === "parked") return parkedAgents.sessionOf(Number(which))
-            const terminal = fleet.snapshot().terminals.find((one) => one.address === which)
-            return terminal ? terminalSession(transcripts, terminal) : undefined
-          },
-          transcripts,
-        )
+      if (role === "bots") return notFound()
+      if (
+        !local &&
+        !mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
+      ) {
+        return new Response("forbidden", { status: 403 })
       }
-      // A bot's picture: raw bytes in and out, never JSON (avatar.ts).
-      const pictured = /^\/api\/bots\/([^/]+)\/avatar$/.exec(url.pathname)
-      if (pictured) {
-        const bot = (await bots.list()).find((one) => one.name === decodeURIComponent(pictured[1]!))
-        if (!bot) return new Response("no such bot", { status: 404 })
-        return serveAvatar(request, folderOf(bot))
-      }
-      if (url.pathname.startsWith("/api/draft/")) {
-        return drafts.serve(request, url.pathname, role === "local", (address) =>
-          fleet
-            .snapshot()
-            .terminals.some(
-              (terminal) =>
-                terminal.address === address &&
-                terminal.live &&
-                terminal.status?.state !== "blocked",
-            ),
-        )
-      }
-      // A chat's queue, the agent's side: the lasso mod takes its terminal's at each step (chat-queue.ts).
-      if (url.pathname === "/api/chat-queue/mine/take" && request.method === "POST") {
+      return withCaller(entry, () =>
+        serveMcp(request, mcpTools(role, local ? request : undefined), () =>
+          gatewayInstructions(gateway),
+        ),
+      )
+    }),
+    route("/*", fallback),
+  ]
+  if (role !== "access") {
+    routes.push(
+      route(toolsPath, ({ request }) =>
+        serveBotTools(request, botToolTokens, (name) => bots.names().includes(name), botToolsFor),
+      ),
+    )
+    for (const prefix of botPrefixes) {
+      routes.push(
+        route(`${prefix}/*`, (entry) => chat.serveBot(entry.request, entry.url) ?? fallback(entry)),
+      )
+    }
+  }
+  if (role === "bots") return httpHandler(routes)
+
+  const { routes: endpoints, alternate: api } = actionRoutes(role, actions, withCaller)
+  routes.push(
+    route("/api", fallback),
+    ...endpoints,
+    route("/api/shares", ({ request }) => shareRoute(request, shares, local)),
+    route("/api/cloudflare", ({ request }) => new CfAccounts(store).route(request, local)),
+    route("/api/paste-file", ({ request, url }) => servePasteFile(request, url, { call })),
+    route("/api/paste-file/*", ({ request, url }) => pasteUploads.serve(request, url)),
+    route("/api/file/raw", ({ request, url }) => serveFileRaw(request, url, call)),
+    route("/api/pages", api),
+    route("/api/pages/*", ({ request, caller }) =>
+      pageRoute(
+        request,
+        { store, call, messages: pageMessages, sink: pageEvents, state: pageState },
+        caller?.email || "owner",
+      ),
+    ),
+    route("/api/bots/:name/avatar", async ({ request }, { name }) => {
+      const bot = (await bots.list()).find((one) => one.name === name)
+      return bot
+        ? serveAvatar(request, folderOf(bot))
+        : new Response("no such bot", { status: 404 })
+    }),
+    route("/api/draft", api),
+    route("/api/draft/*", ({ request, url }) =>
+      drafts.serve(request, url.pathname, local, (address) =>
+        fleet
+          .snapshot()
+          .terminals.some(
+            (terminal) =>
+              terminal.address === address && terminal.live && terminal.status?.state !== "blocked",
+          ),
+      ),
+    ),
+    route(
+      "/api/chat-queue/mine/take",
+      async ({ request }) => {
         const terminal = request.headers.get("x-lasso-terminal") ?? ""
         if (!/^t[0-9a-z]{1,32}$/.test(terminal))
           return json({ error: "x-lasso-terminal is required" }, 400)
         const taken = await chatQueue.take(terminal)
         return json({ text: taken.length > 0 ? queuedText(taken) : null, count: taken.length })
-      }
-      // The mod's word that its main turn ended or began: a turn that ended with a
-      // subagent still running leaves herdr-core saying working (chat-queue.ts).
-      if (url.pathname === "/api/chat-queue/mine/turn" && request.method === "POST") {
+      },
+      "POST",
+    ),
+    route(
+      "/api/chat-queue/mine/turn",
+      async ({ request }) => {
         const terminal = request.headers.get("x-lasso-terminal") ?? ""
         if (!/^t[0-9a-z]{1,32}$/.test(terminal))
           return json({ error: "x-lasso-terminal is required" }, 400)
@@ -1704,90 +1678,92 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         queueDelivery.turnOver(terminal, body.over, turn)
         fleet.refresh()
         return json({ ok: true })
-      }
-      // Agents' asks: the asking agent's side, the Monitor's waits and the person's (agent-asks-http.ts).
-      if (url.pathname === "/api/agent-asks" || url.pathname.startsWith("/api/agent-asks/")) {
-        return (
-          (await serveAgentAsks(request, url, agentAskDeps)) ?? json({ error: "not found" }, 404)
-        )
-      }
-      // Chat's People API, as lasso's administrator: whoever this listener admits.
-      if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) {
-        return chat.serveAdmin(request, url.pathname.slice("/api/chat".length))
-      }
+      },
+      "POST",
+    ),
+    route(
+      "/api/agent-asks/*",
+      async ({ request, url }) =>
+        (await serveAgentAsks(request, url, agentAskDeps)) ?? apiMissing(),
+    ),
+    route("/api/chat/*", ({ request, url }) =>
+      chat.serveAdmin(request, url.pathname.slice("/api/chat".length)),
+    ),
+    route("/api/fleet", (entry) =>
+      events(entry.request) ? fleetStream(entry.request) : api(entry),
+    ),
+    route("/api/files/opened", ({ request }) => openFileStream(request, files, pageMessages)),
+    route("/api/themes/stream", ({ request }) => themeStream(request)),
+    route("/llm", fallback),
+    route(
+      "/llm/*",
+      local
+        ? ({ request, url }) => serveLlm(request, url.pathname.slice(4), { db: store })
+        : notFound,
+    ),
+  )
+  routes.push(
+    route("/api/terminals/:address/transcript/image", (entry, { address }) => {
+      if (entry.request.method !== "GET") return api(entry)
+      return serveTranscriptImage(
+        entry.url,
+        async () => {
+          const terminal = fleet.snapshot().terminals.find((one) => one.address === address)
+          return terminal ? terminalSession(transcripts, terminal) : undefined
+        },
+        transcripts,
+      )
+    }),
+    route("/api/parked/:id/transcript/image", (entry, { id }) =>
+      entry.request.method === "GET"
+        ? serveTranscriptImage(
+            entry.url,
+            async () => parkedAgents.sessionOf(Number(id)),
+            transcripts,
+          )
+        : api(entry),
+    ),
+  )
+  return httpHandler(routes)
+}
 
-      if (url.pathname === "/ws/term") {
+const handlers = { local: routesFor("local"), access: routesFor("access"), bots: routesFor("bots") }
+const listen = (role: Role, hostname: string, listenPort: number) =>
+  Bun.serve<Socket>({
+    hostname,
+    port: listenPort,
+    // The native transport owns idle streams and the three socket protocols.
+    idleTimeout: 0,
+    async fetch(request, bunServer) {
+      const url = new URL(request.url)
+      const entry = await listenerEntry(request, url, role, {
+        assetTokens,
+        health,
+        registry: gateway.registry,
+        verify: (token) => access.verify(token),
+      })
+      if (entry instanceof Response) return entry
+      const upgrade = (data: Socket) =>
+        bunServer.upgrade(request, { data })
+          ? undefined
+          : new Response("expected a websocket", { status: 400 })
+      if (entry.socket) return upgrade(entry.socket)
+      if (events(request)) bunServer.timeout(request, 0)
+      if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
+        return serveCdp(request, url, cdpDeps, (data) => bunServer.upgrade(request, { data }))
+      }
+      if (role !== "bots" && url.pathname === "/ws/term") {
         const terminal = url.searchParams.get("t")
         if (!terminal) return new Response("no terminal", { status: 400 })
-        const data: Viewer = {
+        return upgrade({
           terminal,
           cols: Number(url.searchParams.get("cols") ?? 80),
           rows: Number(url.searchParams.get("rows") ?? 24),
           observe: url.searchParams.get("observe") === "1",
           early: [],
-        }
-        if (bunServer.upgrade(request, { data })) return undefined as unknown as Response
-        return new Response("expected a websocket", { status: 400 })
+        })
       }
-      if (
-        url.pathname === "/api/fleet" &&
-        request.headers.get("accept")?.includes("text/event-stream")
-      ) {
-        return fleetStream(request)
-      }
-      if (url.pathname === "/api/files/opened") return openFileStream(request, files, pageMessages)
-      if (url.pathname === "/api/themes/stream") return themeStream(request)
-      // The model gateway: a session's requests for a model that is not
-      // Anthropic's. Over HTTP it is local only; a session elsewhere reaches
-      // it as the admin, through `/mcp`'s model_gateway (llm/relay.ts).
-      if (url.pathname.startsWith("/llm/")) {
-        return role === "local"
-          ? serveLlm(request, url.pathname.slice(4), { db: store })
-          : new Response("not found", { status: 404 })
-      }
-      // Every action as a tool, for the admin: on the local listener, and
-      // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
-      // bot reaches its own tools at /bot-mcp, never with its token here.
-      const context = { local: role === "local", caller: caller?.email || "owner" }
-      if (url.pathname === "/mcp") {
-        if (role === "local")
-          return gatewayContext.run(await resolveGatewayCaller(), () =>
-            actionContext.run(context, () =>
-              serveMcp(request, mcpTools(role, request), () => gatewayInstructions(gateway)),
-            ),
-          )
-        // The admins: the people `/mcp` is served to on the Access listener.
-        return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
-          ? gatewayContext.run(await resolveGatewayCaller(), () =>
-              actionContext.run(context, () =>
-                serveMcp(request, mcpTools(role), () => gatewayInstructions(gateway)),
-              ),
-            )
-          : new Response("forbidden", { status: 403 })
-      }
-      // The Access settings decide who reaches lasso, and the network secrets which
-      // host receives a secret: changed only on the local listener, decided on
-      // the action the path reaches, however it is spelled.
-      const offLocal = refusedRoute(role, request.method, url.pathname, actions)
-      if (offLocal) {
-        return json(
-          {
-            error: offLocal.includes("network_secret")
-              ? "the network secrets change only from this machine"
-              : "the Access settings change only from this machine",
-          },
-          403,
-        )
-      }
-      if (url.pathname.startsWith("/api/")) {
-        const decoded = apiSegments(url.pathname)
-        if (!decoded) return json({ error: "not found" }, 404)
-        const served = await gatewayContext.run(await resolveGatewayCaller(), () =>
-          actionContext.run(context, () => serveAction(request, url, decoded, actions)),
-        )
-        return served ?? json({ error: "not found" }, 404)
-      }
-      return staticFile(url.pathname)
+      return handlers[role]({ request, url, caller: entry.caller })
     },
     websocket: {
       async open(ws) {
@@ -1851,25 +1827,18 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
   })
 
-// The listener a tunnel points at: from LASSO_LISTEN_ACCESS, or the port in
-// Settings › Server (a dev server, LASSO_RUNNER=0, never takes that one).
-const accessListener = new AccessListener(
-  (hostname, at) => listen("access", hostname, at),
-  (line) => console.log(line),
+listeners = Context.get(
+  await buildLayer(runtime, httpListenersLive({ port, env: process.env, listen })),
+  HttpListeners,
 )
-const reconcileAccess = () =>
-  accessListener.reconcile(accessListenerWant(process.env, access !== undefined, runsLoops))
-
-const server = listen("local", "127.0.0.1", port)
+const server = listeners.local
 console.log(`lasso listening on http://${server.hostname}:${server.port}`)
 
-const botsAddress = process.env.LASSO_LISTEN_BOTS
-const botsServer = botsAddress
-  ? listen("bots", loopback(botsAddress).hostname, loopback(botsAddress).port)
-  : undefined
+const botsServer = listeners.bots
+listening.resolve()
 if (botsServer) {
   console.log(`lasso listening for bots on http://${botsServer.hostname}:${botsServer.port}`)
 }
 
-const accessAtStart = reconcileAccess()
+const accessAtStart = access.reconcile()
 if (accessAtStart.problem) console.log(`lasso's Access listener: ${accessAtStart.problem}`)

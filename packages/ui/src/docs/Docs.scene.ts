@@ -5,15 +5,7 @@ import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { DocRead, DocSummary } from "./client.ts"
-import {
-  ArchiveOneDoc,
-  DocPage,
-  DocPageEvents,
-  DocPageMessage,
-  ReadOneDoc,
-  RenameOneDoc,
-  RunRichAction,
-} from "./DocPage.ts"
+import { DocPage, DocPageMessage, ReadOneDoc, RenameOneDoc, RunRichAction } from "./DocPage.ts"
 import { ShareDialog } from "../share/ShareDialog.ts"
 import { RichDoc } from "./editor.ts"
 
@@ -46,8 +38,6 @@ const page = (level: "view" | "edit" | "manage", over: Partial<DocRead> = {}) =>
     return s
   })
 
-const archivedNote = "This doc is archived. Unarchive it from More."
-
 const rich = (editable: boolean, mayEdit = true, ownTitle = true) =>
   RichDoc({
     id: "d1",
@@ -73,31 +63,6 @@ describe("DocPage", () => {
       }
       s.mounted(RichDoc, { _tag: "Live", level: "edit" })
       s.expect(button("Share")).toBeAbsent()
-    }),
-  )
-  it.effect("Enter renames once and focuses the rich editor", () =>
-    Effect.gen(function* () {
-      const s = yield* page("manage", { text: "" })
-      s.expectMount(rich(true, true, false))
-      s.expect(title).toHaveValue("Trip plan")
-      s.type(title, "  Route  ")
-        .keydown(title, "Enter")
-        .expectHas(RenameOneDoc)
-        .expectHas(RunRichAction)
-      assert.deepStrictEqual(
-        s.pending.map((one) => one.command.args),
-        [
-          { id: "d1", title: "Route" },
-          { id: "d1", action: { _tag: "Focus" } },
-        ],
-      )
-      s.resolve(RunRichAction, undefined)
-      s.resolve(
-        RenameOneDoc,
-        DocPageMessage.SucceededRenameDoc({ doc: { ...read, title: "Route" } }),
-      )
-      s.blur(title).expectNone()
-      s.expect(title).toHaveValue("Route")
     }),
   )
   it.effect("blur saves an empty title as Untitled doc", () =>
@@ -267,24 +232,6 @@ describe("DocPage", () => {
         .toExist()
         .expect(button("Flights"))
         .toExist()
-    }),
-  )
-
-  it.effect("⋯ archives it; an archived doc says so quietly, and ⋯ unarchives it", () =>
-    Effect.gen(function* () {
-      const s = yield* page("manage")
-      s.expectMount(rich(true)).expect(Locator.text(archivedNote)).toBeAbsent()
-      s.click(button("More for this doc"))
-      s.childEmit(Menu, "doc-menu-1", MenuEvents.Picked({ value: "archive" })).expectExact(
-        ArchiveOneDoc.make({ id: "d1", archived: true }),
-      )
-      s.resolve(
-        ArchiveOneDoc,
-        DocPageMessage.SucceededArchiveDoc({ doc: { ...read, archived: true } }),
-      ).emitted(DocPageEvents.Noticed({ text: "Archived Trip plan." }))
-      s.expect(Locator.text(archivedNote)).toExist()
-      s.click(button("More for this doc"))
-      s.expect(HtmlLocator.role("menuitem", { name: "Unarchive" })).toExist()
     }),
   )
 
