@@ -3,6 +3,7 @@ import { HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { chartSvgFor, SvgFigureMount } from "./figures.ts"
 import { isArtifactLink, linkKind, parseLenient, Prose, smsBody } from "./Prose.ts"
 
 // The answer the person compared with claude.ai's (t4q, "Effect UI Kit Best Practices").
@@ -25,6 +26,17 @@ const Shown = Html.component({
   init: () => ({}),
   update: {},
   view: (h) => Prose(h, h.props.text),
+})
+
+const ShownFigures = Html.component({
+  name: "ShownFigures",
+  props: Schema.Struct({ text: Schema.String }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) => Prose(h, h.props.text, { figures: true }),
 })
 
 // The shape jessica sent: Messages' group form, a long percent-encoded body
@@ -132,6 +144,56 @@ describe("Prose", () => {
       s.expect(Locator.attr("href", "mailto:a@example.com?subject=Hi%20there")).toHaveText("write")
       s.expect(Locator.attr("href", "facetime:+15550100001")).toHaveText("FaceTime")
       s.expect(Locator.text("Copy message")).toHaveCount(0)
+    }),
+  )
+
+  it.effect("figures draw a chart under a numeric table and an SVG fence as an image", () =>
+    Effect.gen(function* () {
+      const text = [
+        "| Model | Input | Output |",
+        "|---|---:|---:|",
+        "| **One** | **$1.00** | $3.00 |",
+        "| Two | $2.00 | $4.00 |",
+        "| Three | $5.00 | $6.00 |",
+        "",
+        "```svg",
+        '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="var(--accent)"/></svg>',
+        "```",
+      ].join("\n")
+      const chart = chartSvgFor(
+        ["Model", "Input", "Output"],
+        [
+          ["**One**", "**$1.00**", "$3.00"],
+          ["Two", "$2.00", "$4.00"],
+          ["Three", "$5.00", "$6.00"],
+        ],
+      )
+      expect(chart).toBeDefined()
+      const s = yield* HtmlScene.make(ShownFigures, { text })
+      s.expectMount(SvgFigureMount({ source: chart! })).expectMount(
+        SvgFigureMount({
+          source:
+            '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="var(--accent)"/></svg>',
+        }),
+      )
+      s.expect(Locator.attr("class", "prose-figure-group flex min-w-0 flex-col gap-2")).toHaveCount(
+        1,
+      )
+      s.expect(Locator.attr("class", "prose-figure prose-chart")).toHaveCount(1)
+      s.expect(Locator.attr("class", "prose-figure prose-svg-figure")).toHaveCount(1)
+      // The SVG fence is drawn, not left as code.
+      s.expect(Locator.tag("pre")).toHaveCount(0)
+      const plain = yield* HtmlScene.make(Shown, { text })
+      plain.expect(Locator.attr("class", "prose-figure prose-chart")).toHaveCount(0)
+      plain.expect(Locator.tag("pre")).toHaveCount(1)
+    }),
+  )
+
+  it.effect("a table too small to chart has no chart", () =>
+    Effect.gen(function* () {
+      const text = ["| Name | Value |", "|---|---:|", "| One | 1 |"].join("\n")
+      const s = yield* HtmlScene.make(ShownFigures, { text })
+      s.expect(Locator.attr("class", "prose-figure prose-chart")).toHaveCount(0)
     }),
   )
 

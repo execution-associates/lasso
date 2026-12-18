@@ -4,6 +4,7 @@
 // `.prose`; this file parses and picks the elements.
 import { type Html, Markdown, MarkdownParser } from "@effect/ui/html"
 import { Icon } from "../icons.ts"
+import { Figure, isSvgSource, tableChartSvg } from "./figures.ts"
 import { htmlAsMarkdown } from "./proseHtml.ts"
 
 // Agents write things the parser refuses: raw HTML (`<div>`), task lists,
@@ -240,6 +241,8 @@ export interface ProseOptions<M> {
   ) => unknown | undefined
   /** A class for each word, as its own element: a live reply's words fade in as they are added. */
   readonly words?: string
+  /** Draw the agent's figures in chat: table charts and SVG code fences as images. */
+  readonly figures?: boolean
 }
 
 /** A claude.ai artifact, which claude.ai marks with its own small icon. */
@@ -356,6 +359,8 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
       CodeBlock: (inner, block) => {
         wireCopy()
         const language = block.language._tag === "Some" ? block.language.value : undefined
+        if (options.figures === true && language?.trim() === "svg" && isSvgSource(block.value))
+          return Figure(inner, block.value, "prose-svg-figure")
         return inner.div
           .class("prose-code")
           .children(
@@ -372,10 +377,17 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
               .children(Icon(inner, "copy")),
           )
       },
-      Table: (inner, _table, head, rows) =>
-        inner.div
+      Table: (inner, table, head, rows) => {
+        const rendered = inner.div
           .class("prose-table")
-          .children(inner.table.children(inner.thead.children(head), inner.tbody.children(rows))),
+          .children(inner.table.children(inner.thead.children(head), inner.tbody.children(rows)))
+        const chart = options.figures === true ? tableChartSvg(table) : undefined
+        return chart === undefined
+          ? rendered
+          : inner.div
+              .class("prose-figure-group flex min-w-0 flex-col gap-2")
+              .children(rendered, Figure(inner, chart, "prose-chart"))
+      },
     },
   }).class("prose")
 }

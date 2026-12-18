@@ -490,7 +490,7 @@ const ChatFiles = (
     )
 
 /** A reply as Markdown, in claude.ai's chat layout. */
-const Rich = (h: Html.H<AppMessage>, text: string) => Prose(h, text)
+const Rich = (h: Html.H<AppMessage>, text: string) => Prose(h, text, { figures: true })
 
 /** The slash commands the composer offers: Claude Code's own. */
 export const slashCommands: ReadonlyArray<{ readonly name: string; readonly what: string }> = [
