@@ -11,9 +11,9 @@ export const usage = `lasso secret: the secrets lasso keeps for agents, on this 
                                         runs COMMAND with secrets in its environment.
                                         ITEM is NAME (sets NAME) or VAR=NAME (sets VAR).
   lasso secret list                     the secrets' names and notes, never a value
-  lasso secret set NAME [--note TEXT]   adds or changes one; the value comes on stdin
-  lasso secret set NAME --1password op://vault/item/field [--note TEXT]
-                                        reads that one's value from 1Password instead
+  lasso secret set NAME [--note TEXT]   adds or changes one; the value comes on stdin,
+                                        kept in lasso, or op://vault/item/field to read
+                                        it from 1Password
   lasso secret rm NAME                  removes one
 
   --fresh (get, exec) asks 1Password again rather than lasso's hour-old copy.
@@ -172,15 +172,12 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
         return 0
       }
       case "set": {
-        const setUsage =
-          "lasso secret set NAME [--note TEXT], the value on stdin; or --1password op://vault/item/field"
+        const setUsage = "lasso secret set NAME [--note TEXT], the value on stdin"
         const name = rest[0]
         if (!name || name.startsWith("-")) throw new CliError(setUsage, 2)
         const note = flag(rest, "--note", setUsage)
-        const onePassword = flag(rest, "--1password", setUsage)
-        const change =
-          onePassword === undefined ? { name, value: await readStdin() } : { name, onePassword }
-        await call("PUT", "secrets", { ...change, ...(note === undefined ? {} : { note }) })
+        const value = await readStdin()
+        await call("PUT", "secrets", { name, value, ...(note === undefined ? {} : { note }) })
         console.error(`lasso secret: ${name} is set`)
         return 0
       }

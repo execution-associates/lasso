@@ -42,7 +42,6 @@ describe("Settings › Server › Secrets for agents", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         name: "RUNPOD_API_KEY",
         value: "rp-0123456789",
-        onePassword: "",
         note: "RunPod jobs",
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
@@ -64,7 +63,6 @@ describe("Settings › Server › Secrets for agents", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         name: "RUNPOD_API_KEY",
         value: "",
-        onePassword: "",
         note: "RunPod GPU jobs",
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
@@ -74,10 +72,22 @@ describe("Settings › Server › Secrets for agents", () => {
     }),
   )
 
-  it.effect("reads one from 1Password only when set so, and a typed value takes it back", () =>
+  it.effect("takes an op:// reference in the same Value field and shows it as written", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, {})
-      s.resolve(LoadAgentSecrets, M.Loaded({ loaded: { secrets: [fal] } }))
+      s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+      s.type(field("Name"), "FAL_KEY")
+      s.type(HtmlLocator.label("Value"), "op://Agents/fal/credential")
+      s.click(button("Add")).expectExact(SaveAgentSecret)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        name: "FAL_KEY",
+        value: "op://Agents/fal/credential",
+        note: "",
+      })
+      s.resolve(
+        SaveAgentSecret,
+        M.SucceededSave({ loaded: { secrets: [fal] }, name: "FAL_KEY" }),
+      ).emitted(SettingsSectionEvents.Noticed({ text: "Saved FAL_KEY." }))
       s.expect(Locator.text("1Password op://Agents/fal/credential")).toExist()
       s.click(button("Change FAL_KEY"))
       s.type(HtmlLocator.label("Value"), "fal-typed")
@@ -85,7 +95,6 @@ describe("Settings › Server › Secrets for agents", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         name: "FAL_KEY",
         value: "fal-typed",
-        onePassword: "",
         note: "",
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "FAL_KEY" })).emitted(

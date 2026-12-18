@@ -270,7 +270,7 @@ export const loadNextMeeting = () =>
 export const AgentSecret = Schema.Struct({
   name: Schema.String,
   note: Schema.optionalKey(Schema.String),
-  /** The op:// reference, as written, when its value is read from 1Password instead of kept in lasso. */
+  /** The op:// reference, as written, when its value is read from 1Password. */
   onePassword: Schema.optionalKey(Schema.String),
   updatedAt: Schema.String,
   /** When lasso last served it. */
@@ -291,7 +291,6 @@ export const loadAgentSecrets = () => send(decodeAgentSecrets)("GET", "/api/secr
 export const saveAgentSecret = (change: {
   readonly name: string
   readonly value?: string
-  readonly onePassword?: string
   readonly note?: string
 }) => send(decodeAgentSecrets)("PUT", "/api/secrets", change)
 

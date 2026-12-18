@@ -7,9 +7,9 @@
 // `agent-secret:<NAME>` (secrets.ts). The names and notes are kept in `kv`
 // (`agent_secrets`); a value is never listed.
 //
-// Optionally, and only when one is set up so, a secret's value is read from
-// 1Password instead (`onePassword`, an op://vault/item/field reference, shown
-// as written since it is not the secret). Such a read goes through one cache
+// Optionally, when the value given is an op://vault/item/field reference,
+// lasso reads it from 1Password instead (`onePassword`, shown as written
+// since it is not the secret). Such a read goes through one cache
 // in lasso's memory: served again for `ttlMs` (an hour), shared while in
 // flight, and when a read fails the value read before is served still (named
 // as a problem), so a moment's failure of 1Password breaks no agent.
@@ -90,10 +90,11 @@ const writeKept = (db: Db, entries: ReadonlyArray<AgentSecretEntry>) =>
 
 export interface SecretChange {
   readonly name: string
-  /** The value, kept in lasso; "" or absent keeps the saved one. */
+  /**
+   * The value, kept in lasso, or an op://vault/item/field reference lasso
+   * reads from 1Password; "" or absent keeps the saved one.
+   */
   readonly value?: string
-  /** Read the value from 1Password at this op:// reference instead; "" stops that. */
-  readonly onePassword?: string
   /** "" clears it; absent keeps it. */
   readonly note?: string
 }
@@ -138,8 +139,8 @@ export class AgentSecrets {
 
   /**
    * Adds a secret or changes one; refused whole when any part is wrong. A
-   * value given keeps it in lasso (and stops reading it from 1Password); a
-   * 1Password reference given drops the value lasso kept.
+   * value given is kept in lasso, unless it is an op:// reference, which is
+   * read from 1Password from then on (and the value lasso kept is dropped).
    */
   set(change: SecretChange): Promise<AgentSecretEntry> {
     return this.db.tx(async () => {
@@ -152,26 +153,15 @@ export class AgentSecrets {
       const { entries } = await readKept(this.db)
       const current = entries.find((one) => one.name === name)
       // Kept as typed but for the ends: a pasted newline is not the key's own.
-      const value = (change.value ?? "").replace(/^\s+|\s+$/g, "")
-      const reference = change.onePassword?.trim()
-      if (value !== "" && reference) {
-        throw new AgentSecretError("give a value or a 1Password reference, not both")
-      }
-      if (reference && !opReference.test(reference)) {
+      const given = (change.value ?? "").replace(/^\s+|\s+$/g, "")
+      const isReference = given.startsWith("op://")
+      if (isReference && !opReference.test(given)) {
         throw new AgentSecretError("a 1Password reference reads op://vault/item/field")
       }
-      const onePassword =
-        value !== ""
-          ? undefined
-          : reference === undefined
-            ? current?.onePassword
-            : reference || undefined
+      if (!current && given === "") throw new AgentSecretError("value is required for a new secret")
+      const onePassword = given === "" ? current?.onePassword : isReference ? given : undefined
+      const value = isReference ? "" : given
       const keptBefore = current !== undefined && current.onePassword === undefined
-      if (onePassword === undefined && value === "" && !keptBefore) {
-        throw new AgentSecretError(
-          current ? "give a value to keep in lasso" : "value is required for a new secret",
-        )
-      }
       const note = change.note === undefined ? current?.note : change.note.trim() || undefined
       const entry: AgentSecretEntry = {
         name,

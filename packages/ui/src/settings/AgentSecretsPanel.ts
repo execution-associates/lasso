@@ -17,7 +17,7 @@ import {
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, Empty, ErrorLine, State } from "./parts.ts"
 
-const Field = Schema.Literals(["name", "value", "onePassword", "note"])
+const Field = Schema.Literals(["name", "value", "note"])
 type Field = typeof Field.Type
 
 export const AgentSecretsPanelMessage = UiSchema.TaggedEnum({
@@ -48,23 +48,13 @@ export const LoadAgentSecrets = Command.make("settings/LoadAgentSecrets", {}, ()
 export const SaveAgentSecret = Command.make(
   "settings/SaveAgentSecret",
   {
-    args: {
-      name: Schema.String,
-      value: Schema.String,
-      onePassword: Schema.String,
-      note: Schema.String,
-    },
+    args: { name: Schema.String, value: Schema.String, note: Schema.String },
     mode: "queue",
   },
-  ({ name, value, onePassword, note }) =>
+  ({ name, value, note }) =>
     Effect.promise(async () => {
       // An empty value keeps the saved one; the note is sent as typed, so it can be cleared.
-      const answer = await saveAgentSecret({
-        name,
-        note,
-        ...(value === "" ? {} : { value }),
-        ...(onePassword === "" ? {} : { onePassword }),
-      })
+      const answer = await saveAgentSecret(value === "" ? { name, note } : { name, value, note })
       return answer.ok
         ? M.SucceededSave({ loaded: answer.value, name })
         : M.Failed({ reason: answer.reason })
@@ -83,13 +73,8 @@ export const RemoveAgentSecret = Command.make(
     }),
 )
 
-const Draft = Schema.Struct({
-  name: Schema.String,
-  value: Schema.String,
-  onePassword: Schema.String,
-  note: Schema.String,
-})
-const emptyDraft = { name: "", value: "", onePassword: "", note: "" }
+const Draft = Schema.Struct({ name: Schema.String, value: Schema.String, note: Schema.String })
+const emptyDraft = { name: "", value: "", note: "" }
 /** A variable's name, as `lasso secret exec` sets it (the server's rule, fnox.ts). */
 const nameRule = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -113,8 +98,8 @@ const standing = <M>(h: Html.H<M>, secret: AgentSecret) => {
  * Settings › Server › Secrets for agents: the keys agents and scripts on this
  * machine read through lasso, which keeps them. Each has a name (the
  * variable `lasso secret exec` sets), a note, and a value typed into a masked
- * field and kept in lasso; optionally, instead, a 1Password reference lasso
- * reads and caches for an hour. A value is never shown again. They change only from this machine's own lasso: through Access the
+ * field: kept in lasso, or, when it is an op://vault/item/field reference,
+ * read from 1Password and cached for an hour. A value is never shown again. They change only from this machine's own lasso: through Access the
  * server refuses it, and the panel says so.
  */
 export const AgentSecretsPanel = Html.component({
@@ -150,14 +135,9 @@ export const AgentSecretsPanel = Html.component({
     Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
     Saved: ($) => {
       if ($.model.saving) return $.model
-      const { name, note } = $.model.draft
-      const value = $.model.draft.value.trim()
-      const typed = $.model.draft.onePassword.trim()
-      const current = $.model.loaded?.secrets.find((one) => one.name === $.model.editing)
-      // A new value typed over one read from 1Password keeps it in lasso from now on.
-      const onePassword = value !== "" && typed === (current?.onePassword ?? "") ? "" : typed
+      const { name, value, note } = $.model.draft
       return $.evolve({ error: null, saving: true }).run(
-        SaveAgentSecret.make({ name: name.trim(), value, onePassword, note: note.trim() }),
+        SaveAgentSecret.make({ name: name.trim(), value: value.trim(), note: note.trim() }),
       )
     },
     SucceededSave: ($, { loaded, name }) =>
@@ -172,7 +152,6 @@ export const AgentSecretsPanel = Html.component({
         draft: {
           name,
           value: "",
-          onePassword: secret?.onePassword ?? "",
           note: secret?.note ?? "",
         },
       })
@@ -234,9 +213,7 @@ export const AgentSecretsPanel = Html.component({
       )
     const name = draft.name.trim()
     const ready =
-      nameRule.test(name) &&
-      (editing !== null || draft.value.trim() !== "" || draft.onePassword.trim() !== "") &&
-      !model.saving
+      nameRule.test(name) && (editing !== null || draft.value.trim() !== "") && !model.saving
     return Panel(
       h,
       panel,
@@ -301,16 +278,10 @@ export const AgentSecretsPanel = Html.component({
           "Value",
           { type: "password", placeholder: editing === null ? "" : "Leave empty to keep it" },
           editing === null
-            ? "Kept in lasso and never shown again."
-            : "A new value replaces the saved one; left empty, the saved one stays.",
+            ? "The key itself, kept in lasso and never shown again, or op://vault/item/field to read it from 1Password."
+            : "A new value or op:// reference replaces the saved one; left empty, the saved one stays.",
         ),
         input("note", "Note", { placeholder: "What it is for" }, "Optional."),
-        input(
-          "onePassword",
-          "From 1Password",
-          { placeholder: "op://vault/item/field" },
-          "Optional, instead of a value: lasso reads this 1Password item and caches it for an hour.",
-        ),
       ),
       h.div.class("flex gap-3").children(
         Button(h, {

@@ -56,18 +56,18 @@ test("a secret is kept in lasso, served by name and never listed with its value"
   expect(JSON.stringify(listed)).not.toContain(key)
   const kv = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'agent_secrets'")
   expect(kv?.value).not.toContain(key)
-  // A value that looks like a reference is a value: nothing is read from 1Password.
-  await secrets.set({ name: "ODD", value: "op://Agents/fal/credential" })
-  expect((await secrets.values(["ODD"])).values.ODD).toBe("op://Agents/fal/credential")
+  // env: is no reference: kept as typed, read from nowhere.
+  await secrets.set({ name: "ODD", value: "env:HOME" })
+  expect((await secrets.values(["ODD"])).values.ODD).toBe("env:HOME")
   expect(state.reads).toBe(0)
 })
 
-test("one set to 1Password is read once an hour, shared in flight, and shown as written", async () => {
+test("an op:// value is read from 1Password once an hour, shared in flight, shown as written", async () => {
   const db = await fresh()
   let now = 1_000_000
   const { state, resolve } = fake()
   const secrets = new AgentSecrets(db, resolve, () => now)
-  await secrets.set({ name: "FAL_KEY", onePassword: "op://Agents/fal/credential" })
+  await secrets.set({ name: "FAL_KEY", value: "op://Agents/fal/credential" })
   const [a, b] = await Promise.all([secrets.values(["FAL_KEY"]), secrets.values(["FAL_KEY"])])
   expect(a.values.FAL_KEY).toBe("value-of-op://Agents/fal/credential")
   expect(b).toEqual(a)
@@ -90,7 +90,7 @@ test("one set to 1Password is read once an hour, shared in flight, and shown as 
     "value-of-op://Agents/fal/credential",
   )
   expect((await secrets.list())[0]?.problem).toContain("serving the value read before")
-  await secrets.set({ name: "OTHER", onePassword: "op://Agents/other/credential" })
+  await secrets.set({ name: "OTHER", value: "op://Agents/other/credential" })
   expect((await secrets.values(["OTHER"])).missing.OTHER).toBe(
     "1Password could not read op://Agents/other/credential",
   )
@@ -102,11 +102,8 @@ test("names, required values, switching where a value lives, and removal", async
   const secrets = new AgentSecrets(db, resolve)
   await expect(secrets.set({ name: "not a name", value: "x" })).rejects.toThrow("is not a name")
   await expect(secrets.set({ name: "NEW" })).rejects.toThrow("value is required")
-  await expect(secrets.set({ name: "NEW", onePassword: "op://only/two" })).rejects.toThrow(
+  await expect(secrets.set({ name: "NEW", value: "op://only/two" })).rejects.toThrow(
     "op://vault/item/field",
-  )
-  await expect(secrets.set({ name: "NEW", value: "x", onePassword: "op://a/b/c" })).rejects.toThrow(
-    "not both",
   )
   await secrets.set({ name: "TOKEN", value: "first-value", note: "first" })
   // A note alone keeps the value.
@@ -114,13 +111,12 @@ test("names, required values, switching where a value lives, and removal", async
   expect((await secrets.values(["TOKEN"])).values.TOKEN).toBe("first-value")
   expect((await secrets.list())[0]).toMatchObject({ note: "second" })
   // To 1Password: the value lasso kept goes.
-  await secrets.set({ name: "TOKEN", onePassword: "op://a/b/c" })
+  await secrets.set({ name: "TOKEN", value: "op://a/b/c" })
   expect(await db.get("SELECT name FROM secrets WHERE name = 'agent-secret:TOKEN'")).toBeUndefined()
   expect((await secrets.values(["TOKEN"])).values.TOKEN).toBe("value-of-op://a/b/c")
-  // Back to lasso needs a value.
-  await expect(secrets.set({ name: "TOKEN", onePassword: "" })).rejects.toThrow(
-    "give a value to keep in lasso",
-  )
+  // A note alone keeps the reference; a raw value brings it back into lasso.
+  await secrets.set({ name: "TOKEN", note: "third" })
+  expect((await secrets.list())[0]?.onePassword).toBe("op://a/b/c")
   await secrets.set({ name: "TOKEN", value: "kept-again" })
   expect((await secrets.list())[0]?.onePassword).toBeUndefined()
   expect((await secrets.values(["TOKEN"])).values.TOKEN).toBe("kept-again")
