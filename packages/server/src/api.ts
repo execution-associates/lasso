@@ -1968,7 +1968,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ompPreset: optional(
           S.NullOr(
             S.String.annotate({
-              description: "Explicit default for the omp preset picker (list_harnesses: presets). Null uses omp's own defaults.",
+              description:
+                "Explicit default for the omp preset picker (list_harnesses: presets). Null uses omp's own defaults.",
             }),
           ),
         ),
