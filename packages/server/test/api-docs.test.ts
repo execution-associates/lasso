@@ -39,41 +39,11 @@ async function setup(writer = true) {
   }
 }
 
-test("Doc actions search all words, archive without losing access, restore and delete", async () => {
+test("Doc tools match the mod and reject non-Doc creation fields", async () => {
   const { call, tools } = await setup()
   expect(tools.map((t) => t.name)).toEqual(DOC_TOOLS.map((t) => t.name))
-  const made = await call("POST", "", {
-    kind: "doc",
-    title: "Winter plan",
-    text: "Sunny",
-    terminal: "t33",
-  })
-  expect(made.status).toBe(201)
-  const { id, revision } = made.body.doc
-  expect(made.body.doc).toMatchObject({
-    agent: "t33",
-    createdBy: "owner/agent:t33",
-    level: "manage",
-    text: "Sunny",
-  })
   expect((await call("POST", "", { title: "Example", html: "<p>hello</p>" })).status).toBe(400)
-  const path = `/${id}`
   expect((await call("POST", "", { kind: "page", title: "example" })).status).toBe(400)
-  expect((await call("GET", "?query=SUNNY+win")).body.docs).toEqual([
-    expect.objectContaining({ id, excerpt: "Sunny" }),
-  ])
-  expect((await call("GET", "?query=rain+win")).body.docs).toEqual([])
-  expect((await call("POST", `${path}/archive`)).body.doc.archived).toBe(true)
-  expect((await call("GET", "")).body.docs).toEqual([])
-  expect((await call("GET", "?archived=true")).body.docs[0].id).toBe(id)
-  expect((await call("PATCH", path, { text: "Cloudy", revision })).body.doc.text).toBe("Cloudy")
-  expect((await call("POST", `${path}/unarchive`)).body.doc.archived).toBe(false)
-  expect((await call("GET", `${path}/history`)).body.snapshots[0].revision).toBe(revision)
-  const historical = (await call("GET", `${path}?at=1`)).body.doc
-  expect(historical).toMatchObject({ text: "Sunny", revision, currentRevision: revision + 1 })
-  expect((await call("POST", `${path}/restore`, { at: 1 })).body.doc.text).toBe("Sunny")
-  expect((await call("DELETE", path)).status).toBe(200)
-  expect((await call("GET", path)).status).toBe(404)
 })
 
 test("access levels guard each Doc action including combined writes", async () => {

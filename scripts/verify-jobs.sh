@@ -44,12 +44,12 @@ job check lint 'bunx oxlint && bunx oxfmt --check && test -z "$(gofmt -l relay)"
 # database is copied from (every migration, a few seconds), and the
 # jobs here run at once: bun's 5 s per test is too short for that one.
 job test test-share '(cd packages/share && bun run test)'
-# The server and chat suites run on a throwaway Postgres in the sandbox
-# (scripts/sandbox-postgres.sh), each test on a database of its own.
+# CI supplies a Postgres service; the sandbox starts its own. Browser journeys
+# are ordinary Bun tests under packages/server, not a separate opt-in runner.
 if [ "$what" != check ]; then
-  if pg_url=$(scripts/sandbox-postgres.sh); then
-    job test test-server "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/server"
-    job test test-chat "LASSO_TEST_DATABASE_URL=$pg_url bun test --timeout 20000 packages/chat"
+  if pg_url=${LASSO_TEST_DATABASE_URL:-$(scripts/sandbox-postgres.sh)} && [ -n "$pg_url" ]; then
+    LASSO_TEST_DATABASE_URL="$pg_url" job test test-server 'bun test --timeout 20000 packages/server'
+    LASSO_TEST_DATABASE_URL="$pg_url" job test test-chat 'bun test --timeout 20000 packages/chat'
   else
     names+=(postgres)
     echo "FAILED 0" >"$logs/postgres.result"

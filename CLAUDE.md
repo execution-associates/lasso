@@ -16,6 +16,13 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 - A bot is Claude Code with one instructions file, CLAUDE.md.
 - Notifications go out only for what is in the Inbox (`PushGate`, push.ts).
 
+## Testing policy
+
+- End-to-end first. For new behavior and regressions, start with the user's action in the real app and assert the observable result. Extend an existing journey in `packages/server/e2e` before adding a separate case. Drive the built UI through Chrome or use a real HTTP/MCP client for API behavior. Check the other end: the receiving terminal, another editor, or a fresh process.
+- Use the production Effect layers, real Postgres, herdr-core, relay and sockets in isolation. Substitute only external dependencies such as a paid model. Do not script the response from another part of Lasso or inject UI state to make a journey pass.
+- Add a focused test only for a boundary the journey cannot cover well: algorithms, parsing, authorization matrices, failure injection, races or timing. Preserve those cases. When moving a workflow up, remove the redundant simulation once its observable behavior is covered.
+- There is one suite: `mise run test`. `mise run verify` adds checks to the same suite; CI, wrap and unstamped deploys use the same gate. `scripts/verify-jobs.sh` is the only job list. Never introduce a separate required test command or a reduced release checklist.
+
 ## Deploying
 
 `scripts/deploy.sh` (`mise run deploy:script`) typechecks and tests in the sandbox unless `mise run verify` already passed on this tree, builds there, then deploys with Alchemy on the host (`infra/alchemy.run.ts`, settings in `~/.config/lasso/deploy.env`): the binaries and mod into `~/.local/share/lasso`, `/etc/lasso.env`, and the units, each restarted only when what it runs changed, so `lasso-tap.service` and the model gateway's `lasso-llm.service` stay up through an ordinary deploy. It holds this host's deploy lock throughout, so a second deploy waits for the first. `mise run plan` shows what a deploy would change. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` is in `/etc/lasso.env`), which answers `ok`. Its state is `~/.lasso/state`. Its database is the Postgres server `LASSO_DATABASE_URL` names in `/etc/lasso.env` (the password in `~/.pgpass`), and DBOS (durable job firings, watch runs, the updates' schedule, `durable.ts`) keeps its tables there in the schema `dbos`. On titan that server is the isb database `lasso-db` (127.0.0.1:5432), declared in the Alchemy stack (`infra/`).

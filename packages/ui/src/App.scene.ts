@@ -745,23 +745,6 @@ describe("pinned", () => {
     }),
   )
 
-  it.effect("a bot's row menu pins it: it leaves Bots for Pinned", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(nowRoute, bots)
-      assert.deepStrictEqual(names(s, botList), ["ada", "bea", "cy"])
-      s.fire(Locator.inside(botList, Locator.attr("title", "bea")), "contextmenu", {
-        clientX: 40,
-        clientY: 80,
-      })
-      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
-      assert.deepStrictEqual(s.pending[0]!.command.args, { key: "bot:bea", pinned: true, rev: 1 })
-      assert.deepStrictEqual(names(s, botList), ["ada", "cy"])
-      assert.deepStrictEqual(names(s, pinnedList), ["bea"])
-      s.expect(Locator.inside(botList, hooked("row-grip"))).toBeAbsent()
-      s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["bot:bea"] }))
-    }),
-  )
-
   it.effect(
     "a drag on a pinned row shows where it lands, and the drop keeps the order on the server",
     () =>
@@ -828,17 +811,6 @@ describe("pinned", () => {
       assert.isUndefined(s.pending.find((run) => run.command.name === SavePinOrder.name))
       // A plain arrow is not a move.
       s.keydown(link("ada"), "ArrowUp").expectIgnored()
-    }),
-  )
-
-  it.effect("the bots are not moved by hand: no grip, no Alt+arrows", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(nowRoute, bots)
-      s.expect(Locator.inside(botList, hooked("row-grip"))).toBeAbsent()
-      s.expect(
-        Locator.inside(botList, Locator.attr("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown")),
-      ).toBeAbsent()
-      assert.deepStrictEqual(names(s, botList), ["ada", "bea", "cy"])
     }),
   )
 

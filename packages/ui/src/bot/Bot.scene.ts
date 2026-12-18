@@ -7,14 +7,7 @@ import { Effect } from "effect"
 import { terminal } from "../domain/fleet.fixtures.ts"
 import { epoch } from "../domain/chat.fixtures.ts"
 import { BotSettings, BotSettingsEvents } from "./Settings.ts"
-import {
-  BotPage,
-  BotPageEvents,
-  BotPageMessage,
-  ConnectBot,
-  LoadChatBots,
-  StartBot,
-} from "./Bot.ts"
+import { BotPage, BotPageEvents, BotPageMessage, LoadChatBots, StartBot } from "./Bot.ts"
 
 export const bot = (name: string, fields: Partial<Bot> = {}): Bot => ({
   name,
@@ -192,29 +185,6 @@ describe("BotPage", () => {
         .toBeDisabled()
         .resolve(StartBot, BotPageMessage.CompletedStartBot({ reason: null }))
         .emitted(BotPageEvents.ChangedBot(), BotPageEvents.Noticed({ text: "Starting stub." }))
-    }),
-  )
-
-  it.effect("a bot not connected to lasso's chat shows Connect in place of its chat and jobs", () =>
-    Effect.gen(function* () {
-      const s = yield* page({}, BotPageMessage.SucceededLoadChatBots({ bots: [] }))
-      s.expect(Locator.text("stub is not connected to lasso's chat yet", { exact: false }))
-        .toExist()
-        .click(button("Connect"))
-        .expectExact(ConnectBot)
-      s.expect(button("Connecting…"))
-        .toBeDisabled()
-        .resolve(ConnectBot, BotPageMessage.SucceededConnectBot({ chat: true }))
-        .emitted(
-          BotPageEvents.ChangedBot(),
-          BotPageEvents.Noticed({
-            text: "stub is connected to lasso's chat. It loads it at its next start.",
-          }),
-        )
-        .expectExact(LoadChatBots)
-        .resolve(LoadChatBots, inbox)
-        .expect(Locator.text("stub is not connected to lasso's chat yet", { exact: false }))
-        .toBeAbsent()
     }),
   )
 

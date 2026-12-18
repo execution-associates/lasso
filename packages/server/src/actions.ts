@@ -114,8 +114,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   },
   {
     path: "terminals/:address/transcript/image",
-    why: "one image of a chat, as bytes (also parked/:id/transcript/image)",
+    why: "one image of a chat, as bytes",
   },
+  { path: "parked/:id/transcript/image", why: "one image of an archived chat, as bytes" },
+  { path: "bots/:name/avatar", why: "a bot's picture, as bytes in and out" },
 ]
 
 export const fields = <F extends Schema.Struct.Fields>(f: F) => Schema.Struct(f)
@@ -203,6 +205,16 @@ export async function serveAction(
 ): Promise<Response | undefined> {
   const found = matchAction(actions, request.method, segments)
   if (!found) return undefined
+  return serveMatchedAction(request, url, found.action, found.params)
+}
+
+/** The same argument precedence and error envelope for both path spellings. */
+export async function serveMatchedAction(
+  request: Request,
+  url: URL,
+  one: LassoAction,
+  params: Readonly<Record<string, string | undefined>>,
+): Promise<Response> {
   const raw: Record<string, unknown> = {}
   for (const [key, value] of url.searchParams) raw[key] = value
   if (request.method !== "GET") {
@@ -220,11 +232,11 @@ export async function serveAction(
       Object.assign(raw, parsed)
     }
   }
-  applyAliases(found.action, raw)
-  Object.assign(raw, found.params)
+  applyAliases(one, raw)
+  Object.assign(raw, params)
   try {
-    const out = await runAction(found.action, raw)
-    return Response.json(out ?? { ok: true }, { status: found.action.status ?? 200 })
+    const out = await runAction(one, raw)
+    return Response.json(out ?? { ok: true }, { status: one.status ?? 200 })
   } catch (error) {
     return Response.json(
       {

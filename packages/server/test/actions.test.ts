@@ -511,7 +511,7 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
   )
   for (const source of await Promise.all(sources)) {
     for (const [, path] of source.matchAll(/["'`]\/api\/([^"'`?]*)["'`]/g)) {
-      const clean = (path ?? "").replace(/\/$/, "")
+      const clean = (path ?? "").replace(/\/\*?$/, "").replace(/^\*$/, "")
       // "" is the dispatcher; chat's People API is its own table of actions.
       if (clean === "" || clean === "chat") continue
       expect({ path: clean, exempt: exempt.has(clean) }).toEqual({ path: clean, exempt: true })
@@ -2082,48 +2082,6 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
   expect((await http("DELETE", "bots/jess/env/ISB_TOKEN")).status).toBe(200)
   expect((await http("DELETE", "bots/jess")).status).toBe(200)
   expect((await http("GET", "bots/jess")).status).toBe(404)
-})
-
-test("bots list by name; pinned bots keep the person's order, the same over /api and MCP", async () => {
-  const { http, tool } = await world()
-  const folder = mkdtempSync(join(tmpdir(), "lasso-actions-pins-"))
-  dirs.push(folder)
-  for (const name of ["dee", "ada", "cy", "bea"]) {
-    await tool("create_bot", { name, folder, autostart: false })
-  }
-  const names = async () =>
-    ((await http("GET", "bots")).json.bots as Array<{ name: string }>).map((bot) => bot.name)
-  expect(await names()).toEqual(["ada", "bea", "cy", "dee"])
-  // Bots are no longer ordered by hand.
-  expect((await http("PUT", "bot-order", { names: ["cy"] })).status).toBe(404)
-  // Pins go on the end, as made.
-  expect((await http("POST", "pins/bot", { name: "cy", pinned: true })).json.pins).toEqual([
-    "bot:cy",
-  ])
-  expect((await tool("pin_bot", { name: "ada", pinned: true })).error).toBe(false)
-  expect((await http("GET", "pins")).json.pins).toEqual(["bot:cy", "bot:ada"])
-  // A bot that is not there is refused.
-  expect((await http("POST", "pins/bot", { name: "ghost", pinned: true })).status).toBe(404)
-  // A bot's key is not a terminal's.
-  expect((await http("POST", "pins", { terminal: "bot:dee", pinned: true })).status).toBe(404)
-  // Reordered: the keys given first, the rest after; one not pinned is passed over.
-  const moved = await http("PUT", "pins", { pins: ["bot:ada", "bot:ghost"] })
-  expect(moved.status).toBe(200)
-  expect(moved.json.pins).toEqual(["bot:ada", "bot:cy"])
-  expect((await tool("reorder_pins", { pins: ["bot:cy", "bot:ada"] })).error).toBe(false)
-  expect((await http("GET", "pins")).json.pins).toEqual(["bot:cy", "bot:ada"])
-  // The bots' own list is unmoved by pins.
-  expect(await names()).toEqual(["ada", "bea", "cy", "dee"])
-  // A deleted bot's pin drops on the next write.
-  expect((await http("DELETE", "bots/cy")).status).toBe(200)
-  expect((await http("POST", "pins/bot", { name: "bea", pinned: true })).json.pins).toEqual([
-    "bot:ada",
-    "bot:bea",
-  ])
-  // Unpinning one that is pinned.
-  expect((await http("POST", "pins/bot", { name: "ada", pinned: false })).json.pins).toEqual([
-    "bot:bea",
-  ])
 })
 
 test("a bot elsewhere has its store and .mcp.json driven there, through herdr-core", async () => {

@@ -122,35 +122,6 @@ test("an agent's ask is filed as its terminal, with its title and page, and read
   expect(anonymous.status).toBe(400)
 })
 
-test("answered: the wait prints one line, get_ask reads the choice, and the Inbox lets go of it", async () => {
-  const { call, agent, asks } = await setup()
-  const id = (
-    await call(
-      "POST",
-      "/api/agent-asks/mine",
-      { question: "Merge?", options: ["Yes", "No"] },
-      agent,
-    )
-  ).body.ask_id as string
-  expect(
-    inboxItems({ terminals: [], asks: await asks.openForInbox() }).map((one) => one.kind),
-  ).toEqual(["ask"])
-  const pending = call("GET", `/api/agent-asks/${id}/wait?timeout=5`)
-  await Bun.sleep(20)
-  const answered = await call("POST", `/api/agent-asks/${id}/answer`, { choice: "yes" })
-  expect(answered.body.ask.state).toBe("answered")
-  const waited = await pending
-  expect(waited.status).toBe(200)
-  expect(waited.body).toBe(`${id} answered yes Yes\n`)
-  const status = await call("GET", `/api/agent-asks/mine/${id}`, undefined, agent)
-  expect(status.body).toMatchObject({ state: "answered", choice: "yes", text: "Yes" })
-  expect(await asks.openForInbox()).toEqual([])
-  // Open, the wait answers 204 when its time is up.
-  const second = (await call("POST", "/api/agent-asks/mine", { question: "Again?" }, agent)).body
-    .ask_id
-  expect((await call("GET", `/api/agent-asks/${second}/wait?timeout=0`)).status).toBe(204)
-})
-
 test("own words, a dismissal that reads open until its undo has run out, and the stream of settled asks", async () => {
   const { call, agent, now } = await setup()
   const a = (await call("POST", "/api/agent-asks/mine", { question: "Which name?" }, agent)).body

@@ -1,9 +1,8 @@
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
+import { Menu, MenuEvents } from "@effect/ui-kit"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import type { DocSummary, StoredPage } from "./client.ts"
 import type { LibraryOwner } from "./DocsIndex.ts"
 import { PagePreview } from "./PagePreview.ts"
@@ -121,35 +120,6 @@ describe("DocsIndex", () => {
     }),
   )
 
-  it.effect("search asks the server, and shows only the newest answer", () =>
-    Effect.gen(function* () {
-      const s = yield* index()
-      s.click(button("Search")).expectMount(FocusAndSelect())
-      s.type(HtmlLocator.role("searchbox", { name: "Search the library" }), "hotel")
-      s.expectExact(ListAllDocs.make({ query: "hotel", n: 1, archived: false })).resolve(
-        ListAllDocs,
-        DocsIndexMessage.SucceededListDocs({ docs: [docs[0]!], n: 1 }),
-      )
-      s.expect(docLink(/^Trip plan/))
-        .toExist()
-        .expect(docLink(/^Proposal/))
-        .toBeAbsent()
-    }),
-  )
-
-  it.effect("the cards become a list and back, remembered in this browser", () =>
-    Effect.gen(function* () {
-      const s = yield* index()
-      s.expect(HtmlLocator.role("list", { name: "Library" })).toHaveAttribute("class", /docs-grid/)
-      s.click(button("Show as a list"))
-      s.expectExact(RememberLayout.make({ layout: "list" })).resolve(RememberLayout, undefined)
-      s.expect(HtmlLocator.role("list", { name: "Library" }))
-        .toHaveAttribute("class", /docs-list/)
-        .expect(button("Show as cards"))
-        .toExist()
-    }),
-  )
-
   it.effect("a failed creation shows the error", () =>
     Effect.gen(function* () {
       const s = yield* index()
@@ -182,90 +152,19 @@ describe("DocsIndex", () => {
     }),
   )
 
-  it.effect("a row can be renamed from its actions button", () =>
+  it.effect("an unarchive failure leaves the archived doc visible with its error", () =>
     Effect.gen(function* () {
       const s = yield* index()
-      s.click(button("Show as a list"))
-      s.resolve(RememberLayout, undefined)
-      s.click(button("Actions for Proposal"))
-      s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "rename" }))
-      s.expect(HtmlLocator.role("heading", { name: "Rename Proposal" })).toExist()
-      s.type(HtmlLocator.role("textbox", { name: "Title" }), "Q1 proposal")
-      s.submit(Locator.inside(HtmlLocator.role("dialog"), Locator.tag("form"))).expectExact(
-        ChangeIndexDoc,
-      )
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        id: "d2",
-        change: "rename",
-        title: "Q1 proposal",
-      })
-      s.resolve(
-        ChangeIndexDoc,
-        DocsIndexMessage.SucceededChangeDoc({ notice: "Renamed." }),
-      ).emitted(DocsIndexEvents.Noticed({ text: "Renamed." }))
-      s.childEmit(Dialog, "docs-rename", { _tag: "RequestedClose", reason: "escape-key" })
-    }),
-  )
-
-  it.effect("Delete… asks first", () =>
-    Effect.gen(function* () {
-      const s = yield* index()
-      s.fire(docLink(/^Trip plan/), "contextmenu", { clientX: 40, clientY: 80 })
-      s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "delete" }))
-      s.expect(HtmlLocator.role("heading", { name: "Delete Trip plan?" })).toExist()
-      assert.strictEqual(s.pending.length, 0)
-      s.click(button("Delete")).expectExact(ChangeIndexDoc)
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        id: "d1",
-        change: "delete",
-        title: "Trip plan",
-      })
-      s.resolve(
-        ChangeIndexDoc,
-        DocsIndexMessage.SucceededChangeDoc({ notice: "Deleted." }),
-      ).emitted(DocsIndexEvents.Noticed({ text: "Deleted." }))
-    }),
-  )
-
-  it.effect("Archive archives it; Archived lists the archived, each with Unarchive", () =>
-    Effect.gen(function* () {
-      const s = yield* index()
-      s.fire(docLink(/^Trip plan/), "contextmenu", { clientX: 40, clientY: 80 })
-      s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "archive" })).expectExact(
-        ChangeIndexDoc,
-      )
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        id: "d1",
-        change: "archive",
-        title: "Trip plan",
-      })
-      s.resolve(
-        ChangeIndexDoc,
-        DocsIndexMessage.SucceededChangeDoc({ notice: "Archived Trip plan." }),
-      ).emitted(DocsIndexEvents.Noticed({ text: "Archived Trip plan." }))
       s.click(tab("Archived"))
-      s.expectExact(ListAllDocs.make({ query: "", n: 1, archived: true })).resolve(
+      s.resolve(
         ListAllDocs,
         DocsIndexMessage.SucceededListDocs({ docs: [{ ...docs[0]!, archived: true }], n: 1 }),
       )
-      s.expect(docLink(/^Trip plan/))
-        .toExist()
-        .expect(docLink(/^Proposal/))
-        .toBeAbsent()
       s.fire(docLink(/^Trip plan/), "contextmenu", { clientX: 40, clientY: 80 })
-      s.expect(HtmlLocator.role("menuitem", { name: "Unarchive" }))
-        .toExist()
-        .expect(HtmlLocator.role("menuitem", { name: "Archive" }))
-        .toBeAbsent()
-      s.childEmit(Menu, "docs-menu-2", MenuEvents.Picked({ value: "unarchive" })).expectExact(
-        ChangeIndexDoc,
-      )
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        id: "d1",
-        change: "unarchive",
-        title: "Trip plan",
-      })
+      s.expect(HtmlLocator.role("menuitem", { name: "Archive" })).toBeAbsent()
+      s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "unarchive" }))
       s.resolve(ChangeIndexDoc, DocsIndexMessage.FailedChangeDoc({ reason: "lasso is away" }))
+      s.expect(docLink(/^Trip plan/)).toExist()
       s.expect(Locator.text("lasso is away")).toExist()
     }),
   )

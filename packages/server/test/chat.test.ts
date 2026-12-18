@@ -137,49 +137,6 @@ describe("chat inside lasso", () => {
 describe("a bot's relay, through lasso", () => {
   beforeAll(() => void relayBinary(), 180_000)
 
-  test("a message from lasso's UI reaches the bot, and its reply comes back", async () => {
-    const { chat, dir, one } = await lasso()
-    // Lasso's routing for a bot and for its UI, on one listener.
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      idleTimeout: 0,
-      fetch(request) {
-        const url = new URL(request.url)
-        const bot = chat.serveBot(request, url)
-        if (bot) return bot
-        if (url.pathname.startsWith("/api/chat/")) {
-          return chat.serveAdmin(request, url.pathname.slice("/api/chat".length))
-        }
-        return new Response("not found", { status: 404 })
-      },
-    })
-    one.server = server
-    const token = await chat.inbox("jess")
-    const botDir = mkdtempSync(join(dir, "bot-"))
-    const channel = await spawnChannel(`http://127.0.0.1:${server.port}`, token, botDir)
-    try {
-      const sent = await call(chat, "POST", "/bots/jess/messages", { text: "hello" })
-      expect(sent.status).toBe(202)
-      const event = await channel.next()
-      expect(event.content).toBe("hello")
-      expect(event.meta.is_owner).toBe("true")
-      expect(event.meta.thread_id).toBeUndefined()
-      const reply = await channel.tool("reply", {
-        reply_token: event.meta.reply_token,
-        text: "hi",
-      })
-      expect(reply.isError).toBe(false)
-      const page = await call(chat, "GET", "/bots/jess/messages")
-      expect(page.json.messages.map((m: any) => [m.role, m.text])).toEqual([
-        ["person", "hello"],
-        ["bot", "hi"],
-      ])
-    } finally {
-      await channel.close()
-    }
-  })
-
   test("a delivery pass that fails is tried again on the open stream: the bot does not go deaf", async () => {
     const { chat, db, dir, one } = await lasso()
     const server = Bun.serve({
