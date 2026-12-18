@@ -1662,7 +1662,11 @@ omp picks its colours from the terminal background, not the last screen to
 report. Lasso writes `lasso-dark.json` and `lasso-light.json` under
 `~/.omp/agent/themes/` and sets `theme.dark` and `theme.light` in both
 `~/.omp/agent/config.yml` and each new agent's overlay. Agents on other
-machines get both files there too.
+machines get both files there too. herdr-core answers omp's OSC 11 query with
+a dark default whatever lasso shows, so the shell lasso leaves after an omp
+agent exits gets `LASSO_OMP_CONFIG` (the screen's pinned palette) and
+`~/.lasso/omp/bin` first on PATH: lasso's `omp` shim adds that overlay to
+every omp started there, including one restarted after closing the agent.
 
 A secret reference, for lasso's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with
