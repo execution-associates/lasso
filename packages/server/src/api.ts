@@ -55,7 +55,7 @@ import {
   type OmpCatalogModel,
   parseOmpCatalog,
   ompOverlayText,
-  ompPresetOverlay,
+  ompPresetNames,
 } from "./harness.ts"
 import { browserActions, type BrowserDeps } from "./api-browsers.ts"
 import { BrowserTokens } from "./browsers.ts"
@@ -1345,7 +1345,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         preset: optional(
           S.String.annotate({
             description:
-              "omp only: one of that machine's omp model presets (list_harnesses: presets), a whole role setup plus its thinking level, applied for this agent's run only through a config overlay (the person's omp config is never written). A model and effort given here still win for the main session. Absent: omp's own role assignments.",
+              "omp only: pass a model preset by name to omp --preset (list_harnesses: presets). Explicit model and effort still win for the main session. Omit to use omp's defaults.",
           }),
         ),
         autoTitle: optional(
@@ -1676,12 +1676,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           withArchiveNote(claude)
           labels[archiveLabel] = "1"
         }
-        /**
-         * omp's theme pin, plan mode and model preset ride one config overlay
-         * merged for this run alone, written on the agent's machine. The preset
-         * resolves in its folder as omp's own would: the project's .omp/config.yml first.
-         */
-        const ompOverlay = async (cwd: string): Promise<string | undefined> => {
+        const ompOverlay = async (): Promise<string | undefined> => {
           if (!omp) return undefined
           let keys: Record<string, unknown> = {}
           const what: Array<string> = []
@@ -1689,26 +1684,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (look) {
             keys = look
             what.push("lasso's theme")
-          }
-          if (preset !== "") {
-            const read = (path: string) =>
-              shellOn(machine, ["sh", "-c", 'cat -- "$1"', "sh", path])
-                .then((one) => (one.code === 0 ? one.stdout : undefined))
-                .catch(() => undefined)
-            const global = await shellOn(machine, ["sh", "-c", 'cat "$HOME/.omp/agent/config.yml"'])
-              .then((one) => (one.code === 0 ? one.stdout : undefined))
-              .catch(() => undefined)
-            try {
-              keys = {
-                ...keys,
-                ...ompPresetOverlay(preset, global, await read(`${cwd}/.omp/config.yml`)),
-              }
-            } catch (error) {
-              throw new ActionError(
-                error instanceof Error ? error.message : "no such omp model preset",
-              )
-            }
-            what.push(`model preset ${preset}`)
           }
           if (args.planMode) {
             keys = { ...keys, plan: { enabled: true, defaultOnStartup: true } }
@@ -1737,6 +1712,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ? ompArgv({
                 prompt: told,
                 skillDirs: handed.skillDirs,
+                preset,
                 model: args.model,
                 effort: args.effort,
                 advisor: args.advisor,
@@ -1763,6 +1739,25 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           return Object.keys(file?.mcpServers ?? {})
         }
         const launch = async (cwd: string) => {
+          if (preset !== "") {
+            // Reject typos before opening a terminal. omp resolves the preset's contents.
+            const names = async (script: string) => {
+              const read = await shellOn(machine, ["sh", "-c", script, "sh", cwd])
+              return read.code === 0 ? ompPresetNames(read.stdout) : []
+            }
+            const [project, global] = await Promise.all([
+              names('cat -- "$1/.omp/config.yml"'),
+              names('cat -- "$HOME/.omp/agent/config.yml"'),
+            ])
+            const defined = new Set([...project, ...global])
+            if (!defined.has(preset)) {
+              throw new ActionError(
+                defined.size === 0
+                  ? `omp model preset ${preset} not found: that machine's omp config defines no presets`
+                  : `omp model preset ${preset} not found (defined there: ${[...defined].join(", ")})`,
+              )
+            }
+          }
           // Whoever started it chose the folder: lasso answers its trust dialog.
           labels[trustedLabel] = cwd
           if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))
@@ -1782,7 +1777,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                   sdkKey,
                 ),
               ]
-            : await argvFor(await ompOverlay(cwd))
+            : await argvFor(await ompOverlay())
           if (omp) await ompShellEnv(env, machine, labels)
           const ran = await handed.run({
             argv,
@@ -2040,7 +2035,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ompPreset: optional(
           S.NullOr(
             S.String.annotate({
-              description: "omp's model preset picked last (list_harnesses: presets).",
+              description:
+                "Explicit default for the omp preset picker (list_harnesses: presets). Null uses omp's own defaults.",
             }),
           ),
         ),

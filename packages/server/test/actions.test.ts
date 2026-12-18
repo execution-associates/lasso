@@ -530,7 +530,7 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
 
 // ---- the same action, as a route and as a tool --------------------------------
 
-test("an omp agent takes one of its machine's model presets through its run's overlay, never the config", async () => {
+test("omp resolves its own preset while the overlay carries only plan mode", async () => {
   const { tool, runs } = await world()
   const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
   const was = process.env.HOME
@@ -560,13 +560,21 @@ modelPresets:
     const argv = runs[0]?.argv as Array<string>
     expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
     expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
-      modelRoles: { default: "c/abl:high", slow: "@task", vision: null },
-      defaultThinkingLevel: "high",
       plan: { enabled: true, defaultOnStartup: true },
     })
+    expect(argv.slice(4, 6)).toEqual(["--preset", "cyber"])
     expect(runs[0]).toMatchObject({ labels: { "lasso.preset": "cyber" } })
     // The person's own config is never written.
     expect(readFileSync(join(home, ".omp", "agent", "config.yml"), "utf8")).toBe(config)
+    const plain = await tool("create_agent", {
+      project: "lasso",
+      prompt: "go",
+      checkout: "none",
+      harness: "omp",
+    })
+    expect(plain.error).toBeFalsy()
+    expect(runs[1]?.argv).not.toContain("--preset")
+    expect(runs[1]?.argv).not.toContain("--config")
     const missing = await tool("create_agent", {
       project: "lasso",
       prompt: "go",
@@ -575,6 +583,7 @@ modelPresets:
       preset: "nope",
     })
     expect(missing.text).toContain("defined there: cyber")
+    expect(runs).toHaveLength(2)
     const harnesses = await tool("list_harnesses", {})
     const omp = JSON.parse(harnesses.text).harnesses.find((one: { id: string }) => one.id === "omp")
     expect(omp.presets).toEqual(["cyber"])

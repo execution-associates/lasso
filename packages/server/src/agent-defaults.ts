@@ -26,7 +26,7 @@ export interface AgentDefaults {
   /** omp's default model and thinking level: set by hand, never by the dialog's picks. */
   readonly ompModel?: string
   readonly ompEffort?: string
-  /** omp's model preset picked last; the dialog drops it when that machine has no such preset. */
+  /** Explicit picker default, not the last launch's preset. */
   readonly ompPreset?: string
   /** Claude Code's default model and thinking effort (`--model`, `--effort`): set by hand, never by the dialog's picks. */
   readonly claudeModel?: string
