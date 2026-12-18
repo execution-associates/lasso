@@ -1539,6 +1539,29 @@ select.field {
   max-width: 100%;
   border-radius: 0.4em;
 }
+/* A figure the terminal draws and Chat draws too: a table's auto-graph chart
+   or an SVG fence. Its tokens map onto Lasso's theme so it follows a theme
+   change like the prose around it. */
+.prose-figure {
+  --border: var(--rule);
+  --surface: var(--panel);
+  --accent: var(--peach);
+  --success: var(--good);
+  --warning: var(--warn);
+  --error: var(--coral);
+  --c1: var(--peach);
+  --c2: var(--good);
+  --c3: var(--ansi-yellow);
+  --c4: var(--coral);
+  --c5: var(--ansi-blue);
+  --c6: var(--magenta);
+  max-width: 100%;
+}
+.prose-figure svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
 
 /* On a phone or tablet every field's text is 16px. iOS zooms the whole page in
    to a focused field with smaller text and stays zoomed after: the chat and

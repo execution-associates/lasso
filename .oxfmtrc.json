@@ -2,5 +2,10 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "semi": false,
   "printWidth": 100,
-  "ignorePatterns": ["**/dist/**", "mod/skills/*/vendor/**", "packages/ui/src/glass/vendor/**"]
+  "ignorePatterns": [
+    "**/dist/**",
+    "mod/skills/*/vendor/**",
+    "packages/ui/src/glass/vendor/**",
+    "packages/ui/src/ui/chart/vendor/**"
+  ]
 }

@@ -1,5 +1,10 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "categories": { "correctness": "error", "suspicious": "warn" },
-  "ignorePatterns": ["**/dist/**", "mod/skills/*/vendor/**", "packages/ui/src/glass/vendor/**"]
+  "ignorePatterns": [
+    "**/dist/**",
+    "mod/skills/*/vendor/**",
+    "packages/ui/src/glass/vendor/**",
+    "packages/ui/src/ui/chart/vendor/**"
+  ]
 }
