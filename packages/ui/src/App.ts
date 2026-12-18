@@ -797,8 +797,8 @@ const planItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const plan = model.plan
   if (model.planState === "absent") return []
   const lenses: ReadonlyArray<PaletteItem> = [
-    { id: "plan:areas", label: "Plan", hint: "Every area, worst first", group: "Plan" },
-    { id: "plan:upcoming", label: "Plan: Upcoming", hint: "Open tasks by date", group: "Plan" },
+    { id: "plan:upcoming", label: "Plan", hint: "Open tasks by date", group: "Plan" },
+    { id: "plan:areas", label: "Plan: Areas", hint: "Every area, worst first", group: "Plan" },
     {
       id: "plan:blocked",
       label: "Plan: Blocked",
@@ -1409,7 +1409,7 @@ const planAtOfTask = (model: AppModel, id: string): PlanAt => {
   const task = model.plan?.tasks.find((one) => one.id === id)
   if (task?.projectId) return { kind: "project", id: task.projectId }
   if (task?.areaId) return { kind: "area", id: task.areaId }
-  return task ? { kind: "plan", lens: "tasks", on: "none" } : { kind: "plan", lens: "areas" }
+  return task ? { kind: "plan", lens: "tasks", on: "none" } : { kind: "plan", lens: "upcoming" }
 }
 
 /** The area or project a new task starts on: the one being looked at. */
@@ -2221,9 +2221,12 @@ export const App = Html.component({
                 rest === "review"
                   ? reviewRoute()
                   : planRoute(
-                      rest === "upcoming" || rest === "blocked" || rest === "tasks"
+                      rest === "areas" ||
+                        rest === "upcoming" ||
+                        rest === "blocked" ||
+                        rest === "tasks"
                         ? rest
-                        : "areas",
+                        : undefined,
                     ),
               ),
             )

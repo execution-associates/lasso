@@ -35,6 +35,7 @@ export const AppRoute = Route.union({
   Home: Route.make("/"),
   Now: Route.make("/now"),
   Plan: Route.make("/plan"),
+  PlanAreas: Route.make("/plan/areas"),
   PlanUpcoming: Route.make("/plan/upcoming"),
   PlanBlocked: Route.make("/plan/blocked"),
   PlanTasks: Route.make("/plan/tasks"),
@@ -79,14 +80,14 @@ export type PlanLens = "areas" | "upcoming" | "blocked" | "tasks"
 export const tasksRoute = (on?: string): AppRoute =>
   on === undefined ? AppRoute.PlanTasks() : AppRoute.PlanTasksOn({ params: { on } })
 
-export const planRoute = (lens: PlanLens = "areas"): AppRoute =>
+export const planRoute = (lens: PlanLens = "upcoming"): AppRoute =>
   lens === "tasks"
     ? AppRoute.PlanTasks()
-    : lens === "upcoming"
-      ? AppRoute.PlanUpcoming()
-      : lens === "blocked"
-        ? AppRoute.PlanBlocked()
-        : AppRoute.Plan()
+    : lens === "areas"
+      ? AppRoute.PlanAreas()
+      : lens === "upcoming"
+        ? AppRoute.Plan()
+        : AppRoute.PlanBlocked()
 /** The weekly review. */
 export const reviewRoute = (): AppRoute => AppRoute.PlanReview()
 export const areaRoute = (id: string): AppRoute => AppRoute.PlanArea({ params: { id } })
@@ -184,13 +185,15 @@ export type Place =
 export const placeOf = (route: AppRoute): Place => {
   switch (route._tag) {
     case "Plan":
+      return { kind: "plan", lens: "upcoming" }
+    case "PlanAreas":
       return { kind: "plan", lens: "areas" }
     case "PlanUpcoming":
       return { kind: "plan", lens: "upcoming" }
     case "PlanBlocked":
       return { kind: "plan", lens: "blocked" }
     case "OldPlanClients":
-      return { kind: "plan", lens: "areas" }
+      return { kind: "plan", lens: "upcoming" }
     case "PlanTasks":
       return { kind: "plan", lens: "tasks" }
     case "PlanTasksOn":
