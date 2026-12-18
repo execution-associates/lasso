@@ -86,7 +86,7 @@ export const planRoute = (lens: PlanLens = "upcoming"): AppRoute =>
     : lens === "areas"
       ? AppRoute.PlanAreas()
       : lens === "upcoming"
-        ? AppRoute.PlanUpcoming()
+        ? AppRoute.Plan()
         : AppRoute.PlanBlocked()
 /** The weekly review. */
 export const reviewRoute = (): AppRoute => AppRoute.PlanReview()

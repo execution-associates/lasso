@@ -31,6 +31,7 @@ test("Plan's old Clients address opens Plan", () => {
 })
 
 test("Plan opens on Upcoming, and Areas has its own address", () => {
+  expect(href(planRoute())).toBe("/plan")
   expect(placeOf(Option.getOrThrow(AppRoute.parse("/plan")))).toEqual({
     kind: "plan",
     lens: "upcoming",
