@@ -95,7 +95,7 @@ const standing = <M>(h: Html.H<M>, secret: AgentSecret) => {
 }
 
 /**
- * Settings › Server › Secrets for agents: the keys agents and scripts on this
+ * Settings › Secrets › Secrets for agents: the keys agents and scripts on this
  * machine read through lasso, which keeps them. Each has a name (the
  * variable `lasso secret exec` sets), a note, and a value typed into a masked
  * field: kept in lasso, or, when it is an op://vault/item/field reference,
@@ -174,7 +174,7 @@ export const AgentSecretsPanel = Html.component({
       title: "Secrets for agents",
       hook: "agent-secrets",
       description:
-        "Lasso keeps these for agents and scripts on this machine. They read one with lasso secret get NAME, or run a command with them set using lasso secret exec NAME -- command. A value is never shown here, and they change only from this machine's own lasso, never through Access.",
+        "For when a tool needs the key itself, such as a CLI that reads it from an environment variable. Lasso keeps these for agents and scripts on this machine; they read one with lasso secret get NAME, or run a command with them set using lasso secret exec NAME -- command. A value is never shown here, and they change only from this machine's own lasso, never through Access.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this lasso."))

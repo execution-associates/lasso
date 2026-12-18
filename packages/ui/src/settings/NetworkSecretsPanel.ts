@@ -83,7 +83,7 @@ const Draft = Schema.Struct({
 const emptyDraft = { host: "", header: "Authorization", template: "Bearer {secret}", secret: "" }
 
 /**
- * Settings › Server › Network secrets: hosts whose requests lasso's tap
+ * Settings › Secrets › Network secrets: hosts whose requests lasso's tap
  * gives a credential, so an agent or bot calls an API without ever holding
  * its key. Each rule names one host, the header and its value with
  * `{secret}` where the key goes; the key is typed into a masked field (or an
@@ -150,7 +150,7 @@ export const NetworkSecretsPanel = Html.component({
       title: "Network secrets",
       hook: "network-secrets",
       description:
-        "Agents and bots on this machine call these hosts without holding the key: lasso's tap adds it to each request on its way out. They change only from this machine's own lasso, never through Access.",
+        "For calling an API: agents and bots on this machine call these hosts without ever holding the key, because lasso's tap adds it to each request on its way out. Use one of these when you can. They change only from this machine's own lasso, never through Access.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this lasso."))

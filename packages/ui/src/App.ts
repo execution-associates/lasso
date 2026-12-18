@@ -749,6 +749,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["appearance", "Appearance: themes and texture"],
     ["notifications", "Notifications: devices, bot alerts, channels and a test"],
     ["calendar", "Calendar: the next meeting on Now"],
+    ["secrets", "Secrets: network secrets and secrets for agents"],
     ["server", "Server: Access, host names and lasso's own settings"],
     ["cloudflare", "Cloudflare accounts, shared Pages and Docs"],
   ]

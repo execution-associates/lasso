@@ -1,5 +1,5 @@
 // Network secrets: an agent or bot calls a third-party API without the key
-// ever reaching it. The person allow-lists a host in Settings › Server and
+// ever reaching it. The person allow-lists a host in Settings › Secrets and
 // says which header carries the key and how (`Bearer {secret}`); lasso's tap
 // sets that header on every request a session sends to that host
 // (tap-inject.ts), so the session's environment, transcript and requests

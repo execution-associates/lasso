@@ -33,6 +33,7 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "notifications", label: "Notifications" },
   { id: "calendar", label: "Calendar" },
   { id: "cloudflare", label: "Cloudflare" },
+  { id: "secrets", label: "Secrets" },
   { id: "server", label: "Server" },
 ]
 
@@ -114,13 +115,16 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       return CalendarPanel(h, { props: { now: model.now }, onEmit })
     case "cloudflare":
       return CloudflarePanel(h, { props: {} })
-    case "server":
+    case "secrets":
+      // Network secrets first: the agent never holds the key. Secrets for
+      // agents hand the value over, for what a proxy cannot reach.
       return PanelStack(
         h,
-        ServerPanel(h, { props: {}, onEmit }),
-        AgentSecretsPanel(h, { props: {}, onEmit }),
         NetworkSecretsPanel(h, { props: {}, onEmit }),
+        AgentSecretsPanel(h, { props: {}, onEmit }),
       )
+    case "server":
+      return ServerPanel(h, { props: {}, onEmit })
   }
 }
 
