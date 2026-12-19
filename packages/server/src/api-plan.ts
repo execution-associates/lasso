@@ -116,8 +116,9 @@ export function planActions(
         const who = actor()
         const mine = needsMe(await plan.read(undefined, undefined, who))
         if (!inbox || !planOwner(who)) return mine
-        const items = await inbox()
-        return { inbox: { count: items.length, items }, ...mine }
+        // The plan answers even when the asks cannot be read.
+        const items = await inbox().catch(() => undefined)
+        return items ? { inbox: { count: items.length, items }, ...mine } : mine
       },
     }),
     action({

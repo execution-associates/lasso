@@ -168,9 +168,11 @@ export function inboxTools(deps: InboxToolDeps): ReadonlyArray<Tool> {
           return text({ count: items.length, items })
         }
         const days = Number(args.days ?? 7)
-        const limit = Number(args.limit ?? 100)
+        const asked = Number(args.limit ?? 100)
         if (!(days > 0 && days <= 90)) throw new AskError("days is from 1 to 90")
-        if (!(limit >= 1)) throw new AskError("limit is 1 or more")
+        if (!(asked >= 1)) throw new AskError("limit is 1 or more")
+        // Chat takes a whole number up to 500; the agents' side clamps the same.
+        const limit = Math.min(Math.trunc(asked), 500)
         const since = Date.now() - days * 86_400_000
         const [agents, bots] = await Promise.all([
           deps.asks.listClosed(days, limit),
