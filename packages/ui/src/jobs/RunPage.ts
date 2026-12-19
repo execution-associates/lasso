@@ -24,6 +24,7 @@ import {
   sendRunEvent,
   type StepRow,
 } from "./client.ts"
+import { highlightLog } from "./logHighlight.ts"
 import { bodyClass, pageClass, pretty, Problem, RunLine, RunState } from "./parts.ts"
 import { inputOf, kindWord, markOfStatus, took, topicOf, tookOf, triggerWord } from "./spec.ts"
 
@@ -112,6 +113,15 @@ const barTone = (status: string) =>
       : status === "waiting"
         ? "bg-warn"
         : "bg-working"
+
+/** The log's lines, coloured, each ended by its newline so the text reads (and copies) as printed. */
+const logPieces = <M>(h: Html.H<M>, log: string) =>
+  highlightLog(log).flatMap((pieces, at, lines) => [
+    ...pieces.map((one) =>
+      one.kind === null ? one.text : h.span.class(one.kind).children(one.text),
+    ),
+    ...(at < lines.length - 1 ? ["\n"] : []),
+  ])
 
 export const RunPage = Html.component({
   name: "RunPage",
@@ -477,7 +487,7 @@ export const RunPage = Html.component({
                 .class(
                   "run-pre max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
                 )
-                .children(model.log),
+                .children(...logPieces(h, model.log)),
           h.p
             .class("text-12 text-muted")
             .children("Secret values never show here: each is cut out as ••••."),

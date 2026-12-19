@@ -8,6 +8,7 @@ import { run as agent } from "./agent.ts"
 import { run as bot } from "./bot.ts"
 import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
+import { run as jobs } from "./jobs.ts"
 
 describe("Lasso through Chrome and its public listeners", () => {
   beforeAll(async () => {
@@ -45,4 +46,5 @@ describe("Lasso through Chrome and its public listeners", () => {
     () => journey("pins", pins),
     90_000,
   )
+  test("a job's run shows its log coloured", () => journey("jobs", jobs), 90_000)
 })
