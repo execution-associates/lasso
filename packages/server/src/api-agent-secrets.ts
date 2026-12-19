@@ -67,7 +67,7 @@ export function agentSecretActions(
    * every word, then the rest.
    */
   const search = async (query: string, limit: number) => {
-    const plain = (text: string) => text.toLowerCase().replace(/[_\-]+/g, " ")
+    const plain = (text: string) => text.toLowerCase().replace(/[_-]+/g, " ")
     const asked = plain(query).trim()
     const words = asked.split(/\s+/).filter(Boolean)
     const jobs = (await usedBy?.()) ?? new Map<string, ReadonlyArray<string>>()
