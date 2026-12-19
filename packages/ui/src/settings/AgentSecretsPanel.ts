@@ -303,7 +303,8 @@ export const AgentSecretsPanel = Html.component({
       h,
       panel,
       error,
-      all.length > 8 &&
+      // Shown while a search is on, too: it can never hide a filter it set.
+      (all.length > 8 || model.query !== "") &&
         h.div.class("flex flex-col gap-1").children(
           h.label.class("sr-only").attr("for", searchId).children("Search secrets"),
           h.input

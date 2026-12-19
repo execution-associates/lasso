@@ -118,7 +118,7 @@ export function agentSecretActions(
       run: async ({ query, limit }) => {
         if (query.trim() === "")
           throw new ActionError("query is empty: list_secrets lists them all")
-        const asked = Number(limit ?? 20)
+        const asked = limit === undefined || limit === "" ? 20 : Number(limit)
         return search(
           query,
           Math.min(Math.max(Math.floor(Number.isFinite(asked) ? asked : 20), 1), 100),
@@ -203,7 +203,8 @@ export function agentSecretActions(
       path: `${secretsPath}/import`,
       input: S.Struct({ item: S.String, prefix: optional(S.String) }),
       run: async ({ item, prefix }) => {
-        const parts = /^op:\/\/([^/\s]+)\/([^/\s]+)\/?$/.exec(item.trim())
+        // Names may have spaces ("Stripe Keys"): what is kept refers to the ids.
+        const parts = /^op:\/\/([^/]+)\/([^/]+?)\/?$/.exec(item.trim())
         if (!parts) throw new ActionError("item reads op://vault/item")
         let done: Awaited<ReturnType<AgentSecrets["importItem"]>> | undefined
         try {

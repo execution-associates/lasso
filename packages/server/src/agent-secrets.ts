@@ -308,10 +308,14 @@ export class AgentSecrets {
     const missing: Record<string, string> = {}
     const { entries } = await readKept(this.db)
     const wanted = new Set(names)
-    await this.readTogether(
-      entries.flatMap((one) => (wanted.has(one.name) && one.onePassword ? [one.onePassword] : [])),
-      fresh,
-    )
+    // A fresh read asks for each reference itself, past every cache.
+    if (!fresh) {
+      await this.readTogether(
+        entries.flatMap((one) =>
+          wanted.has(one.name) && one.onePassword ? [one.onePassword] : [],
+        ),
+      )
+    }
     await Promise.all(
       [...new Set(names)].map(async (name) => {
         const entry = entries.find((one) => one.name === name)
@@ -362,11 +366,11 @@ export class AgentSecrets {
    * one item: each item's fields go into the cache, and what this could not
    * read is left to `op read`, one reference at a time, as before.
    */
-  private async readTogether(references: ReadonlyArray<string>, fresh: boolean): Promise<void> {
+  private async readTogether(references: ReadonlyArray<string>): Promise<void> {
     const byItem = new Map<string, { vault: string; item: string; refs: Array<[string, string]> }>()
     for (const reference of new Set(references)) {
       const hit = this.cache.get(reference)
-      if (!fresh && hit && this.now() - hit.at < this.ttlMs) continue
+      if (hit && this.now() - hit.at < this.ttlMs) continue
       const parts = /^op:\/\/([^/]+)\/([^/]+)\/([^?]+)$/.exec(reference)
       if (!parts) continue
       const [, vault, item, path] = parts as unknown as [string, string, string, string]
@@ -421,8 +425,12 @@ export class AgentSecrets {
         502,
       )
     }
+    // Counted as fieldPaths counts them: a label another field's id also is names two fields.
     const labels = new Map<string, number>()
-    for (const field of found.fields) labels.set(field.label, (labels.get(field.label) ?? 0) + 1)
+    for (const field of found.fields) {
+      labels.set(field.label, (labels.get(field.label) ?? 0) + 1)
+      if (field.id !== field.label) labels.set(field.id, (labels.get(field.id) ?? 0) + 1)
+    }
     return this.db.tx(async () => {
       await lockKept(this.db)
       const { entries } = await readKept(this.db)
@@ -441,9 +449,8 @@ export class AgentSecrets {
         } else if (taken.has(name)) {
           skipped.push({ field: field.label, why: `${name} is kept already` })
         } else {
-          const section = field.section?.label
-          const path =
-            labels.get(field.label) === 1 || !section ? field.label : `${section}/${field.label}`
+          // A label only one field has, else the field's id: a reference must name one field.
+          const path = labels.get(field.label) === 1 ? field.label : field.id
           const onePassword = `op://${found.vault.id}/${found.id}/${path}`
           if (!opReference.test(onePassword)) {
             skipped.push({ field: field.label, why: "its label cannot be written in a reference" })

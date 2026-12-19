@@ -366,3 +366,35 @@ test("search_secrets finds by words in name, note or reference, best first, and 
   expect(refusedRoute("bots", "POST", "/api/secrets/import", actions)).toBe("import_secrets")
   expect(refusedRoute("access", "GET", "/api/secrets/search", actions)).toBeUndefined()
 })
+
+test("a label two fields share is imported by field id, and a path two fields answer to is left to op read", async () => {
+  const db = await fresh()
+  const { state, resolve } = fake()
+  const twice = {
+    id: "itm1",
+    title: "Login",
+    vault: { id: "vlt1" },
+    fields: [
+      { id: "password", label: "PASSWORD", value: "built-in-one" },
+      { id: "custom9", label: "PASSWORD", value: "custom-one" },
+      // Its label is another field's id: "password" names two fields.
+      { id: "abc", label: "password", value: "third-one" },
+      { id: "TOKEN", label: "TOKEN", value: "token-one" },
+    ],
+  }
+  const secrets = new AgentSecrets(db, resolve, undefined, undefined, undefined, async () => twice)
+  const done = await secrets.importItem("vlt1", "itm1", "X_")
+  expect(done.added).toEqual(["X_PASSWORD", "X_password", "X_TOKEN"])
+  expect(done.skipped).toEqual([{ field: "PASSWORD", why: "X_PASSWORD is kept already" }])
+  const kept = new Map((await secrets.entries()).map((one) => [one.name, one.onePassword]))
+  // PASSWORD is not one field's: the reference names the first by its id.
+  expect(kept.get("X_PASSWORD")).toBe("op://vlt1/itm1/password")
+  expect(kept.get("X_TOKEN")).toBe("op://vlt1/itm1/TOKEN")
+  // "password" is the first field's id too: the third is named by its own id.
+  expect(kept.get("X_password")).toBe("op://vlt1/itm1/abc")
+  const got = await secrets.values(["X_PASSWORD", "X_TOKEN"])
+  // "password" is the first field's id and the third's label: op read settles it.
+  expect(got.values.X_PASSWORD).toBe("value-of-op://vlt1/itm1/password")
+  expect(got.values.X_TOKEN).toBe("token-one")
+  expect(state.reads).toBe(1)
+})

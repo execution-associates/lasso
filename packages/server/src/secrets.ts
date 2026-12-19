@@ -56,13 +56,19 @@ export interface OnePasswordItem {
  * account's shared quota, not a hundred.
  */
 export async function readOnePasswordItem(vault: string, item: string): Promise<OnePasswordItem> {
-  const text = await read(["op", "item", "get", item, "--vault", vault, "--format", "json"])
+  // `--` and `--vault=`: a name that starts with "-" is a name, never a flag.
+  const text = await read(["op", "item", "get", `--vault=${vault}`, "--format=json", "--", item])
   if (text === undefined) throw new SecretError(`1Password could not read op://${vault}/${item}`)
+  let parsed: OnePasswordItem
   try {
-    return JSON.parse(text) as OnePasswordItem
+    parsed = JSON.parse(text) as OnePasswordItem
   } catch {
     throw new SecretError(`1Password answered op://${vault}/${item} with something not JSON`)
   }
+  if (!Array.isArray(parsed?.fields) || typeof parsed.id !== "string" || !parsed.vault?.id) {
+    throw new SecretError(`1Password answered op://${vault}/${item} without its fields`)
+  }
+  return parsed
 }
 
 /**
@@ -71,19 +77,26 @@ export async function readOnePasswordItem(vault: string, item: string): Promise<
  * label or id, as `op read` takes them.
  */
 export function fieldPaths(item: OnePasswordItem): ReadonlyMap<string, string> {
-  const paths = new Map<string, string>()
-  const labels = new Map<string, number>()
-  for (const field of item.fields) labels.set(field.label, (labels.get(field.label) ?? 0) + 1)
-  for (const field of item.fields) {
-    if (typeof field.value !== "string") continue
-    paths.set(field.id, field.value)
-    if (labels.get(field.label) === 1) paths.set(field.label, field.value)
+  // A path more than one field answers to (a label twice, one field's id
+  // another's label) is left out, for `op read` to settle as it does.
+  const claims = new Map<string, Set<number>>()
+  item.fields.forEach((field, n) => {
+    const names = [field.id, field.label]
     for (const section of [field.section?.label, field.section?.id]) {
-      if (section) {
-        paths.set(`${section}/${field.label}`, field.value)
-        paths.set(`${section}/${field.id}`, field.value)
-      }
+      if (section) names.push(`${section}/${field.label}`, `${section}/${field.id}`)
     }
+    for (const path of names) {
+      if (!path) continue
+      const set = claims.get(path) ?? new Set<number>()
+      set.add(n)
+      claims.set(path, set)
+    }
+  })
+  const paths = new Map<string, string>()
+  for (const [path, fields] of claims) {
+    if (fields.size !== 1) continue
+    const value = item.fields[[...fields][0]!]!.value
+    if (typeof value === "string") paths.set(path, value)
   }
   return paths
 }
