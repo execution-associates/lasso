@@ -74,6 +74,7 @@ import {
   Wrench,
   X,
   PanelBottom,
+  Workflow,
 } from "lucide"
 
 /**
@@ -96,6 +97,8 @@ const icons = {
   // Now, lasso's home: what needs the person.
   now: House,
   bots: Bot,
+  // Jobs: steps that run in order, on a schedule or a trigger.
+  jobs: Workflow,
   asks: MessageCircleQuestionMark,
   gear: Settings,
   external: ExternalLink,

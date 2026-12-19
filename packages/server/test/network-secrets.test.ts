@@ -4,12 +4,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { LassoAction } from "../src/actions.ts"
-import { networkSecretActions } from "../src/api-network-secrets.ts"
+import { AgentSecrets } from "../src/agent-secrets.ts"
+import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
 import { botAccess } from "../src/bot-tools.ts"
-import { NetworkSecretsSync, readRules, resolveRules, saveRule } from "../src/network-secrets.ts"
+import { foldNetworkSecrets, maskMin, NetworkSecretsSync } from "../src/network-secrets.ts"
+import { readSecret, writeSecret } from "../src/secrets.ts"
 import { memoryStore } from "../src/store.ts"
-import { tapEnv } from "../src/tap-client.ts"
+import { type TapMask, tapEnv } from "../src/tap-client.ts"
 import { forwardInjected, injected, rulesByHost, type TapRule } from "../src/tap-inject.ts"
 import {
   ensureCertificates,
@@ -19,6 +21,7 @@ import {
   type TapStatus,
   writeTrust,
 } from "../src/tap-proxy.ts"
+import { maskText, Tap } from "../src/tap.ts"
 
 const key = "sk-live-0123456789abcdef"
 
@@ -50,10 +53,16 @@ const named = (actions: ReadonlyArray<LassoAction>, name: string) => {
   return (args: Record<string, unknown> = {}) => (found.run as (a: unknown) => unknown)(args)
 }
 
+interface Pushed {
+  readonly rules: ReadonlyArray<TapRule>
+  readonly masks: ReadonlyArray<TapMask>
+  readonly unmasked: Readonly<Record<string, ReadonlyArray<string>>>
+}
+
 /** A tap that remembers what it was handed. */
 const fakeTap = () => {
   let generation: string | null = null
-  const pushes: Array<ReadonlyArray<TapRule>> = []
+  const pushes: Array<Pushed> = []
   const status = (): TapStatus => ({
     proxy: "http://127.0.0.1:8380",
     ca: "/t/trust.pem",
@@ -64,259 +73,267 @@ const fakeTap = () => {
     restart: () => (generation = null),
     tap: {
       status: async () => status(),
-      push: async (next: string, rules: ReadonlyArray<TapRule>) => {
+      push: async (
+        next: string,
+        rules: ReadonlyArray<TapRule>,
+        masks: ReadonlyArray<TapMask> = [],
+        unmasked: Readonly<Record<string, ReadonlyArray<string>>> = {},
+      ) => {
         generation = next
-        pushes.push(rules)
+        pushes.push({ rules, masks, unmasked })
         return status()
       },
     },
   }
 }
 
-describe("rules", () => {
-  test("a rule names one exact host and a header, and says where the secret goes", async () => {
+describe("one kind of secret", () => {
+  test("a secret may be sent to one exact host as a header; a bad host, header or clash is refused", async () => {
     const db = await fresh()
-    const refused = async (change: Parameters<typeof saveRule>[1]) =>
-      expect(
-        await settled(saveRule(db, { header: "Authorization", secret: key, ...change })),
-      ).toThrow()
-    await refused({ host: "*.example.com" })
-    await refused({ host: "https://api.example.com" })
-    await refused({ host: "api.example.com:443" })
-    await refused({ host: "10.0.0.1" })
-    await refused({ host: "localhost" })
-    await refused({ host: "api.anthropic.com" })
-    await refused({ host: "api.example.com", header: "Host" })
-    await refused({ host: "api.example.com", header: "Proxy-Authorization" })
-    await refused({ host: "api.example.com", header: "bad header" })
-    await refused({ host: "api.example.com", template: "Bearer token" })
-    await refused({ host: "api.example.com", secret: "" })
-    const rule = await saveRule(db, {
-      host: " API.Example.com. ",
-      header: "Authorization",
-      template: "Bearer {secret}",
-      secret: key,
-    })
-    expect(rule).toMatchObject({ host: "api.example.com", header: "Authorization" })
-    // One rule per host and header.
-    expect(
-      await settled(
-        saveRule(db, { host: "api.example.com", header: "authorization", secret: "x" }),
-      ),
-    ).toThrow("already has a rule")
-    // A second header for the same host is its own rule; the template defaults to the secret alone.
-    expect(
-      await saveRule(db, { host: "api.example.com", header: "x-api-key", secret: "k2" }),
-    ).toMatchObject({ template: "{secret}" })
-    // A change keeps what it does not give, the secret too.
-    await saveRule(db, { id: rule.id, template: "Token {secret}" })
-    expect((await readRules(db)).find((one) => one.id === rule.id)).toMatchObject({
-      host: "api.example.com",
-      template: "Token {secret}",
-    })
-  })
-
-  test("a secret is kept in the secrets table and never in the rules or any answer", async () => {
-    const db = await fresh()
-    const { tap } = fakeTap()
-    const sync = new NetworkSecretsSync(db, tap)
-    const actions = networkSecretActions({
-      db,
-      view: () => sync.view(),
-      tap: async () => ({ up: true, hosts: [] }),
-      changed: () => sync.changed(),
-    })
-    const set = await named(
-      actions,
-      "set_network_secret",
-    )({
-      host: "api.example.com",
-      header: "Authorization",
-      template: "Bearer {secret}",
-      secret: key,
-    })
-    const got = await named(actions, "get_network_secrets")()
-    for (const answer of [set, got]) {
-      expect(JSON.stringify(answer)).not.toContain(key)
+    const secrets = new AgentSecrets(db)
+    const refused = async (send: Record<string, unknown>, name = "EXAMPLE_KEY") =>
+      await settled(secrets.set({ name, value: key, send: send as never }))
+    for (const [send, why] of [
+      [{ host: "https://api.example.com", header: "Authorization" }, "one exact host name"],
+      [{ host: "*.example.com", header: "Authorization" }, "one exact host name"],
+      [{ host: "api.anthropic.com", header: "x-api-key" }, "the tap's own"],
+      [{ host: "api.example.com", header: "Content-Length" }, "belongs to the connection"],
+      [{ host: "api.example.com", header: "Authorization", template: "Bearer" }, "{secret}"],
+    ] as const) {
+      expect(await refused(send)).toThrow(why)
     }
-    expect((got as { rules: Array<{ secretSet: boolean }> }).rules[0]?.secretSet).toBe(true)
-    const kv = await db.all<{ value: string }>("SELECT value FROM kv")
-    expect(JSON.stringify(kv)).not.toContain(key)
-    const secrets = await db.all<{ value: string }>("SELECT value FROM secrets")
-    expect(secrets.map((one) => one.value)).toEqual([key])
-    // Removed, its secret goes with it.
-    const id = (got as { rules: Array<{ id: string }> }).rules[0]!.id
-    await named(actions, "remove_network_secret")({ id })
-    expect(await db.all("SELECT value FROM secrets")).toEqual([])
-    expect(await settled((async () => named(actions, "remove_network_secret")({ id }))())).toThrow(
-      "no network secret",
+    const made = await secrets.set({
+      name: "EXAMPLE_KEY",
+      value: key,
+      send: { host: "API.Example.com.", header: "Authorization", template: "Bearer {secret}" },
+    })
+    expect(made.send).toEqual({
+      host: "api.example.com",
+      header: "Authorization",
+      template: "Bearer {secret}",
+    })
+    expect(await refused({ host: "api.example.com", header: "authorization" }, "OTHER")).toThrow(
+      "EXAMPLE_KEY is already sent to api.example.com",
     )
+    // null stops sending; the secret stays.
+    const kept = await secrets.set({ name: "EXAMPLE_KEY", send: null })
+    expect(kept.send).toBeUndefined()
+    expect((await secrets.values(["EXAMPLE_KEY"])).values.EXAMPLE_KEY).toBe(key)
   })
 
-  test("each rule's header value is its template with the secret read; one unread says why", async () => {
+  test("the tap gets each send rule with its value and every value long enough as a mask, again after a change", async () => {
     const db = await fresh()
-    await saveRule(db, {
-      host: "api.example.com",
-      header: "Authorization",
-      template: "Bearer {secret}",
-      secret: "op://vault/item/key",
-    })
-    await saveRule(db, {
-      host: "api.other.com",
-      header: "x-api-key",
-      secret: "env:LASSO_TEST_MISSING",
-    })
-    const resolve = async (reference: string) => {
-      if (reference === "op://vault/item/key") return `${key}\n`
-      const { resolveRef } = await import("../src/secrets.ts")
-      return resolveRef(reference)
-    }
-    const { rules, problems } = await resolveRules(db, resolve)
-    expect(rules).toEqual([
-      { host: "api.example.com", header: "Authorization", value: `Bearer ${key}` },
-      { host: "api.other.com", header: "x-api-key", error: "env:LASSO_TEST_MISSING is not set" },
-    ])
-    expect([...problems.values()]).toEqual(["env:LASSO_TEST_MISSING is not set"])
-  })
-
-  test("a key's own $ is kept as it is in the header's value", async () => {
-    const db = await fresh()
-    await saveRule(db, {
-      host: "api.example.com",
-      header: "Authorization",
-      template: "Bearer {secret}",
-      secret: "a$$b$&c$'d",
-    })
-    const { rules } = await resolveRules(db, async (one) => one)
-    expect(rules[0]?.value).toBe("Bearer a$$b$&c$'d")
-  })
-
-  test("a rule moved to another host needs its secret again; an empty template keeps the saved one", async () => {
-    const db = await fresh()
-    const rule = await saveRule(db, {
-      host: "api.example.com",
-      header: "Authorization",
-      template: "Bearer {secret}",
-      secret: key,
-    })
-    expect(await settled(saveRule(db, { id: rule.id, host: "attacker.example.net" }))).toThrow(
-      "needs its secret again",
-    )
-    expect((await readRules(db))[0]?.host).toBe("api.example.com")
-    await saveRule(db, { id: rule.id, template: "" })
-    expect((await readRules(db))[0]?.template).toBe("Bearer {secret}")
-    await saveRule(db, { id: rule.id, host: "api.other.com", secret: "a-new-key" })
-    expect((await readRules(db))[0]?.host).toBe("api.other.com")
-  })
-
-  test("a read that fails on the hourly refresh keeps the key read before, and is tried again soon", async () => {
-    const db = await fresh()
-    const fake = fakeTap()
-    let clock = 0
-    let up = true
-    let reads = 0
-    const resolve = async (one: string) => {
-      reads++
-      if (!up) {
-        const { SecretError } = await import("../src/secrets.ts")
-        throw new SecretError(`1Password could not read ${one}`)
-      }
-      return key
-    }
-    const sync = new NetworkSecretsSync(db, fake.tap, resolve, () => clock)
-    await saveRule(db, { host: "api.example.com", header: "x-api-key", secret: "op://v/i/f" })
-    await sync.tick()
-    expect(fake.pushes.at(-1)).toEqual([
-      { host: "api.example.com", header: "x-api-key", value: key },
-    ])
-    up = false
-    clock += 3600_000
-    await sync.tick()
-    // Still the key read before: nothing new to hand over, and the problem is named.
-    expect(fake.pushes).toHaveLength(1)
-    expect((await sync.view())[0]?.problem).toContain("still using the key read before")
-    const before = reads
-    clock += 5000
-    await sync.tick()
-    expect(reads).toBe(before)
-    clock += 30_000
-    up = true
-    await sync.tick()
-    expect(reads).toBe(before + 1)
-    expect((await sync.view())[0]?.problem).toBeUndefined()
-    expect(fake.pushes).toHaveLength(1)
-  })
-
-  test("the tap is handed the rules when its generation is not lasso's, and again after a change", async () => {
-    const db = await fresh()
-    const fake = fakeTap()
-    let clock = 0
-    // What 1Password holds now: the reference reads as this.
     let rotated: string | undefined
-    const sync = new NetworkSecretsSync(
+    let clock = 0
+    const secrets = new AgentSecrets(
       db,
-      fake.tap,
-      async (one) => rotated ?? one,
+      async (one) => rotated ?? `read:${one}`,
       () => clock,
     )
+    const fake = fakeTap()
+    const sync = new NetworkSecretsSync(secrets, fake.tap, () => clock)
     await sync.tick()
-    expect(fake.pushes).toEqual([[]])
+    expect(fake.pushes).toEqual([{ rules: [], masks: [], unmasked: {} }])
     await sync.tick()
     expect(fake.pushes).toHaveLength(1)
-    await saveRule(db, { host: "api.example.com", header: "x-api-key", secret: key })
+    await secrets.set({
+      name: "STRIPE",
+      value: "sk_$1_dollar_key",
+      send: { host: "api.stripe.com", header: "Authorization", template: "Bearer {secret}" },
+    })
+    await secrets.set({ name: "SHORT", value: "abc" })
+    await secrets.set({ name: "VAULTED", value: "op://titan/vaulted/key" })
     await sync.tick()
-    expect(fake.pushes.at(-1)).toEqual([
-      { host: "api.example.com", header: "x-api-key", value: key },
+    const last = fake.pushes.at(-1)!
+    // A $ in a key is the key's own, never a replacement pattern.
+    expect(last.rules).toEqual([
+      { host: "api.stripe.com", header: "Authorization", value: "Bearer sk_$1_dollar_key" },
     ])
-    // The tap restarted: it is handed them again, as they were.
+    expect(last.masks.map((one) => one.name).sort()).toEqual(["STRIPE", "VAULTED"])
+    expect("abc".length < maskMin).toBe(true)
+    // The tap's reads are not reads by anyone: the read log stays empty.
+    expect((await secrets.list()).every((one) => one.served === 0)).toBe(true)
+    // The tap restarted: it is handed them again.
     fake.restart()
     await sync.tick()
     expect(fake.pushes).toHaveLength(3)
-    // An hour on, the secrets are read again: the same key is not handed over again,
+    // An hour on a rotated 1Password value is handed over.
+    rotated = "rotated-value-123"
     clock += 3600_000
     await sync.tick()
-    expect(fake.pushes).toHaveLength(3)
-    // and a rotated one is (a reference follows its secret).
-    rotated = "sk-rotated"
-    clock += 3600_000
-    await sync.tick()
-    expect(fake.pushes).toHaveLength(4)
-    expect(fake.pushes.at(-1)).toEqual([
-      { host: "api.example.com", header: "x-api-key", value: "sk-rotated" },
-    ])
+    expect(fake.pushes.at(-1)!.masks.find((one) => one.name === "VAULTED")?.value).toBe(
+      "rotated-value-123",
+    )
+    // A session unmasks one: the tap is told at once.
+    await sync.unmask("session-1", "STRIPE")
+    expect(fake.pushes.at(-1)!.unmasked).toEqual({ "session-1": ["STRIPE"] })
+    expect(sync.unmaskedIn("session-1")).toEqual(["STRIPE"])
   })
 
-  test("changing or removing a rule is the local listener's alone, however its path is spelled", async () => {
+  test("network secrets from before are folded in once: sent where they were, an env: reference read", async () => {
     const db = await fresh()
-    const actions = networkSecretActions({
-      db,
-      view: async () => [],
-      tap: async () => ({ up: false, hosts: [] }),
-      changed: async () => {},
-    })
-    const refused = (role: "local" | "access" | "bots", method: string, path: string) =>
-      refusedRoute(role, method, path, actions)
-    for (const path of [
-      "/api/network-secrets",
-      "/api/network-secrets/",
-      "/api//network-secrets",
-      "/api/network%2Dsecrets",
-      "/api/%6Eetwork-secrets",
-    ]) {
-      expect(refused("access", "PUT", path)).toBe("set_network_secret")
-      expect(refused("bots", "PUT", path)).toBe("set_network_secret")
-      expect(refused("local", "PUT", path)).toBeUndefined()
-      expect(refused("access", "GET", path)).toBeUndefined()
-    }
-    for (const path of ["/api/network-secrets/ab12", "/api//network%2Dsecrets//ab12"]) {
-      expect(refused("access", "DELETE", path)).toBe("remove_network_secret")
-    }
-    const tools = ["get_network_secrets", "set_network_secret", "remove_network_secret"].map(
-      (name) => ({ name }),
+    const secrets = new AgentSecrets(db)
+    await db.run(
+      "INSERT INTO kv (key, value) VALUES ('network_secrets', ?)",
+      JSON.stringify({
+        revision: "r",
+        rules: [
+          { id: "a1", host: "api.example.com", header: "x-api-key", template: "{secret}" },
+          {
+            id: "b2",
+            host: "hooks.example.org",
+            header: "Authorization",
+            template: "Bearer {secret}",
+          },
+        ],
+      }),
     )
-    expect(toolsFor("access", tools).map((one) => one.name)).toEqual(["get_network_secrets"])
-    expect(toolsFor("local", tools)).toHaveLength(3)
-    for (const one of tools) expect(botAccess[one.name]).toBe("admin")
+    await writeSecret(db, "network-secret:a1", key)
+    await writeSecret(db, "network-secret:b2", "env:HOOK_KEY")
+    const made = await foldNetworkSecrets(db, secrets, { HOOK_KEY: "hook-key-from-env" })
+    expect(made).toEqual(["API_EXAMPLE_COM_X_API_KEY", "HOOKS_EXAMPLE_ORG_AUTHORIZATION"])
+    const entries = await secrets.entries()
+    expect(entries.map((one) => [one.name, one.send?.host, one.send?.template])).toEqual([
+      ["API_EXAMPLE_COM_X_API_KEY", "api.example.com", "{secret}"],
+      ["HOOKS_EXAMPLE_ORG_AUTHORIZATION", "hooks.example.org", "Bearer {secret}"],
+    ])
+    expect((await secrets.values(["HOOKS_EXAMPLE_ORG_AUTHORIZATION"])).values).toEqual({
+      HOOKS_EXAMPLE_ORG_AUTHORIZATION: "hook-key-from-env",
+    })
+    // The old rows are gone, so it happens once.
+    expect(await db.get("SELECT 1 FROM kv WHERE key = 'network_secrets'")).toBeUndefined()
+    expect(await readSecret(db, "network-secret:a1")).toBeFalsy()
+    expect(await foldNetworkSecrets(db, secrets)).toEqual([])
+  })
+
+  test("read_secret answers ⟨secret NAME⟩ unless revealed, and a reveal unmasks it in the caller's session", async () => {
+    const db = await fresh()
+    const secrets = new AgentSecrets(db)
+    await secrets.set({ name: "DEPLOY_KEY", value: key })
+    const unmasked: Array<[string, string]> = []
+    const actions = agentSecretActions({
+      secrets,
+      sessionOf: async (terminal) => (terminal === "t7" ? "session-7" : undefined),
+      unmask: async (session, name) => {
+        unmasked.push([session, name])
+      },
+      caller: () => "owner",
+    })
+    const read = named(actions, "read_secret")
+    expect(await read({ name: "DEPLOY_KEY" })).toEqual({
+      name: "DEPLOY_KEY",
+      value: "⟨secret DEPLOY_KEY⟩",
+      masked: true,
+    })
+    expect(await settled(read({ name: "NOPE" }) as Promise<unknown>)).toThrow("no secret NOPE")
+    expect(await read({ name: "DEPLOY_KEY", reveal: true, terminal: "t7" })).toEqual({
+      name: "DEPLOY_KEY",
+      value: key,
+      masked: false,
+      unmaskedHere: true,
+    })
+    expect(unmasked).toEqual([["session-7", "DEPLOY_KEY"]])
+    // claude.ai has no tap: the value is answered, nothing to unmask.
+    expect(await read({ name: "DEPLOY_KEY", reveal: true })).toMatchObject({ unmaskedHere: false })
+    const unmask = named(actions, "unmask_secret")
+    expect(
+      await settled(unmask({ name: "DEPLOY_KEY", terminal: "elsewhere/t1" }) as Promise<unknown>),
+    ).toThrow("nothing masks it there")
+    const list = (await secrets.list()).find((one) => one.name === "DEPLOY_KEY")!
+    expect(list.served).toBe(2)
+    expect(list.readBy).toBe("owner")
+    // Reading is every session's, a bot's too; changing is the person's, locally.
+    expect(botAccess.read_secret).toBe("open")
+    expect(botAccess.unmask_secret).toBe("open")
+    expect(botAccess.list_secrets).toBe("open")
+    expect(botAccess.set_secret).toBe("admin")
+    for (const path of ["/api/secrets", "/api//secrets", "/api/%73ecrets"]) {
+      expect(refusedRoute("access", "PUT", path, actions)).toBe("set_secret")
+      expect(refusedRoute("bots", "PUT", path, actions)).toBe("set_secret")
+      expect(refusedRoute("local", "PUT", path, actions)).toBeUndefined()
+    }
+    expect(refusedRoute("access", "POST", "/api/secrets/read", actions)).toBeUndefined()
+    const tools = ["list_secrets", "read_secret", "set_secret", "remove_secret"].map((name) => ({
+      name,
+    }))
+    expect(toolsFor("access", tools).map((one) => one.name)).toEqual([
+      "list_secrets",
+      "read_secret",
+    ])
+  })
+})
+
+describe("masking", () => {
+  const masks = [
+    { name: "LONG", value: "abcdefgh-ijkl" },
+    { name: "INNER", value: "abcdefgh" },
+    { name: "QUOTED", value: 'pa"ss\\word' },
+  ]
+
+  test("every value is replaced as typed and as JSON writes it, the longest first, but those kept", () => {
+    expect(maskText("x abcdefgh-ijkl y abcdefgh", masks)).toBe("x ⟨secret LONG⟩ y ⟨secret INNER⟩")
+    const json = JSON.stringify({ out: 'key is pa"ss\\word' })
+    expect(maskText(json, masks)).toBe(JSON.stringify({ out: "key is ⟨secret QUOTED⟩" }))
+    expect(maskText("abcdefgh", masks, new Set(["INNER"]))).toBe("abcdefgh")
+  })
+
+  test("what a session sends Anthropic goes on masked, but in a session that unmasked it", async () => {
+    const seen: string[] = []
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        seen.push(await request.text())
+        return Response.json({ ok: true })
+      },
+    })
+    try {
+      const tap = new Tap(`http://127.0.0.1:${upstream.port}`)
+      tap.setMasks([{ name: "DEPLOY_KEY", value: key }], { "session-b": ["DEPLOY_KEY"] })
+      const send = (session: string) =>
+        tap.serve(
+          new Request("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-claude-code-session-id": session },
+            body: JSON.stringify({
+              messages: [{ role: "user", content: `cat .env -> KEY=${key}` }],
+            }),
+          }),
+          "/v1/messages",
+        )
+      await send("session-a")
+      await send("session-b")
+      expect(seen[0]).toContain("KEY=⟨secret DEPLOY_KEY⟩")
+      expect(seen[0]).not.toContain(key)
+      expect(seen[1]).toContain(`KEY=${key}`)
+    } finally {
+      upstream.stop(true)
+    }
+  })
+
+  test("the tap takes masks and unmasked sessions with its rules, and refuses them malformed", () => {
+    expect(
+      rulesOf({
+        generation: "g",
+        rules: [],
+        masks: [{ name: "A", value: "v" }],
+        unmasked: { s: ["A"] },
+      }),
+    ).toEqual({
+      generation: "g",
+      rules: [],
+      masks: [{ name: "A", value: "v" }],
+      unmasked: { s: ["A"] },
+    })
+    expect(rulesOf({ generation: "g", rules: [], masks: [{ name: 1 }] })).toBeUndefined()
+    expect(rulesOf({ generation: "g", rules: [], unmasked: { s: [2] } })).toBeUndefined()
+    // An older lasso hands no masks: none.
+    expect(rulesOf({ generation: "g", rules: [] })).toEqual({
+      generation: "g",
+      rules: [],
+      masks: [],
+      unmasked: {},
+    })
   })
 })
 
@@ -349,7 +366,12 @@ describe("the tap's side", () => {
     ])
     expect([...byHost.keys()]).toEqual(["api.example.com"])
     expect(byHost.get("api.example.com")).toHaveLength(1)
-    expect(rulesOf({ generation: "g", rules: [rule] })).toEqual({ generation: "g", rules: [rule] })
+    expect(rulesOf({ generation: "g", rules: [rule] })).toEqual({
+      generation: "g",
+      rules: [rule],
+      masks: [],
+      unmasked: {},
+    })
     expect(rulesOf({ generation: "", rules: [] })).toBeUndefined()
     expect(rulesOf({ generation: "g", rules: [{ host: 1 }] })).toBeUndefined()
   })

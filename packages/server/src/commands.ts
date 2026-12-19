@@ -80,7 +80,8 @@ const summary = (row: Row) => ({
 const limit = 16384
 // Release the command only after recording its group. The pipe closes if
 // Lasso dies, so the watcher can reap even a detached, silent pipeline.
-const supervise = `
+/** Runs "$1" in its own process group, killed whole if lasso dies (its stdin closes). */
+export const supervise = `
 read -r start || exit 1
 exec 3<&0
 (read -r stop <&3 || kill -9 0) >/dev/null 2>&1 &

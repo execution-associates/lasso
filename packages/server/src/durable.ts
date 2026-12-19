@@ -9,6 +9,8 @@ import { withPassword } from "@lasso/chat-server/pg"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
 import { type ClaudeUpdates, windowMs } from "./claude-updates.ts"
+import type { RunControl } from "./jobs/runner.ts"
+import { jobRun, JobWork, type JobWorkService } from "./jobs/workflow.ts"
 
 /**
  * DBOS recovers only the workflows of its own application version, so this
@@ -177,6 +179,8 @@ export interface DurableWork {
   /** Moves the daily schedule to the chosen time and zone, when they changed. */
   readonly scheduleBriefs: (weekday: string, friday: string, timezone: string) => Promise<void>
   readonly schedule: (time: string, timezone: string) => Promise<void>
+  /** Starts, forks, cancels and wakes job runs (jobs/). */
+  readonly runs: RunControl
   /** Lets running steps finish, within a few seconds, and closes DBOS's database. */
   readonly close: () => Promise<void>
 }
@@ -188,10 +192,20 @@ export async function startDurable(options: {
   readonly url: string
   readonly jobs: Jobs
   readonly updates: ClaudeUpdates
+  /** What a job's run does on this machine (jobs/runner.ts). */
+  readonly runner: JobWorkService
   readonly log: (line: string) => void
 }): Promise<DurableWork> {
   const { jobs, log } = options
-  const workflows = [jobFire, watchRun, claudeUpdates, planBriefs, ...Object.values(sharing)]
+  // Each needs a part of what lasso provides below; together, all of it.
+  const workflows: ReadonlyArray<Durable.Definition<Work | JobWork>> = [
+    jobFire,
+    watchRun,
+    claudeUpdates,
+    planBriefs,
+    ...Object.values(sharing),
+    jobRun,
+  ]
   const worker = Durable.layer(
     {
       name: "lasso",
@@ -202,6 +216,7 @@ export async function startDurable(options: {
     workflows,
     { shutdownTimeout: "5 seconds" },
   ).pipe(
+    Layer.provide(Layer.succeed(JobWork, options.runner)),
     Layer.provide(
       Layer.succeed(Work, {
         jobs,
@@ -285,7 +300,21 @@ export async function startDurable(options: {
     }
     briefTimes = want
   }
+  const runs: RunControl = {
+    start: async (id, input, timeoutMs) => {
+      await runtime.runPromise(
+        jobRun.start(input, { id, ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }) }),
+      )
+    },
+    cancel: async (id) => {
+      await runtime.runPromise(Effect.flatMap(Durable.Client, (client) => client.cancel(id)))
+    },
+    wake: async (id) => {
+      await runtime.runPromise(Durable.send(id, Schema.Unknown, null, { topic: "wake" }))
+    },
+  }
   return {
+    runs,
     scheduleBriefs,
     share: async (job, input, id) => {
       const handle = await runtime.runPromise(sharing[job].start(input, { id }))

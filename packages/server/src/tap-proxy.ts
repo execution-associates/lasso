@@ -396,10 +396,34 @@ export class NetworkHosts {
 }
 
 /** The rules lasso hands the tap, as it hands them, or undefined when they are not that. */
-export function rulesOf(body: unknown): { generation: string; rules: Array<TapRule> } | undefined {
+export function rulesOf(body: unknown):
+  | {
+      generation: string
+      rules: Array<TapRule>
+      masks: Array<{ name: string; value: string }>
+      unmasked: Record<string, Array<string>>
+    }
+  | undefined {
   if (typeof body !== "object" || body === null) return undefined
-  const { generation, rules } = body as { generation?: unknown; rules?: unknown }
+  const { generation, rules, masks, unmasked } = body as {
+    generation?: unknown
+    rules?: unknown
+    masks?: unknown
+    unmasked?: unknown
+  }
   if (typeof generation !== "string" || generation === "" || !Array.isArray(rules)) return undefined
+  const keptMasks: Array<{ name: string; value: string }> = []
+  for (const one of Array.isArray(masks) ? (masks as Array<Record<string, unknown>>) : []) {
+    if (typeof one?.name !== "string" || typeof one.value !== "string") return undefined
+    keptMasks.push({ name: one.name, value: one.value })
+  }
+  const keptUnmasked: Record<string, Array<string>> = {}
+  if (typeof unmasked === "object" && unmasked !== null) {
+    for (const [session, names] of Object.entries(unmasked)) {
+      if (!Array.isArray(names) || !names.every((one) => typeof one === "string")) return undefined
+      keptUnmasked[session] = names as Array<string>
+    }
+  }
   const kept: Array<TapRule> = []
   for (const one of rules as Array<Record<string, unknown>>) {
     if (typeof one !== "object" || one === null) return undefined
@@ -414,7 +438,7 @@ export function rulesOf(body: unknown): { generation: string; rules: Array<TapRu
       ...(typeof error === "string" ? { error } : {}),
     })
   }
-  return { generation, rules: kept }
+  return { generation, rules: kept, masks: keptMasks, unmasked: keptUnmasked }
 }
 
 /** The process `lasso tap` runs: until it is stopped. */
@@ -456,6 +480,7 @@ export async function runTap(): Promise<void> {
         if (!given) return new Response("bad rules", { status: 400 })
         try {
           network.apply(given.generation, given.rules)
+          tap.setMasks(given.masks, given.unmasked)
         } catch (error) {
           return new Response(error instanceof Error ? error.message : "could not apply", {
             status: 500,

@@ -1,4 +1,5 @@
 import { EdgeBack } from "./ui/EdgeBack.ts"
+import { LoadJobRuns } from "./jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "./plan/commands.ts"
 import { AddressFrame } from "./agent/PageView.ts"
 import {
@@ -139,6 +140,7 @@ const scene = (
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
       .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+      .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).
@@ -189,22 +191,25 @@ describe("Settings › Appearance › Footer", () => {
 })
 
 describe("the app on screen", () => {
-  it.effect("Docs stays selected in both navigation bars and the creation menu offers a doc", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
-      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/library")
-      s.expect(withClass("rail-docs")).toHaveAttribute("aria-current", "page")
-      s.click(Locator.inside(withClass("rail-foot"), button("New…")))
-      s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
-      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "doc" }))
-      const route = AppRoute.Doc({ params: { id: "d2" } })
-      s.resolve(MakeDoc, AppMessage.ClickedGo({ route })).expectHas(Router.Push)
-      assert.deepStrictEqual(
-        s.pending.find((run) => run.command.name.endsWith("Router/Push"))?.command.args,
-        { route },
-      )
-      s.resolve(Router.Push, "navigated" as never)
-    }),
+  it.effect(
+    "Docs stays selected in both navigation bars, Jobs sits beside it, and the creation menu offers a doc",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
+        s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/library")
+        s.expect(withClass("rail-docs")).toHaveAttribute("aria-current", "page")
+        s.expect(withClass("rail-jobs")).toHaveAttribute("href", "/jobs")
+        s.click(Locator.inside(withClass("rail-foot"), button("New…")))
+        s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
+        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "doc" }))
+        const route = AppRoute.Doc({ params: { id: "d2" } })
+        s.resolve(MakeDoc, AppMessage.ClickedGo({ route })).expectHas(Router.Push)
+        assert.deepStrictEqual(
+          s.pending.find((run) => run.command.name.endsWith("Router/Push"))?.command.args,
+          { route },
+        )
+        s.resolve(Router.Push, "navigated" as never)
+      }),
   )
 
   it.effect("a parked conversation keeps the Agents tab selected", () =>

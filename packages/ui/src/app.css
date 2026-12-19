@@ -351,6 +351,26 @@
   max-height: min(50dvh, 420px);
 }
 
+/* A job step's log or output on its run's page: most of a screen, then it scrolls. */
+@utility max-h-log {
+  max-height: min(60dvh, 560px);
+}
+
+/* Jobs as cards: as many columns as fit, each at least a card's reading width. */
+@utility grid-cols-cards {
+  grid-template-columns: repeat(auto-fill, minmax(16.5rem, 1fr));
+}
+
+/* A job's script in its Code tab: most of a screen, then it scrolls inside. */
+@utility h-editor {
+  height: min(70dvh, 760px);
+}
+
+/* The Runs tab's runs-per-hour bars. */
+@utility h-spark {
+  height: 2.5rem;
+}
+
 @utility tab-4 {
   tab-size: 4;
 }

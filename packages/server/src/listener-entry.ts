@@ -8,6 +8,13 @@ import type { DocSocketData } from "./docs-socket.ts"
 
 /** The role comes from the listener, never from a request header. A Doc
  * upgrade can only be returned after the same checks as an API request. */
+/**
+ * A job's webhook (jobs/clock.ts): the one path the Access listener takes
+ * without an Access assertion, as Cloudflare Access bypasses it so outside
+ * services can call it. Its own bearer key, kept hashed, is what lets it in.
+ */
+export const jobHookPath = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/
+
 export async function listenerEntry(
   request: Request,
   url: URL,
@@ -22,6 +29,9 @@ export async function listenerEntry(
   const refusal = refuse(request, role === "local", deps.assetTokens)
   if (refusal) return refusal
   let caller: AccessIdentity | undefined
+  if (role === "access" && request.method === "POST" && jobHookPath.test(url.pathname)) {
+    return { caller: undefined }
+  }
   if (role === "access") {
     const gated = await gateAccess(
       request,

@@ -355,7 +355,9 @@ export interface AlertState {
   good_since: string
 }
 
-export type AlertEventType = "down" | "recovered" | "reminder" | "test"
+export type AlertEventType = "down" | "recovered" | "reminder" | "test" | JobAlertType
+/** A job's run failed, a job has not succeeded in its time, or a run is taking too long (jobs/alerts.ts). */
+export type JobAlertType = "job_failed" | "job_late" | "job_slow"
 
 const iso = (ms: number) => new Date(ms).toISOString()
 const parse = (s: string) => (s ? Date.parse(s) : Number.NaN)
@@ -465,7 +467,10 @@ export interface AlertEvent {
   since?: string
   at: string
   downtime_sec?: number
-  /** The bot's page in lasso; url is it under link_base. */
+  /** A job's alert: the job's name and the run it is about. */
+  job?: string
+  run?: string
+  /** The bot's (or the job's run's) page in lasso; url is it under link_base. */
   path?: string
   url?: string
 }
@@ -480,6 +485,9 @@ export function humanDuration(ms: number): string {
 
 export function subject(ev: AlertEvent): string {
   if (ev.type === "test") return "lasso: test alert"
+  if (ev.type === "job_failed") return `job ${ev.job} failed`
+  if (ev.type === "job_late") return `job ${ev.job} has not succeeded in time`
+  if (ev.type === "job_slow") return `job ${ev.job} is taking too long`
   if (ev.type === "recovered") return `${ev.bot} recovered`
   if (ev.type === "reminder") return `${ev.bot} is still ${ev.state}`
   return `${ev.bot} is ${ev.state}`
@@ -491,6 +499,10 @@ export function detail(ev: AlertEvent): Array<string> {
   }
   const out: Array<string> = []
   if (ev.reason) out.push(ev.reason)
+  if (ev.job) {
+    if (ev.url) out.push(ev.url)
+    return out
+  }
   if (ev.type === "recovered" && ev.downtime_sec) {
     out.push(`Down for ${humanDuration(ev.downtime_sec * 1000)}.`)
   }
@@ -593,6 +605,9 @@ const sendSlack: Send = async (v, ev, signal) => {
     recovered: ":large_green_circle:",
     test: ":white_check_mark:",
     ping: "",
+    job_failed: ":red_circle:",
+    job_late: ":large_orange_circle:",
+    job_slow: ":large_orange_circle:",
   }[ev.type]
   const lines = [`${icon} *${chatEscape(subject(ev))}*`, ...detail(ev).map(chatEscape)]
   await postJson(v.webhook_url ?? "", { text: lines.join("\n") }, {}, signal)
@@ -605,6 +620,9 @@ const sendDiscord: Send = async (v, ev, signal) => {
     recovered: 0x1e8e3e,
     test: 0x5865f2,
     ping: 0,
+    job_failed: 0xd93025,
+    job_late: 0xf29900,
+    job_slow: 0xf29900,
   }[ev.type]
   const u = new URL(v.webhook_url ?? "")
   u.searchParams.set("wait", "true")
@@ -794,7 +812,12 @@ export class Sealer {
     if (this.key) return this.key
     if (!existsSync(this.file)) {
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
-      writeFileSync(this.file, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" })
+      // Two sealers on one key file (alerts', secrets'): the first to write it wins.
+      try {
+        writeFileSync(this.file, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      }
     }
     chmodSync(this.file, 0o600)
     const key = Buffer.from(readFileSync(this.file, "utf8").trim(), "base64")
@@ -1317,8 +1340,8 @@ export class Alerts {
     attempts: number,
   ): Promise<void> {
     await this.db.run(
-      `INSERT INTO alert_deliveries (at, bot, channel_id, channel_name, channel_kind, event, status, error, attempts)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO alert_deliveries (at, bot, channel_id, channel_name, channel_kind, event, status, error, attempts, job, run)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       iso(this.now()),
       ev.bot ?? "",
       c.id,
@@ -1328,6 +1351,8 @@ export class Alerts {
       status,
       error,
       attempts,
+      ev.job ?? null,
+      ev.run ?? null,
     )
     await this.db.run(
       "DELETE FROM alert_deliveries WHERE id <= (SELECT id FROM alert_deliveries ORDER BY id DESC LIMIT 1 OFFSET 1000)",
@@ -1665,6 +1690,20 @@ export class Alerts {
         ev.reason = "put on hold"
     }
     return ev
+  }
+
+  /**
+   * A job's alert (jobs/alerts.ts) to the channels its rule names, those
+   * still there and on; a heartbeat is a bot's, never a job's. Answers how
+   * many it went to; each is sent in the background as a bot's alert is.
+   */
+  async sendJob(ev: AlertEvent, channelIds: ReadonlyArray<number>): Promise<number> {
+    const g = await this.settings()
+    const to = (await this.stored()).filter(
+      (c) => c.enabled && c.kind !== "heartbeat" && channelIds.includes(c.id),
+    )
+    this.dispatch({ ...ev, ...(g.link_base && ev.path ? { url: g.link_base + ev.path } : {}) }, to)
+    return to.length
   }
 
   /** Sends ev to each channel in the background, up to three attempts, recording each outcome. */

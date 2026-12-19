@@ -9,10 +9,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
     "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0",
     "@lasso/docs": "workspace:*",
     "@lasso/protocol": "workspace:*",
+    "@lezer/highlight": "1.2.5",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-collaboration": "3.35.2",
     "@tiptap/extension-collaboration-caret": "3.35.2",
