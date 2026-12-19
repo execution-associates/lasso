@@ -810,6 +810,26 @@ back to legacy initialization.
 Lasso answers legacy pings. Forced discovery opens a new session and waits
 for calls on the previous session to finish before sending DELETE.
 
+A server with `transport: "stdio"` is a command lasso runs (`stdio.ts`), with
+`command`, `args`, `cwd` (absolute; blank is the home folder), `env` (plain
+values only: `op://` and `env:` there are refused) and `secrets` (names in
+Settings › Secrets, each read for `gateway <id>` and handed over as the
+variable of that name). It has no `url`, `auth: "none"` and `mode: "shared"`:
+one process serves every caller. It speaks newline-delimited JSON-RPC on stdin
+and stdout under a legacy `initialize`; stdout lines that are not JSON are
+skipped, stderr is drained and its last line, secrets masked, is the status
+message when the process fails. Locally it gets only `PATH`, `HOME`, `USER`,
+`SHELL`, the locale, `TMPDIR` and `XDG_RUNTIME_DIR` of lasso's environment.
+With `host` it runs on that herdr-core machine (`machine.list`): through
+`ssh <target>`, or through a `via` machine's command, which takes a script as
+its last argument. The script reads the environment from stdin (base64
+`NAME=value` lines up to an empty one), so no value is in an argv on either
+side, then starts the command from the remote login shell. The process starts
+on the first call or sync. One that exits fails the calls in flight and is
+started again by the next call or the gateway's tick, with the usual backoff
+when it keeps failing. A saved change, removal or lasso's stop
+(`Gateway.stop`) ends it: SIGTERM, then SIGKILL after three seconds.
+
 `catalog.ts` warms enabled servers at startup and after edits with up to
 four staggered background jobs. It re-lists expired catalogs after 60 seconds
 or inline list-change notifications, keeping the current session and serving
