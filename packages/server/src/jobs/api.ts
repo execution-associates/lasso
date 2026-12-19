@@ -3,12 +3,20 @@
 // once, when it is made or rotated, and never listed.
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "../actions.ts"
+import { AlertRule, type JobAlerts } from "./alerts.ts"
 import type { JobRunner } from "./runner.ts"
 import { EventConfig, JobSpec, ScheduleConfig, secretsOf } from "./spec.ts"
 import { JobError, type JobStore, type OwnerKind, type RunStatus } from "./store.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
+
+// A GET's arguments come as the query's strings.
+const Count = S.Union([S.Number, S.String])
+const Flag = S.Union([S.Boolean, S.String])
+const count = (value: number | string | undefined) =>
+  value === undefined || value === "" ? undefined : Number(value)
+const flag = (value: boolean | string | undefined) => value === true || value === "true"
 
 const refused = (error: unknown): never => {
   if (error instanceof JobError) throw new ActionError(error.message, error.status)
@@ -34,6 +42,7 @@ const triggerHelp =
 export function jobActions(deps: {
   readonly store: JobStore
   readonly runner: JobRunner
+  readonly alerts?: JobAlerts
   /** Who is making a job: an agent's terminal, else the person. */
   readonly owner?: () => { kind: OwnerKind; name: string }
 }): ReadonlyArray<LassoAction> {
@@ -123,7 +132,7 @@ export function jobActions(deps: {
     action({
       name: "list_runs",
       description:
-        "Runs, newest first: of one job, in one state (queued, running, waiting, succeeded, failed, cancelled), since a time (epoch ms). Up to limit (100).",
+        "Runs, newest first: those going (live), or of one job, in one state (queued, running, waiting, succeeded, failed, cancelled), since a time (epoch ms). Up to limit (100).",
       method: "GET",
       path: "runs",
       input: S.Struct({
@@ -131,15 +140,20 @@ export function jobActions(deps: {
         status: optional(
           S.Literals(["queued", "running", "waiting", "succeeded", "failed", "cancelled"]),
         ),
-        since: optional(S.Number),
-        limit: optional(S.Number),
+        since: optional(Count),
+        limit: optional(Count),
+        live: optional(Flag.annotate({ description: "Only runs going or waiting, oldest first." })),
       }),
-      run: async (filter) => ({
-        runs: await store.runs({
-          ...filter,
-          ...(filter.status === undefined ? {} : { status: filter.status as RunStatus }),
-        }),
-      }),
+      run: async ({ live, job, status, since, limit }) => {
+        if (flag(live)) return { runs: await store.live() }
+        const filter: Parameters<JobStore["runs"]>[0] = {
+          ...(job === undefined ? {} : { job }),
+          ...(status === undefined ? {} : { status: status as RunStatus }),
+          ...(count(since) === undefined ? {} : { since: count(since)! }),
+          ...(count(limit) === undefined ? {} : { limit: count(limit)! }),
+        }
+        return { runs: await store.runs(filter) }
+      },
     }),
     action({
       name: "get_run",
@@ -165,8 +179,10 @@ export function jobActions(deps: {
         "A step's log (stdout and stderr, as they came), its last try's unless attempt is given. Kept up to 1 MB a try; secret values cut out as ••••.",
       method: "GET",
       path: "runs/:run/log",
-      input: S.Struct({ run: S.String, step: S.String, attempt: optional(S.Number) }),
-      run: async ({ run, step, attempt }) => ({ log: await store.readLog(run, step, attempt) }),
+      input: S.Struct({ run: S.String, step: S.String, attempt: optional(Count) }),
+      run: async ({ run, step, attempt }) => ({
+        log: await store.readLog(run, step, count(attempt)),
+      }),
     }),
     action({
       name: "cancel_run",
@@ -250,6 +266,44 @@ export function jobActions(deps: {
       run: guarded(async ({ trigger }) => ({
         webhook: { path: `/hooks/jobs/${trigger}`, key: await store.rotateWebhook(trigger) },
       })),
+    }),
+    ...(deps.alerts === undefined ? [] : alertRuleActions(deps.alerts)),
+  ]
+}
+
+function alertRuleActions(alerts: JobAlerts): ReadonlyArray<LassoAction> {
+  return [
+    action({
+      name: "list_job_alerts",
+      description:
+        "The rules that send jobs' alerts to alert channels (list_alert_channels): each one's job (none: every job), when it sends, its channels, and when it last sent.",
+      method: "GET",
+      path: "job-alerts",
+      run: async () => ({ rules: await alerts.rules() }),
+    }),
+    action({
+      name: "add_job_alert",
+      description:
+        'Send an alert to channels (ids from list_alert_channels) when: {when: "failed"} a run fails; {when: "no_success", hours} a job has not succeeded in that long; {when: "longer_than", minutes} a run goes on that long. job: one job; leave it out for every job. Each is sent once for what it is about.',
+      method: "POST",
+      path: "job-alerts",
+      input: S.Struct({
+        job: optional(S.String),
+        rule: AlertRule,
+        channel_ids: S.Array(S.Number),
+      }),
+      run: guarded(async (input) => ({ rule: await alerts.add(input) })),
+    }),
+    action({
+      name: "remove_job_alert",
+      description: "Remove a job alert rule.",
+      method: "DELETE",
+      path: "job-alerts/:rule",
+      input: S.Struct({ rule: S.String }),
+      run: guarded(async ({ rule }) => {
+        await alerts.remove(rule)
+        return { removed: rule }
+      }),
     }),
   ]
 }

@@ -24,6 +24,7 @@ import {
 } from "@lasso/protocol"
 import { Health } from "./healthz.ts"
 import { actionTools, chatTools, runAction, type LassoAction } from "./actions.ts"
+import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
 import { JobClock, serveJobHook } from "./jobs/clock.ts"
 import { JobRunner } from "./jobs/runner.ts"
@@ -748,6 +749,7 @@ const claudeUpdates = new ClaudeUpdates({
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
 const jobStore = new JobStore(store)
+const jobAlerts = new JobAlerts(jobStore, alerts)
 let createAgentAction: LassoAction | undefined
 const jobRunner = new JobRunner({
   store: jobStore,
@@ -771,7 +773,10 @@ const jobRunner = new JobRunner({
     const found = fleet.snapshot().terminals.find((one) => one.address === address)
     return !found || attention(found) !== "working"
   },
-  ended: (run) => jobStore.emit("run_ended", { job: run.job, status: run.status, run: run.id }),
+  ended: async (run) => {
+    await jobStore.emit("run_ended", { job: run.job, status: run.status, run: run.id })
+    await jobAlerts.ended(run)
+  },
   log: (line) => console.log(line),
 })
 const jobClock = new JobClock(jobStore, jobRunner)
@@ -809,6 +814,7 @@ const durableService = Context.get(
 const durableStarting = durableService.starting
 if (runsLoops) {
   setInterval(() => void jobClock.tick(), 1000).unref()
+  setInterval(() => void jobAlerts.tick(), 60_000).unref()
   // An agent going from working to anything else is an event jobs may start on.
   const working = new Set<string>()
   fleet.watch((now) => {
@@ -1306,7 +1312,7 @@ const actions: ReadonlyArray<LassoAction> = [
     gateway,
   ),
   ...lassoActions(deps),
-  ...jobActions({ store: jobStore, runner: jobRunner }),
+  ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts }),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({

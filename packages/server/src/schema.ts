@@ -365,8 +365,10 @@ const steps: readonly string[] = [
     event TEXT NOT NULL, fields JSONB NOT NULL, at BIGINT NOT NULL, handled BOOLEAN NOT NULL DEFAULT false);
    CREATE INDEX job_events_pending ON job_events(seq) WHERE NOT handled;
    CREATE TABLE job_alert_rules (id TEXT PRIMARY KEY, job_id TEXT REFERENCES jobs ON DELETE CASCADE,
-    rule JSONB NOT NULL, channel_ids INTEGER[] NOT NULL DEFAULT '{}', inbox BOOLEAN NOT NULL DEFAULT true,
-    created_at BIGINT NOT NULL);`,
+    rule JSONB NOT NULL, channel_ids INTEGER[] NOT NULL DEFAULT '{}', created_at BIGINT NOT NULL);
+   CREATE TABLE job_alert_fired (rule_id TEXT NOT NULL REFERENCES job_alert_rules ON DELETE CASCADE,
+    about TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (rule_id, about));
+   ALTER TABLE alert_deliveries ADD COLUMN job TEXT, ADD COLUMN run TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

@@ -664,6 +664,8 @@ export class JobStore {
       this.now() - days * 86400_000,
     )
     await this.db.run("DELETE FROM job_events WHERE handled AND at < ?", this.now() - 7 * 86400_000)
+    // A job still late after this long is told of again: a reminder.
+    await this.db.run("DELETE FROM job_alert_fired WHERE at < ?", this.now() - days * 86400_000)
   }
 
   // ---- events --------------------------------------------------------------
