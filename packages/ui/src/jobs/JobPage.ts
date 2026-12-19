@@ -1,10 +1,14 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
+// A job: its Overview (its shape as its last run went, what fires it, the
+// secrets and packages it uses, its alerts and limits, its last log), its
+// Code (the script in an editor, its packages, secrets and default input),
+// its Runs, its Triggers and its Settings.
+import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { browserZone } from "../domain/schedule.ts"
 import { describeCron, elapsed, when } from "../domain/time.ts"
-import { AppRoute, href, jobEditRoute, jobsRoute, runRoute, settingsRoute } from "../routes.ts"
-import { Bar } from "../ui.ts"
+import { AppRoute, href, JobTab, jobRoute, jobsRoute, runRoute, settingsRoute } from "../routes.ts"
+import { Bar, Mark } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
@@ -12,41 +16,79 @@ import { Skeleton } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { SwitchBare } from "../ui/Switch.ts"
+import { cx } from "../ui/cx.ts"
 import {
+  addAlertRule,
   addTrigger,
+  AlertChannel,
+  AlertRule,
   deleteJob,
   getJob,
+  getRun,
+  JobAlertRule,
+  type JobChange,
   JobView,
+  listAlertChannels,
+  listAlertRules,
+  listSecretNames,
+  readRunLog,
+  removeAlertRule,
   removeTrigger,
   retryRun,
   rotateWebhook,
+  RunDetail,
   runJob,
   type Trigger,
   updateJob,
   updateTrigger,
   WebhookKey,
 } from "./client.ts"
-import { bodyClass, pageClass, Problem, RunLine } from "./parts.ts"
+import { CodeEditor, type CodeEvent } from "./editor.ts"
+import { bodyClass, pageClass, pretty, Problem, RunLine } from "./parts.ts"
+import { RunsList } from "./RunsList.ts"
 import {
+  dependenciesOf,
   inputOf,
-  kindLabels,
-  type LeafStep,
-  leavesOf,
-  specFrom,
-  type Step,
-  stepLine,
+  kindWord,
+  markOfStatus,
+  shapeColumns,
+  took,
   triggerLine,
 } from "./spec.ts"
 
+const Tab = Schema.Literals(["overview", ...JobTab.literals])
+type Tab = typeof Tab.Type
 const AddKind = Schema.Literals(["schedule", "webhook", "event"])
 const When = Schema.Literals(["cron", "once", "every"])
-const EventName = Schema.Literals(["agent_idle", "run_ended", "bot_message"])
-const Field = Schema.Literals(["cron", "zone", "once", "every", "matchKey", "matchValue", "input"])
+const EventName = Schema.Literals(["agent_idle", "run_ended"])
+const AlertWhen = Schema.Literals(["failed", "no_success", "longer_than"])
+const Field = Schema.Literals([
+  "cron",
+  "zone",
+  "once",
+  "every",
+  "matchKey",
+  "matchValue",
+  "input",
+  "draftInput",
+  "depName",
+  "depVersion",
+  "name",
+  "description",
+  "timeout",
+  "alertAmount",
+])
 type Field = typeof Field.Type
 
 export const JobPageMessage = UiSchema.TaggedEnum({
   Ticked: {},
   Loaded: { job: JobView },
+  LoadedLast: { detail: RunDetail, log: Schema.String },
+  LoadedExtras: {
+    rules: Schema.Array(JobAlertRule),
+    channels: Schema.Array(AlertChannel),
+    secrets: Schema.Array(Schema.String),
+  },
   Gone: { reason: Schema.String },
   Failed: { reason: Schema.String },
   Changed: {},
@@ -56,10 +98,27 @@ export const JobPageMessage = UiSchema.TaggedEnum({
   Typed: { field: Field, value: Schema.String },
   Started: { run: Schema.String },
   ClickedRetry: { run: Schema.String },
+  // Code
+  Edited: { code: Schema.String },
+  EditorRefused: { reason: Schema.String },
+  ClickedSave: {},
+  ClickedTest: {},
+  ClickedRevert: {},
+  Saved: { job: JobView },
+  AddedDep: {},
+  RemovedDep: { name: Schema.String },
+  SetDep: { name: Schema.String, version: Schema.String },
+  AddedSecret: { name: Schema.String },
+  RemovedSecret: { name: Schema.String },
+  // Settings
+  ToggledOneAtATime: {},
+  ClickedSaveSettings: {},
   ClickedDelete: {},
   ClickedKeep: {},
   ConfirmedDelete: {},
   Deleted: {},
+  Renamed: { name: Schema.String },
+  // Triggers
   ToggledAdd: {},
   PickedAdd: { kind: AddKind },
   PickedWhen: { when: When },
@@ -72,6 +131,13 @@ export const JobPageMessage = UiSchema.TaggedEnum({
   ClickedCopy: { text: Schema.String },
   Copied: {},
   DismissedKey: {},
+  // Alerts
+  ToggledAlertAdd: {},
+  PickedAlertWhen: { when: AlertWhen },
+  PickedAlertChannel: { id: Schema.Number },
+  ToggledAlertAny: {},
+  SubmittedAlert: {},
+  ClickedRemoveAlert: { id: Schema.String },
 })
 type JobPageMessage = typeof JobPageMessage.Type
 
@@ -86,13 +152,62 @@ const Load = Command.make("job/Load", { args: { name: Schema.String } }, ({ name
   }),
 )
 
+const LoadLast = Command.make("job/LoadLast", { args: { run: Schema.String } }, ({ run }) =>
+  Effect.promise(async () => {
+    const [detail, log] = await Promise.all([getRun(run), readRunLog(run)])
+    return detail.ok
+      ? JobPageMessage.LoadedLast({ detail: detail.value, log: log.ok ? log.value.log : "" })
+      : JobPageMessage.Changed()
+  }),
+)
+
+const LoadExtras = Command.make("job/LoadExtras", {}, () =>
+  Effect.promise(async () => {
+    const [rules, channels, secrets] = await Promise.all([
+      listAlertRules(),
+      listAlertChannels(),
+      listSecretNames(),
+    ])
+    return JobPageMessage.LoadedExtras({
+      rules: rules.ok ? rules.value.rules : [],
+      channels: channels.ok ? channels.value.channels : [],
+      secrets: secrets.ok ? secrets.value.secrets.map((one) => one.name) : [],
+    })
+  }),
+)
+
 const done = (got: { ok: boolean; reason?: string }) =>
   got.ok ? JobPageMessage.Changed() : JobPageMessage.Failed({ reason: got.reason ?? "" })
 
-const SetJob = Command.make(
-  "job/SetJob",
-  { args: { name: Schema.String, enabled: Schema.Boolean } },
-  ({ name, enabled }) => Effect.promise(async () => done(await updateJob(name, { enabled }))),
+const Change = Command.make(
+  "job/Change",
+  { args: { name: Schema.String, change: Schema.Unknown } },
+  ({ name, change }) =>
+    Effect.promise(async () => done(await updateJob(name, change as JobChange))),
+)
+
+const Save = Command.make(
+  "job/Save",
+  { args: { name: Schema.String, change: Schema.Unknown } },
+  ({ name, change }) =>
+    Effect.promise(async () => {
+      const got = await updateJob(name, change as JobChange)
+      return got.ok
+        ? JobPageMessage.Saved({ job: got.value.job })
+        : JobPageMessage.Failed({ reason: got.reason })
+    }),
+)
+
+const Rename = Command.make(
+  "job/Rename",
+  { args: { name: Schema.String, change: Schema.Unknown } },
+  ({ name, change }) =>
+    Effect.promise(async () => {
+      const got = await updateJob(name, change as JobChange)
+      return got.ok
+        ? JobPageMessage.Renamed({ name: got.value.job.name })
+        : JobPageMessage.Failed({ reason: got.reason })
+    }),
 )
 
 const Run = Command.make(
@@ -165,10 +280,52 @@ const Copy = Command.make("job/Copy", { args: { text: Schema.String } }, ({ text
   }),
 )
 
+const AddAlert = Command.make(
+  "job/AddAlert",
+  { args: { job: Schema.NullOr(Schema.String), rule: AlertRule, channel: Schema.Number } },
+  ({ job, rule, channel }) =>
+    Effect.promise(async () => {
+      const got = await addAlertRule({
+        ...(job === null ? {} : { job }),
+        rule,
+        channel_ids: [channel],
+      })
+      return got.ok
+        ? JobPageMessage.ToggledAlertAdd()
+        : JobPageMessage.Failed({ reason: got.reason })
+    }),
+)
+
+const RemoveAlert = Command.make("job/RemoveAlert", { args: { id: Schema.String } }, ({ id }) =>
+  Effect.promise(async () => {
+    const got = await removeAlertRule(id)
+    return got.ok ? JobPageMessage.Changed() : JobPageMessage.Failed({ reason: got.reason })
+  }),
+)
+
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
+const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
 
 /** A webhook's whole address, on the server this page came from. */
 const hookUrl = (path: string) => `${globalThis.location?.origin ?? ""}${path}`
+
+const Draft = Schema.Struct({
+  code: Schema.String,
+  dependencies: Schema.Record(Schema.String, Schema.String),
+  secrets: Schema.Array(Schema.String),
+  input: Schema.String,
+})
+type Draft = typeof Draft.Type
+
+const draftOf = (job: JobView): Draft => ({
+  code: job.spec.code,
+  dependencies: { ...job.spec.dependencies },
+  secrets: [...(job.spec.settings?.secrets ?? [])],
+  input:
+    job.spec.settings?.input === undefined ? "" : JSON.stringify(job.spec.settings.input, null, 2),
+})
+
+const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b)
 
 const Model = Schema.Struct({
   job: Schema.NullOr(JobView),
@@ -177,7 +334,26 @@ const Model = Schema.Struct({
   inputOpen: Schema.Boolean,
   input: Schema.String,
   running: Schema.Boolean,
+  last: Schema.NullOr(Schema.Struct({ detail: RunDetail, log: Schema.String })),
+  rules: Schema.Array(JobAlertRule),
+  channels: Schema.Array(AlertChannel),
+  secretNames: Schema.Array(Schema.String),
+  // Code
+  draft: Schema.NullOr(Draft),
+  epoch: Schema.Number,
+  saving: Schema.Boolean,
+  testAfterSave: Schema.Boolean,
+  editorError: Schema.NullOr(Schema.String),
+  depName: Schema.String,
+  depVersion: Schema.String,
+  draftInput: Schema.String,
+  // Settings
+  name: Schema.String,
+  description: Schema.String,
+  oneAtATime: Schema.Boolean,
+  timeout: Schema.String,
   deleting: Schema.Boolean,
+  // Triggers
   adding: Schema.Boolean,
   addKind: AddKind,
   when: When,
@@ -188,13 +364,18 @@ const Model = Schema.Struct({
   event: EventName,
   matchKey: Schema.String,
   matchValue: Schema.String,
-  /** A webhook's key, shown once: as it is made or rotated. */
   key: Schema.NullOr(WebhookKey),
   copied: Schema.Boolean,
+  // Alerts
+  alertAdding: Schema.Boolean,
+  alertWhen: AlertWhen,
+  alertAmount: Schema.String,
+  alertChannel: Schema.NullOr(Schema.Number),
+  alertAny: Schema.Boolean,
 })
 type Model = typeof Model.Type
 
-/** What the add form makes, or why not. */
+/** What the add-trigger form makes, or why not. */
 const configOf = (model: Model): { readonly config: unknown } | { readonly error: string } => {
   if (model.addKind === "webhook") return { config: {} }
   if (model.addKind === "event") {
@@ -221,17 +402,46 @@ const configOf = (model: Model): { readonly config: unknown } | { readonly error
   return { config: { every_seconds: seconds } }
 }
 
+/** The settings a save keeps: what the job had, with the Code tab's secrets and input. */
+const settingsOf = (job: JobView, draft: Draft, input: unknown) => {
+  const { secrets: _secrets, input: _input, ...rest } = job.spec.settings ?? {}
+  return {
+    ...rest,
+    ...(draft.secrets.length > 0 ? { secrets: draft.secrets } : {}),
+    ...(input === undefined ? {} : { input }),
+  }
+}
+
 /** When a schedule fires next, in a line's middle: "fires tomorrow 03:00". */
 const firesAt = (now: number, at: number) =>
   `fires ${when(now, at).replace(/^(Today|Tomorrow|Yesterday)/, (word) => word.toLowerCase())}`
 
-/**
- * A job: its steps as they run (a parallel group side by side), what fires
- * it, the secrets it reads, and its last runs; Run now, on or off, edit, delete.
- */
+const ruleWords = (rule: AlertRule) =>
+  rule.when === "failed"
+    ? "a run fails"
+    : rule.when === "no_success"
+      ? `no success in ${rule.hours}h`
+      : `a run goes past ${rule.minutes}m`
+
+const statusTone = (status: string | null) =>
+  status === "failed"
+    ? "border-bad"
+    : status === "waiting" || status === "running"
+      ? "border-warn"
+      : status === "succeeded"
+        ? "border-good"
+        : "border-line"
+
+const editorMessage = (event: CodeEvent): JobPageMessage =>
+  event._tag === "Changed"
+    ? JobPageMessage.Edited({ code: event.code })
+    : event._tag === "Save"
+      ? JobPageMessage.ClickedSave()
+      : JobPageMessage.EditorRefused({ reason: event.reason })
+
 export const JobPage = Html.component({
   name: "JobPage",
-  props: Schema.Struct({ name: Schema.String, now: Schema.Number }),
+  props: Schema.Struct({ name: Schema.String, tab: Tab, now: Schema.Number }),
   model: Model,
   message: JobPageMessage,
   restore: false,
@@ -244,6 +454,22 @@ export const JobPage = Html.component({
       inputOpen: false,
       input: "",
       running: false,
+      last: null,
+      rules: [],
+      channels: [],
+      secretNames: [],
+      draft: null,
+      epoch: 0,
+      saving: false,
+      testAfterSave: false,
+      editorError: null,
+      depName: "",
+      depVersion: "",
+      draftInput: "",
+      name: "",
+      description: "",
+      oneAtATime: false,
+      timeout: "",
       deleting: false,
       adding: false,
       addKind: "schedule",
@@ -257,16 +483,64 @@ export const JobPage = Html.component({
       matchValue: "",
       key: null,
       copied: false,
-    }).run(Load.make({ name: $.props.name })),
+      alertAdding: false,
+      alertWhen: "failed",
+      alertAmount: "24",
+      alertChannel: null,
+      alertAny: false,
+    })
+      .run(Load.make({ name: $.props.name }))
+      .run(LoadExtras.make()),
   update: {
     Ticked: ($) => $.run(Load.make({ name: $.props.name })),
-    Loaded: ($, { job }) => $.evolve({ job, error: null }),
+    Loaded: ($, { job }) => {
+      // The drafts follow the job until the person changes one.
+      const fresh = draftOf(job)
+      const before = $.model.job === null ? null : draftOf($.model.job)
+      const keep =
+        $.model.draft !== null &&
+        before !== null &&
+        (!sameDraft($.model.draft, before) || $.model.draftInput !== before.input)
+      const first = $.model.job === null
+      const next = $.evolve({
+        job,
+        error: $.model.saving ? $.model.error : null,
+        draft: keep ? $.model.draft : fresh,
+        draftInput: keep ? $.model.draftInput : fresh.input,
+        epoch:
+          keep || ($.model.draft !== null && $.model.draft.code === fresh.code)
+            ? $.model.epoch
+            : $.model.epoch + 1,
+        ...(first
+          ? {
+              name: job.name,
+              description: job.description,
+              oneAtATime: job.spec.settings?.one_at_a_time === true,
+              timeout:
+                job.spec.settings?.timeout_seconds === undefined
+                  ? ""
+                  : String(job.spec.settings.timeout_seconds),
+            }
+          : {}),
+      })
+      const last = job.recent[0]
+      return last === undefined ? next : next.run(LoadLast.make({ run: last.id }))
+    },
+    LoadedLast: ($, { detail, log }) => $.evolve({ last: { detail, log } }),
+    LoadedExtras: ($, { rules, channels, secrets }) =>
+      $.evolve({
+        rules,
+        channels,
+        secretNames: secrets,
+        alertChannel: $.model.alertChannel ?? channels[0]?.id ?? null,
+      }),
     Gone: ($) => $.evolve({ gone: true }),
-    Failed: ($, { reason }) => $.evolve({ error: reason, running: false }),
-    Changed: ($) => $.run(Load.make({ name: $.props.name })),
+    Failed: ($, { reason }) =>
+      $.evolve({ error: reason, running: false, saving: false, testAfterSave: false }),
+    Changed: ($) => $.run(Load.make({ name: $.props.name })).run(LoadExtras.make()),
     ToggledJob: ($, { enabled }) =>
       $.evolve({ job: (job) => (job === null ? null : { ...job, enabled }) }).run(
-        SetJob.make({ name: $.props.name, enabled }),
+        Change.make({ name: $.props.name, change: { enabled } }),
       ),
     ClickedRun: ($) => {
       const read = inputOf($.model.inputOpen ? $.model.input : "")
@@ -279,10 +553,143 @@ export const JobPage = Html.component({
     Typed: ($, { field, value }) => $.evolve({ [field]: value } as Partial<Model>),
     Started: ($, { run }) => $.evolve({ running: false }).run(go(runRoute(run))),
     ClickedRetry: ($, { run }) => $.evolve({ error: null }).run(Retry.make({ run })),
+    // ---- Code
+    Edited: ($, { code }) =>
+      $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, code }) }),
+    EditorRefused: ($, { reason }) => $.evolve({ editorError: reason }),
+    ClickedSave: ($) => {
+      const job = $.model.job
+      const draft = $.model.draft
+      if (job === null || draft === null || $.model.saving) return $
+      const read = inputOf($.model.draftInput)
+      if ("error" in read) return $.evolve({ error: `Default input: ${read.error}` })
+      return $.evolve({ saving: true, error: null }).run(
+        Save.make({
+          name: job.name,
+          change: {
+            code: draft.code,
+            dependencies: draft.dependencies,
+            settings: settingsOf(job, draft, read.input),
+          },
+        }),
+      )
+    },
+    ClickedTest: ($) => {
+      const job = $.model.job
+      const draft = $.model.draft
+      if (job === null || draft === null) return $
+      const dirty =
+        !sameDraft({ ...draft, input: $.model.draftInput }, draftOf(job)) || job.build?.ok === false
+      if (!dirty) return $.evolve({ running: true }).run(Run.make({ name: job.name, input: null }))
+      const read = inputOf($.model.draftInput)
+      if ("error" in read) return $.evolve({ error: `Default input: ${read.error}` })
+      return $.evolve({ saving: true, testAfterSave: true, error: null }).run(
+        Save.make({
+          name: job.name,
+          change: {
+            code: draft.code,
+            dependencies: draft.dependencies,
+            settings: settingsOf(job, draft, read.input),
+          },
+        }),
+      )
+    },
+    ClickedRevert: ($) => {
+      const job = $.model.job
+      if (job === null) return $
+      const fresh = draftOf(job)
+      return $.evolve({ draft: fresh, draftInput: fresh.input, epoch: $.model.epoch + 1 })
+    },
+    Saved: ($, { job }) => {
+      const fresh = draftOf(job)
+      const built = job.build?.ok !== false
+      const next = $.evolve({
+        job,
+        saving: false,
+        draft: fresh,
+        draftInput: fresh.input,
+        testAfterSave: false,
+        error: built ? null : "It saved, but did not build: see Build.",
+      })
+      return $.model.testAfterSave && built
+        ? next.evolve({ running: true }).run(Run.make({ name: job.name, input: null }))
+        : next
+    },
+    AddedDep: ($) => {
+      const name = $.model.depName.trim()
+      if (name === "" || $.model.draft === null) return $
+      return $.evolve({
+        draft: {
+          ...$.model.draft,
+          dependencies: {
+            ...$.model.draft.dependencies,
+            [name]: $.model.depVersion.trim() || "latest",
+          },
+        },
+        depName: "",
+        depVersion: "",
+      })
+    },
+    RemovedDep: ($, { name }) => {
+      if ($.model.draft === null) return $
+      const { [name]: _gone, ...rest } = $.model.draft.dependencies
+      return $.evolve({ draft: { ...$.model.draft, dependencies: rest } })
+    },
+    SetDep: ($, { name, version }) =>
+      $.model.draft === null
+        ? $
+        : $.evolve({
+            draft: {
+              ...$.model.draft,
+              dependencies: { ...$.model.draft.dependencies, [name]: version },
+            },
+          }),
+    AddedSecret: ($, { name }) =>
+      $.model.draft === null || name === "" || $.model.draft.secrets.includes(name)
+        ? $
+        : $.evolve({ draft: { ...$.model.draft, secrets: [...$.model.draft.secrets, name] } }),
+    RemovedSecret: ($, { name }) =>
+      $.model.draft === null
+        ? $
+        : $.evolve({
+            draft: {
+              ...$.model.draft,
+              secrets: $.model.draft.secrets.filter((one) => one !== name),
+            },
+          }),
+    // ---- Settings
+    ToggledOneAtATime: ($) => $.evolve({ oneAtATime: (on) => !on }),
+    ClickedSaveSettings: ($) => {
+      const job = $.model.job
+      if (job === null) return $
+      const timeout = $.model.timeout.trim()
+      if (timeout !== "" && !(Number(timeout) >= 1))
+        return $.evolve({ error: "The timeout is seconds, 1 or more." })
+      const { one_at_a_time: _one, timeout_seconds: _timeout, ...rest } = job.spec.settings ?? {}
+      return $.evolve({ error: null }).run(
+        Rename.make({
+          name: job.name,
+          change: {
+            name: $.model.name.trim(),
+            description: $.model.description,
+            settings: {
+              ...rest,
+              ...($.model.oneAtATime ? { one_at_a_time: true } : {}),
+              ...(timeout === "" ? {} : { timeout_seconds: Number(timeout) }),
+            },
+          },
+        }),
+      )
+    },
+    Renamed: ($, { name }) =>
+      name === $.props.name
+        ? $.run(Load.make({ name }))
+        : $.run(replace(jobRoute(name, "settings"))),
     ClickedDelete: ($) => $.evolve({ deleting: true }),
     ClickedKeep: ($) => $.evolve({ deleting: false }),
     ConfirmedDelete: ($) => $.run(Delete.make({ name: $.props.name })),
     Deleted: ($) => $.run(go(jobsRoute())),
+    // ---- Triggers
     ToggledAdd: ($) => $.evolve({ adding: (open) => !open, error: null }),
     PickedAdd: ($, { kind }) => $.evolve({ addKind: kind }),
     PickedWhen: ($, { when }) => $.evolve({ when }),
@@ -302,6 +709,31 @@ export const JobPage = Html.component({
     ClickedCopy: ($, { text }) => $.run(Copy.make({ text })),
     Copied: ($) => $.evolve({ copied: true }),
     DismissedKey: ($) => $.evolve({ key: null, copied: false }),
+    // ---- Alerts
+    ToggledAlertAdd: ($) =>
+      $.evolve({ alertAdding: (open) => !open, error: null }).run(LoadExtras.make()),
+    PickedAlertWhen: ($, { when }) =>
+      $.evolve({ alertWhen: when, alertAmount: when === "longer_than" ? "15" : "24" }),
+    PickedAlertChannel: ($, { id }) => $.evolve({ alertChannel: id }),
+    ToggledAlertAny: ($) => $.evolve({ alertAny: (any) => !any }),
+    SubmittedAlert: ($) => {
+      const channel = $.model.alertChannel
+      if (channel === null)
+        return $.evolve({ error: "Add an alert channel in Settings › Notifications first." })
+      const amount = Number($.model.alertAmount)
+      if ($.model.alertWhen !== "failed" && !(amount >= 1))
+        return $.evolve({ error: "That is no amount." })
+      const rule: AlertRule =
+        $.model.alertWhen === "failed"
+          ? { when: "failed" }
+          : $.model.alertWhen === "no_success"
+            ? { when: "no_success", hours: amount }
+            : { when: "longer_than", minutes: amount }
+      return $.evolve({ error: null }).run(
+        AddAlert.make({ job: $.model.alertAny ? null : $.props.name, rule, channel }),
+      )
+    },
+    ClickedRemoveAlert: ($, { id }) => $.run(RemoveAlert.make({ id })),
   },
   subscriptions: () => [
     Subscription.make("job-page", "3 seconds", (every) =>
@@ -312,7 +744,7 @@ export const JobPage = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { name, now } = h.props
+    const { name, now, tab } = h.props
     const job = model.job
     const back = { href: href(jobsRoute()), label: "Jobs" }
     if (model.gone)
@@ -338,72 +770,647 @@ export const JobPage = Html.component({
             .class(bodyClass)
             .children(Problem(h, model.error), Skeleton(h, { label: "Loading the job…", rows: 4 })),
         )
-    const spec = specFrom(job.spec)
+    const last = job.recent[0]
+    const settings = job.spec.settings ?? {}
+    const draft = model.draft ?? draftOf(job)
+    const dirty =
+      model.draft !== null && !sameDraft({ ...draft, input: model.draftInput }, draftOf(job))
 
-    const card = (step: LeafStep, n: number) => {
-      const retries = typeof step.retries === "number" ? step.retries : 0
+    // ---- what every tab shares --------------------------------------------------
+
+    const tabs = Segmented(h, {
+      label: "Job",
+      hook: "job-tabs",
+      items: (
+        [
+          ["overview", "Overview"],
+          ["code", "Code"],
+          ["runs", "Runs"],
+          ["triggers", "Triggers"],
+          ["settings", "Settings"],
+        ] as const
+      ).map(([one, label]) => ({
+        label: one === "code" && dirty ? `${label} •` : label,
+        on: tab === one,
+        href: href(jobRoute(job.name, one)),
+      })),
+    })
+
+    const lastWords =
+      last === undefined
+        ? "never run"
+        : last.status === "failed"
+          ? `failed ${elapsed(Math.max(0, now - (last.ended_at ?? last.started_at)))} ago`
+          : last.status === "succeeded"
+            ? `ok ${elapsed(Math.max(0, now - (last.ended_at ?? last.started_at)))} ago`
+            : last.status
+
+    // ---- Overview -------------------------------------------------------------------
+
+    const shape = () => {
+      const steps = model.last?.detail.run.id === last?.id ? (model.last?.detail.steps ?? []) : []
+      const columns = shapeColumns(job.shape ?? [], steps)
+      if (columns.length === 0)
+        return h.p
+          .class("text-13 text-muted")
+          .children(
+            'Its script names no steps yet. A step("name", fn) shows here, and runs once a run however often the script replays.',
+          )
       return h.div
-        .key(step.name)
-        .class(
-          "job-step flex min-w-0 flex-1 flex-col gap-1 rounded-surface border border-line bg-fill px-3 py-2",
-        )
+        .class("job-shape flex flex-wrap items-center gap-y-3")
+        .attr("aria-label", "Its steps, in order; those side by side ran at once")
         .children(
-          h.div
-            .class("flex min-w-0 items-center gap-2")
-            .children(
-              h.span.class("font-mono text-11 tabular text-muted").children(String(n)),
-              h.span.class("truncate-1 text-13 font-medium text-strong").children(step.name),
+          ...columns.flatMap((column, index) => [
+            index > 0 &&
               h.span
-                .class("ml-auto flex-none")
-                .children(Tag(h, kindLabels[step.kind] ?? step.kind)),
-            ),
-          h.code
-            .class("truncate-1 font-mono text-12 text-muted")
-            .attr("title", stepLine(step))
-            .children(stepLine(step) || " "),
-          (retries > 0 || Array.isArray(step.secrets)) &&
+                .key(`arrow-${index}`)
+                .class("px-2 text-13 text-muted")
+                .attr("aria-hidden", "true")
+                .children("→"),
             h.div
-              .class("flex flex-wrap gap-2 text-11 text-muted")
+              .key(column.map((one) => one.key).join("|"))
+              .class(
+                cx(
+                  "flex flex-col gap-2",
+                  column.length > 1 && "rounded-surface border border-dashed border-faint p-2",
+                ),
+              )
               .children(
-                retries > 0 && h.span.children(`retries ${retries}`),
-                Array.isArray(step.secrets) &&
-                  h.span.children(`secrets ${(step.secrets as Array<string>).join(", ")}`),
+                ...column.map((node) =>
+                  h.div
+                    .key(node.key)
+                    .class(
+                      cx(
+                        "job-node flex min-w-0 flex-col gap-1 rounded-surface border bg-fill px-3 py-2",
+                        statusTone(node.status),
+                      ),
+                    )
+                    .attr("data-status", node.status ?? "none")
+                    .children(
+                      h.span
+                        .class("flex items-center gap-2")
+                        .children(
+                          node.status !== null && Mark(h, markOfStatus(node.status), false),
+                          h.span
+                            .class("truncate-1 text-13 font-medium text-strong")
+                            .children(node.name),
+                          kindWord(node.kind) !== "" && Tag(h, kindWord(node.kind)),
+                        ),
+                      (node.took !== null || node.tries > 1) &&
+                        h.span
+                          .class("font-mono text-11 tabular text-muted")
+                          .children(
+                            [
+                              node.took === null ? "" : took(node.took),
+                              node.tries > 1 ? `${node.tries} tries` : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · "),
+                          ),
+                    ),
+                ),
+                column.length > 1 &&
+                  h.span
+                    .class("font-label text-11 font-bold uppercase tracking-label text-muted")
+                    .children("side by side"),
               ),
+          ]),
         )
     }
-    let n = 0
-    const stepRows = spec.steps.map((step: Step, index) => {
-      const arrow =
-        index > 0 &&
-        h.div
-          .class("job-arrow pl-4 text-12 leading-none text-muted")
-          .attr("aria-hidden", "true")
-          .children("↓")
-      if (step.kind === "parallel")
-        return h.div
-          .key(step.name)
-          .class("flex flex-col gap-1")
-          .children(
-            arrow,
-            h.div
-              .class("job-parallel flex flex-col gap-1 rounded-surface border border-faint p-2")
-              .children(
-                h.span
-                  .class("font-label text-11 font-bold uppercase tracking-label text-muted")
-                  .children(`${step.name} · side by side`),
-                h.div
-                  .class("flex min-w-0 gap-2 max-md:flex-col")
-                  .children(step.steps.map((one) => card(one, ++n))),
-              ),
+
+    const triggerSummary = () =>
+      job.triggers.length === 0
+        ? h.p.class("text-13 text-muted").children("Runs only by hand.")
+        : h.div.class("flex flex-col gap-2").children(
+            job.triggers.map((trigger) =>
+              h.div
+                .key(trigger.id)
+                .class("flex min-w-0 flex-col", !trigger.enabled && "text-muted")
+                .children(
+                  h.span.class("truncate-1 text-13 text-ink").children(triggerLine(trigger)),
+                  trigger.kind === "schedule" &&
+                    trigger.next_fire !== null &&
+                    trigger.enabled &&
+                    h.span.class("text-12 text-muted").children(firesAt(now, trigger.next_fire)),
+                  trigger.kind === "webhook" &&
+                    h.code
+                      .class("truncate-1 font-mono text-12 text-muted")
+                      .children(`POST /hooks/jobs/${trigger.id}`),
+                ),
+            ),
           )
-      return h.div.key(step.name).class("flex flex-col gap-1").children(arrow, card(step, ++n))
-    })
+
+    const deps = dependenciesOf(job)
+    const depsSummary = () =>
+      deps.length === 0
+        ? h.p.class("text-13 text-muted").children("Only Bun and lasso/jobs.")
+        : h.div.class("flex flex-col gap-1").children(
+            deps.map((one) =>
+              h.div
+                .key(one.name)
+                .class("flex min-w-0 items-baseline gap-2 text-12")
+                .children(
+                  h.code.class("truncate-1 font-mono text-ink").children(one.name),
+                  h.span
+                    .class("ml-auto flex-none font-mono tabular text-muted")
+                    .children(one.resolved ?? one.wanted ?? "—"),
+                ),
+            ),
+          )
+
+    const rules = model.rules.filter((one) => one.job_id === null || one.job_id === job.id)
+    const channelName = (id: number) =>
+      model.channels.find((one) => one.id === id)?.name ?? `#${id}`
+    const alertsPanel = () =>
+      Panel(
+        h,
+        {
+          title: "Alerts",
+          hook: "job-alerts",
+          actions: [
+            !model.alertAdding &&
+              Button(h, { kind: "link", label: "Add", hook: "alert-add-open" }).on(
+                "click",
+                JobPageMessage.ToggledAlertAdd(),
+              ),
+          ],
+        },
+        rules.length === 0 && !model.alertAdding
+          ? h.p
+              .class("text-13 text-muted")
+              .children("None. A rule sends to an alert channel when a run fails, is late or slow.")
+          : h.div.class("flex flex-col gap-1").children(
+              rules.map((one) =>
+                h.div
+                  .key(one.id)
+                  .class("flex min-w-0 items-baseline gap-2 text-12")
+                  .children(
+                    h.span
+                      .class("min-w-0 flex-1 truncate-1 text-ink")
+                      .children(
+                        `${one.job_id === null ? "Any job: " : ""}${ruleWords(one.rule)} → ${one.channel_ids.map(channelName).join(", ")}`,
+                      ),
+                    Button(h, { kind: "link", label: "Remove" }).on(
+                      "click",
+                      JobPageMessage.ClickedRemoveAlert({ id: one.id }),
+                    ),
+                  ),
+              ),
+            ),
+        model.alertAdding &&
+          h.form
+            .class("flex flex-col gap-2 border-t border-line pt-3")
+            .attr("novalidate", "")
+            .on("submit", JobPageMessage.SubmittedAlert(), { preventDefault: true })
+            .children(
+              h.select
+                .class(fieldClass())
+                .attr("aria-label", "When")
+                .value(model.alertWhen)
+                .on("change", ({ value }) =>
+                  JobPageMessage.PickedAlertWhen({ when: value as typeof AlertWhen.Type }),
+                )
+                .children(
+                  h.option.key("failed").attr("value", "failed").children("A run fails"),
+                  h.option
+                    .key("no_success")
+                    .attr("value", "no_success")
+                    .children("No success in some hours"),
+                  h.option
+                    .key("longer_than")
+                    .attr("value", "longer_than")
+                    .children("A run takes longer than"),
+                ),
+              model.alertWhen !== "failed" &&
+                h.div.class("flex items-center gap-2").children(
+                  h.input
+                    .class(fieldClass("max-w-trunc font-mono"))
+                    .attr("inputmode", "numeric")
+                    .attr("aria-label", model.alertWhen === "no_success" ? "Hours" : "Minutes")
+                    .value(model.alertAmount)
+                    .on("input", ({ value }) =>
+                      JobPageMessage.Typed({ field: "alertAmount", value }),
+                    ),
+                  h.span
+                    .class("text-12 text-muted")
+                    .children(model.alertWhen === "no_success" ? "hours" : "minutes"),
+                ),
+              model.channels.length === 0
+                ? h.a
+                    .class("text-12 text-accent")
+                    .attr("href", href(settingsRoute("notifications")))
+                    .children("Add an alert channel in Settings › Notifications")
+                : h.select
+                    .class(fieldClass())
+                    .attr("aria-label", "Send to")
+                    .value(String(model.alertChannel ?? ""))
+                    .on("change", ({ value }) =>
+                      JobPageMessage.PickedAlertChannel({ id: Number(value) }),
+                    )
+                    .children(
+                      ...model.channels.map((one) =>
+                        h.option
+                          .key(String(one.id))
+                          .attr("value", String(one.id))
+                          .children(`${one.name} (${one.kind})`),
+                      ),
+                    ),
+              h.label.class("flex items-center gap-2 text-12 text-ink").children(
+                h.input
+                  .attr("type", "checkbox")
+                  .attr("checked", model.alertAny ? "" : undefined)
+                  .on("change", JobPageMessage.ToggledAlertAny()),
+                "For every job, not only this one",
+              ),
+              h.div
+                .class("flex gap-2")
+                .children(
+                  Button(h, { kind: "primary", type: "submit", label: "Add rule" }),
+                  Button(h, { kind: "quiet", label: "Cancel" }).on(
+                    "click",
+                    JobPageMessage.ToggledAlertAdd(),
+                  ),
+                ),
+            ),
+      )
+
+    const logTail = () => {
+      const detail = model.last
+      if (last === undefined) return h.p.class("text-13 text-muted").children("Never run.")
+      if (detail === null || detail.detail.run.id !== last.id)
+        return Skeleton(h, { label: "Loading its last run…", rows: 2 })
+      const text = detail.log.trimEnd().split("\n").slice(-14).join("\n")
+      return h.div
+        .class("flex flex-col gap-2")
+        .children(
+          h.div
+            .class("flex items-center gap-2")
+            .children(RunLine(h, detail.detail.run, now, { showJob: false })),
+          text.trim() === ""
+            ? h.p.class("text-12 text-muted").children("It printed nothing.")
+            : h.pre
+                .class(
+                  "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
+                )
+                .children(text),
+        )
+    }
+
+    const overview = () =>
+      h.div.class("flex min-w-0 gap-4 max-lg:flex-col").children(
+        h.div.class("flex min-w-0 flex-1 flex-col gap-4").children(
+          Panel(
+            h,
+            {
+              title: "Shape",
+              description:
+                last === undefined
+                  ? "From its script"
+                  : "From its script; colours and times from its last run",
+              hook: "job-shape-panel",
+            },
+            shape(),
+          ),
+          Panel(
+            h,
+            {
+              title: "Last run",
+              hook: "job-last",
+              actions: [
+                last !== undefined &&
+                  ButtonLink(h, href(runRoute(last.id)), { kind: "link", label: "Open" }),
+                last?.status === "failed" &&
+                  Button(h, { kind: "link", label: "Retry" }).on(
+                    "click",
+                    JobPageMessage.ClickedRetry({ run: last.id }),
+                  ),
+              ],
+            },
+            logTail(),
+          ),
+          Panel(
+            h,
+            {
+              title: "Recent",
+              hook: "job-recent",
+              flush: true,
+              actions: [
+                ButtonLink(h, href(jobRoute(job.name, "runs")), {
+                  kind: "link",
+                  label: "All runs",
+                }),
+              ],
+            },
+            job.recent.length === 0
+              ? h.p.class("p-panel text-13 text-muted").children("Never run.")
+              : h.div
+                  .class("flex flex-col")
+                  .children(job.recent.map((run) => RunLine(h, run, now, { showJob: false }))),
+          ),
+        ),
+        h.div
+          .class("job-side flex w-field max-w-full flex-none flex-col gap-4 max-lg:w-full")
+          .children(
+            Panel(
+              h,
+              {
+                title: "Triggers",
+                hook: "job-triggers-summary",
+                actions: [
+                  ButtonLink(h, href(jobRoute(job.name, "triggers")), {
+                    kind: "link",
+                    label: "Change",
+                  }),
+                ],
+              },
+              triggerSummary(),
+            ),
+            Panel(
+              h,
+              { title: "Secrets", hook: "job-secrets" },
+              (settings.secrets ?? []).length === 0
+                ? h.p.class("text-13 text-muted").children("None.")
+                : h.div.class("flex flex-wrap gap-2").children(
+                    (settings.secrets ?? []).map((one) =>
+                      h.code
+                        .key(one)
+                        .class(
+                          "font-mono text-12",
+                          model.secretNames.length > 0 && !model.secretNames.includes(one)
+                            ? "text-bad"
+                            : "text-strong",
+                        )
+                        .attr(
+                          "title",
+                          model.secretNames.length > 0 && !model.secretNames.includes(one)
+                            ? "Not in Settings › Secrets: a run fails until it is"
+                            : undefined,
+                        )
+                        .children(one),
+                    ),
+                  ),
+            ),
+            Panel(
+              h,
+              {
+                title: "Packages",
+                hook: "job-deps",
+                actions: [
+                  ButtonLink(h, href(jobRoute(job.name, "code")), {
+                    kind: "link",
+                    label: "Change",
+                  }),
+                ],
+              },
+              job.build?.ok === false &&
+                h.p.class("text-12 text-bad").children("Its last save did not build: see Code."),
+              depsSummary(),
+            ),
+            alertsPanel(),
+            Panel(
+              h,
+              { title: "Limits", hook: "job-limits" },
+              h.p
+                .class("text-13 text-ink")
+                .children(
+                  [
+                    settings.one_at_a_time ? "One run at a time" : "Runs side by side",
+                    settings.timeout_seconds === undefined
+                      ? "no timeout"
+                      : `timeout ${elapsed(settings.timeout_seconds * 1000)}`,
+                    `revision ${job.revision}`,
+                  ].join(" · "),
+                ),
+              h.p
+                .class("text-12 text-muted")
+                .children(
+                  `Runs on this machine as lasso's user · made by ${job.owner_kind === "person" ? "you" : `${job.owner_kind} ${job.owner}`}.`,
+                ),
+            ),
+          ),
+      )
+
+    // ---- Code ------------------------------------------------------------------------
+
+    const codeTab = () => {
+      const named = draft.dependencies
+      const imported = (job.imports ?? []).filter((one) => !(one in named))
+      const resolved = job.build?.resolved ?? {}
+      const unusedSecrets = model.secretNames.filter((one) => !draft.secrets.includes(one))
+      const side = h.div
+        .class("job-code-side flex w-field max-w-full flex-none flex-col gap-4 max-lg:w-full")
+        .children(
+          Panel(
+            h,
+            {
+              title: "Packages",
+              description: "From its imports, pinned as it saves",
+              hook: "code-deps",
+            },
+            h.div.class("flex flex-col gap-2").children(
+              ...Object.entries(named).map(([dep, version]) =>
+                h.div
+                  .key(dep)
+                  .class("flex min-w-0 items-center gap-2")
+                  .children(
+                    h.code
+                      .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-ink")
+                      .children(dep),
+                    h.input
+                      .class(fieldClass("max-w-trunc font-mono text-12"))
+                      .attr("aria-label", `${dep}'s version`)
+                      .value(version)
+                      .on("change", ({ value }) =>
+                        JobPageMessage.SetDep({ name: dep, version: value }),
+                      ),
+                    resolved[dep] !== undefined &&
+                      h.span
+                        .class("flex-none font-mono text-11 tabular text-muted")
+                        .children(resolved[dep]),
+                    Button(h, { kind: "link", label: "✕", ariaLabel: `Remove ${dep}` }).on(
+                      "click",
+                      JobPageMessage.RemovedDep({ name: dep }),
+                    ),
+                  ),
+              ),
+              ...imported.map((dep) =>
+                h.div
+                  .key(`import-${dep}`)
+                  .class("flex min-w-0 items-center gap-2")
+                  .children(
+                    h.code
+                      .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-ink")
+                      .children(dep),
+                    h.span
+                      .class("flex-none font-mono text-11 tabular text-muted")
+                      .children(resolved[dep] ?? "latest, at save"),
+                    Button(h, { kind: "link", label: "Pin" }).on(
+                      "click",
+                      JobPageMessage.SetDep({
+                        name: dep,
+                        version: resolved[dep] ? `^${resolved[dep]}` : "latest",
+                      }),
+                    ),
+                  ),
+              ),
+              h.form
+                .class("flex items-center gap-2")
+                .attr("novalidate", "")
+                .on("submit", JobPageMessage.AddedDep(), { preventDefault: true })
+                .children(
+                  h.input
+                    .class(fieldClass("min-w-0 flex-1 font-mono text-12"))
+                    .attr("aria-label", "Package")
+                    .attr("placeholder", "a package")
+                    .value(model.depName)
+                    .on("input", ({ value }) => JobPageMessage.Typed({ field: "depName", value })),
+                  h.input
+                    .class(fieldClass("max-w-trunc font-mono text-12"))
+                    .attr("aria-label", "Version")
+                    .attr("placeholder", "version")
+                    .value(model.depVersion)
+                    .on("input", ({ value }) =>
+                      JobPageMessage.Typed({ field: "depVersion", value }),
+                    ),
+                  Button(h, { kind: "quiet", type: "submit", label: "Add" }),
+                ),
+            ),
+          ),
+          Panel(
+            h,
+            {
+              title: "Secrets",
+              description: "secrets.NAME in the script; cut from every log",
+              hook: "code-secrets",
+            },
+            h.div.class("flex flex-col gap-2").children(
+              draft.secrets.length === 0
+                ? h.p.class("text-12 text-muted").children("None.")
+                : h.div.class("flex flex-wrap gap-2").children(
+                    draft.secrets.map((one) =>
+                      h.span
+                        .key(one)
+                        .class(
+                          "inline-flex items-center gap-1 rounded-chip border border-line px-2 py-1 font-mono text-12 text-strong",
+                        )
+                        .children(
+                          one,
+                          h.button
+                            .class("text-muted hover:text-strong")
+                            .attr("type", "button")
+                            .attr("aria-label", `Stop reading ${one}`)
+                            .on("click", JobPageMessage.RemovedSecret({ name: one }))
+                            .children("×"),
+                        ),
+                    ),
+                  ),
+              unusedSecrets.length > 0 &&
+                h.select
+                  .class(fieldClass("font-mono text-12"))
+                  .attr("aria-label", "Add a secret")
+                  .value("")
+                  .on("change", ({ value }) => JobPageMessage.AddedSecret({ name: value }))
+                  .children(
+                    h.option.key("").attr("value", "").children("+ a secret"),
+                    ...unusedSecrets.map((one) =>
+                      h.option.key(one).attr("value", one).children(one),
+                    ),
+                  ),
+              h.a
+                .class(
+                  "text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent",
+                )
+                .attr("href", href(settingsRoute("secrets")))
+                .children("Settings › Secrets"),
+            ),
+          ),
+          Panel(
+            h,
+            {
+              title: "Default input",
+              description: "What a run gets when none is given",
+              hook: "code-input",
+            },
+            h.textarea
+              .class(areaClass("font-mono text-12"))
+              .attr("rows", "4")
+              .attr("aria-label", "Default input, as JSON")
+              .attr("placeholder", '{"bucket": "backups"}')
+              .value(model.draftInput)
+              .on("input", ({ value }) => JobPageMessage.Typed({ field: "draftInput", value })),
+          ),
+          Panel(
+            h,
+            { title: "Build", hook: "code-build" },
+            job.build === null || job.build === undefined
+              ? h.p.class("text-12 text-muted").children("Not built yet: a save builds it.")
+              : job.build.ok
+                ? h.p
+                    .class("text-12 text-good")
+                    .children(
+                      `Revision ${job.revision} built ${elapsed(Math.max(0, now - job.build.at))} ago.`,
+                    )
+                : h.pre
+                    .class(
+                      "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-bad",
+                    )
+                    .attr("role", "alert")
+                    .children(job.build.error ?? "It did not build."),
+          ),
+        )
+      return h.div.class("flex min-w-0 flex-col gap-3").children(
+        h.div.class("flex flex-wrap items-center gap-2").children(
+          h.code.class("font-mono text-13 text-strong").children("main.ts"),
+          h.span
+            .class("text-12", dirty ? "text-warn" : "text-muted")
+            .children(dirty ? "changed, not saved" : `revision ${job.revision} · saved`),
+          h.span.class("flex-1"),
+          dirty &&
+            Button(h, { kind: "quiet", label: "Revert", hook: "code-revert" }).on(
+              "click",
+              JobPageMessage.ClickedRevert(),
+            ),
+          Button(h, {
+            kind: dirty ? "primary" : "secondary",
+            label: model.saving && !model.testAfterSave ? "Saving…" : "Save",
+            pending: model.saving && !model.testAfterSave,
+            hook: "code-save",
+          }).on("click", JobPageMessage.ClickedSave()),
+          Button(h, {
+            kind: "secondary",
+            label: model.testAfterSave || model.running ? "Starting…" : "Test run",
+            icon: "start",
+            pending: model.testAfterSave || model.running,
+            hook: "code-test",
+          }).on("click", JobPageMessage.ClickedTest()),
+        ),
+        model.editorError !== null && Problem(h, model.editorError),
+        h.div.class("flex min-w-0 gap-4 max-lg:flex-col").children(
+          h.div
+            .key("editor")
+            .class(
+              "job-editor h-editor min-w-0 flex-1 overflow-hidden rounded-surface border border-line bg-fill text-ink",
+            )
+            .onMount(
+              CodeEditor({ code: draft.code, epoch: model.epoch }).pipe(Mount.map(editorMessage)),
+            ),
+          side,
+        ),
+        h.p
+          .class("text-12 text-muted")
+          .children(
+            '⌘S saves: a new revision, its packages installed and pinned. step("name", fn) runs once a run; sleep, waitFor, bot, agent, run and map come from lasso/jobs; Bun\'s $ runs commands.',
+          ),
+      )
+    }
+
+    // ---- Triggers --------------------------------------------------------------------
 
     const triggerRow = (trigger: Trigger) =>
       h.div
         .key(trigger.id)
         .class(
-          "job-trigger flex flex-col gap-1 border-b border-line py-2 last:border-b-0",
+          "job-trigger flex flex-col gap-1 border-b border-line py-3 last:border-b-0",
           !trigger.enabled && "text-muted",
         )
         .children(
@@ -446,6 +1453,10 @@ export const JobPage = Html.component({
           h.div
             .class("flex gap-3")
             .children(
+              trigger.last_fired !== null &&
+                h.span
+                  .class("text-12 text-muted")
+                  .children(`last fired ${elapsed(Math.max(0, now - trigger.last_fired))} ago`),
               Button(h, { kind: "link", label: "Remove", hook: "trigger-remove" }).on(
                 "click",
                 JobPageMessage.ClickedRemoveTrigger({ id: trigger.id }),
@@ -471,23 +1482,17 @@ export const JobPage = Html.component({
             h.div.class("flex flex-col gap-2").children(
               Segmented(h, {
                 label: "When",
-                items: [
-                  {
-                    label: "Cron",
-                    on: model.when === "cron",
-                    message: JobPageMessage.PickedWhen({ when: "cron" }),
-                  },
-                  {
-                    label: "Once",
-                    on: model.when === "once",
-                    message: JobPageMessage.PickedWhen({ when: "once" }),
-                  },
-                  {
-                    label: "Every",
-                    on: model.when === "every",
-                    message: JobPageMessage.PickedWhen({ when: "every" }),
-                  },
-                ],
+                items: (
+                  [
+                    ["cron", "Cron"],
+                    ["once", "Once"],
+                    ["every", "Every"],
+                  ] as const
+                ).map(([one, label]) => ({
+                  label,
+                  on: model.when === one,
+                  message: JobPageMessage.PickedWhen({ when: one }),
+                })),
               }),
               model.when === "cron" && [
                 h.input
@@ -554,10 +1559,6 @@ export const JobPage = Html.component({
                     .attr("value", "agent_idle")
                     .children("An agent finishes"),
                   h.option.key("run_ended").attr("value", "run_ended").children("A job's run ends"),
-                  h.option
-                    .key("bot_message")
-                    .attr("value", "bot_message")
-                    .children("A bot gets a message"),
                 ),
               h.div.class("flex gap-2").children(
                 h.select
@@ -566,7 +1567,7 @@ export const JobPage = Html.component({
                   .value(model.matchKey)
                   .on("change", ({ value }) => JobPageMessage.Typed({ field: "matchKey", value }))
                   .children(
-                    ...["repo", "title", "job", "status", "bot"].map((key) =>
+                    ...["repo", "title", "job", "status"].map((key) =>
                       h.option.key(key).attr("value", key).children(key),
                     ),
                   ),
@@ -618,69 +1619,119 @@ export const JobPage = Html.component({
             ),
         )
 
-    const secrets = job.secrets ?? []
-    const side = h.div
-      .class("job-side flex w-field max-w-full flex-none flex-col gap-4 max-lg:w-full")
-      .children(
+    const triggersTab = () =>
+      Panel(
+        h,
+        {
+          title: "Triggers",
+          hook: "job-triggers",
+          description: "What starts a run besides you",
+          actions: [
+            !model.adding &&
+              Button(h, { kind: "link", label: "Add", hook: "trigger-add-open" }).on(
+                "click",
+                JobPageMessage.ToggledAdd(),
+              ),
+          ],
+        },
+        keyNotice(),
+        job.triggers.length === 0 && !model.adding
+          ? h.p
+              .class("text-13 text-muted")
+              .children("Runs only by hand. Add a schedule, a webhook or an event.")
+          : h.div.class("flex flex-col").children(job.triggers.map(triggerRow)),
+        model.adding && addForm(),
+      )
+
+    // ---- Settings --------------------------------------------------------------------
+
+    const settingsTab = () =>
+      PanelStack(
+        h,
         Panel(
           h,
-          {
-            title: "Triggers",
-            hook: "job-triggers",
-            actions: [
-              !model.adding &&
-                Button(h, { kind: "link", label: "Add", hook: "trigger-add-open" }).on(
-                  "click",
-                  JobPageMessage.ToggledAdd(),
-                ),
-            ],
-          },
-          keyNotice(),
-          job.triggers.length === 0 && !model.adding
-            ? h.p
-                .class("text-13 text-muted")
-                .children("Runs only by hand. Add a schedule, a webhook or an event.")
-            : h.div.class("flex flex-col").children(job.triggers.map(triggerRow)),
-          model.adding && addForm(),
+          { title: "Job", hook: "job-settings" },
+          h.form
+            .class("flex max-w-prose flex-col gap-3")
+            .attr("novalidate", "")
+            .on("submit", JobPageMessage.ClickedSaveSettings(), { preventDefault: true })
+            .children(
+              h.label.class("flex flex-col gap-1 text-12 text-muted").children(
+                "Name",
+                h.input
+                  .class(fieldClass("font-mono"))
+                  .attr("aria-label", "Name")
+                  .value(model.name)
+                  .on("input", ({ value }) => JobPageMessage.Typed({ field: "name", value })),
+              ),
+              h.label.class("flex flex-col gap-1 text-12 text-muted").children(
+                "What it does",
+                h.input
+                  .class(fieldClass())
+                  .attr("aria-label", "What it does")
+                  .value(model.description)
+                  .on("input", ({ value }) =>
+                    JobPageMessage.Typed({ field: "description", value }),
+                  ),
+              ),
+              h.label.class("flex items-center gap-2 text-13 text-ink").children(
+                SwitchBare(h, {
+                  on: model.oneAtATime,
+                  label: "One run at a time",
+                  message: JobPageMessage.ToggledOneAtATime(),
+                }),
+                "One run at a time: a run is refused while another goes",
+              ),
+              h.label.class("flex flex-col gap-1 text-12 text-muted").children(
+                "Timeout, in seconds (a run with its waits)",
+                h.input
+                  .class(fieldClass("max-w-trunc font-mono"))
+                  .attr("inputmode", "numeric")
+                  .attr("aria-label", "Timeout, in seconds")
+                  .attr("placeholder", "none")
+                  .value(model.timeout)
+                  .on("input", ({ value }) => JobPageMessage.Typed({ field: "timeout", value })),
+              ),
+              h.div.class("flex gap-2").children(
+                Button(h, {
+                  kind: "primary",
+                  type: "submit",
+                  label: "Save",
+                  hook: "settings-save",
+                }),
+              ),
+            ),
         ),
         Panel(
           h,
-          { title: "Secrets used", hook: "job-secrets" },
-          secrets.length === 0
-            ? h.p.class("text-13 text-muted").children("None.")
-            : h.div
-                .class("flex flex-wrap gap-2")
+          { title: "Delete", hook: "job-delete" },
+          model.deleting
+            ? h.div
+                .class("flex flex-wrap items-center gap-2")
                 .children(
-                  secrets.map((one) =>
-                    h.code.key(one).class("font-mono text-12 text-strong").children(one),
+                  h.span
+                    .class("text-13 text-ink")
+                    .children(`Delete ${job.name}, its triggers and its runs' history?`),
+                  Button(h, { kind: "danger", label: "Delete", hook: "job-delete-confirm" }).on(
+                    "click",
+                    JobPageMessage.ConfirmedDelete(),
+                  ),
+                  Button(h, { kind: "quiet", label: "Keep" }).on(
+                    "click",
+                    JobPageMessage.ClickedKeep(),
+                  ),
+                )
+            : h.div
+                .class("flex items-center gap-3")
+                .children(
+                  h.span
+                    .class("text-13 text-muted")
+                    .children("Its triggers and its runs' history go with it."),
+                  Button(h, { kind: "danger", label: "Delete job…" }).on(
+                    "click",
+                    JobPageMessage.ClickedDelete(),
                   ),
                 ),
-          h.a
-            .class(
-              "text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent",
-            )
-            .attr("href", href(settingsRoute("secrets")))
-            .children("Settings › Secrets"),
-        ),
-        Panel(
-          h,
-          { title: "Limits", hook: "job-limits" },
-          h.p
-            .class("text-13 text-ink")
-            .children(
-              [
-                spec.one_at_a_time ? "One run at a time" : "Runs side by side",
-                spec.timeout_seconds === undefined
-                  ? "no timeout"
-                  : `timeout ${elapsed(spec.timeout_seconds * 1000)}`,
-                `revision ${job.revision}`,
-              ].join(" · "),
-            ),
-          h.p
-            .class("text-12 text-muted")
-            .children(
-              `Made by ${job.owner_kind === "person" ? "you" : `${job.owner_kind} ${job.owner}`}.`,
-            ),
         ),
       )
 
@@ -688,7 +1739,7 @@ export const JobPage = Html.component({
       Bar(h, {
         title: job.name,
         back,
-        meta: [job.enabled ? "on" : "off", `${leavesOf(spec).length} steps`],
+        meta: [job.enabled ? lastWords : "off", `rev ${job.revision}`],
         controls: [
           SwitchBare(h, {
             on: job.enabled,
@@ -707,12 +1758,16 @@ export const JobPage = Html.component({
             pending: model.running,
             hook: "job-run-now",
           }).on("click", JobPageMessage.ClickedRun()),
-          ButtonLink(h, href(jobEditRoute(job.name)), { label: "Edit", hook: "job-edit" }),
         ],
       }),
       h.div.class(bodyClass).children(
-        job.description !== "" &&
-          h.p.class("max-w-prose text-13 text-ink").children(job.description),
+        h.div
+          .class("flex flex-wrap items-center gap-3")
+          .children(
+            tabs,
+            job.description !== "" &&
+              h.p.class("min-w-0 flex-1 truncate-1 text-13 text-muted").children(job.description),
+          ),
         Problem(h, model.error),
         model.inputOpen &&
           h.div.class("flex flex-col gap-2").children(
@@ -720,86 +1775,22 @@ export const JobPage = Html.component({
               .class(areaClass("font-mono"))
               .attr("rows", "4")
               .attr("aria-label", "The run's input, as JSON")
-              .attr("placeholder", '{"branch": "main"}')
+              .attr("placeholder", pretty(settings.input) || '{"branch": "main"}')
               .value(model.input)
               .on("input", ({ value }) => JobPageMessage.Typed({ field: "input", value })),
             h.span
               .class("text-12 text-muted")
-              .children("Its steps read it as {{input}} and {{input.field}}."),
+              .children("The script gets it as input; blank runs it with its default input."),
           ),
-        h.div.class("flex min-w-0 gap-4 max-lg:flex-col").children(
-          h.div.class("flex min-w-0 flex-1 flex-col gap-4").children(
-            Panel(
-              h,
-              { title: "Steps", hook: "job-steps" },
-              stepRows.length === 0
-                ? h.p.class("text-13 text-muted").children("No steps.")
-                : h.div.class("flex flex-col gap-1").children(stepRows),
-            ),
-            Panel(
-              h,
-              {
-                title: "Recent runs",
-                hook: "job-runs",
-                flush: true,
-                actions: [
-                  ButtonLink(h, href(jobsRoute("runs")), { kind: "link", label: "All runs" }),
-                ],
-              },
-              job.recent.length === 0
-                ? h.p.class("p-panel text-13 text-muted").children("Never run.")
-                : h.div.class("flex flex-col").children(
-                    job.recent.map((run) =>
-                      RunLine(h, run, now, {
-                        showJob: false,
-                        actions: [
-                          run.status === "failed" &&
-                            Button(h, { kind: "link", label: "Retry" }).on(
-                              "click",
-                              JobPageMessage.ClickedRetry({ run: run.id }),
-                            ),
-                        ],
-                      }),
-                    ),
-                  ),
-            ),
-          ),
-          side,
-        ),
-        PanelStack(
-          h,
-          Panel(
-            h,
-            { title: "Delete", hook: "job-delete" },
-            model.deleting
-              ? h.div
-                  .class("flex flex-wrap items-center gap-2")
-                  .children(
-                    h.span
-                      .class("text-13 text-ink")
-                      .children(`Delete ${job.name}, its triggers and its runs' history?`),
-                    Button(h, { kind: "danger", label: "Delete", hook: "job-delete-confirm" }).on(
-                      "click",
-                      JobPageMessage.ConfirmedDelete(),
-                    ),
-                    Button(h, { kind: "quiet", label: "Keep" }).on(
-                      "click",
-                      JobPageMessage.ClickedKeep(),
-                    ),
-                  )
-              : h.div
-                  .class("flex items-center gap-3")
-                  .children(
-                    h.span
-                      .class("text-13 text-muted")
-                      .children("Its triggers and its runs' history go with it."),
-                    Button(h, { kind: "danger", label: "Delete job…" }).on(
-                      "click",
-                      JobPageMessage.ClickedDelete(),
-                    ),
-                  ),
-          ),
-        ),
+        tab === "overview"
+          ? overview()
+          : tab === "code"
+            ? codeTab()
+            : tab === "runs"
+              ? RunsList(h, { key: `runs:${job.name}`, props: { job: job.name, now, jobs: [] } })
+              : tab === "triggers"
+                ? triggersTab()
+                : settingsTab(),
       ),
     )
   },

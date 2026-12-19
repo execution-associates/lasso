@@ -288,7 +288,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
     await call("done", { output: output ?? null })
     process.exit(0)
   } catch (error) {
-    const message = error instanceof Error ? (error.stack ?? error.message) : String(error)
+    // The run's error is the message; the step that threw keeps its stack.
+    const message = error instanceof Error ? error.message : String(error)
     await call("fail", { error: message }).catch(() => undefined)
     process.exit(1)
   }

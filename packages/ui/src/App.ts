@@ -240,7 +240,7 @@ import { Creator, SaveDraft } from "./now/Creator.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
 import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
-import { JobEditor } from "./jobs/JobEditor.ts"
+import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex } from "./jobs/JobsIndex.ts"
 import { LoadJobRuns } from "./jobs/live.ts"
@@ -5752,13 +5752,10 @@ export const App = Html.component({
         case "job":
           return JobPage(h, {
             key: `job:${place.name}`,
-            props: { name: place.name, now: model.now },
+            props: { name: place.name, tab: place.tab, now: model.now },
           })
-        case "jobEdit":
-          return JobEditor(h, {
-            key: `job-edit:${place.name ?? ""}`,
-            props: { name: place.name ?? "" },
-          })
+        case "jobNew":
+          return JobNew(h, { key: `job-new:${place.starter}`, props: { starter: place.starter } })
         case "run":
           return RunPage(h, { key: `run:${place.id}`, props: { id: place.id, now: model.now } })
         case "plan":

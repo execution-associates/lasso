@@ -41,9 +41,6 @@ import {
   botsRoute,
   href,
   nowRoute,
-  docsRoute,
-  planRoute,
-  inPlan,
   inJobs,
   jobsRoute,
   runRoute,
@@ -58,7 +55,7 @@ import { BotPicture } from "../ui/BotPicture.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { List, type Movable, Row, rowFoldClass } from "../ui/Row.ts"
-import { areaOfRepo, planCount } from "../plan/lens.ts"
+import { areaOfRepo } from "../plan/lens.ts"
 import type { Mark as HealthMark } from "@lasso/protocol"
 
 /** Where a list of rows sits: the rail's 8px inset, or a page's padding. */
@@ -837,12 +834,8 @@ export const jobsMark = (model: AppModel): { readonly count: number; readonly fa
   return { count: runs.failed + waiting, failed: runs.failed > 0 }
 }
 
-/**
- * The places under the wordmark: Now, Jobs, Plan and the Library, one row.
- * Plan counts only the areas at risk or off track; on a good day it is bare.
- */
+/** The places under the wordmark: Now and Jobs, one row. */
 const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const risky = planCount(model.plan)
   const jobs = jobsMark(model)
   const link = (
     hook: string,
@@ -851,9 +844,8 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     here: boolean,
     title: string,
     count = 0,
-    keys?: string,
     tone = "text-accent",
-    counted = "at risk or off track",
+    counted = "need you",
   ) =>
     h.a
       .class(
@@ -864,7 +856,6 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       .attr("href", to)
       .attr("title", title)
       .attr("aria-label", count > 0 ? `${label}, ${count} ${counted}` : label)
-      .attr("aria-keyshortcuts", keys)
       .attr("aria-current", here ? "page" : undefined)
       .children(
         h.span.class("truncate-1").children(label),
@@ -883,48 +874,9 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         inJobs(place),
         jobs.count > 0 ? `Jobs · ${jobs.count} failed or waiting` : "Jobs",
         jobs.count,
-        undefined,
         jobs.failed ? "text-bad" : "text-warn",
         "failed or waiting",
       ),
-      model.planState !== "absent" &&
-        link(
-          "rail-plan",
-          "Plan",
-          href(planRoute()),
-          inPlan(place),
-          risky > 0 ? `Plan · ${risky} at risk or off track · g p` : "Plan · g p",
-          risky,
-        ),
-      link(
-        "rail-docs",
-        "Library",
-        href(docsRoute),
-        place.kind === "docs" || place.kind === "doc",
-        "Library · g l",
-      ),
-    )
-}
-
-/** Plan as an icon in the folded strip, with its mark while an area is at risk or off track. */
-const PlanLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const here = inPlan(place)
-  const risky = planCount(model.plan)
-  return h.a
-    .class(
-      "strip-plan relative grid size-control flex-none place-items-center rounded-control no-underline",
-      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
-    )
-    .attr("href", href(planRoute()))
-    .attr("aria-label", risky > 0 ? `Plan, ${risky} at risk or off track` : "Plan")
-    .attr("title", "Plan · g p")
-    .attr("aria-current", here ? "page" : undefined)
-    .children(
-      Icon(h, "plan"),
-      risky > 0 &&
-        h.span
-          .class("strip-pin-mark absolute right-0 top-0 grid")
-          .children(h.span.class("mark").attr("data-kind", "plan-at_risk")),
     )
 }
 
@@ -972,23 +924,6 @@ const RunningRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
       }),
     ),
   )
-
-/** In the Library, its button returns to the page it was opened from, as the gear does. */
-const DocsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place, strip = false) => {
-  const here = place.kind === "docs" || place.kind === "doc"
-  const label = here ? "Close the Library" : "Library"
-  return h.a
-    .class(
-      "rail-docs inline-flex h-control flex-none items-center justify-center gap-2 rounded-control text-13 font-medium no-underline",
-      strip ? "w-control" : "px-2",
-      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
-    )
-    .attr("href", href(here ? (model.beforeLibrary ?? nowRoute) : docsRoute))
-    .attr("aria-label", label)
-    .attr("title", label)
-    .attr("aria-current", here ? "page" : undefined)
-    .children(Icon(h, "library"), !strip && "Library")
-}
 
 /** On Settings, the gear returns to the page it was opened from. */
 export const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -1221,8 +1156,6 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .children(
       NowLink(h, needs, place.kind === "now"),
       JobsLink(h, model, place),
-      model.planState !== "absent" && PlanLink(h, model, place),
-      DocsLink(h, model, place, true),
       pinned.length > 0 &&
         h.div
           .class(
@@ -1238,9 +1171,8 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
 }
 
 /**
- * Below 860px: Now, Bots, Agents, the Library and Plan along the bottom, 56px,
- * on every page, so any page can reach the others. Settings is the gear in
- * Now's app bar.
+ * Below 860px: Now, Agents, Bots, Jobs and Settings along the bottom, 56px,
+ * on every page, so any page can reach the others.
  */
 export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
@@ -1278,13 +1210,6 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
         .children(
           tab(href(nowRoute), "Now", "now", place.kind === "now", needs),
           tab(
-            href(botsRoute),
-            "Bots",
-            "bots",
-            place.kind === "bots" || place.kind === "bot",
-            botsNeed,
-          ),
-          tab(
             href(agentsRoute),
             "Agents",
             "terminal",
@@ -1292,15 +1217,14 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             agentsNeed,
           ),
           tab(
-            href(docsRoute),
-            "Library",
-            "library",
-            place.kind === "doc" || place.kind === "docs",
-            0,
+            href(botsRoute),
+            "Bots",
+            "bots",
+            place.kind === "bots" || place.kind === "bot",
+            botsNeed,
           ),
-          model.planState === "absent"
-            ? tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0)
-            : tab(href(planRoute()), "Plan", "plan", inPlan(place), planCount(model.plan)),
+          tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(model).count),
+          tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
         ),
     )
 }

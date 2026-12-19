@@ -1,113 +1,237 @@
 import { describe, expect, test } from "vitest"
+import type { JobView, RunSummary, StepRow } from "./client.ts"
 import {
-  addStep,
-  draftsOf,
-  inputOf,
-  joinAbove,
-  leaveGroup,
-  moveStep,
-  removeStep,
-  specOf,
-  triggerLine,
-  type JobSpec,
+  byDay,
+  cardMatches,
+  cardState,
+  dependenciesOf,
+  freshName,
+  keyOfShape,
+  runStats,
+  shapeColumns,
+  sortCards,
+  starters,
+  topicOf,
 } from "./spec.ts"
 
-const spec: JobSpec = {
-  one_at_a_time: true,
-  timeout_seconds: 1800,
-  steps: [
-    { kind: "shell", name: "dump", command: "pg_dump", secrets: ["DB_URL"], retries: 2 },
-    {
-      kind: "parallel",
-      name: "checks",
-      steps: [
-        { kind: "shell", name: "lint", command: "echo lint" },
-        { kind: "shell", name: "unit", command: "echo unit" },
-      ],
-    },
-    {
-      kind: "http",
-      name: "ping",
-      url: "https://example.com",
-      headers: { "X-One": "1" },
-      secret_header: { header: "Authorization", secret: "TOKEN", template: "Bearer {secret}" },
-    },
-    { kind: "bot", name: "tell", bot: "stub", message: "done" },
-  ],
-}
+const now = Date.UTC(2026, 11, 19, 12, 0, 0)
 
-const settings = { oneAtATime: true, timeout: "1800" }
+const run = (patch: Partial<RunSummary> = {}): RunSummary => ({
+  id: "r1",
+  job_id: "j1",
+  job: "backup",
+  n: 1,
+  revision: 1,
+  trigger_kind: "manual",
+  status: "succeeded",
+  step: null,
+  started_at: now - 60_000,
+  ended_at: now - 30_000,
+  error: null,
+  forked_from: null,
+  parent_id: null,
+  ...patch,
+})
 
-describe("drafts", () => {
-  test("a spec goes to drafts and back unchanged", () => {
-    const drafts = draftsOf(spec)
-    expect(drafts.map((one) => `${one.name}:${one.group}`)).toEqual([
-      "dump:",
-      "lint:checks",
-      "unit:checks",
-      "ping:",
-      "tell:",
+const job = (patch: Partial<JobView> = {}): JobView => ({
+  id: "j1",
+  name: "backup",
+  description: "",
+  enabled: true,
+  revision: 1,
+  spec: { code: "" },
+  owner_kind: "person",
+  owner: "you",
+  created_at: 0,
+  updated_at: 0,
+  triggers: [],
+  recent: [],
+  next_fire: null,
+  ...patch,
+})
+
+const step = (
+  key: string,
+  from: number,
+  to: number | null,
+  patch: Partial<StepRow> = {},
+): StepRow => ({
+  step: key,
+  attempt: 1,
+  kind: "step",
+  wake_at: null,
+  status: to === null ? "running" : "succeeded",
+  started_at: from,
+  ended_at: to,
+  output: null,
+  exit_code: null,
+  error: null,
+  ...patch,
+})
+
+describe("a job's shape", () => {
+  test("is one column a step without a run, and side by side where its run overlapped", () => {
+    const shape = [
+      { kind: "step", name: "dump" },
+      { kind: "step", name: "compress" },
+      { kind: "step", name: "checksum" },
+      { kind: "bot", name: "stub" },
+    ]
+    expect(shapeColumns(shape, []).map((column) => column.map((one) => one.name))).toEqual([
+      ["dump"],
+      ["compress"],
+      ["checksum"],
+      ["stub"],
     ])
-    expect(specOf(drafts, settings)).toEqual({ spec })
+    const steps = [
+      step("dump", 0, 100),
+      step("compress", 110, 300),
+      step("checksum", 120, 200),
+      step("bot stub", 310, 320),
+    ]
+    const columns = shapeColumns(shape, steps)
+    expect(columns.map((column) => column.map((one) => one.name))).toEqual([
+      ["dump"],
+      ["compress", "checksum"],
+      ["stub"],
+    ])
+    expect(columns[1]![0]).toMatchObject({ status: "succeeded", took: 190 })
   })
 
-  test("a new step takes a name no step has", () => {
-    const drafts = addStep(addStep([], "shell", "a"), "shell", "b")
-    expect(drafts.map((one) => one.name)).toEqual(["shell", "shell-2"])
-  })
-
-  test("joining the step above makes a group, and leaving it undoes it", () => {
-    const drafts = addStep(addStep(addStep([], "shell", "a"), "shell", "b"), "bot", "c")
-    const joined = joinAbove(drafts, "b")
-    expect(joined.map((one) => one.group)).toEqual(["parallel", "parallel", ""])
-    const third = joinAbove(joined, "c")
-    expect(third.map((one) => one.group)).toEqual(["parallel", "parallel", "parallel"])
-    const left = leaveGroup(third, "a")
-    expect(left.map((one) => `${one.key}:${one.group}`)).toEqual(["b:parallel", "c:parallel", "a:"])
-    // A group of one is no group.
-    expect(leaveGroup(joined, "a").map((one) => one.group)).toEqual(["", "", ""])
-    expect(removeStep(joined, "a").map((one) => one.group)).toEqual(["", ""])
-  })
-
-  test("a step moved away from its group leaves it", () => {
-    const drafts = joinAbove(
-      addStep(addStep(addStep([], "shell", "a"), "shell", "b"), "bot", "c"),
-      "b",
-    )
-    const moved = moveStep(drafts, "b", 1)
-    expect(moved.map((one) => `${one.key}:${one.group}`)).toEqual(["a:", "c:", "b:"])
-    expect(moveStep(drafts, "a", -1)).toBe(drafts)
-  })
-
-  test("what is missing or not a number is said, by step", () => {
-    const drafts = addStep([], "shell", "a")
-    expect(specOf(drafts, settings)).toEqual({ error: "shell: Command is needed" })
-    const typed = drafts.map((one) => ({ ...one, fields: { command: "ls", retries: "two" } }))
-    expect(specOf(typed, settings)).toEqual({ error: "shell: Retries is a number" })
-    expect(specOf([], settings)).toEqual({ error: "A job needs a step." })
-    expect(
-      specOf(
-        drafts.map((one) => ({ ...one, fields: { command: "ls" } })),
-        { oneAtATime: false, timeout: "" },
-      ),
-    ).toEqual({
-      spec: { steps: [{ kind: "shell", name: "shell", command: "ls" }] },
-    })
+  test("keys a call the way the SDK does, and counts a step's tries", () => {
+    expect(keyOfShape({ kind: "waitFor", name: "go" })).toBe("waitFor go")
+    expect(keyOfShape({ kind: "map", name: "resize" })).toBe("run resize")
+    expect(keyOfShape({ kind: "sleep", name: "2h" })).toBe("sleep 2h")
+    const [[node]] = shapeColumns(
+      [{ kind: "step", name: "upload" }],
+      [
+        step("upload", 0, 10, { status: "failed" }),
+        step("upload", 20, 30, { status: "failed", attempt: 2 }),
+        step("upload", 40, 50, { attempt: 3 }),
+      ],
+    ) as never as [[{ tries: number; status: string }]]
+    expect(node).toMatchObject({ tries: 3, status: "succeeded" })
   })
 })
 
-describe("words", () => {
-  test("a trigger says what fires it", () => {
-    expect(triggerLine({ kind: "webhook", config: {} })).toBe("Webhook")
-    expect(triggerLine({ kind: "schedule", config: { every_seconds: 300 } })).toBe("Every 5m 00s")
-    expect(
-      triggerLine({ kind: "event", config: { event: "agent_idle", match: { repo: "isb" } } }),
-    ).toBe("When an agent finishes (repo isb)")
+describe("a card", () => {
+  const at = () => "tomorrow 03:00"
+  test("edges red on a failure, amber while waiting, and sorts those first", () => {
+    const failed = job({
+      name: "failed",
+      recent: [run({ status: "failed", step: "upload", error: "AccessDenied\nmore" })],
+    })
+    const waiting = job({ name: "waiting", recent: [run({ status: "waiting", step: "approve" })] })
+    const next = job({ name: "next", next_fire: now + 1000, recent: [run()] })
+    const later = job({ name: "later", next_fire: now + 9e6, recent: [run()] })
+    expect(cardState(failed, now, at)).toMatchObject({ edge: "bad", line: "upload: AccessDenied" })
+    expect(cardState(waiting, now, at)).toMatchObject({ edge: "warn", line: "waiting at approve" })
+    expect(cardState(next, now, at)).toMatchObject({ edge: null, line: "next tomorrow 03:00" })
+    expect(sortCards([later, next, failed, waiting], now, at).map((one) => one.name)).toEqual([
+      "waiting",
+      "failed",
+      "next",
+      "later",
+    ])
   })
 
-  test("a run's input is JSON or nothing", () => {
-    expect(inputOf("")).toEqual({})
-    expect(inputOf('{"a":1}')).toEqual({ input: { a: 1 } })
-    expect(inputOf("{a")).toEqual({ error: "The input is not JSON." })
+  test("filters by search, state and trigger", () => {
+    const hook = job({
+      name: "pr-review",
+      description: "Reviews PRs",
+      triggers: [
+        {
+          id: "t",
+          job_id: "j1",
+          kind: "webhook",
+          config: {},
+          enabled: true,
+          next_fire: null,
+          last_fired: null,
+        },
+      ],
+    })
+    const plain = job({ name: "plain", enabled: false })
+    const all = { state: "any", trigger: "any", text: "" } as const
+    expect(cardMatches(hook, { ...all, text: "review" }, now)).toBe(true)
+    expect(cardMatches(plain, { ...all, text: "review" }, now)).toBe(false)
+    expect(cardMatches(hook, { ...all, trigger: "webhook" }, now)).toBe(true)
+    expect(cardMatches(plain, { ...all, trigger: "hand" }, now)).toBe(true)
+    expect(cardMatches(hook, { ...all, trigger: "hand" }, now)).toBe(false)
+    expect(cardMatches(plain, { ...all, state: "off" }, now)).toBe(true)
+  })
+})
+
+describe("the Runs tab", () => {
+  test("counts the last day, its share ok, its middle duration and failures per hour", () => {
+    const runs = [
+      run({ id: "a", started_at: now - 1000, ended_at: now - 500 }),
+      run({
+        id: "b",
+        status: "failed",
+        started_at: now - 2 * 3600_000,
+        ended_at: now - 2 * 3600_000 + 4000,
+      }),
+      run({ id: "c", status: "waiting", started_at: now - 3000, ended_at: null }),
+      run({
+        id: "d",
+        status: "failed",
+        started_at: now - 30 * 3600_000,
+        ended_at: now - 30 * 3600_000 + 10,
+      }),
+    ]
+    const stats = runStats(runs, now)
+    expect(stats.total).toBe(3)
+    expect(stats.ok).toBe(0.5)
+    expect(stats.failed).toBe(1)
+    expect(stats.failedBefore).toBe(1)
+    expect(stats.p50).toBe(500)
+    expect(stats.waiting).toBe(1)
+    expect(stats.hours[23]).toEqual({ runs: 2, failed: 0 })
+    expect(stats.hours[21]).toEqual({ runs: 1, failed: 1 })
+  })
+
+  test("groups runs by the day they started", () => {
+    const today = new Date(now)
+    today.setHours(12, 0, 0, 0)
+    const noon = today.getTime()
+    const groups = byDay(
+      [run({ id: "a", started_at: noon }), run({ id: "b", started_at: noon - 86400_000 })],
+      noon + 1000,
+    )
+    expect(groups.map((one) => [one.day, one.runs.length])).toEqual([
+      ["Today", 1],
+      ["Yesterday", 1],
+    ])
+  })
+
+  test("reads a waitFor's topic from its key", () => {
+    expect(topicOf("waitFor approve")).toBe("approve")
+    expect(topicOf("waitFor approve#2")).toBe("approve")
+    expect(topicOf("upload")).toBeNull()
+  })
+})
+
+describe("a job's packages and starters", () => {
+  test("lists those named and those only imported, as they installed", () => {
+    const deps = dependenciesOf(
+      job({
+        spec: { code: "", dependencies: { zod: "^3.23" } },
+        imports: ["zod", "@aws-sdk/client-s3"],
+        build: { ok: true, at: 0, resolved: { zod: "3.23.8", "@aws-sdk/client-s3": "3.712.0" } },
+      }),
+    )
+    expect(deps).toEqual([
+      { name: "@aws-sdk/client-s3", wanted: null, resolved: "3.712.0" },
+      { name: "zod", wanted: "^3.23", resolved: "3.23.8" },
+    ])
+  })
+
+  test("every starter is a script on lasso/jobs with a default export", () => {
+    for (const one of Object.values(starters)) {
+      expect(one.spec.code).toContain('from "lasso/jobs"')
+      expect(one.spec.code).toContain("export default job(")
+    }
+    expect(freshName("new-job", ["new-job", "new-job-2"])).toBe("new-job-3")
   })
 })

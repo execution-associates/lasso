@@ -1,477 +1,18 @@
-// A job's spec as the UI reads and edits it. The server's shape
-// (packages/server/src/jobs/spec.ts) is steps in order, a parallel step
-// holding steps side by side. The editor keeps them flat instead: each draft
-// step names the parallel group it sits in, and steps in one group sit next
-// to each other. specOf folds them back.
-import { Schema } from "effect"
+// What the Jobs pages work out from what lasso answers: a run's state in
+// words, a trigger in words, a job's shape laid out as its last run went,
+// a card's state, the Runs tab's numbers, and the scripts a new job starts
+// from. Nothing here draws; each is tested (spec.test.ts).
 import { describeCron, elapsed } from "../domain/time.ts"
-import type { RunStatus, Trigger } from "./client.ts"
-
-export const stepKinds = [
-  "shell",
-  "http",
-  "bot",
-  "agent",
-  "wait",
-  "wait_event",
-  "job",
-  "for_each",
-] as const
-export const StepKind = Schema.Literals(stepKinds)
-export type StepKind = typeof StepKind.Type
-
-/** What each kind is called on screen. */
-export const kindLabels: Record<StepKind, string> = {
-  shell: "Shell command",
-  http: "HTTP request",
-  bot: "Message a bot",
-  agent: "Start an agent",
-  wait: "Wait",
-  wait_event: "Wait for an event",
-  job: "Run another job",
-  for_each: "For each item",
-}
-
-export interface LeafStep {
-  readonly kind: StepKind
-  readonly name: string
-  readonly [field: string]: unknown
-}
-export interface ParallelStep {
-  readonly kind: "parallel"
-  readonly name: string
-  readonly steps: ReadonlyArray<LeafStep>
-}
-export type Step = LeafStep | ParallelStep
-export interface JobSpec {
-  readonly steps: ReadonlyArray<Step>
-  readonly one_at_a_time?: boolean
-  readonly timeout_seconds?: number
-}
-
-/** A spec as it came, read with care: anything that is not one is no steps. */
-export const specFrom = (raw: unknown): JobSpec => {
-  const spec = raw as Partial<JobSpec> | null
-  return spec && Array.isArray(spec.steps) ? (spec as JobSpec) : { steps: [] }
-}
-
-/** The steps of a spec in run order, a parallel group's beside one another. */
-export const leavesOf = (spec: JobSpec): ReadonlyArray<LeafStep> =>
-  spec.steps.flatMap((step) => (step.kind === "parallel" ? step.steps : [step]))
-
-// ---- drafts ----------------------------------------------------------------
-
-export const DraftStep = Schema.Struct({
-  /** Its key in the list, kept as it moves. */
-  key: Schema.String,
-  kind: StepKind,
-  name: Schema.String,
-  /** The parallel step it is part of, by name; "" for none. */
-  group: Schema.String,
-  /** Its kind's fields, each as typed. */
-  fields: Schema.Record(Schema.String, Schema.String),
-})
-export type DraftStep = typeof DraftStep.Type
-
-/** The fields a kind takes, in order: name, label, what it holds. */
-export interface FieldSpec {
-  readonly field: string
-  readonly label: string
-  readonly type: "text" | "code" | "area" | "number" | "flag" | "list" | "select"
-  readonly placeholder?: string
-  readonly options?: ReadonlyArray<string>
-  readonly hint?: string
-}
-
-const retryFields: ReadonlyArray<FieldSpec> = [
-  { field: "retries", label: "Retries", type: "number", placeholder: "0" },
-  { field: "backoff_seconds", label: "Backoff (s)", type: "number", placeholder: "10" },
-  { field: "timeout_seconds", label: "Timeout (s)", type: "number", placeholder: "3600" },
-]
-
-export const fieldsOf: Record<StepKind, ReadonlyArray<FieldSpec>> = {
-  shell: [
-    {
-      field: "command",
-      label: "Command",
-      type: "code",
-      placeholder: "rclone copy ./dump r2:backups/",
-    },
-    { field: "cwd", label: "Folder", type: "text", placeholder: "~ (lasso's home)" },
-    {
-      field: "secrets",
-      label: "Secrets",
-      type: "list",
-      placeholder: "none (e.g. R2_KEY, R2_SECRET)",
-      hint: "Names from Settings › Secrets, each set as an environment variable of that name.",
-    },
-    ...retryFields,
-  ],
-  http: [
-    { field: "url", label: "URL", type: "text", placeholder: "https://api.example.com/hook" },
-    {
-      field: "method",
-      label: "Method",
-      type: "select",
-      options: ["", "GET", "POST", "PUT", "PATCH", "DELETE"],
-    },
-    {
-      field: "headers",
-      label: "Headers",
-      type: "area",
-      placeholder: "Content-Type: application/json",
-    },
-    {
-      field: "body",
-      label: "Body",
-      type: "area",
-      placeholder: '{"text": "{{steps.build.stdout}}"}',
-    },
-    { field: "secret_name", label: "Secret", type: "text", placeholder: "API_TOKEN" },
-    { field: "secret_header", label: "Secret header", type: "text", placeholder: "Authorization" },
-    {
-      field: "secret_template",
-      label: "Header value",
-      type: "text",
-      placeholder: "Bearer {secret}",
-    },
-    ...retryFields,
-  ],
-  bot: [
-    { field: "bot", label: "Bot", type: "text", placeholder: "stub" },
-    {
-      field: "message",
-      label: "Message",
-      type: "area",
-      placeholder: "Backup done: {{steps.upload.stdout}}",
-    },
-  ],
-  agent: [
-    { field: "repo", label: "Repository", type: "text", placeholder: "lasso, or scratch" },
-    {
-      field: "prompt",
-      label: "Prompt",
-      type: "area",
-      placeholder: "Review the PR in {{input.url}}",
-    },
-    { field: "title", label: "Title", type: "text", placeholder: "pr-review: {{input.number}}" },
-    { field: "wait", label: "Wait until done", type: "flag" },
-    { field: "timeout_seconds", label: "Timeout (s)", type: "number", placeholder: "3600" },
-  ],
-  wait: [{ field: "seconds", label: "Seconds", type: "number", placeholder: "60" }],
-  wait_event: [
-    { field: "topic", label: "Topic", type: "text", placeholder: "approved" },
-    { field: "timeout_seconds", label: "Timeout (s)", type: "number", placeholder: "86400" },
-  ],
-  job: [
-    { field: "job", label: "Job", type: "text", placeholder: "nightly-backup" },
-    { field: "input", label: "Input (JSON)", type: "area", placeholder: "{{input}}" },
-  ],
-  for_each: [
-    {
-      field: "items",
-      label: "Items (JSON array)",
-      type: "area",
-      placeholder: "{{steps.list.json}}",
-    },
-    { field: "job", label: "Job per item", type: "text", placeholder: "process-one" },
-    { field: "concurrency", label: "At a time", type: "number", placeholder: "4" },
-  ],
-}
-
-const shown = (value: unknown): string =>
-  value === undefined || value === null
-    ? ""
-    : typeof value === "string"
-      ? value
-      : typeof value === "number" || typeof value === "boolean"
-        ? String(value)
-        : JSON.stringify(value)
-
-/** A leaf step's fields as the editor holds them, strings all. */
-const fieldsFrom = (step: LeafStep): Record<string, string> => {
-  const out: Record<string, string> = {}
-  for (const { field } of fieldsOf[step.kind] ?? []) {
-    if (field === "secrets") out[field] = ((step.secrets as Array<string>) ?? []).join(", ")
-    else if (field === "headers")
-      out[field] = Object.entries((step.headers as Record<string, string>) ?? {})
-        .map(([key, value]) => `${key}: ${value}`)
-        .join("\n")
-    else if (field === "wait") out[field] = step.wait === true ? "true" : ""
-    else if (field.startsWith("secret_")) {
-      const header = step.secret_header as
-        | { header?: string; secret?: string; template?: string }
-        | undefined
-      out[field] =
-        field === "secret_name"
-          ? (header?.secret ?? "")
-          : field === "secret_header"
-            ? (header?.header ?? "")
-            : (header?.template ?? "")
-    } else out[field] = shown(step[field])
-  }
-  return out
-}
-
-/** A spec's steps as drafts, keyed in order. */
-export const draftsOf = (spec: JobSpec): ReadonlyArray<DraftStep> => {
-  let n = 0
-  return spec.steps.flatMap((step) =>
-    step.kind === "parallel"
-      ? step.steps.map((one) => ({
-          key: `s${n++}`,
-          kind: one.kind,
-          name: one.name,
-          group: step.name,
-          fields: fieldsFrom(one),
-        }))
-      : [
-          {
-            key: `s${n++}`,
-            kind: step.kind,
-            name: step.name,
-            group: "",
-            fields: fieldsFrom(step),
-          },
-        ],
-  )
-}
-
-/** A name not taken yet, from `base`: shell, shell-2, shell-3… */
-export const freshName = (base: string, taken: ReadonlyArray<string>): string => {
-  if (!taken.includes(base)) return base
-  for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`
-}
-
-const namesOf = (drafts: ReadonlyArray<DraftStep>) => [
-  ...drafts.map((one) => one.name),
-  ...drafts.map((one) => one.group).filter((one) => one !== ""),
-]
-
-/** A new step of `kind` at the end, named so no other step has its name. */
-export const addStep = (
-  drafts: ReadonlyArray<DraftStep>,
-  kind: StepKind,
-  key: string,
-): ReadonlyArray<DraftStep> => [
-  ...drafts,
-  {
-    key,
-    kind,
-    name: freshName(kind.replace("_", "-"), namesOf(drafts)),
-    group: "",
-    fields: {},
-  },
-]
-
-/** Takes a step out; a group left with one step is no group. */
-export const removeStep = (
-  drafts: ReadonlyArray<DraftStep>,
-  key: string,
-): ReadonlyArray<DraftStep> => lonelyOut(drafts.filter((one) => one.key !== key))
-
-/** Moves a step one place up (-1) or down (+1). Its group goes with it only while it stays beside it. */
-export const moveStep = (
-  drafts: ReadonlyArray<DraftStep>,
-  key: string,
-  by: -1 | 1,
-): ReadonlyArray<DraftStep> => {
-  const at = drafts.findIndex((one) => one.key === key)
-  const to = at + by
-  if (at < 0 || to < 0 || to >= drafts.length) return drafts
-  const next = [...drafts]
-  const [moved] = next.splice(at, 1)
-  next.splice(to, 0, moved!)
-  // Moved out of its group's run: it leaves the group.
-  const here = next[to]!
-  const before = next[to - 1]
-  const after = next[to + 1]
-  const beside = here.group !== "" && (before?.group === here.group || after?.group === here.group)
-  return lonelyOut(
-    here.group === "" || beside
-      ? next
-      : next.map((one) => (one.key === key ? { ...one, group: "" } : one)),
-  )
-}
-
-/** Puts a step beside the one above it: in that one's group, or a new group of the two. */
-export const joinAbove = (
-  drafts: ReadonlyArray<DraftStep>,
-  key: string,
-): ReadonlyArray<DraftStep> => {
-  const at = drafts.findIndex((one) => one.key === key)
-  if (at <= 0) return drafts
-  const above = drafts[at - 1]!
-  const group = above.group !== "" ? above.group : freshName("parallel", namesOf(drafts))
-  return drafts.map((one, i) => (i === at || i === at - 1 ? { ...one, group } : one))
-}
-
-/** Takes a step out of its group; it then runs after the group. */
-export const leaveGroup = (
-  drafts: ReadonlyArray<DraftStep>,
-  key: string,
-): ReadonlyArray<DraftStep> => {
-  const step = drafts.find((one) => one.key === key)
-  if (!step || step.group === "") return drafts
-  const rest = drafts.filter((one) => one.key !== key)
-  const last = rest.map((one) => one.group).lastIndexOf(step.group)
-  const next = [...rest]
-  next.splice(last + 1, 0, { ...step, group: "" })
-  return lonelyOut(next)
-}
-
-/** A group's new name, on every step in it. */
-export const renameGroup = (
-  drafts: ReadonlyArray<DraftStep>,
-  from: string,
-  to: string,
-): ReadonlyArray<DraftStep> =>
-  drafts.map((one) => (one.group === from ? { ...one, group: to } : one))
-
-const lonelyOut = (drafts: ReadonlyArray<DraftStep>): ReadonlyArray<DraftStep> => {
-  const count = new Map<string, number>()
-  drafts.forEach((one, i) => {
-    if (one.group === "") return
-    // Only a run of neighbours counts as a group.
-    const joined = drafts[i - 1]?.group === one.group || drafts[i + 1]?.group === one.group
-    if (joined) count.set(one.group, (count.get(one.group) ?? 0) + 1)
-  })
-  return drafts.map((one) =>
-    one.group !== "" && (count.get(one.group) ?? 0) < 2 ? { ...one, group: "" } : one,
-  )
-}
-
-const num = (text: string | undefined): number | undefined => {
-  const trimmed = (text ?? "").trim()
-  if (trimmed === "") return undefined
-  const value = Number(trimmed)
-  return Number.isFinite(value) ? value : Number.NaN
-}
-
-/** A draft step as the server takes it, or why not. */
-const leafOf = (draft: DraftStep): LeafStep | string => {
-  const f = draft.fields
-  const out: Record<string, unknown> = { kind: draft.kind, name: draft.name.trim() }
-  for (const spec of fieldsOf[draft.kind]) {
-    const raw = f[spec.field] ?? ""
-    if (spec.field.startsWith("secret_")) continue
-    if (spec.type === "number") {
-      const value = num(raw)
-      if (value === undefined) continue
-      if (Number.isNaN(value)) return `${draft.name}: ${spec.label} is a number`
-      out[spec.field] = value
-    } else if (spec.type === "flag") {
-      if (raw === "true") out[spec.field] = true
-    } else if (spec.type === "list") {
-      const items = raw
-        .split(/[,\s]+/)
-        .map((one) => one.trim())
-        .filter((one) => one !== "")
-      if (items.length > 0) out[spec.field] = items
-    } else if (spec.field === "headers") {
-      const headers: Record<string, string> = {}
-      for (const line of raw.split("\n")) {
-        if (line.trim() === "") continue
-        const colon = line.indexOf(":")
-        if (colon <= 0) return `${draft.name}: a header is Name: value`
-        headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim()
-      }
-      if (Object.keys(headers).length > 0) out.headers = headers
-    } else if (raw.trim() !== "") out[spec.field] = raw
-  }
-  if (draft.kind === "http" && (f.secret_name ?? "").trim() !== "") {
-    out.secret_header = {
-      header: (f.secret_header ?? "").trim() || "Authorization",
-      secret: (f.secret_name ?? "").trim(),
-      ...((f.secret_template ?? "").trim() === ""
-        ? {}
-        : { template: (f.secret_template ?? "").trim() }),
-    }
-  }
-  const missing: Partial<Record<StepKind, ReadonlyArray<string>>> = {
-    shell: ["command"],
-    http: ["url"],
-    bot: ["bot", "message"],
-    agent: ["repo", "prompt"],
-    wait: ["seconds"],
-    wait_event: ["topic", "timeout_seconds"],
-    job: ["job"],
-    for_each: ["items", "job"],
-  }
-  for (const field of missing[draft.kind] ?? []) {
-    if (out[field] === undefined) {
-      const label = fieldsOf[draft.kind].find((one) => one.field === field)?.label ?? field
-      return `${draft.name || kindLabels[draft.kind]}: ${label} is needed`
-    }
-  }
-  return out as LeafStep
-}
-
-export interface Settings {
-  readonly oneAtATime: boolean
-  /** As typed: seconds, or "" for none. */
-  readonly timeout: string
-}
-
-/** The drafts folded back into a spec, or the first thing wrong with them. */
-export const specOf = (
-  drafts: ReadonlyArray<DraftStep>,
-  settings: Settings,
-): { readonly spec: JobSpec } | { readonly error: string } => {
-  if (drafts.length === 0) return { error: "A job needs a step." }
-  const steps: Array<Step> = []
-  let group: { name: string; steps: Array<LeafStep> } | null = null
-  for (const draft of drafts) {
-    const leaf = leafOf(draft)
-    if (typeof leaf === "string") return { error: leaf }
-    if (draft.group === "") {
-      group = null
-      steps.push(leaf)
-    } else if (group !== null && group.name === draft.group) {
-      group.steps.push(leaf)
-    } else {
-      group = { name: draft.group, steps: [leaf] }
-      steps.push({ kind: "parallel", name: draft.group, steps: group.steps })
-    }
-  }
-  const timeout = num(settings.timeout)
-  if (timeout !== undefined && (Number.isNaN(timeout) || timeout <= 0))
-    return { error: "The timeout is a number of seconds." }
-  return {
-    spec: {
-      steps,
-      ...(settings.oneAtATime ? { one_at_a_time: true } : {}),
-      ...(timeout === undefined ? {} : { timeout_seconds: timeout }),
-    },
-  }
-}
-
-// ---- words -----------------------------------------------------------------
-
-/** One line saying what a step does. */
-export const stepLine = (step: LeafStep): string => {
-  const text = (field: string) => (typeof step[field] === "string" ? (step[field] as string) : "")
-  switch (step.kind) {
-    case "shell":
-      return text("command")
-    case "http":
-      return `${text("method") || (step.body === undefined ? "GET" : "POST")} ${text("url")}`
-    case "bot":
-      return `${text("bot")}: ${text("message")}`
-    case "agent":
-      return `${text("repo")}: ${text("prompt")}`
-    case "wait":
-      return `for ${elapsed(Number(step.seconds ?? 0) * 1000)}`
-    case "wait_event":
-      return `for “${text("topic")}”, up to ${elapsed(Number(step.timeout_seconds ?? 0) * 1000)}`
-    case "job":
-      return `runs ${text("job")}`
-    case "for_each":
-      return `runs ${text("job")} per item${step.concurrency === undefined ? "" : `, ${shown(step.concurrency)} at a time`}`
-    default:
-      return ""
-  }
-}
+import type { JobStarter } from "../routes.ts"
+import type {
+  JobSpec,
+  JobView,
+  RunStatus,
+  RunSummary,
+  ShapeStep,
+  StepRow,
+  Trigger,
+} from "./client.ts"
 
 export const statusWords: Record<RunStatus, string> = {
   queued: "Queued",
@@ -505,13 +46,11 @@ export const triggerWord = (kind: string): string =>
     event: "Event",
     retry: "Retry",
     job: "Another job",
-    for_each: "For each",
   })[kind] ?? kind
 
 const eventWords: Record<string, string> = {
   agent_idle: "an agent finishes",
   run_ended: "a job's run ends",
-  bot_message: "a bot gets a message",
 }
 
 /** What fires a trigger, in words. */
@@ -533,11 +72,15 @@ export const triggerLine = (trigger: Pick<Trigger, "kind" | "config">): string =
   return "Schedule"
 }
 
+/** A duration to read: milliseconds under a second ("640ms"), else as elapsed says. */
+export const took = (ms: number): string =>
+  ms < 1000 ? `${Math.max(0, Math.round(ms))}ms` : elapsed(ms)
+
 /** How long a run or step took, or has taken so far. */
 export const tookOf = (started: number, ended: number | null, now: number): string =>
-  elapsed(Math.max(0, (ended ?? now) - started))
+  took((ended ?? now) - started)
 
-/** A JSON text as the run's input: absent when blank, or why it is not JSON. */
+/** A JSON text as an input: absent when blank, or why it is not JSON. */
 export const inputOf = (
   text: string,
 ): { readonly input?: unknown } | { readonly error: string } => {
@@ -545,6 +88,384 @@ export const inputOf = (
   try {
     return { input: JSON.parse(text) as unknown }
   } catch {
-    return { error: "The input is not JSON." }
+    return { error: "That is not JSON." }
   }
+}
+
+// ---- a job's shape --------------------------------------------------------
+
+/**
+ * The key a run's step row has for a call the script names (sdk/jobs.ts):
+ * a step is its name; the others are prefixed with what they are.
+ */
+export const keyOfShape = (one: ShapeStep): string =>
+  one.kind === "step"
+    ? one.name
+    : one.kind === "waitFor"
+      ? `waitFor ${one.name}`
+      : one.kind === "map"
+        ? `run ${one.name}`
+        : `${one.kind} ${one.name}`
+
+/** A step's label: what it is, in a word, when it is not a plain step. */
+export const kindWord = (kind: string): string =>
+  ({
+    step: "",
+    sleep: "sleep",
+    waitFor: "wait",
+    wait: "wait",
+    bot: "bot",
+    agent: "agent",
+    run: "job",
+    map: "jobs",
+    child: "job",
+  })[kind] ?? kind
+
+/** A node of a job's shape: what the script names, and how it went in the run drawn. */
+export interface ShapeNode {
+  readonly key: string
+  readonly kind: string
+  readonly name: string
+  readonly status: string | null
+  readonly took: number | null
+  readonly tries: number
+}
+
+/** The last try of each step of a run, by its key; repeats (#2) fold into their name. */
+const lastTries = (steps: ReadonlyArray<StepRow>) => {
+  const out = new Map<string, StepRow & { tries: number }>()
+  for (const step of steps) {
+    const key = step.step.replace(/#\d+$/, "")
+    const seen = out.get(key)
+    if (!seen || step.attempt >= seen.attempt || step.started_at >= seen.started_at) {
+      out.set(key, { ...step, tries: Math.max(step.attempt, seen?.tries ?? 0) })
+    }
+  }
+  return out
+}
+
+/**
+ * A job's shape as columns: each column one node, or several side by side
+ * when the run drawn had them going at once. Without a run, one column a node.
+ */
+export const shapeColumns = (
+  shape: ReadonlyArray<ShapeStep>,
+  steps: ReadonlyArray<StepRow>,
+): ReadonlyArray<ReadonlyArray<ShapeNode>> => {
+  const tries = lastTries(steps)
+  const seen = new Set<string>()
+  const nodes: Array<ShapeNode & { from: number | null; to: number | null }> = []
+  for (const one of shape) {
+    const key = keyOfShape(one)
+    if (seen.has(key)) continue
+    seen.add(key)
+    const row = tries.get(key)
+    nodes.push({
+      key,
+      kind: one.kind,
+      name: one.name,
+      status: row?.status ?? null,
+      took: row && row.ended_at !== null ? row.ended_at - row.started_at : null,
+      tries: row?.tries ?? 0,
+      from: row?.started_at ?? null,
+      to: row ? (row.ended_at ?? Number.MAX_SAFE_INTEGER) : null,
+    })
+  }
+  const columns: Array<Array<(typeof nodes)[number]>> = []
+  for (const node of nodes) {
+    const last = columns.at(-1)
+    const overlaps =
+      last !== undefined &&
+      node.from !== null &&
+      last.some(
+        (one) => one.from !== null && one.to !== null && node.from! < one.to && one.from < node.to!,
+      )
+    if (overlaps) last.push(node)
+    else columns.push([node])
+  }
+  return columns.map((column) => column.map(({ from: _from, to: _to, ...node }) => node))
+}
+
+// ---- a card -------------------------------------------------------------------
+
+export interface CardState {
+  /** The card's left edge: red when its last run failed, amber while one waits. */
+  readonly edge: "bad" | "warn" | null
+  readonly mark: "working" | "needs-you" | "error" | "done" | "quiet"
+  /** Its last line: why it failed, what it is doing, or when it runs next. */
+  readonly line: string
+  readonly tone: "bad" | "warn" | "muted"
+  /** Lower sorts first: waiting on you, failed, running, then by next firing. */
+  readonly rank: number
+}
+
+export const cardState = (job: JobView, now: number, when: (at: number) => string): CardState => {
+  const last = job.recent[0]
+  if (last?.status === "waiting")
+    return {
+      edge: "warn",
+      mark: "needs-you",
+      line: `waiting${last.step ? ` at ${last.step}` : ""}`,
+      tone: "warn",
+      rank: 0,
+    }
+  if (last?.status === "failed")
+    return {
+      edge: "bad",
+      mark: "error",
+      line: `${last.step ? `${last.step}: ` : ""}${(last.error ?? "failed").split("\n")[0]}`,
+      tone: "bad",
+      rank: 1,
+    }
+  if (last?.status === "running" || last?.status === "queued")
+    return {
+      edge: null,
+      mark: "working",
+      line: `running ${tookOf(last.started_at, null, now)}${last.step ? ` · ${last.step}` : ""}`,
+      tone: "muted",
+      rank: 2,
+    }
+  const next = job.enabled ? job.next_fire : null
+  return {
+    edge: null,
+    mark: last ? markOfStatus(last.status) : "quiet",
+    line: !job.enabled
+      ? "off"
+      : next !== null
+        ? `next ${when(next)}`
+        : last
+          ? `${statusWords[last.status].toLowerCase()} · by ${job.triggers.length === 0 ? "hand" : "trigger"}`
+          : "never run",
+    tone: "muted",
+    rank: job.enabled ? 3 + (next === null ? 1e15 : next) / 1e16 : 5,
+  }
+}
+
+/** Jobs as their cards sort: those needing a look first, then the next to fire. */
+export const sortCards = (
+  jobs: ReadonlyArray<JobView>,
+  now: number,
+  when: (at: number) => string,
+): ReadonlyArray<JobView> =>
+  [...jobs]
+    .map((job) => ({ job, rank: cardState(job, now, when).rank }))
+    .sort((a, b) => a.rank - b.rank || a.job.name.localeCompare(b.job.name))
+    .map(({ job }) => job)
+
+/** Card filters: by the state shown, by what fires it, and a search. */
+export type CardFilter = "any" | "attention" | "running" | "off"
+export const cardMatches = (
+  job: JobView,
+  filter: {
+    readonly state: CardFilter
+    readonly trigger: "any" | Trigger["kind"] | "hand"
+    readonly text: string
+  },
+  now: number,
+): boolean => {
+  const text = filter.text.trim().toLowerCase()
+  if (text !== "" && !`${job.name} ${job.description}`.toLowerCase().includes(text)) return false
+  if (filter.trigger === "hand" && job.triggers.length > 0) return false
+  if (
+    filter.trigger !== "any" &&
+    filter.trigger !== "hand" &&
+    !job.triggers.some((one) => one.kind === filter.trigger)
+  )
+    return false
+  const state = cardState(job, now, () => "")
+  if (filter.state === "attention") return state.edge !== null
+  if (filter.state === "running") return state.mark === "working"
+  if (filter.state === "off") return !job.enabled
+  return true
+}
+
+// ---- the Runs tab ---------------------------------------------------------------
+
+export interface RunStats {
+  readonly total: number
+  /** Of the runs that ended, the share that succeeded, 0..1; null with none ended. */
+  readonly ok: number | null
+  readonly failed: number
+  /** Failed in the 24 hours before these, to say whether it rose. */
+  readonly failedBefore: number
+  /** The middle run's duration, of those that ended; null with none. */
+  readonly p50: number | null
+  readonly waiting: number
+  /** Runs started in each of the last 24 hours, oldest first, and how many of them failed. */
+  readonly hours: ReadonlyArray<{ readonly runs: number; readonly failed: number }>
+}
+
+export const runStats = (runs: ReadonlyArray<RunSummary>, now: number): RunStats => {
+  const day = 86400_000
+  const recent = runs.filter((one) => one.started_at > now - day)
+  const before = runs.filter((one) => one.started_at <= now - day && one.started_at > now - 2 * day)
+  const ended = recent.filter((one) => one.ended_at !== null && one.status !== "cancelled")
+  const durations = recent
+    .filter((one) => one.ended_at !== null)
+    .map((one) => one.ended_at! - one.started_at)
+    .sort((a, b) => a - b)
+  const hours = Array.from({ length: 24 }, () => ({ runs: 0, failed: 0 }))
+  for (const one of recent) {
+    const slot = 23 - Math.min(23, Math.floor((now - one.started_at) / 3600_000))
+    hours[slot]!.runs++
+    if (one.status === "failed") hours[slot]!.failed++
+  }
+  return {
+    total: recent.length,
+    ok:
+      ended.length === 0
+        ? null
+        : ended.filter((one) => one.status === "succeeded").length / ended.length,
+    failed: recent.filter((one) => one.status === "failed").length,
+    failedBefore: before.filter((one) => one.status === "failed").length,
+    p50: durations.length === 0 ? null : durations[Math.floor((durations.length - 1) / 2)]!,
+    waiting: runs.filter((one) => one.status === "waiting").length,
+    hours,
+  }
+}
+
+/** Runs grouped by the day they started, newest first: "Today", "Yesterday", then dates. */
+export const byDay = (
+  runs: ReadonlyArray<RunSummary>,
+  now: number,
+): ReadonlyArray<{ readonly day: string; readonly runs: ReadonlyArray<RunSummary> }> => {
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  const start = midnight.getTime()
+  const label = (at: number) =>
+    at >= start
+      ? "Today"
+      : at >= start - 86400_000
+        ? "Yesterday"
+        : new Date(at).toLocaleDateString(undefined, {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+          })
+  const out: Array<{ day: string; runs: Array<RunSummary> }> = []
+  for (const run of runs) {
+    const day = label(run.started_at)
+    const group = out.at(-1)
+    if (group?.day === day) group.runs.push(run)
+    else out.push({ day, runs: [run] })
+  }
+  return out
+}
+
+/** The topic a waiting waitFor waits on, from its key ("waitFor go#2" → "go"). */
+export const topicOf = (key: string): string | null => {
+  const found = /^waitFor (.+?)(#\d+)?$/.exec(key)
+  return found ? found[1]! : null
+}
+
+// ---- a job's packages -------------------------------------------------------------
+
+export interface Dependency {
+  readonly name: string
+  /** As the job names it ("^3.23", "latest"), or null when it only imports it. */
+  readonly wanted: string | null
+  /** As its revision installed it. */
+  readonly resolved: string | null
+}
+
+/** Every package a job uses: those it names, and those it imports without naming. */
+export const dependenciesOf = (job: JobView): ReadonlyArray<Dependency> => {
+  const named = job.spec.dependencies ?? {}
+  const resolved = job.build?.resolved ?? {}
+  const names = [...new Set([...Object.keys(named), ...(job.imports ?? [])])].sort()
+  return names.map((name) => ({
+    name,
+    wanted: named[name] ?? null,
+    resolved: resolved[name] ?? null,
+  }))
+}
+
+// ---- new jobs ---------------------------------------------------------------------
+
+export interface Starter {
+  readonly label: string
+  readonly blurb: string
+  readonly name: string
+  readonly spec: JobSpec
+}
+
+const header = 'import { job } from "lasso/jobs"\n'
+
+/** The scripts a new job starts from (sdk/jobs.ts is what they are written with). */
+export const starters: Record<JobStarter, Starter> = {
+  blank: {
+    label: "Blank script",
+    blurb: "A step that answers, and a log line.",
+    name: "new-job",
+    spec: {
+      code: `${header}
+export default job({
+  async run({ input, step, log }) {
+    const now = await step("hello", () => new Date().toISOString())
+    log("hello at", now, "with", input)
+    return { now }
+  },
+})
+`,
+    },
+  },
+  command: {
+    label: "Run a command",
+    blurb: "A shell command with Bun's $, its output kept.",
+    name: "run-a-command",
+    spec: {
+      code: `${header}import { $ } from "bun"
+
+export default job({
+  async run({ step, log }) {
+    const disk = await step("disk", () => $\`df -h /\`.text())
+    log(disk)
+    return { disk }
+  },
+})
+`,
+    },
+  },
+  bot: {
+    label: "Message a bot",
+    blurb: "Sends a bot a message, once a run.",
+    name: "message-a-bot",
+    spec: {
+      code: `${header}
+export default job({
+  async run({ input, bot }) {
+    const name = (input as { bot?: string } | null)?.bot ?? "stub"
+    await bot(name, "Hello from a lasso job.")
+  },
+})
+`,
+      settings: { input: { bot: "stub" } },
+    },
+  },
+  agent: {
+    label: "Start an agent",
+    blurb: "Starts an agent with a prompt and waits until it is done.",
+    name: "start-an-agent",
+    spec: {
+      code: `${header}
+export default job({
+  async run({ agent, log }) {
+    const started = await agent({
+      repo: "scratch",
+      prompt: "Say hello, then stop.",
+      title: "Hello from a job",
+    })
+    log("started", started.address)
+    await started.done({ timeout: "1h" })
+  },
+})
+`,
+    },
+  },
+}
+
+/** A job's name, made unique among those taken: "new-job", "new-job-2", … */
+export const freshName = (base: string, taken: ReadonlyArray<string>): string => {
+  if (!taken.includes(base)) return base
+  for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`
 }

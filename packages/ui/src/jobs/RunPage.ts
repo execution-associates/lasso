@@ -1,13 +1,20 @@
+// A run: how it stands and where it came from, its steps on a timeline with
+// their tries, a step's answer or error, the whole log (polled while it
+// goes), its output and input, the runs it started; retry it from a step or
+// whole, cancel it, or hand a waiting waitFor its event.
 import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
+import { when } from "../domain/time.ts"
 import { AppRoute, href, jobRoute, runRoute } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
+import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
-import { areaClass } from "../ui/Field.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
+import { cx } from "../ui/cx.ts"
 import {
   cancelRun,
   getRun,
@@ -17,60 +24,38 @@ import {
   sendRunEvent,
   type StepRow,
 } from "./client.ts"
-import { bodyClass, pageClass, pretty, Problem, RunState } from "./parts.ts"
-import {
-  inputOf,
-  kindLabels,
-  type LeafStep,
-  leavesOf,
-  markOfStatus,
-  specFrom,
-  stepLine,
-  tookOf,
-  triggerWord,
-} from "./spec.ts"
+import { bodyClass, pageClass, pretty, Problem, RunLine, RunState } from "./parts.ts"
+import { inputOf, kindWord, markOfStatus, took, topicOf, tookOf, triggerWord } from "./spec.ts"
 
-const Pane = Schema.Literals(["output", "log", "input"])
+const Pane = Schema.Literals(["output", "input", "script"])
 type Pane = typeof Pane.Type
 
 export const RunPageMessage = UiSchema.TaggedEnum({
   Ticked: {},
-  Loaded: { detail: RunDetail },
+  Loaded: { detail: RunDetail, log: Schema.String },
   Gone: {},
   Failed: { reason: Schema.String },
-  Picked: { step: Schema.String, attempt: Schema.NullOr(Schema.Number) },
+  Picked: { step: Schema.String },
   PickedPane: { pane: Pane },
-  LoadedLog: { step: Schema.String, log: Schema.String },
   ClickedCancel: {},
   ClickedRetry: { from: Schema.NullOr(Schema.String) },
   Started: { run: Schema.String },
   Changed: {},
-  TypedEvent: { value: Schema.String },
-  SubmittedEvent: { topic: Schema.String },
+  Typed: { field: Schema.Literals(["topic", "value"]), value: Schema.String },
+  SubmittedEvent: {},
+  Sent: {},
 })
 type RunPageMessage = typeof RunPageMessage.Type
 
 const Load = Command.make("run/Load", { args: { id: Schema.String } }, ({ id }) =>
   Effect.promise(async () => {
-    const got = await getRun(id)
+    const [got, log] = await Promise.all([getRun(id), readRunLog(id)])
     return got.ok
-      ? RunPageMessage.Loaded({ detail: got.value })
+      ? RunPageMessage.Loaded({ detail: got.value, log: log.ok ? log.value.log : "" })
       : got.status === 404
         ? RunPageMessage.Gone()
         : RunPageMessage.Failed({ reason: got.reason })
   }),
-)
-
-const LoadLog = Command.make(
-  "run/LoadLog",
-  { args: { id: Schema.String, step: Schema.String, attempt: Schema.NullOr(Schema.Number) } },
-  ({ id, step, attempt }) =>
-    Effect.promise(async () => {
-      const got = await readRunLog(id, step, attempt ?? undefined)
-      return got.ok
-        ? RunPageMessage.LoadedLog({ step, log: got.value.log })
-        : RunPageMessage.Failed({ reason: got.reason })
-    }),
 )
 
 const Cancel = Command.make("run/Cancel", { args: { id: Schema.String } }, ({ id }) =>
@@ -98,385 +83,360 @@ const Send = Command.make(
   ({ id, topic, value }) =>
     Effect.promise(async () => {
       const got = await sendRunEvent(id, topic, value)
-      return got.ok ? RunPageMessage.Changed() : RunPageMessage.Failed({ reason: got.reason })
+      return got.ok ? RunPageMessage.Sent() : RunPageMessage.Failed({ reason: got.reason })
     }),
 )
 
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 
-const Model = Schema.Struct({
-  detail: Schema.NullOr(RunDetail),
-  gone: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-  /** The step shown below the timeline; null for the one the run is at. */
-  step: Schema.NullOr(Schema.String),
-  attempt: Schema.NullOr(Schema.Number),
-  pane: Pane,
-  log: Schema.NullOr(Schema.Struct({ step: Schema.String, text: Schema.String })),
-  eventValue: Schema.String,
-  busy: Schema.Boolean,
-})
-type Model = typeof Model.Type
-
-const live = (model: Model) => model.detail === null || model.detail.run.ended_at === null
-
-/**
- * The step on screen: the one picked; else, while the run goes, the step it is
- * at, and once it has ended the step it failed at, or its first.
- */
-const shownStep = (model: Model): string | undefined => {
-  const detail = model.detail
-  if (!detail) return undefined
-  if (model.step !== null) return model.step
-  const { run } = detail
-  const leaves = leavesOf(specFrom(detail.spec))
-  const first = leaves[0]?.name
-  if (run.ended_at !== null && run.status !== "failed") return first
-  // A parallel group's run names the group: show the step in it that failed,
-  // else the latest one that started.
-  if (run.step !== null && leaves.some((one) => one.name === run.step)) return run.step
-  const started = detail.steps.toSorted((a, b) => b.started_at - a.started_at)
-  return (started.find((one) => one.status === "failed") ?? started[0])?.step ?? first
+/** A run's steps by key, in the order they began, each with its tries. */
+const stepsOf = (steps: ReadonlyArray<StepRow>) => {
+  const out = new Map<string, Array<StepRow>>()
+  for (const step of [...steps].sort((a, b) => a.started_at - b.started_at)) {
+    const tries = out.get(step.step) ?? []
+    tries.push(step)
+    out.set(step.step, tries)
+  }
+  return [...out.entries()].map(([key, tries]) => ({
+    key,
+    tries: tries.sort((a, b) => a.attempt - b.attempt),
+    last: tries.at(-1)!,
+  }))
 }
 
-/** Its tries, by attempt; a step that waits has one row. */
-const triesOf = (steps: ReadonlyArray<StepRow>, name: string) =>
-  steps.filter((one) => one.step === name).sort((a, b) => a.attempt - b.attempt)
+const barTone = (status: string) =>
+  status === "failed"
+    ? "bg-bad"
+    : status === "succeeded"
+      ? "bg-good"
+      : status === "waiting"
+        ? "bg-warn"
+        : "bg-working"
 
-const logFor = (model: Model, id: string) => {
-  const step = shownStep(model)
-  return step === undefined ? [] : [LoadLog.make({ id, step, attempt: model.attempt })]
-}
-
-/**
- * A run: how it started and stands, a timeline row per step with its tries,
- * and the step picked below: its output, its log (read again while the run
- * goes), the run's input. Retry from a step, retry all, cancel; a run waiting
- * on an event can be sent one here.
- */
 export const RunPage = Html.component({
   name: "RunPage",
   props: Schema.Struct({ id: Schema.String, now: Schema.Number }),
-  model: Model,
+  model: Schema.Struct({
+    detail: Schema.NullOr(RunDetail),
+    log: Schema.String,
+    gone: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+    step: Schema.NullOr(Schema.String),
+    pane: Pane,
+    busy: Schema.Boolean,
+    topic: Schema.String,
+    value: Schema.String,
+    sent: Schema.Boolean,
+  }),
   message: RunPageMessage,
   restore: false,
 }).make({
   init: ($) =>
     $.set({
       detail: null,
+      log: "",
       gone: false,
       error: null,
       step: null,
-      attempt: null,
-      pane: "log",
-      log: null,
-      eventValue: "",
+      pane: "output",
       busy: false,
+      topic: "",
+      value: "",
+      sent: false,
     }).run(Load.make({ id: $.props.id })),
   update: {
-    Ticked: ($) => {
-      const next = $.run(Load.make({ id: $.props.id }))
-      return $.model.pane === "log"
-        ? logFor($.model, $.props.id).reduce((acc, one) => acc.run(one), next)
-        : next
-    },
-    Loaded: ($, { detail }) => {
-      const before = $.model
-      const after = { ...before, detail }
-      const next = $.evolve({ detail, error: null })
-      // Read the log again when the step on screen changes, or as the run ends
-      // (its last lines, and no more ticks after).
-      const reread =
-        before.pane === "log" &&
-        (before.detail === null ||
-          shownStep(after) !== shownStep(before) ||
-          (before.detail.run.ended_at === null && detail.run.ended_at !== null))
-      return reread ? logFor(after, $.props.id).reduce((acc, one) => acc.run(one), next) : next
+    Ticked: ($) =>
+      $.model.detail !== null && $.model.detail.run.ended_at !== null
+        ? $
+        : $.run(Load.make({ id: $.props.id })),
+    Loaded: ($, { detail, log }) => {
+      const steps = stepsOf(detail.steps)
+      // Open on the step that failed, else the one waiting, else the first.
+      const pick =
+        $.model.step ??
+        steps.find((one) => one.last.status === "failed")?.key ??
+        steps.find((one) => one.last.status === "waiting")?.key ??
+        steps[0]?.key ??
+        null
+      const waiting = steps.find((one) => one.last.status === "waiting" && one.last.kind === "wait")
+      return $.evolve({
+        detail,
+        log,
+        error: null,
+        step: pick,
+        topic: $.model.topic === "" && waiting ? (topicOf(waiting.key) ?? "") : $.model.topic,
+      })
     },
     Gone: ($) => $.evolve({ gone: true }),
     Failed: ($, { reason }) => $.evolve({ error: reason, busy: false }),
-    Picked: ($, { step, attempt }) => {
-      const model = { ...$.model, step, attempt }
-      const next = $.evolve({ step, attempt, log: null })
-      return $.model.pane === "log"
-        ? logFor(model, $.props.id).reduce((acc, one) => acc.run(one), next)
-        : next
+    Picked: ($, { step }) => {
+      const found = $.model.detail?.steps.find((one) => one.step === step)
+      const topic = found?.kind === "wait" ? topicOf(step) : null
+      return $.evolve({ step, ...(topic !== null ? { topic } : {}) })
     },
-    PickedPane: ($, { pane }) => {
-      const next = $.evolve({ pane })
-      return pane === "log"
-        ? logFor($.model, $.props.id).reduce((acc, one) => acc.run(one), next)
-        : next
-    },
-    LoadedLog: ($, { step, log }) => $.evolve({ log: { step, text: log } }),
+    PickedPane: ($, { pane }) => $.evolve({ pane }),
     ClickedCancel: ($) => $.evolve({ busy: true }).run(Cancel.make({ id: $.props.id })),
     ClickedRetry: ($, { from }) =>
       $.evolve({ busy: true, error: null }).run(Retry.make({ id: $.props.id, from })),
     Started: ($, { run }) => $.evolve({ busy: false }).run(go(runRoute(run))),
     Changed: ($) => $.evolve({ busy: false }).run(Load.make({ id: $.props.id })),
-    TypedEvent: ($, { value }) => $.evolve({ eventValue: value }),
-    SubmittedEvent: ($, { topic }) => {
-      const read = inputOf($.model.eventValue)
-      if ("error" in read) return $.evolve({ error: "The value is not JSON." })
-      return $.evolve({ busy: true, eventValue: "" }).run(
-        Send.make({ id: $.props.id, topic, value: read.input ?? null }),
+    Typed: ($, { field, value }) => $.evolve({ [field]: value, sent: false }),
+    SubmittedEvent: ($) => {
+      const read = inputOf($.model.value)
+      if ("error" in read) return $.evolve({ error: `The event's value: ${read.error}` })
+      if ($.model.topic.trim() === "") return $.evolve({ error: "An event needs its topic." })
+      return $.evolve({ error: null }).run(
+        Send.make({ id: $.props.id, topic: $.model.topic.trim(), value: read.input ?? null }),
       )
     },
+    Sent: ($) => $.evolve({ sent: true, value: "" }).run(Load.make({ id: $.props.id })),
   },
-  subscriptions: ({ model }) => [
-    live(model) &&
-      Subscription.make("run-page", "2 seconds", (every) =>
-        Stream.tick(every).pipe(
-          Stream.drop(1),
-          Stream.map(() => RunPageMessage.Ticked()),
-        ),
+  subscriptions: () => [
+    Subscription.make("run-page", "2 seconds", (every) =>
+      Stream.tick(every).pipe(
+        Stream.drop(1),
+        Stream.map(() => RunPageMessage.Ticked()),
       ),
+    ),
   ],
   view: (h, model) => {
     const { id, now } = h.props
     const detail = model.detail
-    if (model.gone || detail === null)
+    if (model.gone)
       return h.div
         .class(pageClass)
         .children(
-          Bar(h, { title: "Run", back: { href: "/runs", label: "Runs" } }),
+          Bar(h, { title: "Run" }),
           h.div
             .class(bodyClass)
-            .children(
-              Problem(h, model.error),
-              model.gone
-                ? h.p
-                    .class("text-13 text-muted")
-                    .children(`There is no run ${id}: its job was deleted, or it was pruned.`)
-                : Skeleton(h, { label: "Loading the run…", rows: 4 }),
-            ),
+            .children(h.p.class("text-13 text-muted").children(`There is no run ${id}.`)),
+        )
+    if (detail === null)
+      return h.div
+        .class(pageClass)
+        .children(
+          Bar(h, { title: "Run" }),
+          h.div
+            .class(bodyClass)
+            .children(Problem(h, model.error), Skeleton(h, { label: "Loading the run…", rows: 4 })),
         )
     const run = detail.run
-    const leaves = leavesOf(specFrom(detail.spec))
     const ended = run.ended_at !== null
-    const end = run.ended_at ?? now
-    const span = Math.max(1, end - run.started_at)
-    const shown = shownStep(model)
-    const shownLeaf = leaves.find((one) => one.name === shown)
-    const tries = shown === undefined ? [] : triesOf(detail.steps, shown)
-    const pickedTry =
-      model.attempt === null
-        ? tries[tries.length - 1]
-        : tries.find((one) => one.attempt === model.attempt)
-    const waitingOn =
-      run.status === "waiting" ? leaves.find((one) => one.name === run.step) : undefined
+    const steps = stepsOf(detail.steps)
+    const chosen = steps.find((one) => one.key === model.step) ?? null
+    const start = run.started_at
+    const span = Math.max(1, (run.ended_at ?? now) - start)
 
-    const row = (leaf: LeafStep, index: number) => {
-      const rows = triesOf(detail.steps, leaf.name)
-      const last = rows[rows.length - 1]
-      const status = last?.status ?? (ended ? "skipped" : "pending")
-      const on = leaf.name === shown
-      return h.button
-        .key(leaf.name)
-        .class(
-          "run-step grid w-full cursor-pointer grid-cols-2 items-center gap-3 rounded-control px-2 py-1 text-left",
-          on ? "bg-here" : "hover:bg-hover",
-        )
-        .attr("type", "button")
-        .attr("aria-pressed", on ? "true" : "false")
-        .on("click", RunPageMessage.Picked({ step: leaf.name, attempt: null }))
-        .children(
-          h.span
-            .class("flex min-w-0 items-center gap-2")
-            .children(
-              h.span.class("font-mono text-11 tabular text-muted").children(String(index + 1)),
-              last
-                ? Mark(h, markOfStatus(last.status), false)
-                : h.span.class("mark").attr("data-kind", "quiet"),
-              h.span
-                .class("truncate-1 text-13", last ? "text-strong" : "text-muted")
-                .children(leaf.name),
-              h.span
-                .class("truncate-1 text-12 text-muted max-md:hidden")
-                .children(kindLabels[leaf.kind] ?? leaf.kind),
-              rows.length > 1 &&
-                h.span.class("flex-none text-11 text-muted").children(`${rows.length} tries`),
-              status === "pending" || status === "skipped"
-                ? h.span
-                    .class("ml-auto flex-none text-11 text-muted")
-                    .children(status === "pending" ? "not yet" : "not reached")
-                : last &&
-                    h.span
-                      .class("ml-auto flex-none font-mono text-11 tabular text-muted")
-                      .children(tookOf(last.started_at, last.ended_at, now)),
-            ),
-          h.span
-            .class("run-track relative block h-3 min-w-0 rounded-none bg-surface-deep")
-            .children(
-              rows.map((one) =>
-                h.span
-                  .key(String(one.attempt))
-                  .class(
-                    "absolute inset-y-0 block min-w-1 rounded-none",
-                    one.status === "succeeded"
-                      ? "bg-good"
-                      : one.status === "failed"
-                        ? "bg-bad"
-                        : one.status === "waiting"
-                          ? "bg-warn"
-                          : "bg-working",
-                  )
-                  .style({
-                    left: `${((one.started_at - run.started_at) / span) * 100}%`,
-                    width: `${(((one.ended_at ?? end) - one.started_at) / span) * 100}%`,
-                  })
-                  .attr("title", `try ${one.attempt}: ${one.status}`),
-              ),
-            ),
-        )
-    }
+    const timeline = () =>
+      steps.length === 0
+        ? h.p
+            .class("text-13 text-muted")
+            .children(ended ? "It ran no steps." : "Its script is starting…")
+        : h.div.class("run-timeline flex flex-col").children(
+            steps.map((one) => {
+              const last = one.last
+              // A retry from a step keeps the steps before it as they ran before.
+              const kept = one.tries[0]!.started_at < start
+              return h.button
+                .key(one.key)
+                .class(
+                  cx(
+                    "run-step grid min-h-row grid-cols-2 items-center gap-3 rounded-control px-2 text-left max-md:grid-cols-1",
+                    one.key === model.step ? "bg-here" : "hover:bg-hover",
+                  ),
+                )
+                .attr("type", "button")
+                .attr("aria-pressed", one.key === model.step ? "true" : "false")
+                .attr("data-status", last.status)
+                .on("click", RunPageMessage.Picked({ step: one.key }))
+                .children(
+                  h.span
+                    .class("flex min-w-0 items-center gap-2")
+                    .children(
+                      Mark(h, markOfStatus(last.status), false),
+                      h.span.class("truncate-1 text-13 text-strong").children(one.key),
+                      kindWord(last.kind) !== "" && Tag(h, kindWord(last.kind)),
+                      one.tries.length > 1 &&
+                        h.span
+                          .class("flex-none text-11 text-muted")
+                          .children(`${one.tries.length} tries`),
+                      kept && h.span.class("flex-none text-11 text-muted").children("kept"),
+                      h.span
+                        .class("ml-auto flex-none font-mono text-11 tabular text-muted")
+                        .children(
+                          last.status === "waiting" && last.wake_at !== null
+                            ? `until ${when(now, last.wake_at)}`
+                            : tookOf(one.tries[0]!.started_at, last.ended_at, now),
+                        ),
+                    ),
+                  kept
+                    ? h.span
+                        .class("truncate-1 text-11 text-muted max-md:hidden")
+                        .children("from the run this one retried")
+                    : h.span
+                        .class(
+                          "relative block h-2 min-w-0 overflow-hidden rounded-none bg-line max-md:hidden",
+                        )
+                        .attr("aria-hidden", "true")
+                        .children(
+                          one.tries.map((attempt) => {
+                            const left = Math.min(
+                              99.4,
+                              Math.max(0, ((attempt.started_at - start) / span) * 100),
+                            )
+                            const width = Math.min(
+                              100 - left,
+                              Math.max(
+                                0.6,
+                                (((attempt.ended_at ?? now) - attempt.started_at) / span) * 100,
+                              ),
+                            )
+                            return h.span
+                              .key(String(attempt.attempt))
+                              .class(
+                                cx(
+                                  "absolute inset-y-0 block rounded-none",
+                                  barTone(attempt.status),
+                                ),
+                              )
+                              .style({ left: `${left}%`, width: `${width}%` })
+                          }),
+                        ),
+                )
+            }),
+          )
 
-    const box = (text: string, empty: string) =>
-      text === ""
-        ? h.p.class("text-13 text-muted").children(empty)
-        : h.pre
-            .class(
-              "run-pre max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
-            )
-            .children(text)
-
-    const output = () => {
-      if (!pickedTry) return box("", "Not run yet.")
-      const out = pickedTry.output as { stdout?: unknown } | null
-      return h.div
-        .class("flex flex-col gap-2")
-        .children(
-          pickedTry.error !== null && h.p.class("text-13 text-bad").children(pickedTry.error),
-          pickedTry.exit_code !== null &&
-            h.span.class("font-mono text-12 text-muted").children(`exit ${pickedTry.exit_code}`),
-          box(
-            out && typeof out === "object" && typeof out.stdout === "string"
-              ? out.stdout
-              : pretty(pickedTry.output),
-            "No output.",
-          ),
-        )
-    }
-
-    const stepPanel = () =>
-      shownLeaf &&
-      Panel(
+    const stepPane = () => {
+      if (chosen === null) return false
+      const last = chosen.last
+      const topic = last.kind === "wait" ? topicOf(chosen.key) : null
+      return Panel(
         h,
         {
-          title: h.span
-            .class("flex items-center gap-2")
-            .children(
-              `Step ${leaves.indexOf(shownLeaf) + 1} · ${shownLeaf.name}`,
-              pickedTry &&
-                tries.length > 1 &&
-                h.span
-                  .class("text-12 font-normal text-muted")
-                  .children(`try ${pickedTry.attempt} of ${tries.length}`),
-            ),
-          label: `Step ${shownLeaf.name}`,
-          hook: "run-step-panel",
+          title: chosen.key,
+          description: [
+            kindWord(last.kind) || "step",
+            chosen.tries.length > 1 ? `try ${last.attempt} of ${chosen.tries.length}` : "",
+            last.status,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          hook: "run-step-pane",
           actions: [
-            tries.length > 1 &&
-              Segmented(h, {
-                label: "Try",
-                items: tries.map((one) => ({
-                  label: String(one.attempt),
-                  on: pickedTry?.attempt === one.attempt,
-                  message: RunPageMessage.Picked({ step: shownLeaf.name, attempt: one.attempt }),
-                })),
-              }),
-            Segmented(h, {
-              label: "Show",
-              hook: "run-panes",
-              items: (["output", "log", "input"] as const).map((pane) => ({
-                label: pane === "output" ? "Output" : pane === "log" ? "Log" : "Input",
-                on: model.pane === pane,
-                message: RunPageMessage.PickedPane({ pane }),
-              })),
-            }),
+            ended &&
+              Button(h, {
+                kind: "secondary",
+                label: `Retry from ${chosen.key}`,
+                pending: model.busy,
+                hook: "run-retry-from",
+              }).on("click", RunPageMessage.ClickedRetry({ from: chosen.key })),
           ],
         },
-        h.code
-          .class("truncate-1 font-mono text-12 text-muted")
-          .attr("title", stepLine(shownLeaf))
-          .children(stepLine(shownLeaf)),
-        model.pane === "output"
-          ? output()
-          : model.pane === "log"
-            ? model.log === null || model.log.step !== shownLeaf.name
-              ? Skeleton(h, { label: "Reading the log…", rows: 2 })
-              : box(model.log.text, pickedTry ? "Nothing written." : "Not run yet.")
-            : box(pretty(detail.input), "The run had no input."),
-        h.p
-          .class("text-12 text-muted")
-          .children("Secret values never show here: each one is cut out as ••••."),
-      )
-
-    const eventPanel = () =>
-      waitingOn?.kind === "wait_event" &&
-      Panel(
-        h,
-        { title: `Waiting for “${String(waitingOn.topic)}”`, hook: "run-event" },
-        h.p
-          .class("text-13 text-muted")
-          .children(
-            "Send the event to go on; its value is what later steps read as this step's output.",
-          ),
-        h.form
-          .class("flex flex-col gap-2")
-          .on("submit", RunPageMessage.SubmittedEvent({ topic: String(waitingOn.topic) }), {
-            preventDefault: true,
-          })
-          .children(
-            h.textarea
-              .class(areaClass("font-mono"))
-              .attr("rows", "2")
-              .attr("aria-label", "Value, as JSON")
-              .attr("placeholder", '{"approved": true}')
-              .value(model.eventValue)
-              .on("input", ({ value }) => RunPageMessage.TypedEvent({ value })),
-            h.div.class("flex").children(
-              Button(h, {
-                kind: "primary",
-                type: "submit",
-                label: "Send event",
-                pending: model.busy,
-              }),
+        last.error !== null &&
+          h.pre
+            .class(
+              "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-bad",
+            )
+            .children(last.error),
+        last.status === "succeeded" &&
+          (last.output === null || last.output === undefined
+            ? h.p.class("text-12 text-muted").children("It answered nothing.")
+            : h.pre
+                .class(
+                  "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
+                )
+                .children(pretty(last.output))),
+        last.status === "waiting" &&
+          last.kind === "sleep" &&
+          h.p
+            .class("text-13 text-ink")
+            .children(
+              last.wake_at === null ? "Sleeping." : `Sleeping until ${when(now, last.wake_at)}.`,
             ),
-          ),
+        last.status === "waiting" &&
+          last.kind === "child" &&
+          h.p.class("text-13 text-ink").children("Waiting for the job it started (below)."),
+        last.status === "waiting" &&
+          last.kind === "wait" &&
+          h.form
+            .class("run-event flex flex-col gap-2 border-t border-line pt-3")
+            .attr("novalidate", "")
+            .on("submit", RunPageMessage.SubmittedEvent(), { preventDefault: true })
+            .children(
+              h.span
+                .class("text-13 text-ink")
+                .children(
+                  `Waiting for an event on ${topic ?? "its topic"}${last.wake_at === null ? "" : `, until ${when(now, last.wake_at)}`}.`,
+                ),
+              h.input
+                .class(fieldClass("max-w-field font-mono"))
+                .attr("aria-label", "Topic")
+                .value(model.topic)
+                .on("input", ({ value }) => RunPageMessage.Typed({ field: "topic", value })),
+              h.textarea
+                .class(areaClass("font-mono"))
+                .attr("rows", "3")
+                .attr("aria-label", "Its value, as JSON")
+                .attr("placeholder", '{"approved": true}')
+                .value(model.value)
+                .on("input", ({ value }) => RunPageMessage.Typed({ field: "value", value })),
+              h.div.class("flex items-center gap-2").children(
+                Button(h, {
+                  kind: "primary",
+                  type: "submit",
+                  label: "Send event",
+                  hook: "run-send-event",
+                }),
+                model.sent && h.span.class("text-12 text-good").children("Sent."),
+              ),
+            ),
       )
+    }
 
-    const meta = [
-      `${triggerWord(run.trigger_kind)}`,
-      tookOf(run.started_at, run.ended_at, now),
-      new Date(run.started_at).toLocaleString(),
-      ...(run.forked_from ? ["retried"] : []),
-    ]
+    const lineage = [
+      run.forked_from !== null &&
+        h.a
+          .class(
+            "text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent",
+          )
+          .attr("href", href(runRoute(run.forked_from)))
+          .children("retried from an earlier run"),
+      run.parent_id !== null &&
+        run.parent_id !== undefined &&
+        h.a
+          .class(
+            "text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent",
+          )
+          .attr("href", href(runRoute(run.parent_id)))
+          .children("started by another run"),
+    ].filter(Boolean)
 
     return h.div.class(pageClass, "run-page").children(
       Bar(h, {
         title: `${run.job} #${run.n}`,
         back: { href: href(jobRoute(run.job)), label: run.job },
-        meta,
+        meta: [
+          triggerWord(run.trigger_kind),
+          tookOf(run.started_at, run.ended_at, now),
+          `rev ${run.revision}`,
+          new Date(run.started_at).toLocaleString(),
+        ],
         controls: [
           RunState(h, run.status),
           !ended &&
             Button(h, {
               kind: "danger",
               label: "Cancel",
-              hook: "run-cancel",
               pending: model.busy,
+              hook: "run-cancel",
             }).on("click", RunPageMessage.ClickedCancel()),
           ended &&
-            shownLeaf &&
-            tries.length > 0 &&
-            Button(h, { label: `Retry from ${shownLeaf.name}`, hook: "run-retry-from" })
-              .disabled(model.busy)
-              .on("click", RunPageMessage.ClickedRetry({ from: shownLeaf.name })),
-          ended &&
-            Button(h, { kind: "primary", label: "Retry all", hook: "run-retry" })
-              .disabled(model.busy)
-              .on("click", RunPageMessage.ClickedRetry({ from: null })),
+            Button(h, {
+              kind: "primary",
+              label: "Retry all",
+              pending: model.busy,
+              hook: "run-retry-all",
+            }).on("click", RunPageMessage.ClickedRetry({ from: null })),
         ],
       }),
       h.div.class(bodyClass).children(
@@ -484,26 +444,83 @@ export const RunPage = Html.component({
         run.status === "failed" &&
           run.error !== null &&
           h.p
-            .class("run-error text-13 text-bad")
-            .children(`Failed at ${run.step ?? "the start"}: ${run.error}`),
-        run.forked_from !== null &&
-          h.p.class("text-12 text-muted").children(
-            "Retried from ",
-            h.a
-              .class("underline decoration-faint underline-offset-4 hover:text-accent")
-              .attr("href", href(runRoute(run.forked_from)))
-              .children("an earlier run"),
-            "; the steps before it kept their outputs.",
-          ),
-        eventPanel(),
+            .class(
+              "rounded-surface border border-bad bg-plate p-3 font-mono text-12 text-bad whitespace-pre-wrap wrap-anywhere",
+            )
+            .attr("role", "alert")
+            .children(
+              `${run.step ? `${run.step}: ` : ""}${run.error.split("\n").slice(0, 6).join("\n")}`,
+            ),
+        lineage.length > 0 && h.div.class("flex flex-wrap gap-3").children(...lineage),
         Panel(
           h,
-          { title: "Timeline", hook: "run-timeline" },
-          leaves.length === 0
-            ? h.p.class("text-13 text-muted").children("This revision has no steps.")
-            : h.div.class("flex flex-col gap-1").children(leaves.map(row)),
+          {
+            title: "Timeline",
+            description: `${took(span)} · ${steps.length} step${steps.length === 1 ? "" : "s"}`,
+            hook: "run-timeline-panel",
+          },
+          timeline(),
         ),
-        stepPanel(),
+        stepPane(),
+        Panel(
+          h,
+          {
+            title: "Log",
+            description: ended ? "Everything its script printed" : "Live",
+            hook: "run-log",
+          },
+          model.log.trim() === ""
+            ? h.p
+                .class("text-12 text-muted")
+                .children(ended ? "It printed nothing." : "Nothing yet.")
+            : h.pre
+                .class(
+                  "run-pre max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
+                )
+                .children(model.log),
+          h.p
+            .class("text-12 text-muted")
+            .children("Secret values never show here: each is cut out as ••••."),
+        ),
+        Panel(
+          h,
+          {
+            title: Segmented(h, {
+              label: "Show",
+              items: (
+                [
+                  ["output", "Output"],
+                  ["input", "Input"],
+                  ["script", "Script"],
+                ] as const
+              ).map(([pane, label]) => ({
+                label,
+                on: model.pane === pane,
+                message: RunPageMessage.PickedPane({ pane }),
+              })),
+            }),
+            hook: "run-io",
+          },
+          h.pre
+            .class(
+              "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
+            )
+            .children(
+              model.pane === "output"
+                ? pretty(detail.output) || (ended ? "No output." : "Not yet.")
+                : model.pane === "input"
+                  ? pretty(detail.input) || "No input."
+                  : detail.code,
+            ),
+        ),
+        detail.children.length > 0 &&
+          Panel(
+            h,
+            { title: "Runs it started", hook: "run-children", flush: true },
+            h.div
+              .class("flex flex-col")
+              .children(detail.children.map((child) => RunLine(h, child, now))),
+          ),
       ),
     )
   },

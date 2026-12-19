@@ -191,22 +191,26 @@ describe("Settings › Appearance › Footer", () => {
 })
 
 describe("the app on screen", () => {
-  it.effect("Docs stays selected in both navigation bars and the creation menu offers a doc", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
-      s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/library")
-      s.expect(withClass("rail-docs")).toHaveAttribute("aria-current", "page")
-      s.click(Locator.inside(withClass("rail-foot"), button("New…")))
-      s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
-      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "doc" }))
-      const route = AppRoute.Doc({ params: { id: "d2" } })
-      s.resolve(MakeDoc, AppMessage.ClickedGo({ route })).expectHas(Router.Push)
-      assert.deepStrictEqual(
-        s.pending.find((run) => run.command.name.endsWith("Router/Push"))?.command.args,
-        { route },
-      )
-      s.resolve(Router.Push, "navigated" as never)
-    }),
+  it.effect(
+    "the rail and tab bar lead to Now and Jobs, not Plan or the Library; a doc still opens",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
+        s.expect(withClass("rail-docs")).toBeAbsent()
+        s.expect(withClass("rail-plan")).toBeAbsent()
+        s.expect(withClass("rail-jobs")).toHaveAttribute("href", "/jobs")
+        s.expect(withClass("tabbar-tab-on")).toBeAbsent()
+        s.click(Locator.inside(withClass("rail-foot"), button("New…")))
+        s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
+        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "doc" }))
+        const route = AppRoute.Doc({ params: { id: "d2" } })
+        s.resolve(MakeDoc, AppMessage.ClickedGo({ route })).expectHas(Router.Push)
+        assert.deepStrictEqual(
+          s.pending.find((run) => run.command.name.endsWith("Router/Push"))?.command.args,
+          { route },
+        )
+        s.resolve(Router.Push, "navigated" as never)
+      }),
   )
 
   it.effect("a parked conversation keeps the Agents tab selected", () =>

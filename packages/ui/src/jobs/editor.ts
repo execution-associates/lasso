@@ -1,0 +1,50 @@
+// The Code tab's editor as a mount: CodeMirror, loaded the first time a Code
+// tab opens (codemirror.ts), reporting each edit and Mod-s. `epoch` puts
+// `code` back in the editor when it changes (the job loaded again, a save's
+// answer); between epochs the editor is the source of the text.
+import { Mount } from "@effect/ui"
+import { Effect, Queue, Schema, Stream } from "effect"
+
+export type CodeEvent =
+  | { readonly _tag: "Changed"; readonly code: string }
+  | { readonly _tag: "Save" }
+  | { readonly _tag: "Refused"; readonly reason: string }
+
+export const CodeEditor = Mount.makeStream(
+  "JobCodeEditor",
+  { args: { code: Schema.String, epoch: Schema.Number } },
+  (node: HTMLElement, args, changes) =>
+    Stream.callback<CodeEvent>(
+      Effect.fnUntraced(function* (events) {
+        const emit = (event: CodeEvent) => Queue.offerUnsafe(events, event)
+        let wanted = args
+        let session: ReturnType<typeof import("./codemirror.ts").openCode> | undefined
+        let ended = false
+        void import("./codemirror.ts")
+          .then(({ openCode }) => {
+            if (ended) return
+            session = openCode(
+              node,
+              wanted.code,
+              (code) => emit({ _tag: "Changed", code }),
+              () => emit({ _tag: "Save" }),
+            )
+          })
+          .catch(() =>
+            emit({ _tag: "Refused", reason: "Could not load the editor. Reload to try again." }),
+          )
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            ended = true
+            session?.close()
+          }),
+        )
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            if (next.epoch !== wanted.epoch) session?.reset(next.code)
+            wanted = next
+          }),
+        ).pipe(Effect.forkScoped)
+      }),
+    ),
+)
