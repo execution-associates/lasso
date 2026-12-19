@@ -12,9 +12,15 @@ import { basename, isAbsolute, join } from "node:path"
 import {
   attention,
   botParentKey,
+  botOwnerOf,
   botParentOf,
+  nestDepth,
+  nestHostOf,
+  nestLimit,
+  parentMsLabel,
   parentOf,
   terminalKind,
+  workingFor,
   type Bot,
   type BotSpec,
   type Fleet,
@@ -334,9 +340,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /**
    * What a new agent started under this terminal nests under (create_agent's
-   * parent), as its `lasso.parent`: the top-level agent, since the sidebar
-   * nests one level, or a bot (`bot:<name>`) for a bot and the agents working
-   * for it. Undefined for a plain terminal or one gone.
+   * parent), as its `lasso.parent`: a bot (`bot:<name>`), or the agent itself
+   * while that is above the sidebar's deepest level (nestLimit), else the agent
+   * it works for. Undefined for a plain terminal or one gone.
    */
   const nestUnder = (found: Terminal | undefined): string | undefined => {
     if (!found?.live) return undefined
@@ -344,9 +350,22 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       const name = found.labels[botLabel]
       return name ? botParentKey(name) : undefined
     }
-    const bot = botParentOf(found)
-    if (bot !== undefined) return bots.names().includes(bot) ? botParentKey(bot) : found.address
-    return topAgent(found)?.address
+    // A split's agent is the one it hangs from.
+    const agent = parentOf(found) !== undefined && !workingFor(found) ? splitAgent(found) : found
+    if (!agent?.live || terminalKind(agent) !== "agent") return undefined
+    if (nestDepth(fleet().terminals, agent) < nestLimit) return agent.address
+    const bot = botParentOf(agent)
+    if (bot !== undefined) return bots.names().includes(bot) ? botParentKey(bot) : undefined
+    return nestHostOf(fleet().terminals, agent)?.address
+  }
+
+  /** The agent a split hangs from, up herdr-core's parents. */
+  const splitAgent = (found: Terminal): Terminal | undefined => {
+    let at: Terminal | undefined = found
+    for (let step = 0; at && parentOf(at) !== undefined && !workingFor(at) && step < 8; step++) {
+      at = terminal(parentOf(at) ?? "")
+    }
+    return at
   }
 
   /**
@@ -393,21 +412,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const bot = principal?.startsWith("bot:") ? principal.slice(4) : undefined
     if (bot !== undefined) {
       const own =
-        terminalKind(found) === "bot" ? found.labels[botLabel] === bot : botParentOf(found) === bot
+        terminalKind(found) === "bot"
+          ? found.labels[botLabel] === bot
+          : botOwnerOf(fleet().terminals, found) === bot
       if (!own) throw new ActionError("fork: a bot forks only itself or its own agents", 403)
     }
     return found
-  }
-
-  /** A terminal, or the top-level one it is nested under; undefined unless that is a live agent. */
-  const topAgent = (found: Terminal | undefined): Terminal | undefined => {
-    let top = found
-    for (let step = 0; top && parentOf(top) !== undefined && step < 8; step++) {
-      top = terminal(parentOf(top) ?? "")
-    }
-    return top?.live && terminalKind(top) === "agent" && parentOf(top) === undefined
-      ? top
-      : undefined
   }
 
   /**
@@ -431,8 +441,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /**
    * A resumed agent's labels, its parent's kept only while that is the same
-   * agent: live, an agent, and started before `since` (a later one holds a
-   * reused address). Otherwise it comes back at the top level.
+   * agent: live, an agent, and started when `lasso.parentMs` says (else before
+   * `since`: a later one holds a reused address). Otherwise it comes back at the
+   * top level.
    */
   const resumedLabels = (labels: Record<string, string>, since: number) => {
     const parent = labels["lasso.parent"]
@@ -440,8 +451,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     // A bot's agents go back under it while it is there: its name, not a terminal.
     if (parent.startsWith("bot:") && bots.names().includes(parent.slice(4))) return labels
     const host = terminal(parent)
-    if (host?.live && terminalKind(host) === "agent" && host.createdMs <= since) return labels
-    const { "lasso.parent": _gone, ...rest } = labels
+    const started = labels[parentMsLabel]
+    const same =
+      started !== undefined && started !== ""
+        ? String(host?.createdMs) === started
+        : (host?.createdMs ?? Infinity) <= since
+    if (host?.live && terminalKind(host) === "agent" && same) return labels
+    const { "lasso.parent": _gone, [parentMsLabel]: _since, ...rest } = labels
     return rest
   }
 
@@ -1654,6 +1670,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (title !== "") labels["lasso.title"] = title
         // Only lasso's label, never herdr-core's parent: that would end it with its parent.
         if (parent) labels["lasso.parent"] = parent
+        // An agent's address can be reused: the one meant is the one started then.
+        if (parent && !parent.startsWith("bot:") && host) {
+          labels[parentMsLabel] = String(host.createdMs)
+        }
         // A fork names the session it was forked from, and the terminal that ran it.
         const forkId = source && !omp ? crypto.randomUUID() : ""
         if (source && session) {
@@ -1828,7 +1848,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
          */
         const botServersOff = async (cwd: string): Promise<ReadonlyArray<string>> => {
           if (!source || omp) return []
-          const bot = terminalKind(source) === "bot" ? source.labels[botLabel] : botParentOf(source)
+          const bot =
+            terminalKind(source) === "bot"
+              ? source.labels[botLabel]
+              : botOwnerOf(fleet().terminals, source)
           if (bot === undefined || !bots.names().includes(bot)) return []
           const spec = await bots.spec(bot)
           if (spec.folder !== cwd || spec.machine !== machine) return []
@@ -2414,6 +2437,79 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         await projects.release(found.address)
         await forgetOwner(found.name ?? found.address.replaceAll("/", "~"), ownerIdentity(found))
         return { ...closed, closed: found.address, title: agentEntry(found).title }
+      },
+    }),
+    action({
+      name: "move_agent",
+      description:
+        "Nest a running agent under another agent or a bot in lasso's sidebar, after it started, or with parent null take it back to the top level. The sidebar nests two levels: a bot or top-level agent, the agents working for it, and theirs. Its terminal, session and work are unchanged.",
+      method: "POST",
+      path: "terminals/move",
+      input: S.Struct({
+        ...agentArg,
+        parent: S.NullOr(S.String).annotate({
+          description:
+            "The agent (its address, name or words of its title) or bot (its name) to nest it under; null for the top level.",
+        }),
+      }),
+      run: async ({ agent, parent }) => {
+        const found = find(agent)
+        if (!found?.live) throw new ActionError("no such agent", 404)
+        if (terminalKind(found) !== "agent") {
+          throw new ActionError(
+            "only an agent moves: a bot is always at the top, a shell with its agent",
+          )
+        }
+        if (found.parent) throw new ActionError("it is its agent's split, and moves with it")
+        const all = fleet().terminals
+        const under = (host: Terminal) =>
+          all.filter(
+            (one) => one.live && workingFor(one) && nestHostOf(all, one)?.address === host.address,
+          )
+        /** How many levels of agents hang below it. */
+        const below = (host: Terminal, step = 0): number =>
+          step > 8 ? 0 : Math.max(0, ...under(host).map((kid) => 1 + below(kid, step + 1)))
+        const put = async (key: string, since: string) => {
+          await call("terminal.label", {
+            terminal: found.address,
+            labels: { "lasso.parent": key, [parentMsLabel]: since },
+          })
+          return { address: found.address, parent: key === "" ? null : key }
+        }
+        const named = (parent ?? "").trim()
+        if (named === "") return put("", "")
+        const bot = named.replace(/^bot:/, "")
+        if (bots.names().includes(bot)) {
+          if (1 + below(found) > nestLimit) {
+            throw new ActionError(
+              `lasso nests ${nestLimit} levels: the agents under it would be too deep`,
+            )
+          }
+          return put(botParentKey(bot), "")
+        }
+        const host = find(named)
+        if (!host?.live) throw new ActionError("no such agent or bot to move it under", 404)
+        if (terminalKind(host) === "bot") {
+          const name = host.labels[botLabel]
+          if (!name) throw new ActionError("that bot has no name")
+          return put(botParentKey(name), "")
+        }
+        if (terminalKind(host) !== "agent" || (host.parent && !workingFor(host))) {
+          throw new ActionError("an agent nests only under an agent or a bot")
+        }
+        // Never under itself or under one of its own.
+        for (let at: Terminal | undefined = host, step = 0; at && step < 8; step++) {
+          if (at.address === found.address) {
+            throw new ActionError("it cannot nest under itself or an agent nested under it")
+          }
+          at = nestHostOf(all, at)
+        }
+        if (nestDepth(all, host) + 1 + below(found) > nestLimit) {
+          throw new ActionError(
+            `lasso nests ${nestLimit} levels: nest it under the agent or bot ${agentEntry(host).title} works for`,
+          )
+        }
+        return put(host.address, String(host.createdMs))
       },
     }),
     action({

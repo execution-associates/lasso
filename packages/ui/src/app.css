@@ -153,6 +153,11 @@
 @utility ml-row-child {
   margin-left: calc(min(var(--r-control, 0px), 6px) + 40px);
 }
+/* A rail grandchild's inset (an agent working for a nested agent): its tint
+   starts where its parent's title does, 16px further in than a child's. */
+@utility ml-row-grandchild {
+  margin-left: calc(min(var(--r-control, 0px), 6px) + 56px);
+}
 /* A rail row's left inset: its tint starts 8px before its mark, past the
    16px gutter (and the fold in it) and its 8px gap, where the mark always sat. */
 @utility ml-row-grouped {

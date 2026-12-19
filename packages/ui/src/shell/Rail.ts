@@ -2,7 +2,7 @@ import { GroupName, Kicker } from "../ui/Kicker.ts"
 import type { View } from "@effect/ui"
 import { Icon, type IconName } from "../icons.ts"
 import { Html } from "@effect/ui/html"
-import { botParentKey, type Bot, type Terminal } from "@lasso/protocol"
+import { botParentKey, nestLimit, type Bot, type Terminal, workingFor } from "@lasso/protocol"
 import { type Ask, askerOf, closedWords, openAsks, undoable } from "../domain/chat.ts"
 import { doneItems, doneKey } from "../domain/done.ts"
 import {
@@ -184,13 +184,15 @@ export const AgentRow = (
   })
   const pressed = pin ? row.on("pointerdown", pin.press) : row
   if (kids.length === 0 || !open) return [pressed]
-  return [pressed, ...kids.map((child) => NestedRow(h, model, child, place, inset, id))]
+  return [pressed, ...kids.flatMap((child) => NestedRow(h, model, child, place, inset, id))]
 }
 
 /**
  * A row nested under an agent or a bot: an agent working for it (create_agent's
- * parent, a fork included), with a page of its own and its status, or a split,
- * which opens as a tab on the page of `host`, the agent it hangs from.
+ * parent or move_agent, a fork included), with a page of its own and its
+ * status, or a split, which opens as a tab on the page of `host`, the agent it
+ * hangs from. An agent working for it lists the agents working for it in turn,
+ * one level deeper (nestLimit); its splits stay on its page.
  */
 const NestedRow = (
   h: Html.H<AppMessage>,
@@ -199,14 +201,19 @@ const NestedRow = (
   place: Place,
   inset: Inset,
   host: string,
-) => {
+  depth = 1,
+): ReadonlyArray<ReturnType<typeof Row<AppMessage>>> => {
   const childTitle = rowTitleOf(child)
   const childTarget = `agent:${idOf(child)}`
   // An agent working for this one (create_agent's parent) shows its status as any agent's row does.
   const agentChild = !isTerminal(child)
   const childAsks = agentChild && attention(child) === "needs-you"
   const childTime = agentChild ? timeOf(model, child) : ""
-  return Row(h, {
+  const grandkids =
+    agentChild && depth < nestLimit
+      ? nestedOf(model.world, child.address).filter((one) => workingFor(one))
+      : []
+  const row = Row(h, {
     key: child.address,
     // An agent working for this one has a page of its own, as any agent has;
     // a split opens as a tab on its parent's page.
@@ -239,15 +246,20 @@ const NestedRow = (
       : h.span.class("row-time").children(starterOf(child) === "agent" ? "agent" : "you"),
     actions: [More(h, childTitle, childTarget)],
     gutter: true,
-    child: true,
+    child: depth > 1 ? "deep" : true,
     inset,
     hook: cx(
       "row-child",
+      depth > 1 && "row-grandchild",
       agentChild ? childAsks && "row-asks" : "row-terminal",
       agentChild && place.kind === "agent" && place.id === idOf(child) && "row-here",
     ),
     context: contextOf(childTarget),
   })
+  return [
+    row,
+    ...grandkids.flatMap((kid) => NestedRow(h, model, kid, place, inset, idOf(kid), depth + 1)),
+  ]
 }
 
 const needsFirst = <A>(items: ReadonlyArray<A>, needs: (a: A) => boolean): ReadonlyArray<A> =>
@@ -581,7 +593,7 @@ const BotRow = (
     ...(pin ? { movable: pin.movable } : {}),
   })
   const pressed = pin ? row.on("pointerdown", pin.press) : row
-  const agentRows = kids.map((child) => NestedRow(h, model, child, place, inset, idOf(child)))
+  const agentRows = kids.flatMap((child) => NestedRow(h, model, child, place, inset, idOf(child)))
   return [pressed, ...agentRows]
 }
 

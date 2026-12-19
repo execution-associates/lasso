@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import { expect } from "bun:test"
 import { mkdir } from "node:fs/promises"
-import { chooseMenu, type System } from "./system.ts"
+import { chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
 
@@ -59,4 +60,57 @@ export async function run(s: System) {
   assert.deepEqual((await s.api<Pins>("pins/bot", { name: "ada", pinned: false })).pins, [
     "bot:bea",
   ])
+
+  // Agents move under a bot and under each other after they started (move_agent),
+  // two levels deep in the sidebar, and back to the top.
+  await installCli(s.home, "agent")
+  type Started = { address: string }
+  type Listed = { address: string; parent: string | null; parent_bot: string | null }
+  const survey = await s.tool<Started>("create_agent", {
+    scratch: true,
+    title: "Reef survey",
+    prompt: "Chart the reef",
+  })
+  const samples = await s.tool<Started>("create_agent", {
+    scratch: true,
+    title: "Reef samples",
+    prompt: "Bottle the samples",
+    parent: null,
+  })
+  const tide = await s.tool<Started>("create_agent", {
+    scratch: true,
+    title: "Tide log",
+    prompt: "Log the tide",
+    parent: null,
+  })
+  await s.tool("move_agent", { agent: survey.address, parent: "ada" })
+  await s.tool("move_agent", { agent: samples.address, parent: survey.address })
+  const listed = async (address: string) =>
+    (await s.tool<Listed[]>("list_agents", {})).find((one) => one.address === address)
+  expect(await listed(survey.address)).toMatchObject({ parent: "bot:ada", parent_bot: "ada" })
+  expect(await listed(samples.address)).toMatchObject({ parent: survey.address })
+  await page.reload()
+  await page.waitForSelector('[aria-label="Bots"] .row-grandchild a[title="Reef samples"]')
+  assert.deepEqual(await rows("Bots"), ["ada", "Reef survey", "Reef samples", "dee"])
+
+  // Never deeper than two levels, and never under itself or its own.
+  const refused = (args: Record<string, unknown>) =>
+    s.tool("move_agent", args).then(
+      () => assert.fail(`moved ${JSON.stringify(args)}`),
+      (error: Error) => error.message,
+    )
+  expect(await refused({ agent: tide.address, parent: samples.address })).toContain("2 levels")
+  expect(await refused({ agent: survey.address, parent: samples.address })).toContain("itself")
+  expect(await refused({ agent: "ada", parent: survey.address })).toContain("no agent matches")
+
+  // Lasso keeps the move: its watcher leaves a parent that is still the same agent.
+  await Bun.sleep(1500)
+  expect(await listed(samples.address)).toMatchObject({ parent: survey.address })
+  await s.tool("move_agent", { agent: samples.address, parent: null })
+  await s.tool("move_agent", { agent: survey.address, parent: null })
+  expect(await listed(samples.address)).toMatchObject({ parent: null })
+  await page.waitForFunction(
+    () => !document.querySelector('[aria-label="Bots"] a[title="Reef survey"]'),
+  )
+  assert.deepEqual(await rows("Bots"), ["ada", "dee"])
 }

@@ -41,7 +41,7 @@ describe("Lasso through Chrome and its public listeners", () => {
     90_000,
   )
   test(
-    "pinned bots keep the same order across Chrome, HTTP and MCP",
+    "pinned bots keep their order, and agents move under bots and agents",
     () => journey("pins", pins),
     90_000,
   )
