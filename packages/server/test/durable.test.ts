@@ -477,3 +477,14 @@ test("a schedule fires once however many clocks look, and a webhook takes only i
   await ended(run)
   expect(await jobs.runOutput(run)).toBe('tick {"from":"ci"}')
 }, 60_000)
+
+test("a run past its job's timeout is stopped as timed out", async () => {
+  await make("slow", `    await step("forever", () => Bun.sleep(60_000))`, { timeout_seconds: 1 })
+  const run = await runner.startRun("slow", { trigger_kind: "manual" })
+  await eventually(async () => (await jobs.steps(run.id)).some((one) => one.step === "forever"))
+  await Bun.sleep(1200)
+  await runner.expire()
+  const done = await jobs.run(run.id)
+  expect(done?.status).toBe("cancelled")
+  expect(done?.error).toBe("timed out after 1 seconds")
+}, 30_000)

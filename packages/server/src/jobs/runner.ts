@@ -138,19 +138,15 @@ export class JobRunner implements JobWorkService {
     input: unknown,
     trigger_id?: string,
   ) {
-    const spec = await this.deps.store.specAt(job.id, revision)
-    const timeout = spec.settings?.timeout_seconds
-    await this.control!.start(
-      id,
-      {
-        job: job.id,
-        revision,
-        trigger_kind,
-        ...(trigger_id === undefined ? {} : { trigger_id }),
-        input,
-      },
-      timeout === undefined ? undefined : timeout * 1000,
-    )
+    // A run's timeout is lasso's to keep (expire), not DBOS's: DBOS's would
+    // stop the workflow without its end, and leave the run marked going.
+    await this.control!.start(id, {
+      job: job.id,
+      revision,
+      trigger_kind,
+      ...(trigger_id === undefined ? {} : { trigger_id }),
+      input,
+    })
   }
 
   /**
@@ -179,8 +175,23 @@ export class JobRunner implements JobWorkService {
     return (await this.deps.store.run(id))!
   }
 
+  /** Stops each run gone past its job's timeout, as timed out. Never rejects. */
+  async expire(now = Date.now()): Promise<void> {
+    try {
+      for (const run of await this.deps.store.live()) {
+        const spec = await this.deps.store.specAt(run.job_id, run.revision)
+        const limit = spec.settings?.timeout_seconds
+        if (limit !== undefined && now - run.started_at > limit * 1000) {
+          await this.cancel(run.id, `timed out after ${limit} seconds`)
+        }
+      }
+    } catch (failure) {
+      this.deps.log?.(`jobs: timeouts stumbled: ${failure}`)
+    }
+  }
+
   /** Stops a run, its script and the runs it started. */
-  async cancel(runId: string): Promise<RunSummary> {
+  async cancel(runId: string, why = "cancelled"): Promise<RunSummary> {
     const run = await this.deps.store.run(runId)
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at !== null) return run
@@ -191,9 +202,9 @@ export class JobRunner implements JobWorkService {
         process.kill(-pid, "SIGKILL")
       } catch {}
     }
-    await this.deps.store.markRun(runId, "cancelled", { error: "cancelled" })
+    await this.deps.store.markRun(runId, "cancelled", { error: why })
     for (const child of await this.deps.store.live()) {
-      if (child.parent_id === runId) await this.cancel(child.id)
+      if (child.parent_id === runId) await this.cancel(child.id, why)
     }
     const ended = (await this.deps.store.run(runId))!
     await this.deps.ended?.(ended).catch(() => undefined)

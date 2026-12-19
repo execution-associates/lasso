@@ -17,6 +17,7 @@ const onceGraceMs = 60 * 60_000
 export class JobClock {
   private ticking = false
   private lastPrune = 0
+  private lastExpire = 0
 
   constructor(
     private readonly store: JobStore,
@@ -32,6 +33,10 @@ export class JobClock {
     try {
       await this.schedules()
       await this.events()
+      if (this.now() - this.lastExpire > 5000) {
+        this.lastExpire = this.now()
+        await this.runner.expire(this.now())
+      }
       if (this.now() - this.lastPrune > 3600_000) {
         this.lastPrune = this.now()
         await this.store.prune(30)
