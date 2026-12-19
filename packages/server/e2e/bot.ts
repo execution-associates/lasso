@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
-import { mkdir } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { Bot } from "@lasso/protocol"
 import { expect } from "bun:test"
+import type { ElementHandle } from "puppeteer-core"
 import { askEvent, chooseMenu, installCli, type System } from "./system.ts"
 
 interface Message {
@@ -29,6 +31,9 @@ export async function run(s: System) {
 
   async function launch(action: "Start" | "Restart", previous?: string) {
     await chooseMenu(page, 'button[aria-label="More for echo"]', action)
+    return connected(action, previous)
+  }
+  function connected(action: string, previous?: string) {
     return s.until(async () => {
       const { bot } = await s.api<{ bot: Bot }>("bots/echo")
       if (!bot.terminal || bot.terminal === previous) return false
@@ -115,4 +120,40 @@ export async function run(s: System) {
     state: "dismissed",
     settled_by: "person",
   })
+
+  // The person moves the bot to omp in its Settings. Its Claude Code
+  // conversation comes over, and a message reaches it through lasso's omp
+  // extension as a user turn, never as a channel notification.
+  await writeFile(
+    join(s.home, "bin/omp"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, "omp-program.ts")}" "$@"\n`,
+    { mode: 0o755 },
+  )
+  const claude = (await s.api<{ bot: Bot }>("bots/echo")).bot.terminal!
+  await page.goto(`${s.base}/bot/echo/setup`)
+  const runs = (await page.waitForSelector(
+    'xpath///select[option[@value="omp"]]',
+  )) as ElementHandle<HTMLSelectElement>
+  await runs.select("omp")
+  const restart = 'xpath///button[normalize-space(.)="Save & restart"]'
+  await page.waitForSelector(`${restart}[not(@disabled)]`)
+  await page.click(restart)
+  const omp = await connected("Switch to omp", claude)
+  expect((await s.api<{ bot: Bot }>("bots/echo")).bot.harness).toBe("omp")
+  await page.goto(`${s.base}/bot/echo/chat`)
+  await exchange("on omp now", "After first message: on omp now")
+  const launches = async () =>
+    (await readFile(join(s.home, "omp-launches.log"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string)
+  const [first] = await launches()
+  expect(first).toMatch(/--resume \S+\/\.omp\/agent\/sessions\/\S+\/imported_\S+\.jsonl/)
+  // A later restart resumes its omp session; nothing is imported again.
+  await launch("Restart", omp)
+  await page.reload()
+  await exchange("still on omp", "After first message: still on omp")
+  const all = await launches()
+  expect(all).toHaveLength(2)
+  expect(all[1]).toContain("--continue")
 }

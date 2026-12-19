@@ -13,7 +13,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 - `mise run check` must pass before a commit lands: tsc for each package, `packages/ui/scripts/classes.ts` (no arbitrary Tailwind values outside its documented exceptions), oxlint with no errors, oxfmt, gofmt and go vet, and cargo fmt and clippy for the desktop app.
 - Agent status (working, idle, blocked) comes only from herdr-core. Lasso never infers it from a screen.
 - Lasso hands its bundled mod to Claude Code on agent creation, fork and resume and on bot starts and restarts. An enabled `lasso` plugin takes precedence unless `LASSO_DEV_MOD_DIR` selects a checkout. See `docs/development.md` for remote machines.
-- A bot is Claude Code with one instructions file, CLAUDE.md.
+- A bot is Claude Code, or omp (its `harness`), with one instructions file, CLAUDE.md.
 - Notifications go out only for what is in the Inbox (`PushGate`, push.ts).
 
 ## Testing policy

@@ -55,10 +55,27 @@ const tabs = SettingsTab.literals
 const draftTabs: ReadonlyArray<SettingsTab> = ["general", "connections", "launch"]
 
 export const efforts = ["low", "medium", "high", "xhigh", "max"] as const
+/** omp's --thinking ladder (the server's harness.ts), which an omp bot's effort is. */
+export const ompEfforts = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "auto",
+] as const
+export const harnesses = ["claude", "omp"] as const
+const harnessNames: Readonly<Record<(typeof harnesses)[number], string>> = {
+  claude: "Claude Code",
+  omp: "Oh My Pi (omp)",
+}
 export const permissionModes = ["default", "acceptEdits", "plan", "bypassPermissions"] as const
 
 const Draft = Schema.Struct({
   folder: Schema.String,
+  harness: Schema.Literals(harnesses),
   model: Schema.String,
   profile: Schema.String,
   effort: Schema.String,
@@ -91,6 +108,7 @@ export const draftOf = (bot: Bot): Draft => {
   const mode = takeFlag(effort.rest, "--permission-mode")
   return {
     folder: bot.folder,
+    harness: bot.harness ?? "claude",
     model: bot.model ?? "",
     profile: bot.profile ?? "",
     effort: effort.value,
@@ -107,6 +125,7 @@ export const draftOf = (bot: Bot): Draft => {
 export const specWith = (bot: Bot, draft: Draft): BotSpec => ({
   ...specOf(bot),
   folder: draft.folder.trim() || bot.folder,
+  harness: draft.harness,
   model: draft.model.trim() === "" ? null : draft.model.trim(),
   profile: draft.profile === "" ? null : draft.profile,
   args: [
@@ -130,7 +149,15 @@ const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b)
 export const BotSettingsMessage = UiSchema.TaggedEnum({
   PickedTab: { tab: SettingsTab },
   Edited: {
-    field: Schema.Literals(["folder", "model", "profile", "effort", "permissionMode", "args"]),
+    field: Schema.Literals([
+      "folder",
+      "harness",
+      "model",
+      "profile",
+      "effort",
+      "permissionMode",
+      "args",
+    ]),
     value: Schema.String,
   },
   ToggledOwnMcp: {},
@@ -320,7 +347,13 @@ export const BotSettings = Html.component({
   },
   update: {
     PickedTab: ($, { tab }) => $.evolve({ tab }),
-    Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
+    Edited: ($, { field, value }) =>
+      $.evolve({
+        draft: (draft) =>
+          field === "harness"
+            ? { ...draft, harness: value === "omp" ? "omp" : "claude" }
+            : { ...draft, [field]: value },
+      }),
     ToggledOwnMcp: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, ownMcpOnly: !draft.ownMcpOnly }) }),
     ToggledPushViaLasso: ($) =>
@@ -403,26 +436,28 @@ export const BotSettings = Html.component({
         .on("input", ({ value }) => M.Edited({ field: key, value }))
     const select = (
       id: string,
-      key: "profile" | "effort" | "permissionMode",
-      first: string,
+      key: "profile" | "effort" | "permissionMode" | "harness",
+      first: string | null,
       options: ReadonlyArray<string>,
+      label: (one: string) => string = (one) => one,
     ) =>
       h.select
         .id(h.id(id))
         .class(fieldClass())
         .on("change", ({ value }) => M.Edited({ field: key, value }))
         .children(
-          h.option
-            .key("")
-            .attr("value", "")
-            .selected(draft[key] === "")
-            .children(first),
+          first !== null &&
+            h.option
+              .key("")
+              .attr("value", "")
+              .selected(draft[key] === "")
+              .children(first),
           options.map((one) =>
             h.option
               .key(one)
               .attr("value", one)
               .selected(draft[key] === one)
-              .children(one),
+              .children(label(one)),
           ),
           draft[key] !== "" &&
             !options.includes(draft[key]) &&
@@ -463,31 +498,59 @@ export const BotSettings = Html.component({
       ),
     )
 
+    const omp = draft.harness === "omp"
     const general = () =>
       h.div.class("flex flex-col gap-4").children(
         picture,
         grid(
           field("folder", "Folder", text("folder", "folder", "~/bots/name")),
-          field("model", "Model", text("model", "model", "Claude Code's default")),
-          field("effort", "Thinking effort", select("effort", "effort", "default", efforts)),
+          field(
+            "harness",
+            "Runs",
+            select("harness", "harness", null, harnesses, (one) =>
+              one === "claude" || one === "omp" ? harnessNames[one] : one,
+            ),
+            Hint(
+              h,
+              omp
+                ? "Its first omp start brings its Claude Code conversation over; its channel servers push through lasso."
+                : "Claude Code, with its channels.",
+            ),
+          ),
+          field(
+            "model",
+            "Model",
+            text("model", "model", omp ? "omp's default (provider/id)" : "Claude Code's default"),
+          ),
+          field(
+            "effort",
+            "Thinking effort",
+            select("effort", "effort", "default", omp ? ompEfforts : efforts),
+          ),
           field(
             "permission",
             "Permission mode",
             select("permission", "permissionMode", "default", permissionModes),
-            Hint(h, "bypassPermissions runs every tool without asking; plan only plans."),
+            Hint(
+              h,
+              omp
+                ? "omp takes only bypassPermissions (its --auto-approve); the others ask as omp does."
+                : "bypassPermissions runs every tool without asking; plan only plans.",
+            ),
           ),
         ),
-        field(
-          "profile",
-          "Model profile",
-          select("profile", "profile", "None", h.props.profiles),
-          Hint(
-            h,
-            draft.profile === ""
-              ? "Runs on your Claude Code subscription."
-              : "Runs with that profile's environment (Settings › Profiles).",
+        !omp &&
+          field(
+            "profile",
+            "Model profile",
+            select("profile", "profile", "None", h.props.profiles),
+            Hint(
+              h,
+              draft.profile === ""
+                ? "Runs on your Claude Code subscription."
+                : "Runs with that profile's environment (Settings › Profiles).",
+            ),
           ),
-        ),
         field(
           "args",
           "Extra CLI args",
@@ -499,7 +562,7 @@ export const BotSettings = Html.component({
             .attr("placeholder", "--verbose")
             .value(draft.args)
             .on("input", ({ value }) => M.Edited({ field: "args", value })),
-          Hint(h, "One a line, given to claude as they are."),
+          Hint(h, `One a line, given to ${omp ? "omp" : "claude"} as they are.`),
         ),
         // As today's lasso's General ends: whether it is kept running, after a rule.
         h.div.class("border-t border-line pt-4").children(

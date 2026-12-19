@@ -25,6 +25,8 @@ const root = resolve(import.meta.dir, "../../..")
 const host = "127.0.0.1"
 
 export async function chooseMenu(page: Page, trigger: string, label: string) {
+  // A page just opened may not have drawn its menu yet.
+  await page.waitForSelector(trigger, { visible: true })
   await page.click(trigger)
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {

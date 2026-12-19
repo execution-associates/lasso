@@ -11,7 +11,7 @@
 // The launch is what decides (authoritative). Whether a server declares the
 // capability is read cheaply where it can be: its script or program, when its
 // .mcp.json names one by path, is searched for `claude/channel`. Whether each
-// one is up now is read from the processes under the bot's claude.
+// one is up now is read from the processes under the bot's claude (or omp).
 import type { BotConnection, BotMcpServer, BotSpec } from "@lasso/protocol"
 import { channelsOf } from "./bots.ts"
 import type { BotFolder } from "./folder.ts"
@@ -23,7 +23,7 @@ export interface Probe {
   readonly declaring: ReadonlySet<string>
   /** Files looked at: a file asked about but not here could not be read. */
   readonly looked: ReadonlySet<string>
-  /** The command lines of the processes under the bot's claude, or null when unknown. */
+  /** The command lines of the processes under the bot's claude (or omp), or null when unknown. */
   readonly children: ReadonlyArray<string> | null
 }
 
@@ -76,7 +76,7 @@ export const carriesOf = (name: string, server: BotMcpServer | null): string | n
  * relay last polled (ms ago, or null for never or unknown).
  */
 export function classify(
-  spec: Pick<BotSpec, "channel" | "channels">,
+  spec: Pick<BotSpec, "channel" | "channels" | "harness">,
   servers: ReadonlyArray<BotMcpServer>,
   found: Probe,
   running: boolean,
@@ -112,7 +112,7 @@ export function classify(
       notes.push(
         "launched as a channel, but its .mcp.json has no such server: Claude Code cannot start it",
       )
-    } else if (isLaunched && capability === "absent") {
+    } else if (isLaunched && capability === "absent" && spec.harness !== "omp") {
       notes.push(
         "launched as a channel, but its source does not declare claude/channel: it can push nothing",
       )
@@ -151,7 +151,7 @@ export function classify(
 
 // The one look at the bot's machine: which files mention claude/channel (no
 // bigger than 32 MB each), then, where /proc exists, the command lines of the
-// processes whose parent is a claude running in this folder.
+// processes whose parent is a claude or omp running in this folder.
 const probeScript = `
 for f in "$@"; do
   if [ -f "$f" ] && [ -r "$f" ]; then
@@ -164,7 +164,7 @@ if [ -d /proc/self ]; then
   echo "procs"
   here=$(pwd -P)
   table=$(ps -eo pid=,ppid=,comm=,args= 2>/dev/null)
-  for p in $(printf '%s\n' "$table" | awk '$3 == "claude" { print $1 }'); do
+  for p in $(printf '%s\n' "$table" | awk '$3 == "claude" || $3 == "omp" { print $1 }'); do
     if [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$here" ]; then
       printf '%s\n' "$table" | awk -v p="$p" '$2 == p { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print "child " $0 }'
     fi

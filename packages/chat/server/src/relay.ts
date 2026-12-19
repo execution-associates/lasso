@@ -71,6 +71,39 @@ export interface RelayOptions {
    * was handed would be acked and never seen. It is given no events.
    */
   botTerminal?: (botName: string) => Promise<string | null | undefined>
+  /**
+   * For a bot whose program shows nothing a channel notifies (omp), how its
+   * events reach its session instead: the event, as its `<channel>` tag
+   * would carry it, handed straight to the bot's own session, true once that
+   * session took it. Undefined for a bot whose program reads the relay's
+   * notifications (Claude Code). An event not taken goes back to the queue,
+   * ahead of every later one, and is handed over again.
+   */
+  injector?: (botName: string) => Promise<Injector | undefined>
+}
+
+/** Hands one event to a bot's session: true once the session has it. */
+export type Injector = (event: {
+  readonly id: number
+  readonly content: string
+  readonly meta: Readonly<Record<string, string>>
+}) => Promise<boolean>
+
+/**
+ * An event as Claude Code shows a channel notification to its session, for
+ * a program that is handed the text itself: `<channel source="…" k="v">`, the
+ * content, `</channel>`.
+ */
+export function channelText(
+  source: string,
+  content: string,
+  meta: Readonly<Record<string, string>>,
+): string {
+  const attrs = Object.entries(meta)
+    .filter(([key]) => META_KEY.test(key) && key !== "source")
+    .map(([key, value]) => ` ${key}="${cleanAttr(value)}"`)
+    .join("")
+  return `<channel source="${cleanAttr(source)}"${attrs}>\n${content}\n</channel>`
 }
 
 /**
@@ -146,6 +179,7 @@ class Session {
 
   constructor(
     readonly botId: string,
+    readonly botName: string,
     readonly id: string,
     /** `relay`: a lasso-chat-relay beside the bot. `http`: Claude Code itself, with nothing beside it. */
     readonly kind: "relay" | "http",
@@ -289,7 +323,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     let s = sessions.get(key)
     const fresh = !s
     if (!s) {
-      s = new Session(auth.botId, id, kind)
+      s = new Session(auth.botId, auth.botName, id, kind)
       sessions.set(key, s)
     }
     s.lastSeen = Date.now()
@@ -402,6 +436,8 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   }
 
   async function deliver(s: Session, event: BotEvent): Promise<void> {
+    const direct = await options.injector?.(s.botName)
+    if (direct) return inject(s, event, direct)
     let message: unknown
     if (event.permission) {
       // The owner's verdict on a relayed approval. Claude Code applies it if
@@ -432,6 +468,36 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     }
     // The relay writes it to Claude Code and says so; the ack is taken there (`ack`).
     await ackOf(s, push(s, "message", { rpc: message, event_id: event.id }))
+  }
+
+  /**
+   * An event handed straight to the bot's session (omp). Only the session
+   * whose relay holds the bot's events hands them over, one at a time, so
+   * none goes twice or to two sessions; one not taken is queued again, first.
+   */
+  async function inject(s: Session, event: BotEvent, direct: Injector): Promise<void> {
+    // Its program relays no tool approvals: a verdict has nothing to reach.
+    if (event.permission) {
+      await store.ack(s.botId, [event.id])
+      return
+    }
+    const meta: Record<string, string> = {}
+    const all = { ...event.meta, ...(await saveAttachments(s, event)) }
+    for (const [key, value] of Object.entries(all)) {
+      if (META_KEY.test(key)) meta[key] = value
+    }
+    if (!alive(s)) {
+      await store.releaseClaims(s.botId, s.id)
+      return
+    }
+    const taken = await direct({ id: event.id, content: event.content, meta }).catch(() => false)
+    if (taken) {
+      await store.ack(s.botId, [event.id])
+      return
+    }
+    await store.releaseClaims(s.botId, s.id)
+    // The pump waits, doubling, before it tries again.
+    throw new Error("the bot's session did not take the event")
   }
 
   async function pump(s: Session): Promise<void> {

@@ -1,5 +1,5 @@
-// The programs an agent can run: Claude Code, and Oh My Pi (omp). Agents only:
-// bots are Claude Code.
+// The programs an agent can run: Claude Code, and Oh My Pi (omp). A bot's
+// omp launch is its own (bots.ts `ompBotArgv`).
 
 export type HarnessId = "claude" | "omp"
 

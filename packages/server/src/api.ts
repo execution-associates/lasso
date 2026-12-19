@@ -1165,6 +1165,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const botFields = {
     folder: optional(S.String),
     machine: optional(S.NullOr(S.String)),
+    harness: optional(
+      S.Literals(["claude", "omp"]).annotate({
+        description:
+          "The program its session runs: claude (Claude Code, the default) or omp (Oh My Pi, this machine only). An omp bot takes model as an omp selector (provider/id, list_harnesses shows them), --effort in args as omp's --thinking and --permission-mode bypassPermissions as --auto-approve. Lasso hands its channel events to it as user turns through its omp extension, so its channel servers always push through lasso. Its first omp start brings its folder's latest Claude Code conversation over once (omp session import-claude); later starts resume its omp session. Reaches the session at its next start (restart_bot).",
+      }),
+    ),
     model: optional(S.NullOr(S.String)),
     profile: optional(S.NullOr(S.String)),
     channel: optional(

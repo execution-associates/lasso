@@ -9,6 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { channelText, type Injector } from "../../server/src/relay.ts"
 import { type Harness, harness, world } from "../../server/test/helpers.ts"
 import { type ChannelEvent, relayBinary, spawnChannel } from "./spawn.ts"
 
@@ -21,9 +22,12 @@ let botDir: string
 const channels: { close(): Promise<void> }[] = []
 /** The terminal lasso says the bot runs in: null, as for most tests, is none it knows. */
 let ownTerminal: string | null | undefined
+/** For an omp bot: the session's side of a direct handover, else undefined (Claude Code). */
+let direct: Injector | undefined
 beforeEach(async () => {
   ownTerminal = null
-  h = await harness({ botTerminal: async () => ownTerminal })
+  direct = undefined
+  h = await harness({ botTerminal: async () => ownTerminal, injector: async () => direct })
   w = await world(h)
   botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
 })
@@ -240,6 +244,63 @@ describe("events the bot's other servers push through lasso", () => {
     expect((await pushed({ ...event, meta: { "Bad-Key": "v" } })).status).toBe(400)
     expect((await pushed({ ...event, source: "a b" })).status).toBe(400)
     expect((await pushed({ ...event, content: "y".repeat(70 * 1024) })).status).toBe(400)
+  })
+})
+
+describe("a bot whose program shows nothing a channel notifies (omp)", () => {
+  /** What the bot's session took, in order, as the text its extension shows it. */
+  const shown: string[] = []
+  let refusals = 0
+  beforeEach(() => {
+    shown.length = 0
+    refusals = 0
+    direct = async (event) => {
+      if (refusals > 0) {
+        refusals--
+        return false
+      }
+      shown.push(channelText("lasso-chat", event.content, event.meta))
+      return true
+    }
+  })
+
+  test("each event is handed to the session as its channel tag, once, and none goes to the relay", async () => {
+    ownTerminal = "t9"
+    const c = await relay({ env: { HC_TERMINAL_ID: "t9" } })
+    await w.send(w.annToken, "jess", "hola")
+    await fetch(`${h.url}/hooks/bots/jess`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${w.jess.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: "WhatsApp from Rubi",
+        source: "whatsapp-channel",
+        id: "wa1",
+      }),
+    })
+    await until(() => shown.length === 2)
+    expect(shown[0]).toMatch(
+      /^<channel source="lasso-chat" [^>]*event="message"[^>]*>\nhola\n<\/channel>$/,
+    )
+    expect(shown[0]).toContain('reply_token="')
+    expect(shown[1]).toMatch(/origin="whatsapp-channel"/)
+    expect(shown[1]).toContain(">\nWhatsApp from Rubi\n</channel>")
+    await until(async () => (await states()).includes("hola:delivered"))
+    await expect(c.next(500)).rejects.toThrow()
+    // The relay still answers the session's tools: reply with the tag's token.
+    const token = /reply_token="([^"]+)"/.exec(shown[0]!)?.[1]
+    expect((await c.tool("reply", { reply_token: token, text: "¡Hola!" })).isError).toBe(false)
+    await Bun.sleep(300)
+    expect(shown).toHaveLength(2)
+  })
+
+  test("an event the session did not take is handed again, before any later one", async () => {
+    refusals = 2
+    await relay()
+    await w.send(w.annToken, "jess", "first")
+    await w.send(w.annToken, "jess", "second")
+    await until(() => shown.length === 2, 15_000)
+    expect(shown.map((one) => one.split("\n")[1])).toEqual(["first", "second"])
+    expect(await states()).toEqual(["first:delivered", "second:delivered"])
   })
 })
 

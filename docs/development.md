@@ -166,6 +166,24 @@ granted to each caller.
     only while lasso-chat is launched as its channel. The token is then in
     the session's environment, where every process it starts can read it, as
     each could already read it in the bot's `.mcp.json`.
+  - `omp-bots.ts`: a bot whose `harness` is `omp` (this machine only) runs
+    omp with lasso's omp extension (`omp-extension.js`), its model,
+    `--only-mcp` naming its `.mcp.json`'s servers when `ownMcpOnly`, its
+    `--effort` as `--thinking` and `--permission-mode bypassPermissions` as
+    `--auto-approve`, and the overlay `~/.lasso/omp/bot.yml`
+    (`mcp.shared: false`, `mcp.idleStopMinutes: 30000`): omp otherwise stops
+    a server it has not called for five minutes, and a channel server stopped
+    so hears nothing more. omp shows a session nothing an MCP server notifies,
+    so its channel servers always push through lasso, and the relay hands
+    each event, as the `<channel>` tag Claude Code would show, to the
+    extension in the bot's own terminal (`POST /channel` on its socket),
+    which takes it as a user turn (`deliverAs: "aside"`); one not taken goes
+    back to the queue ahead of later ones (`injector` in chat's
+    `relay.ts`), and one the extension already took is not shown again. Its
+    first omp start imports the folder's Claude Code session (the one a
+    restart names, else the newest) with `omp session import-claude` and
+    resumes it; later starts `--continue` its omp session
+    (`started_harness`).
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential for a direct connection is a

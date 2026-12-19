@@ -343,6 +343,8 @@ export default function lasso(pi) {
       fetch(request) {
         if (request.headers.get("x-lasso-terminal") !== terminal)
           return new Response(null, { status: 404 })
+        if (request.method === "POST" && new URL(request.url).pathname === "/channel")
+          return channel(request)
         const after = new URL(request.url).searchParams.get("after")
         if (after === null) return Response.json({ file })
         // The current selection, even before a first prompt or between turns.
@@ -368,6 +370,30 @@ export default function lasso(pi) {
     })
     chmodSync(socket, 0o600)
     server.unref()
+  }
+  // A bot's channel events, handed over by lasso one at a time as user
+  // turns: between steps while omp works, at once while it waits. An event
+  // this process already took is answered as taken and not shown again, so a
+  // lost answer costs lasso a resend, never the bot a second copy.
+  const taken = new Set()
+  async function channel(request) {
+    let event
+    try {
+      event = await request.json()
+    } catch {}
+    const id = event?.id
+    if (typeof id !== "number" || typeof event.text !== "string" || !event.text.trim())
+      return new Response(null, { status: 400 })
+    if (!taken.has(id)) {
+      try {
+        await pi.sendUserMessage(event.text, { deliverAs: "aside" })
+      } catch {
+        return Response.json({ taken: false }, { status: 503 })
+      }
+      taken.add(id)
+      if (taken.size > 4096) taken.delete(taken.values().next().value)
+    }
+    return Response.json({ taken: true })
   }
   for (const event of ["session_start", "session_switch", "session_branch", "session_clear"])
     pi.on(event, bind)

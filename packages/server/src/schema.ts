@@ -362,6 +362,10 @@ const steps: readonly string[] = [
      FOR EACH ROW EXECUTE FUNCTION ask_event();
    CREATE TRIGGER chat_ask_event AFTER INSERT OR UPDATE ON chat_asks
      FOR EACH ROW EXECUTE FUNCTION ask_event();`,
+  // The program a bot runs (bots.ts, `harness`), and the one whose session
+  // its `started` names: a bot moved to omp imports its Claude Code session once.
+  `ALTER TABLE bots ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude';
+  ALTER TABLE bots ADD COLUMN started_harness TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */
