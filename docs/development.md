@@ -324,7 +324,8 @@ granted to each caller.
     finished after it, once; each watch run is a workflow that gives it up
     at its deadline (`Jobs.watcher`), or ends when it is told the run ended
     (`Jobs.runEnded`, a DBOS message); the daily Claude Code updates are a
-    DBOS schedule in the setting's zone. When a job is due stays chat's
+    DBOS schedule in the setting's zone; each run of one of lasso's jobs is
+    a `job-run` workflow (Jobs, below). When a chat job is due stays chat's
     (`fireDue`, in SQL). DBOS's application version is fixed, not lasso's
     release, so a deploy recovers the runs the last one left. Should DBOS
     not start, jobs fire as chat fires them by itself and the updates run
@@ -676,6 +677,17 @@ Lasso is where agents' and scripts' keys live: each one is typed into lasso once
 - The route serves only a caller holding a token lasso minted (`SecretCallers`, `secret_callers`, kept as hashes): every agent lasso creates, forks or resumes on this machine gets its own as `LASSO_SECRETS_TOKEN`, named by its title; the person's shell uses the one lasso writes to `<state>/secrets-cli.token` (0600) at each start. A bot gets neither: `lasso secret` inside one (`LASSO_BOT` set) sends no token and is refused. Bots run as the same OS user, so this stops a bot reading values by accident or by habit, not one set on reading lasso's state folder.
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last.
 - `lasso secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
+
+## Jobs
+
+A job is a list of steps that lasso runs by hand, on a schedule, from a webhook or on one of its events, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
+
+- `spec.ts`: what a job is. Its steps run in order: `shell` (on lasso's machine, `/bin/sh -c` in its own process group, killed if lasso dies, as scheduled commands are), `http`, `bot` (a message in the bot's chat, sent once per try by its client id), `agent` (create_agent, optionally waiting until herdr-core says it is no longer working), `wait`, `wait_event` (`send_run_event` wakes it), `job` (another job as a child run), `for_each` (a child run per item, `concurrency` at a time) and `parallel` (its steps side by side). Strings take `{{input.x}}`, `{{steps.NAME.json.x}}`, `{{run.id}}` and `{{job.name}}`, never a secret.
+- `store.ts`: the tables. A job's spec is kept at each revision (`job_versions`), and a run runs the revision it started on, so an edit never changes a run DBOS is replaying. `job_runs`, `job_run_steps` (each try, with its output, 64 KB) and `job_run_logs` (1 MB a try, its tail) are kept 30 days.
+- `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. Each try of a step is a DBOS step, sleeps between tries are durable, and a step's body never throws: it answers how it went, so a failure is the run's to record. A parallel step's branches are `job-branch` child workflows, since DBOS keeps one workflow's checkpoints in order. Retry from a step forks the run with DBOS's `forkWorkflow` at that step's first try (`function_id`), so the steps before it keep what they answered and are not run again.
+- `runner.ts`: what a step does here. A step names the secrets for agents it reads; lasso reads them for it (`AgentSecrets.values`, logged as read by `job <name>`), hands them to a shell step as environment variables and to an http step as a header, and cuts every value out of the step's log, output and error as `••••` before keeping any of it. A missing secret fails the step by name before anything runs.
+- `clock.ts`: in the owner, once a second. A schedule (`cron` in a zone, `once_at`, `every_seconds`) fires once however many lassos look: the trigger is moved past its time by one of them, and the run's id is `run_<trigger>_<due>`. One more than ten minutes late is skipped (a one-off: an hour). Events (an agent going from working to anything else, a run ending) wait in `job_events` until the clock has matched them against event triggers, so a restart loses none. A webhook is `POST /hooks/jobs/trg_…` with `authorization: Bearer <key>`, on the local and bots listeners as chat's job webhooks are; its key is answered once and kept as its hash, and the body is the run's input.
+- `alerts.ts`: rules that send to the alert channels (Settings › Notifications) when a run fails, when a job has not succeeded in N hours, or when a run goes past N minutes, each once for what it is about (`job_alert_fired`). They go out through `Alerts.sendJob`, with the same retries and `alert_deliveries` rows as a bot's alerts.
 
 ## Scheduled commands
 
