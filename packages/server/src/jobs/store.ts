@@ -1,10 +1,11 @@
-// Jobs in lasso's database (schema.ts): each job with its spec at every
-// revision, its triggers, and every run with its steps and their logs. The
-// workflow (workflow.ts) writes a run's rows as it goes; the actions
-// (api.ts) and the UI read them.
+// Jobs in lasso's database (schema.ts): each job with its script at every
+// revision, its triggers, and every run with its steps, its log and the
+// events sent to it. The runner (runner.ts) writes a run's rows as its
+// script goes; the actions (api.ts) and the UI read them.
 import type { Db } from "@lasso/chat-server/pg"
 import { nextFire, parseCron } from "@lasso/chat-server"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
+import type { Build } from "./build.ts"
 import {
   checkSpec,
   type EventConfig,
@@ -41,6 +42,8 @@ export interface RunSummary {
   readonly ended_at: number | null
   readonly error: string | null
   readonly forked_from: string | null
+  /** The run that started this one (run, map). */
+  readonly parent_id: string | null
 }
 
 export interface Job {
@@ -63,10 +66,16 @@ export interface JobView extends Job {
   readonly next_fire: number | null
 }
 
+/** What a step of a run is: a step's try, a sleep, a wait for an event, a child run. */
+export type StepKind = "step" | "sleep" | "wait" | "child"
+
 export interface StepRow {
+  /** Its key: its name, numbered (#2) when the script uses the name again. */
   readonly step: string
   readonly attempt: number
-  readonly function_id: number | null
+  readonly kind: StepKind
+  /** A sleep's or a wait's end. */
+  readonly wake_at: number | null
   readonly status: StepStatus
   readonly started_at: number
   readonly ended_at: number | null
@@ -130,6 +139,7 @@ const runOf = (row: Record<string, unknown>): RunSummary => ({
   ended_at: num(row.ended_at),
   error: (row.error as string | null) ?? null,
   forked_from: (row.forked_from as string | null) ?? null,
+  parent_id: (row.parent_id as string | null) ?? null,
 })
 
 /** When a schedule next fires after `after`, or null for none (a one-off gone by). */
@@ -464,10 +474,11 @@ export class JobStore {
     trigger_kind: string
     input: unknown
     forked_from?: string
+    parent_id?: string
   }): Promise<RunSummary> {
     await this.db.run(
-      `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from)
-       VALUES (?, ?, ?, (SELECT coalesce(max(n), 0) + 1 FROM job_runs WHERE job_id = ?), ?, ?, ?::jsonb, 'queued', ?, ?)
+      `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from, parent_id)
+       VALUES (?, ?, ?, (SELECT coalesce(max(n), 0) + 1 FROM job_runs WHERE job_id = ?), ?, ?, ?::jsonb, 'queued', ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
       input.id,
       input.job.id,
@@ -478,6 +489,7 @@ export class JobStore {
       JSON.stringify(input.input ?? null),
       this.now(),
       input.forked_from ?? null,
+      input.parent_id ?? null,
     )
     return (await this.run(input.id))!
   }
@@ -495,20 +507,28 @@ export class JobStore {
       ?.input
   }
 
+  /** What a run's script answered as it ended. */
+  async runOutput(id: string): Promise<unknown> {
+    return (await this.db.get<{ output: unknown }>("SELECT output FROM job_runs WHERE id = ?", id))
+      ?.output
+  }
+
   /** Sets a run's state; a run that ended stays as it ended (a retry is a new run). */
   async markRun(
     id: string,
     status: RunStatus,
-    detail: { step?: string | null; error?: string | null } = {},
+    detail: { step?: string | null; error?: string | null; output?: unknown } = {},
   ): Promise<void> {
     const ends = status === "succeeded" || status === "failed" || status === "cancelled"
     await this.db.run(
       `UPDATE job_runs SET status = ?, step = coalesce(?, step), error = ?,
+         output = coalesce(?::jsonb, output),
          ended_at = CASE WHEN ? THEN coalesce(ended_at, ?) ELSE NULL END
        WHERE id = ? AND ended_at IS NULL`,
       status,
       detail.step ?? null,
       detail.error ?? null,
+      detail.output === undefined ? null : JSON.stringify(detail.output),
       ends,
       this.now(),
       id,
@@ -562,7 +582,8 @@ export class JobStore {
     ).map((row) => ({
       step: String(row.step),
       attempt: Number(row.attempt),
-      function_id: num(row.function_id),
+      kind: (row.kind as StepKind | undefined) ?? "step",
+      wake_at: num(row.wake_at),
       status: row.status as StepStatus,
       started_at: Number(row.started_at),
       ended_at: num(row.ended_at),
@@ -572,24 +593,27 @@ export class JobStore {
     }))
   }
 
+  /** A step's row as its try starts, or a sleep's or a wait's as it begins. */
   async stepStarted(
     runId: string,
     step: string,
     attempt: number,
-    functionId: number | null,
+    kind: StepKind = "step",
     status: StepStatus = "running",
+    wakeAt: number | null = null,
   ): Promise<void> {
     await this.db.run(
-      `INSERT INTO job_run_steps (run_id, step, attempt, function_id, status, started_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, wake_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run_id, step, attempt) DO UPDATE SET status = excluded.status, started_at = excluded.started_at,
-         ended_at = NULL, error = NULL`,
+         ended_at = NULL, error = NULL, wake_at = excluded.wake_at`,
       runId,
       step,
       attempt,
-      functionId,
+      kind,
       status,
       this.now(),
+      wakeAt,
     )
     await this.db.run("UPDATE job_runs SET step = ? WHERE id = ?", step, runId)
   }
@@ -606,12 +630,106 @@ export class JobStore {
        WHERE run_id = ? AND step = ? AND attempt = ?`,
       end.status,
       this.now(),
-      output !== null && output.length > 64 * 1024 ? JSON.stringify({ truncated: true }) : output,
+      output,
       end.exit_code ?? null,
       end.error ?? null,
       runId,
       step,
       attempt,
+    )
+  }
+
+  /** A step's latest try. */
+  async lastTry(runId: string, step: string): Promise<StepRow | undefined> {
+    return (await this.steps(runId))
+      .filter((one) => one.step === step)
+      .sort((a, b) => b.attempt - a.attempt)[0]
+  }
+
+  /** The sleeps and waits a run's script stopped on, and when the first of them ends. */
+  async waits(runId: string): Promise<{ count: number; wakeAt: number | null }> {
+    const row = await this.db.get<{ count: number; wake: number | null }>(
+      `SELECT count(*)::int AS count, min(wake_at) AS wake FROM job_run_steps
+       WHERE run_id = ? AND status = 'waiting'`,
+      runId,
+    )
+    return { count: Number(row?.count ?? 0), wakeAt: num(row?.wake) }
+  }
+
+  /**
+   * A new run picking up an ended one at `from`: every step that ended before
+   * that step began is copied over as it answered, so the replay skips it.
+   */
+  async copyBefore(fromRun: string, toRun: string, from: string): Promise<number> {
+    const steps = await this.steps(fromRun)
+    const first = steps
+      .filter((one) => one.step === from)
+      .sort((a, b) => a.started_at - b.started_at)[0]
+    if (!first) throw new JobError(`that run never reached ${from}`, 404)
+    const copied = await this.db.run(
+      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at)
+       SELECT ?, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at
+       FROM job_run_steps s WHERE run_id = ? AND status = 'succeeded' AND ended_at IS NOT NULL AND ended_at <= ?
+         AND NOT EXISTS (SELECT 1 FROM job_run_steps l WHERE l.run_id = s.run_id AND l.step = s.step AND l.attempt > s.attempt)`,
+      toRun,
+      fromRun,
+      first.started_at,
+    )
+    return copied.changes
+  }
+
+  /** An event for a run's waitFor; kept until a waitFor on its topic takes it. */
+  async sendMail(runId: string, topic: string, value: unknown): Promise<void> {
+    await this.db.run(
+      "INSERT INTO job_run_mail (run_id, topic, value, at) VALUES (?, ?, ?::jsonb, ?)",
+      runId,
+      topic,
+      JSON.stringify(value ?? null),
+      this.now(),
+    )
+  }
+
+  /** The oldest event on `topic` no waitFor has taken, now taken by `key`; or the one `key` took. */
+  async takeMail(
+    runId: string,
+    topic: string,
+    key: string,
+  ): Promise<{ value: unknown } | undefined> {
+    return this.db.tx(async () => {
+      const mine = await this.db.get<{ value: unknown }>(
+        "SELECT value FROM job_run_mail WHERE run_id = ? AND taken_by = ?",
+        runId,
+        key,
+      )
+      if (mine) return { value: mine.value }
+      const next = await this.db.get<{ seq: number; value: unknown }>(
+        `SELECT seq, value FROM job_run_mail WHERE run_id = ? AND topic = ? AND taken_by IS NULL
+         ORDER BY seq LIMIT 1 FOR UPDATE`,
+        runId,
+        topic,
+      )
+      if (!next) return undefined
+      await this.db.run("UPDATE job_run_mail SET taken_by = ? WHERE seq = ?", key, next.seq)
+      return { value: next.value }
+    })
+  }
+
+  /** How a revision was built: its packages' lock, or what went wrong. */
+  async buildOf(jobId: string, revision: number): Promise<Build | undefined> {
+    const row = await this.db.get<{ build: Build | null }>(
+      "SELECT build FROM job_versions WHERE job_id = ? AND revision = ?",
+      jobId,
+      revision,
+    )
+    return row?.build ?? undefined
+  }
+
+  async setBuild(jobId: string, revision: number, build: Build): Promise<void> {
+    await this.db.run(
+      "UPDATE job_versions SET build = ?::jsonb WHERE job_id = ? AND revision = ?",
+      JSON.stringify(build),
+      jobId,
+      revision,
     )
   }
 
@@ -643,18 +761,28 @@ export class JobStore {
     )
   }
 
+  /** A log, one try's (a run's part) or all of them in order. */
   async readLog(runId: string, step: string, attempt?: number): Promise<string> {
     const rows = await this.db.all<{ chunk: string }>(
-      `SELECT chunk FROM job_run_logs WHERE run_id = ? AND step = ?
-         AND attempt = coalesce(?, (SELECT max(attempt) FROM job_run_logs WHERE run_id = ? AND step = ?))
-       ORDER BY seq`,
+      `SELECT chunk FROM job_run_logs WHERE run_id = ? AND step = ? AND (?::int IS NULL OR attempt = ?)
+       ORDER BY attempt, seq`,
       runId,
       step,
       attempt ?? null,
-      runId,
-      step,
+      attempt ?? null,
     )
     return rows.map((row) => row.chunk).join("")
+  }
+
+  /** The runs a run started (run, map), oldest first. */
+  async children(runId: string): Promise<ReadonlyArray<RunSummary>> {
+    return (
+      await this.db.all<Record<string, unknown>>(
+        `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+         WHERE r.parent_id = ? ORDER BY r.started_at, r.id`,
+        runId,
+      )
+    ).map(runOf)
   }
 
   /** Runs and logs older than `days`, gone. */

@@ -750,11 +750,15 @@ const claudeUpdates = new ClaudeUpdates({
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
 const jobStore = new JobStore(store)
+// A recovered run can start its script before the local listener is up; its SDK calls wait for it.
+const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)
 let createAgentAction: LassoAction | undefined
 const jobRunner = new JobRunner({
   store: jobStore,
   secrets: agentSecrets,
+  root: join(stateDir(), "jobs"),
+  localUrl: () => localListening.promise,
   sendToBot: async (bot, text, clientId) => {
     const admin = await chat.admin()
     await chat.store.sendMessage(admin, bot, text, clientId)
@@ -1821,6 +1825,12 @@ function routesFor(role: Role) {
     route("/api/secrets/values", ({ request }) =>
       local ? serveSecretValues(request, agentSecrets, secretCallers) : apiMissing(),
     ),
+    // A job's script asking lasso for its steps (jobs/runner.ts): local only, with its part's token.
+    route("/api/job-sdk/*", ({ request, url }) =>
+      local && request.method === "POST"
+        ? jobRunner.serveSdk(request, url.pathname.slice("/api/job-sdk/".length))
+        : apiMissing(),
+    ),
     route(
       "/api/agent-asks/*",
       async ({ request, url }) =>
@@ -1972,6 +1982,7 @@ listeners = Context.get(
   HttpListeners,
 )
 const server = listeners.local
+localListening.resolve(`http://127.0.0.1:${server.port}`)
 console.log(`lasso listening on http://${server.hostname}:${server.port}`)
 
 const botsServer = listeners.bots

@@ -4,8 +4,17 @@
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "../actions.ts"
 import { AlertRule, type JobAlerts } from "./alerts.ts"
-import type { JobRunner } from "./runner.ts"
-import { EventConfig, JobSpec, ScheduleConfig, secretsOf } from "./spec.ts"
+import { type JobRunner, runLog } from "./runner.ts"
+import {
+  EventConfig,
+  importsOf,
+  JobSettings,
+  type JobSpec,
+  ScheduleConfig,
+  secretsOf,
+  shapeOf,
+  starterScript,
+} from "./spec.ts"
 import { JobError, type JobStore, type OwnerKind, type RunStatus } from "./store.ts"
 
 const S = Schema
@@ -33,11 +42,11 @@ const guarded =
     }
   }
 
-const specHelp =
-  'The job\'s steps, run in order: {steps: [...], one_at_a_time?, timeout_seconds?}. A step is {kind, name, ...}: shell {command, cwd?, secrets?: [NAME], timeout_seconds?, retries?, backoff_seconds?} runs on this machine with each secret as an environment variable and LASSO_JOB_INPUT, LASSO_STEPS; http {url, method?, headers?, body?, secret_header?: {header, secret, template?: "Bearer {secret}"}}; bot {bot, message}; agent {repo (from list_repos, or "scratch"), prompt, title?, wait?}; wait {seconds}; wait_event {topic, timeout_seconds} (send_run_event wakes it); job {job, input?}; for_each {items (a JSON array), job, concurrency?}; parallel {steps: [...]}, side by side. Strings may hold {{input.x}}, {{steps.NAME.stdout}}, {{steps.NAME.json.x}}, {{run.id}}, {{job.name}}, each put into a shell command as one quoted word; never a secret.'
+const scriptHelp =
+  'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user.'
 
 const triggerHelp =
-  'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key once); event: {event: "agent_idle" | "run_ended" | "bot_message", match?: {repo, job, status, bot}}'
+  'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key once); event: {event: "agent_idle" | "run_ended", match?: {repo, title, job, status}}'
 
 export function jobActions(deps: {
   readonly store: JobStore
@@ -51,21 +60,41 @@ export function jobActions(deps: {
   const jobView = async (ref: string) => {
     const job = await store.must(ref)
     const view = (await store.list()).find((one) => one.id === job.id)!
-    return { job: { ...view, secrets: secretsOf(view.spec) } }
+    return {
+      job: {
+        ...view,
+        secrets: secretsOf(view.spec),
+        shape: shapeOf(view.spec.code),
+        imports: importsOf(view.spec.code),
+        build: (await store.buildOf(job.id, job.revision)) ?? null,
+      },
+    }
   }
+  /** Saved and built: a revision whose packages did not install says why, and runs fail until fixed. */
+  const saved = async (id: string) => {
+    const job = await store.must(id)
+    await runner.build(job.id, job.revision)
+    return jobView(job.id)
+  }
+  const Settings = JobSettings.annotate({
+    description:
+      "secrets: names of Settings › Secrets it reads; input: the input a run gets when none is given; one_at_a_time; timeout_seconds.",
+  })
   return [
     action({
       name: "list_jobs",
       description:
-        "Lasso's jobs: each one's name, whether it is on, its steps, its triggers with when each next fires, and its last five runs.",
+        "Lasso's jobs: each one's name, whether it is on, its script, its triggers with when each next fires, and its last five runs.",
       method: "GET",
       path: "jobs",
-      run: async () => ({ jobs: await store.list() }),
+      run: async () => ({
+        jobs: (await store.list()).map((job) => ({ ...job, shape: shapeOf(job.spec.code) })),
+      }),
     }),
     action({
       name: "get_job",
       description:
-        "One job by its name or id: its steps, triggers, the secrets it reads, and its last runs.",
+        "One job by its name or id: its script, its shape (the steps it names), its packages and how they installed, triggers, secrets and last runs.",
       method: "GET",
       path: "jobs/:job",
       input: S.Struct({ job: S.String }),
@@ -73,37 +102,63 @@ export function jobActions(deps: {
     }),
     action({
       name: "create_job",
-      description: `Make a job. name: 1 to 64 letters, digits, spaces, _, . and -. spec: ${specHelp} Add what fires it with add_trigger; run_job runs it now.`,
+      description: `Make a job. name: 1 to 64 letters, digits, spaces, _, . and -. code: its script (a starter when left out). ${scriptHelp} Saving installs its packages; build says how that went. Add what fires it with add_trigger; run_job runs it now.`,
       method: "POST",
       path: "jobs",
       input: S.Struct({
         name: S.String,
         description: optional(S.String),
-        spec: JobSpec,
+        code: optional(S.String),
+        dependencies: optional(S.Record(S.String, S.String)),
+        settings: optional(Settings),
         enabled: optional(S.Boolean),
       }),
-      run: guarded(async (input) => {
+      run: guarded(async ({ code, dependencies, settings, ...rest }) => {
         const who = owner()
-        const job = await store.create({ ...input, owner_kind: who.kind, owner: who.name })
-        return jobView(job.id)
+        const job = await store.create({
+          ...rest,
+          spec: {
+            code: code ?? starterScript,
+            ...(dependencies === undefined ? {} : { dependencies }),
+            ...(settings === undefined ? {} : { settings }),
+          },
+          owner_kind: who.kind,
+          owner: who.name,
+        })
+        return saved(job.id)
       }),
     }),
     action({
       name: "update_job",
       description:
-        "Change a job: its name, description, whether it is on (enabled), or its spec (a new revision; runs going keep the one they started on).",
+        "Change a job: its name, description, whether it is on (enabled), or its code, dependencies or settings (what is given replaces what was; a new revision, built as it is saved; runs going keep theirs).",
       method: "PATCH",
       path: "jobs/:job",
       input: S.Struct({
         job: S.String,
         name: optional(S.String),
         description: optional(S.String),
-        spec: optional(JobSpec),
         enabled: optional(S.Boolean),
+        code: optional(S.String),
+        dependencies: optional(S.Record(S.String, S.String)),
+        settings: optional(Settings),
       }),
-      run: guarded(async ({ job, ...patch }) => {
-        const changed = await store.update(job, patch)
-        return jobView(changed.id)
+      run: guarded(async ({ job, code, dependencies, settings, ...patch }) => {
+        const current = await store.must(job)
+        const changes = code !== undefined || dependencies !== undefined || settings !== undefined
+        const spec: JobSpec | undefined = changes
+          ? {
+              code: code ?? current.spec.code,
+              ...((dependencies ?? current.spec.dependencies) === undefined
+                ? {}
+                : { dependencies: dependencies ?? current.spec.dependencies! }),
+              ...((settings ?? current.spec.settings) === undefined
+                ? {}
+                : { settings: settings ?? current.spec.settings! }),
+            }
+          : undefined
+        const changed = await store.update(job, { ...patch, ...(spec ? { spec } : {}) })
+        return spec ? saved(changed.id) : jobView(changed.id)
       }),
     }),
     action({
@@ -121,7 +176,7 @@ export function jobActions(deps: {
     action({
       name: "run_job",
       description:
-        "Run a job now, by hand, even one turned off. input: what its steps read as {{input}} (any JSON). Answers the run; get_run follows it.",
+        "Run a job now, by hand, even one turned off. input: what its script gets as input (any JSON; its settings' input when left out). Answers the run; get_run follows it.",
       method: "POST",
       path: "jobs/:job/runs",
       input: S.Struct({ job: S.String, input: optional(S.Unknown) }),
@@ -158,35 +213,40 @@ export function jobActions(deps: {
     action({
       name: "get_run",
       description:
-        "One run: how it stands, its input, and each step's tries with their outputs (secret values cut out as ••••). read_run_log has a step's log.",
+        "One run: how it stands, its input and output, each step's tries with their answers and errors (secret values cut out as ••••), the runs it started, and its revision's script. read_run_log has its log.",
       method: "GET",
       path: "runs/:run",
       input: S.Struct({ run: S.String }),
       run: guarded(async ({ run }) => {
         const found = await store.run(run)
         if (!found) throw new JobError(`no run ${run}`, 404)
+        const spec = await store.specAt(found.job_id, found.revision)
         return {
           run: found,
           input: await store.runInput(run),
+          output: (await store.runOutput(run)) ?? null,
           steps: await store.steps(run),
-          spec: await store.specAt(found.job_id, found.revision),
+          children: await store.children(run),
+          code: spec.code,
+          shape: shapeOf(spec.code),
         }
       }),
     }),
     action({
       name: "read_run_log",
       description:
-        "A step's log (stdout and stderr, as they came), its last try's unless attempt is given. Kept up to 1 MB a try; secret values cut out as ••••.",
+        "A run's log: what its script printed (console.log, log, stdout and stderr), every part of it in order, or one part (each part is the script from the top, after a sleep or a wait). Kept up to 1 MB a part; secret values cut out as ••••.",
       method: "GET",
       path: "runs/:run/log",
-      input: S.Struct({ run: S.String, step: S.String, attempt: optional(Count) }),
-      run: async ({ run, step, attempt }) => ({
-        log: await store.readLog(run, step, count(attempt)),
+      input: S.Struct({ run: S.String, part: optional(Count) }),
+      run: async ({ run, part }) => ({
+        log: await store.readLog(run, runLog, count(part)),
       }),
     }),
     action({
       name: "cancel_run",
-      description: "Stop a run that is going; a shell step's processes are killed with it.",
+      description:
+        "Stop a run that is going: its script is killed, and the runs it started are cancelled.",
       method: "POST",
       path: "runs/:run/cancel",
       input: S.Struct({ run: S.String }),
@@ -195,7 +255,7 @@ export function jobActions(deps: {
     action({
       name: "retry_run",
       description:
-        "Run an ended run again, as a new run with the same input. from_step: pick up from that step, keeping what the steps before it answered; without it, the whole job from the start.",
+        "Run an ended run again, as a new run with the same input and revision. from_step: a step's name as get_run lists it; the steps that ended before it began keep their answers and are not run again. Without it, the whole script again.",
       method: "POST",
       path: "runs/:run/retry",
       input: S.Struct({ run: S.String, from_step: optional(S.String) }),
@@ -203,7 +263,8 @@ export function jobActions(deps: {
     }),
     action({
       name: "send_run_event",
-      description: "Wake a run's wait_event step that waits on topic, handing it value.",
+      description:
+        "An event for a run's waitFor(topic), handing it value; kept until a waitFor on that topic takes it, so it may come before the script waits.",
       method: "POST",
       path: "runs/:run/events",
       input: S.Struct({ run: S.String, topic: S.String, value: optional(S.Unknown) }),

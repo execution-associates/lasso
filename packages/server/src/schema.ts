@@ -370,15 +370,16 @@ const steps: readonly string[] = [
     name TEXT NOT NULL, reader TEXT NOT NULL, at BIGINT NOT NULL);
    CREATE INDEX secret_reads_name ON secret_reads(name, at DESC);
    CREATE INDEX secret_reads_at ON secret_reads(at);`,
-  // Jobs (jobs/): a job's spec at each revision, what fires it, and each run
-  // with its steps and their logs. A run's id is its DBOS workflow's.
+  // Jobs (jobs/): a job's script at each revision with how its packages were
+  // installed, what fires it, and each run with its steps, its log and the
+  // events sent to it. A run's id is its DBOS workflow's.
   `CREATE TABLE jobs (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL DEFAULT '', enabled BOOLEAN NOT NULL DEFAULT true,
     revision INTEGER NOT NULL, spec JSONB NOT NULL,
     owner_kind TEXT NOT NULL CHECK (owner_kind IN ('person','bot','agent')), owner TEXT NOT NULL,
     created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);
    CREATE TABLE job_versions (job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE,
-    revision INTEGER NOT NULL, spec JSONB NOT NULL, at BIGINT NOT NULL,
+    revision INTEGER NOT NULL, spec JSONB NOT NULL, at BIGINT NOT NULL, build JSONB,
     PRIMARY KEY (job_id, revision));
    CREATE TABLE job_triggers (id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN ('schedule','webhook','event')), config JSONB NOT NULL,
@@ -389,17 +390,22 @@ const steps: readonly string[] = [
     revision INTEGER NOT NULL, n INTEGER NOT NULL, trigger_id TEXT, trigger_kind TEXT NOT NULL,
     input JSONB, status TEXT NOT NULL CHECK (status IN ('queued','running','waiting','succeeded','failed','cancelled')),
     step TEXT, started_at BIGINT NOT NULL, ended_at BIGINT, error TEXT, forked_from TEXT,
-    UNIQUE (job_id, n));
+    parent_id TEXT, output JSONB, UNIQUE (job_id, n));
+   CREATE INDEX job_runs_parent ON job_runs(parent_id) WHERE parent_id IS NOT NULL;
    CREATE INDEX job_runs_recent ON job_runs(started_at DESC);
    CREATE INDEX job_runs_live ON job_runs(status) WHERE status IN ('queued','running','waiting');
    CREATE TABLE job_run_steps (run_id TEXT NOT NULL REFERENCES job_runs ON DELETE CASCADE,
-    step TEXT NOT NULL, attempt INTEGER NOT NULL, function_id INTEGER,
+    step TEXT NOT NULL, attempt INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'step', wake_at BIGINT,
     status TEXT NOT NULL CHECK (status IN ('running','waiting','succeeded','failed','skipped')),
     started_at BIGINT NOT NULL, ended_at BIGINT, output JSONB, exit_code INTEGER, error TEXT,
     PRIMARY KEY (run_id, step, attempt));
    CREATE TABLE job_run_logs (run_id TEXT NOT NULL REFERENCES job_runs ON DELETE CASCADE,
     step TEXT NOT NULL, attempt INTEGER NOT NULL, seq INTEGER NOT NULL, chunk TEXT NOT NULL,
     PRIMARY KEY (run_id, step, attempt, seq));
+   CREATE TABLE job_run_mail (seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES job_runs ON DELETE CASCADE, topic TEXT NOT NULL,
+    value JSONB, at BIGINT NOT NULL, taken_by TEXT);
+   CREATE INDEX job_run_mail_open ON job_run_mail(run_id, topic, seq) WHERE taken_by IS NULL;
    CREATE TABLE job_events (seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     event TEXT NOT NULL, fields JSONB NOT NULL, at BIGINT NOT NULL, handled BOOLEAN NOT NULL DEFAULT false);
    CREATE INDEX job_events_pending ON job_events(seq) WHERE NOT handled;

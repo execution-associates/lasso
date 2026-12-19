@@ -6,12 +6,11 @@
 // schema `dbos`, and wakes on Postgres's notifications.
 import type { Dispatch, Fired, Firing, Jobs, RunWatcher } from "@lasso/chat-server"
 import { withPassword } from "@lasso/chat-server/pg"
-import { DBOS } from "@dbos-inc/dbos-sdk"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
 import { type ClaudeUpdates, windowMs } from "./claude-updates.ts"
 import type { RunControl } from "./jobs/runner.ts"
-import { jobBranch, jobRun, JobWork, type JobWorkService } from "./jobs/workflow.ts"
+import { jobRun, JobWork, type JobWorkService } from "./jobs/workflow.ts"
 
 /**
  * DBOS recovers only the workflows of its own application version, so this
@@ -206,7 +205,6 @@ export async function startDurable(options: {
     planBriefs,
     ...Object.values(sharing),
     jobRun,
-    jobBranch,
   ]
   const worker = Durable.layer(
     {
@@ -308,15 +306,11 @@ export async function startDurable(options: {
         jobRun.start(input, { id, ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }) }),
       )
     },
-    // effect-dbos has no fork: DBOS's own, which copies the steps before the cut.
-    fork: async (id, functionId, newId) => {
-      await DBOS.forkWorkflow(id, functionId, { newWorkflowID: newId })
-    },
     cancel: async (id) => {
       await runtime.runPromise(Effect.flatMap(Durable.Client, (client) => client.cancel(id)))
     },
-    send: async (id, topic, value) => {
-      await runtime.runPromise(Durable.send(id, Schema.Unknown, value, { topic }))
+    wake: async (id) => {
+      await runtime.runPromise(Durable.send(id, Schema.Unknown, null, { topic: "wake" }))
     },
   }
   return {
