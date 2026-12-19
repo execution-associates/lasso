@@ -20,6 +20,17 @@ export async function run(s: System) {
     await press(".compose-send:not([disabled])")
   }
 
+  // A job that starts on every change of an agent's ask, and answers what it was given.
+  await s.tool("create_job", {
+    name: "ask watcher",
+    code: `import { job } from "lasso/jobs"\nexport default job({ async run({ input }) { return input } })\n`,
+  })
+  await s.tool("add_trigger", {
+    job: "ask watcher",
+    kind: "event",
+    config: { event: "ask_changed", match: { source: "agent" } },
+  })
+
   await page.goto(`${base}/agents`)
   await press('button[aria-label="New agent"]')
   await press('xpath///button[contains(@class,"creator-kind") and contains(.,"Scratch")]')
@@ -111,6 +122,33 @@ export async function run(s: System) {
   })
   const lines = await askEvents(s.home)
   assert.equal(new Set(lines.map((one) => one.event_id)).size, lines.length)
+
+  // Each change also started the ask watcher once, with the change as its input.
+  type Seen = {
+    ask_id: string
+    kind: string
+    source: string
+    ask: { question: string; answer?: unknown }
+  }
+  const watched = await s.until(async () => {
+    const { runs } = await s.tool<{ runs: Array<{ id: string; status: string }> }>("list_runs", {
+      job: "ask watcher",
+    })
+    if (runs.length < lines.length || runs.some((one) => one.status !== "succeeded"))
+      return undefined
+    return Promise.all(
+      runs.map(async (one) => (await s.tool<{ output: Seen }>("get_run", { run: one.id })).output),
+    )
+  }, "a watcher run for every ask change")
+  assert.equal(watched.length, lines.length)
+  const change = (id: string, kind: string) =>
+    watched.find((one) => one.ask_id === id && one.kind === kind)
+  expect(change(pushed.id, "raised")).toMatchObject({
+    source: "agent",
+    ask: { question: "Which deployment lane should I use?" },
+  })
+  expect(change(pushed.id, "answered")?.ask.answer).toEqual({ choice: "alpha", label: "Alpha" })
+  expect(change(dropped.id, "dismissed")).toMatchObject({ source: "agent" })
 
   await chooseMenu(page, ".header-menu", "Archive")
   const parked = await s.until(async () => {

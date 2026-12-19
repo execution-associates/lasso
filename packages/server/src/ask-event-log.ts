@@ -20,6 +20,10 @@
 // The folder is 0700 and each file 0600. Files older than 30 days are deleted.
 // The switch is LASSO_ASK_EVENT_LOG (Settings › Server): off, changes are
 // dropped unwritten.
+//
+// Each change is also handed to `onChange` inside the same transaction, the
+// file's switch on or off: main.ts makes it the jobs' `ask_changed` event, so
+// a row taken is an event recorded, never one lost or doubled.
 import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, writeSync } from "node:fs"
 import { readFile, readdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
@@ -168,6 +172,8 @@ export interface AskEventLogOptions {
   readonly active?: () => boolean
   readonly now?: () => number
   readonly log?: (line: string) => void
+  /** Called for every change taken, inside the transaction that takes it. */
+  readonly onChange?: (line: AskEventLine) => Promise<void>
 }
 
 export class AskEventLog {
@@ -234,6 +240,8 @@ export class AskEventLog {
         "SELECT seq, source, kind, settled_by, ask FROM ask_events ORDER BY seq LIMIT 200 FOR UPDATE SKIP LOCKED",
       )
       if (rows.length === 0) return { taken: 0, written: 0 }
+      if (this.options.onChange)
+        for (const row of rows) await this.options.onChange(eventLineOf(row))
       let written = 0
       if (on) {
         const seen = await this.recent()

@@ -39,8 +39,11 @@ export type ScheduleConfig = typeof ScheduleConfig.Type
 
 /** Which of lasso's events fires a job, and on what of it. */
 export const EventConfig = S.Struct({
-  event: S.Literals(["agent_idle", "run_ended"]),
-  /** Only events whose fields equal these: repo, title, job, status. */
+  event: S.Literals(["agent_idle", "run_ended", "ask_changed"]),
+  /**
+   * Only events whose fields equal these: agent_idle's repo and title,
+   * run_ended's job and status, ask_changed's kind, source, state, asker and ask_id.
+   */
   match: optional(S.Record(S.String, S.String)),
 })
 export type EventConfig = typeof EventConfig.Type

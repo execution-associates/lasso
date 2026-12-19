@@ -60,7 +60,7 @@ const Tab = Schema.Literals(["overview", ...JobTab.literals])
 type Tab = typeof Tab.Type
 const AddKind = Schema.Literals(["schedule", "webhook", "event"])
 const When = Schema.Literals(["cron", "once", "every"])
-const EventName = Schema.Literals(["agent_idle", "run_ended"])
+const EventName = Schema.Literals(["agent_idle", "run_ended", "ask_changed"])
 const AlertWhen = Schema.Literals(["failed", "no_success", "longer_than"])
 const Field = Schema.Literals([
   "cron",
@@ -1568,6 +1568,10 @@ export const JobPage = Html.component({
                     .attr("value", "agent_idle")
                     .children("An agent finishes"),
                   h.option.key("run_ended").attr("value", "run_ended").children("A job's run ends"),
+                  h.option
+                    .key("ask_changed")
+                    .attr("value", "ask_changed")
+                    .children("An ask changes"),
                 ),
               h.div.class("flex gap-2").children(
                 h.select
@@ -1576,8 +1580,8 @@ export const JobPage = Html.component({
                   .value(model.matchKey)
                   .on("change", ({ value }) => JobPageMessage.Typed({ field: "matchKey", value }))
                   .children(
-                    ...["repo", "title", "job", "status"].map((key) =>
-                      h.option.key(key).attr("value", key).children(key),
+                    ...["repo", "title", "job", "status", "kind", "source", "state", "asker"].map(
+                      (key) => h.option.key(key).attr("value", key).children(key),
                     ),
                   ),
                 h.input

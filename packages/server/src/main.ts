@@ -995,6 +995,17 @@ const askEventLog = new AskEventLog(store, {
   enabled: () => process.env.LASSO_ASK_EVENT_LOG !== "0",
   active: () => runner.held(),
   log: (line) => console.log(line),
+  // Jobs may start on any ask's change: the event carries the whole line.
+  onChange: (line) =>
+    jobStore.emit("ask_changed", {
+      event_id: line.event_id,
+      ask_id: line.ask_id,
+      kind: line.kind,
+      source: line.source,
+      state: line.state,
+      asker: "agent" in line.asker ? line.asker.agent : line.asker.bot,
+      ask: line,
+    }),
 })
 setInterval(
   () => void askEventLog.drain().catch((error: unknown) => console.log(`ask event log: ${error}`)),

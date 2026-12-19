@@ -819,7 +819,7 @@ export class JobStore {
   // ---- events --------------------------------------------------------------
 
   /** An event that may fire jobs, kept until the clock has looked at it. */
-  async emit(event: string, fields: Record<string, string>): Promise<void> {
+  async emit(event: string, fields: Record<string, unknown>): Promise<void> {
     await this.db.run(
       "INSERT INTO job_events (event, fields, at) VALUES (?, ?::jsonb, ?)",
       event,
@@ -829,12 +829,15 @@ export class JobStore {
   }
 
   async pendingEvents(): Promise<
-    ReadonlyArray<{ seq: number; event: string; fields: Record<string, string>; at: number }>
+    ReadonlyArray<{ seq: number; event: string; fields: Record<string, unknown>; at: number }>
   > {
     return (
-      await this.db.all<{ seq: number; event: string; fields: Record<string, string>; at: number }>(
-        "SELECT seq, event, fields, at FROM job_events WHERE NOT handled ORDER BY seq LIMIT 200",
-      )
+      await this.db.all<{
+        seq: number
+        event: string
+        fields: Record<string, unknown>
+        at: number
+      }>("SELECT seq, event, fields, at FROM job_events WHERE NOT handled ORDER BY seq LIMIT 200")
     ).map((row) => ({ ...row, seq: Number(row.seq), at: Number(row.at) }))
   }
 

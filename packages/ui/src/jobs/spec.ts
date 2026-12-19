@@ -51,6 +51,7 @@ export const triggerWord = (kind: string): string =>
 const eventWords: Record<string, string> = {
   agent_idle: "an agent finishes",
   run_ended: "a job's run ends",
+  ask_changed: "an ask changes",
 }
 
 /** What fires a trigger, in words. */
