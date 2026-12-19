@@ -2,7 +2,7 @@ import { makeSessionMod } from "../src/session-mod.ts"
 import { afterEach, expect, test } from "bun:test"
 import type { Db } from "@lasso/chat-server/pg"
 import type { Fleet, Terminal } from "@lasso/protocol"
-import { BotError, Bots, botArgv, type Core, type Environment } from "../src/bots.ts"
+import { BotError, Bots, botArgv, type Core, type Environment, ompBotArgs } from "../src/bots.ts"
 import { InvalidMcpFile } from "../src/provision.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -41,6 +41,10 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
   let tapped: Record<string, string> | undefined
   const terminals: Array<Terminal> = []
   const runs: Array<Record<string, unknown>> = []
+  /** Each Claude Code session an omp launch asked to bring over: [bot, session named]. */
+  const imports: Array<[string, string | null]> = []
+  /** The Claude Code folder each import was told to read. */
+  const configs: Array<string | undefined> = []
   // Each bot's fnox store, faked: its entries.
   const stores = new Map<string, Map<string, { value: string; secret: boolean }>>()
   const environment = (name: string): Environment => {
@@ -108,6 +112,18 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
       return { ANTHROPIC_MODEL: "deepseek/v4-flash" }
     },
     tap: async (spec) => (spec.machine ? undefined : tapped),
+    omp: async () => ({
+      extension: "/home/.lasso/omp/chat/lasso.js",
+      overlay: "/home/.lasso/omp/bot.yml",
+      note: "how channels reach you",
+      env: { LASSO_URL: "http://127.0.0.1:8390" },
+    }),
+    importClaude: async (spec, configDir, session) => {
+      imports.push([spec.name, session])
+      configs.push(configDir)
+      return spec.name === "never-claude" ? null : `/omp/sessions/${spec.name}-imported.jsonl`
+    },
+    mcpNames: async () => ["lasso-chat", "whatsapp-channel"],
     pushEnv: async (spec) => {
       if (spec.name === "unprovisioned") throw new Error("no .mcp.json")
       return {
@@ -125,6 +141,8 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
     db,
     stores,
     runs,
+    imports,
+    configs,
     terminals,
     advance: (ms: number) => (clock += ms),
     setConnected: (value: boolean) => (connected = value),
@@ -713,4 +731,150 @@ test("the bot's own terminal is its newest live one on its machine, and unknown 
   expect(await bots.ownTerminal("nobody")).toBeNull()
   setConnected(false)
   expect(await bots.ownTerminal("jess")).toBeUndefined()
+})
+
+test("an omp bot's Claude Code arguments are omp's: effort is thinking, bypass is auto-approve", () => {
+  expect(
+    ompBotArgs([
+      "--permission-mode",
+      "bypassPermissions",
+      "--effort",
+      "low",
+      "--verbose",
+      "--permission-mode=plan",
+      "--strict-mcp-config",
+      "--mcp-config",
+      ".mcp.json",
+      "--dangerously-load-development-channels=server:x",
+    ]),
+  ).toEqual(["--auto-approve", "--thinking", "low", "--verbose"])
+})
+
+test("an omp bot runs omp with lasso's extension, its model and its own servers, and pushes through lasso", async () => {
+  const { bots, runs } = await world()
+  await bots.save({
+    name: "flaco",
+    folder: "/bots/flaco",
+    harness: "omp",
+    model: "refuseless/deepseek-v4.1-flash-1214",
+    channel: "lasso-chat",
+    channels: ["whatsapp-channel"],
+    args: ["--permission-mode", "bypassPermissions", "--effort", "low"],
+  })
+  expect((await bots.spec("flaco")).harness).toBe("omp")
+  await bots.tick()
+  const [run] = runs
+  expect(run!.argv).toEqual([
+    "omp",
+    // Its channel servers keep running while it does (omp-bots.ts).
+    "--config",
+    "/home/.lasso/omp/bot.yml",
+    "--extension",
+    "/home/.lasso/omp/chat/lasso.js",
+    "--append-system-prompt",
+    "how channels reach you",
+    "--session-id",
+    expect.stringMatching(/^[0-9a-f-]{36}$/),
+    "--model",
+    "refuseless/deepseek-v4.1-flash-1214",
+    "--only-mcp",
+    "lasso-chat,whatsapp-channel",
+    "--auto-approve",
+    "--thinking",
+    "low",
+  ])
+  expect((run!.labels as Record<string, string>)["lasso.harness"]).toBe("omp")
+  // Its channel servers can only reach omp through lasso, so they always push there.
+  expect(run!.env).toEqual({
+    LASSO_SESSION: "1",
+    LASSO_URL: "http://127.0.0.1:8390",
+    LASSO_BOT: "flaco",
+    LASSO_CHANNEL_TOKEN: "token-flaco",
+  })
+})
+
+test("a bot moved to omp brings its Claude Code conversation over once, then resumes its omp session", async () => {
+  const { bots, runs, imports } = await world()
+  await bots.save({ name: "flaco", folder: "/bots/flaco", channel: "lasso-chat" })
+  await bots.tick()
+  expect(runs[0]!.argv).toContain("claude")
+  const saved = await bots.spec("flaco")
+  await bots.save({ ...saved, harness: "omp" })
+  // A restart may name the Claude Code session to bring over.
+  await bots.restart("flaco", "6e0c47d9-9f7d-46db-8114-b405f63a0980")
+  expect(imports).toEqual([["flaco", "6e0c47d9-9f7d-46db-8114-b405f63a0980"]])
+  const imported = runs[1]!.argv as string[]
+  expect(imported[0]).toBe("omp")
+  expect(imported.slice(imported.indexOf("--resume"), imported.indexOf("--resume") + 2)).toEqual([
+    "--resume",
+    "/omp/sessions/flaco-imported.jsonl",
+  ])
+  // Its own session again, by its file, however often it restarts.
+  await bots.restart("flaco")
+  expect(imports).toHaveLength(1)
+  expect(runs[2]!.argv).not.toContain("--continue")
+  const resumed = runs[2]!.argv as string[]
+  expect(resumed[resumed.indexOf("--resume") + 1]).toBe("/omp/sessions/flaco-imported.jsonl")
+})
+
+test("a fresh omp bot keeps the session id it was started under; one back on Claude Code goes on from there", async () => {
+  const { bots, runs, imports } = await world()
+  await bots.save({ name: "fresh", folder: "/bots/fresh", harness: "omp" })
+  await bots.start("fresh")
+  const id = (argv: unknown) => {
+    const words = argv as string[]
+    return words[words.indexOf("--session-id") + 1]
+  }
+  const first = id(runs[0]!.argv)
+  expect(first).toMatch(/^[0-9a-f-]{36}$/)
+  // A launch that died at once still resumes its own session, never a fresh one.
+  await bots.restart("fresh")
+  expect(id(runs[1]!.argv)).toBe(first)
+  expect(imports).toEqual([])
+  // Back on Claude Code, then on omp again: its Claude Code conversation comes over.
+  await bots.save({ ...(await bots.spec("fresh")), harness: "claude" })
+  await bots.restart("fresh")
+  expect(runs[2]!.argv).toContain("claude")
+  await bots.save({ ...(await bots.spec("fresh")), harness: "omp" })
+  await bots.restart("fresh")
+  expect(imports).toEqual([["fresh", null]])
+})
+
+test("an omp bot's import reads Claude Code's folder from its fnox store", async () => {
+  const { bots, stores, configs } = await world()
+  await bots.save({ name: "stored", folder: "/bots/stored" })
+  stores.set(
+    "stored",
+    new Map([["CLAUDE_CONFIG_DIR", { value: "/bots/stored/.claude", secret: false }]]),
+  )
+  await bots.tick()
+  await bots.save({ ...(await bots.spec("stored")), harness: "omp" })
+  await bots.restart("stored")
+  expect(configs).toEqual(["/bots/stored/.claude"])
+})
+
+test("an omp bot whose folder has no Claude Code session starts fresh; one that never ran imports nothing", async () => {
+  const { bots, runs, imports } = await world()
+  await bots.save({ name: "never-claude", folder: "/bots/n" })
+  await bots.tick()
+  await bots.save({ ...(await bots.spec("never-claude")), harness: "omp" })
+  await bots.restart("never-claude")
+  expect(imports).toEqual([["never-claude", null]])
+  expect(runs[1]!.argv).not.toContain("--resume")
+  expect(runs[1]!.argv).toContain("--session-id")
+  await bots.save({ name: "brandnew", folder: "/bots/b", harness: "omp" })
+  await bots.start("brandnew")
+  expect(imports).toHaveLength(1)
+})
+
+test("an omp bot runs on this machine only, and a harness is claude or omp", async () => {
+  const { bots } = await world()
+  await expect(
+    bots.save({ name: "far", folder: "/b", machine: "macmini", harness: "omp" }),
+  ).rejects.toThrow("an omp bot runs on this machine only")
+  await expect(bots.save({ name: "odd", folder: "/b", harness: "codex" as never })).rejects.toThrow(
+    BotError,
+  )
+  await bots.save({ name: "plain", folder: "/b" })
+  expect((await bots.spec("plain")).harness).toBe("claude")
 })

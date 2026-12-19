@@ -414,6 +414,12 @@ const steps: readonly string[] = [
    CREATE TABLE job_alert_fired (rule_id TEXT NOT NULL REFERENCES job_alert_rules ON DELETE CASCADE,
     about TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (rule_id, about));
    ALTER TABLE alert_deliveries ADD COLUMN job TEXT, ADD COLUMN run TEXT;`,
+  // The program a bot runs (bots.ts, `harness`), the one whose session its
+  // `started` names (a bot moved to omp imports its Claude Code session
+  // once), and an omp bot's own session.
+  `ALTER TABLE bots ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude';
+  ALTER TABLE bots ADD COLUMN started_harness TEXT;
+  ALTER TABLE bots ADD COLUMN omp_session TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

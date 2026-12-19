@@ -36,7 +36,7 @@ export {
   type Subscription,
   type Transport,
 } from "./push.ts"
-export { createRelay, RELAY_PROTOCOL } from "./relay.ts"
+export { channelText, createRelay, type Injector, RELAY_PROTOCOL } from "./relay.ts"
 export { Runner } from "./runner.ts"
 export { type Running, type ServeOptions, serve } from "./serve.ts"
 export { type BotAuth, type DeviceAuth, Store, type StoreOptions } from "./store.ts"

@@ -36,7 +36,7 @@ describe("Lasso through Chrome and its public listeners", () => {
     90_000,
   )
   test(
-    "a bot connects through the relay and remembers the conversation after restart",
+    "a bot connects through the relay, remembers the conversation after restart, and keeps it when moved to omp",
     () => journey("bot", bot),
     90_000,
   )

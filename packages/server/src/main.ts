@@ -7,6 +7,7 @@ import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
@@ -49,7 +50,7 @@ import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
-import { botLabel, Bots } from "./bots.ts"
+import { BotError, botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
 import { writeBotBrowsers } from "./handoff.ts"
@@ -59,6 +60,8 @@ import { jobHookPath, listenerEntry } from "./listener-entry.ts"
 import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
+import { importClaudeSession, injectOmp, ompBotNote, prepareOmpBotOverlay } from "./omp-bots.ts"
+import { prepareOmpExtension } from "./omp-live.ts"
 import { makeSessionMod } from "./session-mod.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
@@ -511,6 +514,27 @@ const chat: Chat = new Chat({
   // Claude Code session in the bot's folder loads its .mcp.json, relay and
   // all, but not its channel.
   botTerminal: (name) => bots.ownTerminal(name),
+  // An omp bot's events go to its own terminal's omp, through lasso's extension there.
+  // What decides is the program its terminal runs, not a harness saved since.
+  injector: async (name) => {
+    const running = await bots.runningHarness(name)
+    if (running === undefined) throw new Error(`lasso cannot tell yet what ${name} runs`)
+    if (running === "claude") return undefined
+    if (running === null) {
+      // No terminal of its own: an omp bot has no session to take an event; it waits.
+      const spec = await bots.spec(name).catch((error: unknown) => {
+        if (error instanceof BotError && error.status === 404) return undefined
+        throw error
+      })
+      return spec?.harness === "omp" ? async () => false : undefined
+    }
+    return async (event) => {
+      const address = await bots.ownTerminal(name)
+      if (!address || address.includes("/")) return false
+      const pid = (await transcripts.session(address).catch(() => undefined))?.ompPid
+      return pid ? injectOmp(homedir(), address, pid, event) : false
+    }
+  },
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
@@ -658,6 +682,16 @@ const bots = new Bots(store, {
     })
   },
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
+  omp: async () => ({
+    extension: await prepareOmpExtension(),
+    overlay: await prepareOmpBotOverlay(),
+    note: ompBotNote,
+    // Where its extension reaches this lasso.
+    env: { LASSO_URL: `http://127.0.0.1:${server.port}` },
+  }),
+  importClaude: (bot, configDir, session) => importClaudeSession(bot.folder, configDir, session),
+  ompSessionExists: async (path) => (await stat(path).catch(() => undefined))?.isFile() === true,
+  mcpNames: async (bot) => Object.keys((await readMcpFile(folderOf(bot))).mcpServers ?? {}),
   // Its relay's own address and token, which its channel servers push with.
   pushEnv: async (bot: BotSpec): Promise<Record<string, string>> => {
     const env = (await readMcpFile(folderOf(bot))).mcpServers?.[chatServer]?.env as

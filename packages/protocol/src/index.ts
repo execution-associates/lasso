@@ -228,15 +228,26 @@ export type Project = typeof Project.Type
 export const CloseTerminal = Schema.Struct({ terminal: Schema.String })
 export type CloseTerminal = typeof CloseTerminal.Type
 
+/** The program a bot's session runs: Claude Code, or Oh My Pi (omp). */
+export const BotHarness = Schema.Literals(["claude", "omp"])
+export type BotHarness = typeof BotHarness.Type
+
 /**
- * A bot's settings: a long-lived Claude Code session in a folder, on this
- * machine or another one herdr-core knows.
+ * A bot's settings: a long-lived Claude Code or omp session in a folder, on
+ * this machine or another one herdr-core knows.
  */
 export const BotSpec = Schema.Struct({
   name: Schema.String,
   folder: Schema.String,
   /** A machine's name in herdr-core, or null for this one. */
   machine: Schema.NullOr(Schema.String),
+  /**
+   * The program it runs, `claude` unless set. An omp bot runs on this
+   * machine only: lasso hands it its channel events through its omp
+   * extension, as user turns.
+   */
+  harness: Schema.optional(BotHarness),
+  /** Its model: a Claude Code model, or an omp selector (`provider/id`). */
   model: Schema.NullOr(Schema.String),
   /**
    * The model profile whose chains are this bot's fallbacks: a profile's
@@ -257,7 +268,11 @@ export const BotSpec = Schema.Struct({
    * tools, even one able to be a channel.
    */
   channels: Schema.optional(Schema.Array(Schema.String)),
-  /** Extra arguments for `claude`. */
+  /**
+   * Extra arguments for its program. For omp, `--effort <level>` is passed as
+   * `--thinking <level>` and `--permission-mode bypassPermissions` as
+   * `--auto-approve`; other `--permission-mode` values are dropped.
+   */
   args: Schema.Array(Schema.String),
   /**
    * Load only the MCP servers in the bot folder's own `.mcp.json`. Without it
