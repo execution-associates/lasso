@@ -29,7 +29,8 @@ export interface RowOptions<M> {
   readonly actions?: View.Children<M, never>
   /** The gutter: a fold control (placed over it), or true for an empty one. Absent: no gutter. */
   readonly gutter?: true | { readonly fold: View.Input<M, never> }
-  readonly child?: boolean
+  /** A nested row; "deep" one level further in, under a nested agent. */
+  readonly child?: boolean | "deep"
   readonly here?: boolean
   readonly inset?: "rail" | "page"
   /** Names for tests and hooks; no style. */
@@ -69,14 +70,15 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
   const gutter = o.gutter !== undefined
   const page = o.inset === "page"
   // A rail's child is moved in whole instead of padded in, so its tint begins at its title.
-  const nested = o.child === true && !page
+  const child = o.child === true || o.child === "deep"
+  const nested = child && !page
   // A rail row's gutter (and its fold or grip) sits outside its tint, which
   // starts at its mark: only the section heads above reach the rail's edge.
   const grouped = gutter && !page && !nested
   const hasActions = o.actions !== undefined && o.actions.length > 0
   const wide = hasActions && o.wide === true
   // On touch a page's two-line row puts its actions on the title line (8px down, 20px tall).
-  const onTitle = hasActions && two && page && o.child !== true
+  const onTitle = hasActions && two && page && !child
   const linkClass = cx(
     "row-link grid items-center gap-x-2 no-underline",
     nested ? "grid-row-nested" : gutter && !grouped ? "grid-row" : "grid-row-bare",
@@ -95,7 +97,12 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
     // A rail's row lights like a control, so its tint takes the theme's corners; a page's runs edge to edge.
     !page && "rounded-control",
-    !page && (nested ? "ml-row-child mr-row" : grouped ? "ml-row-grouped mr-row" : "mx-row"),
+    !page &&
+      (nested
+        ? cx(o.child === "deep" ? "ml-row-grandchild" : "ml-row-child", "mr-row")
+        : grouped
+          ? "ml-row-grouped mr-row"
+          : "mx-row"),
   )
   const cells: ReadonlyArray<View.Input<M, never>> = [
     gutter && !nested && !grouped

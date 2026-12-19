@@ -102,6 +102,70 @@ export const botParentOf = (terminal: Terminal): string | undefined => {
 }
 
 /**
+ * How deep the sidebar nests agents under a bot or a top-level agent: an agent
+ * working for one (1), and an agent working for that agent (2).
+ */
+export const nestLimit = 2
+
+/** When the agent a terminal is nested under started, so a reused address is never taken for it. */
+export const parentMsLabel = "lasso.parentMs"
+
+/**
+ * The parent a terminal's `lasso.parent` names, while it is the same terminal:
+ * live, and (when `lasso.parentMs` says when it started) started then, since an
+ * address can be reused. Undefined for a bot's key or a parent gone.
+ */
+export const nestHostOf = (
+  terminals: ReadonlyArray<Terminal>,
+  terminal: Terminal,
+): Terminal | undefined => {
+  const parent = parentOf(terminal)
+  if (parent === undefined || parent.startsWith("bot:")) return undefined
+  const host = terminals.find((one) => one.live && one.address === parent)
+  const since = terminal.labels[parentMsLabel]
+  if (host && since !== undefined && since !== "" && String(host.createdMs) !== since)
+    return undefined
+  return host
+}
+
+/**
+ * How many agents up a terminal is from the top of its nest: 0 at the top (or a
+ * bot), 1 working for a bot or a top-level agent, 2 working for one of those.
+ * One whose parent is not in sight counts as the deepest, so nothing nests below it.
+ */
+export const nestDepth = (terminals: ReadonlyArray<Terminal>, terminal: Terminal): number => {
+  let depth = 0
+  let at: Terminal | undefined = terminal
+  while (at && workingFor(at) && depth < 8) {
+    depth++
+    if (botParentOf(at) !== undefined) break
+    const host = nestHostOf(terminals, at)
+    // A parent out of sight (its machine out of reach) may be nested itself: count it as the deepest.
+    if (!host) return Math.max(depth, nestLimit)
+    at = host
+  }
+  return depth
+}
+
+/**
+ * The bot an agent works for, directly or through the agent it works for
+ * (bot › agent › agent), by name.
+ */
+export const botOwnerOf = (
+  terminals: ReadonlyArray<Terminal>,
+  terminal: Terminal,
+): string | undefined => {
+  let at: Terminal | undefined = terminal
+  for (let step = 0; at && step < 8; step++) {
+    const bot = botParentOf(at)
+    if (bot !== undefined) return bot
+    if (!workingFor(at)) return undefined
+    at = nestHostOf(terminals, at)
+  }
+  return undefined
+}
+
+/**
  * An agent lasso started under another (create_agent's parent): nested by
  * lasso's label alone, never herdr-core's parent, it outlives its parent and
  * asks the person as any agent does. A split, or what an agent started with

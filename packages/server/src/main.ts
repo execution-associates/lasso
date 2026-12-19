@@ -17,6 +17,7 @@ import { askLink, attention } from "@lasso/protocol"
 import {
   becameAgent,
   botParentOf,
+  parentMsLabel,
   inboxItems,
   kindLabel,
   lassoAnswersTrust,
@@ -1633,8 +1634,9 @@ fleet.watch((current) => {
 
 // A child agent (create_agent's parent) lives on when its parent ends: its
 // `lasso.parent` label goes, so it lists at the top level again. A parent
-// that is no agent, or (on the child's own machine, one clock) was started
-// after it, holds a reused address. While the parent's machine is out of
+// that is no agent, or that was not started when its `lasso.parentMs` says
+// (without one: on the child's own machine, one clock, started after the
+// child), holds a reused address. While the parent's machine is out of
 // reach its terminals are missing from the fleet, and the label stays.
 const unparentTries = new Map<string, number>()
 const machinePart = (address: string) =>
@@ -1652,19 +1654,20 @@ fleet.watch((current) => {
     if (bot === undefined && !seen.has(machinePart(parent))) continue
     const host = bot === undefined ? live.get(parent) : undefined
     const sameClock = machinePart(parent) === machinePart(terminal.address)
-    if (
-      host &&
-      terminalKind(host) === "agent" &&
-      (!sameClock || host.createdMs <= terminal.createdMs)
-    )
-      continue
+    // Moved under it (move_agent) or started under it: the one started when the label says.
+    const since = terminal.labels[parentMsLabel]
+    const same =
+      since !== undefined && since !== ""
+        ? String(host?.createdMs) === since
+        : !sameClock || (host?.createdMs ?? Infinity) <= terminal.createdMs
+    if (host && terminalKind(host) === "agent" && same) continue
     const key = `${terminal.address} ${parent}`
     const tries = unparentTries.get(key) ?? 0
     if (tries >= 3) continue
     unparentTries.set(key, tries + 1)
     void call("terminal.label", {
       terminal: terminal.address,
-      labels: { "lasso.parent": "" },
+      labels: { "lasso.parent": "", [parentMsLabel]: "" },
     }).catch(() => undefined)
   }
 })
