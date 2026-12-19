@@ -77,6 +77,8 @@ export function planActions(
   plan: PlanStore,
   repoOf: (address: string) => string | undefined = () => undefined,
   gateway?: Pick<Gateway, "callTool">,
+  /** The person's whole Inbox, agents' and bots' asks (the inbox tool's entries). */
+  inbox?: () => Promise<ReadonlyArray<unknown>>,
 ): readonly LassoAction[] {
   return [
     action({
@@ -109,8 +111,15 @@ export function planActions(
       method: "GET",
       path: "plan/needs-me",
       description:
-        "What needs my attention? Open decisions, my tasks and rhythms today, tasks to file, and the five worst slips.",
-      run: async () => needsMe(await plan.read(undefined, undefined, actor())),
+        "What needs my attention? inbox: everything in the Lasso Inbox, every open ask from agents and bots (answer with inbox_answer, dismiss with inbox_drop); then my tasks and rhythms today, tasks to file, and the five worst slips. asks are the plan's tasks blocked on me.",
+      run: async () => {
+        const who = actor()
+        const mine = needsMe(await plan.read(undefined, undefined, who))
+        if (!inbox || !planOwner(who)) return mine
+        // The plan answers even when the asks cannot be read.
+        const items = await inbox().catch(() => undefined)
+        return items ? { inbox: { count: items.length, items }, ...mine } : mine
+      },
     }),
     action({
       name: "slipping",
