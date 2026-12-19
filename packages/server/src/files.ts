@@ -330,17 +330,15 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
         path: Schema.String,
         line: Schema.optionalKey(Schema.NullOr(Schema.Number)),
         host: Host,
-        /** Sent by lasso's mod: the Claude Code session asking. */
+        /** Sent by lasso's mod: the Claude Code session asking, and its terminal. */
         session: Schema.optionalKey(Schema.String),
         terminal: Schema.optionalKey(Schema.String),
       }),
       run: async ({ path, line, host, session, terminal }) => {
+        // The session's terminal first (it follows the agent), else the one named.
         const from =
-          terminal !== undefined
-            ? deps.terminalAt(terminal)
-            : session !== undefined
-              ? await deps.sessionTerminal(session)
-              : undefined
+          (session !== undefined ? await deps.sessionTerminal(session) : undefined) ??
+          (terminal !== undefined ? deps.terminalAt(terminal) : undefined)
         const machine = from ? from.machine : hostOf(host)
         const base = from?.cwd ?? null
         const full = isAbsolute(path)
