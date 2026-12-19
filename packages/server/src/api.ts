@@ -443,9 +443,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   let moving: Promise<unknown> = Promise.resolve()
   /** move_agent: an agent's parent changed, once its checks pass on the fleet as it is. */
   const moveAgent = async (agent: string, parent: string | null) => {
+    // One lasso started is an agent from the first moment, before its program shows.
+    const isAgent = (one: Terminal) =>
+      one.labels["lasso.kind"] === "agent" || terminalKind(one) === "agent"
     const found = find(agent)
     if (!found?.live) throw new ActionError("no such agent", 404)
-    if (terminalKind(found) !== "agent") {
+    if (!isAgent(found)) {
       throw new ActionError(
         "only an agent moves: a bot is always at the top, a shell with its agent",
       )
@@ -489,7 +492,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       return put(botParentKey(bot), "")
     }
     if (!host?.live) throw new ActionError("no such agent or bot to move it under", 404)
-    if (terminalKind(host) !== "agent" || (host.parent && !workingFor(host))) {
+    if (!isAgent(host) || (host.parent && !workingFor(host))) {
       throw new ActionError("an agent nests only under an agent or a bot")
     }
     // Never under itself or under one of its own.
