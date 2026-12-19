@@ -82,6 +82,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     why: "direct changes by the person in the Share dialog bypass the agent approval flow",
   },
   { path: "cloudflare", why: "only local Settings may discover accounts or change their tokens" },
+  {
+    path: "job-sdk",
+    why: "a job's script asking lasso for its steps (jobs/runner.ts): local only, with its run's own token, never a tool",
+  },
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
   {
     path: "files/opened",

@@ -5,7 +5,6 @@
 import { Schema } from "effect"
 import { action, ActionError, apiSegments, type LassoAction, matchAction } from "./actions.ts"
 import { AccessError } from "./cloudflare.ts"
-import { removeNetworkSecretTool, setNetworkSecretTool } from "./api-network-secrets.ts"
 import { removeSecretTool, setSecretTool } from "./api-agent-secrets.ts"
 import { exportPlanDocsTool } from "./plan-export.ts"
 import { SettingError, serverSettings } from "./server-settings.ts"
@@ -28,12 +27,10 @@ export const accessSettingsPath = "server-settings/access"
 export const accessSettingsTool = "set_access_settings"
 export const connectAccessPath = `${accessSettingsPath}/connect`
 export const connectAccessTool = "connect_access"
-// The network secrets' changes too: a rule decides which host receives a secret.
+// Changing a secret too: it decides what every session can use, and which host receives it.
 const localOnlyTools = new Set([
   accessSettingsTool,
   connectAccessTool,
-  setNetworkSecretTool,
-  removeNetworkSecretTool,
   setSecretTool,
   removeSecretTool,
   exportPlanDocsTool,
@@ -62,7 +59,7 @@ export function refusedRoute(
   return found && refusedOffLocal(role, found.action.name) ? found.action.name : undefined
 }
 
-/** The tools a listener offers: behind Access, never those that change the Access settings or the network secrets. */
+/** The tools a listener offers: behind Access, never those that change the Access settings or the secrets. */
 export const toolsFor = <T extends { readonly name: string }>(
   role: "local" | "access" | "bots",
   tools: ReadonlyArray<T>,

@@ -3,10 +3,9 @@ import type { Db } from "@lasso/chat-server/pg"
 import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
 import { notActions, runAction } from "../src/actions.ts"
-import { AgentSecrets, SecretCallers, serveSecretValues } from "../src/agent-secrets.ts"
+import { AgentSecrets, serveSecretValues } from "../src/agent-secrets.ts"
 import { Sealer } from "../src/alerts.ts"
-import { botAccess } from "../src/bot-tools.ts"
-import { callerToken, planExec } from "../src/secret-cli.ts"
+import { planExec, readerOf } from "../src/secret-cli.ts"
 import { SecretError } from "../src/secrets.ts"
 import { memoryStore } from "../src/store.ts"
 import { mkdtempSync } from "node:fs"
@@ -132,46 +131,40 @@ test("names, required values, switching where a value lives, and removal", async
   await expect(secrets.remove("TOKEN")).rejects.toThrow("no secret TOKEN")
 })
 
-test("the actions never answer a value, change only locally, and are no bot's", async () => {
+test("the actions never answer a value unasked, and change only locally", async () => {
   const db = await fresh()
   const secrets = new AgentSecrets(db)
   const actions = agentSecretActions(secrets)
   const set = actions.find((one) => one.name === "set_secret")!
   const answered = await runAction(set, { name: "K", value: key })
   expect(JSON.stringify(answered)).not.toContain(key)
-  expect(toolsFor("access", actions).map((one) => one.name)).toEqual(["list_secrets"])
-  expect(toolsFor("local", actions)).toHaveLength(3)
+  const read = actions.find((one) => one.name === "read_secret")!
+  expect(JSON.stringify(await runAction(read, { name: "K" }))).not.toContain(key)
+  expect(toolsFor("access", actions).map((one) => one.name)).toEqual([
+    "list_secrets",
+    "read_secret",
+    "unmask_secret",
+  ])
   expect(refusedRoute("access", "PUT", "/api/secrets", actions)).toBe("set_secret")
   expect(refusedRoute("access", "DELETE", "/api//secrets/K", actions)).toBe("remove_secret")
   expect(refusedRoute("local", "PUT", "/api/secrets", actions)).toBeUndefined()
-  for (const one of actions) expect(botAccess[one.name]).toBe("admin")
   expect(notActions.some((one) => one.path === "secrets/values")).toBe(true)
 })
 
-test("the values route takes names and answers what it could not serve", async () => {
+test("the values route takes names, answers what it could not serve, and logs who read", async () => {
   const db = await fresh()
   const secrets = new AgentSecrets(db)
-  const callers = new SecretCallers(db)
-  const token = await callers.mint("review agent")
   await secrets.set({ name: "A", value: "typed-a" })
-  const post = (body: unknown, bearer = token) =>
+  const post = (body: unknown, reader?: string) =>
     serveSecretValues(
       new Request("http://lasso/api/secrets/values", {
         method: "POST",
-        headers: bearer === "" ? {} : { authorization: `Bearer ${bearer}` },
+        headers: reader === undefined ? {} : { "x-lasso-reader": reader },
         body: JSON.stringify(body),
       }),
       secrets,
-      callers,
     )
-  // No token, or one lasso never minted: refused, and nothing is served.
-  for (const bearer of ["", "lst_made-up", "pwh_other-kind"]) {
-    const refused = await post({ names: ["A"] }, bearer)
-    expect(refused.status).toBe(401)
-    expect(JSON.stringify(await refused.json())).not.toContain("typed-a")
-  }
-  expect((await secrets.list())[0]?.served).toBe(0)
-  const ok = await post({ names: ["A"] })
+  const ok = await post({ names: ["A"] }, "t12")
   expect(ok.status).toBe(200)
   expect(ok.headers.get("cache-control")).toBe("no-store")
   expect(await ok.json()).toEqual({ values: { A: "typed-a" }, missing: {} })
@@ -180,17 +173,11 @@ test("the values route takes names and answers what it could not serve", async (
   expect(await none.json()).toEqual({ values: {}, missing: { B: "no secret B" } })
   expect((await post({ names: "A" })).status).toBe(400)
   expect((await post({})).status).toBe(400)
-  const get = await serveSecretValues(
-    new Request("http://lasso/api/secrets/values"),
-    secrets,
-    callers,
-  )
+  const get = await serveSecretValues(new Request("http://lasso/api/secrets/values"), secrets)
   expect(get.status).toBe(405)
-  // The read log names who was served.
-  expect((await secrets.list())[0]).toMatchObject({ served: 1, readBy: "review agent" })
-  // A token taken back serves nothing more.
-  await callers.revoke("review agent")
-  expect((await post({ names: ["A"] })).status).toBe(401)
+  expect((await secrets.list())[0]).toMatchObject({ served: 1, readBy: "t12" })
+  await post({ names: ["A"] })
+  expect((await secrets.list())[0]).toMatchObject({ served: 2, readBy: "your shell" })
 })
 
 test("a kept value is sealed in the database; one kept in the clear is sealed when read", async () => {
@@ -228,10 +215,11 @@ test("a kept value is sealed in the database; one kept in the clear is sealed wh
   )
 })
 
-test("the caller's token: an agent's own, else the shell's, and none inside a bot", () => {
-  expect(callerToken({ LASSO_SECRETS_TOKEN: " lst_agent " })).toBe("lst_agent")
-  expect(callerToken({ LASSO_SECRETS_TOKEN: "lst_agent", LASSO_BOT: "stub" })).toBe("lst_agent")
-  expect(callerToken({ LASSO_BOT: "stub" })).toBe("")
+test("the CLI names its reader: a session's terminal, a bot, else your shell", () => {
+  expect(readerOf({ HC_TERMINAL_ID: " t7 " })).toBe("t7")
+  expect(readerOf({ HC_TERMINAL_ID: "t9", LASSO_BOT: "stub" })).toBe("bot stub (t9)")
+  expect(readerOf({ LASSO_BOT: "stub" })).toBe("bot stub")
+  expect(readerOf({})).toBe("your shell")
 })
 
 test("exec's plan: names and renames", () => {

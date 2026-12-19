@@ -266,12 +266,24 @@ export const loadNextMeeting = () =>
 
 // --------------------------------------------------------- secrets for agents
 
-/** A secret lasso keeps for agents (list_secrets): what it is and how it is read, never its value. */
+/** Where lasso's tap sends a secret: one host, one header, `{secret}` where it goes. */
+export const SecretSend = Schema.Struct({
+  host: Schema.String,
+  header: Schema.String,
+  template: Schema.String,
+})
+export type SecretSend = typeof SecretSend.Type
+
+/** A secret lasso keeps (list_secrets): what it is, where it goes and how it is read, never its value. */
 export const AgentSecret = Schema.Struct({
   name: Schema.String,
   note: Schema.optionalKey(Schema.String),
   /** The op:// reference, as written, when its value is read from 1Password. */
   onePassword: Schema.optionalKey(Schema.String),
+  /** The host the tap sends it to as a header. */
+  send: Schema.optionalKey(SecretSend),
+  /** The jobs whose settings read it. */
+  usedBy: Schema.optionalKey(Schema.Array(Schema.String)),
   updatedAt: Schema.String,
   /** When lasso last served it. */
   readAt: Schema.optionalKey(Schema.String),
@@ -294,46 +306,13 @@ export const saveAgentSecret = (change: {
   readonly name: string
   readonly value?: string
   readonly note?: string
+  /** Where the tap sends it; null stops that; absent keeps it. */
+  readonly send?: { host: string; header: string; template: string } | null
 }) => send(decodeAgentSecrets)("PUT", "/api/secrets", change)
 
 /** `DELETE /api/secrets/:name` (remove_secret). */
 export const removeAgentSecret = (name: string) =>
   send(decodeAgentSecrets)("DELETE", `/api/secrets/${segment(name)}`)
-
-// --------------------------------------------------------- network secrets
-
-/** A network secret: the header the tap sets on requests to its host. Its secret never comes. */
-export const NetworkRule = Schema.Struct({
-  id: Schema.String,
-  host: Schema.String,
-  header: Schema.String,
-  template: Schema.String,
-  secretSet: Schema.Boolean,
-  /** Why lasso could not read its secret when it last tried. */
-  problem: Schema.optionalKey(Schema.String),
-})
-export type NetworkRule = typeof NetworkRule.Type
-export const NetworkSecrets = Schema.Struct({
-  rules: Schema.Array(NetworkRule),
-  tap: Schema.Struct({ up: Schema.Boolean, hosts: Schema.Array(Schema.String) }),
-})
-export type NetworkSecrets = typeof NetworkSecrets.Type
-const decodeNetworkSecrets = Schema.decodeUnknownSync(NetworkSecrets)
-
-/** `GET /api/network-secrets` (get_network_secrets). */
-export const loadNetworkSecrets = () => send(decodeNetworkSecrets)("GET", "/api/network-secrets")
-
-/** `PUT /api/network-secrets` (set_network_secret): a new rule, its secret typed or a reference. */
-export const addNetworkSecret = (rule: {
-  readonly host: string
-  readonly header: string
-  readonly template: string
-  readonly secret: string
-}) => send(decodeNetworkSecrets)("PUT", "/api/network-secrets", rule)
-
-/** `DELETE /api/network-secrets/:id` (remove_network_secret). */
-export const removeNetworkSecret = (id: string) =>
-  send(decodeNetworkSecrets)("DELETE", `/api/network-secrets/${segment(id)}`)
 
 // ---------------------------------------------------------------- server
 

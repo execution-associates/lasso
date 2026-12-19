@@ -3,19 +3,17 @@
 // machine's (127.0.0.1:$LASSO_PORT, 8390 by default). A value goes to stdout or
 // into one command's environment, never to an argument or a log.
 //
-// Lasso serves values only to a caller with a token it minted: an agent lasso
-// started has its own in LASSO_SECRETS_TOKEN; the person's shell uses the one
-// in lasso's state folder. Inside a bot (LASSO_BOT set) there is neither.
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { shellTokenFile } from "./agent-secrets.ts"
+// Whoever runs it here is trusted: the person, or a session lasso started
+// (an agent or a bot alike). It says who it is for the read log: its
+// terminal ($HC_TERMINAL_ID), its bot, else your shell. A value it prints
+// reaches the model only masked as ⟨secret NAME⟩ (lasso's tap), unless the
+// session unmasked it (unmask_secret).
 import { envNameRule } from "./fnox.ts"
-import { stateDir } from "./store.ts"
 
-export const usage = `lasso secret: the secrets lasso keeps for agents, on this machine.
+export const usage = `lasso secret: the secrets lasso keeps, on this machine.
 
-  lasso secret get NAME                 prints one secret's value (an agent: use exec,
-                                        so the value stays out of your transcript)
+  lasso secret get NAME                 prints one secret's value (a session's model
+                                        reads it as ⟨secret NAME⟩; exec is still best)
   lasso secret exec [ITEM]... -- COMMAND [ARG]...
                                         runs COMMAND with secrets in its environment.
                                         ITEM is NAME (sets NAME) or VAR=NAME (sets VAR).
@@ -34,16 +32,12 @@ const base = (): string => {
   return `http://127.0.0.1:${process.env.LASSO_PORT?.trim() || "8390"}`
 }
 
-/** The caller's token: its own, else the shell's; none inside a bot. */
-export function callerToken(env: Record<string, string | undefined> = process.env): string {
-  const own = env.LASSO_SECRETS_TOKEN?.trim()
-  if (own) return own
-  if (env.LASSO_BOT) return ""
-  try {
-    return readFileSync(join(stateDir(), shellTokenFile), "utf8").trim()
-  } catch {
-    return ""
-  }
+/** Who is reading, for lasso's read log: a session's terminal, a bot, else your shell. */
+export function readerOf(env: Record<string, string | undefined> = process.env): string {
+  const terminal = env.HC_TERMINAL_ID?.trim()
+  if (terminal) return env.LASSO_BOT ? `bot ${env.LASSO_BOT} (${terminal})` : terminal
+  if (env.LASSO_BOT) return `bot ${env.LASSO_BOT}`
+  return "your shell"
 }
 
 class CliError extends Error {
@@ -56,14 +50,13 @@ class CliError extends Error {
 }
 
 async function call(method: string, path: string, body?: unknown): Promise<unknown> {
-  const token = callerToken()
   let answer: Response
   try {
     answer = await fetch(`${base()}/api/${path}`, {
       method,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
-        ...(token === "" ? {} : { authorization: `Bearer ${token}` }),
+        "x-lasso-reader": readerOf(),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(60_000),

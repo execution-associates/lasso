@@ -17,7 +17,7 @@ import {
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, Empty, ErrorLine, State } from "./parts.ts"
 
-const Field = Schema.Literals(["name", "value", "note"])
+const Field = Schema.Literals(["name", "value", "note", "host", "header", "template"])
 type Field = typeof Field.Type
 
 export const AgentSecretsPanelMessage = UiSchema.TaggedEnum({
@@ -48,13 +48,30 @@ export const LoadAgentSecrets = Command.make("settings/LoadAgentSecrets", {}, ()
 export const SaveAgentSecret = Command.make(
   "settings/SaveAgentSecret",
   {
-    args: { name: Schema.String, value: Schema.String, note: Schema.String },
+    args: {
+      name: Schema.String,
+      value: Schema.String,
+      note: Schema.String,
+      host: Schema.String,
+      header: Schema.String,
+      template: Schema.String,
+      /** Whether it was sent before: an emptied host then stops sending it. */
+      sent: Schema.Boolean,
+    },
     mode: "queue",
   },
-  ({ name, value, note }) =>
+  ({ name, value, note, host, header, template, sent }) =>
     Effect.promise(async () => {
       // An empty value keeps the saved one; the note is sent as typed, so it can be cleared.
-      const answer = await saveAgentSecret(value === "" ? { name, note } : { name, value, note })
+      const send =
+        host !== ""
+          ? { send: { host, header, template: template || "{secret}" } }
+          : sent
+            ? { send: null }
+            : {}
+      const answer = await saveAgentSecret(
+        value === "" ? { name, note, ...send } : { name, value, note, ...send },
+      )
       return answer.ok
         ? M.SucceededSave({ loaded: answer.value, name })
         : M.Failed({ reason: answer.reason })
@@ -73,8 +90,15 @@ export const RemoveAgentSecret = Command.make(
     }),
 )
 
-const Draft = Schema.Struct({ name: Schema.String, value: Schema.String, note: Schema.String })
-const emptyDraft = { name: "", value: "", note: "" }
+const Draft = Schema.Struct({
+  name: Schema.String,
+  value: Schema.String,
+  note: Schema.String,
+  host: Schema.String,
+  header: Schema.String,
+  template: Schema.String,
+})
+const emptyDraft = { name: "", value: "", note: "", host: "", header: "", template: "" }
 /** A variable's name, as `lasso secret exec` sets it (the server's rule, fnox.ts). */
 const nameRule = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -93,16 +117,33 @@ const standing = <M>(h: Html.H<M>, secret: AgentSecret) => {
       secret.readBy === undefined ? times : `${times}, last to ${secret.readBy}`,
     )
   }
-  return State(h, null, "Not used yet")
+  return State(h, null, "Not read yet")
+}
+
+/** Where else it goes: the host the tap sends it to, the jobs that read it. */
+const uses = <M>(h: Html.H<M>, secret: AgentSecret) => {
+  const jobs = secret.usedBy ?? []
+  return h.div
+    .class("flex flex-col gap-1 text-12 text-muted")
+    .children(
+      standing(h, secret),
+      secret.send !== undefined &&
+        h.span.children(`Sent to ${secret.send.host} as ${secret.send.header}`),
+      jobs.length > 0 &&
+        h.span.children(
+          `Used by ${jobs.length === 1 ? "1 job" : `${jobs.length} jobs`}: ${jobs.join(", ")}`,
+        ),
+    )
 }
 
 /**
- * Settings › Secrets › Secrets for agents: the keys agents and scripts on this
- * machine read through lasso, which keeps them. Each has a name (the
- * variable `lasso secret exec` sets), a note, and a value typed into a masked
- * field: kept in lasso, or, when it is an op://vault/item/field reference,
- * read from 1Password and cached for an hour. A value is never shown again. They change only from this machine's own lasso: through Access the
- * server refuses it, and the panel says so.
+ * Settings › Secrets: every key lasso keeps, one kind. Each has a name (the
+ * variable `lasso secret exec` sets), a note, a value typed into a masked
+ * field (kept in lasso, or an op://vault/item/field reference read from
+ * 1Password and cached for an hour), and optionally a host lasso's tap sends
+ * it to as a header. A value is never shown again, and is masked from every
+ * session's model. They change only from this machine's own lasso: through
+ * Access the server refuses it.
  */
 export const AgentSecretsPanel = Html.component({
   name: "AgentSecretsPanel",
@@ -137,9 +178,21 @@ export const AgentSecretsPanel = Html.component({
     Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
     Saved: ($) => {
       if ($.model.saving) return $.model
-      const { name, value, note } = $.model.draft
+      const { name, value, note, host, header, template } = $.model.draft
+      const editing = $.model.editing
+      const sent =
+        editing !== null &&
+        $.model.loaded?.secrets.find((one) => one.name === editing)?.send !== undefined
       return $.evolve({ error: null, saving: true }).run(
-        SaveAgentSecret.make({ name: name.trim(), value: value.trim(), note: note.trim() }),
+        SaveAgentSecret.make({
+          name: name.trim(),
+          value: value.trim(),
+          note: note.trim(),
+          host: host.trim(),
+          header: header.trim(),
+          template: template.trim(),
+          sent,
+        }),
       )
     },
     SucceededSave: ($, { loaded, name }) =>
@@ -155,6 +208,9 @@ export const AgentSecretsPanel = Html.component({
           name,
           value: "",
           note: secret?.note ?? "",
+          host: secret?.send?.host ?? "",
+          header: secret?.send?.header ?? "",
+          template: secret?.send?.template ?? "",
         },
       })
     },
@@ -173,10 +229,10 @@ export const AgentSecretsPanel = Html.component({
   },
   view: (h, model) => {
     const panel = {
-      title: "Secrets for agents",
+      title: "Secrets",
       hook: "agent-secrets",
       description:
-        "For when a tool needs the key itself, such as a CLI that reads it from an environment variable. Lasso keeps these sealed, for the agents it starts and your own shell on this machine (never a bot): run a command with them set using lasso secret exec NAME -- command, or print one with lasso secret get NAME. A value is never shown here, and they change only from this machine's own lasso, never through Access.",
+        "Every key your agents, bots and jobs use, kept sealed. A command gets one with lasso secret exec NAME -- command, a job by naming it in its settings, an API by sending it to its host as a header. Every value is masked as ⟨secret NAME⟩ in what a session sends its model; an agent can reveal one (read_secret) or unmask it in its own session. A value is never shown here, and they change only from this machine's own lasso, never through Access.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this lasso."))
@@ -215,16 +271,19 @@ export const AgentSecretsPanel = Html.component({
       )
     const name = draft.name.trim()
     const ready =
-      nameRule.test(name) && (editing !== null || draft.value.trim() !== "") && !model.saving
+      nameRule.test(name) &&
+      (editing !== null || draft.value.trim() !== "") &&
+      (draft.host.trim() === "" || draft.header.trim() !== "") &&
+      !model.saving
     return Panel(
       h,
       panel,
       error,
       secrets.length === 0
-        ? Empty(h, "No secrets for agents yet.")
+        ? Empty(h, "No secrets yet.")
         : Table(h, {
             hook: "agent-secrets-list",
-            label: "Secrets for agents",
+            label: "Secrets",
             rowHeader: true,
             stack: true,
             columns: [
@@ -240,7 +299,7 @@ export const AgentSecretsPanel = Html.component({
                 h.span.class("font-mono text-13 text-strong").children(secret.name),
                 h.span.class("text-12 text-muted").children(secret.note ?? ""),
                 Trunc(h, source(secret), "font-mono text-12 text-muted"),
-                standing(h, secret),
+                uses(h, secret),
                 model.confirming === secret.name
                   ? Confirm(h, {
                       question: `Remove ${secret.name}? Agents stop getting it at once.`,
@@ -284,6 +343,26 @@ export const AgentSecretsPanel = Html.component({
             : "A new value or op:// reference replaces the saved one; left empty, the saved one stays.",
         ),
         input("note", "Note", { placeholder: "What it is for" }, "Optional."),
+        input(
+          "host",
+          "Send to host",
+          { placeholder: "api.example.com" },
+          "Optional: lasso's tap sets it as a header on every request your sessions make to this one host, so they call the API without holding the key. Empty: not sent.",
+        ),
+        draft.host.trim() !== "" &&
+          input(
+            "header",
+            "Header",
+            { placeholder: "Authorization" },
+            "The header that carries it.",
+          ),
+        draft.host.trim() !== "" &&
+          input(
+            "template",
+            "Header value",
+            { placeholder: "Bearer {secret}" },
+            "{secret} is where the key goes; empty: the key alone.",
+          ),
       ),
       h.div.class("flex gap-3").children(
         Button(h, {

@@ -47,11 +47,26 @@ export interface TapReader {
   read(session: string, after: number): Promise<LiveRead>
 }
 
-/** The tap as the network secrets' sync drives it. */
+/** A secret's value the tap masks in what sessions send their model. */
+export interface TapMask {
+  readonly name: string
+  readonly value: string
+}
+
+/** The tap as the secrets' sync drives it (network-secrets.ts). */
 export interface TapRules {
   status(): Promise<TapStatus | undefined>
-  /** Hands the tap the rules, credentials included; its status after, or undefined when it did not take them. */
-  push(generation: string, rules: ReadonlyArray<TapRule>): Promise<TapStatus | undefined>
+  /**
+   * Hands the tap the send rules and the masks, values included, and which
+   * session unmasked which secret; its status after, or undefined when it
+   * did not take them.
+   */
+  push(
+    generation: string,
+    rules: ReadonlyArray<TapRule>,
+    masks?: ReadonlyArray<TapMask>,
+    unmasked?: Readonly<Record<string, ReadonlyArray<string>>>,
+  ): Promise<TapStatus | undefined>
 }
 
 export class TapClient implements TapReader, TapRules {
@@ -76,13 +91,18 @@ export class TapClient implements TapReader, TapRules {
       : undefined
   }
 
-  async push(generation: string, rules: ReadonlyArray<TapRule>): Promise<TapStatus | undefined> {
+  async push(
+    generation: string,
+    rules: ReadonlyArray<TapRule>,
+    masks: ReadonlyArray<TapMask> = [],
+    unmasked: Readonly<Record<string, ReadonlyArray<string>>> = {},
+  ): Promise<TapStatus | undefined> {
     try {
       const response = await fetch("http://tap/rules", {
         unix: this.socket,
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ generation, rules }),
+        body: JSON.stringify({ generation, rules, masks, unmasked }),
         signal: AbortSignal.timeout(30_000),
       } as RequestInit)
       return response.ok ? ((await response.json()) as TapStatus) : undefined

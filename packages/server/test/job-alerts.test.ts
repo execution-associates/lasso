@@ -46,7 +46,7 @@ test("a rule sends a failed run once, a slow run once each, a late job once unti
     name: "backup",
     owner_kind: "person",
     owner: "you",
-    spec: { steps: [{ kind: "shell", name: "dump", command: "true" }] },
+    spec: { code: 'import { job } from "lasso/jobs"\nexport default job({ async run() {} })\n' },
   })
   const failed = await rules.add({ rule: { when: "failed" }, channel_ids: [channel.id] })
   await rules.add({

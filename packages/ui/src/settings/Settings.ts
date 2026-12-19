@@ -18,7 +18,6 @@ import { TestNotificationsPanel } from "./TestNotificationsPanel.ts"
 import { KeysButton } from "../shell/Rail.ts"
 import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
-import { NetworkSecretsPanel } from "./NetworkSecretsPanel.ts"
 import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
 import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
@@ -117,13 +116,7 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
     case "cloudflare":
       return CloudflarePanel(h, { props: {} })
     case "secrets":
-      // Network secrets first: the agent never holds the key. Secrets for
-      // agents hand the value over, for what a proxy cannot reach.
-      return PanelStack(
-        h,
-        NetworkSecretsPanel(h, { props: {}, onEmit }),
-        AgentSecretsPanel(h, { props: {}, onEmit }),
-      )
+      return AgentSecretsPanel(h, { props: {}, onEmit })
     case "server":
       // Until Plan and the Library leave lasso: their export for Duet, after the server's own.
       return PanelStack(

@@ -29,12 +29,12 @@ const fal = {
 const none = { secrets: [] }
 const one = { secrets: [runpod] }
 
-describe("Settings › Secrets › Secrets for agents", () => {
+describe("Settings › Secrets", () => {
   it.effect("adds a secret kept in lasso, which the list never shows the value of", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, {})
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
-      s.expect(Locator.text("No secrets for agents yet.")).toExist()
+      s.expect(Locator.text("No secrets yet.")).toExist()
       s.type(field("Name"), " RUNPOD_API_KEY ")
       s.type(HtmlLocator.label("Value"), "rp-0123456789")
       s.type(field("Note"), "RunPod jobs")
@@ -43,6 +43,10 @@ describe("Settings › Secrets › Secrets for agents", () => {
         name: "RUNPOD_API_KEY",
         value: "rp-0123456789",
         note: "RunPod jobs",
+        host: "",
+        header: "",
+        template: "",
+        sent: false,
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
         SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
@@ -50,6 +54,60 @@ describe("Settings › Secrets › Secrets for agents", () => {
       s.expect(Locator.text("Served 3 times")).toExist()
       s.expect(Locator.text("In Lasso")).toExist()
       s.expect(HtmlLocator.label("Value")).toHaveAttribute("type", "password")
+    }),
+  )
+
+  it.effect("sends a secret to a host as a header, and says so in the list", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+      s.type(field("Name"), "STRIPE_API_KEY")
+      s.type(HtmlLocator.label("Value"), "sk_live_0123456789")
+      s.type(field("Send to host"), "api.stripe.com")
+      // A host needs its header before it can be saved.
+      s.expect(button("Add")).toHaveAttribute("disabled", "")
+      s.type(field("Header"), "Authorization")
+      s.type(field("Header value"), "Bearer {secret}")
+      s.click(button("Add")).expectExact(SaveAgentSecret)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        name: "STRIPE_API_KEY",
+        value: "sk_live_0123456789",
+        note: "",
+        host: "api.stripe.com",
+        header: "Authorization",
+        template: "Bearer {secret}",
+        sent: false,
+      })
+      const stripe = {
+        name: "STRIPE_API_KEY",
+        send: { host: "api.stripe.com", header: "Authorization", template: "Bearer {secret}" },
+        usedBy: ["invoice-chase"],
+        updatedAt: "2026-12-18T00:00:00.000Z",
+        served: 0,
+      }
+      s.resolve(
+        SaveAgentSecret,
+        M.SucceededSave({ loaded: { secrets: [stripe] }, name: "STRIPE_API_KEY" }),
+      ).emitted(SettingsSectionEvents.Noticed({ text: "Saved STRIPE_API_KEY." }))
+      s.expect(Locator.text("Sent to api.stripe.com as Authorization")).toExist()
+      s.expect(Locator.text("Used by 1 job: invoice-chase")).toExist()
+      // Changing it with the host emptied stops sending it.
+      s.click(button("Change STRIPE_API_KEY"))
+      s.type(field("Send to host"), "")
+      s.click(button("Save")).expectExact(SaveAgentSecret)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        name: "STRIPE_API_KEY",
+        value: "",
+        note: "",
+        host: "",
+        header: "Authorization",
+        template: "Bearer {secret}",
+        sent: true,
+      })
+      s.resolve(
+        SaveAgentSecret,
+        M.SucceededSave({ loaded: { secrets: [] }, name: "STRIPE_API_KEY" }),
+      ).emitted(SettingsSectionEvents.Noticed({ text: "Saved STRIPE_API_KEY." }))
     }),
   )
 
@@ -64,6 +122,10 @@ describe("Settings › Secrets › Secrets for agents", () => {
         name: "RUNPOD_API_KEY",
         value: "",
         note: "RunPod GPU jobs",
+        host: "",
+        header: "",
+        template: "",
+        sent: false,
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
         SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
@@ -83,6 +145,10 @@ describe("Settings › Secrets › Secrets for agents", () => {
         name: "FAL_KEY",
         value: "op://Agents/fal/credential",
         note: "",
+        host: "",
+        header: "",
+        template: "",
+        sent: false,
       })
       s.resolve(
         SaveAgentSecret,
@@ -96,6 +162,10 @@ describe("Settings › Secrets › Secrets for agents", () => {
         name: "FAL_KEY",
         value: "fal-typed",
         note: "",
+        host: "",
+        header: "",
+        template: "",
+        sent: false,
       })
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "FAL_KEY" })).emitted(
         SettingsSectionEvents.Noticed({ text: "Saved FAL_KEY." }),

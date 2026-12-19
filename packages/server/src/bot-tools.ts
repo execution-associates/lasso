@@ -140,11 +140,10 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   get_server_settings: "admin",
   set_server_settings: "admin",
   set_access_settings: "admin",
-  get_network_secrets: "admin",
-  set_network_secret: "admin",
-  remove_network_secret: "admin",
-  // Secrets for agents: a bot has its own fnox store, never lasso's.
-  list_secrets: "admin",
+  // Secrets: a bot reads them as an agent does; only changing them is the person's.
+  list_secrets: "open",
+  read_secret: "open",
+  unmask_secret: "open",
   export_plan_docs: "admin",
   // Jobs: the person's and agents' for now; a bot keeps its chat jobs.
   list_jobs: "admin",
