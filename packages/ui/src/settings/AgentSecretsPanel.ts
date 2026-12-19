@@ -24,6 +24,7 @@ export const AgentSecretsPanelMessage = UiSchema.TaggedEnum({
   Loaded: { loaded: AgentSecrets },
   FailedLoad: { reason: Schema.String, absent: Schema.Boolean },
   Edited: { field: Field, value: Schema.String },
+  Searched: { query: Schema.String },
   Saved: {},
   SucceededSave: { loaded: AgentSecrets, name: Schema.String },
   ClickedEdit: { name: Schema.String },
@@ -106,6 +107,22 @@ const nameRule = /^[A-Za-z_][A-Za-z0-9_]*$/
 const source = (secret: AgentSecret) =>
   secret.onePassword === undefined ? "In Lasso" : `1Password ${secret.onePassword}`
 
+/** At most this many rows; a search narrows the rest. */
+const shownMost = 100
+
+/** The secrets every word of `query` is in, as search_secrets matches them (name, note, reference, host). */
+export const matching = (secrets: ReadonlyArray<AgentSecret>, query: string) => {
+  const plain = (text: string) => text.toLowerCase().replace(/[_-]+/g, " ")
+  const words = plain(query).trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return secrets
+  return secrets.filter((secret) => {
+    const text = plain(
+      [secret.name, secret.note ?? "", secret.onePassword ?? "", secret.send?.host ?? ""].join(" "),
+    )
+    return words.every((word) => text.includes(word))
+  })
+}
+
 /** How it stands: why it could not be read, else how often it was served, and to whom last. */
 const standing = <M>(h: Html.H<M>, secret: AgentSecret) => {
   if (secret.problem !== undefined) return h.span.class("text-12 text-bad").children(secret.problem)
@@ -157,6 +174,8 @@ export const AgentSecretsPanel = Html.component({
     error: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
     confirming: Schema.NullOr(Schema.String),
+    /** What the list is narrowed to. */
+    query: Schema.String,
   }),
   message: AgentSecretsPanelMessage,
   events: SettingsSectionEvents,
@@ -171,11 +190,13 @@ export const AgentSecretsPanel = Html.component({
       error: null,
       saving: false,
       confirming: null,
+      query: "",
     }).run(LoadAgentSecrets.make()),
   update: {
     Loaded: ($, { loaded }) => $.evolve({ loaded, error: null }),
     FailedLoad: ($, { reason, absent }) => $.evolve({ absent, error: absent ? null : reason }),
     Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
+    Searched: ($, { query }) => $.evolve({ query }),
     Saved: ($) => {
       if ($.model.saving) return $.model
       const { name, value, note, host, header, template } = $.model.draft
@@ -238,7 +259,9 @@ export const AgentSecretsPanel = Html.component({
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this lasso."))
     if (model.loaded === null)
       return Panel(h, panel, error, model.error === null && Loading(h, "Loading the secrets…"))
-    const secrets = model.loaded.secrets
+    const all = model.loaded.secrets
+    const found = matching(all, model.query)
+    const secrets = found.slice(0, shownMost)
     const draft = model.draft
     const editing = model.editing
     const input = (
@@ -275,54 +298,74 @@ export const AgentSecretsPanel = Html.component({
       (editing !== null || draft.value.trim() !== "") &&
       (draft.host.trim() === "" || draft.header.trim() !== "") &&
       !model.saving
+    const searchId = h.id("agent-secrets-search")
     return Panel(
       h,
       panel,
       error,
-      secrets.length === 0
+      all.length > 8 &&
+        h.div.class("flex flex-col gap-1").children(
+          h.label.class("sr-only").attr("for", searchId).children("Search secrets"),
+          h.input
+            .id(searchId)
+            .class(fieldClass("agent-secrets-search max-w-field min-w-0"))
+            .attr("type", "search")
+            .attr("spellcheck", "false")
+            .attr("autocomplete", "off")
+            .attr("placeholder", `Search ${all.length} secrets`)
+            .value(model.query)
+            .on("input", ({ value }) => M.Searched({ query: value })),
+          found.length > shownMost &&
+            h.p
+              .class("text-12 text-muted")
+              .children(`The first ${shownMost} of ${found.length}; search to narrow them.`),
+        ),
+      all.length === 0
         ? Empty(h, "No secrets yet.")
-        : Table(h, {
-            hook: "agent-secrets-list",
-            label: "Secrets",
-            rowHeader: true,
-            stack: true,
-            columns: [
-              { label: "Name" },
-              { label: "Note" },
-              { label: "Value" },
-              { label: "Use" },
-              { label: "Actions", hidden: true },
-            ],
-            rows: secrets.map((secret) => ({
-              key: secret.name,
-              cells: [
-                h.span.class("font-mono text-13 text-strong").children(secret.name),
-                h.span.class("text-12 text-muted").children(secret.note ?? ""),
-                Trunc(h, source(secret), "font-mono text-12 text-muted"),
-                uses(h, secret),
-                model.confirming === secret.name
-                  ? Confirm(h, {
-                      question: `Remove ${secret.name}? Agents stop getting it at once.`,
-                      yes: "Remove",
-                      confirm: M.ConfirmedRemove({ name: secret.name }),
-                      no: "Keep",
-                      cancel: M.ClickedKeep(),
-                    })
-                  : h.div.class("flex gap-3").children(
-                      Button(h, {
-                        kind: "link",
-                        label: "Change",
-                        ariaLabel: `Change ${secret.name}`,
-                      }).on("click", M.ClickedEdit({ name: secret.name })),
-                      Button(h, {
-                        kind: "link",
-                        label: "Remove",
-                        ariaLabel: `Remove ${secret.name}`,
-                      }).on("click", M.ClickedRemove({ name: secret.name })),
-                    ),
+        : secrets.length === 0
+          ? Empty(h, `No secret matches “${model.query.trim()}”.`)
+          : Table(h, {
+              hook: "agent-secrets-list",
+              label: "Secrets",
+              rowHeader: true,
+              stack: true,
+              columns: [
+                { label: "Name" },
+                { label: "Note" },
+                { label: "Value" },
+                { label: "Use" },
+                { label: "Actions", hidden: true },
               ],
-            })),
-          }),
+              rows: secrets.map((secret) => ({
+                key: secret.name,
+                cells: [
+                  h.span.class("font-mono text-13 text-strong").children(secret.name),
+                  h.span.class("text-12 text-muted").children(secret.note ?? ""),
+                  Trunc(h, source(secret), "font-mono text-12 text-muted"),
+                  uses(h, secret),
+                  model.confirming === secret.name
+                    ? Confirm(h, {
+                        question: `Remove ${secret.name}? Agents stop getting it at once.`,
+                        yes: "Remove",
+                        confirm: M.ConfirmedRemove({ name: secret.name }),
+                        no: "Keep",
+                        cancel: M.ClickedKeep(),
+                      })
+                    : h.div.class("flex gap-3").children(
+                        Button(h, {
+                          kind: "link",
+                          label: "Change",
+                          ariaLabel: `Change ${secret.name}`,
+                        }).on("click", M.ClickedEdit({ name: secret.name })),
+                        Button(h, {
+                          kind: "link",
+                          label: "Remove",
+                          ariaLabel: `Remove ${secret.name}`,
+                        }).on("click", M.ClickedRemove({ name: secret.name })),
+                      ),
+                ],
+              })),
+            }),
       h.h3
         .class("text-13 text-strong")
         .children(editing === null ? "Add a secret" : `Change ${editing}`),

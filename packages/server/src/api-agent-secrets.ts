@@ -17,6 +17,7 @@ const optional = Schema.optionalKey
 
 export const setSecretTool = "set_secret"
 export const removeSecretTool = "remove_secret"
+export const importSecretsTool = "import_secrets"
 export const secretsPath = "secrets"
 /** Where `lasso secret` reads values: a route of its own on the local listener, never an action. */
 export const secretValuesPath = "secrets/values"
@@ -59,6 +60,34 @@ export function agentSecretActions(
       })),
     }
   }
+  /**
+   * The secrets every word of `query` is in (name, note, 1Password reference
+   * or send host, case ignored, `_` and `-` as spaces), best first: a name
+   * that is the query, then one that starts with it, then names that hold
+   * every word, then the rest.
+   */
+  const search = async (query: string, limit: number) => {
+    const plain = (text: string) => text.toLowerCase().replace(/[_\-]+/g, " ")
+    const asked = plain(query).trim()
+    const words = asked.split(/\s+/).filter(Boolean)
+    const jobs = (await usedBy?.()) ?? new Map<string, ReadonlyArray<string>>()
+    const scored = (await secrets.list()).flatMap((one) => {
+      const name = plain(one.name)
+      const rest = plain([one.note ?? "", one.onePassword ?? "", one.send?.host ?? ""].join(" "))
+      if (!words.every((word) => name.includes(word) || rest.includes(word))) return []
+      const score =
+        name === asked
+          ? 0
+          : name.startsWith(asked)
+            ? 1
+            : words.every((word) => name.includes(word))
+              ? 2
+              : 3
+      return [{ score, one: { ...one, usedBy: jobs.get(one.name) ?? [] } }]
+    })
+    scored.sort((a, b) => a.score - b.score || a.one.name.localeCompare(b.one.name))
+    return { total: scored.length, secrets: scored.slice(0, limit).map((hit) => hit.one) }
+  }
   const unmasked = async (terminal: string | undefined, name: string) => {
     if (!terminal || !sessionOf || !unmask) return false
     const session = await sessionOf(terminal)
@@ -70,10 +99,31 @@ export function agentSecretActions(
     action({
       name: "list_secrets",
       description:
-        "The secrets lasso keeps (Settings › Secrets): each one's name, note, where its value comes from (onePassword: a 1Password reference, shown as written; else kept in lasso), the host the tap sends it to as a header (send), the jobs that read it (usedBy), when lasso last served it, to whom (readBy) and how often. Never a value. To use one: `lasso secret exec NAME -- command` runs a command with it in its environment (its value reaches the command, not your model); a secret with send reaches its host on its own; read_secret reads one. Every value is masked as ⟨secret NAME⟩ in what you send your model.",
+        "The secrets lasso keeps (Settings › Secrets): each one's name, note, where its value comes from (onePassword: a 1Password reference, shown as written; else kept in lasso), the host the tap sends it to as a header (send), the jobs that read it (usedBy), when lasso last served it, to whom (readBy) and how often. Never a value. To use one: `lasso secret exec NAME -- command` runs a command with it in its environment (its value reaches the command, not your model); a secret with send reaches its host on its own; read_secret reads one. Every value is masked as ⟨secret NAME⟩ in what you send your model. With many kept, search_secrets finds the one you need.",
       method: "GET",
       path: secretsPath,
       run: answer,
+    }),
+    action({
+      name: "search_secrets",
+      description:
+        'Find secrets by what they are for, instead of listing them all: every word of query must be in a secret\'s name, note, 1Password reference or send host (case ignored; STRIPE_API_KEY matches "stripe key"). Answers the best matches first (a name that is the query, then one that starts with it), up to limit (20; at most 100), and total: how many matched. Each as list_secrets gives it, never a value. Then `lasso secret exec NAME -- command` to use one.',
+      method: "GET",
+      path: `${secretsPath}/search`,
+      input: S.Struct({
+        query: S.String,
+        // A number, or one written in a GET's query string.
+        limit: optional(S.Union([S.Number, S.String])),
+      }),
+      run: async ({ query, limit }) => {
+        if (query.trim() === "")
+          throw new ActionError("query is empty: list_secrets lists them all")
+        const asked = Number(limit ?? 20)
+        return search(
+          query,
+          Math.min(Math.max(Math.floor(Number.isFinite(asked) ? asked : 20), 1), 100),
+        )
+      },
     }),
     action({
       name: "read_secret",
@@ -143,6 +193,26 @@ export function agentSecretActions(
         }
         await changed?.()
         return answer()
+      },
+    }),
+    action({
+      name: importSecretsTool,
+      description:
+        "Add a secret for each field of one 1Password item, as an op://vault/item/field reference (its value stays in 1Password; lasso reads it as it reads any reference, an item's fields together). item: op://vault/item, the vault and item by name or id. Each is named for its field's label, after prefix if given, and must read as an environment variable's; a name lasso keeps already is left as it is. Answers what was added and what was skipped, and why. Only on this machine's local listener; refused through Access.",
+      method: "POST",
+      path: `${secretsPath}/import`,
+      input: S.Struct({ item: S.String, prefix: optional(S.String) }),
+      run: async ({ item, prefix }) => {
+        const parts = /^op:\/\/([^/\s]+)\/([^/\s]+)\/?$/.exec(item.trim())
+        if (!parts) throw new ActionError("item reads op://vault/item")
+        let done: Awaited<ReturnType<AgentSecrets["importItem"]>> | undefined
+        try {
+          done = await secrets.importItem(parts[1]!, parts[2]!, (prefix ?? "").trim())
+        } catch (error) {
+          refused(error)
+        }
+        if (done!.added.length > 0) await changed?.()
+        return done!
       },
     }),
     action({

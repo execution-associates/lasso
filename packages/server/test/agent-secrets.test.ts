@@ -142,6 +142,7 @@ test("the actions never answer a value unasked, and change only locally", async 
   expect(JSON.stringify(await runAction(read, { name: "K" }))).not.toContain(key)
   expect(toolsFor("access", actions).map((one) => one.name)).toEqual([
     "list_secrets",
+    "search_secrets",
     "read_secret",
     "unmask_secret",
   ])
@@ -229,4 +230,139 @@ test("exec's plan: names and renames", () => {
   ])
   expect(() => planExec(["9BAD"])).toThrow("names no variable")
   expect(() => planExec(["A=op://x/y/z"])).toThrow("not a secret's name")
+})
+
+/** A 1Password item, as `op item get --format json` gives it. */
+const item = (fields: Array<{ label: string; value?: string; section?: string }>) => ({
+  id: "itm123",
+  title: "titan/global",
+  vault: { id: "vlt456", name: "titan" },
+  fields: fields.map((one, n) => ({
+    id: `f${n}`,
+    label: one.label,
+    ...(one.value === undefined ? {} : { value: one.value }),
+    ...(one.section === undefined
+      ? {}
+      : { section: { id: `s-${one.section}`, label: one.section } }),
+  })),
+})
+
+test("an item's fields come in as references in one change, and are read an item at a time", async () => {
+  const db = await fresh()
+  const { state, resolve } = fake()
+  let itemReads = 0
+  const global = item([
+    { label: "STRIPE_API_KEY", value: "sk_live_aaaaaaaaaaaa" },
+    { label: "RUNPOD_API_KEY", value: "rp_bbbbbbbbbbbb" },
+    { label: "not a name", value: "x" },
+    { label: "EMPTY", value: "" },
+    { label: "notesPlain", value: "notes" },
+  ])
+  const secrets = new AgentSecrets(
+    db,
+    resolve,
+    undefined,
+    undefined,
+    undefined,
+    async (vault, id) => {
+      itemReads++
+      expect([vault, id]).toEqual(["vlt456", "itm123"])
+      return global
+    },
+  )
+  await secrets.set({ name: "RUNPOD_API_KEY", value: "kept-before-import" })
+  const before = await secrets.revision()
+  // By the item's name: what is kept refers to its ids, which a rename leaves.
+  itemReads = -1
+  const done = await new AgentSecrets(db, resolve, undefined, undefined, undefined, async () => {
+    itemReads++
+    return global
+  }).importItem("titan", "titan/global")
+  expect(done.added).toEqual(["STRIPE_API_KEY"])
+  expect(done.skipped.map((one) => one.field)).toEqual([
+    "RUNPOD_API_KEY",
+    "not a name",
+    "EMPTY",
+    "notesPlain",
+  ])
+  expect(await secrets.revision()).not.toBe(before)
+  const stripe = (await secrets.entries()).find((one) => one.name === "STRIPE_API_KEY")!
+  expect(stripe.onePassword).toBe("op://vlt456/itm123/STRIPE_API_KEY")
+  expect(stripe.note).toBe("from 1Password: titan/global")
+  // Two more fields of the same item: one read of the item for all three, no op read.
+  await secrets.set({ name: "A_KEY", value: "op://vlt456/itm123/RUNPOD_API_KEY" })
+  await secrets.set({ name: "B_KEY", value: "op://vlt456/itm123/f0" })
+  itemReads = 0
+  const got = await secrets.values(["STRIPE_API_KEY", "A_KEY", "B_KEY", "RUNPOD_API_KEY"])
+  expect(got.values).toEqual({
+    STRIPE_API_KEY: "sk_live_aaaaaaaaaaaa",
+    A_KEY: "rp_bbbbbbbbbbbb",
+    B_KEY: "sk_live_aaaaaaaaaaaa",
+    RUNPOD_API_KEY: "kept-before-import",
+  })
+  expect(itemReads).toBe(1)
+  expect(state.reads).toBe(0)
+  // Cached: the next read asks 1Password nothing.
+  await secrets.values(["STRIPE_API_KEY", "A_KEY"])
+  expect(itemReads).toBe(1)
+})
+
+test("a field the item read does not have is read on its own, and an item that fails falls back", async () => {
+  const db = await fresh()
+  const { state, resolve } = fake()
+  let down = false
+  const secrets = new AgentSecrets(db, resolve, undefined, undefined, undefined, async () => {
+    if (down) throw new SecretError("1Password could not read op://v/i")
+    return item([{ label: "ONE", value: "one-value" }])
+  })
+  await secrets.set({ name: "ONE", value: "op://v/i/ONE" })
+  await secrets.set({ name: "TWO", value: "op://v/i/TWO" })
+  expect((await secrets.values(["ONE", "TWO"])).values).toEqual({
+    ONE: "one-value",
+    TWO: "value-of-op://v/i/TWO",
+  })
+  expect(state.reads).toBe(1)
+  down = true
+  const later = new AgentSecrets(db, resolve, undefined, undefined, undefined, async () => {
+    throw new SecretError("down")
+  })
+  expect((await later.values(["ONE", "TWO"])).values).toEqual({
+    ONE: "value-of-op://v/i/ONE",
+    TWO: "value-of-op://v/i/TWO",
+  })
+})
+
+test("search_secrets finds by words in name, note or reference, best first, and import is the local listener's", async () => {
+  const db = await fresh()
+  const { resolve } = fake()
+  const secrets = new AgentSecrets(db, resolve)
+  for (const [name, note] of [
+    ["STRIPE_API_KEY", "Ticket 500's Stripe"],
+    ["STRIPE", "the old one"],
+    ["STRIPE_WEBHOOK_SECRET", ""],
+    ["RUNPOD_API_KEY", "GPU pods"],
+    ["OCAI_KEY", "stripe for OCAI"],
+  ] as const) {
+    await secrets.set({ name, value: `value-for-${name}`, note })
+  }
+  const actions = agentSecretActions(secrets)
+  const search = actions.find((one) => one.name === "search_secrets")!
+  const found = (await runAction(search, { query: "stripe" })) as {
+    total: number
+    secrets: Array<{ name: string }>
+  }
+  expect(found.total).toBe(4)
+  expect(found.secrets.map((one) => one.name)).toEqual([
+    "STRIPE",
+    "STRIPE_API_KEY",
+    "STRIPE_WEBHOOK_SECRET",
+    "OCAI_KEY",
+  ])
+  const keyed = (await runAction(search, { query: "stripe key", limit: "1" })) as typeof found
+  expect(keyed.total).toBe(2)
+  expect(keyed.secrets.map((one) => one.name)).toEqual(["STRIPE_API_KEY"])
+  expect(JSON.stringify(found)).not.toContain("value-for")
+  expect(refusedRoute("access", "POST", "/api/secrets/import", actions)).toBe("import_secrets")
+  expect(refusedRoute("bots", "POST", "/api/secrets/import", actions)).toBe("import_secrets")
+  expect(refusedRoute("access", "GET", "/api/secrets/search", actions)).toBeUndefined()
 })

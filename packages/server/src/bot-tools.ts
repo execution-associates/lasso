@@ -142,6 +142,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   set_access_settings: "admin",
   // Secrets: a bot reads them as an agent does; only changing them is the person's.
   list_secrets: "open",
+  search_secrets: "open",
   read_secret: "open",
   unmask_secret: "open",
   export_plan_docs: "admin",
@@ -167,6 +168,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   remove_job_alert: "admin",
   set_secret: "admin",
   remove_secret: "admin",
+  import_secrets: "admin",
   update_claude_updates: "admin",
   add_machine: "admin",
   add_push_device: "admin",
