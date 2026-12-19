@@ -1,5 +1,5 @@
-// Plan's and the Library's data, written out whole so it can move to Duet
-// before either leaves lasso. Nothing here changes or marks a row: the export
+// Plan's and the Library's data, written out whole, so Duet (or anything else)
+// can take in what they hold. Nothing here changes or marks a row: the export
 // only reads, and a second export is the same as the first (but for its time).
 //
 // The folder it writes:
@@ -239,7 +239,7 @@ export function exportActions(deps: {
     action({
       name: exportPlanDocsTool,
       description:
-        "Export everything Plan and the Library hold, so it can move to Duet: areas, projects, milestones, every task with its lasso id, what it waits on and its history, project updates, rhythms with their hits, and every doc as Markdown with its saved versions. Writes a new folder on this machine and answers its path (dir) and counts; manifest.json there lists each file with its sha256. Reads only: nothing in lasso is changed or marked. Only on this machine's local listener.",
+        "Export everything Plan and the Library hold, for Duet to import: areas, projects, milestones, every task with its lasso id, what it waits on and its history, project updates, rhythms with their hits, and every doc as Markdown with its saved versions. Writes a new folder on this machine and answers its path (dir) and counts; manifest.json there lists each file with its sha256. Reads only: nothing in lasso is changed or marked. Only on this machine's local listener.",
       method: "POST",
       path: "export/plan-docs",
       run: async () => {

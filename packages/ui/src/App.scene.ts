@@ -192,14 +192,13 @@ describe("Settings › Appearance › Footer", () => {
 
 describe("the app on screen", () => {
   it.effect(
-    "the rail and tab bar lead to Now and Jobs, not Plan or the Library; a doc still opens",
+    "Docs stays selected in both navigation bars, Jobs sits beside it, and the creation menu offers a doc",
     () =>
       Effect.gen(function* () {
         const s = yield* scene(AppRoute.Doc({ params: { id: "d1" } }))
-        s.expect(withClass("rail-docs")).toBeAbsent()
-        s.expect(withClass("rail-plan")).toBeAbsent()
+        s.expect(withClass("tabbar-tab-on")).toHaveAttribute("href", "/library")
+        s.expect(withClass("rail-docs")).toHaveAttribute("aria-current", "page")
         s.expect(withClass("rail-jobs")).toHaveAttribute("href", "/jobs")
-        s.expect(withClass("tabbar-tab-on")).toBeAbsent()
         s.click(Locator.inside(withClass("rail-foot"), button("New…")))
         s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
         s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "doc" }))

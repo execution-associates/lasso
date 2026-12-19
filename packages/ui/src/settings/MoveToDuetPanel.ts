@@ -93,10 +93,9 @@ const Model = Schema.Struct({
 })
 
 /**
- * Settings › Server › Plan and Library are moving to Duet: writes everything
- * both hold to a folder on this machine (export_plan_docs) and hands Duet's
- * coordinator its path. Only reads: nothing in lasso is removed until Stephan
- * confirms Duet holds it all.
+ * Settings › Server › Export Plan and the Library: writes everything both hold
+ * to a folder on this machine (export_plan_docs) and hands Duet's coordinator
+ * its path. Only reads: nothing in lasso is changed.
  */
 export const MoveToDuetPanel = Html.component({
   name: "MoveToDuetPanel",
@@ -132,10 +131,10 @@ export const MoveToDuetPanel = Html.component({
   view: (h, model) =>
     Panel(
       h,
-      { title: "Plan and Library are moving to Duet", hook: "move-to-duet" },
+      { title: "Export Plan and the Library", hook: "move-to-duet" },
       Intro(
         h,
-        "Writes everything Plan and the Library hold to a folder on this machine: every task with its lasso id and history, areas, projects, milestones, updates, rhythms, and each doc as Markdown with its saved versions. Send to Duet gives Duet's coordinator the folder, to import what it does not already hold. Nothing here is changed or removed until you confirm Duet has it all.",
+        "Writes everything Plan and the Library hold to a folder on this machine: every task with its lasso id and history, areas, projects, milestones, updates, rhythms, and each doc as Markdown with its saved versions. Send to Duet gives Duet's coordinator the folder, to import what it does not already hold. It only reads: nothing in lasso is changed.",
       ),
       model.error !== null && ErrorLine(h, model.error),
       model.exported !== null &&

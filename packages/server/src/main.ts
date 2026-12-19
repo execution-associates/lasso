@@ -1363,7 +1363,7 @@ const actions: ReadonlyArray<LassoAction> = [
     // A dev server (LASSO_RUNNER=0) leaves handing them over to the lasso that runs the loops.
     changed: () => (runsLoops ? networkSecrets.changed() : Promise.resolve()),
   }),
-  // Plan and the Library, written out for Duet before they leave lasso (plan-export.ts).
+  // Plan and the Library, written out whole for Duet to import (plan-export.ts).
   ...exportActions({ db: store, root: join(stateDir(), "exports") }),
   ...fileActions({
     files,

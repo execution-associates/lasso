@@ -118,7 +118,7 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
     case "secrets":
       return AgentSecretsPanel(h, { props: {}, onEmit })
     case "server":
-      // Until Plan and the Library leave lasso: their export for Duet, after the server's own.
+      // Plan's and the Library's export for Duet, after the server's own.
       return PanelStack(
         h,
         ServerPanel(h, { props: {}, onEmit }),

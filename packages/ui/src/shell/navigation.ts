@@ -6,15 +6,11 @@ import { AppRoute, type Place, placeOf } from "../routes.ts"
 // list, so Back moves in the opposite direction.
 const position = {
   now: 0,
-  agents: 1,
-  agent: 2,
-  parked: 2,
-  bots: 3,
-  bot: 4,
-  jobs: 5,
-  job: 6,
-  jobNew: 6,
-  run: 7,
+  bots: 1,
+  bot: 2,
+  agents: 3,
+  agent: 4,
+  parked: 4,
   docs: 5,
   doc: 6,
   plan: 7,
@@ -22,7 +18,11 @@ const position = {
   area: 8,
   project: 9,
   task: 10,
-  settings: 11,
+  jobs: 11,
+  job: 12,
+  jobNew: 12,
+  run: 13,
+  settings: 14,
 } satisfies Record<Place["kind"], number>
 
 /** Animate the existing viewport, without remounting its terminal or taking
