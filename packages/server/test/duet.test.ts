@@ -53,11 +53,7 @@ interface Seen {
  * A fake sessions API: the listing (or one per listing URL), then each send
  * answered by `sends` in turn.
  */
-const fakeApi = (
-  listing: unknown,
-  sends: Array<number | Response> = [200],
-  listStatus = 200,
-) => {
+const fakeApi = (listing: unknown, sends: Array<number | Response> = [200], listStatus = 200) => {
   const seen: Array<Seen> = []
   const fetchFn = (async (input: string, init: RequestInit = {}) => {
     seen.push({
@@ -309,9 +305,9 @@ test("a channel coordinator that rotated out moves to that channel's next one, n
 test("a channel name that could not be one is refused before anything is asked", async () => {
   const api = fakeApi({ data: [] })
   for (const bad of ['a")', "two\nlines", "x".repeat(81)]) {
-    await expect(runAction(tools(api.fetchFn).send, { message: "hi", channel: bad })).rejects.toThrow(
-      "not a Duet channel name",
-    )
+    await expect(
+      runAction(tools(api.fetchFn).send, { message: "hi", channel: bad }),
+    ).rejects.toThrow("not a Duet channel name")
   }
   expect(api.seen).toHaveLength(0)
   expect(channelName(undefined)).toBe("Claude")
