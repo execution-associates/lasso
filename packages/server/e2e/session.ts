@@ -47,6 +47,27 @@ export function status(state: "idle" | "working") {
   process.stdout.write(`\x1b]7501;state=${state}:app=claude\x1b\\`)
 }
 
+/** Claude Code's permission dialog for a Bash command, as its screen shows it, and its status. */
+export function permissionPrompt(command: string) {
+  const rule = "─".repeat(40)
+  const dash = "╌".repeat(40)
+  process.stdout.write(
+    [
+      rule,
+      " Bash command",
+      dash,
+      `   ${command}`,
+      dash,
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      "   2. No",
+      "",
+    ].join("\r\n"),
+  )
+  const msg = Buffer.from(`Bash: ${command}`, "utf8").toString("base64")
+  process.stdout.write(`\x1b]7501;state=blocked:kind=permission:app=claude:msg=${msg}\x1b\\`)
+}
+
 const record = (type: string, message: object) =>
   JSON.stringify({
     type,

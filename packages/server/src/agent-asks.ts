@@ -691,6 +691,29 @@ export class AgentAsks {
     return open.length
   }
 
+  /**
+   * The asks under a dedupe key with this prefix that are open, or were
+   * settled within `withinMs`: what permission-asks.ts has filed, so a dialog
+   * it filed for once is never filed for again however its ask was settled.
+   */
+  async keyed(
+    prefix: string,
+    withinMs: number,
+  ): Promise<Array<{ id: string; terminal: string; key: string; open: boolean }>> {
+    return (
+      await this.db.all<Row>(
+        "SELECT * FROM agent_asks WHERE dedupe_key LIKE ? AND (state = 'open' OR updated_ms >= ?)",
+        `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
+        this.now() - withinMs,
+      )
+    ).map((row) => ({
+      id: row.id,
+      terminal: row.terminal,
+      key: row.dedupe_key ?? "",
+      open: row.state === "open",
+    }))
+  }
+
   /** Every open ask with the terminal and session that filed it (ask-orphans.ts). */
   async openFiled(): Promise<
     Array<{ id: string; terminal: string; session: string | null; title: string }>

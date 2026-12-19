@@ -1,4 +1,7 @@
-import { history, status, turn } from "./session.ts"
+import { history, permissionPrompt, status, turn } from "./session.ts"
+
+/** The command a permission dialog on screen asks to run, while one is up. */
+let asking: string | null = null
 
 // The agent asks over the public agent API, using only the environment that
 // Lasso and herdr-core gave its process. The answer comes back over the PTY.
@@ -16,6 +19,10 @@ async function respond(input: string) {
     if (!response.ok) throw new Error(`Ask failed: ${response.status} ${await response.text()}`)
     const { ask_id } = (await response.json()) as { ask_id: string }
     turn(input, `Filed ${ask_id}`)
+  } else if (input.startsWith("PERMIT: ")) {
+    // Blocked until a key answers it: 1 allows, 2 denies.
+    asking = input.slice(8)
+    permissionPrompt(asking)
   } else if (input.startsWith("[lasso inbox]")) {
     turn(input, `Acknowledged: ${input}`)
   } else {
@@ -31,6 +38,14 @@ else await respond(process.argv.at(-1)!)
 let pending = ""
 process.stdin.setEncoding("utf8")
 for await (const chunk of process.stdin) {
+  if (asking !== null) {
+    const key = chunk.trim()
+    if (key !== "1" && key !== "2") continue
+    const command = asking
+    asking = null
+    turn(`PERMIT: ${command}`, `${key === "1" ? "Allowed" : "Denied"} ${command}`)
+    continue
+  }
   const lines = (pending + chunk).split("\r")
   pending = lines.pop()!
   for (const line of lines) {
