@@ -133,9 +133,11 @@ const ansi = (text: string): Array<Array<Piece>> => {
     // Every escape sequence is cut out; only SGR (…m) changes the colour.
     // OSC (titles, links) ends at BEL or ESC \; a lone ESC takes its next character.
     for (const part of line.split(
+      // oxlint-disable-next-line no-control-regex
       /(\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[\d;:?<=>]*[ -/]*[@-~]|\x1b[()][\w]|\x1b[^]?|\r)/,
     )) {
       if (part === "" || part === "\r") continue
+      // oxlint-disable-next-line no-control-regex
       const sgr = /^\x1b\[([\d;]*)m$/.exec(part)
       if (sgr !== null) {
         const codes = sgr[1] === "" ? [0] : sgr[1]!.split(";").map(Number)
