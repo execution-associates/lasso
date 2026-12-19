@@ -6,7 +6,8 @@
 // Each Duet channel (ticket-500, orange-county-ai) has a coordinator of its own,
 // titled `Project coordinator ("<channel>")`; `channel` picks one, "Claude" by
 // default. Should a channel's coordinator not carry the tag, the untagged
-// listing is searched for its title as well.
+// listing is searched for its title as well; the main one is found only among
+// the tagged sessions, as the relay finds it.
 // A message goes in as the same cross-session user event the coordinator
 // already receives from the relay, with its sender named.
 //
@@ -175,9 +176,10 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
 
   const find = async (channel: string, exclude?: string): Promise<DuetSession> => {
     const title = coordinatorTitle(channel)
+    const tagged = await listed("/v1/sessions?limit=50&tags=hearth-overview", title, exclude)
     const found =
-      (await listed("/v1/sessions?limit=50&tags=hearth-overview", title, exclude)) ??
-      (await listed("/v1/sessions?limit=50", title, exclude))
+      tagged ??
+      (channel === duetChannel ? undefined : await listed("/v1/sessions?limit=50", title, exclude))
     if (!found) {
       throw new ActionError(
         `no live Duet coordinator: no running or idle session titled ${title}${exclude ? ` other than ${exclude}` : ""}`,

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Fleet, Terminal } from "@lasso/protocol"
-import { type LassoAction, runAction } from "../src/actions.ts"
+import { apiSegments, type LassoAction, runAction, serveAction } from "../src/actions.ts"
 import {
   channelName,
   claudeLogin,
@@ -312,4 +312,55 @@ test("a channel name that could not be one is refused before anything is asked",
   expect(api.seen).toHaveLength(0)
   expect(channelName(undefined)).toBe("Claude")
   expect(channelName("  ticket-500 ")).toBe("ticket-500")
+})
+
+test("the main coordinator is found only among the tagged sessions, as the relay finds it", async () => {
+  const api = fakeApi((url: string) =>
+    url.includes("tags=")
+      ? { data: [] }
+      : { data: [row("stray", "running", "2026-12-18T03:00:00Z")] },
+  )
+  await expect(runAction(tools(api.fetchFn).get, {})).rejects.toThrow("no live Duet coordinator")
+  expect(api.seen).toHaveLength(1)
+})
+
+test("over /api, a channel goes in the query of duet/session and the body of duet/send", async () => {
+  const api = fakeApi({
+    data: [
+      row("session_main", "running", "2026-12-18T03:00:00Z"),
+      row("session_ocai", "running", "2026-12-18T02:00:00Z", ocai),
+    ],
+  })
+  const all = duetActions({
+    fleet: () => fleet,
+    fetch: api.fetchFn,
+    login: async () => ({ token: "t", org: "o" }),
+  })
+  const http = async (method: string, path: string, body?: object) => {
+    const url = new URL(`http://localhost/api/${path}`)
+    const request = new Request(url, {
+      method,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    const response = await serveAction(request, url, apiSegments(url.pathname)!, all)
+    return { status: response!.status, body: (await response!.json()) as Record<string, any> }
+  }
+  const got = await http("GET", "duet/session?channel=orange-county-ai")
+  expect(got.status).toBe(200)
+  expect(got.body.session.title).toBe('Project coordinator ("orange-county-ai")')
+  const sent = await http("POST", "duet/send", {
+    message: "[shadow] mail",
+    from: "duet-channel-mail",
+    channel: "orange-county-ai",
+  })
+  expect(sent).toEqual({
+    status: 200,
+    body: {
+      sent: true,
+      session: "session_ocai",
+      channel: "orange-county-ai",
+      from: "duet-channel-mail",
+    },
+  })
+  expect((await http("POST", "duet/send", { message: "hi", channel: 'x"' })).status).toBe(400)
 })
