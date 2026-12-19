@@ -29,6 +29,7 @@
 import { randomBytes } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import { askUrlOf, type Terminal } from "@lasso/protocol"
+import { askedBy } from "./ask-event-log.ts"
 import { pageOf } from "./push.ts"
 
 export interface AskOption {
@@ -637,13 +638,17 @@ export class AgentAsks {
     ).map((row) => this.view(row))
   }
 
-  /** The agent takes its ask back: it no longer needs the answer. */
-  async withdraw(asker: Asker, id: string): Promise<AgentAskStatus> {
+  /**
+   * The agent takes its ask back: it no longer needs the answer. `reason`:
+   * lasso takes it back on the agent's behalf, and why (ask-event-log.ts).
+   */
+  async withdraw(asker: Asker, id: string, reason?: string): Promise<AgentAskStatus> {
     await this.sweep()
     const now = this.now()
     const changed = await this.db.tx(async () => {
       const row = await this.mine(asker, id)
       if (!(row.state === "open" || (row.state === "dropped" && row.tell_ms !== null))) return false
+      if (reason) await askedBy(this.db, reason)
       await this.db.run(
         `UPDATE agent_asks SET state = 'withdrawn', tell_ms = NULL, closed_ms = ?, updated_ms = ?, revision = revision + 1,
            settle_seq = ${NEXT_SEQ}, delivered_ms = ?, delivered_via = 'self' WHERE id = ?`,
@@ -668,7 +673,7 @@ export class AgentAsks {
     )
       .filter((row) => (asker.session ? row.session === asker.session : true))
       .filter((row) => !except.includes(row.id))
-    for (const row of open) await this.withdraw(asker, row.id)
+    for (const row of open) await this.withdraw(asker, row.id, "answered_in_terminal")
     return open.length
   }
 
@@ -681,7 +686,8 @@ export class AgentAsks {
       "SELECT * FROM agent_asks WHERE terminal = ? AND state = 'open'",
       address,
     )
-    for (const row of open) await this.withdraw({ address, title: row.title }, row.id)
+    for (const row of open)
+      await this.withdraw({ address, title: row.title }, row.id, "agent_closed")
     return open.length
   }
 
