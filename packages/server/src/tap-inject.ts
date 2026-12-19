@@ -1,5 +1,5 @@
 // Network secrets, the tap's side: a request an agent or bot sends to a host
-// the person allow-listed (Settings › Server › Network secrets) goes on to
+// the person allow-listed (Settings › Secrets › Network secrets) goes on to
 // that host with the rule's header set to the credential, which lasso hands
 // the tap in memory (network-secrets.ts). The session never holds the
 // credential: not in its environment, its transcript or its requests. Whatever

@@ -44,6 +44,9 @@ import {
   docsRoute,
   planRoute,
   inPlan,
+  inJobs,
+  jobsRoute,
+  runRoute,
   parkedRoute,
   type Place,
   settingsRoute,
@@ -836,11 +839,23 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
     .children(Icon(h, "now"))
 
 /**
- * The three places under the wordmark: Now, Plan and the Library, one row.
+ * What Jobs marks: the runs that failed in the last day and those waiting on
+ * someone. Red while any failed, amber while only some wait; bare when calm.
+ */
+export const jobsMark = (model: AppModel): { readonly count: number; readonly failed: boolean } => {
+  const runs = model.jobRuns
+  if (runs === null) return { count: 0, failed: false }
+  const waiting = runs.live.filter((one) => one.status === "waiting").length
+  return { count: runs.failed + waiting, failed: runs.failed > 0 }
+}
+
+/**
+ * The places under the wordmark: Now, the Library, Plan and Jobs, one row.
  * Plan counts only the areas at risk or off track; on a good day it is bare.
  */
 const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const risky = planCount(model.plan)
+  const jobs = jobsMark(model)
   const link = (
     hook: string,
     label: string,
@@ -849,30 +864,37 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     title: string,
     count = 0,
     keys?: string,
+    tone = "text-accent",
+    counted = "at risk or off track",
   ) =>
     h.a
       .class(
         hook,
-        "rail-place inline-flex h-control min-w-0 flex-1 items-center justify-center gap-2 rounded-control px-2 text-13 font-medium no-underline",
+        "rail-place inline-flex h-control min-w-0 flex-auto items-center justify-center gap-1 rounded-control px-1 text-13 font-medium no-underline",
         here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
       )
       .attr("href", to)
       .attr("title", title)
-      .attr("aria-label", count > 0 ? `${label}, ${count} at risk or off track` : label)
+      .attr("aria-label", count > 0 ? `${label}, ${count} ${counted}` : label)
       .attr("aria-keyshortcuts", keys)
       .attr("aria-current", here ? "page" : undefined)
       .children(
         h.span.class("truncate-1").children(label),
         count > 0 &&
-          h.span
-            .class("rail-place-count font-mono text-11 tabular text-accent")
-            .children(String(count)),
+          h.span.class("rail-place-count font-mono text-11 tabular", tone).children(String(count)),
       )
   return h.div
     .class("rail-places flex flex-none items-center gap-1 px-2 pb-2")
     .attr("aria-label", "Places")
     .children(
       link("rail-place-now", "Now", href(nowRoute), place.kind === "now", "Now · ⌘U"),
+      link(
+        "rail-docs",
+        "Library",
+        href(docsRoute),
+        place.kind === "docs" || place.kind === "doc",
+        "Library · g l",
+      ),
       model.planState !== "absent" &&
         link(
           "rail-plan",
@@ -883,11 +905,15 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           risky,
         ),
       link(
-        "rail-docs",
-        "Library",
-        href(docsRoute),
-        place.kind === "docs" || place.kind === "doc",
-        "Library · g l",
+        "rail-jobs",
+        "Jobs",
+        href(jobsRoute()),
+        inJobs(place),
+        jobs.count > 0 ? `Jobs · ${jobs.count} failed or waiting` : "Jobs",
+        jobs.count,
+        undefined,
+        jobs.failed ? "text-bad" : "text-warn",
+        "failed or waiting",
       ),
     )
 }
@@ -913,6 +939,51 @@ const PlanLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           .children(h.span.class("mark").attr("data-kind", "plan-at_risk")),
     )
 }
+
+/** Jobs as an icon in the folded strip, its mark while a run failed or waits. */
+const JobsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const here = inJobs(place)
+  const mark = jobsMark(model)
+  return h.a
+    .class(
+      "strip-jobs relative grid size-control flex-none place-items-center rounded-control no-underline",
+      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
+    )
+    .attr("href", href(jobsRoute()))
+    .attr("aria-label", mark.count > 0 ? `Jobs, ${mark.count} failed or waiting` : "Jobs")
+    .attr("title", "Jobs")
+    .attr("aria-current", here ? "page" : undefined)
+    .children(
+      Icon(h, "jobs"),
+      mark.count > 0 &&
+        h.span
+          .class("strip-pin-mark absolute right-0 top-0 grid")
+          .children(Mark(h, mark.failed ? "error" : "needs-you", false)),
+    )
+}
+
+/**
+ * RUNNING: a row per run going or waiting, its step in place of a project;
+ * the section is there only while one is.
+ */
+const RunningRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
+  h.div.class("flex flex-col").children(
+    (model.jobRuns?.live ?? []).map((run) =>
+      Row(h, {
+        key: run.id,
+        hook: "rail-run",
+        href: href(runRoute(run.id)),
+        mark: Mark(h, run.status === "waiting" ? "needs-you" : "working"),
+        title: run.job,
+        titleText: `${run.job} #${run.n}`,
+        second: run.status === "waiting" ? "waiting" : (run.step ?? "starting"),
+        secondTone: run.status === "waiting" ? "accent" : "muted",
+        meta: elapsed(Math.max(0, model.now - run.started_at)),
+        here: place.kind === "run" && place.id === run.id,
+        gutter: true,
+      }),
+    ),
+  )
 
 /** In the Library, its button returns to the page it was opened from, as the gear does. */
 const DocsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place, strip = false) => {
@@ -1032,6 +1103,12 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               h.div
                 .class("flex flex-col gap-1")
                 .children(AgentGroups(h, model, place, "rail", "terminals")),
+            ),
+          (model.jobRuns?.live.length ?? 0) > 0 &&
+            section(
+              "Running",
+              SectionHead(h, model, "running", "Running", model.jobRuns?.live.length ?? 0),
+              RunningRows(h, model, place),
             ),
           doneItems(model.world).length > 0 &&
             section(
@@ -1155,8 +1232,9 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .attr("aria-label", "Lasso")
     .children(
       NowLink(h, needs, place.kind === "now"),
-      model.planState !== "absent" && PlanLink(h, model, place),
       DocsLink(h, model, place, true),
+      model.planState !== "absent" && PlanLink(h, model, place),
+      JobsLink(h, model, place),
       pinned.length > 0 &&
         h.div
           .class(
@@ -1172,9 +1250,9 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
 }
 
 /**
- * Below 860px: Now, Bots, Agents, the Library and Plan along the bottom, 56px,
- * on every page, so any page can reach the others. Settings is the gear in
- * Now's app bar.
+ * Below 860px: Now, Bots, Agents, the Library, Plan and Jobs along the bottom,
+ * 56px, on every page, so any page can reach the others. Settings is the gear
+ * in Now's app bar.
  */
 export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
@@ -1208,7 +1286,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     })
     .children(
       h.div
-        .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-cols-5")
+        .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-cols-6")
         .children(
           tab(href(nowRoute), "Now", "now", place.kind === "now", needs),
           tab(
@@ -1235,6 +1313,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
           model.planState === "absent"
             ? tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0)
             : tab(href(planRoute()), "Plan", "plan", inPlan(place), planCount(model.plan)),
+          tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(model).count),
         ),
     )
 }

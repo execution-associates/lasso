@@ -82,6 +82,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     why: "direct changes by the person in the Share dialog bypass the agent approval flow",
   },
   { path: "cloudflare", why: "only local Settings may discover accounts or change their tokens" },
+  {
+    path: "job-sdk",
+    why: "a job's script asking lasso for its steps (jobs/runner.ts): local only, with its run's own token, never a tool",
+  },
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
   {
     path: "files/opened",
@@ -107,6 +111,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     why: "the mod's word that its own turn ended or began, for the queue's delivery: the caller is the calling session (the mod's x-lasso-terminal header), never an argument (chat-queue.ts)",
   },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
+  {
+    path: "secrets/values",
+    why: "secrets' values, for agents and scripts on this machine through `lasso secret`: the local listener only, never a tool, whose answer a transcript keeps (agent-secrets.ts)",
+  },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
     path: "pages",

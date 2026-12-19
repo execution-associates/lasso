@@ -18,7 +18,11 @@ const position = {
   area: 8,
   project: 9,
   task: 10,
-  settings: 11,
+  jobs: 11,
+  job: 12,
+  jobNew: 12,
+  run: 13,
+  settings: 14,
 } satisfies Record<Place["kind"], number>
 
 /** Animate the existing viewport, without remounting its terminal or taking

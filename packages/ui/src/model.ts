@@ -11,6 +11,7 @@ import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
 import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
 import { Availability } from "./domain/world.ts"
+import { RunSummary } from "./jobs/client.ts"
 import { TaskChange } from "./plan/client.ts"
 
 /**
@@ -408,6 +409,11 @@ export const AppModel = Schema.Struct({
   planState: Availability,
   /** What Now draws below the asks: the work only the person can do, what is slipping. */
   needsMe: Schema.NullOr(NeedsMe),
+  /**
+   * Jobs as the rail marks them: the runs going or waiting, and how many
+   * failed in the last day. Null until lasso has answered.
+   */
+  jobRuns: Schema.NullOr(Schema.Struct({ live: Schema.Array(RunSummary), failed: Schema.Number })),
   /** The task whose sheet is open over the page, by id. */
   sheet: Schema.NullOr(Schema.String),
   /** The New task box (⌘E): open or not, the text it opened with, and `n` for a fresh one each time. */

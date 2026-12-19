@@ -18,7 +18,8 @@ import { TestNotificationsPanel } from "./TestNotificationsPanel.ts"
 import { KeysButton } from "../shell/Rail.ts"
 import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
-import { NetworkSecretsPanel } from "./NetworkSecretsPanel.ts"
+import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
+import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 
@@ -32,6 +33,7 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "notifications", label: "Notifications" },
   { id: "calendar", label: "Calendar" },
   { id: "cloudflare", label: "Cloudflare" },
+  { id: "secrets", label: "Secrets" },
   { id: "server", label: "Server" },
 ]
 
@@ -113,11 +115,14 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       return CalendarPanel(h, { props: { now: model.now }, onEmit })
     case "cloudflare":
       return CloudflarePanel(h, { props: {} })
+    case "secrets":
+      return AgentSecretsPanel(h, { props: {}, onEmit })
     case "server":
+      // Plan's and the Library's export for Duet, after the server's own.
       return PanelStack(
         h,
         ServerPanel(h, { props: {}, onEmit }),
-        NetworkSecretsPanel(h, { props: {}, onEmit }),
+        MoveToDuetPanel(h, { props: {}, onEmit }),
       )
   }
 }
