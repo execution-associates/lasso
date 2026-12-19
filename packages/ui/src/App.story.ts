@@ -735,6 +735,20 @@ describe("the app", () => {
       assert.strictEqual(s.model.panes["t1"]?.file?.path, "/work/app/a.ts")
       assert.strictEqual(s.model.panes["t2"]?.file?.path, "/work/app/report.md")
       s.resolve(SavePane, Component.noop)
+      // One lasso cannot place never takes over the page on screen: a notice says so.
+      s.send(
+        AppMessage.AskedOpenFile({
+          seq: 2,
+          path: "/elsewhere/notes.md",
+          host: null,
+          line: null,
+          terminal: null,
+        }),
+      )
+      assert.strictEqual(s.model.panes["t1"]?.file?.path, "/work/app/a.ts")
+      assert.strictEqual(s.model.notice?.text, "An agent opened notes.md")
+      assert.strictEqual(s.model.notice?.open, null)
+      assert.isFalse(s.pending.some((run) => run.command.name === SavePane.name))
     }),
   )
 

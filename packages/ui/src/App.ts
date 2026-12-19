@@ -3813,7 +3813,8 @@ export const App = Html.component({
         return $.set(model).run(DeliverPageMessage.make(message))
       // An agent's or a bot's open_file: its own pane shows Files with the file,
       // whatever page is on screen; no other page's pane moves. Away from its
-      // page a notice offers to go there (the page is never taken away).
+      // page a notice offers to go there (the page is never taken away). When
+      // lasso cannot tell which agent asked, only a notice says so.
       case "AskedOpenFile": {
         const place = placeOf(model.route)
         const here =
@@ -3828,9 +3829,11 @@ export const App = Html.component({
             : world.terminals.find((one) => one.address === message.terminal)
         // Its agent: the terminal itself, or the agent a split's pane belongs to.
         const parent = from === undefined || workingFor(from) ? undefined : parentOf(from)
+        // One whose caller is unknown is nobody's: it never takes over the page on
+        // screen, which may be another agent's.
         const owner =
           message.terminal === null
-            ? here
+            ? undefined
             : parent === undefined
               ? from
               : (world.terminals.find((one) => one.address === parent) ?? from)

@@ -1247,11 +1247,14 @@ const OPEN_FILE = {
 
 async function onOpenFile($: EngineInterface, e: any) {
   if (!local) return { deny: "no lasso answers on this machine" }
+  // Both: lasso finds the agent by its session, and by its terminal when that misses.
   const session = await $.session.id().catch(() => "")
+  const terminal = await ownTerminal($)
   const body = JSON.stringify({
     path: String(e.path ?? ""),
     ...(typeof e.line === "number" ? { line: e.line } : {}),
     ...(session ? { session } : {}),
+    ...(terminal ? { terminal } : {}),
   })
   let status = 0
   let text = ""
