@@ -121,6 +121,49 @@ export async function run(s: System) {
     settled_by: "person",
   })
 
+  // Over MCP the Inbox is one list too: an agent's ask (ask_user) and the
+  // bot's, side by side in inbox and in needs_me, each answered or dismissed
+  // by the same tools whoever asked.
+  type Entry = { from: string; ask_id?: string; question?: string; state?: string }
+  const fromAgent = (
+    await s.tool<{ ask_id: string }>("ask_user", {
+      question: "Which mooring should the agent take?",
+      options: [
+        { id: "north", label: "North" },
+        { id: "south", label: "South" },
+      ],
+    })
+  ).ask_id
+  const fromBot = await askOf("Which sail should we raise?")
+  const ours = (items: ReadonlyArray<Entry>) =>
+    items
+      .filter((one) => one.ask_id === fromAgent || one.ask_id === fromBot)
+      .map((one) => [one.from, one.question])
+  const agentEntry = ["agent", "Which mooring should the agent take?"]
+  const both = [agentEntry, ["bot", "Which sail should we raise?"]]
+  expect(ours((await s.tool<{ items: Entry[] }>("inbox", {})).items)).toEqual(both)
+  const needs = await s.tool<{ inbox: { items: Entry[] } }>("needs_me", {})
+  expect(ours(needs.inbox.items)).toEqual(both)
+  expect(
+    (await s.tool<{ ask: Entry }>("inbox_answer", { ask_id: fromBot, choice: "beta" })).ask,
+  ).toMatchObject({ from: "bot", state: "answered" })
+  expect((await s.tool<{ ask: Entry }>("inbox_drop", { ask_id: fromAgent })).ask).toMatchObject({
+    from: "agent",
+  })
+  expect(ours((await s.tool<{ items: Entry[] }>("inbox", {})).items)).toEqual([])
+  expect(await askEvent(s.home, fromBot, "answered")).toMatchObject({
+    asker: bot,
+    answer: { choice: "beta", label: "Beta" },
+    settled_by: "person",
+  })
+  expect(await askEvent(s.home, fromAgent, "dismissed")).toMatchObject({ state: "dismissed" })
+  // The dismissal comes back while its undo lasts, the same for an agent's ask.
+  await s.tool("inbox_reopen", { ask_id: fromAgent })
+  expect(ours((await s.tool<{ items: Entry[] }>("inbox", {})).items)).toEqual([agentEntry])
+  await s.tool("inbox_drop", { ask_id: fromAgent })
+  const closed = await s.tool<{ items: Entry[] }>("inbox", { state: "closed" })
+  expect(ours(closed.items).toSorted()).toEqual(both)
+
   // The person moves the bot to omp in its Settings. Its Claude Code
   // conversation comes over, and a message reaches it through lasso's omp
   // extension as a user turn, never as a channel notification.

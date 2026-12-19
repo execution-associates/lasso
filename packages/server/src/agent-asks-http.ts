@@ -562,7 +562,8 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     },
     {
       name: "list_my_asks",
-      description: "Your asks, newest first; state keeps those in it.",
+      description:
+        "Only the asks you filed, newest first; state keeps those in it. Everything waiting on the person, every agent's and bot's ask, is inbox.",
       inputSchema: {
         type: "object",
         properties: {
@@ -598,7 +599,7 @@ export function inboxAskTools(deps: Pick<AgentAskDeps, "asks">): ReadonlyArray<T
     {
       name: "agent_ask_list",
       description:
-        "Every agent's filed asks (ask_user from any agent or session), not only yours: the Inbox's asks beside bots' (chat_ask_list); blocked agents' dialogs with no ask are list_agents'. open (the default, oldest first, with dismissals still inside their undo) or closed (settled in the last days, newest first).",
+        "Agents' asks alone (ask_user from any agent or session), without bots': inbox lists the whole Inbox, both together. open (the default, oldest first, with dismissals still inside their undo) or closed (settled in the last days, newest first).",
       inputSchema: {
         type: "object",
         properties: {
