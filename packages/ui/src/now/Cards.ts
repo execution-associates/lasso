@@ -174,10 +174,10 @@ const linkIcon = {
 
 /**
  * A choice on a card; on the focused card (`live`) its key is shown and
- * works. Elsewhere the key keeps its room unseen, so a card is the same size
- * focused or not: chips that wrap differently would resize it as focus moves. With a link it is
- * a real `<a>`: the press answers with it and the browser follows the link
- * itself, so iOS hands an sms: or tel: link to Messages or Phone.
+ * works. Elsewhere it holds no room, so the label sits centred in its own
+ * width. With a link it is a real `<a>`: the press answers with it and the
+ * browser follows the link itself, so iOS hands an sms: or tel: link to
+ * Messages or Phone.
  */
 const Chip = (
   h: Html.H<AppMessage>,
@@ -215,13 +215,9 @@ const Chip = (
       options.pressed ? Icon(h, "check") : false,
       options.link ? Icon(h, linkIcon[options.link.kind]) : false,
       // The key takes the chip's own colour, so it reads on a primary chip too; a phone has no keys.
-      options.key
+      options.live === true && options.key
         ? h.kbd
-            .class(
-              "chip-key flex-none border-current text-current opacity-75 max-md:hidden",
-              options.live !== true && "invisible",
-            )
-            .attr("aria-hidden", options.live === true ? undefined : "true")
+            .class("chip-key flex-none border-current text-current opacity-75 max-md:hidden")
             .children(options.key)
         : false,
       options.label,

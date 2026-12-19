@@ -1,0 +1,313 @@
+// lasso/jobs: what a lasso job's script is written with.
+//
+//   import { job } from "lasso/jobs"
+//   export default job({
+//     async run({ input, step, sleep, bot }) {
+//       const n = await step("count", () => countThings(input.where))
+//       await sleep("1h")
+//       await bot("stub", `counted ${n}`)
+//     },
+//   })
+//
+// A run is durable: lasso keeps what each step answered, and a run that
+// sleeps, waits or was cut off (lasso restarted) is started again and
+// replays its script, each finished step answering what it answered before
+// without running again. So keep what touches the world inside steps: code
+// outside them runs on every replay, and must take the same path each time.
+//
+// This file is copied into each job's folder by lasso (build.ts); it needs
+// nothing but Bun.
+
+type Duration = number | `${number}${"ms" | "s" | "m" | "h" | "d"}`
+
+export interface StepOptions {
+  /** Tries after the first when fn throws, 0 to 10. */
+  readonly retries?: number
+  /** Seconds before the first retry, doubled each time after; 5 by default. */
+  readonly backoff_seconds?: number
+  /** A try that takes longer fails. */
+  readonly timeout_seconds?: number
+}
+
+export interface RunResult<T = unknown> {
+  readonly run: string
+  readonly status: "succeeded" | "failed" | "cancelled"
+  readonly output?: T
+  readonly error?: string
+}
+
+export interface Agent {
+  readonly address: string
+  /** Waits until herdr-core says the agent is no longer working (or it is gone). */
+  readonly done: (options?: { readonly timeout?: Duration }) => Promise<void>
+}
+
+export interface Context<I = unknown> {
+  readonly input: I
+  /** This run: its id, its number among its job's runs, and its job's name. */
+  readonly self: { readonly id: string; readonly n: number; readonly job: string }
+  /** The secrets this job's settings name, and no others. */
+  readonly secrets: Readonly<Record<string, string>>
+  /** Runs fn once for the run; a replay answers what it answered. Its answer must be JSON. */
+  step<T>(name: string, fn: () => T | Promise<T>): Promise<T>
+  step<T>(name: string, options: StepOptions, fn: () => T | Promise<T>): Promise<T>
+  /** Waits, the script stopped meanwhile: "30s", "2h", "1d" or milliseconds. */
+  sleep(duration: Duration): Promise<void>
+  /** Waits for send_run_event with this topic; undefined when timeout comes first. */
+  waitFor<T = unknown>(
+    topic: string,
+    options: { readonly timeout: Duration },
+  ): Promise<T | undefined>
+  /** A message in a bot's chat, sent once. */
+  bot(name: string, text: string): Promise<void>
+  /** Starts a lasso agent with a prompt, in a repo (list_repos) or "scratch". */
+  agent(options: {
+    readonly repo: string
+    readonly prompt: string
+    readonly title?: string
+  }): Promise<Agent>
+  /** Runs another job and waits for it to end. */
+  run<T = unknown>(job: string, input?: unknown): Promise<RunResult<T>>
+  /** Runs another job once per item, `concurrency` at a time (4), and waits for all. */
+  map<T = unknown>(
+    job: string,
+    items: ReadonlyArray<unknown>,
+    options?: { readonly concurrency?: number },
+  ): Promise<ReadonlyArray<RunResult<T>>>
+  /** A line in the run's log; console.log does the same. */
+  log(...values: ReadonlyArray<unknown>): void
+}
+
+export interface JobDefinition<I = unknown, O = unknown> {
+  readonly run: (context: Context<I>) => Promise<O> | O
+}
+
+/** A job: what main.ts exports as its default. */
+export function job<I = unknown, O = unknown>(
+  definition: JobDefinition<I, O>,
+): JobDefinition<I, O> {
+  return definition
+}
+
+// ---- the runtime: lasso starts each part of a run with `bun .lasso-start.ts` --
+
+/** The exit of a script that waits: lasso starts it again when it is time. */
+const suspendedExit = 75
+
+const env = (name: string): string => {
+  const value = process.env[name]
+  if (value === undefined) throw new Error(`lasso/jobs: ${name} is not set; lasso runs this script`)
+  return value
+}
+
+const ms = (duration: Duration): number => {
+  if (typeof duration === "number") return duration
+  const found = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(duration)
+  if (!found) throw new Error(`lasso/jobs: ${duration} is no duration ("30s", "2h", "1d")`)
+  const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[found[2] as "ms"]
+  return Number(found[1]) * unit
+}
+
+class Suspended extends Error {}
+
+/** Starts the run: what lasso's starter file calls with main.ts's default export. */
+export async function __start(definition: JobDefinition): Promise<never> {
+  const url = env("LASSO_URL")
+  const token = env("LASSO_JOB_TOKEN")
+  const runId = env("LASSO_RUN_ID")
+  let inFlight = 0
+  let suspended = 0
+  const settle = () => {
+    // Every branch has finished or stopped to wait: the script stops here.
+    if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
+  }
+  /** Lasso's own refusal: said as lasso said it, and not tried again. */
+  class Refused extends Error {}
+  const call = async <T>(op: string, body: Record<string, unknown>): Promise<T> => {
+    for (let tries = 0; ; tries++) {
+      try {
+        const answer = await fetch(`${url}/api/job-sdk/${op}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ run: runId, ...body }),
+        })
+        const text = await answer.text()
+        if (answer.ok) return JSON.parse(text) as T
+        let said = text
+        try {
+          said = (JSON.parse(text) as { error?: string }).error ?? text
+        } catch {}
+        // Only lasso being away (a restart) is worth another try.
+        if (answer.status < 502 || answer.status > 504) throw new Refused(said)
+        throw new Error(said)
+      } catch (error) {
+        if (error instanceof Refused || tries >= 4) throw error
+        await Bun.sleep(250 * 2 ** tries)
+      }
+    }
+  }
+  /** A call that may say to wait: the branch then stops, and the script ends once all have. */
+  const waiting = async <T>(op: string, body: Record<string, unknown>): Promise<T> => {
+    inFlight++
+    try {
+      const answer = await call<{ suspend?: boolean } & T>(op, body)
+      if (answer.suspend) {
+        suspended++
+        queueMicrotask(settle)
+        return new Promise<T>(() => {})
+      }
+      return answer
+    } finally {
+      inFlight--
+      queueMicrotask(settle)
+    }
+  }
+  // Each call gets a key: its name, numbered when the same name comes again.
+  // A replay makes the same calls in the same order, so it meets the same keys.
+  const seen = new Map<string, number>()
+  const keyOf = (name: string) => {
+    const n = (seen.get(name) ?? 0) + 1
+    seen.set(name, n)
+    return n === 1 ? name : `${name}#${n}`
+  }
+  const step = <T>(
+    name: string,
+    second: StepOptions | (() => T | Promise<T>),
+    third?: () => T | Promise<T>,
+  ): Promise<T> =>
+    keyed(
+      keyOf(name),
+      typeof second === "function" ? {} : second,
+      (typeof second === "function" ? second : third) as () => T | Promise<T>,
+    )
+  const keyed = async <T>(
+    key: string,
+    options: StepOptions,
+    fn: () => T | Promise<T>,
+  ): Promise<T> => {
+    inFlight++
+    try {
+      const begun = await call<{ done: boolean; output?: T; error?: string; attempt: number }>(
+        "step/begin",
+        { key, kind: "step" },
+      )
+      if (begun.done) {
+        if (begun.error !== undefined) throw new Error(begun.error)
+        return begun.output as T
+      }
+      const most = Math.min(Math.max(options.retries ?? 0, 0), 10) + 1
+      for (let attempt = begun.attempt; ; attempt++) {
+        try {
+          const work = Promise.resolve().then(fn)
+          const output = await (options.timeout_seconds
+            ? Promise.race([
+                work,
+                Bun.sleep(options.timeout_seconds * 1000).then(() => {
+                  throw new Error(`timed out after ${options.timeout_seconds} seconds`)
+                }),
+              ])
+            : work)
+          await call("step/end", { key, attempt, ok: true, output: output ?? null })
+          return output
+        } catch (error) {
+          if (error instanceof Suspended) throw error
+          // A refusal of lasso's needs no stack: it points into this file, not the script.
+          const message =
+            error instanceof Refused
+              ? error.message
+              : error instanceof Error
+                ? (error.stack ?? error.message)
+                : String(error)
+          const last = attempt - begun.attempt + 1 >= most
+          await call("step/end", { key, attempt, ok: false, error: message, final: last })
+          if (last) throw error
+          await Bun.sleep((options.backoff_seconds ?? 5) * 1000 * 2 ** (attempt - begun.attempt))
+          await call("step/begin", { key, kind: "step", again: attempt + 1 })
+        }
+      }
+    } finally {
+      inFlight--
+      queueMicrotask(settle)
+    }
+  }
+  const input = JSON.parse(process.env.LASSO_JOB_INPUT ?? "null") as unknown
+  const names = (process.env.LASSO_JOB_SECRETS ?? "").split(",").filter(Boolean)
+  const secrets = Object.freeze(
+    Object.fromEntries(names.map((name) => [name, process.env[name] ?? ""])),
+  )
+  const context: Context = {
+    input,
+    self: {
+      id: runId,
+      n: Number(process.env.LASSO_RUN_N ?? "0"),
+      job: process.env.LASSO_JOB ?? "",
+    },
+    secrets,
+    step: step as Context["step"],
+    sleep: async (duration) => {
+      const key = keyOf(`sleep ${typeof duration === "number" ? `${duration}ms` : duration}`)
+      await waiting("sleep", { key, ms: ms(duration) })
+    },
+    waitFor: async (topic, options) => {
+      const key = keyOf(`waitFor ${topic}`)
+      const got = await waiting<{ value?: unknown }>("wait", {
+        key,
+        topic,
+        ms: ms(options.timeout),
+      })
+      return got.value as never
+    },
+    bot: async (name, text) => {
+      // Chat keeps one message per key: a step tried again after a crash sends once.
+      const key = keyOf(`bot ${name}`)
+      await keyed(key, {}, () => call("bot", { bot: name, text, key }))
+    },
+    agent: async (options) => {
+      const key = keyOf(`agent ${options.title ?? options.repo}`)
+      const made = await keyed(key, {}, () =>
+        call<{ address: string }>("agent", { ...options, key }),
+      )
+      return {
+        address: made.address,
+        done: async (wait) => {
+          const limit = wait?.timeout === undefined ? 3_600_000 : ms(wait.timeout)
+          for (let looked = 0; looked * 15_000 < limit; looked++) {
+            const idle = await step(`agent ${made.address} idle?`, () =>
+              call<{ idle: boolean }>("agent-idle", { address: made.address }).then((a) => a.idle),
+            )
+            if (idle) return
+            await context.sleep("15s")
+          }
+          throw new Error(`agent ${made.address} was still working after ${limit / 1000} seconds`)
+        },
+      }
+    },
+    run: async (jobName, childInput) => {
+      const key = keyOf(`run ${jobName}`)
+      return waiting<RunResult<never>>("child", { key, job: jobName, input: childInput ?? null })
+    },
+    map: async (jobName, items, options) => {
+      const width = Math.min(Math.max(options?.concurrency ?? 4, 1), 32)
+      const results: RunResult[] = []
+      for (let from = 0; from < items.length; from += width) {
+        const chunk = items.slice(from, from + width)
+        results.push(...(await Promise.all(chunk.map((item) => context.run(jobName, item)))))
+      }
+      return results as never
+    },
+    log: (...values) => console.log(...values),
+  }
+  try {
+    const output = await definition.run(context)
+    await call("done", { output: output ?? null })
+    process.exit(0)
+  } catch (error) {
+    // The run's error is the message; the step that threw keeps its stack.
+    const message = error instanceof Error ? error.message : String(error)
+    await call("fail", { error: message }).catch(() => undefined)
+    process.exit(1)
+  }
+}
+
+/** `import job from "lasso/jobs"` works as well as the named import. */
+export default job

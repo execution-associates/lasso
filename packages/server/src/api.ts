@@ -188,6 +188,7 @@ export interface ApiDeps {
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
   readonly resolve?: (reference: string) => Promise<string>
+  /** Mints each local agent its token for the secrets for agents (agent-secrets.ts). */
   /** How to start an SDK agent's runner: lasso's own binary and `sdk-run`, its folder after. */
   readonly sdkRunner?: ReadonlyArray<string>
   /** Where agents' answers to send_agent's messages arrive (replies.ts); none: no reply footer. */
@@ -1669,7 +1670,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
-        const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
+        const env: Record<string, string> = {
+          LASSO_SESSION: "1",
+          ...lassoUrlFor(machine),
+        }
         if (args.profile) {
           const profile = await profiles.get(args.profile)
           if (!profile) {
@@ -2649,7 +2653,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const machine = slash >= 0 ? found.address.slice(0, slash) : null
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
-        const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
+        const env: Record<string, string> = {
+          LASSO_SESSION: "1",
+          ...lassoUrlFor(machine),
+        }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
         const labels: Record<string, string> = {
           ...resumedLabels(found.labels, found.createdMs),

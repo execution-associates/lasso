@@ -12,7 +12,7 @@ import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
-import { askLink } from "@lasso/protocol"
+import { askLink, attention } from "@lasso/protocol"
 import {
   becameAgent,
   botParentOf,
@@ -23,7 +23,12 @@ import {
   workingFor,
 } from "@lasso/protocol"
 import { Health } from "./healthz.ts"
-import { actionTools, chatTools, type LassoAction } from "./actions.ts"
+import { actionTools, chatTools, runAction, type LassoAction } from "./actions.ts"
+import { JobAlerts } from "./jobs/alerts.ts"
+import { jobActions } from "./jobs/api.ts"
+import { JobClock, serveJobHook } from "./jobs/clock.ts"
+import { JobRunner } from "./jobs/runner.ts"
+import { JobStore } from "./jobs/store.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskEventLog } from "./ask-event-log.ts"
@@ -49,7 +54,7 @@ import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } f
 import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
-import { listenerEntry } from "./listener-entry.ts"
+import { jobHookPath, listenerEntry } from "./listener-entry.ts"
 import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
@@ -59,14 +64,15 @@ import { makeSessionMod } from "./session-mod.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
 import { TapClient, tapEnv } from "./tap-client.ts"
-import { NetworkSecretsSync } from "./network-secrets.ts"
-import { Alerts } from "./alerts.ts"
+import { foldNetworkSecrets, NetworkSecretsSync } from "./network-secrets.ts"
+import { Alerts, Sealer } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import type { DurableWork } from "./durable.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
-import { networkSecretActions } from "./api-network-secrets.ts"
+import { agentSecretActions } from "./api-agent-secrets.ts"
+import { AgentSecrets, serveSecretValues } from "./agent-secrets.ts"
 import { serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import {
   planScheduleSettings,
@@ -127,6 +133,7 @@ import { sendBriefs } from "./plan-schedule.ts"
 import { PlanStore } from "./plan.ts"
 import { planActions } from "./api-plan.ts"
 import { docActions } from "./api-docs.ts"
+import { exportActions } from "./plan-export.ts"
 import { DocSockets, type DocSocketData } from "./docs-socket.ts"
 import { PageState } from "./page-state.ts"
 import { PageMessages, openFileStream } from "./page-messages.ts"
@@ -150,7 +157,10 @@ import { Drafts } from "./drafts.ts"
 // Anything else on the command line is a mistake (an old CLI's `lasso mcp …`): starting the
 // server for it would run a second lasso on this user's state.
 const command = process.argv[2]
-if (command !== undefined && !["--version", "version", "sdk-run", "tap", "llm"].includes(command)) {
+if (
+  command !== undefined &&
+  !["--version", "version", "sdk-run", "tap", "llm", "secret"].includes(command)
+) {
   console.error(
     `lasso: unknown command ${JSON.stringify(command)}; run lasso with no arguments for the server`,
   )
@@ -168,6 +178,13 @@ if (process.argv[2] === "--version" || process.argv[2] === "version") {
 if (process.argv[2] === "sdk-run") {
   const { runSdkAgent } = await import("./sdk/runner.ts")
   process.exit(await runSdkAgent(process.argv[3] ?? ""))
+}
+
+// `lasso secret …`: an agent's or a script's way to the secrets lasso keeps
+// for agents (secret-cli.ts, agent-secrets.ts), never the server.
+if (process.argv[2] === "secret") {
+  const { runSecretCli } = await import("./secret-cli.ts")
+  process.exit(await runSecretCli(process.argv.slice(3)))
 }
 
 // `lasso tap`: the proxy Claude Code agents go out through, so their Chats
@@ -407,9 +424,31 @@ await llmService.check()
 llmService.watch()
 /** The tap Claude Code agents go out through, its own process (`lasso tap`, tap-proxy.ts). */
 const tap = new TapClient()
-// The network secrets the tap gives allow-listed hosts (network-secrets.ts):
-// handed to it by the lasso that runs the loops, again whenever it restarts.
-const networkSecrets = new NetworkSecretsSync(store, tap)
+// The secrets (agent-secrets.ts), cached in lasso's memory and sealed in the
+// database with the key alerts seal their channels' secrets with.
+const agentSecrets = new AgentSecrets(
+  store,
+  undefined,
+  undefined,
+  undefined,
+  new Sealer(join(stateDir(), "alert-secrets.key")),
+)
+await agentSecrets
+  .reseal()
+  .then((count) => count > 0 && console.log(`secrets: sealed ${count} kept in the clear`))
+  .catch((error: unknown) => console.log(`secrets: not sealed: ${error}`))
+if (runsLoops) {
+  // Network secrets from before secrets were one kind become secrets that are sent (network-secrets.ts).
+  await foldNetworkSecrets(store, agentSecrets)
+    .then(
+      (made) =>
+        made.length > 0 && console.log(`secrets: network secrets became ${made.join(", ")}`),
+    )
+    .catch((error: unknown) => console.log(`secrets: network secrets not folded in: ${error}`))
+}
+// What the tap sends to hosts and masks from models (network-secrets.ts): handed
+// to it by the lasso that runs the loops, again whenever it restarts.
+const networkSecrets = new NetworkSecretsSync(agentSecrets, tap)
 if (runsLoops) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
@@ -716,6 +755,50 @@ const claudeUpdates = new ClaudeUpdates({
   },
   log: (line) => console.log(line),
 })
+// Jobs (jobs/): their runs are DBOS workflows, so they start once DBOS is up.
+// An agent step starts its agent through create_agent, found once the
+// actions are made below.
+const jobStore = new JobStore(store)
+// A recovered run can start its script before the local listener is up; its SDK calls wait for it.
+const localListening = Promise.withResolvers<string>()
+const jobAlerts = new JobAlerts(jobStore, alerts)
+let createAgentAction: LassoAction | undefined
+const jobRunner = new JobRunner({
+  store: jobStore,
+  secrets: agentSecrets,
+  root: join(stateDir(), "jobs"),
+  localUrl: () => localListening.promise,
+  sendToBot: async (bot, text, clientId) => {
+    const admin = await chat.admin()
+    await chat.store.sendMessage(admin, bot, text, clientId)
+    return { bot, sent: true }
+  },
+  createAgent: async ({ repo, prompt, title }) => {
+    if (!createAgentAction) throw new Error("agents cannot be started yet")
+    const made = (await runAction(
+      createAgentAction,
+      repo === "scratch" ? { scratch: true, prompt, title } : { project: repo, prompt, title },
+    )) as { address?: string }
+    if (!made.address) throw new Error("create_agent answered no address")
+    return { address: made.address }
+  },
+  // herdr-core's word: gone, or anything but working, is done.
+  agentIdle: (address) => {
+    const found = fleet.snapshot().terminals.find((one) => one.address === address)
+    return !found || attention(found) !== "working"
+  },
+  ended: async (run) => {
+    await jobStore.emit("run_ended", {
+      job: run.job,
+      job_id: run.job_id,
+      status: run.status,
+      run: run.id,
+    })
+    await jobAlerts.ended(run)
+  },
+  log: (line) => console.log(line),
+})
+const jobClock = new JobClock(jobStore, jobRunner)
 // Durable work (durable.ts) in the lasso that owns the database: job firings
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
@@ -734,7 +817,9 @@ const durableService = Context.get(
       url: databaseUrl() as string,
       jobs: chat.store.jobs,
       updates: claudeUpdates,
+      runner: jobRunner,
       onStarted: (work) => {
+        jobRunner.control = work.runs
         syncBriefSchedules(work)
         chat.store.jobs.dispatch = work.dispatch
         chat.store.jobs.watcher = work.watch
@@ -746,6 +831,27 @@ const durableService = Context.get(
   Durable,
 )
 const durableStarting = durableService.starting
+if (runsLoops) {
+  setInterval(() => void jobClock.tick(), 1000).unref()
+  setInterval(() => void jobAlerts.tick(), 60_000).unref()
+  // An agent going from working to anything else is an event jobs may start on.
+  const working = new Set<string>()
+  fleet.watch((now) => {
+    for (const one of now.terminals) {
+      const busy = attention(one) === "working"
+      if (busy) working.add(one.address)
+      else if (working.delete(one.address)) {
+        void jobStore
+          .emit("agent_idle", {
+            address: one.address,
+            repo: one.labels?.["lasso.repo"] ?? one.labels?.["lasso.project"] ?? "",
+            title: one.labels?.["lasso.title"] ?? "",
+          })
+          .catch(() => undefined)
+      }
+    }
+  })
+}
 function syncBriefSchedules(work: DurableWork) {
   void planScheduleSettings(store)
     .then((s) => work.scheduleBriefs(s.weekday, s.friday, s.timeZone))
@@ -1236,6 +1342,7 @@ const actions: ReadonlyArray<LassoAction> = [
     gateway,
   ),
   ...lassoActions(deps),
+  ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts }),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({
@@ -1262,16 +1369,29 @@ const actions: ReadonlyArray<LassoAction> = [
     settings: () => readCalendar(store),
     save: (settings) => writeCalendar(store, settings),
   }),
-  ...networkSecretActions({
-    db: store,
-    view: () => networkSecrets.view(),
-    tap: async () => {
-      const status = await tap.status()
-      return { up: status !== undefined, hosts: status?.hosts ?? [] }
+  ...agentSecretActions({
+    secrets: agentSecrets,
+    sessionOf: async (address) => {
+      const found = fleet.snapshot().terminals.find((one) => one.address === address)
+      if (!found || found.labels["lasso.tap"] !== "1") return undefined
+      return (await terminalSession(transcripts, found).catch(() => undefined))?.id
+    },
+    unmask: (session, name) =>
+      runsLoops ? networkSecrets.unmask(session, name) : Promise.resolve(),
+    caller: () => actionContext.getStore()?.caller ?? "owner",
+    usedBy: async () => {
+      const by = new Map<string, string[]>()
+      for (const job of await jobStore.list()) {
+        for (const name of job.spec.settings?.secrets ?? [])
+          by.set(name, [...(by.get(name) ?? []), job.name])
+      }
+      return by
     },
     // A dev server (LASSO_RUNNER=0) leaves handing them over to the lasso that runs the loops.
     changed: () => (runsLoops ? networkSecrets.changed() : Promise.resolve()),
   }),
+  // Plan and the Library, written out whole for Duet to import (plan-export.ts).
+  ...exportActions({ db: store, root: join(stateDir(), "exports") }),
   ...fileActions({
     files,
     terminalAt: placeOf,
@@ -1322,6 +1442,7 @@ const actions: ReadonlyArray<LassoAction> = [
   // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
   ...duetActions({ fleet: () => fleet.snapshot() }),
 ]
+createAgentAction = actions.find((one) => one.name === "create_agent")
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
 const botBase = async (name: string): Promise<string | undefined> => {
@@ -1650,9 +1771,26 @@ function routesFor(role: Role) {
     )
     for (const prefix of botPrefixes) {
       routes.push(
-        route(`${prefix}/*`, (entry) => chat.serveBot(entry.request, entry.url) ?? fallback(entry)),
+        route(`${prefix}/*`, (entry) => {
+          // A job's webhook (jobs/), beside chat's own: its triggers' ids say which.
+          const hook = jobHookPath.exec(entry.url.pathname)
+          if (hook)
+            return serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          return chat.serveBot(entry.request, entry.url) ?? fallback(entry)
+        }),
       )
     }
+  }
+  if (role === "access") {
+    // A job's webhook, reached through Cloudflare Access's bypass (listener-entry.ts).
+    routes.push(
+      route("/hooks/jobs/*", (entry) => {
+        const hook = jobHookPath.exec(entry.url.pathname)
+        return hook
+          ? serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          : new Response("not found", { status: 404 })
+      }),
+    )
   }
   if (role === "bots") return httpHandler(routes)
 
@@ -1715,6 +1853,17 @@ function routesFor(role: Role) {
         return json({ ok: true })
       },
       "POST",
+    ),
+    // Secrets' values, for agents and scripts on this machine: the local listener
+    // only, and never an action, so never in a tool's answer (agent-secrets.ts).
+    route("/api/secrets/values", ({ request }) =>
+      local ? serveSecretValues(request, agentSecrets) : apiMissing(),
+    ),
+    // A job's script asking lasso for its steps (jobs/runner.ts): local only, with its part's token.
+    route("/api/job-sdk/*", ({ request, url }) =>
+      local && request.method === "POST"
+        ? jobRunner.serveSdk(request, url.pathname.slice("/api/job-sdk/".length))
+        : apiMissing(),
     ),
     route(
       "/api/agent-asks/*",
@@ -1867,6 +2016,7 @@ listeners = Context.get(
   HttpListeners,
 )
 const server = listeners.local
+localListening.resolve(`http://127.0.0.1:${server.port}`)
 console.log(`lasso listening on http://${server.hostname}:${server.port}`)
 
 const botsServer = listeners.bots

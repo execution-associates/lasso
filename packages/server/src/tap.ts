@@ -18,6 +18,12 @@
 // Nothing of a request is logged or kept but those events and the main
 // turn's model, effort and context window (for the Chat's session bar). The credentials go
 // to Anthropic and nowhere else.
+//
+// On the way out, every secret's value lasso handed it (network-secrets.ts)
+// is replaced with ⟨secret NAME⟩, as typed and as JSON writes it in a
+// string, but those the session unmasked: the model never reads a key a
+// command printed or a file held. A body sent compressed is passed on as it
+// came (Claude Code sends JSON as it is).
 
 /** Where the tap sends what it is given; a test points it elsewhere. */
 export const anthropicUpstream = "https://api.anthropic.com"
@@ -67,13 +73,57 @@ function mainThread(headers: Headers, body: ArrayBuffer | undefined): boolean {
   }
 }
 
+/** What a value is put in place of, in what a session sends its model. */
+export const maskOf = (name: string) => `⟨secret ${name}⟩`
+
+/** `text` with every value of `masks` replaced, but those named in `keep`. */
+export function maskText(
+  text: string,
+  masks: ReadonlyArray<{ readonly name: string; readonly value: string }>,
+  keep: ReadonlySet<string> = new Set(),
+): string {
+  let out = text
+  // The longest first, so a value inside another is not cut out of it first.
+  for (const mask of [...masks].sort((a, b) => b.value.length - a.value.length)) {
+    if (keep.has(mask.name) || mask.value === "") continue
+    const escaped = JSON.stringify(mask.value).slice(1, -1)
+    for (const form of escaped === mask.value ? [mask.value] : [mask.value, escaped]) {
+      if (out.includes(form)) out = out.split(form).join(maskOf(mask.name))
+    }
+  }
+  return out
+}
+
 export class Tap {
   private readonly sessions = new Map<string, Buffer>()
+  private masks: ReadonlyArray<{ readonly name: string; readonly value: string }> = []
+  private unmasked: ReadonlyMap<string, ReadonlySet<string>> = new Map()
+
+  /** lasso's masks and which session unmasked which (network-secrets.ts); in memory only. */
+  setMasks(
+    masks: ReadonlyArray<{ readonly name: string; readonly value: string }>,
+    unmasked: Readonly<Record<string, ReadonlyArray<string>>>,
+  ): void {
+    this.masks = masks
+    this.unmasked = new Map(
+      Object.entries(unmasked).map(([session, names]) => [session, new Set(names)]),
+    )
+  }
 
   constructor(
     private readonly upstream: string = anthropicUpstream,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** A request's body with the secrets masked, as the session it names may see them. */
+  private masked(body: ArrayBuffer | undefined, headers: Headers): ArrayBuffer | undefined {
+    if (body === undefined || this.masks.length === 0 || headers.get("content-encoding"))
+      return body
+    const text = new TextDecoder().decode(body)
+    const session = headers.get("x-claude-code-session-id") ?? ""
+    const out = maskText(text, this.masks, this.unmasked.get(session))
+    return out === text ? body : (new TextEncoder().encode(out).buffer as ArrayBuffer)
+  }
 
   /** A session's events after `after`: from its current message's start when `after` is gone or ahead. */
   read(session: string, after: number): LiveRead {
@@ -93,10 +143,11 @@ export class Tap {
     const url = new URL(request.url)
     const headers = new Headers(request.headers)
     for (const name of hopHeaders) headers.delete(name)
-    const body =
+    const sent =
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.arrayBuffer()
+    const body = this.masked(sent, request.headers)
     let upstream: Response
     try {
       upstream = await fetch(this.upstream + path + url.search, {

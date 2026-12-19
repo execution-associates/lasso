@@ -185,20 +185,23 @@ Chat show it as it is written. It is the same binary, run as its own process
 - **What it is:** a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`). A Claude
   Code agent or bot lasso starts or resumes on this machine while the tap runs
   gets `HTTPS_PROXY` pointed at it, so its traffic goes through the tap.
-- **What it reads:** `api.anthropic.com`, and the hosts you allow-list for
-  network secrets (below). For each it presents a certificate from an
+- **What it reads:** `api.anthropic.com`, and the hosts you send a secret to
+  (below). For each it presents a certificate from an
   authority of lasso's own, which may sign for that one name and no other. They
   are kept in `~/.lasso/state/tap`, and only the agents and bots lasso starts
   are told to trust them (`NODE_EXTRA_CA_CERTS`). Every other host is passed
   through encrypted and unread.
-- **Network secrets:** in Settings › Server › Network secrets, name a host,
-  the header that carries its API key and the key (or an `op://` or `env:`
-  reference). The tap adds the header to every request an agent or bot sends
-  to that host, so they call the API without the key ever being in their
-  environment or transcript. A session started before the host was added
-  needs a restart to trust it. These change only from this machine's own
-  lasso. [docs/development.md](docs/development.md#network-secrets) says which
-  clients it covers and its limits.
+- **Secrets:** in Settings › Secrets, each secret is a name, a note and a
+  value (or an `op://` reference). A command gets one with `lasso secret exec
+  NAME -- command`, a job by naming it. Give one a host and a header and the
+  tap adds it to every request an agent or bot sends to that host, so they
+  call the API without holding the key; a session started before the host was
+  added needs a restart to trust it. Every value is masked as `⟨secret NAME⟩`
+  in what a session sends its model, wherever it shows up; an agent can reveal
+  one (`read_secret`) or unmask it in its own session (`unmask_secret`).
+  Secrets change only from this machine's own lasso.
+  [docs/development.md](docs/development.md#secrets) says which clients the
+  tap covers and its limits.
 - **What it keeps:** the streamed reply of each session's main thread, plus
   the model, effort and context window its latest turn asked for, which the
   Chat shows under its composer. Nothing else of a request is kept.

@@ -283,8 +283,9 @@ granted to each caller.
     `lasso-tap.service`: a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`) that
     decrypts CONNECTs to `api.anthropic.com`, with a certificate from
     lasso's own authority (name-constrained to that host; kept in
-    `LASSO_STATE_DIR/tap`), and to the hosts allow-listed for network secrets
-    (Network secrets, below), and tunnels every other host unread. A Claude
+    `LASSO_STATE_DIR/tap`), and to the hosts a secret is sent to (Sending a
+    secret to a host, below), masks every secret in what a session sends its
+    model (Secrets, below), and tunnels every other host unread. A Claude
     Code agent started or resumed on this machine while the tap answers on
     `tap.sock`, and a bot started on this machine, gets `HTTPS_PROXY`,
     `NO_PROXY` (loopback) and `NODE_EXTRA_CA_CERTS` (`tap-client.ts`
@@ -342,7 +343,8 @@ granted to each caller.
     finished after it, once; each watch run is a workflow that gives it up
     at its deadline (`Jobs.watcher`), or ends when it is told the run ended
     (`Jobs.runEnded`, a DBOS message); the daily Claude Code updates are a
-    DBOS schedule in the setting's zone. When a job is due stays chat's
+    DBOS schedule in the setting's zone; each run of one of lasso's jobs is
+    a `job-run` workflow (Jobs, below). When a chat job is due stays chat's
     (`fireDue`, in SQL). DBOS's application version is fixed, not lasso's
     release, so a deploy recovers the runs the last one left. Should DBOS
     not start, jobs fire as chat fires them by itself and the updates run
@@ -351,8 +353,8 @@ granted to each caller.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
     lasso's database, Settings › Server, and how they come in from the environment
     (Settings, below).
-  - `network-secrets.ts`, `api-network-secrets.ts`, `tap-inject.ts`:
-    network secrets (Network secrets, below).
+  - `agent-secrets.ts`, `api-agent-secrets.ts`, `network-secrets.ts`, `tap-inject.ts`:
+    the secrets, and what the tap is handed of them (Secrets, below).
   - `secrets.ts`: lasso's own secrets: one typed into Settings is kept in
     the database's `secrets` table, read only where it is used and never served;
     a reference (`op://…`, `env:NAME`) is resolved when it is used.
@@ -682,6 +684,31 @@ five-minute intervals during editing and the last editor leaving.
 `restore`, `delete` or `invalidate`, and `revision` names the state. Read
 `blocksOf(event.fragment)` synchronously. `source` identifies the sending
 socket for echo suppression. Agent authorship is metadata and grants no access.
+
+## Secrets
+
+Lasso keeps the keys agents, bots, jobs and scripts need, one kind of secret (`agent-secrets.ts`, `api-agent-secrets.ts`, `secret-cli.ts`, `network-secrets.ts`).
+
+- A secret has a name (`RUNPOD_API_KEY`), an optional note, its value, and optionally `send`: one host and the header the tap sets it in (`Bearer {secret}`). The value is kept in the `secrets` table as `agent-secret:<NAME>`, sealed (`sealed:v1:…`, AES-256-GCM with the key file alerts use, `alert-secrets.key`), so a database dump holds none in the clear; the names, notes and send rules live in kv `agent_secrets`. A value from before sealing is sealed at lasso's start (`reseal()`) or when next read. Network secrets from before secrets were one kind are folded in once at start (`foldNetworkSecrets`): each becomes a secret named for its host and header, sent where it was.
+- Optionally, the value can be an `op://vault/item/field` reference instead, and lasso reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. Nothing else is a reference: `env:` and the like are kept as typed.
+- Who may read one: everything that reaches lasso is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `lasso secret get NAME` and `lasso secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-lasso-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
+- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And the tap masks: every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, and as JSON writes it in a string) in every request a session sends `api.anthropic.com`, so the model never reads a key a command printed or a file held. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal), which lasso hands the tap as that session's (its Claude Code session id) until lasso restarts. Not covered: sessions the tap does not carry (another machine, omp, a profile with `ANTHROPIC_BASE_URL`), a body sent compressed, and a value re-encoded (base64, URL encoding).
+- Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.
+- `list_secrets`, `read_secret`, `unmask_secret`, `set_secret` and `remove_secret` are actions. Setting and removing are the local listener's only, like the other settings that change secrets.
+- `lasso secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
+
+## Jobs
+
+A job is a Bun script that lasso runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
+
+- `spec.ts`: a job is `main.ts`, the npm packages it uses, and settings (the secrets it reads, its default input, one at a time, a timeout). `shapeOf` reads the steps a script names (`step("…")`, `sleep`, `waitFor`, `bot`, `run`, `map`) for its shape before it has run.
+- `sdk/jobs.ts`: `lasso/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `agent`, `run`, `map`, `secrets` and `log`. Bun's own `$` runs shell commands. The file is lasso's, copied into each job's folder; it is also the starter of each part (`__start`).
+- `build.ts`: each revision is a folder, `<state>/jobs/<job>/r<revision>`: `main.ts`, the SDK as the package `lasso`, a `package.json` of the packages it names and any it imports without naming (at their latest), installed by `bun install`. Lasso's binary is Bun (`BUN_BE_BUN=1`), so nothing else is needed. The first build of a revision keeps its `bun.lock` in `job_versions.build`; a later one (an emptied state folder) installs from that lock, so a revision always runs the same packages. A save builds at once and answers how it went; a script that does not parse fails there.
+- `runner.ts` and `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. It runs the script in parts: each part is `bun .lasso-start.ts` in the revision's folder, as lasso's user, in its own process group killed if lasso dies, and replays the script from the top. The SDK asks lasso, at `POST /api/job-sdk/<op>` on the local listener with the part's own token, what each step answered before: a finished step answers it again without running. A `sleep`, a `waitFor` or a child run stops the script (exit 75); the workflow sleeps durably until the first of them is due or a `wake` message comes (an event sent, a child run ending), then runs the next part. A part cut off by a restart runs again on recovery the same way. So a script keeps what touches the world in steps, and code outside them takes the same path every time. A step's answer is kept whole, up to 1 MB. Retry from a step makes a new run with the steps that ended before it copied over.
+- Secrets: a job's settings name the secrets it reads; lasso reads them for each part (`AgentSecrets.values`, logged as read by `job <name>`) and hands them over as environment variables, and cuts every value out (`••••`) of the log, each step's answer and error, and the run's output before keeping any of it. A missing secret fails the run by name before the script starts.
+- `store.ts`: `job_runs`, `job_run_steps` (each try of each step, with its answer), `job_run_logs` (what the script printed, by part, 1 MB a part) and `job_run_mail` (events sent to a run, each taken by one `waitFor`). Runs are kept 30 days.
+- `clock.ts`: in the owner, once a second. A schedule (`cron` in a zone, `once_at`, `every_seconds`) fires once however many lassos look: the trigger is moved past its time by one of them, and the run's id is `run_<trigger>_<due>`. One more than ten minutes late is skipped (a one-off: an hour). Events (an agent going from working to anything else, a run ending) wait in `job_events` until the clock has matched them against event triggers, so a restart loses none. A webhook is `POST /hooks/jobs/trg_…` with `authorization: Bearer <key>`, on the local and bots listeners, and on the Access listener without an Access assertion (an Access bypass application covers `/hooks/jobs/*`, so outside services reach it through the tunnel; `jobHookPath`, listener-entry.ts); its key is answered once and kept as its hash, and the body is the run's input.
+- `alerts.ts`: rules that send to the alert channels (Settings › Notifications) when a run fails, when a job has not succeeded in N hours, or when a run goes past N minutes, each once for what it is about (`job_alert_fired`). They go out through `Alerts.sendJob`, with the same retries and `alert_deliveries` rows as a bot's alerts.
 
 ## Scheduled commands
 
@@ -1429,39 +1456,28 @@ are never changed.
 | `LASSO_NAMING_CLAUDE_MODEL`              | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                              |
 | `LASSO_ADMIN_PERSON`                     | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                     |
 
-### Network secrets
+### Sending a secret to a host
 
 An agent or bot calls a third-party API without the key reaching its model,
 its environment or its transcript: the tap adds the key to each request on its
-way out. Settings › Server › Network secrets (`get_network_secrets`,
-`set_network_secret`, `remove_network_secret`; `/api/network-secrets`) keeps
-the rules. A rule is one exact host name (no wildcard, address, port or
-`api.anthropic.com`), a header (`Authorization`, `x-api-key`; never one of the
-connection's own) and its value with `{secret}` where the key goes (`Bearer
-{secret}`). The host, header and value are kept in `kv` (`network_secrets`);
-the key is kept in the `secrets` table (`network-secret:<id>`), typed or a
-reference, and never served: the rules show only whether one is saved, and
-why it could not be read when lasso last tried. A rule decides which host
-receives a secret, so, like the Access settings, a change is the local
-listener's alone: refused through Access and the bots listener, and never a
-tool behind Access.
+way out. A secret's `send` (Settings › Secrets, `set_secret`) is one exact host
+name (no wildcard, address, port or `api.anthropic.com`), a header
+(`Authorization`, `x-api-key`; never one of the connection's own) and its value
+with `{secret}` where the key goes (`Bearer {secret}`). No two secrets are sent
+to the same host as the same header.
 
-The lasso that runs the loops reads each key (`resolveRef`) and hands the
-rules, values and all, to the tap over `tap.sock` (`PUT /rules`), where they
-live in memory only (`NetworkSecretsSync`). It checks the tap every 5 s and
-hands them over whenever the tap's generation is not its own: when the tap
-restarted, and when what it holds changed: a rule changed (in this lasso or a
-dev server on the same database), or a key read again every hour, so a
-reference follows its secret, came out different. A key that cannot be read
-on that hourly read keeps the value read before, for the rule as it was, and
-is tried again every 30 s until it reads. One that has never been read still
-has its host decrypted, and the tap answers its requests with a 502 saying why
-rather than sending them without it. A rule given another host needs its key
-again, so a key never follows a rule to a host it was not given for. A change
-is decided on the action the router matches (`refusedRoute`), so no spelling
-of its path gets one past the local listener.
+The lasso that runs the loops reads every value and hands the tap the send
+rules, the masks (Secrets, above) and the sessions that unmasked which, over
+`tap.sock` (`PUT /rules`), where they live in memory only
+(`NetworkSecretsSync`). It checks the tap every 5 s and hands them over
+whenever the tap's generation is not its own: when the tap restarted, and when
+what it holds changed: a secret changed (in this lasso or a dev server on the
+same database), a session unmasked one, or a value read again every hour, so a
+reference follows its secret, came out different. A secret that cannot be read
+still has its host decrypted, and the tap answers its requests with a 502
+saying why rather than sending them without it.
 
-For an allow-listed host, a CONNECT to port 443 is decrypted with a
+For a host a secret is sent to, a CONNECT to port 443 is decrypted with a
 certificate from that host's own authority (`LASSO_STATE_DIR/tap/hosts/<host>`,
 name-constrained to permit the host and exclude every name under it). Each
 request goes on to `https://<host>` and nowhere else, whatever its `Host`
@@ -1492,11 +1508,11 @@ What it covers and what it does not:
   authorities (`GIT_SSL_CAINFO`). A client that goes direct reaches the host
   without the key. Only HTTP/1.1 requests are passed on: no WebSocket upgrade.
 - An agent or bot can use a key on its host, and the host's answer may echo
-  it (an echo service will). Agents run as the person's own user, so one that
-  sets out to can still read lasso's database or the `op` CLI itself; network secrets
-  keep keys out of the model's context and the session's environment, they are
-  not a sandbox. Anything that reaches `127.0.0.1:8380` can send requests to a
-  listed host with its key.
+  it (an echo service will); the mask then keeps it from the model. Agents run
+  as the person's own user, so one that sets out to can still read lasso's
+  database or the `op` CLI itself: this keeps keys out of models and
+  transcripts, it is not a sandbox. Anything that reaches `127.0.0.1:8380` can
+  send requests to a listed host with its key.
 - An agent or bot on another machine, on a profile with `ANTHROPIC_BASE_URL`,
   or started with `LASSO_TAP=0`, goes out directly and gets no key.
 

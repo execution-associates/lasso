@@ -1,0 +1,251 @@
+// Jobs as lasso's API answers them (packages/server/src/jobs/api.ts): jobs
+// (a Bun script, its packages, its settings) with their triggers, last runs,
+// shape and build; runs with their steps, log and children; alert rules; and
+// the requests that change them.
+import { Schema } from "effect"
+import { request } from "../api.ts"
+
+export const RunStatus = Schema.Literals([
+  "queued",
+  "running",
+  "waiting",
+  "succeeded",
+  "failed",
+  "cancelled",
+])
+export type RunStatus = typeof RunStatus.Type
+
+export const RunSummary = Schema.Struct({
+  id: Schema.String,
+  job_id: Schema.String,
+  job: Schema.String,
+  n: Schema.Number,
+  revision: Schema.Number,
+  trigger_kind: Schema.String,
+  status: RunStatus,
+  step: Schema.NullOr(Schema.String),
+  started_at: Schema.Number,
+  ended_at: Schema.NullOr(Schema.Number),
+  error: Schema.NullOr(Schema.String),
+  forked_from: Schema.NullOr(Schema.String),
+  parent_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+export type RunSummary = typeof RunSummary.Type
+
+export const TriggerKind = Schema.Literals(["schedule", "webhook", "event"])
+export type TriggerKind = typeof TriggerKind.Type
+
+export const Trigger = Schema.Struct({
+  id: Schema.String,
+  job_id: Schema.String,
+  kind: TriggerKind,
+  config: Schema.Unknown,
+  enabled: Schema.Boolean,
+  next_fire: Schema.NullOr(Schema.Number),
+  last_fired: Schema.NullOr(Schema.Number),
+})
+export type Trigger = typeof Trigger.Type
+
+export const JobSettings = Schema.Struct({
+  secrets: Schema.optionalKey(Schema.Array(Schema.String)),
+  input: Schema.optionalKey(Schema.Unknown),
+  one_at_a_time: Schema.optionalKey(Schema.Boolean),
+  timeout_seconds: Schema.optionalKey(Schema.Number),
+})
+export type JobSettings = typeof JobSettings.Type
+
+export const JobSpec = Schema.Struct({
+  code: Schema.String,
+  dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  settings: Schema.optionalKey(JobSettings),
+})
+export type JobSpec = typeof JobSpec.Type
+
+/** How a revision's packages installed (build.ts). */
+export const Build = Schema.Struct({
+  ok: Schema.Boolean,
+  at: Schema.Number,
+  error: Schema.optionalKey(Schema.String),
+  lock: Schema.optionalKey(Schema.String),
+  resolved: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+})
+export type Build = typeof Build.Type
+
+/** A step the script names, in the order it is written (shapeOf). */
+export const ShapeStep = Schema.Struct({ kind: Schema.String, name: Schema.String })
+export type ShapeStep = typeof ShapeStep.Type
+
+export const JobView = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  enabled: Schema.Boolean,
+  revision: Schema.Number,
+  spec: JobSpec,
+  owner_kind: Schema.String,
+  owner: Schema.String,
+  created_at: Schema.Number,
+  updated_at: Schema.Number,
+  triggers: Schema.Array(Trigger),
+  recent: Schema.Array(RunSummary),
+  next_fire: Schema.NullOr(Schema.Number),
+  shape: Schema.optionalKey(Schema.Array(ShapeStep)),
+  /** get_job's: the secrets it reads, the packages it imports, how its revision built. */
+  secrets: Schema.optionalKey(Schema.Array(Schema.String)),
+  imports: Schema.optionalKey(Schema.Array(Schema.String)),
+  build: Schema.optionalKey(Schema.NullOr(Build)),
+})
+export type JobView = typeof JobView.Type
+
+export const StepKind = Schema.Literals(["step", "sleep", "wait", "child"])
+export type StepKind = typeof StepKind.Type
+
+export const StepRow = Schema.Struct({
+  step: Schema.String,
+  attempt: Schema.Number,
+  kind: StepKind,
+  wake_at: Schema.NullOr(Schema.Number),
+  status: Schema.String,
+  started_at: Schema.Number,
+  ended_at: Schema.NullOr(Schema.Number),
+  output: Schema.Unknown,
+  exit_code: Schema.NullOr(Schema.Number),
+  error: Schema.NullOr(Schema.String),
+})
+export type StepRow = typeof StepRow.Type
+
+export const RunDetail = Schema.Struct({
+  run: RunSummary,
+  input: Schema.Unknown,
+  output: Schema.Unknown,
+  steps: Schema.Array(StepRow),
+  children: Schema.Array(RunSummary),
+  code: Schema.String,
+  shape: Schema.Array(ShapeStep),
+})
+export type RunDetail = typeof RunDetail.Type
+
+/** A webhook's key, answered once when it is made or rotated. */
+export const WebhookKey = Schema.Struct({ path: Schema.String, key: Schema.String })
+export type WebhookKey = typeof WebhookKey.Type
+
+export const AlertRule = Schema.Union([
+  Schema.Struct({ when: Schema.Literal("failed") }),
+  Schema.Struct({ when: Schema.Literal("no_success"), hours: Schema.Number }),
+  Schema.Struct({ when: Schema.Literal("longer_than"), minutes: Schema.Number }),
+])
+export type AlertRule = typeof AlertRule.Type
+
+export const JobAlertRule = Schema.Struct({
+  id: Schema.String,
+  job_id: Schema.NullOr(Schema.String),
+  job: Schema.NullOr(Schema.String),
+  rule: AlertRule,
+  channel_ids: Schema.Array(Schema.Number),
+  fired_at: Schema.NullOr(Schema.Number),
+})
+export type JobAlertRule = typeof JobAlertRule.Type
+
+export const AlertChannel = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  kind: Schema.String,
+  enabled: Schema.Boolean,
+})
+export type AlertChannel = typeof AlertChannel.Type
+
+export type Got<A> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly reason: string; readonly status: number }
+
+const nonsense = "lasso's answer made no sense"
+
+const read =
+  <A>(schema: Schema.Codec<A, unknown>) =>
+  async (method: string, path: string, body?: unknown): Promise<Got<A>> => {
+    const answer = await request(method, path, body)
+    if (!answer.ok) return answer
+    try {
+      return { ok: true, value: Schema.decodeUnknownSync(schema)(answer.body) }
+    } catch {
+      return { ok: false, reason: nonsense, status: 0 }
+    }
+  }
+
+const at = (name: string) => `/api/jobs/${encodeURIComponent(name)}`
+const runAt = (id: string) => `/api/runs/${encodeURIComponent(id)}`
+
+const Jobs = Schema.Struct({ jobs: Schema.Array(JobView) })
+const OneJob = Schema.Struct({ job: JobView })
+const Runs = Schema.Struct({ runs: Schema.Array(RunSummary) })
+const OneRun = Schema.Struct({ run: RunSummary })
+const Log = Schema.Struct({ log: Schema.String })
+const Made = Schema.Struct({ trigger: Trigger, webhook: Schema.optionalKey(WebhookKey) })
+const Rotated = Schema.Struct({ webhook: WebhookKey })
+const Rules = Schema.Struct({ rules: Schema.Array(JobAlertRule) })
+const Channels = Schema.Struct({ channels: Schema.Array(AlertChannel) })
+const Secrets = Schema.Struct({ secrets: Schema.Array(Schema.Struct({ name: Schema.String })) })
+const Anything = Schema.Unknown
+
+export const listJobs = () => read(Jobs)("GET", "/api/jobs")
+export const getJob = (name: string) => read(OneJob)("GET", at(name))
+
+/** What a job is made or changed with: its script, packages and settings directly. */
+export interface JobChange {
+  readonly name?: string
+  readonly description?: string
+  readonly enabled?: boolean
+  readonly code?: string
+  readonly dependencies?: Readonly<Record<string, string>>
+  readonly settings?: JobSettings
+}
+export const createJob = (body: JobChange & { readonly name: string }) =>
+  read(OneJob)("POST", "/api/jobs", body)
+export const updateJob = (name: string, body: JobChange) => read(OneJob)("PATCH", at(name), body)
+export const deleteJob = (name: string) => read(Anything)("DELETE", at(name))
+export const runJob = (name: string, input?: unknown) =>
+  read(OneRun)("POST", `${at(name)}/runs`, input === undefined ? {} : { input })
+
+export const listRuns = (filter: {
+  readonly live?: boolean
+  readonly job?: string
+  readonly status?: RunStatus
+  readonly since?: number
+  readonly limit?: number
+}) => {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(filter)) {
+    if (value !== undefined) query.set(key, String(value))
+  }
+  const text = query.toString()
+  return read(Runs)("GET", `/api/runs${text === "" ? "" : `?${text}`}`)
+}
+export const getRun = (id: string) => read(RunDetail)("GET", runAt(id))
+/** A run's log: every part in order, or one. */
+export const readRunLog = (id: string, part?: number) =>
+  read(Log)("GET", `${runAt(id)}/log${part === undefined ? "" : `?part=${part}`}`)
+export const cancelRun = (id: string) => read(OneRun)("POST", `${runAt(id)}/cancel`, {})
+export const retryRun = (id: string, fromStep?: string) =>
+  read(OneRun)("POST", `${runAt(id)}/retry`, fromStep === undefined ? {} : { from_step: fromStep })
+export const sendRunEvent = (id: string, topic: string, value: unknown) =>
+  read(Anything)("POST", `${runAt(id)}/events`, { topic, value })
+
+export const addTrigger = (name: string, kind: TriggerKind, config: unknown) =>
+  read(Made)("POST", `${at(name)}/triggers`, { kind, config })
+export const updateTrigger = (id: string, body: Record<string, unknown>) =>
+  read(Anything)("PATCH", `/api/triggers/${encodeURIComponent(id)}`, body)
+export const removeTrigger = (id: string) =>
+  read(Anything)("DELETE", `/api/triggers/${encodeURIComponent(id)}`)
+export const rotateWebhook = (id: string) =>
+  read(Rotated)("POST", `/api/triggers/${encodeURIComponent(id)}/rotate`, {})
+
+export const listAlertRules = () => read(Rules)("GET", "/api/job-alerts")
+export const addAlertRule = (body: {
+  readonly job?: string
+  readonly rule: AlertRule
+  readonly channel_ids: ReadonlyArray<number>
+}) => read(Anything)("POST", "/api/job-alerts", body)
+export const removeAlertRule = (id: string) =>
+  read(Anything)("DELETE", `/api/job-alerts/${encodeURIComponent(id)}`)
+export const listAlertChannels = () => read(Channels)("GET", "/api/alerts/channels")
+export const listSecretNames = () => read(Secrets)("GET", "/api/secrets")

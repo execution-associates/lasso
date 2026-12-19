@@ -27,7 +27,7 @@ describe("Settings › the tab strip", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Strip, { start: "agents" })
       s.expect(HtmlLocator.role("tablist", { name: "Settings sections" })).toHaveText(
-        "AppearanceModelsAgentsMachinesBrowsersMCP gatewayNotificationsCalendarCloudflareServer",
+        "AppearanceModelsAgentsMachinesBrowsersMCP gatewayNotificationsCalendarCloudflareSecretsServer",
       )
       s.expect(tab("Agents"))
         .toHaveAttribute("aria-selected", "true")
