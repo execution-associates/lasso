@@ -1,10 +1,9 @@
-import { Command, Component, Router, Subscription, UiSchema } from "@effect/ui"
+import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
-import { AppRoute, href, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
+import { href, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
-import { Badge } from "../ui/Badge.ts"
 import { ButtonLink } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
@@ -24,7 +23,6 @@ export const JobsIndexMessage = UiSchema.TaggedEnum({
   Searched: { text: Schema.String },
   PickedState: { state: StateFilter },
   PickedTrigger: { trigger: TriggerFilter },
-  PressedKey: { key: Schema.String },
 })
 type JobsIndexMessage = typeof JobsIndexMessage.Type
 
@@ -37,28 +35,11 @@ const LoadJobs = Command.make("jobs/LoadJobs", {}, () =>
   }),
 )
 
-const FocusSearch = Command.make("jobs/FocusSearch", {}, () =>
-  Effect.sync(() => {
-    globalThis.document?.querySelector<HTMLInputElement>(".jobs-search")?.focus()
-    return Component.noop
-  }),
-)
-
-const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
-
-/** Whether a key press is the page's own: not typed into a field, no modifier. */
-const pageKey = (event: KeyboardEvent): boolean => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return false
-  const target = event.target as HTMLElement | null
-  const tag = target?.tagName ?? ""
-  return !(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable)
-}
-
 const Tab = Schema.Literals(["jobs", "runs"])
 
 /**
  * Jobs: every job as a card, those needing a look first; and every run.
- * A card opens its job; the last card starts a new one from a starter.
+ * A card opens its job; New job, in the bar, starts one from a starter.
  */
 export const JobsIndex = Html.component({
   name: "JobsIndex",
@@ -82,23 +63,12 @@ export const JobsIndex = Html.component({
     Searched: ($, { text }) => $.evolve({ text }),
     PickedState: ($, { state }) => $.evolve({ state }),
     PickedTrigger: ($, { trigger }) => $.evolve({ trigger }),
-    PressedKey: ($, { key }) =>
-      key === "/" ? $.run(FocusSearch.make()) : key === "n" ? $.run(go(jobNewRoute())) : $,
   },
   subscriptions: () => [
     Subscription.make("jobs-index", "3 seconds", (every) =>
       Stream.tick(every).pipe(
         Stream.drop(1),
         Stream.map(() => JobsIndexMessage.Ticked()),
-      ),
-    ),
-    Subscription.make("jobs-keys", "on", () =>
-      Stream.fromEventListener<KeyboardEvent>(globalThis.document, "keydown").pipe(
-        Stream.filter((event) => pageKey(event) && (event.key === "/" || event.key === "n")),
-        Stream.map((event) => {
-          event.preventDefault()
-          return JobsIndexMessage.PressedKey({ key: event.key })
-        }),
       ),
     ),
   ],
@@ -190,7 +160,7 @@ export const JobsIndex = Html.component({
           .class(fieldClass("jobs-search max-w-field flex-auto"))
           .attr("type", "search")
           .attr("aria-label", "Search jobs")
-          .attr("placeholder", "Search…  /")
+          .attr("placeholder", "Search…")
           .value(model.text)
           .on("input", ({ value }) => JobsIndexMessage.Searched({ text: value })),
         Segmented(h, {
@@ -285,12 +255,6 @@ export const JobsIndex = Html.component({
               key: "all-runs",
               props: { job: null, now, jobs: (jobs ?? []).map((one) => one.name) },
             }),
-        tab === "jobs" &&
-          jobs !== null &&
-          jobs.length > 0 &&
-          h.p
-            .class("text-11 text-muted")
-            .children(Badge(h, "/", "neutral"), " search · ", Badge(h, "n", "neutral"), " new job"),
       ),
     )
   },
