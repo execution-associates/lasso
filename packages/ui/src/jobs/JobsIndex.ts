@@ -2,7 +2,7 @@ import { Command, Component, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
-import { AppRoute, href, jobNewRoute, jobRoute, jobsRoute, type JobStarter } from "../routes.ts"
+import { AppRoute, href, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
 import { ButtonLink } from "../ui/Button.ts"
@@ -12,14 +12,7 @@ import { Segmented } from "../ui/Segmented.ts"
 import { JobView, listJobs } from "./client.ts"
 import { bodyClass, Health, pageClass, Problem } from "./parts.ts"
 import { RunsList } from "./RunsList.ts"
-import {
-  type CardFilter,
-  cardMatches,
-  cardState,
-  sortCards,
-  starters,
-  triggerLine,
-} from "./spec.ts"
+import { type CardFilter, cardMatches, cardState, sortCards, triggerLine } from "./spec.ts"
 
 const StateFilter = Schema.Literals(["any", "attention", "running", "off"])
 const TriggerFilter = Schema.Literals(["any", "schedule", "webhook", "event", "hand"])
@@ -191,25 +184,6 @@ export const JobsIndex = Html.component({
         )
     }
 
-    // As tall as the cards beside it, never taller: the starters are on the page it opens.
-    const newCard = () =>
-      h.a
-        .key("new")
-        .class(
-          "job-card-new flex min-w-0 flex-col justify-center gap-1 rounded-surface border border-dashed border-faint px-4 py-3 no-underline hover:border-line hover:bg-hover",
-        )
-        .attr("href", href(jobNewRoute()))
-        .children(
-          h.span.class("text-14 font-medium text-strong").children("+ New job"),
-          h.span
-            .class("truncate-1 text-12 text-muted")
-            .children(
-              (Object.keys(starters) as Array<JobStarter>)
-                .map((one) => starters[one].label)
-                .join(" · "),
-            ),
-        )
-
     const filters = () =>
       h.div.class("jobs-filters flex flex-wrap items-center gap-2").children(
         h.input
@@ -278,9 +252,7 @@ export const JobsIndex = Html.component({
           filtered &&
             shown.length === 0 &&
             h.p.class("text-13 text-muted").children("No jobs like that."),
-          h.div
-            .class("job-cards grid grid-cols-cards gap-3")
-            .children(...shown.map(card), !filtered && newCard()),
+          h.div.class("job-cards grid grid-cols-cards gap-3").children(...shown.map(card)),
         )
     }
 
