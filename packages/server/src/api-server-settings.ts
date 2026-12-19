@@ -5,7 +5,7 @@
 import { Schema } from "effect"
 import { action, ActionError, apiSegments, type LassoAction, matchAction } from "./actions.ts"
 import { AccessError } from "./cloudflare.ts"
-import { removeSecretTool, setSecretTool } from "./api-agent-secrets.ts"
+import { importSecretsTool, removeSecretTool, setSecretTool } from "./api-agent-secrets.ts"
 import { exportPlanDocsTool } from "./plan-export.ts"
 import { SettingError, serverSettings } from "./server-settings.ts"
 
@@ -33,6 +33,7 @@ const localOnlyTools = new Set([
   connectAccessTool,
   setSecretTool,
   removeSecretTool,
+  importSecretsTool,
   exportPlanDocsTool,
 ])
 

@@ -21,7 +21,15 @@ import type { Db } from "@lasso/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import { envNameRule } from "./fnox.ts"
 import { ruleProblem } from "./network-secrets.ts"
-import { readSecret, resolveRef, SecretError, writeSecret } from "./secrets.ts"
+import {
+  fieldPaths,
+  readOnePasswordItem,
+  readSecret,
+  resolveRef,
+  SecretError,
+  writeSecret,
+  type OnePasswordItem,
+} from "./secrets.ts"
 
 export class AgentSecretError extends Error {
   constructor(
@@ -151,6 +159,11 @@ export class AgentSecrets {
     private readonly ttlMs = 3600_000,
     /** Absent only in tests that look at the table itself. */
     private readonly sealer?: Seal,
+    /** A whole 1Password item, for the references to it read together. */
+    private readonly readItem: (
+      vault: string,
+      item: string,
+    ) => Promise<OnePasswordItem> = readOnePasswordItem,
   ) {}
 
   async list(): Promise<ReadonlyArray<AgentSecretView>> {
@@ -294,6 +307,15 @@ export class AgentSecrets {
     const values: Record<string, string> = {}
     const missing: Record<string, string> = {}
     const { entries } = await readKept(this.db)
+    const wanted = new Set(names)
+    // A fresh read asks for each reference itself, past every cache.
+    if (!fresh) {
+      await this.readTogether(
+        entries.flatMap((one) =>
+          wanted.has(one.name) && one.onePassword ? [one.onePassword] : [],
+        ),
+      )
+    }
     await Promise.all(
       [...new Set(names)].map(async (name) => {
         const entry = entries.find((one) => one.name === name)
@@ -337,6 +359,110 @@ export class AgentSecrets {
     } catch {
       return { problem: `${name} is sealed with a key lasso no longer has` }
     }
+  }
+
+  /**
+   * The references not cached, read an item at a time where two or more name
+   * one item: each item's fields go into the cache, and what this could not
+   * read is left to `op read`, one reference at a time, as before.
+   */
+  private async readTogether(references: ReadonlyArray<string>): Promise<void> {
+    const byItem = new Map<string, { vault: string; item: string; refs: Array<[string, string]> }>()
+    for (const reference of new Set(references)) {
+      const hit = this.cache.get(reference)
+      if (hit && this.now() - hit.at < this.ttlMs) continue
+      const parts = /^op:\/\/([^/]+)\/([^/]+)\/([^?]+)$/.exec(reference)
+      if (!parts) continue
+      const [, vault, item, path] = parts as unknown as [string, string, string, string]
+      const key = `${vault}/${item}`
+      const group = byItem.get(key) ?? { vault, item, refs: [] }
+      group.refs.push([reference, path])
+      byItem.set(key, group)
+    }
+    await Promise.all(
+      [...byItem.values()]
+        .filter((group) => group.refs.length > 1)
+        .map(async (group) => {
+          let paths: ReadonlyMap<string, string>
+          try {
+            paths = fieldPaths(await this.readItem(group.vault, group.item))
+          } catch {
+            return
+          }
+          const at = this.now()
+          for (const [reference, path] of group.refs) {
+            const value = paths.get(path)
+            if (value === undefined) continue
+            this.cache.set(reference, { value, at })
+            this.problems.delete(reference)
+          }
+        }),
+    )
+  }
+
+  /**
+   * References to every field of one 1Password item, added in one change:
+   * each named for its field's label, which must read as an environment
+   * variable's (with `prefix` before it). A name already kept is left as it
+   * is. Values stay in 1Password; lasso reads them as it reads any reference.
+   */
+  async importItem(
+    vault: string,
+    item: string,
+    prefix = "",
+  ): Promise<{
+    added: ReadonlyArray<string>
+    skipped: ReadonlyArray<{ field: string; why: string }>
+  }> {
+    let found: OnePasswordItem
+    try {
+      found = await this.readItem(vault, item)
+    } catch (error) {
+      throw new AgentSecretError(
+        error instanceof SecretError
+          ? error.message
+          : `1Password could not read op://${vault}/${item}`,
+        502,
+      )
+    }
+    // Counted as fieldPaths counts them: a label another field's id also is names two fields.
+    const labels = new Map<string, number>()
+    for (const field of found.fields) {
+      labels.set(field.label, (labels.get(field.label) ?? 0) + 1)
+      if (field.id !== field.label) labels.set(field.id, (labels.get(field.id) ?? 0) + 1)
+    }
+    return this.db.tx(async () => {
+      await lockKept(this.db)
+      const { entries } = await readKept(this.db)
+      const taken = new Set(entries.map((one) => one.name))
+      const added: AgentSecretEntry[] = []
+      const skipped: Array<{ field: string; why: string }> = []
+      const at = new Date(this.now()).toISOString()
+      for (const field of found.fields) {
+        const name = `${prefix}${field.label}`
+        if (typeof field.value !== "string" || field.value === "") {
+          skipped.push({ field: field.label, why: "it is empty" })
+        } else if (field.label === "notesPlain") {
+          skipped.push({ field: field.label, why: "it is the item's notes" })
+        } else if (!envNameRule.test(name)) {
+          skipped.push({ field: field.label, why: `${name} is not an environment variable's name` })
+        } else if (taken.has(name)) {
+          skipped.push({ field: field.label, why: `${name} is kept already` })
+        } else {
+          // A label only one field has, else the field's id: a reference must name one field.
+          const path = labels.get(field.label) === 1 ? field.label : field.id
+          const onePassword = `op://${found.vault.id}/${found.id}/${path}`
+          if (!opReference.test(onePassword)) {
+            skipped.push({ field: field.label, why: "its label cannot be written in a reference" })
+            continue
+          }
+          taken.add(name)
+          added.push({ name, note: `from 1Password: ${found.title}`, onePassword, updatedAt: at })
+        }
+      }
+      if (added.length > 0) await writeKept(this.db, [...entries, ...added])
+      return { added: added.map((one) => one.name), skipped }
+    })
   }
 
   private async fromOnePassword(reference: string, fresh: boolean): Promise<Read> {
