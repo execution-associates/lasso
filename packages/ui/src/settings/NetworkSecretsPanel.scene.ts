@@ -23,7 +23,7 @@ const rule = {
 const none = { rules: [], tap: { up: true, hosts: [] } }
 const one = { rules: [rule], tap: { up: true, hosts: ["api.example.com"] } }
 
-describe("Settings › Server › Network secrets", () => {
+describe("Settings › Secrets › Network secrets", () => {
   it.effect("adds a rule with its secret, which the list shows only as saved", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(NetworkSecretsPanel, {})

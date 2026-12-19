@@ -52,7 +52,9 @@ const denied = (name: string) =>
     {
       error: name.includes("network_secret")
         ? "the network secrets change only from this machine"
-        : "the Access settings change only from this machine",
+        : name.endsWith("_secret")
+          ? "the secrets for agents change only from this machine"
+          : "the Access settings change only from this machine",
     },
     { status: 403 },
   )

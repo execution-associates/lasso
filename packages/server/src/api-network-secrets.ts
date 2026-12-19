@@ -1,4 +1,4 @@
-// Network secrets (network-secrets.ts) as actions: Settings › Server's
+// Network secrets (network-secrets.ts) as actions: Settings › Secrets'
 // allow-list of hosts whose requests lasso's tap gives a credential. A rule
 // decides which host receives a secret, so, like the Access settings, it
 // changes only on the local listener (main.ts, api-server-settings.ts):
@@ -46,7 +46,7 @@ export function networkSecretActions(deps: NetworkSecretDeps): ReadonlyArray<Las
     action({
       name: "get_network_secrets",
       description:
-        "The network secrets (Settings › Server): hosts whose requests lasso's tap gives a credential, so an agent or bot calls the API without holding its key. Each rule's id, host, header and template (`{secret}` where the secret goes), whether a secret is saved (secretSet) and, when lasso could not read it, why (problem); the secret itself is never returned. Also whether the tap is up and the hosts it decrypts now.",
+        "The network secrets (Settings › Secrets): hosts whose requests lasso's tap gives a credential, so an agent or bot calls the API without holding its key. Each rule's id, host, header and template (`{secret}` where the secret goes), whether a secret is saved (secretSet) and, when lasso could not read it, why (problem); the secret itself is never returned. Also whether the tap is up and the hosts it decrypts now.",
       method: "GET",
       path: networkSecretsPath,
       run: answer,

@@ -665,6 +665,16 @@ five-minute intervals during editing and the last editor leaving.
 `blocksOf(event.fragment)` synchronously. `source` identifies the sending
 socket for echo suppression. Agent authorship is metadata and grants no access.
 
+## Secrets for agents
+
+Lasso is where agents' and scripts' keys live: each one is typed into lasso once and read back from it (`agent-secrets.ts`, `secret-cli.ts`).
+
+- A secret has a name (`RUNPOD_API_KEY`), an optional note, and its value, kept in the `secrets` table as `agent-secret:<NAME>`; the list of names and notes lives in kv `agent_secrets`.
+- Optionally, the value can be an `op://vault/item/field` reference instead, and lasso reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. Nothing else is a reference: `env:` and the like are kept as typed.
+- `list_secrets`, `set_secret` and `remove_secret` are actions, so Settings › Secrets › Secrets for agents, the API and MCP all have them. None returns a value. Setting and removing are local-only, like the other secret-changing tools.
+- `lasso secret get NAME` and `lasso secret exec [NAME | VAR=NAME]... -- cmd` read values through `POST /api/secrets/values`. That route answers only on the local listener and is not an action, so a value never lands in an MCP transcript.
+- `lasso secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
+
 ## Scheduled commands
 
 On the admin `/mcp` endpoint, call `schedule_command` with one of these argument sets.
@@ -1415,7 +1425,7 @@ are never changed.
 
 An agent or bot calls a third-party API without the key reaching its model,
 its environment or its transcript: the tap adds the key to each request on its
-way out. Settings › Server › Network secrets (`get_network_secrets`,
+way out. Settings › Secrets › Network secrets (`get_network_secrets`,
 `set_network_secret`, `remove_network_secret`; `/api/network-secrets`) keeps
 the rules. A rule is one exact host name (no wildcard, address, port or
 `api.anthropic.com`), a header (`Authorization`, `x-api-key`; never one of the
