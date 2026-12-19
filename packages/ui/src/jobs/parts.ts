@@ -29,12 +29,18 @@ export const RunLine = <M>(
   h: Html.H<M>,
   run: RunSummary,
   now: number,
-  options: { readonly showJob?: boolean; readonly actions?: View.Children<M, never> } = {},
+  options: {
+    readonly showJob?: boolean
+    readonly actions?: View.Children<M, never>
+    /** Inside a row that has its own padding and divider (a selectable one). */
+    readonly bare?: boolean
+  } = {},
 ) =>
   h.div
     .key(run.id)
     .class(
-      "run-line flex min-h-row items-center gap-3 border-b border-line px-panel py-2 last:border-b-0",
+      "run-line flex min-w-0 items-center gap-3",
+      !options.bare && "min-h-row border-b border-line px-panel py-2 last:border-b-0",
     )
     .children(
       RunState(h, run.status),
@@ -70,34 +76,54 @@ export const RunLine = <M>(
         : false,
     )
 
-/** The last five runs as bars, oldest first: green, red, amber, or the muted line. */
-export const Health = <M>(h: Html.H<M>, runs: ReadonlyArray<RunSummary>) =>
-  h.span
+/**
+ * The last five runs as bars, oldest first: green, red, amber, or muted; a
+ * slot no run has filled yet is a low tick, so one run reads as history.
+ */
+export const Health = <M>(
+  h: Html.H<M>,
+  runs: ReadonlyArray<RunSummary>,
+  /** Each bar opens its run; not inside a link of its own (a card). */
+  links = true,
+) => {
+  const shown = [...runs].slice(0, 5).reverse()
+  const bar = (run: RunSummary) =>
+    cx(
+      "block w-1 rounded-none",
+      run.status === "succeeded"
+        ? "h-4 bg-good"
+        : run.status === "failed"
+          ? "h-4 bg-bad"
+          : run.status === "waiting"
+            ? "h-3 bg-warn"
+            : run.status === "cancelled"
+              ? "h-2 bg-faint"
+              : "h-3 bg-working",
+    )
+  return h.span
     .class("job-health inline-flex h-4 flex-none items-end gap-px")
     .attr("aria-label", `Last runs: ${runs.map((one) => one.status).join(", ") || "none"}`)
     .children(
-      [...runs]
-        .slice(0, 5)
-        .reverse()
-        .map((run) =>
-          h.a
-            .key(run.id)
-            .class(
-              "block w-1 rounded-none",
-              run.status === "succeeded"
-                ? "h-4 bg-good"
-                : run.status === "failed"
-                  ? "h-4 bg-bad"
-                  : run.status === "waiting"
-                    ? "h-3 bg-warn"
-                    : run.status === "cancelled"
-                      ? "h-2 bg-faint"
-                      : "h-3 bg-working",
-            )
-            .attr("href", href(runRoute(run.id)))
-            .attr("title", `#${run.n} ${statusWords[run.status]}`),
-        ),
+      ...Array.from({ length: 5 - shown.length }, (_, index) =>
+        h.span
+          .key(`empty-${index}`)
+          .class("block h-1 w-1 rounded-none bg-line")
+          .attr("aria-hidden", "true"),
+      ),
+      ...shown.map((run) =>
+        links
+          ? h.a
+              .key(run.id)
+              .class(bar(run))
+              .attr("href", href(runRoute(run.id)))
+              .attr("title", `#${run.n} ${statusWords[run.status]}`)
+          : h.span
+              .key(run.id)
+              .class(bar(run))
+              .attr("title", `#${run.n} ${statusWords[run.status]}`),
+      ),
     )
+}
 
 /** A job's name as a link to its page. */
 export const JobLink = <M>(h: Html.H<M>, name: string, extra?: string) =>

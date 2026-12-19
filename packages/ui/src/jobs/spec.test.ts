@@ -112,6 +112,21 @@ describe("a job's shape", () => {
     ) as never as [[{ tries: number; status: string }]]
     expect(node).toMatchObject({ tries: 3, status: "succeeded" })
   })
+
+  test("draws what a run did that the script does not name, in the order it ran", () => {
+    // bot(input.bot, …): no literal name for the shape, but the run had the step.
+    const columns = shapeColumns(
+      [{ kind: "step", name: "report" }],
+      [step("bot stub", 0, 10, { status: "failed" }), step("report", 20, 30)],
+    )
+    expect(columns.map((column) => column.map((one) => `${one.kind}:${one.name}`))).toEqual([
+      ["bot:stub"],
+      ["step:report"],
+    ])
+    expect(shapeColumns([], [step("fetch", 0, 5)]).map((c) => c.map((one) => one.name))).toEqual([
+      ["fetch"],
+    ])
+  })
 })
 
 describe("a card", () => {

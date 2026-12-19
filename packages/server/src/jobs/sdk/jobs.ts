@@ -121,6 +121,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
     // Every branch has finished or stopped to wait: the script stops here.
     if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
   }
+  /** Lasso's own refusal: said as lasso said it, and not tried again. */
+  class Refused extends Error {}
   const call = async <T>(op: string, body: Record<string, unknown>): Promise<T> => {
     for (let tries = 0; ; tries++) {
       try {
@@ -130,10 +132,16 @@ export async function __start(definition: JobDefinition): Promise<never> {
           body: JSON.stringify({ run: runId, ...body }),
         })
         const text = await answer.text()
-        if (!answer.ok) throw new Error(`lasso answered ${answer.status}: ${text}`)
-        return JSON.parse(text) as T
+        if (answer.ok) return JSON.parse(text) as T
+        let said = text
+        try {
+          said = (JSON.parse(text) as { error?: string }).error ?? text
+        } catch {}
+        // Only lasso being away (a restart) is worth another try.
+        if (answer.status < 502 || answer.status > 504) throw new Refused(said)
+        throw new Error(said)
       } catch (error) {
-        if (tries >= 4) throw error
+        if (error instanceof Refused || tries >= 4) throw error
         await Bun.sleep(250 * 2 ** tries)
       }
     }
@@ -203,7 +211,13 @@ export async function __start(definition: JobDefinition): Promise<never> {
           return output
         } catch (error) {
           if (error instanceof Suspended) throw error
-          const message = error instanceof Error ? (error.stack ?? error.message) : String(error)
+          // A refusal of lasso's needs no stack: it points into this file, not the script.
+          const message =
+            error instanceof Refused
+              ? error.message
+              : error instanceof Error
+                ? (error.stack ?? error.message)
+                : String(error)
           const last = attempt - begun.attempt + 1 >= most
           await call("step/end", { key, attempt, ok: false, error: message, final: last })
           if (last) throw error

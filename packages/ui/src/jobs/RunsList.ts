@@ -260,8 +260,10 @@ export const RunsList = Html.component({
         )
 
     const most = Math.max(1, ...stats.hours.map((one) => one.runs))
-    const spark = h.div
-      .class("runs-spark flex h-spark items-end gap-px")
+    // Each hour a bar, an hour with no run a low tick, framed as the tiles are,
+    // with its ends named, so a single busy hour reads as one bar of a day.
+    const bars = h.div
+      .class("runs-spark flex h-spark items-end gap-1")
       .attr("aria-label", `Runs per hour over the last day, ${stats.total} in all`)
       .children(
         stats.hours.map((hour, index) =>
@@ -271,7 +273,9 @@ export const RunsList = Html.component({
               "flex flex-1 flex-col justify-end overflow-hidden rounded-none",
               hour.runs > 0 ? "bg-working" : "bg-line",
             )
-            .style({ height: `${hour.runs === 0 ? 6 : Math.max(12, (hour.runs / most) * 100)}%` })
+            .style({
+              height: hour.runs === 0 ? "2px" : `${Math.max(15, (hour.runs / most) * 100)}%`,
+            })
             .children(
               hour.failed > 0 &&
                 h.span
@@ -283,6 +287,26 @@ export const RunsList = Html.component({
               `${24 - index}h ago: ${hour.runs} run${hour.runs === 1 ? "" : "s"}${hour.failed > 0 ? `, ${hour.failed} failed` : ""}`,
             ),
         ),
+      )
+
+    const spark = h.div
+      .class("runs-chart flex flex-col gap-2 rounded-surface border border-line bg-plate px-4 py-3")
+      .children(
+        h.div
+          .class("flex items-baseline justify-between gap-3")
+          .children(
+            h.span
+              .class("font-label text-11 font-bold uppercase tracking-label text-muted")
+              .children("Runs per hour"),
+            h.span
+              .class("text-11 text-muted")
+              .children(stats.total === 0 ? "none in the last day" : "red: failed"),
+          ),
+        bars,
+        h.div
+          .class("flex justify-between text-11 text-muted")
+          .attr("aria-hidden", "true")
+          .children(h.span.children("24h ago"), h.span.children("12h"), h.span.children("now")),
       )
 
     const delta = stats.failed - stats.failedBefore
@@ -411,9 +435,12 @@ export const RunsList = Html.component({
       return [
         h.div
           .key(run.id)
-          .class("runs-row flex min-w-0 items-center", model.open === run.id && "bg-here")
+          .class(
+            "runs-row flex min-h-row min-w-0 items-center gap-3 border-b border-line px-panel py-2",
+            model.open === run.id && "bg-here",
+          )
           .children(
-            h.label.class("flex flex-none items-center pl-panel").children(
+            h.label.class("flex flex-none items-center").children(
               h.input
                 .attr("type", "checkbox")
                 .attr("aria-label", `Select ${run.job} #${run.n}`)
@@ -422,6 +449,7 @@ export const RunsList = Html.component({
             ),
             h.div.class("min-w-0 flex-1").children(
               RunLine(h, run, now, {
+                bare: true,
                 showJob: job === null,
                 actions: [
                   Button(h, {

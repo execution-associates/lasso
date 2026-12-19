@@ -171,8 +171,27 @@ export const shapeColumns = (
       to: row ? (row.ended_at ?? Number.MAX_SAFE_INTEGER) : null,
     })
   }
+  // What the run did that the script does not name in so many words (a name
+  // made at run time, a step in a loop) is drawn too; once a run has gone, its
+  // steps go in the order they started, those it never reached after them.
+  for (const [key, row] of tries) {
+    if (seen.has(key)) continue
+    const named = /^(bot|agent|run|sleep|waitFor) (.+)$/.exec(key)
+    nodes.push({
+      key,
+      kind: named ? named[1]! : "step",
+      name: named ? named[2]! : key,
+      status: row.status,
+      took: row.ended_at !== null ? row.ended_at - row.started_at : null,
+      tries: row.tries,
+      from: row.started_at,
+      to: row.ended_at ?? Number.MAX_SAFE_INTEGER,
+    })
+  }
+  const ran = nodes.filter((one) => one.from !== null).sort((a, b) => a.from! - b.from!)
+  const ordered = [...ran, ...nodes.filter((one) => one.from === null)]
   const columns: Array<Array<(typeof nodes)[number]>> = []
-  for (const node of nodes) {
+  for (const node of ordered) {
     const last = columns.at(-1)
     const overlaps =
       last !== undefined &&

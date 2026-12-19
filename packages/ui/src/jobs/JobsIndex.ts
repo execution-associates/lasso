@@ -156,11 +156,11 @@ export const JobsIndex = Html.component({
           h.p
             .class("truncate-1 text-12 text-muted")
             .children(
-              job.description === ""
-                ? steps === 0
-                  ? "A script"
-                  : `${steps} step${steps === 1 ? "" : "s"}`
-                : job.description,
+              job.description !== ""
+                ? job.description
+                : steps === 0
+                  ? "No steps named yet"
+                  : (job.shape ?? []).map((one) => one.name).join(" → "),
             ),
           h.div.class("flex min-w-0 flex-col gap-1 text-12 text-ink").children(
             job.triggers.length === 0
@@ -175,7 +175,7 @@ export const JobsIndex = Html.component({
               h.span.class("text-muted").children(`+${job.triggers.length - 2} more`),
           ),
           h.div.class("mt-auto flex min-w-0 items-center gap-3 pt-1").children(
-            Health(h, job.recent),
+            Health(h, job.recent, false),
             h.span
               .class(
                 "min-w-0 flex-1 truncate-1 text-12",
@@ -191,27 +191,23 @@ export const JobsIndex = Html.component({
         )
     }
 
+    // As tall as the cards beside it, never taller: the starters are on the page it opens.
     const newCard = () =>
-      h.div
+      h.a
         .key("new")
         .class(
-          "job-card-new flex min-w-0 flex-col gap-1 rounded-surface border border-dashed border-faint px-3 py-3",
+          "job-card-new flex min-w-0 flex-col justify-center gap-1 rounded-surface border border-dashed border-faint px-4 py-3 no-underline hover:border-line hover:bg-hover",
         )
+        .attr("href", href(jobNewRoute()))
         .children(
-          h.span.class("px-1 pb-1 text-13 font-medium text-strong").children("New job"),
-          ...(Object.keys(starters) as Array<JobStarter>).map((one) =>
-            h.a
-              .key(one)
-              .class(
-                "job-starter flex min-w-0 flex-col rounded-control px-1 py-1 no-underline hover:bg-hover",
-              )
-              .attr("href", href(jobNewRoute(one)))
-              .attr("data-starter", one)
-              .children(
-                h.span.class("text-13 text-ink").children(starters[one].label),
-                h.span.class("truncate-1 text-11 text-muted").children(starters[one].blurb),
-              ),
-          ),
+          h.span.class("text-14 font-medium text-strong").children("+ New job"),
+          h.span
+            .class("truncate-1 text-12 text-muted")
+            .children(
+              (Object.keys(starters) as Array<JobStarter>)
+                .map((one) => starters[one].label)
+                .join(" · "),
+            ),
         )
 
     const filters = () =>

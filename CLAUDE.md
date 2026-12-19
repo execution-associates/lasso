@@ -33,7 +33,7 @@ A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Rele
 
 ## Security
 
-- Never bind 0.0.0.0. The listeners are loopback: local (trusted), Access (every request needs a verified Cloudflare Access assertion), and bots (a bot's own token).
+- Never bind 0.0.0.0. The listeners are loopback: local (trusted), Access (every request needs a verified Cloudflare Access assertion, but `POST /hooks/jobs/trg_…`, a job's webhook, which Cloudflare Access bypasses and its own hashed key admits: `jobHookPath`, listener-entry.ts), and bots (a bot's own token).
 - The file and terminal routes act as the running user on any machine herdr-core reaches. They sit behind `/api`'s door and stay there.
 - Lasso's settings live in its database (Settings › Server, `server-settings.ts`); only where a process listens and which state it opens stay in its environment (`/etc/lasso.env`), except the Access listener's port, which is a setting a dev server never opens (`access-listener.ts`). The Access settings change only on the local listener: never through Access, never a tool there.
 - A secret is a reference (`op://…`, `env:NAME`), or one typed into Settings, kept in the database's `secrets` table (`secrets.ts`). Only the code that uses a secret reads it; it is never put in another table, written to a log, or returned by an API. The one exception is `/api/secrets/values`, the secrets for agents and jobs (`agent-secrets.ts`): a kept value or an `op://` reference, never `env:`, sealed in the database, served on the local listener only, never as a tool, to `lasso secret` holding a token lasso minted (an agent it started, or the person's shell), each read logged with its reader; a bot gets no token.

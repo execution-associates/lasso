@@ -54,7 +54,7 @@ import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } f
 import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
-import { listenerEntry } from "./listener-entry.ts"
+import { jobHookPath, listenerEntry } from "./listener-entry.ts"
 import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
@@ -1750,13 +1750,24 @@ function routesFor(role: Role) {
       routes.push(
         route(`${prefix}/*`, (entry) => {
           // A job's webhook (jobs/), beside chat's own: its triggers' ids say which.
-          const hook = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/.exec(entry.url.pathname)
+          const hook = jobHookPath.exec(entry.url.pathname)
           if (hook)
             return serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
           return chat.serveBot(entry.request, entry.url) ?? fallback(entry)
         }),
       )
     }
+  }
+  if (role === "access") {
+    // A job's webhook, reached through Cloudflare Access's bypass (listener-entry.ts).
+    routes.push(
+      route("/hooks/jobs/*", (entry) => {
+        const hook = jobHookPath.exec(entry.url.pathname)
+        return hook
+          ? serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          : new Response("not found", { status: 404 })
+      }),
+    )
   }
   if (role === "bots") return httpHandler(routes)
 

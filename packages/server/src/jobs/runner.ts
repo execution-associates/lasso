@@ -506,9 +506,21 @@ export class JobRunner implements JobWorkService {
         }
         return { suspend: true }
       }
-      case "bot":
-        await this.deps.sendToBot(String(body.bot), String(body.text), `job-${run}-${key}`)
+      case "bot": {
+        const bot = String(body.bot)
+        try {
+          await this.deps.sendToBot(bot, String(body.text), `job-${run}-${key}`)
+        } catch (error) {
+          const why = error instanceof Error ? error.message : String(error)
+          throw new JobError(
+            /not found/i.test(why)
+              ? `there is no bot named ${bot}`
+              : `${bot} did not take it: ${why}`,
+            422,
+          )
+        }
         return { sent: true }
+      }
       case "agent": {
         const made = await this.deps.createAgent({
           repo: String(body.repo ?? "scratch"),

@@ -1044,8 +1044,8 @@ export const JobPage = Html.component({
         .class("flex flex-col gap-2")
         .children(
           h.div
-            .class("flex items-center gap-2")
-            .children(RunLine(h, detail.detail.run, now, { showJob: false })),
+            .class("flex min-w-0 items-center")
+            .children(RunLine(h, detail.detail.run, now, { showJob: false, bare: true })),
           text.trim() === ""
             ? h.p.class("text-12 text-muted").children("It printed nothing.")
             : h.pre
@@ -1396,10 +1396,19 @@ export const JobPage = Html.component({
             ),
           side,
         ),
-        h.p
-          .class("text-12 text-muted")
+        h.div
+          .class("job-code-notes flex flex-col gap-1 text-12")
           .children(
-            '⌘S saves: a new revision, its packages installed and pinned. step("name", fn) runs once a run; sleep, waitFor, bot, agent, run and map come from lasso/jobs; Bun\'s $ runs commands.',
+            h.p
+              .class("text-warn")
+              .children(
+                "After a sleep, a waitFor or a restart the script runs again from the top, and only a finished step() is skipped: keep everything that changes the world (sending, writing, calling an API) inside a step, or it happens again.",
+              ),
+            h.p
+              .class("text-muted")
+              .children(
+                "⌘S saves a new revision, its packages installed and pinned. sleep, waitFor, bot, agent, run and map come from lasso/jobs; Bun's $ runs commands.",
+              ),
           ),
       )
     }
