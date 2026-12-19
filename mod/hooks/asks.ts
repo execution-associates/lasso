@@ -13,8 +13,9 @@
 //   terminal alone.
 // - A permission prompt in a session outside lasso's terminals becomes an ask
 //   lasso only shows (`permission`, answered in the terminal), withdrawn once
-//   the session moves on. In one of lasso's terminals lasso already shows the
-//   prompt from the terminal's status and answers it there, so nothing is filed.
+//   the session moves on. In one of lasso's terminals the server files the
+//   prompt's ask from the terminal's status, answerable in lasso
+//   (permission-asks.ts), so nothing is filed here.
 //
 // A dialog's asks go to the lasso on the session's machine, else through the
 // person's lasso connector, where the asker is the session the mod names.

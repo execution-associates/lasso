@@ -691,6 +691,54 @@ export class AgentAsks {
     return open.length
   }
 
+  /**
+   * The asks lasso filed itself under a dedupe key with this prefix (a hook's,
+   * never an agent's ask_user) that are open, or were settled within
+   * `withinMs`: what permission-asks.ts has filed, so a dialog it filed for is
+   * never filed for again however its ask was settled. `answer` is the
+   * option picked, by its id and its label as it now stands.
+   */
+  async keyed(
+    prefix: string,
+    withinMs: number,
+  ): Promise<
+    Array<{
+      id: string
+      terminal: string
+      key: string
+      state: State
+      /** Lasso acted on its answer (permission-asks.ts pressed it). */
+      delivered: boolean
+      answer?: { choice?: string; label?: string }
+    }>
+  > {
+    return (
+      await this.db.all<Row>(
+        `SELECT * FROM agent_asks WHERE source = 'hook' AND session IS NULL AND dedupe_key LIKE ?
+           AND (state = 'open' OR updated_ms >= ?)`,
+        `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
+        this.now() - withinMs,
+      )
+    ).map((row) => {
+      const answer = row.answer ? (JSON.parse(row.answer) as Answer) : undefined
+      return {
+        id: row.id,
+        terminal: row.terminal,
+        key: row.dedupe_key ?? "",
+        state: row.state,
+        delivered: row.delivered_ms !== null,
+        ...(answer
+          ? {
+              answer: {
+                ...(answer.choice ? { choice: answer.choice } : {}),
+                ...(answer.label ? { label: answer.label } : {}),
+              },
+            }
+          : {}),
+      }
+    })
+  }
+
   /** Every open ask with the terminal and session that filed it (ask-orphans.ts). */
   async openFiled(): Promise<
     Array<{ id: string; terminal: string; session: string | null; title: string }>
@@ -967,7 +1015,7 @@ export class AgentAsks {
           `SELECT * FROM agent_asks
            WHERE ((terminal = ? AND (session IS NULL OR session = '' OR ?::text = '')) OR session = NULLIF(?::text, ''))
              AND settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
-             AND (held_until_ms IS NULL OR held_until_ms <= ?)
+             AND source = 'tool' AND (held_until_ms IS NULL OR held_until_ms <= ?)
            ORDER BY settle_seq`,
           who.terminal,
           who.session ?? "",
