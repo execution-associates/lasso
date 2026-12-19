@@ -3,9 +3,11 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Fleet, Terminal } from "@lasso/protocol"
-import { type LassoAction, runAction } from "../src/actions.ts"
+import { apiSegments, type LassoAction, runAction, serveAction } from "../src/actions.ts"
 import {
+  channelName,
   claudeLogin,
+  coordinatorTitle,
   duetActions,
   type DuetLogin,
   duetTitle,
@@ -47,7 +49,10 @@ interface Seen {
   body?: unknown
 }
 
-/** A fake sessions API: the listing, then each send answered by `sends` in turn. */
+/**
+ * A fake sessions API: the listing (or one per listing URL), then each send
+ * answered by `sends` in turn.
+ */
 const fakeApi = (listing: unknown, sends: Array<number | Response> = [200], listStatus = 200) => {
   const seen: Array<Seen> = []
   const fetchFn = (async (input: string, init: RequestInit = {}) => {
@@ -58,7 +63,8 @@ const fakeApi = (listing: unknown, sends: Array<number | Response> = [200], list
       ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
     })
     if ((init.method ?? "GET") === "GET") {
-      return new Response(JSON.stringify(listing), { status: listStatus })
+      const listed = typeof listing === "function" ? listing(String(input)) : listing
+      return new Response(JSON.stringify(listed), { status: listStatus })
     }
     const next = sends.shift() ?? 200
     return typeof next === "number" ? new Response("{}", { status: next }) : next
@@ -118,6 +124,7 @@ test("send_to_duet posts one cross-session user event naming the calling agent",
   expect(answer).toEqual({
     sent: true,
     session: "session_a",
+    channel: "Claude",
     from: "Fix the login page (lasso t7)",
   })
   const post = api.seen[1]!
@@ -214,4 +221,146 @@ test("an agent on another machine is named by its machine and its own terminal i
     machine: "macmini",
   })
   expect(answer).toMatchObject({ from: "Sign the Mac app (lasso macmini/t7)" })
+})
+
+const ticket = coordinatorTitle("ticket-500")
+const ocai = coordinatorTitle("orange-county-ai")
+
+test("channel picks that channel's coordinator, and no channel is still the main one", async () => {
+  const api = fakeApi({
+    data: [
+      row("session_main", "running", "2026-12-18T03:00:00Z"),
+      row("session_t500", "idle", "2026-12-18T01:00:00Z", ticket),
+      row("session_ocai", "running", "2026-12-18T02:00:00Z", ocai),
+    ],
+  })
+  const get = (args: Record<string, unknown>) =>
+    runAction(tools(api.fetchFn).get, args) as Promise<{ session: { id: string; title: string } }>
+  expect((await get({ channel: "ticket-500" })).session).toMatchObject({
+    id: "session_t500",
+    title: 'Project coordinator ("ticket-500")',
+  })
+  expect((await get({ channel: " orange-county-ai " })).session.id).toBe("session_ocai")
+  expect((await get({})).session.id).toBe("session_main")
+  expect((await get({ channel: "" })).session.id).toBe("session_main")
+  // Each was found in the tagged listing: no fallback listing was asked for.
+  expect(api.seen.every((one) => one.url.includes("tags=hearth-overview"))).toBe(true)
+  await expect(get({ channel: "nope" })).rejects.toThrow(
+    'no live Duet coordinator: no running or idle session titled Project coordinator ("nope")',
+  )
+})
+
+test("a channel coordinator missing from the tagged listing is found in the untagged one", async () => {
+  const api = fakeApi((url: string) =>
+    url.includes("tags=")
+      ? { data: [row("session_main", "running", "2026-12-18T03:00:00Z")] }
+      : {
+          data: [
+            row("session_main", "running", "2026-12-18T03:00:00Z"),
+            row("session_t500", "running", "2026-12-18T01:00:00Z", ticket),
+          ],
+        },
+  )
+  const answer = await runAction(tools(api.fetchFn).send, {
+    message: "[shadow] mail to stub",
+    from: "duet-channel-mail",
+    channel: "ticket-500",
+  })
+  expect(answer).toEqual({
+    sent: true,
+    session: "session_t500",
+    channel: "ticket-500",
+    from: "duet-channel-mail",
+  })
+  const urls = api.seen.map((one) => `${one.method} ${one.url.replace(/^https:\/\/[^/]+/, "")}`)
+  expect(urls).toEqual([
+    "GET /v1/sessions?limit=50&tags=hearth-overview",
+    "GET /v1/sessions?limit=50",
+    "POST /v1/sessions/session_t500/events",
+  ])
+})
+
+test("a channel coordinator that rotated out moves to that channel's next one, never another channel's", async () => {
+  const api = fakeApi(
+    {
+      data: [
+        row("session_main", "running", "2026-12-18T05:00:00Z"),
+        row("session_t500_old", "idle", "2026-12-18T01:00:00Z", ticket),
+        row("session_t500_new", "running", "2026-12-18T02:00:00Z", ticket),
+      ],
+    },
+    [409, 200],
+  )
+  const answer = (await runAction(tools(api.fetchFn).send, {
+    message: "hi",
+    channel: "ticket-500",
+  })) as { session: string }
+  expect(answer.session).toBe("session_t500_old")
+  const posts = api.seen.filter((one) => one.method === "POST").map((one) => one.url)
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).toContain("session_t500_new")
+  expect(posts[1]).toContain("session_t500_old")
+})
+
+test("a channel name that could not be one is refused before anything is asked", async () => {
+  const api = fakeApi({ data: [] })
+  for (const bad of ['a")', "two\nlines", "x".repeat(81)]) {
+    await expect(
+      runAction(tools(api.fetchFn).send, { message: "hi", channel: bad }),
+    ).rejects.toThrow("not a Duet channel name")
+  }
+  expect(api.seen).toHaveLength(0)
+  expect(channelName(undefined)).toBe("Claude")
+  expect(channelName("  ticket-500 ")).toBe("ticket-500")
+})
+
+test("the main coordinator is found only among the tagged sessions, as the relay finds it", async () => {
+  const api = fakeApi((url: string) =>
+    url.includes("tags=")
+      ? { data: [] }
+      : { data: [row("stray", "running", "2026-12-18T03:00:00Z")] },
+  )
+  await expect(runAction(tools(api.fetchFn).get, {})).rejects.toThrow("no live Duet coordinator")
+  expect(api.seen).toHaveLength(1)
+})
+
+test("over /api, a channel goes in the query of duet/session and the body of duet/send", async () => {
+  const api = fakeApi({
+    data: [
+      row("session_main", "running", "2026-12-18T03:00:00Z"),
+      row("session_ocai", "running", "2026-12-18T02:00:00Z", ocai),
+    ],
+  })
+  const all = duetActions({
+    fleet: () => fleet,
+    fetch: api.fetchFn,
+    login: async () => ({ token: "t", org: "o" }),
+  })
+  const http = async (method: string, path: string, body?: object) => {
+    const url = new URL(`http://localhost/api/${path}`)
+    const request = new Request(url, {
+      method,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    const response = await serveAction(request, url, apiSegments(url.pathname)!, all)
+    return { status: response!.status, body: (await response!.json()) as Record<string, any> }
+  }
+  const got = await http("GET", "duet/session?channel=orange-county-ai")
+  expect(got.status).toBe(200)
+  expect(got.body.session.title).toBe('Project coordinator ("orange-county-ai")')
+  const sent = await http("POST", "duet/send", {
+    message: "[shadow] mail",
+    from: "duet-channel-mail",
+    channel: "orange-county-ai",
+  })
+  expect(sent).toEqual({
+    status: 200,
+    body: {
+      sent: true,
+      session: "session_ocai",
+      channel: "orange-county-ai",
+      from: "duet-channel-mail",
+    },
+  })
+  expect((await http("POST", "duet/send", { message: "hi", channel: 'x"' })).status).toBe(400)
 })
