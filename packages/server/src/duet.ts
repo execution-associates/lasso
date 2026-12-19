@@ -3,6 +3,10 @@
 // it, so an agent reaches it without knowing about the rotations. The lookup is
 // the relay's (~/bots/relay/resolve-duet.py): the sessions tagged
 // hearth-overview, the newest live one titled `Project coordinator ("Claude")`.
+// Each Duet channel (ticket-500, orange-county-ai) has a coordinator of its own,
+// titled `Project coordinator ("<channel>")`; `channel` picks one, "Claude" by
+// default. Should a channel's coordinator not carry the tag, the untagged
+// listing is searched for its title as well.
 // A message goes in as the same cross-session user event the coordinator
 // already receives from the relay, with its sender named.
 //
@@ -26,7 +30,20 @@ import { agentEntry, machineArg } from "./agents-find.ts"
 const S = Schema
 const optional = Schema.optionalKey
 
-export const duetTitle = 'Project coordinator ("Claude")'
+export const duetChannel = "Claude"
+/** The title of a channel's coordinator session. */
+export const coordinatorTitle = (channel: string) => `Project coordinator ("${channel}")`
+export const duetTitle = coordinatorTitle(duetChannel)
+
+/** A channel name as Duet spells it (ticket-500, orange-county-ai); "Claude" when none is given. */
+export function channelName(given: string | undefined): string {
+  const channel = given?.trim() || duetChannel
+  // It goes into an exact title match, so nothing that could not be a channel's name.
+  if (channel.length > 80 || /["\r\n\t]/.test(channel)) {
+    throw new ActionError(`not a Duet channel name: ${JSON.stringify(channel.slice(0, 80))}`)
+  }
+  return channel
+}
 const api = "https://api.anthropic.com"
 const maxMessage = 20_000
 
@@ -73,11 +90,12 @@ const loginExpired =
 export function pickCoordinator(
   rows: ReadonlyArray<Record<string, unknown>>,
   exclude?: string,
+  title = duetTitle,
 ): DuetSession | undefined {
   const live = rows
     .filter(
       (one) =>
-        one.title === duetTitle &&
+        one.title === title &&
         (one.session_status === "running" || one.session_status === "idle") &&
         typeof one.id === "string" &&
         one.id !== exclude,
@@ -148,19 +166,33 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
     return new ActionError(`${what}: HTTP ${answer.status}${detail ? ` ${detail}` : ""}`, 502)
   }
 
-  const find = async (exclude?: string): Promise<DuetSession> => {
-    const answer = await call("/v1/sessions?limit=50&tags=hearth-overview")
+  const listed = async (path: string, title: string, exclude?: string) => {
+    const answer = await call(path)
     if (!answer.ok) throw await apiError("the Duet coordinator lookup failed", answer)
     const rows = ((await answer.json()) as { data?: unknown }).data
-    const found = pickCoordinator(Array.isArray(rows) ? rows : [], exclude)
+    return pickCoordinator(Array.isArray(rows) ? rows : [], exclude, title)
+  }
+
+  const find = async (channel: string, exclude?: string): Promise<DuetSession> => {
+    const title = coordinatorTitle(channel)
+    const found =
+      (await listed("/v1/sessions?limit=50&tags=hearth-overview", title, exclude)) ??
+      (await listed("/v1/sessions?limit=50", title, exclude))
     if (!found) {
       throw new ActionError(
-        `no live Duet coordinator: no running or idle session titled ${duetTitle}${exclude ? ` other than ${exclude}` : ""}`,
+        `no live Duet coordinator: no running or idle session titled ${title}${exclude ? ` other than ${exclude}` : ""}`,
         404,
       )
     }
     return found
   }
+
+  const channelArg = optional(
+    S.String.annotate({
+      description:
+        "Which Duet channel's coordinator, as Duet names the channel (such as ticket-500 or orange-county-ai); default: Claude, Stephan's main one.",
+    }),
+  )
 
   const post = (session: string, content: string, from: string, name: string, body: string) =>
     call(`/v1/sessions/${encodeURIComponent(session)}/events`, {
@@ -195,15 +227,16 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_duet_session",
       description:
-        "Stephan's current Duet coordinator: the claude.ai session that runs his day, found fresh on each call since its id rotates every few hours. Answers its session id, title, status and when it started. To message it, use send_to_duet.",
+        "Stephan's current Duet coordinator: the claude.ai session that runs his day, found fresh on each call since its id rotates every few hours. Answers its session id, title, status and when it started. Pass channel for a Duet channel's own coordinator (such as ticket-500). To message it, use send_to_duet.",
       method: "GET",
       path: "duet/session",
-      run: async () => ({ session: await find() }),
+      input: S.Struct({ channel: channelArg }),
+      run: async ({ channel }) => ({ session: await find(channelName(channel)) }),
     }),
     action({
       name: "send_to_duet",
       description:
-        "Send a message to Stephan's current Duet coordinator (his day-running claude.ai session), found fresh so its rotations do not matter. It arrives as a cross-session message naming you as the sender. Pass your $HC_TERMINAL_ID as terminal (and on another machine, machine) so it says who you are. Keep it short: what happened and where the details are.",
+        "Send a message to Stephan's current Duet coordinator (his day-running claude.ai session), found fresh so its rotations do not matter; channel sends to a Duet channel's coordinator (such as ticket-500) instead. It arrives as a cross-session message naming you as the sender. Pass your $HC_TERMINAL_ID as terminal (and on another machine, machine) so it says who you are. Keep it short: what happened and where the details are.",
       method: "POST",
       path: "duet/send",
       input: S.Struct({
@@ -224,9 +257,11 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
             description: "Who is sending, when you are not a lasso terminal; default: lasso.",
           }),
         ),
+        channel: channelArg,
       }),
       aliases: { pane_id: "terminal", text: "message", host: "machine" },
-      run: async ({ message, terminal, machine, from: named }) => {
+      run: async ({ message, terminal, machine, from: named, channel: given }) => {
+        const channel = channelName(given)
         const body = message.trim()
         if (body === "") throw new ActionError("message is required")
         if (body.length > maxMessage) {
@@ -251,16 +286,16 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
           ? `${agentEntry(sender).title} (lasso ${address})`
           : named?.trim() || "lasso"
         const content = envelope(from, name, body)
-        let target = await find()
+        let target = await find(channel)
         let answer = await post(target.id, content, from, name, body)
         // A coordinator that just rotated out can still be listed as live for a
         // few minutes and refuses the send: send to the next one, once.
         if (await inactive(answer)) {
-          target = await find(target.id)
+          target = await find(channel, target.id)
           answer = await post(target.id, content, from, name, body)
         }
         if (!answer.ok) throw await apiError(`sending to Duet (${target.id}) failed`, answer)
-        return { sent: true, session: target.id, from: name }
+        return { sent: true, session: target.id, channel, from: name }
       },
     }),
   ]
