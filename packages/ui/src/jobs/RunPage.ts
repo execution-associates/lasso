@@ -114,14 +114,33 @@ const barTone = (status: string) =>
         ? "bg-warn"
         : "bg-working"
 
-/** The log's lines, coloured, each ended by its newline so the text reads (and copies) as printed. */
-const logPieces = <M>(h: Html.H<M>, log: string) =>
-  highlightLog(log).flatMap((pieces, at, lines) => [
-    ...pieces.map((one) =>
-      one.kind === null ? one.text : h.span.class(one.kind).children(one.text),
-    ),
-    ...(at < lines.length - 1 ? ["\n"] : []),
-  ])
+/**
+ * The log's lines, coloured, each ended by its newline so the text reads (and
+ * copies) as printed. A component of its own: the page renders every second
+ * for its clock, and this rebuilds only when the log changes.
+ */
+const RunLog = Html.component({
+  name: "RunLog",
+  props: Schema.Struct({ log: Schema.String }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) =>
+    h.pre
+      .class(
+        "run-pre max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
+      )
+      .children(
+        ...highlightLog(h.props.log).flatMap((pieces, at, lines) => [
+          ...pieces.map((one) =>
+            one.kind === null ? one.text : h.span.class(one.kind).children(one.text),
+          ),
+          ...(at < lines.length - 1 ? ["\n"] : []),
+        ]),
+      ),
+})
 
 export const RunPage = Html.component({
   name: "RunPage",
@@ -483,11 +502,7 @@ export const RunPage = Html.component({
             ? h.p
                 .class("text-12 text-muted")
                 .children(ended ? "It printed nothing." : "Nothing yet.")
-            : h.pre
-                .class(
-                  "run-pre max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
-                )
-                .children(...logPieces(h, model.log)),
+            : RunLog(h, { key: "run-log", props: { log: model.log } }),
           h.p
             .class("text-12 text-muted")
             .children("Secret values never show here: each is cut out as ••••."),

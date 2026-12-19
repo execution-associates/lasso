@@ -58,4 +58,22 @@ describe("highlightLog", () => {
       [{ text: "yellow", kind: "text-ansi-yellow" }],
     ])
   })
+
+  it("keeps the text around escapes it does not colour", () => {
+    const [line] = highlightLog(
+      "\x1b]8;;https://x\x1b\\link\x1b]8;;\x1b\\ rest \x1b[38:2:255:0:0mred\x1b[0m",
+    )
+    expect(line!.map((piece) => piece.text).join("")).toBe("link rest red")
+  })
+
+  it("stays fast on long lines and escaped quotes", () => {
+    const started = performance.now()
+    highlightLog(`{\\"user\\":\\"x\\"}`.repeat(20_000) + "\n" + "x-".repeat(100_000))
+    highlightLog(
+      Array.from({ length: 2_000 }, (_, n) =>
+        `a-b.c-d.e-f-${n} {\\"k\\": \\"v\\"}`.repeat(10),
+      ).join("\n"),
+    )
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
 })

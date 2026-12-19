@@ -10,6 +10,8 @@ export type Piece = { readonly text: string; readonly kind: string | null }
 
 /** Past this a log is shown plain: colouring it would stall the page on every poll. */
 const tooBig = 400_000
+/** Past this a line is shown plain: a failed token rescans the rest of its line, so a long one costs its square. */
+const longLine = 2_000
 
 const dim = "text-ansi-dim"
 const bad = "font-semibold text-ansi-red"
@@ -40,7 +42,7 @@ const tokens: ReadonlyArray<readonly [RegExp, string]> = [
     good,
   ],
   [/\b(?:true|false|null|undefined|None|True|False|nil|NaN)\b/y, number],
-  [/[A-Za-z_][\w.-]*(?==[^=])/y, key],
+  [/(?<![\w.-])[A-Za-z_][\w.-]*(?==[^=])/y, key],
   [
     /(?<![\w.])-?\d+(?:\.\d+)*(?:ms|µs|us|ns|[smhd]|KB|MB|GB|KiB|MiB|GiB|[KMGB%]|F|C)?(?![\w.])/y,
     number,
@@ -51,6 +53,7 @@ const tokens: ReadonlyArray<readonly [RegExp, string]> = [
 const start = /["\w-]/
 
 const scan = (line: string): Array<Piece> => {
+  if (line.length > longLine) return [{ text: line, kind: null }]
   if (/^\s+at\s/.test(line) || /^\s+File "/.test(line)) return [{ text: line, kind: dim }]
   const pieces: Array<Piece> = []
   let plain = ""
@@ -66,7 +69,10 @@ const scan = (line: string): Array<Piece> => {
   }
   while (at < line.length) {
     let hit: readonly [string, string] | null = null
-    if (start.test(line[at]!) && (at === 0 || !/\w/.test(line[at - 1]!) || line[at] === '"')) {
+    const before = at === 0 ? "" : line[at - 1]!
+    const quote = line[at] === '"'
+    // An escaped quote (\") opens no string: in JSON stringified twice it would open thousands.
+    if (start.test(line[at]!) && (quote ? before !== "\\" : !/\w/.test(before))) {
       for (const [pattern, kind] of tokens) {
         pattern.lastIndex = at
         const found = pattern.exec(line)
@@ -125,7 +131,10 @@ const ansi = (text: string): Array<Array<Piece>> => {
     if (!line.includes("\x1b") && kind() === null) return scan(line.replace(/\r/g, ""))
     const pieces: Array<Piece> = []
     // Every escape sequence is cut out; only SGR (…m) changes the colour.
-    for (const part of line.split(/(\x1b\[[\d;?]*[A-Za-z]|\x1b[()][\w]|\x1b[=>78]|\r)/)) {
+    // OSC (titles, links) ends at BEL or ESC \; a lone ESC takes its next character.
+    for (const part of line.split(
+      /(\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[\d;:?<=>]*[ -/]*[@-~]|\x1b[()][\w]|\x1b[^]?|\r)/,
+    )) {
       if (part === "" || part === "\r") continue
       const sgr = /^\x1b\[([\d;]*)m$/.exec(part)
       if (sgr !== null) {

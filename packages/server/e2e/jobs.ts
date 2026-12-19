@@ -41,4 +41,5 @@ export async function run(s: System) {
   assert.match(kind("indoor"), /text-ansi-blue/)
   assert.match(kind("72.08F"), /text-ansi-yellow/)
   assert.match(kind("TypeError"), /text-ansi-red/)
+  assert.match(kind("passed"), /text-ansi-green/)
 }
