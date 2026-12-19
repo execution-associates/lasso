@@ -243,6 +243,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   set_project_roots: "admin",
   remove_push_device: "admin",
   rename_agent: "admin",
+  move_agent: "admin",
   rename_archived: "admin",
   name_agent: "admin",
   name_archived: "admin",

@@ -29,8 +29,11 @@ granted to each caller.
   - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
   - Child agents and forks (`create_agent` in `api.ts`): an agent started
     under another nests under it in the sidebar by lasso's `lasso.parent`
-    label (the top-level agent's address, or `bot:<name>` under a bot, whose
-    terminal changes with each restart). `fork: true` starts it from a copy
+    label (an agent's address, with `lasso.parentMs` saying when it started
+    since an address can be reused, or `bot:<name>` under a bot, whose
+    terminal changes with each restart). The sidebar nests two levels: a bot
+    or top-level agent, the agents working for it, and theirs. `move_agent`
+    changes an agent's parent after it started. `fork: true` starts it from a copy
     of its parent's session, found as the Chat finds it
     (`terminalSession`): Claude Code runs `--resume <id> --fork-session
     --session-id <new>`, which finds the session whatever folder it was in
