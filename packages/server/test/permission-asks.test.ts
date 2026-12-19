@@ -1,6 +1,20 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
+import type { Db } from "@lasso/chat-server/pg"
 import type { PermissionDialog, Terminal } from "@lasso/protocol"
-import { permissionAsk, promptKey, promptOf } from "../src/permission-asks.ts"
+import { AgentAsks, type AgentAskView } from "../src/agent-asks.ts"
+import {
+  PermissionAsks,
+  permissionAsk,
+  promptKey,
+  promptOf,
+  sameDialog,
+} from "../src/permission-asks.ts"
+import { memoryStore } from "../src/store.ts"
+
+const dbs: Db[] = []
+afterEach(async () => {
+  await Promise.all(dbs.splice(0).map((db) => db.close()))
+})
 
 const bash: PermissionDialog = {
   title: "Bash command",
@@ -61,7 +75,9 @@ test("each dialog has its own key: a later one under the same status is another 
   const first = promptKey(blocked(), bash)
   expect(promptKey(blocked(), bash)).toBe(first)
   expect(promptKey(blocked(), { ...bash, body: "git push" })).not.toBe(first)
-  expect(promptKey(blocked({ statusMs: 2000 }), bash)).not.toBe(first)
+  expect(promptKey(blocked({ statusMs: 9000 }), bash)).not.toBe(first)
+  expect(sameDialog(promptKey(blocked({ statusMs: 998 }), bash), first)).toBe(true)
+  expect(sameDialog(promptKey(blocked({ statusMs: 9000 }), bash), first)).toBe(false)
 })
 
 test("the ask names the call, by the status when it names one, else the dialog", () => {
@@ -88,4 +104,103 @@ test("the ask names the call, by the status when it names one, else the dialog",
     source: "hook",
     dedupe_key: "k",
   })
+})
+
+// Failure injection: a store and a fleet of the real shapes, herdr-core's calls faked.
+const fleetWith = async (screen: () => string) => {
+  const db = await memoryStore()
+  dbs.push(db)
+  let changes = 0
+  let on: ((ask: AgentAskView) => void) | undefined
+  const asks = new AgentAsks(db, {
+    changed: (ask) => {
+      changes++
+      on?.(ask)
+    },
+  })
+  let terminals: Terminal[] = [blocked()]
+  const pressed: string[] = []
+  const permission = new PermissionAsks({
+    asks,
+    terminals: () => terminals,
+    call: async <T>(method: string, params: Record<string, unknown>) => {
+      if (method === "terminal.keys") pressed.push(...(params.keys as string[]))
+      return { text: screen() } as T
+    },
+  })
+  on = (ask) => void permission.settled(ask)
+  return {
+    asks,
+    permission,
+    pressed,
+    changes: () => changes,
+    set: (next: Terminal[]) => {
+      terminals = next
+    },
+  }
+}
+const dialogScreen = (body: string) =>
+  [
+    "─".repeat(20),
+    " Bash command",
+    ` ${body}`,
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. No",
+  ].join("\n")
+
+test("an answer pressed once; one that cannot be pressed is reported once, never again", async () => {
+  const w = await fleetWith(() => dialogScreen("rm -rf build"))
+  await w.permission.pass()
+  const [filed] = await w.asks.listOpen()
+  expect(filed?.question).toBe("Allow rm -rf build?")
+  await w.asks.answer(filed!.id, { choice: "allow" })
+  await Bun.sleep(50)
+  await w.permission.pass()
+  await w.permission.pass()
+  expect(w.pressed).toEqual(["1"])
+
+  // The next prompt is answered in lasso after the terminal moved on: nothing is pressed.
+  const next = blocked({ statusMs: 2000 }, { ...bash, body: "git push" })
+  w.set([next])
+  await w.permission.pass()
+  const [second] = await w.asks.listOpen()
+  w.set([blocked({ status: { state: "working", kind: null, msg: null }, statusMs: 3000 })])
+  await w.asks.answer(second!.id, { choice: "deny" })
+  await Bun.sleep(50)
+  const settled = w.changes()
+  for (let i = 0; i < 3; i++) await w.permission.pass()
+  await Bun.sleep(50)
+  expect(w.pressed).toEqual(["1"])
+  expect(w.changes()).toBe(settled)
+  expect((await w.asks.get(second!.id)).answer?.label).toBe(
+    "the dialog was no longer on screen: nothing was pressed",
+  )
+})
+
+test("a prompt not read off its screen again yet keeps its ask: lasso just started", async () => {
+  const w = await fleetWith(() => "")
+  await w.permission.pass()
+  const [filed] = await w.asks.listOpen()
+  w.set([blocked({ status: { state: "blocked", kind: "permission", msg: "permission prompt" } })])
+  await w.permission.pass()
+  expect((await w.asks.get(filed!.id)).state).toBe("open")
+  // Read again, wrapped another way: the same dialog.
+  w.set([blocked({}, { ...bash, body: "rm -rf\n  build" })])
+  await w.permission.pass()
+  expect((await w.asks.listOpen()).map((one) => one.id)).toEqual([filed!.id])
+  w.set([blocked({ status: { state: "idle", kind: null, msg: null }, statusMs: 5000 })])
+  await w.permission.pass()
+  expect((await w.asks.get(filed!.id)).state).toBe("withdrawn")
+})
+
+test("an agent's own ask under a permission-like key is never taken for one", async () => {
+  const w = await fleetWith(() => "")
+  w.set([blocked({ status: { state: "working", kind: null, msg: null } })])
+  const own = await w.asks.create(
+    { address: "t1", title: "Fix it" },
+    { question: "Deploy?", options: [{ label: "Yes" }], dedupe_key: "permission:deploy" },
+  )
+  await w.permission.pass()
+  expect((await w.asks.get(own.ask.id)).state).toBe("open")
 })

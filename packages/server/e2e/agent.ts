@@ -64,6 +64,22 @@ export async function run(s: System) {
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
   await shown("Allowed rm -rf harbor-cache")
+  // Still asked once lasso restarts under it, and denied from the Inbox: lasso presses No.
+  const kept = await permit("rm -rf harbor-tmp")
+  await s.restart()
+  await page.goto(`${base}/agent/${address}`)
+  await Bun.sleep(4000)
+  const { asks: after } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
+  assert.deepEqual(
+    after.filter((one) => one.agent.address === address).map((one) => one.id),
+    [kept.id],
+  )
+  await press('button.inbox-button[aria-label*="need you"]')
+  await page.waitForSelector(".inbox-slide button::-p-text(Yes, allow once)")
+  await page.keyboard.press("d")
+  await page.waitForSelector(".inbox-empty")
+  await press(".inbox-close")
+  await shown("Denied rm -rf harbor-tmp")
   // Answered in the terminal: the ask leaves the Inbox.
   const declined = await permit("rm -rf harbor-logs")
   await Bun.$`hc keys ${address} 2`.env(s.env).quiet()
