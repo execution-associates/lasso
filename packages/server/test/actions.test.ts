@@ -1193,6 +1193,7 @@ test("an agent started with a parent nests under that agent by lasso's label alo
     terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
     terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
     terminal("macmini/t4"),
+    terminal("t5", { labels: { "lasso.kind": "agent", "lasso.parent": "t2" } }),
   )
   const made = await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "t1" })
   expect(made.error).toBeFalsy()
@@ -1200,9 +1201,12 @@ test("an agent started with a parent nests under that agent by lasso's label alo
   // Never herdr-core's parent, which would end it with its parent.
   expect(runs.at(-1)?.parent).toBeUndefined()
   expect(runs.at(-1)?.on).toBeUndefined()
-  // A child's child goes under the top-level agent: the sidebar nests one level.
+  // A child's child nests under the child, the sidebar's second level, and records when it started.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent_agent: "t2" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2", "lasso.parentMs": "0" })
+  // Deeper than two levels goes under the deepest agent's own parent.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent_agent: "t5" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2" })
   // On its parent's machine by default; machine puts it on another, still nested.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "macmini/t4" })
   expect(runs.at(-1)?.on).toBe("macmini")
@@ -1227,11 +1231,11 @@ test("an agent that calls create_agent is the new one's parent unless it says ot
     terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
     terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
   )
-  // The mod's caller is the parent by default; a nested caller's goes under its top agent.
+  // The mod's caller is the parent by default, a nested caller too (the second level).
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t1" })
   expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t2" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2" })
   // parent: null opts out.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t1", parent: null })
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
@@ -1313,13 +1317,13 @@ test("a Claude Code fork resumes its parent's session under a new id, nested und
   await tool("create_agent", { fork: true, caller: "t1", parent: null, prompt: "x" })
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
   expect(runs.at(-1)?.labels).toMatchObject({ "lasso.forkOf": "s-parent" })
-  // A child's fork is of the child's session, nested under the top-level agent.
+  // A child's fork is of the child's session, nested under the child.
   terminals.push(terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }))
   const child = await forkWorld({ t2: { id: "s-child", path: "/h/c.jsonl", machine: null } })
   child.terminals.push(...terminals.slice(1))
   await child.tool("create_agent", { fork: true, caller: "t2", prompt: "x" })
   expect(child.runs.at(-1)?.argv).toContain("s-child")
-  expect(child.runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1", "lasso.forkFrom": "t2" })
+  expect(child.runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2", "lasso.forkFrom": "t2" })
   // get_agent and list_agents say what it was forked from.
   terminals.push(terminal("t3", { labels: run.labels as Record<string, string> }))
   const listed = (await tool("list_agents")).json() as Array<Record<string, unknown>>
@@ -1451,12 +1455,16 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   // A bot calling create_agent without fork starts one at the top, as before.
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t7" })
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
-  // The bot's agents' own children and forks go under the bot as well.
+  // The bot's agents' own children and forks nest under them, the sidebar's second level.
   terminals.push(terminal("t8", { labels: { "lasso.kind": "agent", "lasso.parent": "bot:stub" } }))
   await tool("create_agent", { fork: true, caller: "t8", prompt: "x" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "bot:stub", "lasso.forkOf": "s-kid" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t8", "lasso.forkOf": "s-kid" })
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t8" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "bot:stub" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t8" })
+  // One at the second level starts its agents beside it, under its own parent.
+  terminals.push(terminal("t6", { labels: { "lasso.kind": "agent", "lasso.parent": "t8" } }))
+  await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t6" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t8" })
   const listed = (await tool("list_agents")).json() as Array<Record<string, unknown>>
   expect(listed.find((one) => one.address === "t8")).toMatchObject({
     parent: "bot:stub",

@@ -370,7 +370,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /**
    * What a new agent named under another nests under (create_agent's parent):
-   * a live agent's top-level agent, or a bot.
+   * that agent, or the one it works for when it is at the deepest level, or a bot.
    */
   const parentAgent = (named: string): string => {
     const key = nestUnder(find(named))
@@ -439,6 +439,72 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     )
   }
 
+  let moving: Promise<unknown> = Promise.resolve()
+  /** move_agent: an agent's parent changed, once its checks pass on the fleet as it is. */
+  const moveAgent = async (agent: string, parent: string | null) => {
+    const found = find(agent)
+    if (!found?.live) throw new ActionError("no such agent", 404)
+    if (terminalKind(found) !== "agent") {
+      throw new ActionError(
+        "only an agent moves: a bot is always at the top, a shell with its agent",
+      )
+    }
+    if (found.parent) throw new ActionError("it is its agent's split, and moves with it")
+    const all = fleet().terminals
+    const under = (host: Terminal) =>
+      all.filter(
+        (one) => one.live && workingFor(one) && nestHostOf(all, one)?.address === host.address,
+      )
+    /** How many levels of agents hang below it. */
+    const below = (host: Terminal, step = 0): number =>
+      step > 8 ? 0 : Math.max(0, ...under(host).map((kid) => 1 + below(kid, step + 1)))
+    const put = async (key: string, since: string) => {
+      await call("terminal.label", {
+        terminal: found.address,
+        labels: { "lasso.parent": key, [parentMsLabel]: since },
+      })
+      // The fleet hears of it a moment later: the next move is checked against it.
+      for (let wait = 0; wait < 40; wait++) {
+        const now = fleet().terminals.find((one) => one.address === found.address)
+        if (!now?.live || (now.labels["lasso.parent"] ?? "") === key) break
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      return { address: found.address, parent: key === "" ? null : key }
+    }
+    const named = (parent ?? "").trim()
+    if (named === "") return put("", "")
+    const tooDeep = (depth: number, beside: string) => {
+      if (depth + 1 + below(found) > nestLimit) {
+        throw new ActionError(`lasso nests ${nestLimit} levels: ${beside}`)
+      }
+    }
+    const byName = named.replace(/^bot:/, "")
+    const host = bots.names().includes(byName) ? undefined : find(named)
+    const bot =
+      host === undefined ? byName : terminalKind(host) === "bot" ? host.labels[botLabel] : undefined
+    if (bot !== undefined) {
+      if (!bot) throw new ActionError("that bot has no name")
+      tooDeep(0, "the agents under it would be too deep")
+      return put(botParentKey(bot), "")
+    }
+    if (!host?.live) throw new ActionError("no such agent or bot to move it under", 404)
+    if (terminalKind(host) !== "agent" || (host.parent && !workingFor(host))) {
+      throw new ActionError("an agent nests only under an agent or a bot")
+    }
+    // Never under itself or under one of its own.
+    for (let at: Terminal | undefined = host, step = 0; at && step < 8; step++) {
+      if (at.address === found.address) {
+        throw new ActionError("it cannot nest under itself or an agent nested under it")
+      }
+      at = nestHostOf(all, at)
+    }
+    tooDeep(
+      nestDepth(all, host),
+      `nest it under the agent or bot ${agentEntry(host).title} works for`,
+    )
+    return put(host.address, String(host.createdMs))
+  }
+
   /**
    * A resumed agent's labels, its parent's kept only while that is the same
    * agent: live, an agent, and started when `lasso.parentMs` says (else before
@@ -456,9 +522,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       started !== undefined && started !== ""
         ? String(host?.createdMs) === started
         : (host?.createdMs ?? Infinity) <= since
-    if (host?.live && terminalKind(host) === "agent" && same) return labels
     const { "lasso.parent": _gone, [parentMsLabel]: _since, ...rest } = labels
-    return rest
+    if (!host?.live || terminalKind(host) !== "agent" || !same) return rest
+    if (nestDepth(fleet().terminals, host) < nestLimit) return labels
+    // Its parent moved to the deepest level while it was away: it goes under that one's parent.
+    const key = nestUnder(host)
+    if (key === undefined) return rest
+    const above = key.startsWith("bot:") ? undefined : terminal(key)
+    return {
+      ...rest,
+      "lasso.parent": key,
+      ...(above ? { [parentMsLabel]: String(above.createdMs) } : {}),
+    }
   }
 
   /** Answers the development-channel warning in a terminal lasso just started with channels. */
@@ -2452,64 +2527,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             "The agent (its address, name or words of its title) or bot (its name) to nest it under; null for the top level.",
         }),
       }),
-      run: async ({ agent, parent }) => {
-        const found = find(agent)
-        if (!found?.live) throw new ActionError("no such agent", 404)
-        if (terminalKind(found) !== "agent") {
-          throw new ActionError(
-            "only an agent moves: a bot is always at the top, a shell with its agent",
-          )
-        }
-        if (found.parent) throw new ActionError("it is its agent's split, and moves with it")
-        const all = fleet().terminals
-        const under = (host: Terminal) =>
-          all.filter(
-            (one) => one.live && workingFor(one) && nestHostOf(all, one)?.address === host.address,
-          )
-        /** How many levels of agents hang below it. */
-        const below = (host: Terminal, step = 0): number =>
-          step > 8 ? 0 : Math.max(0, ...under(host).map((kid) => 1 + below(kid, step + 1)))
-        const put = async (key: string, since: string) => {
-          await call("terminal.label", {
-            terminal: found.address,
-            labels: { "lasso.parent": key, [parentMsLabel]: since },
-          })
-          return { address: found.address, parent: key === "" ? null : key }
-        }
-        const named = (parent ?? "").trim()
-        if (named === "") return put("", "")
-        const bot = named.replace(/^bot:/, "")
-        if (bots.names().includes(bot)) {
-          if (1 + below(found) > nestLimit) {
-            throw new ActionError(
-              `lasso nests ${nestLimit} levels: the agents under it would be too deep`,
-            )
-          }
-          return put(botParentKey(bot), "")
-        }
-        const host = find(named)
-        if (!host?.live) throw new ActionError("no such agent or bot to move it under", 404)
-        if (terminalKind(host) === "bot") {
-          const name = host.labels[botLabel]
-          if (!name) throw new ActionError("that bot has no name")
-          return put(botParentKey(name), "")
-        }
-        if (terminalKind(host) !== "agent" || (host.parent && !workingFor(host))) {
-          throw new ActionError("an agent nests only under an agent or a bot")
-        }
-        // Never under itself or under one of its own.
-        for (let at: Terminal | undefined = host, step = 0; at && step < 8; step++) {
-          if (at.address === found.address) {
-            throw new ActionError("it cannot nest under itself or an agent nested under it")
-          }
-          at = nestHostOf(all, at)
-        }
-        if (nestDepth(all, host) + 1 + below(found) > nestLimit) {
-          throw new ActionError(
-            `lasso nests ${nestLimit} levels: nest it under the agent or bot ${agentEntry(host).title} works for`,
-          )
-        }
-        return put(host.address, String(host.createdMs))
+      // One move at a time, each seen in the fleet before the next is checked:
+      // two at once could each pass on labels the other is changing (A under B, B under A).
+      run: ({ agent, parent }) => {
+        const next = moving.then(() => moveAgent(agent, parent))
+        moving = next.catch(() => undefined)
+        return next
       },
     }),
     action({

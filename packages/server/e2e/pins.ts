@@ -103,14 +103,25 @@ export async function run(s: System) {
   expect(await refused({ agent: survey.address, parent: samples.address })).toContain("itself")
   expect(await refused({ agent: "ada", parent: survey.address })).toContain("no agent matches")
 
-  // Lasso keeps the move: its watcher leaves a parent that is still the same agent.
+  // An older agent moves under a newer one, with its own beneath it: two levels
+  // under a top-level agent. Lasso's watcher, which takes a parent started after
+  // its child for a reused address, keeps this one (lasso.parentMs).
+  await s.tool("move_agent", { agent: survey.address, parent: tide.address })
+  await page.waitForSelector('.row-grandchild a[title="Reef samples"]')
+  const nested = await page.$$eval("li.row", (items) =>
+    items
+      .map((item) => item.querySelector("a[title]")?.getAttribute("title"))
+      .filter((title) => ["Tide log", "Reef survey", "Reef samples"].includes(title ?? ""))
+      .slice(0, 3),
+  )
+  assert.deepEqual(nested, ["Tide log", "Reef survey", "Reef samples"])
   await Bun.sleep(1500)
+  expect(await listed(survey.address)).toMatchObject({ parent: tide.address })
   expect(await listed(samples.address)).toMatchObject({ parent: survey.address })
   await s.tool("move_agent", { agent: samples.address, parent: null })
   await s.tool("move_agent", { agent: survey.address, parent: null })
   expect(await listed(samples.address)).toMatchObject({ parent: null })
-  await page.waitForFunction(
-    () => !document.querySelector('[aria-label="Bots"] a[title="Reef survey"]'),
-  )
+  expect(await listed(survey.address)).toMatchObject({ parent: null })
+  await page.waitForFunction(() => !document.querySelector(".row-grandchild"))
   assert.deepEqual(await rows("Bots"), ["ada", "dee"])
 }

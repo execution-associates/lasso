@@ -131,6 +131,7 @@ export const nestHostOf = (
 /**
  * How many agents up a terminal is from the top of its nest: 0 at the top (or a
  * bot), 1 working for a bot or a top-level agent, 2 working for one of those.
+ * One whose parent is not in sight counts as the deepest, so nothing nests below it.
  */
 export const nestDepth = (terminals: ReadonlyArray<Terminal>, terminal: Terminal): number => {
   let depth = 0
@@ -138,7 +139,10 @@ export const nestDepth = (terminals: ReadonlyArray<Terminal>, terminal: Terminal
   while (at && workingFor(at) && depth < 8) {
     depth++
     if (botParentOf(at) !== undefined) break
-    at = nestHostOf(terminals, at)
+    const host = nestHostOf(terminals, at)
+    // A parent out of sight (its machine out of reach) may be nested itself: count it as the deepest.
+    if (!host) return Math.max(depth, nestLimit)
+    at = host
   }
   return depth
 }
