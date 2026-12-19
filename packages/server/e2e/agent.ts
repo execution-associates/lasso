@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { expect } from "bun:test"
 import type { Parked } from "@lasso/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
-import { chooseMenu, installCli, type System } from "./system.ts"
+import { askEvent, askEvents, chooseMenu, installCli, type System } from "./system.ts"
 
 export async function run(s: System) {
   await installCli(s.home, "agent")
@@ -68,6 +68,49 @@ export async function run(s: System) {
     headers: { "x-lasso-terminal": address },
   })
   expect(await status.json()).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
+
+  // The person dismisses a third without answering.
+  const dropped = await ask("Should I repaint the harbor shed?")
+  await press('button.inbox-button[aria-label*="need you"]')
+  await press(".inbox-slide button.ask-drop")
+  await page.waitForSelector(".inbox-empty")
+  await press(".inbox-close")
+
+  // Each change is a line in the ask event log, as the person made it.
+  const asker = { agent: address, title: pushed.agent.title }
+  const options = [
+    { id: "alpha", label: "Alpha" },
+    { id: "beta", label: "Beta" },
+  ]
+  expect(await askEvent(s.home, pushed.id, "raised")).toMatchObject({
+    event_id: expect.stringMatching(new RegExp(`^${pushed.id}\\.r1\\.raised\\.\\d+$`)),
+    source: "agent",
+    asker,
+    question: "Which deployment lane should I use?",
+    options,
+    allow_other: true,
+    state: "open",
+    revision: 1,
+  })
+  expect(await askEvent(s.home, pushed.id, "answered")).toMatchObject({
+    source: "agent",
+    state: "answered",
+    answer: { choice: "alpha", label: "Alpha" },
+    settled_by: "person",
+  })
+  expect(await askEvent(s.home, pulled.id, "answered")).toMatchObject({
+    answer: { choice: "beta", label: "Beta" },
+    settled_by: "person",
+  })
+  expect(await askEvent(s.home, dropped.id, "dismissed")).toMatchObject({
+    source: "agent",
+    asker,
+    question: "Should I repaint the harbor shed?",
+    state: "dismissed",
+    settled_by: "person",
+  })
+  const lines = await askEvents(s.home)
+  assert.equal(new Set(lines.map((one) => one.event_id)).size, lines.length)
 
   await chooseMenu(page, ".header-menu", "Archive")
   const parked = await s.until(async () => {

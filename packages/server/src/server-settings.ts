@@ -166,6 +166,15 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: false,
   },
   {
+    name: "LASSO_ASK_EVENT_LOG",
+    section: "notifications",
+    label: "Ask event log",
+    hint: "Writes every change of an agent's or bot's ask as a line in ask-events/<date>.jsonl in lasso's state folder, for local readers.",
+    kind: "switch",
+    localOnly: false,
+    live: true,
+  },
+  {
     name: "LASSO_PAGE_PUSH",
     section: "notifications",
     label: "Type page events into terminals",

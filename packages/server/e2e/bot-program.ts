@@ -21,6 +21,27 @@ client.fallbackNotificationHandler = async ({ method, params }) => {
   assert.equal(meta.is_owner, "true")
   assert.equal(meta.thread_id, undefined)
   const reply_token = meta.reply_token
+  if (content.startsWith("ASK: ")) {
+    // Filed through the relay's own ask tool, as Claude Code would.
+    const asked = await client.callTool({
+      name: "ask",
+      arguments: {
+        question: content.slice(5),
+        why: "The journey needs a decision.",
+        options: [
+          { id: "alpha", label: "Alpha" },
+          { id: "beta", label: "Beta" },
+        ],
+      },
+    })
+    assert.ok(!asked.isError)
+    const [out] = asked.content as Array<{ text: string }>
+    const text = `Asked ${(JSON.parse(out!.text) as { ask_id: string }).ask_id}`
+    const reply = await client.callTool({ name: "reply", arguments: { reply_token, text } })
+    assert.ok(!reply.isError)
+    status("idle")
+    return
+  }
   const result = await client.callTool({ name: "history_read", arguments: { reply_token } })
   assert.ok(!result.isError)
   const [block] = result.content as Array<{ text: string }>

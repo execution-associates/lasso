@@ -26,6 +26,7 @@ import { Health } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
+import { AskEventLog } from "./ask-event-log.ts"
 import { AskOrphans } from "./ask-orphans.ts"
 import { AskViews } from "./ask-views.ts"
 import {
@@ -846,6 +847,18 @@ const askOrphans = new AskOrphans({
 })
 fleet.watch(() => void askOrphans.pass().catch(() => undefined))
 setInterval(() => void askOrphans.pass().catch(() => undefined), 10_000)
+// Every change of an ask, agent's or bot's, as a line in the day's file
+// (ask-event-log.ts), by the runner lease's holder alone.
+const askEventLog = new AskEventLog(store, {
+  dir: join(stateDir(), "ask-events"),
+  enabled: () => process.env.LASSO_ASK_EVENT_LOG !== "0",
+  active: () => runner.held(),
+  log: (line) => console.log(line),
+})
+setInterval(
+  () => void askEventLog.drain().catch((error: unknown) => console.log(`ask event log: ${error}`)),
+  1000,
+)
 // A chat's queue typed into its agent once it is idle, by the runner lease's
 // holder alone; the mod takes it sooner, at the agent's next step (chat-queue.ts).
 const queueDelivery = new QueueDelivery(

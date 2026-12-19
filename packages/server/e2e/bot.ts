@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { mkdir } from "node:fs/promises"
 import type { Bot } from "@lasso/protocol"
-import { chooseMenu, installCli, type System } from "./system.ts"
+import { expect } from "bun:test"
+import { askEvent, chooseMenu, installCli, type System } from "./system.ts"
 
 interface Message {
   id: string
@@ -39,13 +40,16 @@ export async function run(s: System) {
   }
 
   const path = "chat/bots/echo/messages"
-  async function exchange(text: string, expected: string) {
+  async function reply(text: string) {
     const { message } = await s.api<{ message: Message }>(path, { text })
-    const reply = await s.until(async () => {
+    return s.until(async () => {
       const { messages } = await s.api<{ messages: Message[] }>(path)
       return messages.find((one) => one.in_reply_to === message.id && one.done)
     }, `relay reply to ${text}`)
-    assert.equal(reply.text, expected)
+  }
+  async function exchange(text: string, expected: string) {
+    const got = await reply(text)
+    assert.equal(got.text, expected)
     await page.waitForFunction((answer) => document.body.innerText.includes(answer), {}, expected)
   }
 
@@ -65,4 +69,50 @@ export async function run(s: System) {
       ["bot", "After first message: second message"],
     ],
   )
+
+  // The bot asks twice through its relay; the person answers one and
+  // dismisses the other, and the ask event log has each change.
+  const askOf = async (question: string) => {
+    const { text } = await reply(`ASK: ${question}`)
+    const id = /^Asked (\S+)$/.exec(text)?.[1]
+    assert.ok(id, text)
+    return id
+  }
+  // The person answers them in the bot page's Asks pane, beside the chat.
+  const press = async (selector: string) => {
+    const button = await page.waitForSelector(selector, { visible: true })
+    await button!.click()
+  }
+  const answered = await askOf("Which tide should we sail on?")
+  await press('xpath///button[contains(normalize-space(.),"Alpha")]')
+  await s.until(async () => !(await page.$("button.ask-drop")), "answered ask to leave the pane")
+  const dropped = await askOf("Should we paint the hull?")
+  await press("button.ask-drop")
+  const bot = { bot: "echo" }
+  expect(await askEvent(s.home, answered, "raised")).toMatchObject({
+    source: "bot",
+    asker: bot,
+    question: "Which tide should we sail on?",
+    why: "The journey needs a decision.",
+    category: "other",
+    options: [
+      { id: "alpha", label: "Alpha" },
+      { id: "beta", label: "Beta" },
+    ],
+    state: "open",
+    revision: 1,
+  })
+  expect(await askEvent(s.home, answered, "answered")).toMatchObject({
+    asker: bot,
+    state: "answered",
+    answer: { choice: "alpha", label: "Alpha" },
+    settled_by: "person",
+  })
+  expect(await askEvent(s.home, dropped, "raised")).toMatchObject({ asker: bot, state: "open" })
+  expect(await askEvent(s.home, dropped, "dismissed")).toMatchObject({
+    asker: bot,
+    question: "Should we paint the hull?",
+    state: "dismissed",
+    settled_by: "person",
+  })
 }

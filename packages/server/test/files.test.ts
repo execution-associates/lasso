@@ -147,3 +147,33 @@ test("open_file: an agent's relative path is from its folder, on its machine, an
   expect(await run({ path: "/etc/hosts" })).toMatchObject({ shown: 0, host: null })
   await expect(run({ path: "notes.md" })).rejects.toBeInstanceOf(ActionError)
 })
+
+test("open_file: the terminal named comes before its session, and no agent shows it on no page", async () => {
+  const files = new Files(call)
+  const heard: Array<OpenRequest> = []
+  const stop = files.watch((one) => heard.push(one))
+  const open = fileActions({
+    files,
+    terminalAt: (address) =>
+      address === "t5" ? { address: "t5", machine: null, cwd: "/w/a" } : undefined,
+    // A fork before its first message reports its parent's session: another terminal.
+    sessionTerminal: async (session) =>
+      session === "s1" ? { address: "t9", machine: null, cwd: "/w/fork" } : undefined,
+  }).find((one) => one.name === "open_file")!
+  const run = open.run as (args: Record<string, unknown>) => Promise<unknown>
+  expect(await run({ path: "plan.md", session: "s1", terminal: "t5" })).toEqual({
+    path: "/w/a/plan.md",
+    host: null,
+    shown: 1,
+  })
+  expect(heard[0]?.terminal).toBe("t5")
+  // A terminal lasso does not know: the session finds it.
+  expect(await run({ path: "plan.md", session: "s1", terminal: "t404" })).toMatchObject({
+    path: "/w/fork/plan.md",
+    shown: 1,
+  })
+  // Neither found: no page hears it, so the caller gives the person the path.
+  expect(await run({ path: "/w/x.md", session: "gone" })).toMatchObject({ shown: 0 })
+  expect(heard).toHaveLength(2)
+  stop()
+})
