@@ -365,7 +365,7 @@ export const personActions: readonly Action<PersonContext>[] = [
   person({
     name: "ask_list",
     description:
-      "The caller's asks from bots: open, closed or all. Agents' asks are lasso's, not chat's.",
+      "The caller's asks from bots alone: open, closed or all. In lasso, inbox lists these and agents' asks together.",
     method: "GET",
     path: "asks",
     query: ["state", "limit"],

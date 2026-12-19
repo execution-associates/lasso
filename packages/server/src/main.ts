@@ -26,6 +26,7 @@ import {
 } from "@lasso/protocol"
 import { Health } from "./healthz.ts"
 import { actionTools, chatTools, runAction, type LassoAction } from "./actions.ts"
+import { inboxEntry, inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
 import { JobClock, serveJobHook } from "./jobs/clock.ts"
@@ -1353,6 +1354,7 @@ const actions: ReadonlyArray<LassoAction> = [
       return labels?.["lasso.repo"] ?? labels?.["lasso.project"]
     },
     gateway,
+    async () => (await inboxNow()).map(inboxEntry),
   ),
   ...lassoActions(deps),
   ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts }),
@@ -1498,7 +1500,13 @@ const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyAr
   // The Access settings change only from this machine: never a tool behind Access.
   ...toolsFor(role, fixedTools),
   ...askToolsFor(role, request),
-  // Every agent's asks, for the person: the Inbox's other half beside chat_ask_list.
+  // The whole Inbox in one list, agents' and bots' asks answered by one tool each.
+  ...inboxTools({
+    items: inboxNow,
+    asks: agentAsks,
+    chat: (request, rest) => chat.serveAdmin(request, rest),
+  }),
+  // Every agent's asks alone, for callers that use them: inbox covers both.
   ...inboxAskTools(agentAskDeps),
   modelGateway,
 ]
@@ -1563,6 +1571,17 @@ const serverInbox = async (): Promise<ReadonlyArray<InboxItem> | undefined> => {
     return undefined
   }
 }
+// The Inbox for the inbox tool: the same, and without herdr-core the asks and bots alone.
+const inboxNow = async (): Promise<ReadonlyArray<InboxItem>> =>
+  (await serverInbox()) ??
+  inboxItems({
+    terminals: [],
+    asks: [
+      ...(await chat.store.listAsks(await chat.adminPersonId(), "open")),
+      ...(await agentAsks.openForInbox()),
+    ],
+    bots: await bots.list(),
+  })
 pushGate = new PushGate({
   inbox: serverInbox,
   send: (kind, notice) => adminPush.send(kind, notice),
