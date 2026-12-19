@@ -323,24 +323,23 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "open_file",
       description:
-        "Show the person a file in lasso's Files tab, opened (at a line, when given), beside your agent on its page. Use it when the person should look at something you wrote or found: a report, a diff's file, a screenshot. A relative path is from the agent's folder. It never replaces edits the person has not saved: they are asked first. Answers how many open lasso pages took it (0: nobody is looking; tell them the path instead).",
+        "Show the person a file in lasso's Files tab, opened (at a line, when given), beside your agent on its page (call it from an agent lasso runs, or give its terminal). Use it when the person should look at something you wrote or found: a report, a diff's file, a screenshot. A relative path is from the agent's folder. It never replaces edits the person has not saved: they are asked first. Answers how many open lasso pages took it (0: nobody is looking; tell them the path instead).",
       method: "POST",
       path: "open-file",
       input: Schema.Struct({
         path: Schema.String,
         line: Schema.optionalKey(Schema.NullOr(Schema.Number)),
         host: Host,
-        /** Sent by lasso's mod: the Claude Code session asking. */
+        /** Sent by lasso's mod: the Claude Code session asking, and its terminal. */
         session: Schema.optionalKey(Schema.String),
         terminal: Schema.optionalKey(Schema.String),
       }),
       run: async ({ path, line, host, session, terminal }) => {
+        // The terminal named first: a session id can match another terminal (a
+        // fork before its first message shares its parent's). The session when none is.
         const from =
-          terminal !== undefined
-            ? deps.terminalAt(terminal)
-            : session !== undefined
-              ? await deps.sessionTerminal(session)
-              : undefined
+          (terminal !== undefined ? deps.terminalAt(terminal) : undefined) ??
+          (session !== undefined ? await deps.sessionTerminal(session) : undefined)
         const machine = from ? from.machine : hostOf(host)
         const base = from?.cwd ?? null
         const full = isAbsolute(path)
@@ -352,12 +351,17 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
                   "a relative path needs the agent's folder; give an absolute path",
                 )
               })()
-        const shown = deps.files.open({
-          path: full,
-          host: machine,
-          line: typeof line === "number" && line > 0 ? Math.floor(line) : null,
-          terminal: from?.address ?? null,
-        })
+        // No agent to show it beside: no page shows it (never the one on screen),
+        // and 0 tells the caller to give the person the path.
+        const shown =
+          from === undefined
+            ? 0
+            : deps.files.open({
+                path: full,
+                host: machine,
+                line: typeof line === "number" && line > 0 ? Math.floor(line) : null,
+                terminal: from.address,
+              })
         return { path: full, host: machine, shown }
       },
     }),
