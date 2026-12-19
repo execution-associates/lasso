@@ -1,3 +1,4 @@
+import type { SecretCallers } from "./agent-secrets.ts"
 import { ownerIdentity } from "./page-owner.ts"
 // Lasso's own actions: agents and their terminals, parked agents, bots and
 // their environments and MCP servers, machines, projects, models and
@@ -188,6 +189,8 @@ export interface ApiDeps {
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
   readonly resolve?: (reference: string) => Promise<string>
+  /** Mints each local agent its token for the secrets for agents (agent-secrets.ts). */
+  readonly secretCallers?: SecretCallers
   /** How to start an SDK agent's runner: lasso's own binary and `sdk-run`, its folder after. */
   readonly sdkRunner?: ReadonlyArray<string>
   /** Where agents' answers to send_agent's messages arrive (replies.ts); none: no reply footer. */
@@ -931,6 +934,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
    * while it answers (the mod sends subagents' models there); another machine
    * reaches neither.
    */
+  /**
+   * An agent on this machine's own token for `lasso secret`
+   * (LASSO_SECRETS_TOKEN), named for the read log by its title; another
+   * machine's agent cannot reach the local listener, so it gets none.
+   */
+  const secretsTokenFor = async (
+    machine: string | null,
+    title: string | undefined,
+  ): Promise<Record<string, string>> =>
+    machine !== null || !deps.secretCallers
+      ? {}
+      : { LASSO_SECRETS_TOKEN: await deps.secretCallers.mint(title?.trim() || "an agent") }
+
   const lassoUrlFor = (machine: string | null): Record<string, string> => {
     if (machine !== null || !deps.gatewayUrl) return {}
     const service = deps.llmService?.current()
@@ -1663,7 +1679,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
-        const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
+        const env: Record<string, string> = {
+          LASSO_SESSION: "1",
+          ...lassoUrlFor(machine),
+          ...(await secretsTokenFor(machine, title)),
+        }
         if (args.profile) {
           const profile = await profiles.get(args.profile)
           if (!profile) {
@@ -2643,7 +2663,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const machine = slash >= 0 ? found.address.slice(0, slash) : null
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
-        const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
+        const env: Record<string, string> = {
+          LASSO_SESSION: "1",
+          ...lassoUrlFor(machine),
+          ...(await secretsTokenFor(machine, found.labels["lasso.title"])),
+        }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
         const labels: Record<string, string> = {
           ...resumedLabels(found.labels, found.createdMs),
@@ -2776,6 +2800,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           const env = {
             LASSO_SESSION: "1",
             ...lassoUrlFor(machine),
+            ...(await secretsTokenFor(machine, labels["lasso.title"])),
             ...(labels["lasso.harness"] === "omp" ? {} : await resumeEnvironment(machine, labels)),
             ...handed.env,
           }

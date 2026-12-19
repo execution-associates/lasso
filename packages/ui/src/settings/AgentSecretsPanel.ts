@@ -82,15 +82,17 @@ const nameRule = /^[A-Za-z_][A-Za-z0-9_]*$/
 const source = (secret: AgentSecret) =>
   secret.onePassword === undefined ? "In Lasso" : `1Password ${secret.onePassword}`
 
-/** How it stands: why it could not be read, else how often it was served. */
+/** How it stands: why it could not be read, else how often it was served, and to whom last. */
 const standing = <M>(h: Html.H<M>, secret: AgentSecret) => {
   if (secret.problem !== undefined) return h.span.class("text-12 text-bad").children(secret.problem)
-  if (secret.served > 0)
+  if (secret.served > 0) {
+    const times = secret.served === 1 ? "Served once" : `Served ${secret.served} times`
     return State(
       h,
       "running",
-      secret.served === 1 ? "Served once" : `Served ${secret.served} times`,
+      secret.readBy === undefined ? times : `${times}, last to ${secret.readBy}`,
     )
+  }
   return State(h, null, "Not used yet")
 }
 
@@ -174,7 +176,7 @@ export const AgentSecretsPanel = Html.component({
       title: "Secrets for agents",
       hook: "agent-secrets",
       description:
-        "For when a tool needs the key itself, such as a CLI that reads it from an environment variable. Lasso keeps these for agents and scripts on this machine; they read one with lasso secret get NAME, or run a command with them set using lasso secret exec NAME -- command. A value is never shown here, and they change only from this machine's own lasso, never through Access.",
+        "For when a tool needs the key itself, such as a CLI that reads it from an environment variable. Lasso keeps these sealed, for the agents it starts and your own shell on this machine (never a bot): run a command with them set using lasso secret exec NAME -- command, or print one with lasso secret get NAME. A value is never shown here, and they change only from this machine's own lasso, never through Access.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this lasso."))

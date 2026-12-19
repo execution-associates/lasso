@@ -14,12 +14,19 @@
 // flight, and when a read fails the value read before is served still (named
 // as a problem), so a moment's failure of 1Password breaks no agent.
 //
-// Values are served only on the local listener (main.ts): to whatever runs on
-// this machine as the person. Never through Access, never to a bot's token,
-// never as an MCP tool (a tool's answer is kept in a transcript), never
-// logged. The person's own hooks decide anything stricter.
+// A kept value is sealed (AES-256-GCM, the key file alerts use) before it is
+// written, so a database dump holds no secret in the clear. A value written
+// before sealing is sealed the next time lasso reads it, or by `reseal()`.
+//
+// Values are served only on the local listener (main.ts), and only to a
+// caller holding a token lasso minted (`SecretCallers`): each agent lasso
+// starts gets its own as LASSO_SECRETS_TOKEN, the person's shell reads one
+// from lasso's state folder. A bot gets none. Every value served is written to
+// `secret_reads` with who asked, so Settings shows who last read it. Never
+// through Access, never as an MCP tool (a tool's answer is kept in a
+// transcript), never logged.
 import type { Db } from "@lasso/chat-server/pg"
-import { randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { envNameRule } from "./fnox.ts"
 import { readSecret, resolveRef, SecretError, writeSecret } from "./secrets.ts"
 
@@ -43,9 +50,11 @@ export interface AgentSecretEntry {
 
 /** A secret as an action answers it: how it has been used, never its value. */
 export interface AgentSecretView extends AgentSecretEntry {
-  /** When lasso last served it, if it has since it started. */
+  /** When lasso last served it. */
   readonly readAt?: string
-  /** How often it was served since lasso started. */
+  /** Who lasso last served it to: an agent's title, a job's name, "your shell". */
+  readonly readBy?: string
+  /** How often lasso has served it (the read log keeps 90 days). */
   readonly served: number
   /** Why 1Password could not give it when lasso last asked. */
   readonly problem?: string
@@ -107,9 +116,19 @@ export interface ValuesAnswer {
 
 type Read = { readonly value: string } | { readonly problem: string }
 
+/** Seals a value before it is written and opens it after (alerts.ts `Sealer`). */
+export interface Seal {
+  seal(plain: string): string
+  open(sealed: string): string
+}
+
+/** A kept value as written: sealed, so its prefix says it is. */
+const sealedPrefix = "sealed:"
+
+/** How long the read log keeps a read. */
+const readsKeptMs = 90 * 24 * 3600_000
+
 export class AgentSecrets {
-  private readonly served = new Map<string, number>()
-  private readonly readAt = new Map<string, number>()
   /** 1Password's answers, by reference. */
   private readonly cache = new Map<string, { readonly value: string; readonly at: number }>()
   private readonly reading = new Map<string, Promise<Read>>()
@@ -121,20 +140,49 @@ export class AgentSecrets {
     private readonly now: () => number = Date.now,
     /** An hour, as the op wrapper on titan caches. */
     private readonly ttlMs = 3600_000,
+    /** Absent only in tests that look at the table itself. */
+    private readonly sealer?: Seal,
   ) {}
 
   async list(): Promise<ReadonlyArray<AgentSecretView>> {
     const { entries } = await readKept(this.db)
+    const reads = await this.db.all<{ name: string; served: number; at: number; reader: string }>(
+      `SELECT name, count(*)::int AS served, max(at) AS at,
+         (array_agg(reader ORDER BY at DESC, seq DESC))[1] AS reader
+       FROM secret_reads GROUP BY name`,
+    )
+    const byName = new Map(reads.map((one) => [one.name, one]))
     return entries.map((entry) => {
-      const at = this.readAt.get(entry.name)
+      const read = byName.get(entry.name)
       const problem = entry.onePassword ? this.problems.get(entry.onePassword) : undefined
       return {
         ...entry,
-        served: this.served.get(entry.name) ?? 0,
-        ...(at === undefined ? {} : { readAt: new Date(at).toISOString() }),
+        served: read?.served ?? 0,
+        ...(read === undefined
+          ? {}
+          : { readAt: new Date(Number(read.at)).toISOString(), readBy: read.reader }),
         ...(problem === undefined ? {} : { problem }),
       }
     })
+  }
+
+  /** Seals every value still kept in the clear; answers how many it sealed. */
+  async reseal(): Promise<number> {
+    if (!this.sealer) return 0
+    const rows = await this.db.all<{ name: string; value: string }>(
+      "SELECT name, value FROM secrets WHERE name LIKE 'agent-secret:%'",
+    )
+    let sealed = 0
+    for (const row of rows) {
+      if (row.value.startsWith(sealedPrefix)) continue
+      await writeSecret(this.db, row.name, this.sealed(row.value))
+      sealed++
+    }
+    return sealed
+  }
+
+  private sealed(plain: string): string {
+    return this.sealer ? `${sealedPrefix}${this.sealer.seal(plain)}` : plain
   }
 
   /**
@@ -169,7 +217,7 @@ export class AgentSecrets {
         ...(onePassword === undefined ? {} : { onePassword }),
         updatedAt: new Date(this.now()).toISOString(),
       }
-      if (value !== "") await writeSecret(this.db, secretName(name), value)
+      if (value !== "") await writeSecret(this.db, secretName(name), this.sealed(value))
       else if (onePassword !== undefined && keptBefore) {
         await writeSecret(this.db, secretName(name), "")
       }
@@ -192,13 +240,15 @@ export class AgentSecrets {
         this.db,
         entries.filter((one) => one.name !== name),
       )
-      this.served.delete(name)
-      this.readAt.delete(name)
+      await this.db.run("DELETE FROM secret_reads WHERE name = ?", name)
     })
   }
 
-  /** The values of the secrets named. `fresh` asks 1Password past the cache. */
-  async values(names: ReadonlyArray<string>, fresh = false): Promise<ValuesAnswer> {
+  /**
+   * The values of the secrets named, for `by` (who asked, as the read log
+   * names them). `fresh` asks 1Password past the cache.
+   */
+  async values(names: ReadonlyArray<string>, fresh = false, by = "lasso"): Promise<ValuesAnswer> {
     const values: Record<string, string> = {}
     const missing: Record<string, string> = {}
     const { entries } = await readKept(this.db)
@@ -215,16 +265,35 @@ export class AgentSecrets {
           return
         }
         values[name] = got.value
-        this.served.set(name, (this.served.get(name) ?? 0) + 1)
-        this.readAt.set(name, this.now())
       }),
     )
+    const at = this.now()
+    for (const name of Object.keys(values)) {
+      await this.db.run(
+        "INSERT INTO secret_reads (name, reader, at) VALUES (?, ?, ?)",
+        name,
+        by.slice(0, 200),
+        at,
+      )
+    }
+    await this.db.run("DELETE FROM secret_reads WHERE at < ?", at - readsKeptMs)
     return { values, missing }
   }
 
   private async kept(name: string): Promise<Read> {
-    const value = await readSecret(this.db, secretName(name))
-    return value ? { value } : { problem: `no secret ${name}` }
+    const stored = await readSecret(this.db, secretName(name))
+    if (!stored) return { problem: `no secret ${name}` }
+    if (!stored.startsWith(sealedPrefix)) {
+      // Written before lasso sealed them: sealed now, served as it was.
+      if (this.sealer) await writeSecret(this.db, secretName(name), this.sealed(stored))
+      return { value: stored }
+    }
+    if (!this.sealer) return { problem: `${name} is sealed and lasso has no key to open it` }
+    try {
+      return { value: this.sealer.open(stored.slice(sealedPrefix.length)) }
+    } catch {
+      return { problem: `${name} is sealed with a key lasso no longer has` }
+    }
   }
 
   private async fromOnePassword(reference: string, fresh: boolean): Promise<Read> {
@@ -256,20 +325,87 @@ export class AgentSecrets {
   }
 }
 
+/** Who the person's own shell is in the read log. */
+export const shellCaller = "your shell"
+/** The file in lasso's state folder that holds the shell's token, 0600. */
+export const shellTokenFile = "secrets-cli.token"
+
+/** What a token is kept as: its hash, never the token. */
+const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex")
+
+/**
+ * Who may read values: each caller holds a token lasso minted, kept only as
+ * its hash with the caller's name (`secret_callers`). Agents lasso starts get
+ * one each (LASSO_SECRETS_TOKEN); the person's shell gets one in lasso's state
+ * folder; bots get none.
+ */
+export class SecretCallers {
+  constructor(
+    private readonly db: Db,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** A new token for `label` (an agent's title, "your shell"). */
+  async mint(label: string): Promise<string> {
+    const token = `lst_${randomBytes(32).toString("base64url")}`
+    await this.db.run(
+      "INSERT INTO secret_callers (hash, label, created_at) VALUES (?, ?, ?)",
+      tokenHash(token),
+      label.slice(0, 200) || "an agent",
+      this.now(),
+    )
+    return token
+  }
+
+  /** Who holds `token`, or undefined for a token lasso never minted (or took back). */
+  async who(token: string): Promise<string | undefined> {
+    if (!token.startsWith("lst_")) return undefined
+    const row = await this.db.get<{ label: string }>(
+      "UPDATE secret_callers SET used_at = ? WHERE hash = ? RETURNING label",
+      this.now(),
+      tokenHash(token),
+    )
+    return row?.label
+  }
+
+  /** Takes back the tokens of callers named `label`. */
+  async revoke(label: string): Promise<void> {
+    await this.db.run("DELETE FROM secret_callers WHERE label = ?", label)
+  }
+}
+
+/** The token in `authorization: Bearer …`, or "". */
+const bearer = (request: Request): string => {
+  const header = request.headers.get("authorization") ?? ""
+  return header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : ""
+}
+
 /** A list of strings, or undefined when the value is anything else. */
 const strings = (value: unknown): Array<string> | undefined =>
   Array.isArray(value) && value.every((one) => typeof one === "string") ? value : undefined
 
 /**
- * `POST /api/secrets/values`, on the local listener only (main.ts): `{ names,
+ * `POST /api/secrets/values`, on the local listener only (main.ts), for a
+ * caller with a token lasso minted (`authorization: Bearer lst_…`): `{ names,
  * fresh }` in, `{ values, missing }` out. Not an action, so never an MCP tool,
  * whose answers are kept in transcripts.
  */
 export async function serveSecretValues(
   request: Request,
   secrets: AgentSecrets,
+  callers: SecretCallers,
 ): Promise<Response> {
   if (request.method !== "POST") return Response.json({ error: "POST only" }, { status: 405 })
+  const caller = await callers.who(bearer(request))
+  if (caller === undefined) {
+    return Response.json(
+      {
+        error:
+          "lasso serves secrets only to the agents it starts (LASSO_SECRETS_TOKEN) and to your shell on this machine; a bot gets none",
+      },
+      { status: 401, headers: { "cache-control": "no-store" } },
+    )
+  }
   const body = (await request.json().catch(() => null)) as {
     names?: unknown
     fresh?: unknown
@@ -277,7 +413,7 @@ export async function serveSecretValues(
   const names = strings(body?.names)
   if (!names) return Response.json({ error: "expected { names: string[] }" }, { status: 400 })
   if (names.length > 200) return Response.json({ error: "at most 200 at once" }, { status: 400 })
-  const answer = await secrets.values(names, body?.fresh === true)
+  const answer = await secrets.values(names, body?.fresh === true, caller)
   return Response.json(answer, {
     status:
       Object.keys(answer.missing).length > 0 && Object.keys(answer.values).length === 0 ? 404 : 200,

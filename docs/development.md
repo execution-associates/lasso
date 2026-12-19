@@ -669,10 +669,12 @@ socket for echo suppression. Agent authorship is metadata and grants no access.
 
 Lasso is where agents' and scripts' keys live: each one is typed into lasso once and read back from it (`agent-secrets.ts`, `secret-cli.ts`).
 
-- A secret has a name (`RUNPOD_API_KEY`), an optional note, and its value, kept in the `secrets` table as `agent-secret:<NAME>`; the list of names and notes lives in kv `agent_secrets`.
+- A secret has a name (`RUNPOD_API_KEY`), an optional note, and its value, kept in the `secrets` table as `agent-secret:<NAME>`, sealed (`sealed:v1:…`, AES-256-GCM with the key file alerts use, `alert-secrets.key`), so a database dump holds none in the clear; the list of names and notes lives in kv `agent_secrets`. A value from before sealing is sealed at lasso's start (`reseal()`) or when next read.
 - Optionally, the value can be an `op://vault/item/field` reference instead, and lasso reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. Nothing else is a reference: `env:` and the like are kept as typed.
 - `list_secrets`, `set_secret` and `remove_secret` are actions, so Settings › Secrets › Secrets for agents, the API and MCP all have them. None returns a value. Setting and removing are local-only, like the other secret-changing tools.
-- `lasso secret get NAME` and `lasso secret exec [NAME | VAR=NAME]... -- cmd` read values through `POST /api/secrets/values`. That route answers only on the local listener and is not an action, so a value never lands in an MCP transcript.
+- `lasso secret get NAME` and `lasso secret exec [NAME | VAR=NAME]... -- cmd` read values through `POST /api/secrets/values`. That route answers only on the local listener and is not an action, so a value never lands in an MCP transcript. An agent should use `exec`: `get` prints the value, which its transcript then keeps.
+- The route serves only a caller holding a token lasso minted (`SecretCallers`, `secret_callers`, kept as hashes): every agent lasso creates, forks or resumes on this machine gets its own as `LASSO_SECRETS_TOKEN`, named by its title; the person's shell uses the one lasso writes to `<state>/secrets-cli.token` (0600) at each start. A bot gets neither: `lasso secret` inside one (`LASSO_BOT` set) sends no token and is refused. Bots run as the same OS user, so this stops a bot reading values by accident or by habit, not one set on reading lasso's state folder.
+- Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last.
 - `lasso secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
 
 ## Scheduled commands

@@ -7,6 +7,7 @@ import { action, ActionError, apiSegments, type LassoAction, matchAction } from 
 import { AccessError } from "./cloudflare.ts"
 import { removeNetworkSecretTool, setNetworkSecretTool } from "./api-network-secrets.ts"
 import { removeSecretTool, setSecretTool } from "./api-agent-secrets.ts"
+import { exportPlanDocsTool } from "./plan-export.ts"
 import { SettingError, serverSettings } from "./server-settings.ts"
 
 const S = Schema
@@ -35,6 +36,7 @@ const localOnlyTools = new Set([
   removeNetworkSecretTool,
   setSecretTool,
   removeSecretTool,
+  exportPlanDocsTool,
 ])
 
 /** Whether this listener may not run the action: off the local listener, the local-only ones. */

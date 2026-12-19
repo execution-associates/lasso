@@ -2,11 +2,20 @@
 // secrets lasso keeps (agent-secrets.ts), from lasso at $LASSO_URL, else this
 // machine's (127.0.0.1:$LASSO_PORT, 8390 by default). A value goes to stdout or
 // into one command's environment, never to an argument or a log.
+//
+// Lasso serves values only to a caller with a token it minted: an agent lasso
+// started has its own in LASSO_SECRETS_TOKEN; the person's shell uses the one
+// in lasso's state folder. Inside a bot (LASSO_BOT set) there is neither.
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { shellTokenFile } from "./agent-secrets.ts"
 import { envNameRule } from "./fnox.ts"
+import { stateDir } from "./store.ts"
 
 export const usage = `lasso secret: the secrets lasso keeps for agents, on this machine.
 
-  lasso secret get NAME                 prints one secret's value
+  lasso secret get NAME                 prints one secret's value (an agent: use exec,
+                                        so the value stays out of your transcript)
   lasso secret exec [ITEM]... -- COMMAND [ARG]...
                                         runs COMMAND with secrets in its environment.
                                         ITEM is NAME (sets NAME) or VAR=NAME (sets VAR).
@@ -25,6 +34,18 @@ const base = (): string => {
   return `http://127.0.0.1:${process.env.LASSO_PORT?.trim() || "8390"}`
 }
 
+/** The caller's token: its own, else the shell's; none inside a bot. */
+export function callerToken(env: Record<string, string | undefined> = process.env): string {
+  const own = env.LASSO_SECRETS_TOKEN?.trim()
+  if (own) return own
+  if (env.LASSO_BOT) return ""
+  try {
+    return readFileSync(join(stateDir(), shellTokenFile), "utf8").trim()
+  } catch {
+    return ""
+  }
+}
+
 class CliError extends Error {
   constructor(
     message: string,
@@ -35,13 +56,14 @@ class CliError extends Error {
 }
 
 async function call(method: string, path: string, body?: unknown): Promise<unknown> {
+  const token = callerToken()
   let answer: Response
   try {
     answer = await fetch(`${base()}/api/${path}`, {
       method,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
-        ...(process.env.HC_TERMINAL_ID ? { "x-lasso-terminal": process.env.HC_TERMINAL_ID } : {}),
+        ...(token === "" ? {} : { authorization: `Bearer ${token}` }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(60_000),

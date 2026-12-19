@@ -6,7 +6,7 @@ import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
-import { existsSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
@@ -57,7 +57,7 @@ import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
 import { TapClient, tapEnv } from "./tap-client.ts"
 import { NetworkSecretsSync } from "./network-secrets.ts"
-import { Alerts } from "./alerts.ts"
+import { Alerts, Sealer } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import type { DurableWork } from "./durable.ts"
@@ -65,7 +65,13 @@ import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
 import { agentSecretActions } from "./api-agent-secrets.ts"
-import { AgentSecrets, serveSecretValues } from "./agent-secrets.ts"
+import {
+  AgentSecrets,
+  SecretCallers,
+  serveSecretValues,
+  shellCaller,
+  shellTokenFile,
+} from "./agent-secrets.ts"
 import { serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import {
   planScheduleSettings,
@@ -126,6 +132,7 @@ import { sendBriefs } from "./plan-schedule.ts"
 import { PlanStore } from "./plan.ts"
 import { planActions } from "./api-plan.ts"
 import { docActions } from "./api-docs.ts"
+import { exportActions } from "./plan-export.ts"
 import { DocSockets, type DocSocketData } from "./docs-socket.ts"
 import { PageState } from "./page-state.ts"
 import { PageMessages, openFileStream } from "./page-messages.ts"
@@ -419,8 +426,34 @@ const tap = new TapClient()
 // The network secrets the tap gives allow-listed hosts (network-secrets.ts):
 // handed to it by the lasso that runs the loops, again whenever it restarts.
 const networkSecrets = new NetworkSecretsSync(store, tap)
-// The secrets agents read through lasso, cached in its memory (agent-secrets.ts).
-const agentSecrets = new AgentSecrets(store)
+// The secrets agents read through lasso, cached in its memory and sealed in the
+// database with the key alerts seal their channels' secrets with (agent-secrets.ts).
+const agentSecrets = new AgentSecrets(
+  store,
+  undefined,
+  undefined,
+  undefined,
+  new Sealer(join(stateDir(), "alert-secrets.key")),
+)
+// Who may read their values: a token each, minted per agent at its start
+// (api.ts), and one for the person's own shell, in the state folder, 0600.
+const secretCallers = new SecretCallers(store)
+await agentSecrets
+  .reseal()
+  .then(
+    (count) => count > 0 && console.log(`secrets for agents: sealed ${count} kept in the clear`),
+  )
+  .catch((error: unknown) => console.log(`secrets for agents: not sealed: ${error}`))
+{
+  // Kept while it still names the shell, so a second lasso on this database
+  // (a runner and a standby) never takes the first one's token away.
+  const file = join(stateDir(), shellTokenFile)
+  const held = existsSync(file) ? readFileSync(file, "utf8").trim() : ""
+  if ((await secretCallers.who(held)) !== shellCaller) {
+    writeFileSync(file, await secretCallers.mint(shellCaller), { mode: 0o600 })
+  }
+  chmodSync(file, 0o600)
+}
 if (runsLoops) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
@@ -1044,6 +1077,7 @@ const deps: ApiDeps = {
   parked: parkedAgents,
   seen,
   store,
+  secretCallers,
   provision: provisionSettings,
   projects: () => projectList.list(),
   terminals: {
@@ -1242,6 +1276,8 @@ const actions: ReadonlyArray<LassoAction> = [
     save: (settings) => writeCalendar(store, settings),
   }),
   ...agentSecretActions(agentSecrets),
+  // Plan and the Library, written out for Duet before they leave lasso (plan-export.ts).
+  ...exportActions({ db: store, root: join(stateDir(), "exports") }),
   ...networkSecretActions({
     db: store,
     view: () => networkSecrets.view(),
@@ -1699,7 +1735,7 @@ function routesFor(role: Role) {
     // Secrets' values, for agents and scripts on this machine: the local listener
     // only, and never an action, so never in a tool's answer (agent-secrets.ts).
     route("/api/secrets/values", ({ request }) =>
-      local ? serveSecretValues(request, agentSecrets) : apiMissing(),
+      local ? serveSecretValues(request, agentSecrets, secretCallers) : apiMissing(),
     ),
     route(
       "/api/agent-asks/*",

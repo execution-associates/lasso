@@ -28,7 +28,7 @@ export function agentSecretActions(secrets: AgentSecrets): ReadonlyArray<LassoAc
     action({
       name: "list_secrets",
       description:
-        "The secrets lasso keeps for agents (Settings › Secrets › Secrets for agents): each one's name, note, when it was changed, when lasso last served it and how often. Never a value. A secret whose value is a 1Password reference shows it as written (onePassword) and, when 1Password could not give it, why (problem). An agent on this machine reads one with `lasso secret get NAME`, or runs a command with some in its environment with `lasso secret exec NAME… -- command`.",
+        "The secrets lasso keeps for agents (Settings › Secrets › Secrets for agents): each one's name, note, when it was changed, when lasso last served it, to whom (readBy) and how often. Never a value. A secret whose value is a 1Password reference shows it as written (onePassword) and, when 1Password could not give it, why (problem). An agent lasso started on this machine runs a command with some in its environment with `lasso secret exec NAME… -- command`, which keeps the value out of its transcript (`lasso secret get NAME` prints one); a bot is never served.",
       method: "GET",
       path: secretsPath,
       run: answer,

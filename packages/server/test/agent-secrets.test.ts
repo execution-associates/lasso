@@ -3,11 +3,15 @@ import type { Db } from "@lasso/chat-server/pg"
 import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
 import { notActions, runAction } from "../src/actions.ts"
-import { AgentSecrets, serveSecretValues } from "../src/agent-secrets.ts"
+import { AgentSecrets, SecretCallers, serveSecretValues } from "../src/agent-secrets.ts"
+import { Sealer } from "../src/alerts.ts"
 import { botAccess } from "../src/bot-tools.ts"
-import { planExec } from "../src/secret-cli.ts"
+import { callerToken, planExec } from "../src/secret-cli.ts"
 import { SecretError } from "../src/secrets.ts"
 import { memoryStore } from "../src/store.ts"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 const key = "sk-live-0123456789abcdef"
 
@@ -52,6 +56,7 @@ test("a secret is kept in lasso, served by name and never listed with its value"
     updatedAt: new Date(1_000_000).toISOString(),
     served: 2,
     readAt: new Date(now).toISOString(),
+    readBy: "lasso",
   })
   expect(JSON.stringify(listed)).not.toContain(key)
   const kv = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'agent_secrets'")
@@ -146,15 +151,26 @@ test("the actions never answer a value, change only locally, and are no bot's", 
 test("the values route takes names and answers what it could not serve", async () => {
   const db = await fresh()
   const secrets = new AgentSecrets(db)
+  const callers = new SecretCallers(db)
+  const token = await callers.mint("review agent")
   await secrets.set({ name: "A", value: "typed-a" })
-  const post = (body: unknown) =>
+  const post = (body: unknown, bearer = token) =>
     serveSecretValues(
       new Request("http://lasso/api/secrets/values", {
         method: "POST",
+        headers: bearer === "" ? {} : { authorization: `Bearer ${bearer}` },
         body: JSON.stringify(body),
       }),
       secrets,
+      callers,
     )
+  // No token, or one lasso never minted: refused, and nothing is served.
+  for (const bearer of ["", "lst_made-up", "pwh_other-kind"]) {
+    const refused = await post({ names: ["A"] }, bearer)
+    expect(refused.status).toBe(401)
+    expect(JSON.stringify(await refused.json())).not.toContain("typed-a")
+  }
+  expect((await secrets.list())[0]?.served).toBe(0)
   const ok = await post({ names: ["A"] })
   expect(ok.status).toBe(200)
   expect(ok.headers.get("cache-control")).toBe("no-store")
@@ -164,8 +180,58 @@ test("the values route takes names and answers what it could not serve", async (
   expect(await none.json()).toEqual({ values: {}, missing: { B: "no secret B" } })
   expect((await post({ names: "A" })).status).toBe(400)
   expect((await post({})).status).toBe(400)
-  const get = await serveSecretValues(new Request("http://lasso/api/secrets/values"), secrets)
+  const get = await serveSecretValues(
+    new Request("http://lasso/api/secrets/values"),
+    secrets,
+    callers,
+  )
   expect(get.status).toBe(405)
+  // The read log names who was served.
+  expect((await secrets.list())[0]).toMatchObject({ served: 1, readBy: "review agent" })
+  // A token taken back serves nothing more.
+  await callers.revoke("review agent")
+  expect((await post({ names: ["A"] })).status).toBe(401)
+})
+
+test("a kept value is sealed in the database; one kept in the clear is sealed when read", async () => {
+  const db = await fresh()
+  const sealer = new Sealer(join(mkdtempSync(join(tmpdir(), "lasso-seal-")), "key"))
+  const secrets = new AgentSecrets(db, undefined, undefined, undefined, sealer)
+  await secrets.set({ name: "STRIPE_API_KEY", value: key })
+  const stored = async (name: string) =>
+    (
+      await db.get<{ value: string }>(
+        "SELECT value FROM secrets WHERE name = ?",
+        `agent-secret:${name}`,
+      )
+    )?.value ?? ""
+  expect(await stored("STRIPE_API_KEY")).toStartWith("sealed:v1:")
+  expect(await stored("STRIPE_API_KEY")).not.toContain(key)
+  expect((await secrets.values(["STRIPE_API_KEY"])).values.STRIPE_API_KEY).toBe(key)
+  // Written before lasso sealed values: served as it was, sealed on that read.
+  await db.run("INSERT INTO secrets (name, value) VALUES ('agent-secret:OLD', 'old-value')")
+  await db.run(
+    `UPDATE kv SET value = jsonb_set(value::jsonb, '{entries}', (value::jsonb->'entries') || '[{"name":"OLD","updatedAt":"2026-12-01T00:00:00.000Z"}]'::jsonb)::text WHERE key = 'agent_secrets'`,
+  )
+  expect((await secrets.values(["OLD"])).values.OLD).toBe("old-value")
+  expect(await stored("OLD")).toStartWith("sealed:")
+  // reseal() seals whatever is left in the clear, at start.
+  await db.run("INSERT INTO secrets (name, value) VALUES ('agent-secret:LEFT', 'left-value')")
+  expect(await secrets.reseal()).toBe(1)
+  expect(await stored("LEFT")).not.toContain("left-value")
+  expect(await secrets.reseal()).toBe(0)
+  // Another key cannot open them: named as a problem, never served wrong.
+  const stranger = new Sealer(join(mkdtempSync(join(tmpdir(), "lasso-seal-")), "key"))
+  const other = new AgentSecrets(db, undefined, undefined, undefined, stranger)
+  expect((await other.values(["STRIPE_API_KEY"])).missing.STRIPE_API_KEY).toContain(
+    "a key lasso no longer has",
+  )
+})
+
+test("the caller's token: an agent's own, else the shell's, and none inside a bot", () => {
+  expect(callerToken({ LASSO_SECRETS_TOKEN: " lst_agent " })).toBe("lst_agent")
+  expect(callerToken({ LASSO_SECRETS_TOKEN: "lst_agent", LASSO_BOT: "stub" })).toBe("lst_agent")
+  expect(callerToken({ LASSO_BOT: "stub" })).toBe("")
 })
 
 test("exec's plan: names and renames", () => {

@@ -323,6 +323,14 @@ const steps: readonly string[] = [
     rhythm_id TEXT GENERATED ALWAYS AS (data->>'rhythmId') STORED REFERENCES plan_rhythms,
     day TEXT GENERATED ALWAYS AS (data->>'day') STORED,
     PRIMARY KEY (rhythm_id,day));`,
+  // Secrets for agents (agent-secrets.ts): who may read values, by a token's
+  // hash, and who read which secret when.
+  `CREATE TABLE secret_callers (hash TEXT PRIMARY KEY, label TEXT NOT NULL,
+    created_at BIGINT NOT NULL, used_at BIGINT);
+   CREATE TABLE secret_reads (seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name TEXT NOT NULL, reader TEXT NOT NULL, at BIGINT NOT NULL);
+   CREATE INDEX secret_reads_name ON secret_reads(name, at DESC);
+   CREATE INDEX secret_reads_at ON secret_reads(at);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

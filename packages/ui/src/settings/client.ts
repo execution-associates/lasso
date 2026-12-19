@@ -275,6 +275,8 @@ export const AgentSecret = Schema.Struct({
   updatedAt: Schema.String,
   /** When lasso last served it. */
   readAt: Schema.optionalKey(Schema.String),
+  /** Who lasso last served it to: an agent's title, a job's name, "your shell". */
+  readBy: Schema.optionalKey(Schema.String),
   served: Schema.Number,
   /** Why 1Password could not give it when lasso last asked. */
   problem: Schema.optionalKey(Schema.String),

@@ -794,7 +794,12 @@ export class Sealer {
     if (this.key) return this.key
     if (!existsSync(this.file)) {
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
-      writeFileSync(this.file, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" })
+      // Two sealers on one key file (alerts', secrets'): the first to write it wins.
+      try {
+        writeFileSync(this.file, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      }
     }
     chmodSync(this.file, 0o600)
     const key = Buffer.from(readFileSync(this.file, "utf8").trim(), "base64")

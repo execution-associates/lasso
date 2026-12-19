@@ -20,6 +20,7 @@ import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
 import { NetworkSecretsPanel } from "./NetworkSecretsPanel.ts"
 import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
+import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 
@@ -124,7 +125,12 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
         AgentSecretsPanel(h, { props: {}, onEmit }),
       )
     case "server":
-      return ServerPanel(h, { props: {}, onEmit })
+      // Until Plan and the Library leave lasso: their export for Duet, after the server's own.
+      return PanelStack(
+        h,
+        ServerPanel(h, { props: {}, onEmit }),
+        MoveToDuetPanel(h, { props: {}, onEmit }),
+      )
   }
 }
 
