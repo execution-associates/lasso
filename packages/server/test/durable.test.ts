@@ -409,3 +409,18 @@ test("a run waiting on an event goes on when it is sent", async () => {
   expect(done.status).toBe("succeeded")
   expect(await jobs.readLog(run.id, "after")).toBe("yes\n")
 }, 60_000)
+
+test("what a shell step is handed from a run is one quoted word, never shell", async () => {
+  const marker = `${h.dir}/injected`
+  await jobs.create({
+    name: "quoted",
+    owner_kind: "person",
+    owner: "you",
+    spec: { steps: [{ kind: "shell", name: "say", command: "printf %s {{input.text}}" }] },
+  })
+  const text = `it's'; touch ${marker}; echo '$(id)`
+  const run = await runner.startRun("quoted", { trigger_kind: "manual", input: { text } })
+  expect((await ended(run.id)).status).toBe("succeeded")
+  expect(await jobs.readLog(run.id, "say")).toBe(text)
+  expect(await Bun.file(marker).exists()).toBe(false)
+}, 30_000)

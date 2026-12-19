@@ -258,21 +258,27 @@ const shown = (value: unknown): string =>
       ? value
       : JSON.stringify(value)
 
-/** Fills a string's {{...}} from the run; an unknown name becomes "". */
-export function fill(template: string, scope: Scope): string {
+/** A value as one shell word: single-quoted, its own quotes escaped. */
+export const shellWord = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
+
+/**
+ * Fills a string's {{...}} from the run; an unknown name becomes "". A shell
+ * command's are each quoted as one word (`quote`), so what a step wrote or a
+ * webhook sent is never read as shell.
+ */
+export function fill(template: string, scope: Scope, quote?: (value: string) => string): string {
   return template.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_, expression: string) => {
     const [root, ...path] = expression.split(".")
-    switch (root) {
-      case "input":
-        return shown(at(scope.input, path))
-      case "steps":
-        return shown(at(scope.steps, path))
-      case "run":
-        return shown(at(scope.run, path))
-      case "job":
-        return shown(at(scope.job, path))
-      default:
-        return ""
-    }
+    const value =
+      root === "input"
+        ? shown(at(scope.input, path))
+        : root === "steps"
+          ? shown(at(scope.steps, path))
+          : root === "run"
+            ? shown(at(scope.run, path))
+            : root === "job"
+              ? shown(at(scope.job, path))
+              : ""
+    return quote ? quote(value) : value
   })
 }

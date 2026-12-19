@@ -1,4 +1,5 @@
 import { EdgeBack } from "./ui/EdgeBack.ts"
+import { LoadJobRuns } from "./jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "./plan/commands.ts"
 import { AddressFrame } from "./agent/PageView.ts"
 import {
@@ -139,6 +140,7 @@ const scene = (
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
       .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+      .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).

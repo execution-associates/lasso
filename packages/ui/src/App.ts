@@ -240,6 +240,11 @@ import { Creator, SaveDraft } from "./now/Creator.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
 import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
+import { JobEditor } from "./jobs/JobEditor.ts"
+import { JobPage } from "./jobs/JobPage.ts"
+import { JobsIndex } from "./jobs/JobsIndex.ts"
+import { LoadJobRuns } from "./jobs/live.ts"
+import { RunPage } from "./jobs/RunPage.ts"
 import { reopenLibraryPage } from "./docs/client.ts"
 import { NowView } from "./now/NowView.ts"
 import { MeetingDetails } from "./now/Meeting.ts"
@@ -1219,6 +1224,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   plan: null,
   planState: "unknown",
   needsMe: null,
+  jobRuns: null,
   sheet: null,
   capture: { open: false, text: "", n: 0 },
   made: 0,
@@ -1464,6 +1470,7 @@ export const App = Html.component({
       .run(LoadAppearance.make())
       .run(LoadPlan.make())
       .run(LoadNeedsMe.make())
+      .run(LoadJobRuns.make())
     const tag = $.props.route._tag
     if (fromChanges && onChanges) {
       return start.run(savePane(first.id, onChanges.kept)).run(replace(agentRoute(first.id)))
@@ -2661,6 +2668,10 @@ export const App = Html.component({
         )
         return $.set({ ...model, held, notice: null })
       }
+      case "LoadedJobRuns":
+        return $.set({ ...model, jobRuns: { live: message.live, failed: message.failed } })
+      case "TickedJobRuns":
+        return $.set(model).run(LoadJobRuns.make())
       case "LoadedPlan":
         return $.set({ ...model, plan: message.plan, planState: "present" })
       case "FailedPlan":
@@ -5306,6 +5317,14 @@ export const App = Html.component({
           )
         : false
     })(),
+    // The rail's Jobs mark and RUNNING: lasso has no stream for runs yet, so it is read.
+    model.visible &&
+      Subscription.make("job-runs", "3 seconds", (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedJobRuns()),
+        ),
+      ),
     // Another tab's or device's change to the sidebar's state arrives within five seconds.
     model.visible &&
       Subscription.make("ui-state", "5 seconds", (every) =>
@@ -5728,6 +5747,20 @@ export const App = Html.component({
         }
         case "settings":
           return SettingsView(h, model, place.section)
+        case "jobs":
+          return JobsIndex(h, { key: "jobs", props: { tab: place.tab, now: model.now } })
+        case "job":
+          return JobPage(h, {
+            key: `job:${place.name}`,
+            props: { name: place.name, now: model.now },
+          })
+        case "jobEdit":
+          return JobEditor(h, {
+            key: `job-edit:${place.name ?? ""}`,
+            props: { name: place.name ?? "" },
+          })
+        case "run":
+          return RunPage(h, { key: `run:${place.id}`, props: { id: place.id, now: model.now } })
         case "plan":
         case "area":
         case "project":

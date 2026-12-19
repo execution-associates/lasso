@@ -1,4 +1,5 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
+import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "@effect/ui"
 import { Menu, MenuEvents } from "@effect/ui-kit"
@@ -48,6 +49,7 @@ const appearance = Effect.gen(function* () {
     .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
     .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
     .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+    .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
   if (s.pending.some((run) => run.command.name === RenderTexture.name))
     s.resolve(RenderTexture, Component.noop)
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))

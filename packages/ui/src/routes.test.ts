@@ -8,9 +8,12 @@ import {
   docRoute,
   docsRoute,
   href,
+  jobEditRoute,
+  jobRoute,
   oldLinkOf,
   placeOf,
   planRoute,
+  runRoute,
 } from "./routes.ts"
 
 test("Library links open the index and document, old /docs links too", () => {
@@ -72,4 +75,20 @@ describe("a bot's chat under its threads name", () => {
     expect(chatLinkOf(botRoute("jessica", "chat"))).toBeUndefined()
     expect(chatLinkOf(botRoute("jessica"))).toBeUndefined()
   })
+})
+
+test("Jobs' addresses: tabs, a job, its editor, a new one, a run", () => {
+  const at = (path: string) => placeOf(Option.getOrThrow(AppRoute.parse(path)))
+  expect(at("/jobs")).toEqual({ kind: "jobs", tab: "jobs" })
+  expect(at("/runs")).toEqual({ kind: "jobs", tab: "runs" })
+  expect(at("/triggers")).toEqual({ kind: "jobs", tab: "triggers" })
+  expect(at("/jobs/new")).toEqual({ kind: "jobEdit", name: null })
+  expect(at("/jobs/nightly-backup")).toEqual({ kind: "job", name: "nightly-backup" })
+  expect(at("/jobs/nightly-backup/edit")).toEqual({ kind: "jobEdit", name: "nightly-backup" })
+  expect(at("/runs/run_ab12")).toEqual({ kind: "run", id: "run_ab12" })
+  // A name with a space goes out encoded and comes back as it was.
+  const printed = href(jobRoute("morning brief"))
+  expect(at(printed)).toEqual({ kind: "job", name: "morning brief" })
+  expect(href(jobEditRoute())).toBe("/jobs/new")
+  expect(href(runRoute("run_1"))).toBe("/runs/run_1")
 })

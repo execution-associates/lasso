@@ -9,7 +9,7 @@ import { homedir } from "node:os"
 import { resolve as resolvePath } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import { fill, type JobSpec, type LeafStep, type Scope, secretsOf } from "./spec.ts"
+import { fill, type JobSpec, type LeafStep, type Scope, secretsOf, shellWord } from "./spec.ts"
 import { JobError, type JobStore, type RunSummary } from "./store.ts"
 import type { Attempt, JobWorkService, RunInput } from "./workflow.ts"
 
@@ -332,7 +332,7 @@ export class JobRunner implements JobWorkService {
     secrets: Record<string, string>,
     values: ReadonlyArray<string>,
   ): Promise<Attempt & { exit_code?: number | null }> {
-    const command = fill(step.command, scope)
+    const command = fill(step.command, scope, shellWord)
     const cwd = step.cwd ? resolvePath(expandHome(fill(step.cwd, scope))) : homedir()
     const proc = Bun.spawn(["/bin/sh", "-c", supervise, "lasso", command], {
       cwd,

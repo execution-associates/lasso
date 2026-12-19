@@ -1,4 +1,5 @@
 import { Component, Router } from "@effect/ui"
+import { LoadJobRuns } from "./jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "./plan/commands.ts"
 import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -91,6 +92,7 @@ const story = (
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
       .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+      .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     return s
@@ -808,6 +810,7 @@ describe("the app", () => {
         .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
         .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
         .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
+        .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
       if (s.pending.some((run) => run.command.name === RenderTexture.name))
         s.resolve(RenderTexture, Component.noop)
       assert.deepStrictEqual(s.model.panes["t1"], {

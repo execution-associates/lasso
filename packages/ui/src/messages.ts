@@ -22,6 +22,7 @@ import { Appearance, ChatFile } from "./model.ts"
 import { AppRoute } from "./routes.ts"
 import { AnswerFileEvent } from "./now/answerFiles.ts"
 import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
+import { RunSummary } from "./jobs/client.ts"
 import { TaskChange } from "./plan/client.ts"
 
 const SeenMarks = Schema.Record(Schema.String, Schema.Number)
@@ -73,6 +74,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   SettingsChanged: {
     what: Schema.Literals(["models", "providers", "machines", "projects", "usage", "calendar"]),
   },
+
+  // Jobs.
+  /** The runs going or waiting, and how many failed in the last day, for the rail. */
+  LoadedJobRuns: { live: Schema.Array(RunSummary), failed: Schema.Number },
+  TickedJobRuns: {},
 
   // Plan.
   LoadedPlan: { plan: PlanSnapshot },

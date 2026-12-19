@@ -54,6 +54,13 @@ export const AppRoute = Route.union({
   OldDoc: Route.make("/docs/:id", { params: { id: Schema.String } }),
   /** Plan's Clients lens's old address, kept so its links still parse; App.ts redirects it to Plan. */
   OldPlanClients: Route.make("/plan/clients"),
+  Jobs: Route.make("/jobs"),
+  JobsRuns: Route.make("/runs"),
+  JobsTriggers: Route.make("/triggers"),
+  JobNew: Route.make("/jobs/new"),
+  Job: Route.make("/jobs/:name", { params: { name: Schema.String } }),
+  JobEdit: Route.make("/jobs/:name/edit", { params: { name: Schema.String } }),
+  Run: Route.make("/runs/:id", { params: { id: Schema.String } }),
   Agents: Route.make("/agents"),
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
   AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
@@ -96,6 +103,24 @@ export const projectRoute = (id: string): AppRoute => AppRoute.PlanProject({ par
 export const taskRoute = (id: string): AppRoute => AppRoute.PlanTask({ params: { id } })
 export const docRoute = (id: string): AppRoute => AppRoute.Doc({ params: { id } })
 export const agentsRoute: AppRoute = AppRoute.Agents()
+
+/** Jobs' tabs: every job, every run, and what fires next. */
+export type JobsTab = "jobs" | "runs" | "triggers"
+export const jobsRoute = (tab: JobsTab = "jobs"): AppRoute =>
+  tab === "runs"
+    ? AppRoute.JobsRuns()
+    : tab === "triggers"
+      ? AppRoute.JobsTriggers()
+      : AppRoute.Jobs()
+export const jobRoute = (name: string): AppRoute => AppRoute.Job({ params: { name } })
+/** A job's editor; with no name, a new job's. */
+export const jobEditRoute = (name?: string): AppRoute =>
+  name === undefined ? AppRoute.JobNew() : AppRoute.JobEdit({ params: { name } })
+export const runRoute = (id: string): AppRoute => AppRoute.Run({ params: { id } })
+
+/** Whether the person is somewhere in Jobs. */
+export const inJobs = (place: Place): boolean =>
+  place.kind === "jobs" || place.kind === "job" || place.kind === "jobEdit" || place.kind === "run"
 export const botsRoute: AppRoute = AppRoute.Bots()
 
 export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
@@ -176,6 +201,10 @@ export type Place =
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "docs" }
   | { readonly kind: "doc"; readonly id: string }
+  | { readonly kind: "jobs"; readonly tab: JobsTab }
+  | { readonly kind: "job"; readonly name: string }
+  | { readonly kind: "jobEdit"; readonly name: string | null }
+  | { readonly kind: "run"; readonly id: string }
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
   | { readonly kind: "parked"; readonly id: number }
@@ -213,6 +242,20 @@ export const placeOf = (route: AppRoute): Place => {
     case "Doc":
     case "OldDoc":
       return { kind: "doc", id: route.params.id }
+    case "Jobs":
+      return { kind: "jobs", tab: "jobs" }
+    case "JobsRuns":
+      return { kind: "jobs", tab: "runs" }
+    case "JobsTriggers":
+      return { kind: "jobs", tab: "triggers" }
+    case "JobNew":
+      return { kind: "jobEdit", name: null }
+    case "Job":
+      return { kind: "job", name: route.params.name }
+    case "JobEdit":
+      return { kind: "jobEdit", name: route.params.name }
+    case "Run":
+      return { kind: "run", id: route.params.id }
     case "Agents":
       return { kind: "agents" }
     case "Agent":
