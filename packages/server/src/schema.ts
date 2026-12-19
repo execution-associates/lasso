@@ -331,6 +331,42 @@ const steps: readonly string[] = [
     name TEXT NOT NULL, reader TEXT NOT NULL, at BIGINT NOT NULL);
    CREATE INDEX secret_reads_name ON secret_reads(name, at DESC);
    CREATE INDEX secret_reads_at ON secret_reads(at);`,
+  // Jobs (jobs/): a job's spec at each revision, what fires it, and each run
+  // with its steps and their logs. A run's id is its DBOS workflow's.
+  `CREATE TABLE jobs (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '', enabled BOOLEAN NOT NULL DEFAULT true,
+    revision INTEGER NOT NULL, spec JSONB NOT NULL,
+    owner_kind TEXT NOT NULL CHECK (owner_kind IN ('person','bot','agent')), owner TEXT NOT NULL,
+    created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);
+   CREATE TABLE job_versions (job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE,
+    revision INTEGER NOT NULL, spec JSONB NOT NULL, at BIGINT NOT NULL,
+    PRIMARY KEY (job_id, revision));
+   CREATE TABLE job_triggers (id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('schedule','webhook','event')), config JSONB NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT true, next_fire BIGINT, last_fired BIGINT, key_hash TEXT,
+    created_at BIGINT NOT NULL);
+   CREATE INDEX job_triggers_due ON job_triggers(next_fire) WHERE enabled AND next_fire IS NOT NULL;
+   CREATE TABLE job_runs (id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE,
+    revision INTEGER NOT NULL, n INTEGER NOT NULL, trigger_id TEXT, trigger_kind TEXT NOT NULL,
+    input JSONB, status TEXT NOT NULL CHECK (status IN ('queued','running','waiting','succeeded','failed','cancelled')),
+    step TEXT, started_at BIGINT NOT NULL, ended_at BIGINT, error TEXT, forked_from TEXT,
+    UNIQUE (job_id, n));
+   CREATE INDEX job_runs_recent ON job_runs(started_at DESC);
+   CREATE INDEX job_runs_live ON job_runs(status) WHERE status IN ('queued','running','waiting');
+   CREATE TABLE job_run_steps (run_id TEXT NOT NULL REFERENCES job_runs ON DELETE CASCADE,
+    step TEXT NOT NULL, attempt INTEGER NOT NULL, function_id INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('running','waiting','succeeded','failed','skipped')),
+    started_at BIGINT NOT NULL, ended_at BIGINT, output JSONB, exit_code INTEGER, error TEXT,
+    PRIMARY KEY (run_id, step, attempt));
+   CREATE TABLE job_run_logs (run_id TEXT NOT NULL REFERENCES job_runs ON DELETE CASCADE,
+    step TEXT NOT NULL, attempt INTEGER NOT NULL, seq INTEGER NOT NULL, chunk TEXT NOT NULL,
+    PRIMARY KEY (run_id, step, attempt, seq));
+   CREATE TABLE job_events (seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event TEXT NOT NULL, fields JSONB NOT NULL, at BIGINT NOT NULL, handled BOOLEAN NOT NULL DEFAULT false);
+   CREATE INDEX job_events_pending ON job_events(seq) WHERE NOT handled;
+   CREATE TABLE job_alert_rules (id TEXT PRIMARY KEY, job_id TEXT REFERENCES jobs ON DELETE CASCADE,
+    rule JSONB NOT NULL, channel_ids INTEGER[] NOT NULL DEFAULT '{}', inbox BOOLEAN NOT NULL DEFAULT true,
+    created_at BIGINT NOT NULL);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

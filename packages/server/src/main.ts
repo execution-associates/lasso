@@ -12,7 +12,7 @@ import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
-import { askLink } from "@lasso/protocol"
+import { askLink, attention } from "@lasso/protocol"
 import {
   becameAgent,
   botParentOf,
@@ -23,7 +23,11 @@ import {
   workingFor,
 } from "@lasso/protocol"
 import { Health } from "./healthz.ts"
-import { actionTools, chatTools, type LassoAction } from "./actions.ts"
+import { actionTools, chatTools, runAction, type LassoAction } from "./actions.ts"
+import { jobActions } from "./jobs/api.ts"
+import { JobClock, serveJobHook } from "./jobs/clock.ts"
+import { JobRunner } from "./jobs/runner.ts"
+import { JobStore } from "./jobs/store.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskOrphans } from "./ask-orphans.ts"
@@ -740,6 +744,37 @@ const claudeUpdates = new ClaudeUpdates({
   },
   log: (line) => console.log(line),
 })
+// Jobs (jobs/): their runs are DBOS workflows, so they start once DBOS is up.
+// An agent step starts its agent through create_agent, found once the
+// actions are made below.
+const jobStore = new JobStore(store)
+let createAgentAction: LassoAction | undefined
+const jobRunner = new JobRunner({
+  store: jobStore,
+  secrets: agentSecrets,
+  sendToBot: async (bot, text, clientId) => {
+    const admin = await chat.admin()
+    await chat.store.sendMessage(admin, bot, text, clientId)
+    return { bot, sent: true }
+  },
+  createAgent: async ({ repo, prompt, title }) => {
+    if (!createAgentAction) throw new Error("agents cannot be started yet")
+    const made = (await runAction(
+      createAgentAction,
+      repo === "scratch" ? { scratch: true, prompt, title } : { project: repo, prompt, title },
+    )) as { address?: string }
+    if (!made.address) throw new Error("create_agent answered no address")
+    return { address: made.address }
+  },
+  // herdr-core's word: gone, or anything but working, is done.
+  agentIdle: (address) => {
+    const found = fleet.snapshot().terminals.find((one) => one.address === address)
+    return !found || attention(found) !== "working"
+  },
+  ended: (run) => jobStore.emit("run_ended", { job: run.job, status: run.status, run: run.id }),
+  log: (line) => console.log(line),
+})
+const jobClock = new JobClock(jobStore, jobRunner)
 // Durable work (durable.ts) in the lasso that owns the database: job firings
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
@@ -758,7 +793,9 @@ const durableService = Context.get(
       url: databaseUrl() as string,
       jobs: chat.store.jobs,
       updates: claudeUpdates,
+      runner: jobRunner,
       onStarted: (work) => {
+        jobRunner.control = work.runs
         syncBriefSchedules(work)
         chat.store.jobs.dispatch = work.dispatch
         chat.store.jobs.watcher = work.watch
@@ -770,6 +807,26 @@ const durableService = Context.get(
   Durable,
 )
 const durableStarting = durableService.starting
+if (runsLoops) {
+  setInterval(() => void jobClock.tick(), 1000).unref()
+  // An agent going from working to anything else is an event jobs may start on.
+  const working = new Set<string>()
+  fleet.watch((now) => {
+    for (const one of now.terminals) {
+      const busy = attention(one) === "working"
+      if (busy) working.add(one.address)
+      else if (working.delete(one.address)) {
+        void jobStore
+          .emit("agent_idle", {
+            address: one.address,
+            repo: one.labels?.["lasso.repo"] ?? one.labels?.["lasso.project"] ?? "",
+            title: one.labels?.["lasso.title"] ?? "",
+          })
+          .catch(() => undefined)
+      }
+    }
+  })
+}
 function syncBriefSchedules(work: DurableWork) {
   void planScheduleSettings(store)
     .then((s) => work.scheduleBriefs(s.weekday, s.friday, s.timeZone))
@@ -1249,6 +1306,7 @@ const actions: ReadonlyArray<LassoAction> = [
     gateway,
   ),
   ...lassoActions(deps),
+  ...jobActions({ store: jobStore, runner: jobRunner }),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({
@@ -1338,6 +1396,7 @@ const actions: ReadonlyArray<LassoAction> = [
   // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
   ...duetActions({ fleet: () => fleet.snapshot() }),
 ]
+createAgentAction = actions.find((one) => one.name === "create_agent")
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
 const botBase = async (name: string): Promise<string | undefined> => {
@@ -1666,7 +1725,13 @@ function routesFor(role: Role) {
     )
     for (const prefix of botPrefixes) {
       routes.push(
-        route(`${prefix}/*`, (entry) => chat.serveBot(entry.request, entry.url) ?? fallback(entry)),
+        route(`${prefix}/*`, (entry) => {
+          // A job's webhook (jobs/), beside chat's own: its triggers' ids say which.
+          const hook = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/.exec(entry.url.pathname)
+          if (hook)
+            return serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          return chat.serveBot(entry.request, entry.url) ?? fallback(entry)
+        }),
       )
     }
   }

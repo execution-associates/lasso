@@ -6,6 +6,10 @@ import { DBOS } from "@dbos-inc/dbos-sdk"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
 import { type DurableWork, startDurable } from "../src/durable.ts"
+import { JobClock, serveJobHook } from "../src/jobs/clock.ts"
+import { JobRunner } from "../src/jobs/runner.ts"
+import { JobStore } from "../src/jobs/store.ts"
+import { migrateLasso } from "../src/schema.ts"
 
 const OFFLINE = 1500
 let h: Harness
@@ -16,11 +20,39 @@ import { closeShares, harness as sharingHarness, email } from "./share-fixture.t
 afterEach(closeShares)
 let runShare: import("../src/durable.ts").ShareStep | undefined
 const shareSteps: string[] = []
+let jobs: JobStore
+let runner: JobRunner
+const botSends: Array<{ bot: string; text: string; clientId: string }> = []
+/** A secret's value as lasso would serve it to a job's step. */
+const secretValue = "s3cr3t-value-9f2"
 
 beforeAll(async () => {
   h = await harness({ jobOfflineMs: OFFLINE })
   w = await world(h)
   const updates = { passAt: async () => false } as unknown as ClaudeUpdates
+  await migrateLasso(h.store.db)
+  jobs = new JobStore(h.store.db)
+  runner = new JobRunner({
+    store: jobs,
+    secrets: {
+      values: async (names) => ({
+        values: Object.fromEntries(
+          names.filter((name) => name === "DEPLOY_KEY").map((name) => [name, secretValue]),
+        ),
+        missing: Object.fromEntries(
+          names.filter((name) => name !== "DEPLOY_KEY").map((name) => [name, "no such secret"]),
+        ),
+      }),
+    },
+    sendToBot: async (bot, text, clientId) => {
+      botSends.push({ bot, text, clientId })
+      return { bot, sent: true }
+    },
+    createAgent: async () => ({ address: "t99" }),
+    agentIdle: () => true,
+    ended: (run) => jobs.emit("run_ended", { job: run.job, status: run.status, run: run.id }),
+    log: (line) => lines.push(line),
+  })
   work = await startDurable({
     brief: async () => {},
     share: async (job, input) => {
@@ -30,8 +62,10 @@ beforeAll(async () => {
     url: h.address,
     jobs: h.store.jobs,
     updates,
+    runner,
     log: (line) => lines.push(line),
   })
+  runner.control = work.runs
   h.store.jobs.dispatch = work.dispatch
   h.store.jobs.watcher = work.watch
   h.store.jobs.runEnded = work.ended
@@ -206,3 +240,172 @@ test("DBOS retries an invitation after workerd accepted it and the sink gets one
     runShare = undefined
   }
 }, 60000)
+
+// ---- jobs (jobs/) ---------------------------------------------------------
+
+const ended = async (id: string) => {
+  await eventually(async () => (await jobs.run(id))?.ended_at != null, 30_000)
+  return (await jobs.run(id))!
+}
+
+test("a job's run carries its steps through, a secret cut out of what it kept", async () => {
+  await jobs.create({
+    name: "deploy",
+    owner_kind: "person",
+    owner: "you",
+    spec: {
+      steps: [
+        {
+          kind: "shell",
+          name: "build",
+          command:
+            'echo "{\\"artifact\\": \\"$LASSO_RUN_ID.tgz\\"}"; echo "key is $DEPLOY_KEY" >&2',
+          secrets: ["DEPLOY_KEY"],
+        },
+        {
+          kind: "parallel",
+          name: "checks",
+          steps: [
+            { kind: "shell", name: "lint", command: "echo lint {{input.branch}}" },
+            { kind: "shell", name: "unit", command: "echo unit" },
+          ],
+        },
+        { kind: "bot", name: "tell", bot: "jess", message: "built {{steps.build.json.artifact}}" },
+      ],
+    },
+  })
+  const run = await runner.startRun("deploy", { trigger_kind: "manual", input: { branch: "main" } })
+  const done = await ended(run.id)
+  expect(done.status).toBe("succeeded")
+  expect(done.n).toBe(1)
+  const steps = await jobs.steps(run.id)
+  expect(steps.map((one) => `${one.step}:${one.status}`).sort()).toEqual([
+    "build:succeeded",
+    "lint:succeeded",
+    "tell:succeeded",
+    "unit:succeeded",
+  ])
+  const log = await jobs.readLog(run.id, "build")
+  expect(log).toContain("key is ••••")
+  expect(log).not.toContain(secretValue)
+  expect(await jobs.readLog(run.id, "lint")).toBe("lint main\n")
+  expect(botSends).toEqual([
+    { bot: "jess", text: `built ${run.id}.tgz`, clientId: `job-${run.id}-tell-1` },
+  ])
+  // The run's end is an event other jobs may start on.
+  const events = await jobs.pendingEvents()
+  expect(events.some((one) => one.event === "run_ended" && one.fields.run === run.id)).toBe(true)
+}, 60_000)
+
+test("a failed step is tried again, and a retry from it keeps the steps before", async () => {
+  const flag = `${h.dir}/second-try`
+  await jobs.create({
+    name: "flaky",
+    owner_kind: "person",
+    owner: "you",
+    spec: {
+      steps: [
+        { kind: "shell", name: "first", command: "date +%s%N" },
+        {
+          kind: "shell",
+          name: "second",
+          command: `test -e ${flag}`,
+          retries: 1,
+          backoff_seconds: 1,
+        },
+      ],
+    },
+  })
+  const run = await runner.startRun("flaky", { trigger_kind: "manual" })
+  const failed = await ended(run.id)
+  expect(failed.status).toBe("failed")
+  expect(failed.step).toBe("second")
+  const tries = (await jobs.steps(run.id)).filter((one) => one.step === "second")
+  expect(tries.map((one) => one.attempt)).toEqual([1, 2])
+  const firstOutput = (await jobs.steps(run.id)).find((one) => one.step === "first")!.output
+
+  await Bun.write(flag, "")
+  const again = await runner.retry(run.id, "second")
+  expect(again.forked_from).toBe(run.id)
+  const done = await ended(again.id)
+  expect(done.status).toBe("succeeded")
+  // The first step was not run again: the fork kept its checkpoint, and no row of its own.
+  const steps = await jobs.steps(again.id)
+  expect(steps.find((one) => one.step === "first")).toBeUndefined()
+  expect(steps.find((one) => one.step === "second")?.status).toBe("succeeded")
+  expect(firstOutput).toBeTruthy()
+}, 60_000)
+
+test("a missing secret fails its step by name, and nothing runs", async () => {
+  await jobs.create({
+    name: "needs-secret",
+    owner_kind: "person",
+    owner: "you",
+    spec: { steps: [{ kind: "shell", name: "use", command: "echo ran", secrets: ["NOPE"] }] },
+  })
+  const run = await runner.startRun("needs-secret", { trigger_kind: "manual" })
+  const done = await ended(run.id)
+  expect(done.status).toBe("failed")
+  expect(done.error).toContain("secret NOPE")
+  expect(await jobs.readLog(run.id, "use")).toBe("")
+}, 30_000)
+
+test("a schedule fires once however many clocks look, and a webhook takes only its key", async () => {
+  await jobs.create({
+    name: "tick",
+    owner_kind: "person",
+    owner: "you",
+    spec: { one_at_a_time: true, steps: [{ kind: "shell", name: "say", command: "echo tick" }] },
+  })
+  const { trigger } = await jobs.addTrigger("tick", "schedule", { every_seconds: 3600 })
+  const due = Date.now() - 1000
+  await h.store.db.run("UPDATE job_triggers SET next_fire = ? WHERE id = ?", due, trigger.id)
+  const clocks = [
+    new JobClock(jobs, runner, (line) => lines.push(line)),
+    new JobClock(jobs, runner),
+  ]
+  await Promise.all(clocks.map((clock) => clock.tick()))
+  const fired = await jobs.runs({ job: "tick" })
+  expect(fired.length).toBe(1)
+  expect(fired[0]!.id).toBe(`run_${trigger.id}_${due}`)
+  expect((await ended(fired[0]!.id)).status).toBe("succeeded")
+  expect((await jobs.trigger(trigger.id))!.next_fire).toBeGreaterThan(Date.now())
+
+  const hook = await jobs.addTrigger("tick", "webhook", {})
+  const call = (key: string) =>
+    serveJobHook(
+      new Request(`http://lasso/hooks/jobs/${hook.trigger.id}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}` },
+        body: JSON.stringify({ from: "ci" }),
+      }),
+      hook.trigger.id,
+      { store: jobs, runner },
+    )
+  expect((await call("jwh_wrong")).status).toBe(404)
+  const answered = await call(hook.key!)
+  expect(answered.status).toBe(202)
+  const { run } = (await answered.json()) as { run: string }
+  expect(await jobs.runInput(run)).toEqual({ from: "ci" })
+  await ended(run)
+}, 60_000)
+
+test("a run waiting on an event goes on when it is sent", async () => {
+  await jobs.create({
+    name: "approve",
+    owner_kind: "person",
+    owner: "you",
+    spec: {
+      steps: [
+        { kind: "wait_event", name: "go", topic: "go", timeout_seconds: 60 },
+        { kind: "shell", name: "after", command: "echo {{steps.go.ok}}" },
+      ],
+    },
+  })
+  const run = await runner.startRun("approve", { trigger_kind: "manual" })
+  await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
+  await runner.send(run.id, "go", { ok: "yes" })
+  const done = await ended(run.id)
+  expect(done.status).toBe("succeeded")
+  expect(await jobs.readLog(run.id, "after")).toBe("yes\n")
+}, 60_000)

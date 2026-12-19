@@ -17,6 +17,7 @@ import {
 import { Access, publicHostname, type CloudflareSettings } from "./cloudflare.ts"
 import type { ClaudeUpdates } from "./claude-updates.ts"
 import { startDurable, type DurableWork, type ShareStep } from "./durable.ts"
+import type { JobWorkService } from "./jobs/workflow.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import type { Role } from "./http.ts"
 import { Lease } from "./lease.ts"
@@ -308,6 +309,8 @@ export interface DurableOptions {
   readonly url: string
   readonly jobs: Jobs
   readonly updates: ClaudeUpdates
+  /** What a job's run does on this machine (jobs/runner.ts). */
+  readonly runner: JobWorkService
   readonly onStarted?: (work: DurableWork) => void
   readonly log?: (line: string) => void
 }
@@ -333,6 +336,7 @@ export function durableLive(options: DurableOptions): Layer.Layer<Durable> {
             url: options.url,
             jobs: options.jobs,
             updates: options.updates,
+            runner: options.runner,
             log,
           })
             .then((started) => {
