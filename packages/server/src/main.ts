@@ -7,6 +7,7 @@ import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
@@ -48,7 +49,7 @@ import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
-import { botLabel, Bots } from "./bots.ts"
+import { BotError, botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
 import { writeBotBrowsers } from "./handoff.ts"
@@ -513,9 +514,19 @@ const chat: Chat = new Chat({
   // all, but not its channel.
   botTerminal: (name) => bots.ownTerminal(name),
   // An omp bot's events go to its own terminal's omp, through lasso's extension there.
+  // What decides is the program its terminal runs, not a harness saved since.
   injector: async (name) => {
-    const spec = await bots.spec(name).catch(() => undefined)
-    if (spec?.harness !== "omp") return undefined
+    const running = await bots.runningHarness(name)
+    if (running === undefined) throw new Error(`lasso cannot tell yet what ${name} runs`)
+    if (running === "claude") return undefined
+    if (running === null) {
+      // No terminal of its own: an omp bot has no session to take an event; it waits.
+      const spec = await bots.spec(name).catch((error: unknown) => {
+        if (error instanceof BotError && error.status === 404) return undefined
+        throw error
+      })
+      return spec?.harness === "omp" ? async () => false : undefined
+    }
     return async (event) => {
       const address = await bots.ownTerminal(name)
       if (!address || address.includes("/")) return false
@@ -678,6 +689,7 @@ const bots = new Bots(store, {
     env: { LASSO_URL: `http://127.0.0.1:${server.port}` },
   }),
   importClaude: (bot, configDir, session) => importClaudeSession(bot.folder, configDir, session),
+  ompSessionExists: async (path) => (await stat(path).catch(() => undefined))?.isFile() === true,
   mcpNames: async (bot) => Object.keys((await readMcpFile(folderOf(bot))).mcpServers ?? {}),
   // Its relay's own address and token, which its channel servers push with.
   pushEnv: async (bot: BotSpec): Promise<Record<string, string>> => {

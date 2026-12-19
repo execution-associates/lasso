@@ -113,8 +113,17 @@ export async function importClaudeSession(
   return path
 }
 
+/** The import is a copy: one that takes this long is stuck, and the launch fails saying so. */
+const importLimitMs = 120_000
+
 async function spawn(argv: ReadonlyArray<string>) {
-  const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "pipe", stdin: "ignore" })
+  const child = Bun.spawn([...argv], {
+    stdout: "pipe",
+    stderr: "pipe",
+    stdin: "ignore",
+    timeout: importLimitMs,
+    killSignal: "SIGKILL",
+  })
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),

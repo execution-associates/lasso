@@ -372,10 +372,14 @@ export default function lasso(pi) {
     server.unref()
   }
   // A bot's channel events, handed over by lasso one at a time as user
-  // turns: between steps while omp works, at once while it waits. An event
-  // this process already took is answered as taken and not shown again, so a
-  // lost answer costs lasso a resend, never the bot a second copy.
+  // turns: between steps while omp works, at once while it waits. An idle
+  // omp's sendUserMessage settles only when the turn it starts ends, so an
+  // event counts as taken once omp has not refused it within a moment, and
+  // it is marked taken before it is handed over: a resend (lasso gave up
+  // waiting, or a second request for it) is answered as taken and never
+  // shown again.
   const taken = new Set()
+  const admitted = 1500
   async function channel(request) {
     let event
     try {
@@ -384,14 +388,20 @@ export default function lasso(pi) {
     const id = event?.id
     if (typeof id !== "number" || typeof event.text !== "string" || !event.text.trim())
       return new Response(null, { status: 400 })
-    if (!taken.has(id)) {
-      try {
-        await pi.sendUserMessage(event.text, { deliverAs: "aside" })
-      } catch {
-        return Response.json({ taken: false }, { status: 503 })
-      }
-      taken.add(id)
-      if (taken.size > 4096) taken.delete(taken.values().next().value)
+    if (taken.has(id)) return Response.json({ taken: true })
+    taken.add(id)
+    if (taken.size > 4096) taken.delete(taken.values().next().value)
+    const handed = Promise.resolve()
+      .then(() => pi.sendUserMessage(event.text, { deliverAs: "aside" }))
+      .then(
+        () => true,
+        () => false,
+      )
+    const refused = await Promise.race([handed.then((ok) => !ok), delay(admitted, false)])
+    if (refused) {
+      // Refused (aborted, a cost cap): lasso hands it over again.
+      taken.delete(id)
+      return Response.json({ taken: false }, { status: 503 })
     }
     return Response.json({ taken: true })
   }

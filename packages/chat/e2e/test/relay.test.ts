@@ -24,10 +24,22 @@ const channels: { close(): Promise<void> }[] = []
 let ownTerminal: string | null | undefined
 /** For an omp bot: the session's side of a direct handover, else undefined (Claude Code). */
 let direct: Injector | undefined
+/** How many more times asking what the bot runs fails, as while lasso cannot tell. */
+let unknownFor = 0
 beforeEach(async () => {
   ownTerminal = null
   direct = undefined
-  h = await harness({ botTerminal: async () => ownTerminal, injector: async () => direct })
+  unknownFor = 0
+  h = await harness({
+    botTerminal: async () => ownTerminal,
+    injector: async () => {
+      if (unknownFor > 0) {
+        unknownFor--
+        throw new Error("cannot tell yet")
+      }
+      return direct
+    },
+  })
   w = await world(h)
   botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
 })
@@ -301,6 +313,15 @@ describe("a bot whose program shows nothing a channel notifies (omp)", () => {
     await until(() => shown.length === 2, 15_000)
     expect(shown.map((one) => one.split("\n")[1])).toEqual(["first", "second"])
     expect(await states()).toEqual(["first:delivered", "second:delivered"])
+  })
+
+  test("while lasso cannot tell what the bot runs, its events wait in order", async () => {
+    unknownFor = 2
+    await relay()
+    await w.send(w.annToken, "jess", "one")
+    await w.send(w.annToken, "jess", "two")
+    await until(() => shown.length === 2, 15_000)
+    expect(shown.map((one) => one.split("\n")[1])).toEqual(["one", "two"])
   })
 })
 

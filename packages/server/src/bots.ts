@@ -40,6 +40,8 @@ interface Row {
   harness?: string
   /** The harness whose session `started` names; null for one from before harnesses (claude). */
   started_harness?: string | null
+  /** An omp bot's own session: its file's path, or the id omp files it under. */
+  omp_session?: string | null
   model: string | null
   channel: string | null
   args: string
@@ -131,6 +133,8 @@ export interface Core {
     /** The Claude Code session to bring over, else the folder's newest. */
     session: string | null,
   ) => Promise<string | null>
+  /** Whether an omp session file is still there; a bot whose file is gone starts a new one. */
+  readonly ompSessionExists?: (path: string) => Promise<boolean>
   /** The names of the servers in the bot folder's .mcp.json, for omp's `--only-mcp`. */
   readonly mcpNames?: (spec: BotSpec) => Promise<ReadonlyArray<string>>
 }
@@ -198,8 +202,8 @@ export function botArgv(
   ]
 }
 
-/** How an omp bot's session resumes: its own omp session, the folder's latest, or none. */
-export type OmpResume = { readonly path: string } | "continue" | null
+/** An omp bot's own session: a file it resumes, or the id it starts or resumes under. */
+export type OmpResume = { readonly path: string } | { readonly id: string }
 
 /**
  * A bot's arguments for Claude Code as omp takes them: `--effort` is omp's
@@ -235,8 +239,7 @@ export function ompBotArgs(args: ReadonlyArray<string>): ReadonlyArray<string> {
 /**
  * How an omp bot's session is started: lasso's extension (its channel
  * events arrive through it), its model, only its own servers when
- * `ownMcpOnly` (by name, from its .mcp.json), and its own session again
- * when it has one.
+ * `ownMcpOnly` (by name, from its .mcp.json), and always its own session.
  */
 export function ompBotArgv(
   spec: BotSpec,
@@ -250,7 +253,7 @@ export function ompBotArgv(
     "--extension",
     launch.extension,
     ...(launch.note ? ["--append-system-prompt", launch.note] : []),
-    ...(resume === "continue" ? ["--continue"] : resume ? ["--resume", resume.path] : []),
+    ...("path" in resume ? ["--resume", resume.path] : ["--session-id", resume.id]),
     ...(spec.model ? ["--model", spec.model] : []),
     // omp has no empty allow-list: a name no server has loads none.
     ...(servers ? ["--only-mcp", servers.length > 0 ? servers.join(",") : "lasso-none"] : []),
@@ -615,6 +618,21 @@ export class Bots {
   }
 
   /**
+   * The program the bot's own terminal runs now, which a saved harness
+   * reaches only at its next start: null when it runs in no terminal lasso
+   * knows (or is no bot of lasso's), undefined while lasso cannot tell.
+   */
+  async runningHarness(name: string): Promise<BotHarness | null | undefined> {
+    const fleet = this.core.fleet()
+    if (!fleet.connected) return undefined
+    const row = await this.db.get<Row>("SELECT * FROM bots WHERE name = ?", name)
+    if (!row) return null
+    const terminal = this.terminalOf(name, row.machine, fleet)
+    if (!terminal) return null
+    return terminal.labels["lasso.harness"] === "omp" ? "omp" : "claude"
+  }
+
+  /**
    * The address of the terminal the bot runs in: null when it runs in none
    * lasso knows, undefined while lasso cannot tell (herdr-core not reached
    * yet, so the fleet is empty).
@@ -777,15 +795,33 @@ export class Bots {
       const launch = await this.core.omp(spec)
       Object.assign(env, launch.env)
       ;(params.labels as Record<string, string>)["lasso.harness"] = "omp"
-      // Its first omp start brings its Claude Code conversation over, once.
-      let from: OmpResume = null
-      if (resume && ranHere) from = "continue"
-      else if (resume) {
+      // Always its own omp session, by name: never the folder's newest, which
+      // an omp started there by hand would be, and never a fresh one because
+      // a start died at once. Its first omp start after Claude Code brings
+      // that conversation over, once.
+      const stored = row.omp_session ?? null
+      let from: OmpResume | null = null
+      if (stored?.startsWith("/")) {
+        if ((await this.core.ompSessionExists?.(stored)) ?? true) from = { path: stored }
+      } else if (stored) from = { id: stored }
+      else if (row.started === 1 && !ranHere) {
         if (!this.core.importClaude) throw new BotError("this lasso cannot import a session", 409)
-        const path = await this.core.importClaude(spec, env.CLAUDE_CONFIG_DIR, named)
-        from = path ? { path } : null
+        const configDir =
+          env.CLAUDE_CONFIG_DIR ??
+          (store && (await storeNames()).has("CLAUDE_CONFIG_DIR")
+            ? await environment?.get("CLAUDE_CONFIG_DIR")
+            : undefined)
+        const path = await this.core.importClaude(spec, configDir, named)
+        if (path) from = { path }
       }
-      attempt.resumed = from !== null
+      from ??= { id: crypto.randomUUID() }
+      // Kept before it runs, so a launch that fails imports nothing again.
+      await this.db.run(
+        "UPDATE bots SET omp_session = ? WHERE name = ?",
+        "path" in from ? from.path : from.id,
+        row.name,
+      )
+      attempt.resumed = false
       const servers = spec.ownMcpOnly
         ? invalidMcp
           ? []
@@ -822,8 +858,11 @@ export class Bots {
     params: Record<string, unknown>,
   ): Promise<string | null> {
     const ran = await this.core.run(params)
+    // A bot back on Claude Code goes on from there: a later move to omp brings that over.
     await this.db.run(
-      "UPDATE bots SET started = 1, started_harness = ? WHERE name = ?",
+      `UPDATE bots SET started = 1, started_harness = ?,
+         omp_session = CASE WHEN ? = 'claude' THEN NULL ELSE omp_session END WHERE name = ?`,
+      harness,
       harness,
       row.name,
     )

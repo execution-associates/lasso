@@ -5,14 +5,7 @@
 // session file. A channel event reaches it only as the user turn the
 // extension hands it; it answers through the relay's reply tool.
 import assert from "node:assert/strict"
-import {
-  appendFileSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -81,14 +74,15 @@ const overlay = Bun.YAML.parse(readFileSync(flag("--config")!, "utf8")) as {
 }
 assert.deepEqual(overlay.mcp, { shared: false, idleStopMinutes: 30000 })
 mkdirSync(sessions, { recursive: true })
-const latest = () =>
-  readdirSync(sessions)
-    .map((name) => join(sessions, name))
-    .toSorted((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
+// A bot's launch names its session: a file to resume, or the id to open or start.
+assert.ok(!args.includes("--continue"), "a bot resumes its own session, never the folder's newest")
+const id = flag("--session-id")
 const file =
   flag("--resume") ??
-  (args.includes("--continue") ? latest() : undefined) ??
-  join(sessions, `fresh_${crypto.randomUUID()}.jsonl`)
+  readdirSync(sessions)
+    .map((name) => join(sessions, name))
+    .find((path) => id && path.endsWith(`_${id}.jsonl`)) ??
+  join(sessions, `${Date.now()}_${id}.jsonl`)
 writeFileSync(file, "", { flag: "a" })
 const history = userTurns(file)
 writeFileSync(join(process.env.HOME!, "omp-launches.log"), `${JSON.stringify(args.join(" "))}\n`, {
@@ -145,10 +139,12 @@ const pi = {
   getThinkingLevel: () => "low",
   on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) =>
     handlers.set(event, [...(handlers.get(event) ?? []), fn]),
+  // As omp's: an idle session's call settles only when the turn it starts
+  // ends, which here outlasts the time lasso waits for an answer.
   sendUserMessage: async (text: string, options?: { deliverAs?: string }) => {
     assert.equal(options?.deliverAs, "aside")
-    // Admitted at once; the turn runs after, as omp's does.
-    setTimeout(() => void turn(text).catch((error) => console.error(error)), 0)
+    await Bun.sleep(11_000)
+    await turn(text)
   },
 }
 const extension = await import(flag("--extension")!)

@@ -155,5 +155,12 @@ export async function run(s: System) {
   await exchange("still on omp", "After first message: still on omp")
   const all = await launches()
   expect(all).toHaveLength(2)
-  expect(all[1]).toContain("--continue")
+  // Its own session again, by its file: never the folder's newest.
+  expect(all[1]!.match(/--resume (\S+)/)?.[1]).toBe(first!.match(/--resume (\S+)/)?.[1])
+  // Each turn outlasted lasso's wait for an answer, and still each message
+  // reached the session once: one reply each.
+  await Bun.sleep(2000)
+  const { messages: after } = await s.api<{ messages: Message[] }>(path)
+  const replied = after.filter((one) => one.role === "bot").map((one) => one.in_reply_to)
+  expect(new Set(replied).size).toBe(replied.length)
 }

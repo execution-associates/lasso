@@ -77,7 +77,8 @@ export interface RelayOptions {
    * would carry it, handed straight to the bot's own session, true once that
    * session took it. Undefined for a bot whose program reads the relay's
    * notifications (Claude Code). An event not taken goes back to the queue,
-   * ahead of every later one, and is handed over again.
+   * ahead of every later one, and is handed over again; so does one whose
+   * bot's program cannot be told now (it rejects).
    */
   injector?: (botName: string) => Promise<Injector | undefined>
 }
@@ -176,6 +177,8 @@ class Session {
   /** Whether the bot's permission relay was on when this session shook hands. */
   permission = false
   readonly acks = new Map<number, (ok: boolean) => void>()
+  /** An event's saved attachments while it waits to be handed over again: saved once. */
+  saved: { id: number; meta: Record<string, string> } | undefined
 
   constructor(
     readonly botId: string,
@@ -436,7 +439,14 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   }
 
   async function deliver(s: Session, event: BotEvent): Promise<void> {
-    const direct = await options.injector?.(s.botName)
+    let direct: Injector | undefined
+    try {
+      direct = await options.injector?.(s.botName)
+    } catch (err) {
+      // Not known how its session takes events: back in the queue, first, and the pump waits.
+      await store.releaseClaims(s.botId, s.id)
+      throw err
+    }
     if (direct) return inject(s, event, direct)
     let message: unknown
     if (event.permission) {
@@ -481,17 +491,22 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
       await store.ack(s.botId, [event.id])
       return
     }
-    const meta: Record<string, string> = {}
-    const all = { ...event.meta, ...(await saveAttachments(s, event)) }
-    for (const [key, value] of Object.entries(all)) {
-      if (META_KEY.test(key)) meta[key] = value
+    if (s.saved?.id !== event.id) {
+      const meta: Record<string, string> = {}
+      const all = { ...event.meta, ...(await saveAttachments(s, event)) }
+      for (const [key, value] of Object.entries(all)) {
+        if (META_KEY.test(key)) meta[key] = value
+      }
+      s.saved = { id: event.id, meta }
     }
+    const { meta } = s.saved
     if (!alive(s)) {
       await store.releaseClaims(s.botId, s.id)
       return
     }
     const taken = await direct({ id: event.id, content: event.content, meta }).catch(() => false)
     if (taken) {
+      s.saved = undefined
       await store.ack(s.botId, [event.id])
       return
     }
@@ -524,12 +539,14 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         }
         // Every claim also marks the bot's channel as seen: this loop is its presence.
         const event = await store.claim(s.botId, s.id)
-        s.pumpFailures = 0
         if (!event) {
+          s.pumpFailures = 0
           await nap(s.botId, 5000)
           continue
         }
         await deliver(s, event)
+        // Only a handover resets the wait: one the session keeps refusing backs off.
+        s.pumpFailures = 0
       }
     } catch (err) {
       // A failed pass (the database away for a moment, a delivery that threw)

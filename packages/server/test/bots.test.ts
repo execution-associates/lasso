@@ -43,6 +43,8 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
   const runs: Array<Record<string, unknown>> = []
   /** Each Claude Code session an omp launch asked to bring over: [bot, session named]. */
   const imports: Array<[string, string | null]> = []
+  /** The Claude Code folder each import was told to read. */
+  const configs: Array<string | undefined> = []
   // Each bot's fnox store, faked: its entries.
   const stores = new Map<string, Map<string, { value: string; secret: boolean }>>()
   const environment = (name: string): Environment => {
@@ -116,8 +118,9 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
       note: "how channels reach you",
       env: { LASSO_URL: "http://127.0.0.1:8390" },
     }),
-    importClaude: async (spec, _configDir, session) => {
+    importClaude: async (spec, configDir, session) => {
       imports.push([spec.name, session])
+      configs.push(configDir)
       return spec.name === "never-claude" ? null : `/omp/sessions/${spec.name}-imported.jsonl`
     },
     mcpNames: async () => ["lasso-chat", "whatsapp-channel"],
@@ -139,6 +142,7 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
     stores,
     runs,
     imports,
+    configs,
     terminals,
     advance: (ms: number) => (clock += ms),
     setConnected: (value: boolean) => (connected = value),
@@ -769,6 +773,8 @@ test("an omp bot runs omp with lasso's extension, its model and its own servers,
     "/home/.lasso/omp/chat/lasso.js",
     "--append-system-prompt",
     "how channels reach you",
+    "--session-id",
+    expect.stringMatching(/^[0-9a-f-]{36}$/),
     "--model",
     "refuseless/deepseek-v4.1-flash-1214",
     "--only-mcp",
@@ -803,10 +809,48 @@ test("a bot moved to omp brings its Claude Code conversation over once, then res
     "--resume",
     "/omp/sessions/flaco-imported.jsonl",
   ])
+  // Its own session again, by its file, however often it restarts.
   await bots.restart("flaco")
   expect(imports).toHaveLength(1)
-  expect(runs[2]!.argv).toContain("--continue")
-  expect(runs[2]!.argv).not.toContain("--resume")
+  expect(runs[2]!.argv).not.toContain("--continue")
+  const resumed = runs[2]!.argv as string[]
+  expect(resumed[resumed.indexOf("--resume") + 1]).toBe("/omp/sessions/flaco-imported.jsonl")
+})
+
+test("a fresh omp bot keeps the session id it was started under; one back on Claude Code goes on from there", async () => {
+  const { bots, runs, imports } = await world()
+  await bots.save({ name: "fresh", folder: "/bots/fresh", harness: "omp" })
+  await bots.start("fresh")
+  const id = (argv: unknown) => {
+    const words = argv as string[]
+    return words[words.indexOf("--session-id") + 1]
+  }
+  const first = id(runs[0]!.argv)
+  expect(first).toMatch(/^[0-9a-f-]{36}$/)
+  // A launch that died at once still resumes its own session, never a fresh one.
+  await bots.restart("fresh")
+  expect(id(runs[1]!.argv)).toBe(first)
+  expect(imports).toEqual([])
+  // Back on Claude Code, then on omp again: its Claude Code conversation comes over.
+  await bots.save({ ...(await bots.spec("fresh")), harness: "claude" })
+  await bots.restart("fresh")
+  expect(runs[2]!.argv).toContain("claude")
+  await bots.save({ ...(await bots.spec("fresh")), harness: "omp" })
+  await bots.restart("fresh")
+  expect(imports).toEqual([["fresh", null]])
+})
+
+test("an omp bot's import reads Claude Code's folder from its fnox store", async () => {
+  const { bots, stores, configs } = await world()
+  await bots.save({ name: "stored", folder: "/bots/stored" })
+  stores.set(
+    "stored",
+    new Map([["CLAUDE_CONFIG_DIR", { value: "/bots/stored/.claude", secret: false }]]),
+  )
+  await bots.tick()
+  await bots.save({ ...(await bots.spec("stored")), harness: "omp" })
+  await bots.restart("stored")
+  expect(configs).toEqual(["/bots/stored/.claude"])
 })
 
 test("an omp bot whose folder has no Claude Code session starts fresh; one that never ran imports nothing", async () => {
@@ -817,7 +861,7 @@ test("an omp bot whose folder has no Claude Code session starts fresh; one that 
   await bots.restart("never-claude")
   expect(imports).toEqual([["never-claude", null]])
   expect(runs[1]!.argv).not.toContain("--resume")
-  expect(runs[1]!.argv).not.toContain("--continue")
+  expect(runs[1]!.argv).toContain("--session-id")
   await bots.save({ name: "brandnew", folder: "/bots/b", harness: "omp" })
   await bots.start("brandnew")
   expect(imports).toHaveLength(1)

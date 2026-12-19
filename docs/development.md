@@ -177,13 +177,19 @@ granted to each caller.
     so its channel servers always push through lasso, and the relay hands
     each event, as the `<channel>` tag Claude Code would show, to the
     extension in the bot's own terminal (`POST /channel` on its socket),
-    which takes it as a user turn (`deliverAs: "aside"`); one not taken goes
-    back to the queue ahead of later ones (`injector` in chat's
-    `relay.ts`), and one the extension already took is not shown again. Its
-    first omp start imports the folder's Claude Code session (the one a
-    restart names, else the newest) with `omp session import-claude` and
-    resumes it; later starts `--continue` its omp session
-    (`started_harness`).
+    which takes it as a user turn (`deliverAs: "aside"`). An idle omp's
+    `sendUserMessage` settles only when its turn ends, so the extension marks
+    the event taken first and answers once omp has not refused it within
+    1.5 s; a resend of it is answered as taken and not shown again. One not
+    taken goes back to the queue ahead of later ones (`injector` in chat's
+    `relay.ts`), which follows the program the bot's terminal runs (its
+    `lasso.harness` label), not a harness saved since. An omp bot always
+    runs its own session (`omp_session`: `--resume <file>`, else
+    `--session-id <id>`), never the folder's newest. Its first omp start
+    after Claude Code imports the folder's Claude Code session (the one a
+    restart names, else the newest, from `CLAUDE_CONFIG_DIR` in its store
+    when set) with `omp session import-claude`; a bot back on Claude Code
+    drops its omp session, so a later move brings that conversation over.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential for a direct connection is a
