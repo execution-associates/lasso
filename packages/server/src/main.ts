@@ -766,7 +766,12 @@ const jobRunner = new JobRunner({
     return !found || attention(found) !== "working"
   },
   ended: async (run) => {
-    await jobStore.emit("run_ended", { job: run.job, status: run.status, run: run.id })
+    await jobStore.emit("run_ended", {
+      job: run.job,
+      job_id: run.job_id,
+      status: run.status,
+      run: run.id,
+    })
     await jobAlerts.ended(run)
   },
   log: (line) => console.log(line),

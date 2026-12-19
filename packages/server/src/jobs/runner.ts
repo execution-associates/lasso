@@ -62,10 +62,61 @@ export function redact(text: string, values: ReadonlyArray<string>): string {
   return out
 }
 
-const redactJson = (value: unknown, values: ReadonlyArray<string>): unknown =>
-  values.length === 0 || value === undefined
-    ? value
-    : (JSON.parse(redact(JSON.stringify(value), values)) as unknown)
+/**
+ * Cuts secret values out of an answer, string by string, so a value with a
+ * quote or a newline in it is found as written (not as JSON escapes it), and
+ * a number or a boolean that is a secret becomes the mask instead of breaking
+ * the JSON around it.
+ */
+export function redactJson(value: unknown, values: ReadonlyArray<string>): unknown {
+  if (values.length === 0) return value
+  const walk = (item: unknown): unknown => {
+    if (typeof item === "string") return redact(item, values)
+    if (typeof item === "number" || typeof item === "boolean") {
+      const text = String(item)
+      return redact(text, values) === text ? item : redact(text, values)
+    }
+    if (Array.isArray(item)) return item.map(walk)
+    if (item !== null && typeof item === "object") {
+      return Object.fromEntries(
+        Object.entries(item).map(([key, inner]) => [redact(key, values), walk(inner)]),
+      )
+    }
+    return item
+  }
+  return walk(value)
+}
+
+/**
+ * A stream's text, masked as it is kept: what could still be the start of a
+ * value split across two reads stays back until the next read, or the end.
+ */
+export class Masked {
+  private held = ""
+  private readonly hold: number
+  constructor(private readonly values: ReadonlyArray<string>) {
+    this.hold = Math.max(0, ...values.map((value) => value.length)) - 1
+  }
+  push(text: string): void {
+    this.held += text
+  }
+  get size(): number {
+    return this.held.length
+  }
+  /** What is safe to keep now, masked; with `end`, all of it. */
+  take(end = false): string {
+    const masked = redact(this.held, this.values)
+    if (end || this.hold <= 0) {
+      this.held = ""
+      return masked
+    }
+    // Every whole value is masked already; only a value's start can be left
+    // at the end, and it is shorter than the longest value.
+    const cut = Math.max(0, masked.length - this.hold)
+    this.held = masked.slice(cut)
+    return masked.slice(0, cut)
+  }
+}
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
@@ -84,6 +135,8 @@ export class JobRunner implements JobWorkService {
   private readonly parts = new Map<string, Part>()
   /** Each run's part going now, by its process group, for cancel. */
   private readonly groups = new Map<string, number>()
+  /** The last build of each revision folder, so the next waits its turn. */
+  private readonly building = new Map<string, Promise<void>>()
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -110,9 +163,11 @@ export class JobRunner implements JobWorkService {
       throw new JobError(`${job.name} is turned off`, 409)
     }
     const settings = job.spec.settings ?? {}
-    if (settings.one_at_a_time) {
-      const going = (await this.deps.store.live()).find((run) => run.job_id === job.id)
-      if (going) throw new JobError(`${job.name} runs one at a time: run ${going.n} is going`, 409)
+    // A start with its own id (a schedule's firing, an event's, a child) is
+    // the same run however often it is asked for.
+    if (how.id !== undefined) {
+      const already = await this.deps.store.run(how.id)
+      if (already) return already
     }
     const id = how.id ?? `run_${randomBytes(10).toString("hex")}`
     const input =
@@ -125,6 +180,7 @@ export class JobRunner implements JobWorkService {
       ...(how.trigger_id === undefined ? {} : { trigger_id: how.trigger_id }),
       ...(how.parent_id === undefined ? {} : { parent_id: how.parent_id }),
       input,
+      oneAtATime: settings.one_at_a_time === true,
     })
     await this.launch(id, job, job.revision, how.trigger_kind, input, how.trigger_id)
     return (await this.deps.store.run(id))!
@@ -140,13 +196,20 @@ export class JobRunner implements JobWorkService {
   ) {
     // A run's timeout is lasso's to keep (expire), not DBOS's: DBOS's would
     // stop the workflow without its end, and leave the run marked going.
-    await this.control!.start(id, {
-      job: job.id,
-      revision,
-      trigger_kind,
-      ...(trigger_id === undefined ? {} : { trigger_id }),
-      input,
-    })
+    try {
+      await this.control!.start(id, {
+        job: job.id,
+        revision,
+        trigger_kind,
+        ...(trigger_id === undefined ? {} : { trigger_id }),
+        input,
+      })
+    } catch (failure) {
+      // Never left queued: a one-at-a-time job would refuse every run after it.
+      const why = failure instanceof Error ? failure.message : String(failure)
+      await this.deps.store.markRun(id, "failed", { error: `it did not start: ${why}` })
+      throw failure
+    }
   }
 
   /**
@@ -169,6 +232,7 @@ export class JobRunner implements JobWorkService {
       trigger_kind: "retry",
       input,
       forked_from: runId,
+      oneAtATime: job.spec.settings?.one_at_a_time === true,
     })
     if (fromStep !== undefined) await this.deps.store.copyBefore(runId, id, fromStep)
     await this.launch(id, job, run.revision, "retry", input)
@@ -195,20 +259,33 @@ export class JobRunner implements JobWorkService {
     const run = await this.deps.store.run(runId)
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at !== null) return run
-    await this.control?.cancel(runId)
-    const pid = this.groups.get(runId)
-    if (pid !== undefined) {
-      try {
-        process.kill(-pid, "SIGKILL")
-      } catch {}
-    }
+    // Marked before the kill: a part about to spawn looks again after it
+    // records its group (runPart), so one of the two always sees the other.
     await this.deps.store.markRun(runId, "cancelled", { error: why })
+    await this.control?.cancel(runId)
+    this.kill(runId)
+    for (const [hash, part] of this.parts) if (part.run === runId) this.parts.delete(hash)
     for (const child of await this.deps.store.live()) {
       if (child.parent_id === runId) await this.cancel(child.id, why)
     }
     const ended = (await this.deps.store.run(runId))!
     await this.deps.ended?.(ended).catch(() => undefined)
+    // A cancelled workflow never reaches its own end, which wakes the parent.
+    if (ended.parent_id !== null) {
+      const parent = await this.deps.store.run(ended.parent_id)
+      if (parent && parent.ended_at === null) {
+        await this.control?.wake(ended.parent_id).catch(() => undefined)
+      }
+    }
     return ended
+  }
+
+  private kill(runId: string) {
+    const pid = this.groups.get(runId)
+    if (pid === undefined) return
+    try {
+      process.kill(-pid, "SIGKILL")
+    } catch {}
   }
 
   /** An event for a run's waitFor(topic); kept until one takes it. */
@@ -223,9 +300,26 @@ export class JobRunner implements JobWorkService {
   /** Builds a revision's folder now (as it is saved), and keeps how that went. */
   async build(jobId: string, revision: number): Promise<Build> {
     const spec = await this.deps.store.specAt(jobId, revision)
-    const done = await buildRevision(join(this.deps.root, jobId, `r${revision}`), spec)
-    await this.deps.store.setBuild(jobId, revision, done)
-    return done
+    const dir = join(this.deps.root, jobId, `r${revision}`)
+    return this.once(dir, async () => {
+      const done = await buildRevision(dir, spec)
+      await this.deps.store.setBuild(jobId, revision, done)
+      return done
+    })
+  }
+
+  /** One build of a folder at a time: a build starts by emptying it. */
+  private once<T>(dir: string, work: () => Promise<T>): Promise<T> {
+    const turn = (this.building.get(dir) ?? Promise.resolve()).then(work, work)
+    const settled = turn.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.building.set(dir, settled)
+    void settled.then(() => {
+      if (this.building.get(dir) === settled) this.building.delete(dir)
+    })
+    return turn
   }
 
   // ---- the workflow's service ----------------------------------------------
@@ -275,12 +369,15 @@ export class JobRunner implements JobWorkService {
     const job = await store.must(run.job_id)
     const spec = await store.specAt(job.id, run.revision)
     const dir = join(this.deps.root, job.id, `r${run.revision}`)
-    let build = await store.buildOf(job.id, run.revision)
-    if (!build?.ok || !built(dir, build.lock)) {
-      build = await buildRevision(dir, spec, build?.ok ? build.lock : undefined)
-      await store.setBuild(job.id, run.revision, build)
-      if (!build.ok) return { kind: "failed", error: build.error ?? "its packages did not install" }
-    }
+    const build = await this.once(dir, async () => {
+      // Looked at again under the folder's turn: a build that just finished counts.
+      const kept = await store.buildOf(job.id, run.revision)
+      if (kept?.ok && built(dir, kept.lock)) return kept
+      const done = await buildRevision(dir, spec, kept?.ok ? kept.lock : undefined)
+      await store.setBuild(job.id, run.revision, done)
+      return done
+    })
+    if (!build.ok) return { kind: "failed", error: build.error ?? "its packages did not install" }
     const names = secretsOf(spec)
     let env: Record<string, string> = {}
     if (names.length > 0) {
@@ -323,31 +420,47 @@ export class JobRunner implements JobWorkService {
       },
     })
     this.groups.set(runId, proc.pid)
+    // Cancelled while its packages installed or its secrets were read.
+    if ((await store.run(runId))?.ended_at !== null) {
+      this.parts.delete(sha(token))
+      this.kill(runId)
+    }
     proc.stdin.write("start\n")
     proc.stdin.flush()
+    // Kept raw a little past 4000, so a value its start cut is dropped whole.
+    const longest = Math.max(0, ...values.map((value) => value.length))
     let stderrTail = ""
-    let pending = ""
+    let stderrCut = false
+    // One buffer for each stream: a value written to one is never split by the other's text.
+    const out = new Masked(values)
+    const err = new Masked(values)
     let flushing = Promise.resolve()
-    const flush = () => {
-      if (pending === "") return
-      const text = redact(pending, values)
-      pending = ""
+    const flush = (end = false) => {
+      const text = out.take(end) + err.take(end)
+      if (text === "") return
       flushing = flushing.then(() => store.log(runId, runLog, n, text).catch(() => undefined))
     }
     const timer = setInterval(flush, 500)
     const read = async (stream: ReadableStream<Uint8Array>, isErr: boolean) => {
       const decoder = new TextDecoder()
+      const into = isErr ? err : out
       for await (const chunk of stream) {
         const text = decoder.decode(chunk, { stream: true })
-        pending += text
-        if (isErr) stderrTail = (stderrTail + text).slice(-4000)
-        if (pending.length > 16 * 1024) flush()
+        into.push(text)
+        if (isErr) {
+          stderrTail += text
+          if (stderrTail.length > 4000 + longest) {
+            stderrTail = stderrTail.slice(-(4000 + longest))
+            stderrCut = true
+          }
+        }
+        if (into.size > 16 * 1024) flush()
       }
     }
     await Promise.all([read(proc.stdout, false), read(proc.stderr, true)])
     const code = await proc.exited
     clearInterval(timer)
-    flush()
+    flush(true)
     await flushing
     try {
       proc.stdin.end()
@@ -366,7 +479,10 @@ export class JobRunner implements JobWorkService {
     }
     return {
       kind: "failed",
-      error: part.error ?? (redact(stderrTail.trim(), values) || `the script exited ${code}`),
+      error:
+        part.error ??
+        (redact((stderrCut ? stderrTail.slice(longest) : stderrTail).trim(), values).slice(-4000) ||
+          `the script exited ${code}`),
     }
   }
 
@@ -478,7 +594,8 @@ export class JobRunner implements JobWorkService {
         return { suspend: true }
       }
       case "child": {
-        const child = `${run}.${key.replace(/[^A-Za-z0-9_-]+/g, "_")}`
+        // A hash, not the key made safe: "X 2" and the second "X" would meet.
+        const child = `${run}.c${sha(key).slice(0, 20)}`
         const found = await store.run(child)
         if (found && found.ended_at !== null) {
           const result = {

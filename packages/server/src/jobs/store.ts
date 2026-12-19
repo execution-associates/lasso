@@ -475,22 +475,42 @@ export class JobStore {
     input: unknown
     forked_from?: string
     parent_id?: string
+    /** Refuse while another run of this job is going. */
+    oneAtATime?: boolean
   }): Promise<RunSummary> {
-    await this.db.run(
-      `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from, parent_id)
-       VALUES (?, ?, ?, (SELECT coalesce(max(n), 0) + 1 FROM job_runs WHERE job_id = ?), ?, ?, ?::jsonb, 'queued', ?, ?, ?)
-       ON CONFLICT (id) DO NOTHING`,
-      input.id,
-      input.job.id,
-      input.revision,
-      input.job.id,
-      input.trigger_id ?? null,
-      input.trigger_kind,
-      JSON.stringify(input.input ?? null),
-      this.now(),
-      input.forked_from ?? null,
-      input.parent_id ?? null,
-    )
+    // One start of a job at a time: its run number, and one_at_a_time's check,
+    // would otherwise race between two starts in the same moment.
+    await this.db.tx(async () => {
+      await this.db.get(
+        "SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
+        `job:${input.job.id}`,
+      )
+      if (input.oneAtATime) {
+        const going = await this.db.get<{ n: number }>(
+          "SELECT n FROM job_runs WHERE job_id = ? AND ended_at IS NULL AND id <> ? LIMIT 1",
+          input.job.id,
+          input.id,
+        )
+        if (going) {
+          throw new JobError(`${input.job.name} runs one at a time: run ${going.n} is going`, 409)
+        }
+      }
+      await this.db.run(
+        `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from, parent_id)
+         VALUES (?, ?, ?, (SELECT coalesce(max(n), 0) + 1 FROM job_runs WHERE job_id = ?), ?, ?, ?::jsonb, 'queued', ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+        input.id,
+        input.job.id,
+        input.revision,
+        input.job.id,
+        input.trigger_id ?? null,
+        input.trigger_kind,
+        JSON.stringify(input.input ?? null),
+        this.now(),
+        input.forked_from ?? null,
+        input.parent_id ?? null,
+      )
+    })
     return (await this.run(input.id))!
   }
 

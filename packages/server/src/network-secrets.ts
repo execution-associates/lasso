@@ -58,6 +58,7 @@ export async function foldNetworkSecrets(
   db: Db,
   secrets: AgentSecrets,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  log: (line: string) => void = console.log,
 ): Promise<ReadonlyArray<string>> {
   const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'network_secrets'")
   if (!row) return []
@@ -67,28 +68,51 @@ export async function foldNetworkSecrets(
   } catch {}
   const taken = new Set((await secrets.entries()).map((one) => one.name))
   const made: string[] = []
+  const left: typeof rules = []
   for (const rule of rules) {
     const stored = ((await readSecret(db, `network-secret:${rule.id}`)) ?? "").trim()
     const value = stored.startsWith("env:") ? (env[stored.slice(4)] ?? "").trim() : stored
-    const base = `${rule.host}_${rule.header}`
+    const upper = `${rule.host}_${rule.header}`
       .toUpperCase()
       .replace(/[^A-Z0-9]+/g, "_")
       .replace(/^_|_$/g, "")
-    let name = /^[A-Z]/.test(base) ? base : `KEY_${base}`
+    const base = /^[A-Z]/.test(upper) ? upper : `KEY_${upper}`
+    let name = base
     for (let n = 2; taken.has(name); n++) name = `${base}_${n}`
-    if (value !== "") {
-      await secrets.set({
-        name,
-        value,
-        note: `sent to ${rule.host} as ${rule.header}`,
-        send: { host: rule.host, header: rule.header, template: rule.template },
-      })
+    if (value === "") {
+      log(
+        stored.startsWith("env:")
+          ? `secrets: the rule for ${rule.host} read ${stored} (not set here), so it was dropped`
+          : `secrets: the rule for ${rule.host} had no value, so it was dropped`,
+      )
+    } else {
+      try {
+        await secrets.set({
+          name,
+          value,
+          note: `sent to ${rule.host} as ${rule.header}`,
+          send: { host: rule.host, header: rule.header, template: rule.template },
+        })
+      } catch (error) {
+        // Kept as it was, to fold on a later start, rather than lost.
+        log(
+          `secrets: the rule for ${rule.host} did not fold into ${name}: ${error instanceof Error ? error.message : error}`,
+        )
+        left.push(rule)
+        continue
+      }
       taken.add(name)
       made.push(name)
     }
     await writeSecret(db, `network-secret:${rule.id}`, "")
   }
-  await db.run("DELETE FROM kv WHERE key = 'network_secrets'")
+  if (left.length === 0) await db.run("DELETE FROM kv WHERE key = 'network_secrets'")
+  else {
+    await db.run(
+      "UPDATE kv SET value = ? WHERE key = 'network_secrets'",
+      JSON.stringify({ rules: left }),
+    )
+  }
   return made
 }
 

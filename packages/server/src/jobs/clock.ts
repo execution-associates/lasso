@@ -6,7 +6,8 @@
 // late (lasso was down) is moved on without firing, as chat jobs are, except
 // a one-off, which fires up to an hour late. An event (an agent going idle, a
 // run ending, a bot's message) is kept in `job_events` until the clock has
-// matched it against the event triggers, so none is lost to a restart.
+// matched it against the event triggers and started their runs, so none is
+// lost to a restart. A run's own job never fires on that run's end.
 import type { EventConfig } from "./spec.ts"
 import type { JobRunner } from "./runner.ts"
 import { JobError, type JobStore, type Trigger } from "./store.ts"
@@ -64,8 +65,11 @@ export class JobClock {
 
   private async events() {
     for (const event of await this.store.pendingEvents()) {
-      if (!(await this.store.takeEvent(event.seq))) continue
+      // Marked handled only once its runs have started: a crash in between
+      // fires it again, and the run ids below make that the same runs.
       for (const trigger of await this.store.eventTriggers(event.event)) {
+        // A job's own run ending never starts it again, or it would run forever.
+        if (event.event === "run_ended" && event.fields.job_id === trigger.job_id) continue
         const match = (trigger.config as EventConfig).match ?? {}
         if (Object.entries(match).every(([key, value]) => event.fields[key] === value)) {
           await this.fire(
@@ -75,6 +79,7 @@ export class JobClock {
           )
         }
       }
+      await this.store.takeEvent(event.seq)
     }
   }
 

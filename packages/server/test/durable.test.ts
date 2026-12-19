@@ -61,7 +61,8 @@ beforeAll(async () => {
     },
     createAgent: async () => ({ address: "t99" }),
     agentIdle: () => true,
-    ended: (run) => jobs.emit("run_ended", { job: run.job, status: run.status, run: run.id }),
+    ended: (run) =>
+      jobs.emit("run_ended", { job: run.job, job_id: run.job_id, status: run.status, run: run.id }),
     log: (line) => lines.push(line),
   })
   work = await startDurable({
@@ -488,3 +489,54 @@ test("a run past its job's timeout is stopped as timed out", async () => {
   expect(done?.status).toBe("cancelled")
   expect(done?.error).toBe("timed out after 1 seconds")
 }, 30_000)
+
+test("a cancelled child wakes the run that waits on it", async () => {
+  await make("hang", `    await step("forever", () => Bun.sleep(60_000))`)
+  await make(
+    "waits-on-hang",
+    `    const child = await run("hang", {})
+    return await step("tell", () => child.status)`,
+  )
+  const parent = await runner.startRun("waits-on-hang", { trigger_kind: "manual" })
+  await eventually(async () => (await jobs.children(parent.id)).length === 1)
+  const [child] = await jobs.children(parent.id)
+  await eventually(async () => (await jobs.steps(child!.id)).some((one) => one.step === "forever"))
+  await runner.cancel(child!.id)
+  const done = await ended(parent.id)
+  expect(done.status).toBe("succeeded")
+  expect(await jobs.runOutput(parent.id)).toBe("cancelled")
+}, 60_000)
+
+test("one at a time holds when starts come at once", async () => {
+  await make("single", `    await step("hold", () => Bun.sleep(60_000))`, { one_at_a_time: true })
+  const tries = await Promise.allSettled(
+    [1, 2, 3].map(() => runner.startRun("single", { trigger_kind: "webhook" })),
+  )
+  const started = tries.filter((one) => one.status === "fulfilled")
+  expect(started.length).toBe(1)
+  for (const one of tries) {
+    if (one.status === "rejected") expect(String(one.reason)).toContain("one at a time")
+  }
+  const run = (started[0] as PromiseFulfilledResult<{ id: string }>).value
+  await runner.cancel(run.id)
+}, 60_000)
+
+test("a run_ended trigger never fires on its own job's runs", async () => {
+  const clock = new JobClock(jobs, runner, (line) => lines.push(line))
+  // Earlier tests' run ends, taken before the trigger is there to see them.
+  await clock.tick()
+  await make("after-any", `    return await step("note", () => input.job)`)
+  await jobs.addTrigger("after-any", "event", { event: "run_ended" })
+  await make("plain", `    return await step("x", () => 1)`)
+  const first = await runner.startRun("plain", { trigger_kind: "manual" })
+  await ended(first.id)
+  await clock.tick()
+  await eventually(async () => (await jobs.runs({ job: "after-any" })).length === 1)
+  const [echo] = await jobs.runs({ job: "after-any" })
+  await ended(echo!.id)
+  expect(await jobs.runOutput(echo!.id)).toBe("plain")
+  // Its own end is an event too, and it is passed over.
+  await clock.tick()
+  await clock.tick()
+  expect((await jobs.runs({ job: "after-any" })).length).toBe(1)
+}, 60_000)

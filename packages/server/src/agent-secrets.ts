@@ -133,6 +133,10 @@ const sealedPrefix = "sealed:"
 /** How long the read log keeps a read. */
 const readsKeptMs = 90 * 24 * 3600_000
 
+/** One change to the list at a time: each reads it whole and writes it back. */
+const lockKept = (db: Db) =>
+  db.get("SELECT pg_advisory_xact_lock(hashtextextended('agent_secrets', 0))")
+
 export class AgentSecrets {
   /** 1Password's answers, by reference. */
   private readonly cache = new Map<string, { readonly value: string; readonly at: number }>()
@@ -197,6 +201,7 @@ export class AgentSecrets {
    */
   set(change: SecretChange): Promise<AgentSecretEntry> {
     return this.db.tx(async () => {
+      await lockKept(this.db)
       const name = change.name.trim()
       if (!envNameRule.test(name)) {
         throw new AgentSecretError(
@@ -251,6 +256,7 @@ export class AgentSecrets {
 
   remove(name: string): Promise<void> {
     return this.db.tx(async () => {
+      await lockKept(this.db)
       const { entries } = await readKept(this.db)
       if (!entries.some((one) => one.name === name)) {
         throw new AgentSecretError(`no secret ${name}`, 404)
