@@ -323,6 +323,45 @@ const steps: readonly string[] = [
     rhythm_id TEXT GENERATED ALWAYS AS (data->>'rhythmId') STORED REFERENCES plan_rhythms,
     day TEXT GENERATED ALWAYS AS (data->>'day') STORED,
     PRIMARY KEY (rhythm_id,day));`,
+  // Every change of an ask's state or text, written by the statement that
+  // makes it, in its transaction; ask-event-log.ts moves each to the day's
+  // file and deletes it. The ask is copied as it was then, less a relayed
+  // approval's tool input. A transaction that closes an ask on its asker's
+  // behalf names who in `lasso.ask_by` (askedBy, ask-event-log.ts).
+  `CREATE TABLE ask_events (seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     source TEXT NOT NULL, kind TEXT NOT NULL, settled_by TEXT, ask JSONB NOT NULL);
+   CREATE FUNCTION ask_event() RETURNS trigger LANGUAGE plpgsql AS $$
+   DECLARE
+     nj JSONB := to_jsonb(NEW) - 'permission' - 'permission_request_id';
+     oj JSONB;
+     kind TEXT;
+   BEGIN
+     IF TG_OP = 'INSERT' THEN
+       kind := 'raised';
+     ELSE
+       oj := to_jsonb(OLD);
+       IF NEW.state IS DISTINCT FROM OLD.state THEN
+         kind := CASE NEW.state WHEN 'open' THEN 'reopened' WHEN 'dropped' THEN 'dismissed'
+           ELSE NEW.state END;
+       ELSIF EXISTS (SELECT FROM unnest(ARRAY['question','why','options','allow_other','answer',
+           'category','deadline_at','deadline_ms','task_id']) k WHERE nj->k IS DISTINCT FROM oj->k) THEN
+         kind := 'revised';
+       ELSE
+         RETURN NULL;
+       END IF;
+     END IF;
+     IF TG_TABLE_NAME = 'chat_asks' THEN
+       nj := nj || jsonb_build_object('bot_name', (SELECT name FROM chat_bots WHERE id = NEW.bot_id));
+     END IF;
+     INSERT INTO ask_events (source, kind, settled_by, ask) VALUES (
+       CASE TG_TABLE_NAME WHEN 'agent_asks' THEN 'agent' ELSE 'bot' END, kind,
+       NULLIF(current_setting('lasso.ask_by', true), ''), nj);
+     RETURN NULL;
+   END; $$;
+   CREATE TRIGGER agent_ask_event AFTER INSERT OR UPDATE ON agent_asks
+     FOR EACH ROW EXECUTE FUNCTION ask_event();
+   CREATE TRIGGER chat_ask_event AFTER INSERT OR UPDATE ON chat_asks
+     FOR EACH ROW EXECUTE FUNCTION ask_event();`,
   // Secrets for agents (agent-secrets.ts): who may read values, by a token's
   // hash, and who read which secret when.
   `CREATE TABLE secret_callers (hash TEXT PRIMARY KEY, label TEXT NOT NULL,

@@ -487,6 +487,7 @@ export class Store {
         p.id,
       )
       for (const e of waiting) await this.dropEvent(e, "access_changed")
+      await askedBy(this.db, "person_removed")
       await this.db.run(
         "UPDATE chat_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?, drop_tell_at = NULL WHERE person_id = ? AND bot_id = ? AND state = 'open'",
         this.iso(),
@@ -2327,6 +2328,7 @@ export class Store {
     if (!open) return 0
     const rows = await this.tx(async () => {
       const iso = this.iso()
+      await askedBy(this.db, "session_moved_on")
       const closed = await this.db.all<AskCloseRow>(
         `UPDATE chat_asks SET state = 'expired', closed_at = ?, updated_at = ?
            WHERE bot_id = ? AND category = 'permission' AND state = 'open'
@@ -2352,6 +2354,14 @@ interface AskCloseRow {
 }
 
 /** A repeated answer reads the ask as it is; anything else on a closed ask is refused. */
+/**
+ * Names lasso as closing the asks this transaction closes, on their bot's
+ * behalf, and why: the ask event log's trigger reads it (lasso's schema.ts).
+ */
+async function askedBy(db: Db, reason: string): Promise<void> {
+  await db.get("SELECT set_config('lasso.ask_by', ?, true) AS v", `lasso:${reason}`)
+}
+
 function sameAnswer(row: AskRow, req: { choice?: string; other?: string }): Ask {
   const ask = toAsk(row)
   const a = ask.answer

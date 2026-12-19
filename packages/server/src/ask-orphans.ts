@@ -94,7 +94,11 @@ export class AskOrphans {
         continue
       }
       try {
-        await this.deps.asks.withdraw({ address: ask.terminal, title: ask.title }, ask.id)
+        await this.deps.asks.withdraw(
+          { address: ask.terminal, title: ask.title },
+          ask.id,
+          "agent_gone",
+        )
         withdrawn.push(ask.id)
         this.deps.log?.(`asks: withdrew ${ask.id}: its agent ${ask.terminal} is gone`)
       } catch {

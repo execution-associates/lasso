@@ -1,9 +1,10 @@
 import { scratchDb } from "@lasso/chat-server/pg"
 import { Context, Effect, Layer } from "effect"
-import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readdir, rm, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
+import type { AskEventLine } from "../src/ask-event-log.ts"
 import { migrateAll } from "../src/store.ts"
 import { relayBinary } from "../../chat/e2e/test/spawn.ts"
 
@@ -43,6 +44,30 @@ export async function installCli(home: string, kind: "agent" | "bot") {
     { mode: 0o755 },
   )
 }
+
+/** The ask event log's lines so far, oldest first, after checking it is the person's alone. */
+export async function askEvents(home: string): Promise<AskEventLine[]> {
+  const dir = join(home, "state/ask-events")
+  const names = (await readdir(dir).catch(() => [] as string[])).sort()
+  if (names.length === 0) return []
+  if (((await stat(dir)).mode & 0o777) !== 0o700) throw new Error("ask-events is not 0700")
+  const lines: AskEventLine[] = []
+  for (const name of names) {
+    const file = join(dir, name)
+    if (((await stat(file)).mode & 0o777) !== 0o600) throw new Error(`${name} is not 0600`)
+    for (const line of (await readFile(file, "utf8")).split("\n")) {
+      if (line) lines.push(JSON.parse(line) as AskEventLine)
+    }
+  }
+  return lines
+}
+
+/** Waits for the ask event log's line of this kind for this ask. */
+export const askEvent = (home: string, ask: string, kind: AskEventLine["kind"]) =>
+  until(
+    async () => (await askEvents(home)).find((one) => one.ask_id === ask && one.kind === kind),
+    `${kind} line for ${ask} in the ask event log`,
+  )
 
 export async function until<T>(
   check: () => Promise<T | undefined | false>,
