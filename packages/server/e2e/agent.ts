@@ -169,7 +169,8 @@ export async function run(s: System) {
   // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")
   await press('button.inbox-button[aria-label*="need you"]')
-  await press(".inbox-slide button.ask-drop")
+  await page.waitForSelector(".inbox-slide button::-p-text(Alpha)", { visible: true })
+  await page.keyboard.press("x")
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
 
