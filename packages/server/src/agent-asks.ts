@@ -512,7 +512,9 @@ export class AgentAsks {
   ): Promise<{ ask: AgentAskView; status: AgentAskStatus; created: boolean }> {
     const question = clean(input.question ?? "", LIMITS.question)
     if (question === "") throw new AskError("question is empty")
-    const why = input.why === undefined ? "" : clean(input.why, LIMITS.why)
+    // omp supplies its plan only at review time, not in the tool transcript.
+    const plan = input.source === "hook" && question === "Approve omp's plan?"
+    const why = input.why === undefined ? "" : clean(input.why, plan ? 128_000 : LIMITS.why)
     const taken = new Set<string>()
     const given = input.options ?? []
     if (given.length > LIMITS.options) throw new AskError(`at most ${LIMITS.options} options`)

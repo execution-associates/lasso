@@ -126,7 +126,10 @@ granted to each caller.
     running in the background), by the lasso holding the runner lease. A local
     omp agent's `ask` tool mirrors supported forms as hook asks; it takes the
     first answer from the Inbox or the terminal, without typing a second
-    message. For asynchronous questions it uses `scripts/lasso-ask` (on agents' PATH beside
+    message. Native omp plan reviews also appear in the Inbox, the Asks pane
+    and Chat. Pick an enabled approval option or write what to change. Answering
+    in the terminal closes the ask; dismissing the ask leaves the terminal review open.
+    For asynchronous questions it uses `scripts/lasso-ask` (on agents' PATH beside
     `lasso-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
     `X-Lasso-Terminal`, where `option` is a label and `option_url` is

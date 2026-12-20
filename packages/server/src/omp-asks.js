@@ -168,7 +168,84 @@ function formResult(fields, statuses) {
   }
 }
 
+function inboxRequest(url, terminal, session, signal) {
+  const base = `${url.replace(/\/+$/, "")}/api/agent-asks/mine`
+  const headers = {
+    "x-lasso-terminal": terminal,
+    "x-lasso-session": session ?? "",
+    "content-type": "application/json",
+  }
+  return async (path, body) => {
+    // Finish a POST even if the terminal wins: we need its id to withdraw it.
+    const timeout = AbortSignal.timeout(3000)
+    const response = await fetch(base + path, {
+      headers,
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+      signal: body ? timeout : AbortSignal.any([signal, timeout]),
+    })
+    if (!response.ok) throw Error(`Inbox: ${response.status}`)
+    return response.json()
+  }
+}
+
+async function mirrorPlan(review, ctx, request, signal) {
+  const { reviewId, planContent, options } = review
+  const approvals = options
+    .filter(({ id, disabled }) => !disabled && ["execute", "compact", "keep"].includes(id))
+    .map(({ id, label }) => ({ id, label }))
+  const why = `${planContent.trim()}\n\nTo revise the plan, tell omp what to change.`
+  // Never offer approval for a plan the Inbox would silently cut short.
+  const fits = why.length <= 128_000
+  const { ask_id } = await request("", {
+    question: "Approve omp's plan?",
+    why: fits
+      ? why
+      : `${why.slice(0, 127_900)}\n…\n\nReview and approve the full plan in the terminal.`,
+    options: fits ? approvals : [],
+    allow_other: true,
+    blocking: true,
+    source: "hook",
+    dedupe_key: `omp:plan:${reviewId}`,
+  })
+  const path = `/${encodeURIComponent(ask_id)}`
+  try {
+    while (!signal.aborted) {
+      const answer = await request(path)
+      if (signal.aborted) return
+      if (answer.state === "answered") {
+        if (answer.choice) ctx.resolvePlanReview(reviewId, answer.choice)
+        else ctx.resolvePlanReview(reviewId, "refine", { feedback: answer.text })
+        return
+      }
+      if (answer.state !== "open") return
+      await Bun.sleep(500)
+    }
+  } finally {
+    await request(`${path}/withdraw`, {})
+  }
+}
+
 export function registerOmpAsks(pi, url, terminal, sessionId) {
+  // omp dispatches resolved only after requested handlers return. Never await
+  // the Inbox in requested, and only cancel the review the terminal closed.
+  let current
+  pi.on("plan_review_requested", (review, ctx) => {
+    if (ctx.agent.kind !== "main" || ctx.mode !== "tui" || !ctx.hasUI) return
+    current?.stop.abort()
+    const stop = new AbortController()
+    const request = inboxRequest(url, terminal, sessionId(ctx), stop.signal)
+    const done = mirrorPlan(review, ctx, request, stop.signal).catch(() => {
+      // Lasso unavailable: the native review remains answerable.
+    })
+    current = { id: review.reviewId, stop, done }
+  })
+  pi.on("plan_review_resolved", (review) => {
+    if (current?.id !== review.reviewId) return
+    const { stop, done } = current
+    current = undefined
+    stop.abort()
+    return done
+  })
   pi.registerTool({
     name: "ask",
     label: "Ask",
@@ -189,29 +266,11 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
         return ctx.invokeTool(params)
       const fields = await readForm(params.html).catch(() => undefined)
       if (!fields) return ctx.invokeTool(params)
-      const base = `${url.replace(/\/+$/, "")}/api/agent-asks/mine`
-      const headers = {
-        "x-lasso-terminal": terminal,
-        "x-lasso-session": sessionId(ctx) ?? "",
-        "content-type": "application/json",
-      }
       const stop = new AbortController()
       const active = signal ? AbortSignal.any([stop.signal, signal]) : stop.signal
       const native = ctx.invokeTool(params, { signal: active, onUpdate })
       const filed = []
-      const request = async (path, body) => {
-        const response = await fetch(base + path, {
-          headers,
-          ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-          // A POST must finish even if the native dialog wins so we have the
-          // id to withdraw. Reads can be cancelled immediately.
-          signal: body
-            ? AbortSignal.timeout(3000)
-            : AbortSignal.any([active, AbortSignal.timeout(3000)]),
-        })
-        if (!response.ok) throw Error(`Inbox: ${response.status}`)
-        return response.json()
-      }
+      const request = inboxRequest(url, terminal, sessionId(ctx), active)
       const file = async () => {
         for (const [i, field] of fields.entries()) {
           active.throwIfAborted()
