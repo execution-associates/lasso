@@ -592,12 +592,21 @@ export class JobStore {
     ).map(runOf)
   }
 
-  /** Runs going, or stopped waiting on someone: the rail's RUNNING. */
   /** When an ended run is to run again by itself (settings.retries); null for never. */
   async setRetry(id: string, at: number | null): Promise<void> {
     await this.db.run("UPDATE job_runs SET retry_at = ? WHERE id = ?", at, id)
   }
 
+  /** Clears a run's due retry; false when there was none (another clear came first). */
+  async takeRetry(id: string): Promise<boolean> {
+    const done = await this.db.run(
+      "UPDATE job_runs SET retry_at = NULL WHERE id = ? AND retry_at IS NOT NULL",
+      id,
+    )
+    return done.changes > 0
+  }
+
+  /** Runs going, or stopped waiting on someone: the rail's RUNNING. */
   live(): Promise<ReadonlyArray<RunSummary>> {
     return this.db
       .all<Record<string, unknown>>(

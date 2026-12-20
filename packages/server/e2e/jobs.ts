@@ -142,8 +142,9 @@ async function restartKeepsRuns(s: System) {
   })
   const failed = await s.until(async () => {
     const got = (await getRun(first.id)).run
-    return got.status === "failed" ? got : undefined
-  }, "the flaky job's first run to fail")
+    // Its retry is planned just after it is marked failed.
+    return got.status === "failed" && got.retry_at !== null ? got : undefined
+  }, "the flaky job's first run to fail, its retry due")
   assert.equal(failed.attempt, 1)
   assert.ok(failed.retry_at !== null, "a failed run with retries left is due to run again")
   // systemd's default stop: the script's group and lasso signalled at once.
@@ -185,4 +186,31 @@ async function restartKeepsRuns(s: System) {
   await page.waitForFunction(() =>
     document.body.innerText.includes("2 retries, the first after 3s"),
   )
+  // "Don't retry" on a failed run due to run again drops its retry for good.
+  const doomedDir = join(s.home, "doomed")
+  await mkdir(doomedDir, { recursive: true })
+  await s.tool("create_job", {
+    name: "doomed",
+    code: flaky,
+    settings: { retries: 3, retry_backoff_seconds: 6 },
+  })
+  const { run: doomed } = await s.tool<{ run: Run }>("run_job", {
+    job: "doomed",
+    input: { dir: doomedDir },
+  })
+  await s.until(async () => {
+    const got = (await getRun(doomed.id)).run
+    return got.status === "failed" && got.retry_at !== null
+  }, "the doomed run to fail, its retry due")
+  await page.goto(`${base}/runs/${doomed.id}`)
+  await page.waitForFunction(() => document.body.innerText.includes("runs again by itself"))
+  await page.click(".run-drop-retry")
+  await s.until(
+    async () => (await getRun(doomed.id)).run.retry_at === null,
+    "the retry to be dropped",
+  )
+  // Past when it was due: the workflow woke, found it dropped, started nothing.
+  await Bun.sleep(8000)
+  const after = (await s.tool<{ runs: Run[] }>("list_runs", { job: "doomed" })).runs
+  assert.equal(after.length, 1)
 }

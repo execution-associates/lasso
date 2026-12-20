@@ -815,6 +815,9 @@ const jobRunner = new JobRunner({
     await jobAlerts.ended(run)
   },
   stopping: () => shuttingDown,
+  // A failed run whose retry was dropped (its job turned off, its tries
+  // given up): its failure is told now, as its alert waited for the retry.
+  unretried: (run) => jobAlerts.ended(run),
   log: (line) => console.log(line),
 })
 const jobClock = new JobClock(jobStore, jobRunner)
@@ -851,8 +854,8 @@ const durableService = Context.get(
 )
 const durableStarting = durableService.starting
 if (runsLoops) {
-  // Nothing starts while lasso shuts down: DBOS takes no new workflow then,
-  // and a start it refused would end the run as never started.
+  // Nothing starts while lasso shuts down: lasso's own starts are refused
+  // then (the worker drains), and a refused start ends its run as never started.
   setInterval(() => !shuttingDown && void jobClock.tick(), 1000).unref()
   setInterval(() => void jobAlerts.tick(), 60_000).unref()
   // An agent going from working to anything else is an event jobs may start on.

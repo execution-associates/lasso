@@ -16,7 +16,7 @@ import type { AgentSecrets } from "../agent-secrets.ts"
 import { bun, type Build, buildRevision, built, starterFile } from "./build.ts"
 import { retryDelaySeconds, secretsOf } from "./spec.ts"
 import { JobError, type Job, type JobStore, type RunSummary } from "./store.ts"
-import type { JobWorkService, PartEnd, RunInput } from "./workflow.ts"
+import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./workflow.ts"
 
 /** Starts, cancels and wakes runs: DBOS's, once it is up (durable.ts). */
 export interface RunControl {
@@ -47,6 +47,8 @@ export interface RunnerDeps {
    * dies then is not failed: it is left for DBOS to run again on the next start.
    */
   readonly stopping?: () => boolean
+  /** A failed run whose retry was dropped but by a person: its failure, now told. */
+  readonly unretried?: (run: RunSummary) => Promise<void>
   readonly log?: (line: string) => void
 }
 
@@ -240,19 +242,25 @@ export class JobRunner implements JobWorkService {
     const job = await this.deps.store.must(run.job_id)
     const input = await this.deps.store.runInput(runId)
     const id = `run_${randomBytes(10).toString("hex")}`
-    await this.deps.store.beginRun({
-      id,
-      job,
-      revision: run.revision,
-      trigger_kind: "retry",
-      input,
-      forked_from: runId,
-      oneAtATime: job.spec.settings?.one_at_a_time === true,
-    })
+    // Retried by hand: its tries count from 1 again, and a retry still due is
+    // dropped first, so the two never both start; given back if this is refused.
+    const due = (await this.deps.store.takeRetry(runId)) ? run.retry_at : null
+    try {
+      await this.deps.store.beginRun({
+        id,
+        job,
+        revision: run.revision,
+        trigger_kind: "retry",
+        input,
+        forked_from: runId,
+        oneAtATime: job.spec.settings?.one_at_a_time === true,
+      })
+    } catch (failure) {
+      if (due !== null) await this.deps.store.setRetry(runId, due)
+      throw failure
+    }
     if (fromStep !== undefined) await this.deps.store.copyBefore(runId, id, fromStep)
     await this.launch(id, job, run.revision, "retry", input)
-    // Retried by hand: its tries count from 1 again, and a retry still due is dropped.
-    await this.deps.store.setRetry(runId, null)
     return (await this.deps.store.run(id))!
   }
 
@@ -294,8 +302,14 @@ export class JobRunner implements JobWorkService {
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at !== null) {
       // A failed run due to run again: cancelling it drops that retry.
-      if (run.retry_at === null) return run
-      await this.deps.store.setRetry(runId, null)
+      // Its retry's row may be made already (the retry step under way): cancelled too.
+      if (await this.deps.store.takeRetry(runId)) {
+        const made = await this.deps.store.run(retryIdOf(runId))
+        if (made && made.ended_at === null) {
+          // Its workflow may not be started yet; the row cancelled is enough then.
+          await this.cancel(made.id, "its retry was dropped").catch(() => undefined)
+        }
+      }
       return (await this.deps.store.run(runId))!
     }
     // Marked before the kill: a part about to spawn looks again after it
@@ -388,7 +402,13 @@ export class JobRunner implements JobWorkService {
       return { parent: ended.parent_id, ...(retryIn === undefined ? {} : { retryIn }) }
     } catch (failure) {
       this.deps.log?.(`jobs: run ${run} did not end cleanly: ${failure}`)
-      return { parent: (await this.deps.store.run(run).catch(() => undefined))?.parent_id ?? null }
+      const found = await this.deps.store.run(run).catch(() => undefined)
+      // A retry planned before the stumble still happens, at its time.
+      const retryIn =
+        found?.retry_at == null
+          ? undefined
+          : Math.max(0, Math.ceil((found.retry_at - Date.now()) / 1000))
+      return { parent: found?.parent_id ?? null, ...(retryIn === undefined ? {} : { retryIn }) }
     }
   }
 
@@ -400,17 +420,32 @@ export class JobRunner implements JobWorkService {
    */
   prepareRetry: JobWorkService["prepareRetry"] = async (runId) => {
     try {
-      const run = await this.deps.store.run(runId)
-      if (!run || run.retry_at === null) return { kind: "none" }
-      const job = await this.deps.store.get(run.job_id)
-      if (!job?.enabled) {
-        await this.deps.store.setRetry(runId, null)
+      const store = this.deps.store
+      const run = await store.run(runId)
+      if (!run) return { kind: "none" }
+      const id = retryIdOf(runId)
+      const startOf = (job: string, input: unknown): RetryPlan => ({
+        kind: "start",
+        id,
+        input: { job, revision: run.revision, trigger_kind: "retry", input },
+      })
+      // Made already, by this step before lasso stopped: start that one (once
+      // started, DBOS takes its id again as the same run). Cancelled, nothing.
+      const made = await store.run(id)
+      if (made) {
+        if (made.ended_at !== null) return { kind: "none" }
+        return startOf(made.job_id, await store.runInput(id))
+      }
+      if (run.retry_at === null) return { kind: "none" }
+      const job = await store.get(run.job_id)
+      // Turned off, gone, or its retries lowered since it failed.
+      if (!job?.enabled || run.attempt > (job.spec.settings?.retries ?? 0)) {
+        await this.dropRetry(runId)
         return { kind: "none" }
       }
-      const id = retryIdOf(runId)
-      const input = await this.deps.store.runInput(runId)
+      const input = await store.runInput(runId)
       try {
-        await this.deps.store.beginRun({
+        await store.beginRun({
           id,
           job,
           revision: run.revision,
@@ -424,15 +459,27 @@ export class JobRunner implements JobWorkService {
         if (failure instanceof JobError && failure.status === 409) return { kind: "wait" }
         throw failure
       }
-      await this.deps.store.setRetry(runId, null)
-      return {
-        kind: "start",
-        id,
-        input: { job: job.id, revision: run.revision, trigger_kind: "retry", input },
+      // cancel_run or a retry by hand cleared it meanwhile: theirs wins.
+      if (!(await store.takeRetry(runId))) {
+        await store.markRun(id, "cancelled", { error: "its retry was dropped" })
+        return { kind: "none" }
       }
+      return startOf(job.id, input)
     } catch (failure) {
       this.deps.log?.(`jobs: run ${runId} was not retried: ${failure}`)
+      await this.dropRetry(runId)
       return { kind: "none" }
+    }
+  }
+
+  /** A retry given up (its job turned off, its waits over): the failure it held back is told. */
+  dropRetry: JobWorkService["dropRetry"] = async (runId) => {
+    try {
+      if (!(await this.deps.store.takeRetry(runId))) return
+      const run = await this.deps.store.run(runId)
+      if (run) await this.deps.unretried?.(run)
+    } catch (failure) {
+      this.deps.log?.(`jobs: run ${runId}: its dropped retry was not told: ${failure}`)
     }
   }
 

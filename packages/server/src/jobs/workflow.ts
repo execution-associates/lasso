@@ -67,6 +67,8 @@ export interface JobWorkService {
   ) => Promise<typeof EndAnswer.Type>
   /** A failed run's retry, once its backoff is over: its row made, or why not. */
   readonly prepareRetry: (run: string) => Promise<RetryPlan>
+  /** A retry that waited its last look: dropped, and the failure told. */
+  readonly dropRetry: (run: string) => Promise<void>
 }
 
 export class JobWork extends Context.Service<JobWork, JobWorkService>()("lasso/JobWork") {}
@@ -116,6 +118,11 @@ const retryLater = (work: JobWorkService, run: string, seconds: number) =>
       }
       yield* Durable.sleep(`${retryLookSeconds} seconds`)
     }
+    yield* Durable.step(
+      "retry-dropped",
+      Effect.promise(() => work.dropRetry(run)),
+      { success: S.Void },
+    )
   })
 
 // Typed by hand: the workflow starts runs of itself (retries), which inference cannot see through.
