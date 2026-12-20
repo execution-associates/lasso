@@ -120,6 +120,8 @@ import {
   type ProvisionSettings,
   toolsPath,
 } from "./provision.ts"
+import { describeUnpinned, unpinPushEnv } from "./channel-push.ts"
+import { ChannelWatch, type SeenRow } from "./channel-watch.ts"
 import { serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
 import { serveTranscriptImage } from "./transcript-image.ts"
@@ -615,6 +617,18 @@ const seen = new Seen(store)
 // Each bot's own age key, for the fnox store lasso makes when it has none.
 const botKeys = new BotKeys(join(stateDir(), "bot-keys"))
 
+/**
+ * Where a bot's channel servers reach this lasso, on the bot's machine: its
+ * local listener here, its bots listener (ssh-forwarded) elsewhere, or
+ * undefined when there is none.
+ */
+const pushBase = (bot: BotSpec): string | undefined =>
+  bot.machine === null
+    ? `http://127.0.0.1:${server.port}`
+    : botsServer
+      ? `http://127.0.0.1:${botsServer.port}`
+      : undefined
+
 /** A bot's folder, on whichever machine it runs: there through herdr-core. */
 const folderOf = (bot: BotSpec) =>
   bot.machine === null ? localFolder(bot.folder) : remoteFolder(call, bot.machine, bot.folder)
@@ -698,15 +712,20 @@ const bots = new Bots(store, {
   ompSessionExists: async (path) => (await stat(path).catch(() => undefined))?.isFile() === true,
   mcpNames: async (bot) => Object.keys((await readMcpFile(folderOf(bot))).mcpServers ?? {}),
   // Its relay's own address and token, which its channel servers push with.
+  // The address is this lasso's own, never one a file kept: a file outlives a move of lasso's port.
   pushEnv: async (bot: BotSpec): Promise<Record<string, string>> => {
     const env = (await readMcpFile(folderOf(bot))).mcpServers?.[chatServer]?.env as
       | Record<string, unknown>
       | undefined
-    const url = env?.LASSO_CHAT_URL
     const token = env?.LASSO_CHAT_TOKEN
-    if (typeof url !== "string" || typeof token !== "string") return {}
+    const url = pushBase(bot)
+    if (typeof token !== "string" || url === undefined) return {}
     return { LASSO_URL: url, LASSO_BOT: bot.name, LASSO_CHANNEL_TOKEN: token }
   },
+  unpinPush: async (bot: BotSpec) =>
+    (await unpinPushEnv(folderOf(bot), bot.harness === "omp" ? "omp" : "claude")).map(
+      describeUnpinned,
+    ),
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
   // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
   browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
@@ -731,8 +750,26 @@ const bots = new Bots(store, {
 await bots.load()
 // Bot liveness (alerts.ts): judged, alerted and heartbeaten only by the
 // runner lease's holder; every lasso on the database reads the stored result.
+// Whether each bot's other channels reach this lasso (channel-watch.ts): a
+// reason a bot is deaf, and the check after a restart or a harness move.
+const channelWatch = new ChannelWatch({
+  bot: async (name) => {
+    const bot = await bots.get(name).catch(() => undefined)
+    return bot && { ...bot, running: bot.terminal !== null }
+  },
+  folder: (bot) => folderOf(bot),
+  pushBase,
+  seen: (name) =>
+    store.all<SeenRow>(
+      `SELECT s.source, s.pid, s.beat_at, s.pushed_at, s.pending, s.oldest_ms
+         FROM chat_channel_seen s JOIN chat_bots b ON b.id = s.bot_id WHERE b.name = ?`,
+      name,
+    ),
+  launchedAt: (name) => bots.launchedAt(name),
+})
 const alerts = new Alerts({
   db: store,
+  channelProblems: (name) => channelWatch.problems(name),
   keyFile: join(stateDir(), "alert-secrets.key"),
   fleet: () => fleet.snapshot(),
   launchedAt: (name) => bots.launchedAt(name),
@@ -1229,6 +1266,7 @@ const gateway = Context.get(
 // against the first fleet snapshot until the listener's port is available.
 const listening = Promise.withResolvers<void>()
 const deps: ApiDeps = {
+  channelWatch,
   watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
   replies,

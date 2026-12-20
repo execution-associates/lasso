@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BotMcpServer } from "@lasso/protocol"
@@ -131,4 +131,39 @@ test("the probe reads which sources declare claude/channel, in the bot's folder"
   expect([...found.looked].sort()).toEqual(["./chan.ts", "./tools.py"])
   // No claude runs in a fresh folder: the table is read, and empty.
   if (process.platform === "linux") expect(found.children).toEqual([])
+})
+
+test("the probe reads where each process under the bot's session pushes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "botchannels-"))
+  // A session as the probe finds one: a process named claude, in the bot's folder.
+  symlinkSync("/bin/sh", join(dir, "claude"))
+  const session = Bun.spawn(
+    [
+      "./claude",
+      "-c",
+      "LASSO_URL=http://127.0.0.1:8090 sleep 5 & env -u LASSO_URL sh -c 'sleep 6; true' & wait",
+    ],
+    { cwd: dir, env: { PATH: process.env.PATH ?? "", LASSO_BOT: "echo" } },
+  )
+  try {
+    let found = await probe(localFolder(dir), [])
+    const ready = () =>
+      (found.processes?.length ?? 0) >= 2 &&
+      found.processes!.some((one) => (one.descendants?.length ?? 0) > 0)
+    for (let i = 0; i < 50 && !ready(); i++) {
+      await Bun.sleep(50)
+      found = await probe(localFolder(dir), [])
+    }
+    const byArgs = new Map(found.processes!.map((one) => [one.args, one]))
+    expect(byArgs.get("sleep 5")?.pushUrl).toBe("http://127.0.0.1:8090")
+    const wrapper = found.processes!.find((one) => one.args.startsWith("sh -c"))!
+    expect(wrapper.pushUrl).toBeNull()
+    // The wrapper's child, which a wrapped server checks in as.
+    expect(wrapper.descendants).toHaveLength(1)
+    expect(byArgs.get("sleep 5")?.session).toBe("echo")
+    expect(byArgs.get("sleep 5")?.pid).toBeGreaterThan(1)
+    expect(found.children).toEqual(expect.arrayContaining(["sleep 5"]))
+  } finally {
+    session.kill()
+  }
 })

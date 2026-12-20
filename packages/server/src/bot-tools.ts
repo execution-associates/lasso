@@ -115,6 +115,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_bot_skills: "self",
   list_bot_mcp_servers: "self",
   list_bot_connections: "self",
+  check_bot_channels: "self",
   // Browsers granted to it.
   list_browsers: "browsers",
   browser_address: "browsers",
