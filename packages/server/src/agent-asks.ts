@@ -181,7 +181,7 @@ export class AskError extends Error {
   }
 }
 
-const LIMITS = { question: 2000, why: 8000, option: 200, options: 9 }
+const LIMITS = { question: 2000, why: 8000, option: 2000, options: 9 }
 
 const clean = (text: string, max: number): string => text.replace(/\0/g, "").trim().slice(0, max)
 
@@ -739,6 +739,16 @@ export class AgentAsks {
           : {}),
       }
     })
+  }
+
+  /** A native review owns this prompt even after the person dismisses its card. */
+  async hasOmpReview(address: string, since: number): Promise<boolean> {
+    return !!(await this.db.get(
+      `SELECT id FROM agent_asks WHERE terminal = ? AND source = 'hook'
+         AND dedupe_key LIKE 'omp:plan:%' AND (state = 'open' OR closed_ms >= ?) LIMIT 1`,
+      address,
+      since,
+    ))
   }
 
   /** Every open ask with the terminal and session that filed it (ask-orphans.ts). */

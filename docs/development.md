@@ -129,6 +129,8 @@ granted to each caller.
     message. Native omp plan reviews also appear in the Inbox, the Asks pane
     and Chat. Pick an enabled approval option or write what to change. Answering
     in the terminal closes the ask; dismissing the ask leaves the terminal review open.
+    If an older omp session cannot send the review, a blocking card still shows
+    the plan when available. Answer that card in the agent's terminal.
     For asynchronous questions it uses `scripts/lasso-ask` (on agents' PATH beside
     `lasso-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
@@ -163,15 +165,24 @@ granted to each caller.
     herdr-core, so lasso answers it (Enter on "I am using this for local
     development") in the terminals it started with channels, and nowhere else.
     A bot whose channels push through lasso (`pushViaLasso`, Settings ›
-    Channels and tools) starts with `LASSO_URL`, `LASSO_BOT` and
-    `LASSO_CHANNEL_TOKEN` (its relay's address and token) in its environment:
-    its channel servers that read them POST each event to
-    `/hooks/bots/<bot>`, and lasso hands it to the bot's own session once
-    through lasso-chat, never to a second session in its folder. A server
-    that does not read them keeps notifying as a channel. It is handed them
-    only while lasso-chat is launched as its channel. The token is then in
-    the session's environment, where every process it starts can read it, as
-    each could already read it in the bot's `.mcp.json`.
+    Channels and tools) starts with `LASSO_URL` (lasso's own address for the
+    bot's machine, never one read from a file), `LASSO_BOT` and
+    `LASSO_CHANNEL_TOKEN` (its relay's token) in its environment: its channel
+    servers that read them POST each event to `/hooks/bots/<bot>`, and lasso
+    hands it to the bot's own session once through lasso-chat, never to a
+    second session in its folder. A server that does not read them keeps
+    notifying as a channel. It is handed them only while lasso-chat is
+    launched as its channel. The token is then in the session's environment,
+    where every process it starts can read it, as each could already read it
+    in the bot's `.mcp.json`. At each such launch lasso takes those three keys
+    out of every server entry of the MCP files its harness reads
+    (`channel-push.ts`: `.mcp.json`, and for omp `.omp/mcp.json` and
+    `.omp/.mcp.json` first), and logs each one it took: an entry that pins
+    its own wins over the session's and keeps pushing where lasso once was.
+    A channel server also checks in on the same address, a body of
+    `{source, beat: {pid, pending, oldest_ms}}` (each of `beat`'s fields
+    optional) as it starts and every minute (`chat_channel_seen`), which
+    `channel-watch.ts` reads (Bot alerts).
   - `omp-bots.ts`: a bot whose `harness` is `omp` (this machine only) runs
     omp with lasso's omp extension (`omp-extension.js`), its model,
     `--only-mcp` naming its `.mcp.json`'s servers when `ownMcpOnly`, its
@@ -1583,10 +1594,29 @@ database. A bot that should be running (not stopped, not held, kept running
 or running now) is `gone` (no live terminal), `shell` (a terminal where
 Claude Code reports nothing and the channel is silent) or `deaf` (its
 lasso-chat relay has not polled for 75 s, a chat event has waited longer than
-`handle_within`, or one of its `health_checks` fails); `starting` covers 90 s
+`handle_within`, one of its `health_checks` fails, or one of its other
+channels cannot reach lasso); `starting` covers 90 s
 after a launch, and `unknown` (herdr-core not connected) pages only after
 three `down_after` windows. Transitions only: `down` after `down_after`
 (120 s), `recovered` after `up_after` (60 s), optional reminders.
+
+The other channels of a bot whose channels push through lasso are judged by
+`channel-watch.ts`, which looks at the bot's machine at most once a minute
+(the probe in `botchannels.ts`, which also reads each process's `LASSO_URL`
+from `/proc/<pid>/environ`) and at `chat_channel_seen`. Each channel its
+launch names, other than lasso-chat, fails when its process is not running
+under the session, runs with no `LASSO_URL` or another address than lasso's,
+has checked in before and not for 3 minutes (or not since the bot started),
+or says it holds events undelivered whose oldest has waited 15 minutes, or
+whose count grew for 15 minutes. Each failure is a reason the bot is deaf,
+naming the channel, so it pages like any outage; inside a launch's grace a
+channel is not judged. A server that never checks in is judged on its
+process and address alone. `check_bot_channels` is the same verdict on
+demand (`passed`, `checking`, `failed`, `none`), and with `wait_seconds` it
+waits while channels are still starting: a restart, harness move or
+migration is done when it passed (`restart_bot` with `verify` waits for it).
+`list_bot_connections` shows an omp bot's servers as omp finds them and
+each failing channel's reason in its note.
 
 A hold (`hold_bot`, `release_bot`; `hold_until`/`hold_reason` on the bot) is a
 deliberate outage and not a stop: the supervisor does not bring the bot back,
