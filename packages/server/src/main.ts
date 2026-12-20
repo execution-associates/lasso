@@ -36,6 +36,7 @@ import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskEventLog } from "./ask-event-log.ts"
 import { AskOrphans } from "./ask-orphans.ts"
+import { PermissionAsks } from "./permission-asks.ts"
 import { AskViews } from "./ask-views.ts"
 import {
   agentAskTools,
@@ -548,10 +549,13 @@ let askDelivery: AskDelivery | undefined
 /** LASSO_ASK_PUSH=0: answers are never typed into a terminal; agents pull them (lasso-ask-wait, get_ask). */
 const askPush = process.env.LASSO_ASK_PUSH !== "0"
 let askTerminals = fleet.snapshot().terminals
+// Every permission prompt as an ask (permission-asks.ts); set once the fleet's calls exist.
+let permissionAsks: PermissionAsks | undefined
 const agentAsks = new AgentAsks(store, {
   terminals: () => askTerminals,
   changed: (ask) => {
     if (ask.task) store.afterCommit(refreshPlan)
+    void permissionAsks?.settled(ask).catch(() => undefined)
     askDelivery?.kick()
     void chat
       .adminPersonId()
@@ -988,6 +992,28 @@ const askOrphans = new AskOrphans({
   log: (line) => console.log(line),
 })
 fleet.watch(() => void askOrphans.pass().catch(() => undefined))
+permissionAsks = new PermissionAsks({
+  asks: agentAsks,
+  terminals: () => {
+    const now = fleet.snapshot()
+    return now.connected ? now.terminals : undefined
+  },
+  call,
+  active: () => runner.held(),
+  filed: (ask) =>
+    void pushGate
+      ?.offer("agent_permission", {
+        title: `${ask.agent.title} needs your permission`,
+        body: ask.question,
+        tag: `ask:${ask.id}`,
+        url: askLink(ask.id),
+      })
+      .catch(() => undefined),
+  log: (line) => console.log(line),
+})
+// On each change of the fleet, and while a prompt waits: its screen is read a moment after its status.
+fleet.watch(() => void permissionAsks?.pass().catch(() => undefined))
+setInterval(() => void permissionAsks?.pass().catch(() => undefined), 1500)
 setInterval(() => void askOrphans.pass().catch(() => undefined), 10_000)
 // Every change of an ask, agent's or bot's, as a line in the day's file
 // (ask-event-log.ts), by the runner lease's holder alone.

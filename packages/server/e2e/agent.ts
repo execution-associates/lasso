@@ -42,6 +42,58 @@ export async function run(s: System) {
   await send("Report the weather")
   await shown("Echo Report the weather")
 
+  // A permission prompt in the agent's terminal is an ask in the Inbox.
+  async function permit(command: string) {
+    await send(`PERMIT: ${command}`)
+    return s.until(async () => {
+      const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
+      return asks.find(
+        (one) => one.agent.address === address && one.question === `Allow Bash: ${command}?`,
+      )
+    }, "the permission prompt's ask")
+  }
+  // Allowed from the Inbox: lasso presses Yes in the terminal.
+  const allowed = await permit("rm -rf harbor-cache")
+  expect(allowed).toMatchObject({
+    agent: { source: "hook" },
+    options: [{ id: "allow" }, { id: "deny" }],
+  })
+  await press('button.inbox-button[aria-label*="need you"]')
+  await page.waitForSelector(".inbox-slide button::-p-text(Yes, allow once)")
+  await page.keyboard.press("y")
+  await page.waitForSelector(".inbox-empty")
+  await press(".inbox-close")
+  await shown("Allowed rm -rf harbor-cache")
+  // Still asked once lasso restarts under it, and denied from the Inbox: lasso presses No.
+  const kept = await permit("rm -rf harbor-tmp")
+  await s.restart()
+  await page.goto(`${base}/agent/${address}`)
+  await Bun.sleep(4000)
+  const { asks: after } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
+  assert.deepEqual(
+    after.filter((one) => one.agent.address === address).map((one) => one.id),
+    [kept.id],
+  )
+  await press('button.inbox-button[aria-label*="need you"]')
+  await page.waitForSelector(".inbox-slide button::-p-text(Yes, allow once)")
+  await page.keyboard.press("d")
+  await page.waitForSelector(".inbox-empty")
+  await press(".inbox-close")
+  await shown("Denied rm -rf harbor-tmp")
+  // Answered in the terminal: the ask leaves the Inbox.
+  const declined = await permit("rm -rf harbor-logs")
+  await Bun.$`hc keys ${address} 2`.env(s.env).quiet()
+  await shown("Denied rm -rf harbor-logs")
+  await s.until(async () => {
+    const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks?state=closed")
+    return asks.find((one) => one.id === declined.id && one.state === "withdrawn")
+  }, "the prompt's ask withdrawn once the terminal answered it")
+  const { asks: still } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
+  assert.equal(
+    still.some((one) => one.agent.address === address),
+    false,
+  )
+
   async function ask(question: string) {
     await send(`ASK: ${question}`)
     return s.until(async () => {

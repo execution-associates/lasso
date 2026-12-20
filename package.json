@@ -1,6 +1,6 @@
 {
   "name": "lasso",
-  "version": "10.31.1",
+  "version": "10.32.0",
   "private": true,
   "workspaces": [
     "packages/docs",
