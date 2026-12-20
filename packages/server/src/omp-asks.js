@@ -183,7 +183,8 @@ function inboxRequest(url, terminal, session, signal) {
       ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
       signal: body ? timeout : AbortSignal.any([signal, timeout]),
     })
-    if (!response.ok) throw Error(`Inbox: ${response.status}`)
+    if (!response.ok)
+      throw Object.assign(Error(`Inbox: ${response.status}`), { status: response.status })
     return response.json()
   }
 }
@@ -210,11 +211,24 @@ async function mirrorPlan(review, ctx, request, signal) {
   const path = `/${encodeURIComponent(ask_id)}`
   try {
     while (!signal.aborted) {
-      const answer = await request(path)
+      // A restart must not leave an open ask with nobody listening.
+      const answer = await request(path).catch((error) => {
+        if (error.status < 500) throw error
+      })
       if (signal.aborted) return
+      if (!answer) {
+        await Bun.sleep(1500)
+        continue
+      }
       if (answer.state === "answered") {
-        if (answer.choice) ctx.resolvePlanReview(reviewId, answer.choice)
-        else ctx.resolvePlanReview(reviewId, "refine", { feedback: answer.text })
+        const accepted = answer.choice
+          ? ctx.resolvePlanReview(reviewId, answer.choice)
+          : ctx.resolvePlanReview(reviewId, "refine", { feedback: answer.text })
+        // Changing the execution tier can disable a previously offered option.
+        if (!accepted) {
+          const pending = ctx.getPendingPlanReview()
+          if (pending?.reviewId === reviewId) return pending
+        }
         return
       }
       if (answer.state !== "open") return
@@ -234,7 +248,12 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
     current?.stop.abort()
     const stop = new AbortController()
     const request = inboxRequest(url, terminal, sessionId(ctx), stop.signal)
-    const done = mirrorPlan(review, ctx, request, stop.signal).catch(() => {
+    const run = async () => {
+      let pending = review
+      while (pending && !stop.signal.aborted)
+        pending = await mirrorPlan(pending, ctx, request, stop.signal)
+    }
+    const done = run().catch(() => {
       // Lasso unavailable: the native review remains answerable.
     })
     current = { id: review.reviewId, stop, done }
