@@ -1733,11 +1733,14 @@ export const ChatView = (
   // to change. It stands in the dialog's card here, Asks tab beside or not, but
   // only when it can approve: without the dialog's option it takes changes only,
   // and the dialog's own card keeps Approve.
-  const mirrored =
-    showDialog && permissionOf(terminal)?.trim().toLowerCase() === "approve plan"
-      ? openAsks.find((ask) => isPlanAsk(ask) && ask.options.length > 0)
+  const mirrored = openAsks.find(isPlanAsk)
+  const planAsk = ompAgent
+    ? mirrored
+    : showDialog &&
+        permissionOf(terminal)?.trim().toLowerCase() === "approve plan" &&
+        mirrored?.options.length
+      ? withWholePlan(mirrored, pendingPlan(events))
       : undefined
-  const planAsk = mirrored && withWholePlan(mirrored, pendingPlan(events))
   const key = `chat:${id}`
   const draft = draftOf(model, key)
   const slash = /^\/\S*$/.test(draft)
@@ -1880,7 +1883,7 @@ export const ChatView = (
               // draws; omp has no such card, so its hook's asks are drawn here.
               // While the pane beside shows its Asks tab, they are there instead.
               ...(asksBeside ? [] : openAsks)
-                .filter((ask) => ask.agent?.source !== "hook" || ompAgent)
+                .filter((ask) => ask !== planAsk && (ask.agent?.source !== "hook" || ompAgent))
                 .map((ask) =>
                   h.div
                     .key(`ask-${ask.id}`)

@@ -18,9 +18,21 @@ services:
       lasso.checkout: "${LASSO_CHECKOUT:?not set. Use the mise tasks, or scripts/isb.sh in place of isb}"
     volumes:
       - ".:/home/dev/lasso"
+      # One sccache store for every checkout's sandbox, so a new checkout's
+      # first desktop build reuses the crates another one compiled instead of
+      # compiling ~5G of target/ from nothing. Written tmp-then-rename, so
+      # sharing is safe; scripts/sandbox-desktop.sh turns it on in cargo.
+      # owner=dev: a fresh volume's root is container-root owned.
+      - "sccache:/home/dev/.cache/sccache:device=sccache,owner=dev"
     user: dev
     working_dir: /home/dev/lasso
     exec:
       env:
         HOME: /home/dev
+        SCCACHE_DIR: /home/dev/.cache/sccache
+        SCCACHE_CACHE_SIZE: 20G
         PATH: /home/dev/.local/share/mise/shims:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+volumes:
+  sccache:
+    name: lasso-sccache

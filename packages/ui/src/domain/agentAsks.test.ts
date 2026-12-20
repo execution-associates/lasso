@@ -44,12 +44,12 @@ describe("an agent's asks", () => {
     expect(closed.map((one) => one.reopen_until)).toEqual([at(900)])
   })
 
-  it("puts a plan to approve first, however late it came", () => {
+  it.each(["Claude", "omp"])("puts %s's plan first, however late it came", (name) => {
     const { open } = agentAsks(
       {
         asks: [
           ask("q1", 200, of("t7")),
-          ask("plan", 400, { ...of("t7", "hook"), question: "Approve Claude's plan?" }),
+          ask("plan", 400, { ...of("t7", "hook"), question: `Approve ${name}'s plan?` }),
           ask("q2", 300, of("t7", "hook")),
         ],
         closedAsks: [],

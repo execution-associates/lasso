@@ -1491,6 +1491,55 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("switching views during an omp review leaves drafts alone without a warning", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      const review = { ...blocked(id, 100), program: "omp" }
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(review) }))
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "unsent" }))
+      s.send(AppMessage.ToggledAgentView({ id, view: "terminal" }))
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      assert.strictEqual(s.model.agentView[id], "terminal")
+      s.send(AppMessage.ToggledAgentView({ id, view: "chat" }))
+      s.resolve(FocusLanding, Component.noop)
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      assert.strictEqual(s.model.agentView[id], "chat")
+      assert.strictEqual(s.model.drafts["chat:t1"], "unsent")
+      assert.isNotOk(s.model.notice)
+      s.expectNone()
+    }),
+  )
+
+  it.effect("a review opening while Chat reads the prompt is not an editor failure", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal(id, { program: "omp" })) }))
+      s.send(AppMessage.ToggledAgentView({ id, view: "terminal" }))
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      s.send(AppMessage.ToggledAgentView({ id, view: "chat" }))
+      s.resolve(FocusLanding, Component.noop)
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      s.keepPending(ExchangeDraft)
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf({ ...blocked(id, 100), program: "omp" }) }))
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({
+          id,
+          terminal: id,
+          action: "read",
+          original: "",
+          text: "",
+          cursor: 0,
+          status: "unavailable",
+        }),
+      )
+      assert.isNotOk(s.model.notice)
+      assert.isUndefined(s.model.draftTransfers[id])
+    }),
+  )
+
   it.effect("an unavailable editor leaves the Chat draft intact and the terminal accessible", () =>
     Effect.gen(function* () {
       const s = yield* story()

@@ -18,7 +18,7 @@ const nativeResult = {
 }
 
 /** Lasso for real: the ask routes over HTTP, with no undo window to wait out. */
-const serve = async () => {
+const serve = async (failFirstRead = false) => {
   const db = await memoryStore()
   dbs.push(db)
   const asks = new AgentAsks(db, { undoMs: 0 })
@@ -33,7 +33,13 @@ const serve = async () => {
     async fetch(request) {
       const url = new URL(request.url)
       paths.push(url.pathname)
-      if (/^\/api\/agent-asks\/mine\/[^/]+$/.test(url.pathname)) reading.resolve()
+      if (/^\/api\/agent-asks\/mine\/[^/]+$/.test(url.pathname)) {
+        reading.resolve()
+        if (failFirstRead) {
+          failFirstRead = false
+          return new Response(null, { status: 503 })
+        }
+      }
       return (
         (await serveAgentAsks(request, url, {
           asks,
@@ -91,6 +97,7 @@ const register = (url: string, native: Native) => {
   registerOmpAsks(
     {
       zod: { object: (shape: unknown) => shape, string: () => "string" },
+      on() {},
       // The factory's registration shape.
       registerTool: (one: unknown) => {
         tool = one as AskTool
@@ -109,6 +116,94 @@ const register = (url: string, native: Native) => {
       ...ctx,
     })
 }
+
+const review = {
+  reviewId: "review-1",
+  planContent: `# Release\n\n${"A detailed step.\n".repeat(500)}\nCheck the deployment.`,
+  options: [
+    { id: "execute", label: "Approve and start fresh", disabled: false },
+    { id: "keep", label: "Keep context", disabled: true },
+    { id: "refine", label: "Refine", disabled: false },
+    { id: "save", label: "Save", disabled: false },
+  ],
+}
+
+const reviewSession = (url: string, rejectApproval = false) => {
+  const handlers = new Map<string, (event: typeof review, ctx: unknown) => unknown>()
+  const resolved = Promise.withResolvers<unknown[]>()
+  registerOmpAsks(
+    {
+      on: (name: string, handler: (event: typeof review, ctx: unknown) => unknown) =>
+        handlers.set(name, handler),
+      zod: { object: (shape: unknown) => shape, string: () => "string" },
+      registerTool() {},
+    },
+    url,
+    "t7",
+    () => "session",
+  )
+  const ctx = {
+    mode: "tui",
+    hasUI: true,
+    agent: { kind: "main" },
+    resolvePlanReview: (...args: unknown[]) => {
+      if (rejectApproval && args[1] === "execute") return false
+      resolved.resolve(args)
+      return true
+    },
+    getPendingPlanReview: () => ({ ...review, options: [] }),
+  }
+  return {
+    open: () => handlers.get("plan_review_requested")!(review, ctx),
+    close: () => handlers.get("plan_review_resolved")!(review, ctx),
+    resolved: resolved.promise,
+  }
+}
+
+for (const approval of [true, false]) {
+  test(`omp plan review returns ${approval ? "approval" : "feedback"} to the native review`, async () => {
+    const lasso = await serve()
+    const session = reviewSession(lasso.url)
+    lasso.expect(1)
+    await session.open()
+    const [id] = await lasso.arrival.promise
+    const ask = await lasso.asks.get(id!)
+    expect(ask.why).toContain(review.planContent)
+    expect(ask.options).toEqual([{ id: "execute", label: "Approve and start fresh" }])
+    await lasso.asks.answer(id!, approval ? { choice: "execute" } : { other: "Add rollback" })
+    expect(await session.resolved).toEqual(
+      approval ? ["review-1", "execute"] : ["review-1", "refine", { feedback: "Add rollback" }],
+    )
+    await session.close()
+  })
+}
+
+test("a temporary Inbox outage and a rejected approval leave the review answerable", async () => {
+  const lasso = await serve(true)
+  const session = reviewSession(lasso.url, true)
+  lasso.expect(2)
+  session.open()
+  await lasso.reading.promise
+  await lasso.asks.answer(lasso.filed[0]!, { choice: "execute" })
+  const [, replacement] = await lasso.arrival.promise
+  expect((await lasso.asks.get(replacement!)).options).toEqual([])
+  await lasso.asks.answer(replacement!, { other: "Use a smaller model" })
+  expect(await session.resolved).toEqual([
+    "review-1",
+    "refine",
+    { feedback: "Use a smaller model" },
+  ])
+  await session.close()
+})
+
+test("a terminal decision withdraws even a plan ask still being filed", async () => {
+  const lasso = await serve()
+  const session = reviewSession(lasso.url)
+  session.open()
+  await session.close()
+  expect(lasso.filed).toHaveLength(1)
+  expect(await lasso.asks.listOpen()).toEqual([])
+})
 
 const form = `<p>Ignore me</p>
 <form>
