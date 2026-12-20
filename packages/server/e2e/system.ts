@@ -34,6 +34,7 @@ export async function chooseMenu(page: Page, trigger: string, label: string) {
       // The kit's menu lets presses through to the page until its first frames
       // have placed it, so a click that soon lands on what is under it. On a
       // busy machine those frames come late: wait until the item takes the press.
+      await item.evaluate((node) => node.scrollIntoView({ block: "nearest" }))
       await page.waitForFunction(
         (node) => {
           const box = node.getBoundingClientRect()
