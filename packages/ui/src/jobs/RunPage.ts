@@ -31,6 +31,10 @@ import { inputOf, kindWord, markOfStatus, took, topicOf, tookOf, triggerWord } f
 const Pane = Schema.Literals(["output", "input", "script"])
 type Pane = typeof Pane.Type
 
+/** Which try of its run this is, when its job retries failed runs or it is a retry: "try 2 of 4". */
+const tryOf = (attempt: number, retries: number): ReadonlyArray<string> =>
+  attempt > 1 || retries > 0 ? [`try ${attempt} of ${Math.max(attempt, retries + 1)}`] : []
+
 export const RunPageMessage = UiSchema.TaggedEnum({
   Ticked: {},
   Loaded: { detail: RunDetail, log: Schema.String },
@@ -438,6 +442,11 @@ export const RunPage = Html.component({
           )
           .attr("href", href(runRoute(run.parent_id)))
           .children("started by another run"),
+      run.retry_at !== null &&
+        run.retry_at !== undefined &&
+        h.span
+          .class("run-retry-due text-12 text-muted")
+          .children(`runs again by itself ${when(now, run.retry_at)}`),
     ].filter(Boolean)
 
     return h.div.class(pageClass, "run-page").children(
@@ -448,6 +457,7 @@ export const RunPage = Html.component({
           triggerWord(run.trigger_kind),
           tookOf(run.started_at, run.ended_at, now),
           `rev ${run.revision}`,
+          ...tryOf(run.attempt ?? 1, detail.retries ?? 0),
           new Date(run.started_at).toLocaleString(),
         ],
         controls: [
@@ -458,6 +468,15 @@ export const RunPage = Html.component({
               label: "Cancel",
               pending: model.busy,
               hook: "run-cancel",
+            }).on("click", RunPageMessage.ClickedCancel()),
+          ended &&
+            run.retry_at !== null &&
+            run.retry_at !== undefined &&
+            Button(h, {
+              kind: "secondary",
+              label: "Don't retry",
+              pending: model.busy,
+              hook: "run-drop-retry",
             }).on("click", RunPageMessage.ClickedCancel()),
           ended &&
             Button(h, {

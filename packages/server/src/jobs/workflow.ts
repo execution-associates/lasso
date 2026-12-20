@@ -7,7 +7,10 @@
 // something wakes it (an event sent, a child run ending): a `wake` message.
 // Then the next part replays the script, whose finished steps lasso answers
 // from job_run_steps without running them again. A part cut off by a crash
-// runs again on recovery the same way.
+// runs again on recovery the same way, and so does one a restart cut off:
+// the runner leaves a part unanswered once lasso is stopping, so no
+// `part#N` is checkpointed for it. A failed run's retry (settings.retries)
+// is a new run, started by the job clock (clock.ts), not by this workflow.
 import { Context, Effect, Schema } from "effect"
 import * as Durable from "effect-dbos"
 

@@ -43,7 +43,7 @@ const guarded =
   }
 
 const scriptHelp =
-  'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user.'
+  'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user. A restart of lasso never fails a run: the part it cut off runs again when lasso starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
 
 const triggerHelp =
   'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key once); event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask'
@@ -78,7 +78,7 @@ export function jobActions(deps: {
   }
   const Settings = JobSettings.annotate({
     description:
-      "secrets: names of Settings › Secrets it reads; input: the input a run gets when none is given; one_at_a_time; timeout_seconds.",
+      "secrets: names of Settings › Secrets it reads; input: the input a run gets when none is given; one_at_a_time; timeout_seconds; retries: 0 to 10, how many times a failed run runs again by itself, as a new run (trigger_kind retry, forked_from the one that failed, attempt one more), a restart in between or not (not a cancelled or timed-out run, nor one another run started); retry_backoff_seconds: 0 to 86400, seconds before the first retry, doubled for each after (30 by default). A retry waits while a one_at_a_time job has a run going; a failed-run alert is sent only when the last try fails.",
   })
   return [
     action({
@@ -213,7 +213,7 @@ export function jobActions(deps: {
     action({
       name: "get_run",
       description:
-        "One run: how it stands, its input and output, each step's tries with their answers and errors (secret values cut out as ••••), the runs it started, and its revision's script. read_run_log has its log.",
+        "One run: how it stands (attempt: which try; retry_at: when a failed run runs again by itself; retries: its job's settings.retries), its input and output, each step's tries with their answers and errors (secret values cut out as ••••), the runs it started, and its revision's script. read_run_log has its log.",
       method: "GET",
       path: "runs/:run",
       input: S.Struct({ run: S.String }),
@@ -221,8 +221,11 @@ export function jobActions(deps: {
         const found = await store.run(run)
         if (!found) throw new JobError(`no run ${run}`, 404)
         const spec = await store.specAt(found.job_id, found.revision)
+        const job = await store.get(found.job_id)
         return {
           run: found,
+          // What decides a retry is the job's settings now, not the revision's.
+          retries: job?.spec.settings?.retries ?? 0,
           input: await store.runInput(run),
           output: (await store.runOutput(run)) ?? null,
           steps: await store.steps(run),
@@ -246,7 +249,7 @@ export function jobActions(deps: {
     action({
       name: "cancel_run",
       description:
-        "Stop a run that is going: its script is killed, and the runs it started are cancelled.",
+        "Stop a run that is going: its script is killed, and the runs it started are cancelled. On a failed run due to run again (its retry_at, settings.retries), drops that retry.",
       method: "POST",
       path: "runs/:run/cancel",
       input: S.Struct({ run: S.String }),
@@ -255,7 +258,7 @@ export function jobActions(deps: {
     action({
       name: "retry_run",
       description:
-        "Run an ended run again, as a new run with the same input and revision. from_step: a step's name as get_run lists it; the steps that ended before it began keep their answers and are not run again. Without it, the whole script again.",
+        "Run an ended run again, as a new run with the same input and revision, its tries (settings.retries) counted from 1 again; a retry the run had due is dropped. from_step: a step's name as get_run lists it; the steps that ended before it began keep their answers and are not run again. Without it, the whole script again.",
       method: "POST",
       path: "runs/:run/retry",
       input: S.Struct({ run: S.String, from_step: optional(S.String) }),

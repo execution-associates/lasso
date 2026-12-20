@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
 import { bun, type Build, buildRevision, built, starterFile } from "./build.ts"
-import { secretsOf } from "./spec.ts"
+import { retryDelaySeconds, secretsOf } from "./spec.ts"
 import { JobError, type Job, type JobStore, type RunSummary } from "./store.ts"
 import type { JobWorkService, PartEnd, RunInput } from "./workflow.ts"
 
@@ -42,6 +42,11 @@ export interface RunnerDeps {
   readonly agentIdle: (address: string) => boolean
   /** After a run ends: events and alerts. */
   readonly ended?: (run: RunSummary) => Promise<void>
+  /**
+   * True once lasso is shutting down (SIGTERM, SIGINT). A part whose script
+   * dies then is not failed: it is left for DBOS to run again on the next start.
+   */
+  readonly stopping?: () => boolean
   readonly log?: (line: string) => void
 }
 
@@ -50,6 +55,14 @@ const answerCap = 1 << 20
 /** The exit of a script that stopped to wait (sdk/jobs.ts). */
 const suspendedExit = 75
 const mask = "••••"
+/**
+ * How long a part whose script a signal ended waits for lasso's own signal
+ * before it counts as failed: a restart signals the script and lasso at once
+ * (systemd's control-group kill), and the script's end can be seen first.
+ */
+const signalGraceMs = 3000
+/** What a part answers when lasso is going away: nothing, so DBOS checkpoints nothing. */
+const never = () => new Promise<never>(() => {})
 /** Where a run's own output goes: the log of its parts, each part a try. */
 export const runLog = "run"
 
@@ -120,6 +133,8 @@ export class Masked {
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
+/** The run a failed run's retry (settings.retries) is: one id however often the clock looks. */
+const retryIdOf = (run: string) => `run_${sha(`retry:${run}`).slice(0, 20)}`
 
 /** A part going now: its run, the secret values it was handed, how its script ended. */
 interface Part {
@@ -217,14 +232,18 @@ export class JobRunner implements JobWorkService {
    * steps that ended before that one began keep what they answered, and the
    * replay goes on from there; without it, the whole script again.
    */
-  async retry(runId: string, fromStep?: string): Promise<RunSummary> {
+  async retry(runId: string, fromStep?: string, auto = false): Promise<RunSummary> {
     if (!this.control) throw new JobError("jobs are not running on this lasso (DBOS is down)", 503)
     const run = await this.deps.store.run(runId)
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at === null) throw new JobError("that run is still going; cancel it first", 409)
     const job = await this.deps.store.must(run.job_id)
     const input = await this.deps.store.runInput(runId)
-    const id = `run_${randomBytes(10).toString("hex")}`
+    // A retry settings.retries makes is the next try, under one id: should
+    // lasso stop between starting it and noting so, the clock's next look
+    // starts the same run (DBOS takes a workflow's id once). One by hand is a
+    // new run, its tries counted from 1.
+    const id = auto ? retryIdOf(runId) : `run_${randomBytes(10).toString("hex")}`
     await this.deps.store.beginRun({
       id,
       job,
@@ -232,11 +251,62 @@ export class JobRunner implements JobWorkService {
       trigger_kind: "retry",
       input,
       forked_from: runId,
+      attempt: auto ? run.attempt + 1 : 1,
       oneAtATime: job.spec.settings?.one_at_a_time === true,
     })
     if (fromStep !== undefined) await this.deps.store.copyBefore(runId, id, fromStep)
-    await this.launch(id, job, run.revision, "retry", input)
+    try {
+      await this.launch(id, job, run.revision, "retry", input)
+    } catch (failure) {
+      // A retry that did not start is no try: the clock's next look makes it anew.
+      if (auto) await this.deps.store.forgetRun(id).catch(() => undefined)
+      throw failure
+    }
+    // Retried, by hand or by itself: a retry still due is no longer.
+    await this.deps.store.setRetry(runId, null)
     return (await this.deps.store.run(id))!
+  }
+
+  /**
+   * After a run failed: when its job's settings.retries has tries left, the
+   * time it is to run again, kept on the run (retry_at), where the clock
+   * (retryDue) finds it, a restart in between or not. Not for a run another
+   * run started: that run's parent reads how it ended, and has retries of its own.
+   */
+  private async planRetry(runId: string): Promise<void> {
+    const run = await this.deps.store.run(runId)
+    if (!run || run.status !== "failed" || run.parent_id !== null) return
+    const job = await this.deps.store.get(run.job_id)
+    const settings = job?.spec.settings ?? {}
+    if (!job?.enabled || run.attempt > (settings.retries ?? 0)) return
+    const at = Date.now() + retryDelaySeconds(settings, run.attempt) * 1000
+    await this.deps.store.setRetry(runId, at)
+  }
+
+  /**
+   * Starts each retry that is due (the clock, once a second). One refused
+   * because its job runs one at a time and a run is going waits for the next
+   * look; one whose job is gone or turned off is dropped. Never rejects.
+   */
+  async retryDue(now = Date.now()): Promise<void> {
+    try {
+      for (const run of await this.deps.store.dueRetries(now)) {
+        const job = await this.deps.store.get(run.job_id)
+        const made = await this.deps.store.run(retryIdOf(run.id))
+        if (!job?.enabled || made?.ended_at != null) {
+          // Turned off, or its retry was started and has ended already (lasso
+          // stopped before it noted so): nothing more to start.
+          await this.deps.store.setRetry(run.id, null)
+          continue
+        }
+        await this.retry(run.id, undefined, true).catch((failure: unknown) => {
+          if (failure instanceof JobError && failure.status === 409) return
+          this.deps.log?.(`jobs: run ${run.id} was not retried: ${failure}`)
+        })
+      }
+    } catch (failure) {
+      this.deps.log?.(`jobs: retries stumbled: ${failure}`)
+    }
   }
 
   /** Stops each run gone past its job's timeout, as timed out. Never rejects. */
@@ -258,7 +328,12 @@ export class JobRunner implements JobWorkService {
   async cancel(runId: string, why = "cancelled"): Promise<RunSummary> {
     const run = await this.deps.store.run(runId)
     if (!run) throw new JobError(`no run ${runId}`, 404)
-    if (run.ended_at !== null) return run
+    if (run.ended_at !== null) {
+      // A failed run due to run again: cancelling it drops that retry.
+      if (run.retry_at === null) return run
+      await this.deps.store.setRetry(runId, null)
+      return (await this.deps.store.run(runId))!
+    }
     // Marked before the kill: a part about to spawn looks again after it
     // records its group (runPart), so one of the two always sees the other.
     await this.deps.store.markRun(runId, "cancelled", { error: why })
@@ -342,6 +417,7 @@ export class JobRunner implements JobWorkService {
   end: JobWorkService["end"] = async (run, status, error) => {
     try {
       await this.deps.store.markRun(run, status, error === undefined ? {} : { error })
+      if (status === "failed") await this.planRetry(run)
       const ended = await this.deps.store.run(run)
       if (!ended) return { parent: null }
       await this.deps.ended?.(ended)
@@ -355,10 +431,34 @@ export class JobRunner implements JobWorkService {
   /** One part of a run: its script from the top, until it ends or stops to wait. Never rejects. */
   part: JobWorkService["part"] = async (run, n) => {
     try {
+      // No new script while lasso shuts down: the part runs on the next start.
+      if (this.stopping()) return await never()
       return await this.runPart(run, n)
     } catch (failure) {
+      // What failed may be lasso going away (its database closing): not the run's doing.
+      if (this.stopping()) return await never()
       return { kind: "failed", error: failure instanceof Error ? failure.message : String(failure) }
     }
+  }
+
+  private stopping(): boolean {
+    return this.deps.stopping?.() === true
+  }
+
+  /**
+   * Whether a part's script that did not end well was ended by lasso going
+   * away. A signal's end (systemd signals the script and lasso together)
+   * waits a little for lasso's own signal, which can come second.
+   */
+  private async cutOffByShutdown(proc: Bun.Subprocess): Promise<boolean> {
+    if (this.stopping()) return true
+    const code = proc.exitCode
+    if (proc.signalCode === null && (code === null || code <= 128)) return false
+    for (let waited = 0; waited < signalGraceMs; waited += 50) {
+      await Bun.sleep(50)
+      if (this.stopping()) return true
+    }
+    return false
   }
 
   private async runPart(runId: string, n: number): Promise<PartEnd> {
@@ -469,6 +569,14 @@ export class JobRunner implements JobWorkService {
     this.groups.delete(runId)
     if (code === 0) {
       return { kind: "done", ...(part.output === undefined ? {} : { output: part.output }) }
+    }
+    // Lasso is shutting down: whatever ended the script (a signal to its
+    // group, an SDK call lasso no longer answers), the part is left unanswered,
+    // so DBOS checkpoints nothing and runs it again on recovery, finished
+    // steps answered from job_run_steps. Failing it here would end the run.
+    if (code !== 0 && code !== suspendedExit && (await this.cutOffByShutdown(proc))) {
+      this.deps.log?.(`jobs: run ${runId} part ${n} cut off by shutdown; it runs again on start`)
+      return never()
     }
     if (code === suspendedExit) {
       const waits = await store.waits(runId)

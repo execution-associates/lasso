@@ -44,6 +44,10 @@ export interface RunSummary {
   readonly forked_from: string | null
   /** The run that started this one (run, map). */
   readonly parent_id: string | null
+  /** Which try this is: 1, then one more for each retry settings.retries made. */
+  readonly attempt: number
+  /** A failed run that is to run again by itself (settings.retries): when. */
+  readonly retry_at: number | null
 }
 
 export interface Job {
@@ -140,6 +144,8 @@ const runOf = (row: Record<string, unknown>): RunSummary => ({
   error: (row.error as string | null) ?? null,
   forked_from: (row.forked_from as string | null) ?? null,
   parent_id: (row.parent_id as string | null) ?? null,
+  attempt: Number(row.attempt ?? 1),
+  retry_at: num(row.retry_at),
 })
 
 /** When a schedule next fires after `after`, or null for none (a one-off gone by). */
@@ -475,6 +481,8 @@ export class JobStore {
     input: unknown
     forked_from?: string
     parent_id?: string
+    /** Which try of its run it is (a retry settings.retries made); 1 by default. */
+    attempt?: number
     /** Refuse while another run of this job is going. */
     oneAtATime?: boolean
   }): Promise<RunSummary> {
@@ -496,8 +504,8 @@ export class JobStore {
         }
       }
       await this.db.run(
-        `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from, parent_id)
-         VALUES (?, ?, ?, (SELECT coalesce(max(n), 0) + 1 FROM job_runs WHERE job_id = ?), ?, ?, ?::jsonb, 'queued', ?, ?, ?)
+        `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from, parent_id, attempt)
+         VALUES (?, ?, ?, (SELECT coalesce(max(n), 0) + 1 FROM job_runs WHERE job_id = ?), ?, ?, ?::jsonb, 'queued', ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
         input.id,
         input.job.id,
@@ -509,6 +517,7 @@ export class JobStore {
         this.now(),
         input.forked_from ?? null,
         input.parent_id ?? null,
+        input.attempt ?? 1,
       )
     })
     return (await this.run(input.id))!
@@ -584,6 +593,27 @@ export class JobStore {
   }
 
   /** Runs going, or stopped waiting on someone: the rail's RUNNING. */
+  /** When an ended run is to run again by itself (settings.retries); null for never. */
+  async setRetry(id: string, at: number | null): Promise<void> {
+    await this.db.run("UPDATE job_runs SET retry_at = ? WHERE id = ?", at, id)
+  }
+
+  /** Deletes a run that never started (its workflow refused), so it can be made again. */
+  async forgetRun(id: string): Promise<void> {
+    await this.db.run("DELETE FROM job_runs WHERE id = ? AND status IN ('queued','failed')", id)
+  }
+
+  /** Failed runs whose retry is due, soonest first. */
+  dueRetries(now: number): Promise<ReadonlyArray<RunSummary>> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+         WHERE r.retry_at IS NOT NULL AND r.retry_at <= ? ORDER BY r.retry_at LIMIT 100`,
+        now,
+      )
+      .then((rows) => rows.map(runOf))
+  }
+
   live(): Promise<ReadonlyArray<RunSummary>> {
     return this.db
       .all<Record<string, unknown>>(

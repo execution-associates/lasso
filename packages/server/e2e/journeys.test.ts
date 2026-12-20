@@ -46,5 +46,9 @@ describe("Lasso through Chrome and its public listeners", () => {
     () => journey("pins", pins),
     90_000,
   )
-  test("a job's run shows its log coloured", () => journey("jobs", jobs), 90_000)
+  test(
+    "a job's run shows its log coloured, and a restart neither fails a run nor loses its retry",
+    () => journey("jobs", jobs),
+    120_000,
+  )
 })

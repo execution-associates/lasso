@@ -18,6 +18,12 @@ EnvironmentFile=/etc/lasso.env
 ExecStart=@HOME@/.local/share/lasso/lasso
 Restart=on-failure
 RestartSec=2
+# A stop signals lasso alone, not its whole control group: the job scripts it
+# runs (each its own process group) keep going while lasso lets running steps
+# finish, and die with it (each one's pipe to lasso closes; systemd kills what
+# is left). Signalled together with lasso, a script would end before lasso
+# knew it was stopping.
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target

@@ -1,4 +1,4 @@
-// What starts runs on its own: schedules, lasso's events, and webhooks.
+// What starts runs on its own: schedules, lasso's events, webhooks and retries.
 //
 // The clock runs in the lasso that holds the runner lease, once a second.
 // A schedule fires when its time comes, once however many lassos look
@@ -7,7 +7,9 @@
 // a one-off, which fires up to an hour late. An event (an agent going idle, a
 // run ending, a bot's message) is kept in `job_events` until the clock has
 // matched it against the event triggers and started their runs, so none is
-// lost to a restart. A run's own job never fires on that run's end.
+// lost to a restart. A run's own job never fires on that run's end. A
+// failed run its job's settings.retries runs again is kept due in its row
+// (retry_at), and started here when its time comes, so a restart loses none.
 import type { EventConfig } from "./spec.ts"
 import type { JobRunner } from "./runner.ts"
 import { JobError, type JobStore, type Trigger } from "./store.ts"
@@ -34,6 +36,7 @@ export class JobClock {
     try {
       await this.schedules()
       await this.events()
+      await this.runner.retryDue(this.now())
       if (this.now() - this.lastExpire > 5000) {
         this.lastExpire = this.now()
         await this.runner.expire(this.now())
