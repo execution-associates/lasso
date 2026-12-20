@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect"
 import { AppRoute, href, JobStarter, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
-import { fieldClass } from "../ui/Field.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Panel } from "../ui/Panel.ts"
 import { cx } from "../ui/cx.ts"
 import { createJob, listJobs } from "./client.ts"
@@ -139,10 +139,11 @@ export const JobNew = Html.component({
                 .on("input", ({ value }) => JobNewMessage.Typed({ field: "name", value })),
             ),
             h.label.class("flex flex-col gap-1 text-12 text-muted").children(
-              "What it does",
-              h.input
-                .class(fieldClass())
-                .attr("aria-label", "What it does")
+              "Description",
+              h.textarea
+                .class(areaClass())
+                .attr("rows", "3")
+                .attr("aria-label", "Description")
                 .attr("placeholder", "Backs up the database to R2")
                 .value(model.description)
                 .on("input", ({ value }) => JobNewMessage.Typed({ field: "description", value })),
