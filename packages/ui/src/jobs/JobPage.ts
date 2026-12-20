@@ -1062,6 +1062,26 @@ export const JobPage = Html.component({
           Panel(
             h,
             {
+              title: "Description",
+              hook: "job-description",
+              actions: [
+                ButtonLink(h, href(jobRoute(job.name, "settings")), {
+                  kind: "link",
+                  label: job.description === "" ? "Add" : "Edit",
+                }),
+              ],
+            },
+            job.description === ""
+              ? h.p.class("text-13 text-muted").children("No description yet.")
+              : h.p
+                  .class(
+                    "max-w-prose whitespace-pre-wrap wrap-anywhere text-13 leading-relaxed text-ink",
+                  )
+                  .children(job.description),
+          ),
+          Panel(
+            h,
+            {
               title: "Shape",
               description:
                 last === undefined
@@ -1678,10 +1698,11 @@ export const JobPage = Html.component({
                   .on("input", ({ value }) => JobPageMessage.Typed({ field: "name", value })),
               ),
               h.label.class("flex flex-col gap-1 text-12 text-muted").children(
-                "What it does",
-                h.input
-                  .class(fieldClass())
-                  .attr("aria-label", "What it does")
+                "Description",
+                h.textarea
+                  .class(areaClass())
+                  .attr("rows", "3")
+                  .attr("aria-label", "Description")
                   .value(model.description)
                   .on("input", ({ value }) =>
                     JobPageMessage.Typed({ field: "description", value }),
@@ -1778,7 +1799,8 @@ export const JobPage = Html.component({
           .class("flex flex-wrap items-center gap-3")
           .children(
             tabs,
-            job.description !== "" &&
+            tab !== "overview" &&
+              job.description !== "" &&
               h.p.class("min-w-0 flex-1 truncate-1 text-13 text-muted").children(job.description),
           ),
         Problem(h, model.error),
