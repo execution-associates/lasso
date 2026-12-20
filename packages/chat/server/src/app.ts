@@ -21,7 +21,7 @@ import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { tooLarge } from "./files.ts"
 import type { Notifier } from "./push.ts"
 import { createRelay, type RelayOptions } from "./relay.ts"
-import type { BotAuth, DeviceAuth, ExternalEvent, Store } from "./store.ts"
+import type { BotAuth, ChannelBeat, DeviceAuth, ExternalEvent, Store } from "./store.ts"
 
 const MAX_BODY = 256 * 1024
 /** A pushed event's content, as the servers that push trim theirs (64 KB). */
@@ -31,9 +31,37 @@ const PUSH_META_KEY = /^[a-z][a-z0-9_]{0,31}$/
 const PUSH_SOURCE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 
 /** A pushed event from its JSON, or what is wrong with it. */
+const count = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+
+/**
+ * A channel server's check-in, `{source, beat: {pid?, pending?, oldest_ms?}}`:
+ * null when the body is not one (an event, then), or why it is unusable.
+ */
+export function channelBeatOf(body: unknown): ChannelBeat | string | null {
+  if (typeof body !== "object" || body === null || !("beat" in body)) return null
+  const { source, beat } = body as Record<string, unknown>
+  if (typeof source !== "string" || !PUSH_SOURCE.test(source))
+    return "source names the server that checks in: letters, digits, `.`, `_` and `-`, up to 64."
+  if (typeof beat !== "object" || beat === null || Array.isArray(beat))
+    return "beat is an object: {pid, pending, oldest_ms}, each optional."
+  const { pid, pending, oldest_ms } = beat as Record<string, unknown>
+  if (pid !== undefined && !count(pid)) return "beat.pid is the server's process id."
+  if (pending !== undefined && pending !== null && !count(pending))
+    return "beat.pending is how many events it holds undelivered."
+  if (oldest_ms !== undefined && oldest_ms !== null && !count(oldest_ms))
+    return "beat.oldest_ms is how long the oldest of them has waited, in ms."
+  return {
+    source,
+    pid: pid ?? 0,
+    pending: pending ?? null,
+    oldest_ms: oldest_ms ?? null,
+  }
+}
+
 export function externalEventOf(body: unknown): ExternalEvent | string {
   if (typeof body !== "object" || body === null) return "The body is a JSON object."
-  const { content, source, id, meta } = body as Record<string, unknown>
+  const { content, source, id, meta, pid } = body as Record<string, unknown>
   if (typeof content !== "string" || content === "") return "content is the event's text."
   if (new TextEncoder().encode(content).byteLength > PUSH_CONTENT_MAX)
     return `content is over ${PUSH_CONTENT_MAX} bytes.`
@@ -54,7 +82,8 @@ export function externalEventOf(body: unknown): ExternalEvent | string {
       kept[key] = value
     }
   }
-  return { content, source, id, meta: kept }
+  // A pid that is not one is left out: it only ties the event to its server, and costs no event.
+  return { content, source, id, meta: kept, ...(count(pid) ? { pid } : {}) }
 }
 const KEEPALIVE_MS = 15_000
 const STREAM_MAX_MS = 55 * 60_000
@@ -448,6 +477,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
    * token. `{content, source, id, meta}`. Every session that loaded the
    * server pushes the same event; it is queued once and reaches the bot's
    * own session through its channel, never a second session in its folder.
+   * A body with `beat` and no event is the server checking in (channelBeatOf).
    */
   async function push(req: Request, name: string): Promise<Response> {
     if (req.method !== "POST") throw unauthorized()
@@ -461,6 +491,12 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
       body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw))
     } catch {
       throw invalid("The body is not JSON.")
+    }
+    const beat = channelBeatOf(body)
+    if (typeof beat === "string") throw invalid(beat)
+    if (beat) {
+      await store.channelBeat(auth.botId, beat)
+      return json(202, { status: "seen" })
     }
     const event = externalEventOf(body)
     if (typeof event === "string") throw invalid(event)

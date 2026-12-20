@@ -88,7 +88,8 @@ import {
   terminalSession,
 } from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
-import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
+import { listHarnessServers, listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
+import { settleMs, withVerdicts, type ChannelCheck, type ChannelWatch } from "./channel-watch.ts"
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
 import { botLabel, type Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
@@ -153,6 +154,8 @@ import { admin, gatewayContext } from "./gateway/http.ts"
 import { gatewayActions, botTarget, managed } from "./gateway/actions.ts"
 export interface ApiDeps {
   readonly gateway?: Gateway
+  /** Whether each bot's other channels reach lasso (channel-watch.ts). */
+  readonly channelWatch?: ChannelWatch
   readonly watchFleet?: (listener: (current: Fleet) => void) => void
   readonly fleet: () => Fleet
   /** herdr-core's socket API; rejects while it is not connected. */
@@ -1284,7 +1287,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     pushViaLasso: optional(
       S.Boolean.annotate({
         description:
-          "Its channel servers (mail, Mattermost, hotline) hand each event to lasso, which passes it to the bot's own session once, instead of each notifying every session that loaded it (a fork in its folder included). Lasso gives them LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN as the session starts; a server that does not read them keeps notifying. Reaches the session at its next start (restart_bot). Off unless turned on.",
+          "Its channel servers (mail, Mattermost, hotline) hand each event to lasso, which passes it to the bot's own session once, instead of each notifying every session that loaded it (a fork in its folder included). Lasso gives them LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN as the session starts, and takes those keys out of any server entry of its MCP files that pins its own; a server that does not read them keeps notifying. check_bot_channels tells whether each one reaches lasso. Reaches the session at its next start (restart_bot). Off unless turned on.",
       }),
     ),
   }
@@ -3107,8 +3110,45 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "End a bot's session and start it again, resuming its conversation, so it picks up new settings, environment or MCP servers.",
       method: "POST",
       path: "bots/:name/restart",
-      input: S.Struct({ name: S.String }),
-      run: async ({ name }) => ({ terminal: await bots.restart(name) }),
+      input: S.Struct({
+        name: S.String,
+        verify: optional(
+          S.Boolean.annotate({
+            description:
+              "Wait until every channel of the bot has landed (check_bot_channels) and answer its result as `channels`: the restart is done only when it passed.",
+          }),
+        ),
+      }),
+      run: async ({ name, verify }) => {
+        const terminal = await bots.restart(name)
+        if (!verify || !deps.channelWatch) return { terminal }
+        return { terminal, channels: await deps.channelWatch.wait(name, settleMs + 30_000) }
+      },
+    }),
+    action({
+      name: "check_bot_channels",
+      description:
+        "Whether each channel of a bot reaches lasso: its process runs under the session, pushes to lasso's own address (its LASSO_URL), has checked in or pushed recently (a server that checks in sends its first check-in as it starts: the test event of a restart), and holds no backlog that has waited or grown for 15 minutes. state: passed, checking (a launch's channels or its session still starting), failed (each failing channel says why, or `detail` for the bot itself, such as a session that is not running), unverified (none failed, but lasso could not see one: a remote server, or a machine without /proc; not proof the change landed) or none (no channel of it pushes through lasso). Run it after any restart, harness move or migration of a bot, with wait_seconds, and report the change done only when it passed. A failing channel also makes the bot deaf, which alerts.",
+      method: "GET",
+      path: "bots/:name/channel-check",
+      input: S.Struct({
+        name: S.String,
+        wait_seconds: optional(
+          S.Number.annotate({
+            description:
+              "Look again until no channel is still checking, up to this many seconds (at most 600). 0 or absent looks once.",
+          }),
+        ),
+      }),
+      run: async ({ name, wait_seconds }): Promise<{ check: ChannelCheck }> => {
+        if (!deps.channelWatch) throw new ActionError("this lasso does not watch bot channels", 409)
+        await bots.get(name)
+        const ms = Math.min(600, Math.max(0, wait_seconds ?? 0)) * 1000
+        return {
+          check:
+            ms > 0 ? await deps.channelWatch.wait(name, ms) : await deps.channelWatch.check(name),
+        }
+      },
     }),
     action({
       name: "connect_bot",
@@ -3190,7 +3230,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ name }) => {
         const bot = await bots.get(name)
         const folder = await folderOf(name)
-        const servers = await listServers(folder)
+        // As its harness finds them: an omp bot's .omp files come first.
+        const servers = await listHarnessServers(folder, bot.harness === "omp" ? "omp" : "claude")
         const looked = await probe(folder, servers.flatMap(sourcesOf))
         let chatAge: number | null = null
         try {
@@ -3202,9 +3243,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           )?.channel_seen_at
           if (typeof seen === "number") chatAge = Math.max(0, Date.now() - seen)
         } catch {}
-        return {
-          connections: classify(bot, servers, looked, bot.terminal !== null, chatAge),
-        }
+        const rows = classify(bot, servers, looked, bot.terminal !== null, chatAge)
+        const check = await deps.channelWatch?.check(name).catch(() => undefined)
+        return { connections: check ? withVerdicts(rows, check) : rows }
       },
     }),
     action({

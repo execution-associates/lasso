@@ -69,6 +69,15 @@ test("health: each state from its signals", () => {
   expect(evalHealth(signals({ starting: true, channelAge: -1 })).state).toBe("starting")
   // Reporting and hearing inside the grace is up, so a recovery is not held back.
   expect(evalHealth(signals({ starting: true })).state).toBe("ok")
+  // Its relay polls, but another channel cannot reach lasso: deaf, naming that channel.
+  const lost =
+    "whatsapp-channel (pid 11) pushes to http://127.0.0.1:8090, but lasso is at http://127.0.0.1:8390"
+  expect(evalHealth(signals({ channels: [lost] }))).toEqual({ state: "deaf", reason: lost })
+  // A launch's channels are still starting inside its grace.
+  expect(evalHealth(signals({ starting: true, channels: [lost] })).state).toBe("ok")
+  expect(evalHealth(signals({ queued: 7, queuedFrom: "gmail-channel" })).reason).toBe(
+    "an event gmail-channel pushed (chat event 7) is still waiting to be delivered",
+  )
 })
 
 /** Steps a state through (health, held, at) and collects the events. */

@@ -248,6 +248,46 @@ describe("events the bot's other servers push through lasso", () => {
     expect((await c.next()).content).toBe("early")
   })
 
+  test("a server checking in reaches nothing, and lasso keeps when it last did", async () => {
+    const c = await relay()
+    const beat = { source: "whatsapp-channel", beat: { pid: 4242, pending: 3, oldest_ms: 9000 } }
+    expect(await pushed(beat)).toEqual({ status: 202, json: { status: "seen" } })
+    await expect(c.next(500)).rejects.toThrow()
+    const seen = () =>
+      h.store.db.all<{
+        source: string
+        pid: number
+        beat_at: number | null
+        pushed_at: number | null
+        pending: number | null
+        oldest_ms: number | null
+      }>(
+        "SELECT source, pid, beat_at, pushed_at, pending, oldest_ms FROM chat_channel_seen ORDER BY pid",
+      )
+    const [first] = await seen()
+    expect(first).toMatchObject({
+      source: "whatsapp-channel",
+      pid: 4242,
+      pending: 3,
+      oldest_ms: 9000,
+    })
+    expect(Date.now() - Number(first!.beat_at)).toBeLessThan(5000)
+    // An event it pushes counts as reaching lasso too, by its pid when it says.
+    const event = { content: "hi", source: "whatsapp-channel", id: "w1", pid: 4242 }
+    expect((await pushed(event)).json.status).toBe("queued")
+    expect((await c.next()).content).toBe("hi")
+    expect(Number((await seen())[0]!.pushed_at)).toBeGreaterThan(0)
+    // A server that does not count what it holds says so with nothing.
+    expect((await pushed({ source: "gmail-channel", beat: {} })).status).toBe(202)
+    expect((await seen()).find((one) => one.source === "gmail-channel")).toMatchObject({
+      pid: 0,
+      pending: null,
+    })
+    expect((await pushed({ source: "a b", beat: {} })).status).toBe(400)
+    expect((await pushed({ source: "x", beat: { pending: -1 } })).status).toBe(400)
+    expect((await pushed({ source: "x", beat: {} }, { token: "pb_not-a-token" })).status).toBe(401)
+  })
+
   test("only the bot's own token, for its own name, with a well-formed event", async () => {
     const event = { content: "x", source: "gmail-channel", id: "1" }
     expect((await pushed(event, { bot: "someone-else" })).status).toBe(401)
