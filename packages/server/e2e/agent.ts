@@ -158,17 +158,13 @@ export async function run(s: System) {
   const { ask_id } = (await filed.json()) as { ask_id: string }
   await press('button.inbox-button[aria-label*="need you"]')
   await page.waitForSelector(".inbox-slide button::-p-text(Mail only)", { visible: true })
-  await press(".inbox-slide button::-p-text(Include booking.)")
+  await page.waitForSelector(".inbox-slide button::-p-text(Include booking.)", { visible: true })
+  await page.keyboard.press("y")
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
-  await s.until(async () => {
-    const result = await fetch(`${mine}/${ask_id}`, { headers })
-    const answer = (await result.json()) as { state: string; choice: string; text: string }
-    if (answer.state !== "answered") return undefined
-    assert.equal(answer.choice, "o0")
-    assert.equal(answer.text, label)
-    return answer
-  }, "the full radio answer returned to the hook")
+  await askEvent(s.home, ask_id, "answered")
+  const result = await fetch(`${mine}/${ask_id}`, { headers: { "x-lasso-terminal": address } })
+  expect(await result.json()).toMatchObject({ state: "answered", choice: "o0", text: label })
 
   // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")
