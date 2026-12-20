@@ -297,6 +297,17 @@ export function jobActions(deps: {
       }),
     }),
     action({
+      name: "take_bot_webhook",
+      description:
+        "Move a bot's job's webhook to this job: bot_job (its id, from chat_job_list) answers an old address, /hooks/bots/<bot>/<job>, with the key its callers already send; from now on that address, with that key (bearer or ?key=), starts this job with the body as the run's input, and the bot's job no longer answers it. Its callers change nothing. A webhook trigger with config {legacy_path} is the result; remove_trigger lets the address go.",
+      method: "POST",
+      path: "jobs/:job/take-bot-webhook",
+      input: S.Struct({ job: S.String, bot_job: S.String }),
+      run: guarded(async ({ job, bot_job }) => ({
+        trigger: await store.takeBotWebhook(job, bot_job),
+      })),
+    }),
+    action({
       name: "update_trigger",
       description: "Turn a trigger on or off, or change a schedule's or an event's config.",
       method: "PATCH",
