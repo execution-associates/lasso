@@ -164,7 +164,8 @@ function planKey(terminal: Terminal): string | undefined {
     promptState(terminal) === undefined
   )
     return
-  return `${PERMISSION_KEY}${terminal.statusMs ?? 0}:omp-plan`
+  const title = createHash("sha256").update(terminal.status.msg).digest("base64url").slice(0, 16)
+  return `${PERMISSION_KEY}${terminal.statusMs ?? terminal.createdMs}:omp-plan-${title}`
 }
 
 export class PermissionAsks {
@@ -203,7 +204,7 @@ export class PermissionAsks {
       // A terminal out of the fleet is ask-orphans.ts's to judge: its machine may be out of reach.
       if (!terminal) continue
       const state = promptState(terminal)
-      if (parts(ask.key).hash === "omp-plan") {
+      if (parts(ask.key).hash.startsWith("omp-plan-")) {
         const key = planKey(terminal)
         if (key && sameDialog(key, ask.key) && !(await this.mirrored(terminal))) continue
       } else if (state === "unread" && sameStatus(terminal, ask.key)) continue
@@ -244,7 +245,7 @@ export class PermissionAsks {
   }
 
   private mirrored(terminal: Terminal) {
-    return this.deps.asks.hasOmpReview(terminal.address, (terminal.statusMs ?? 0) - SAME_STATUS_MS)
+    return this.deps.asks.hasOmpReview(terminal.address, terminal.statusMs ?? terminal.createdMs)
   }
 
   private async planAsk(terminal: Terminal, key: string) {
@@ -256,7 +257,7 @@ export class PermissionAsks {
     if (!current || planKey(current) !== key || (await this.mirrored(terminal))) return
     return {
       question: "Approve omp's plan?",
-      why: why || terminal.status?.msg,
+      why: why || terminal.status?.msg || undefined,
       blocking: true,
       source: "hook" as const,
       terminal_only: true,

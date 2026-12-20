@@ -245,6 +245,11 @@ export async function run(s: System) {
     agent: { terminal_only: true },
     blocking: true,
   })
+  await press('button.inbox-button[aria-label*="need you"]')
+  await page.waitForSelector(".inbox-slide ::-p-text(Cross the harbor at high tide)", {
+    visible: true,
+  })
+  await press(".inbox-close")
   await page.goto(`${base}/agent/${review.address}`)
   await shown("Cross the harbor at high tide")
   await Bun.$`hc keys ${review.address} Escape`.env(s.env).quiet()

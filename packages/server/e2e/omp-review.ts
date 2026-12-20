@@ -13,7 +13,9 @@ writeFileSync(
     type: "mode_change",
     mode: "plan",
     data: { planFilePath: "local://crossing.md" },
-  }) + "\n",
+  }) +
+    "\n" +
+    '{"type":"custom"}\n'.repeat(20),
 )
 process.stdin.setRawMode(true)
 const msg = Buffer.from("Review plan: crossing").toString("base64")
