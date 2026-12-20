@@ -12,7 +12,7 @@ export async function run(s: System) {
   await s.tool("set_gateway_server", {
     id: "stdio",
     name: "Stdio fixture",
-    description: "a stdio server",
+    description: "a fixture",
     enabled: true,
     auth: "none",
     mode: "shared",

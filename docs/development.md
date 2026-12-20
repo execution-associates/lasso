@@ -826,9 +826,12 @@ its last argument. The script reads the environment from stdin (base64
 `NAME=value` lines up to an empty one), so no value is in an argv on either
 side, then starts the command from the remote login shell. The process starts
 on the first call or sync. One that exits fails the calls in flight and is
-started again by the next call or the gateway's tick, with the usual backoff
-when it keeps failing. A saved change, removal or lasso's stop
-(`Gateway.stop`) ends it: SIGTERM, then SIGKILL after three seconds.
+started again by the next call or the catalog's next sync, with the usual
+backoff when it keeps failing to start. Each request carries a progress token
+of its own upstream, mapped back to the caller's, since callers share the
+process. A manual refresh starts a new process and lets the old one finish its
+calls first. A saved change, removal or lasso's stop (`Gateway.stop`) ends it
+at once: SIGTERM, then SIGKILL after three seconds.
 
 `catalog.ts` warms enabled servers at startup and after edits with up to
 four staggered background jobs. It re-lists expired catalogs after 60 seconds

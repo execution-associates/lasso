@@ -46,7 +46,7 @@ for await (const chunk of Bun.stdin.stream()) {
           method: "notifications/progress",
           params: { progressToken: msg.params._meta?.progressToken, progress: 1, total: 2 },
         })
-        setTimeout(() => text("done"), 50)
+        setTimeout(() => text("done"), args.ms ?? 50)
       } else send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unknown tool" } })
     } else
       send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } })

@@ -135,6 +135,34 @@ test("a stdio server's tools reach gateway callers, with its env and secrets, fr
   await until(() => !alive(Number(last)), "the gateway's stop to end the process")
 })
 
+test("callers sharing the process keep their own progress, and a refresh lets calls finish", async () => {
+  const { save, gateway, text } = await world()
+  await save("fixture")
+  const seen: Array<[string, unknown]> = []
+  const slow = (who: string, ms = 50) =>
+    gateway.callTool(
+      owner,
+      "fixture",
+      "slow",
+      { arguments: { ms }, _meta: { progressToken: 1 } },
+      undefined,
+      (msg) => seen.push([who, (msg.params as Fields).progressToken]),
+    )
+  const both = await Promise.all([slow("a"), slow("b")])
+  expect(both.map((r) => (r.content as Array<{ text: string }>)[0]!.text)).toEqual(["done", "done"])
+  expect(seen.toSorted()).toEqual([
+    ["a", 1],
+    ["b", 1],
+  ])
+  const [pid] = (await text("fixture_pid")).split(" ")
+  const running = slow("c", 600)
+  await Bun.sleep(100)
+  await gateway.refresh(gateway.registry.get("fixture"), owner.user)
+  expect(((await running).content as Array<{ text: string }>)[0]!.text).toBe("done")
+  await until(() => !alive(Number(pid)), "the refreshed process to stop once idle")
+  expect((await text("fixture_pid")).split(" ")[0]).not.toBe(pid)
+})
+
 test("a server that cannot start says why, its secrets masked, and a missing secret is named", async () => {
   const { save, gateway } = await world({})
   await save("broken", { env: { STDIO_FIXTURE_FAIL: "x" } })

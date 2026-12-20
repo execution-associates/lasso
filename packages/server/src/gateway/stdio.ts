@@ -43,7 +43,8 @@ export const envName = /^[A-Za-z_][A-Za-z0-9_]*$/
 /**
  * Run on the other machine. It reads the environment from stdin, one base64
  * `NAME=value` a line up to an empty line, so no value is ever in an argv
- * there or here, then starts the server from the login shell, whose PATH a
+ * there or here, then starts the server from the login shell (sh's own when
+ * the person's is not POSIX), whose PATH a
  * person's tools are on. `read` takes a pipe a byte at a time, so the rest of
  * stdin is left to the server.
  */
@@ -51,7 +52,9 @@ const bootstrap = [
   'while IFS= read -r l && [ -n "$l" ]; do export "$(printf %s "$l" | base64 -d)" || exit 97; done',
   '[ -z "$1" ] || cd "$1" || exit 98',
   "shift",
-  `exec "\${SHELL:-/bin/sh}" -lc 'exec "$@"' lasso-gateway "$@"`,
+  // A login shell that is not POSIX (fish, nushell) cannot run `exec "$@"`: then sh's own.
+  'case "${SHELL##*/}" in sh|bash|zsh|dash|ksh|mksh) login="$SHELL" ;; *) login=/bin/sh ;; esac',
+  `exec "$login" -lc 'exec "$@"' lasso-gateway "$@"`,
 ].join("\n")
 export const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
@@ -153,9 +156,9 @@ class Running {
         }
         if (buffer.length > maxResponseBytes) throw new Error("Upstream response too large")
       }
-    } catch {
-      this.stop()
-    }
+    } catch {}
+    // Nothing more can be answered: a process that closed stdout but lives on would hang every call.
+    this.stop()
   }
   private handle(line: string) {
     let msg: Fields
@@ -178,15 +181,18 @@ class Running {
         )
       else if (msg.method.endsWith("/list_changed")) this.changed()
       else if (msg.method === "notifications/progress") {
+        // Each request has a token of its own here, as callers' tokens can collide.
         const token = object(msg.params).progressToken
-        for (const p of this.pending.values()) if (p.token === token) p.progress?.(msg)
+        for (const [id, p] of this.pending)
+          if (token === `lasso-${id}`)
+            p.progress?.({ ...msg, params: { ...object(msg.params), progressToken: p.token } })
       }
       return
     }
     if (typeof msg.id !== "number") return
     const p = this.pending.get(msg.id)
     if (!p) return
-    this.pending.delete(msg.id)
+    this.settle(msg.id)
     if (line.length > p.limit) p.reject(new Error("Upstream response too large"))
     else if (msg.error) p.reject(this.upstreamError(msg.error))
     else if (!msg.result || typeof msg.result !== "object") p.reject(new Error())
@@ -215,9 +221,12 @@ class Running {
       params = { ...params, _meta: meta }
     }
     const id = this.nextId++
+    const token = object(params._meta).progressToken
+    if (token !== undefined)
+      params = { ...params, _meta: { ...object(params._meta), progressToken: `lasso-${id}` } }
     return new Promise<Fields>((resolve, reject) => {
       const abort = () => {
-        if (!this.pending.delete(id)) return
+        if (!this.settle(id)) return
         this.write({
           jsonrpc: "2.0",
           method: "notifications/cancelled",
@@ -238,11 +247,23 @@ class Running {
           reject(error)
         },
         progress,
-        token: object(params._meta).progressToken,
+        token,
         limit,
       })
       this.write({ jsonrpc: "2.0", id, method, params })
     })
+  }
+  private retiring = false
+  /** Forgets request `id`; a retired process stops once its last request has. */
+  private settle(id: number) {
+    const had = this.pending.delete(id)
+    if (this.retiring && !this.pending.size) this.stop()
+    return had
+  }
+  /** Stops once the calls in flight are answered, as a refreshed HTTP session is released. */
+  retire() {
+    this.retiring = true
+    if (!this.pending.size) this.stop()
   }
   notify(method: string) {
     this.write({ jsonrpc: "2.0", method })
@@ -278,17 +299,19 @@ export class StdioClient implements Upstream {
   problem() {
     return this.failure
   }
+  /** Ends the process now: its config changed or lasso is stopping. */
   close() {
     this.closed = true
-    this.rediscover()
+    this.drop((r) => r.stop())
   }
+  /** The next call starts a new process; this one finishes what it was asked first. */
   rediscover() {
+    this.drop((r) => r.retire())
+  }
+  private drop(end: (r: Running) => void) {
     const previous = this.session
     this.session = undefined
-    void previous?.then(
-      (r) => r.stop(),
-      () => {},
-    )
+    void previous?.then(end, () => {})
   }
   connect(signal?: AbortSignal) {
     if (!this.session) {
@@ -300,9 +323,8 @@ export class StdioClient implements Upstream {
             if (this.session !== opening) return
             this.session = undefined
             this.failure = why
-            // Sync again soon, which starts it again: a server that keeps
-            // failing to start backs off as any failing upstream does.
-            this.changed()
+            // The next call starts it again, or the catalog's next sync: a
+            // server that exits on idle is not started again for nothing.
           }),
         (error: unknown) => {
           if (this.session === opening) this.session = undefined
