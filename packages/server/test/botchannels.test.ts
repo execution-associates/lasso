@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BotMcpServer } from "@lasso/protocol"
@@ -131,4 +131,28 @@ test("the probe reads which sources declare claude/channel, in the bot's folder"
   expect([...found.looked].sort()).toEqual(["./chan.ts", "./tools.py"])
   // No claude runs in a fresh folder: the table is read, and empty.
   if (process.platform === "linux") expect(found.children).toEqual([])
+})
+
+test("the probe reads where each process under the bot's session pushes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "botchannels-"))
+  // A session as the probe finds one: a process named claude, in the bot's folder.
+  symlinkSync("/bin/sh", join(dir, "claude"))
+  const session = Bun.spawn(
+    ["./claude", "-c", "LASSO_URL=http://127.0.0.1:8090 sleep 5 & env -u LASSO_URL sleep 6 & wait"],
+    { cwd: dir, env: { PATH: process.env.PATH ?? "" } },
+  )
+  try {
+    let found = await probe(localFolder(dir), [])
+    for (let i = 0; i < 50 && (found.processes?.length ?? 0) < 2; i++) {
+      await Bun.sleep(50)
+      found = await probe(localFolder(dir), [])
+    }
+    const byArgs = new Map(found.processes!.map((one) => [one.args, one]))
+    expect(byArgs.get("sleep 5")?.pushUrl).toBe("http://127.0.0.1:8090")
+    expect(byArgs.get("sleep 6")?.pushUrl).toBeNull()
+    expect(byArgs.get("sleep 5")?.pid).toBeGreaterThan(1)
+    expect(found.children).toEqual(expect.arrayContaining(["sleep 5", "sleep 6"]))
+  } finally {
+    session.kill()
+  }
 })

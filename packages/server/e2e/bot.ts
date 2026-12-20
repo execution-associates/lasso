@@ -164,6 +164,25 @@ export async function run(s: System) {
   const closed = await s.tool<{ items: Entry[] }>("inbox", { state: "closed" })
   expect(ours(closed.items).toSorted()).toEqual(both)
 
+  // A second channel, as flaco had when it moved to omp: its .mcp.json entry
+  // is right, and an older .omp/mcp.json entry of the same name, which omp
+  // reads first, pins an address where lasso is not.
+  const pager = { command: process.execPath, args: [join(import.meta.dir, "channel-program.ts")] }
+  const mcp = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
+  mcp.mcpServers.pager = pager
+  await writeFile(join(folder, ".mcp.json"), JSON.stringify(mcp, null, 2))
+  await mkdir(join(folder, ".omp"))
+  await writeFile(
+    join(folder, ".omp/mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        pager: { ...pager, env: { LASSO_URL: "http://127.0.0.1:9", LASSO_PUSH_SOURCE: "pager" } },
+      },
+    }),
+  )
+  await s.tool("update_bot", { name: "echo", channels: ["lasso-chat", "pager"] })
+  type Check = { state: string; channels: Array<{ name: string; state: string; detail: string }> }
+
   // The person moves the bot to omp in its Settings. Its Claude Code
   // conversation comes over, and a message reaches it through lasso's omp
   // extension as a user turn, never as a channel notification.
@@ -183,6 +202,18 @@ export async function run(s: System) {
   await page.click(restart)
   const omp = await connected("Switch to omp", claude)
   expect((await s.api<{ bot: Bot }>("bots/echo")).bot.harness).toBe("omp")
+  // Lasso took the pinned address out as it launched, so the channel ran with
+  // lasso's own and checked in: the move is done only once every channel has.
+  const pinned = JSON.parse(await readFile(join(folder, ".omp/mcp.json"), "utf8"))
+  expect(pinned.mcpServers.pager.env).toEqual({ LASSO_PUSH_SOURCE: "pager" })
+  const moved = await s.tool<{ check: Check }>("check_bot_channels", {
+    name: "echo",
+    wait_seconds: 30,
+  })
+  expect(moved.check).toMatchObject({
+    state: "passed",
+    channels: [{ name: "pager", state: "ok", detail: expect.stringContaining("checked in") }],
+  })
   await page.goto(`${s.base}/bot/echo/chat`)
   await exchange("on omp now", "After first message: on omp now")
   const launches = async () =>
@@ -206,4 +237,16 @@ export async function run(s: System) {
   const { messages: after } = await s.api<{ messages: Message[] }>(path)
   const replied = after.filter((one) => one.role === "bot").map((one) => one.in_reply_to)
   expect(new Set(replied).size).toBe(replied.length)
+
+  // A restart asked to verify answers once every channel landed again: the
+  // new channel process's first check-in.
+  const restarted = await s.tool<{ terminal: string; channels: Check }>("restart_bot", {
+    name: "echo",
+    verify: true,
+  })
+  expect(restarted.channels.state).toBe("passed")
+  const { connections } = await s.api<{
+    connections: Array<{ name: string; live: string | null; note: string | null }>
+  }>("bots/echo/connections")
+  expect(connections.find((one) => one.name === "pager")).toMatchObject({ live: "up" })
 }

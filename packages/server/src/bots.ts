@@ -110,6 +110,13 @@ export interface Core {
    */
   readonly pushEnv?: (spec: BotSpec) => Promise<Record<string, string>>
   /**
+   * Takes LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN out of every server
+   * entry of the MCP files its harness reads, so what `pushEnv` hands the
+   * session is the only address its channel servers have (channel-push.ts).
+   * Answers one line for each value taken.
+   */
+  readonly unpinPush?: (spec: BotSpec) => Promise<ReadonlyArray<string>>
+  /**
    * The environment that sends the bot's session through lasso's tap
    * (tap-client.ts `tapEnv`), or undefined when it goes out directly: the tap
    * is down or turned off, or the bot runs on another machine.
@@ -728,6 +735,16 @@ export class Bots {
           cannot(`its .mcp.json has no ${chatServer} entry: connect it`)
         }
       }
+      // A server entry that pins its own would win over the session's, and
+      // keep pushing where lasso used to be.
+      const unpinned = await this.core.unpinPush?.(spec).catch((error: unknown) => {
+        console.warn(
+          `Bot ${row.name}: could not check its MCP files for pinned push settings: ${error}`,
+        )
+        return []
+      })
+      for (const line of unpinned ?? [])
+        console.warn(`Bot ${row.name}: took a pinned push setting out of ${line}`)
     }
     try {
       const gatewayServers = await this.core.gatewayServers?.(spec)

@@ -25,6 +25,19 @@ export interface Probe {
   readonly looked: ReadonlySet<string>
   /** The command lines of the processes under the bot's claude (or omp), or null when unknown. */
   readonly children: ReadonlyArray<string> | null
+  /**
+   * The same processes with their pid and the LASSO_URL they run with (null:
+   * none), in the same order; absent where lasso could not read them.
+   */
+  readonly processes?: ReadonlyArray<ChildProcess>
+}
+
+/** One process under the bot's session. */
+export interface ChildProcess {
+  readonly pid: number
+  readonly args: string
+  /** The LASSO_URL in its environment: where it pushes; null when it has none or it cannot be read. */
+  readonly pushUrl: string | null
 }
 
 /** An argument that names a file: a path, not a flag or a URL. */
@@ -166,7 +179,12 @@ if [ -d /proc/self ]; then
   table=$(ps -eo pid=,ppid=,comm=,args= 2>/dev/null)
   for p in $(printf '%s\n' "$table" | awk '$3 == "claude" || $3 == "omp" { print $1 }'); do
     if [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$here" ]; then
-      printf '%s\n' "$table" | awk -v p="$p" '$2 == p { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print "child " $0 }'
+      for c in $(printf '%s\n' "$table" | awk -v p="$p" '$2 == p { print $1 }'); do
+        args=$(printf '%s\n' "$table" | awk -v c="$c" '$1 == c { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print; exit }')
+        url=$(tr '\\0' '\\n' <"/proc/$c/environ" 2>/dev/null | sed -n 's/^LASSO_URL=//p' | head -n 1)
+        echo "child $args"
+        echo "proc $c \${url:--} $args"
+      done
     fi
   done
 fi
@@ -180,12 +198,21 @@ export async function probe(folder: BotFolder, files: ReadonlyArray<string>): Pr
   const declaring = new Set<string>()
   const looked = new Set<string>()
   const children: Array<string> = []
+  const processes: Array<ChildProcess> = []
   let procs = false
   for (const line of ran.stdout.split("\n")) {
     if (line.startsWith("declares ")) declaring.add(line.slice(9))
     else if (line.startsWith("looked ")) looked.add(line.slice(7))
     else if (line === "procs") procs = true
     else if (line.startsWith("child ")) children.push(line.slice(6))
+    else if (line.startsWith("proc ")) {
+      const [, pid, url, ...rest] = line.split(" ")
+      processes.push({
+        pid: Number(pid),
+        args: rest.join(" "),
+        pushUrl: url && url !== "-" ? url : null,
+      })
+    }
   }
-  return { declaring, looked, children: procs ? children : null }
+  return procs ? { declaring, looked, children, processes } : { declaring, looked, children: null }
 }
