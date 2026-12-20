@@ -598,22 +598,6 @@ export class JobStore {
     await this.db.run("UPDATE job_runs SET retry_at = ? WHERE id = ?", at, id)
   }
 
-  /** Deletes a run that never started (its workflow refused), so it can be made again. */
-  async forgetRun(id: string): Promise<void> {
-    await this.db.run("DELETE FROM job_runs WHERE id = ? AND status IN ('queued','failed')", id)
-  }
-
-  /** Failed runs whose retry is due, soonest first. */
-  dueRetries(now: number): Promise<ReadonlyArray<RunSummary>> {
-    return this.db
-      .all<Record<string, unknown>>(
-        `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
-         WHERE r.retry_at IS NOT NULL AND r.retry_at <= ? ORDER BY r.retry_at LIMIT 100`,
-        now,
-      )
-      .then((rows) => rows.map(runOf))
-  }
-
   live(): Promise<ReadonlyArray<RunSummary>> {
     return this.db
       .all<Record<string, unknown>>(
