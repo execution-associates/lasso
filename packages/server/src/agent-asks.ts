@@ -181,7 +181,7 @@ export class AskError extends Error {
   }
 }
 
-const LIMITS = { question: 2000, why: 8000, option: 200, options: 9 }
+const LIMITS = { question: 2000, why: 8000, option: 2000, options: 9 }
 
 const clean = (text: string, max: number): string => text.replace(/\0/g, "").trim().slice(0, max)
 

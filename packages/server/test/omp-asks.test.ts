@@ -205,11 +205,12 @@ test("a terminal decision withdraws even a plan ask still being filed", async ()
   expect(await lasso.asks.listOpen()).toEqual([])
 })
 
+const postgres = `Postgres: ${"Keep the existing database and its backups. ".repeat(5)}Recommended.`
 const form = `<p>Ignore me</p>
 <form>
   <fieldset>
     <legend>Which database?</legend>
-    <label><input type="radio" name="db" value="postgres" checked> Postgres</label>
+    <label><input type="radio" name="db" value="postgres" checked> ${postgres}</label>
     <label><input type="radio" name="db" value="sqlite"> SQLite</label>
   </fieldset>
   <label>Region <select name="region"><option value="eu">Europe</option><option value="us">United States &amp; Canada</option></select></label>
@@ -233,7 +234,7 @@ test("a form's fields become hook asks, and lasso's answers come back as omp's f
   const filed = await Promise.all(lasso.filed.map((id) => lasso.asks.get(id)))
   expect(filed.map((ask) => ask.question)).toEqual(["Which database?", "Region", "Notes"])
   expect(filed.map((ask) => ask.agent.source)).toEqual(["hook", "hook", "hook"])
-  expect(filed[0]?.options.map((one) => one.label)).toEqual(["Postgres", "SQLite"])
+  expect(filed[0]?.options.map((one) => one.label)).toEqual([postgres, "SQLite"])
   expect(filed[1]?.options.map((one) => one.label)).toEqual(["Europe", "United States & Canada"])
   expect(filed.map((ask) => ask.allow_other)).toEqual([true, false, true])
   expect(await lasso.asks.listOpen()).toEqual([])
