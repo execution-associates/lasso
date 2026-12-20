@@ -20,12 +20,10 @@ const askedBy = (ask: Ask, terminal: Pick<Terminal, "address" | "createdMs">) =>
   ask.agent?.address === terminal.address &&
   (Date.parse(ask.created_at) || 0) >= terminal.createdMs - slackMs
 
-/**
- * The mod's mirror of plan mode's dialog (mod/hooks/asks.ts `planAsk`): the
- * plan, its approval, and the person's own words for what to change.
- */
+/** Both harnesses mirror native plan reviews as document-width hook asks. */
 export const isPlanAsk = (ask: Pick<Ask, "question" | "agent">): boolean =>
-  ask.agent?.source === "hook" && ask.question === "Approve Claude's plan?"
+  ask.agent?.source === "hook" &&
+  (ask.question === "Approve Claude's plan?" || ask.question === "Approve omp's plan?")
 
 /**
  * A plan ask with the whole plan, when the mod had to cut it (it keeps 7600

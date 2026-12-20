@@ -1676,6 +1676,8 @@ export const App = Html.component({
       if (
         !terminal ||
         !terminal.live ||
+        // A dialog owns the terminal, so /api/draft won't touch its prompt.
+        terminal.status?.state === "blocked" ||
         terminal.address.includes("/") ||
         terminal.labels["lasso.sdk"] ||
         !(terminal.program === "claude" || isOmpAgent(terminal)) ||
@@ -3893,6 +3895,13 @@ export const App = Html.component({
             "Both views have drafts. Clear the terminal prompt and switch back to Chat to send.",
             { error: true },
           )
+        // The dialog can also open between the switch and the server's readiness check.
+        if (
+          action !== "clear" &&
+          status === "unavailable" &&
+          agentById(world, id)?.status?.state === "blocked"
+        )
+          return action === "write" ? saveView(done, id, "terminal") : $.set(done)
         if (action === "write") {
           const copied = status === "ok" && text === original
           const next =
