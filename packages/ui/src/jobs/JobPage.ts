@@ -27,6 +27,7 @@ import {
   getRun,
   JobAlertRule,
   type JobChange,
+  type JobSettings,
   JobView,
   listAlertChannels,
   listAlertRules,
@@ -76,9 +77,17 @@ const Field = Schema.Literals([
   "name",
   "description",
   "timeout",
+  "retries",
+  "retryBackoff",
   "alertAmount",
 ])
 type Field = typeof Field.Type
+
+/** A job's run-level retries, as its Limits panel says them. */
+const retriesSummary = (settings: JobSettings): string =>
+  (settings.retries ?? 0) === 0
+    ? "no retries"
+    : `${settings.retries} ${settings.retries === 1 ? "retry" : "retries"}, the first after ${elapsed((settings.retry_backoff_seconds ?? 30) * 1000)}`
 
 export const JobPageMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -352,6 +361,8 @@ const Model = Schema.Struct({
   description: Schema.String,
   oneAtATime: Schema.Boolean,
   timeout: Schema.String,
+  retries: Schema.String,
+  retryBackoff: Schema.String,
   deleting: Schema.Boolean,
   // Triggers
   adding: Schema.Boolean,
@@ -470,6 +481,8 @@ export const JobPage = Html.component({
       description: "",
       oneAtATime: false,
       timeout: "",
+      retries: "",
+      retryBackoff: "",
       deleting: false,
       adding: false,
       addKind: "schedule",
@@ -520,6 +533,12 @@ export const JobPage = Html.component({
                 job.spec.settings?.timeout_seconds === undefined
                   ? ""
                   : String(job.spec.settings.timeout_seconds),
+              retries:
+                job.spec.settings?.retries === undefined ? "" : String(job.spec.settings.retries),
+              retryBackoff:
+                job.spec.settings?.retry_backoff_seconds === undefined
+                  ? ""
+                  : String(job.spec.settings.retry_backoff_seconds),
             }
           : {}),
       })
@@ -665,7 +684,22 @@ export const JobPage = Html.component({
       const timeout = $.model.timeout.trim()
       if (timeout !== "" && !(Number(timeout) >= 1))
         return $.evolve({ error: "The timeout is seconds, 1 or more." })
-      const { one_at_a_time: _one, timeout_seconds: _timeout, ...rest } = job.spec.settings ?? {}
+      const retries = $.model.retries.trim()
+      if (
+        retries !== "" &&
+        !(Number.isInteger(Number(retries)) && Number(retries) >= 0 && Number(retries) <= 10)
+      )
+        return $.evolve({ error: "Retries are a whole number, 0 to 10." })
+      const backoff = $.model.retryBackoff.trim()
+      if (backoff !== "" && !(Number(backoff) >= 0 && Number(backoff) <= 86400))
+        return $.evolve({ error: "The wait before a retry is seconds, 0 to 86400." })
+      const {
+        one_at_a_time: _one,
+        timeout_seconds: _timeout,
+        retries: _retries,
+        retry_backoff_seconds: _backoff,
+        ...rest
+      } = job.spec.settings ?? {}
       return $.evolve({ error: null }).run(
         Rename.make({
           name: job.name,
@@ -676,6 +710,8 @@ export const JobPage = Html.component({
               ...rest,
               ...($.model.oneAtATime ? { one_at_a_time: true } : {}),
               ...(timeout === "" ? {} : { timeout_seconds: Number(timeout) }),
+              ...(retries === "" || Number(retries) === 0 ? {} : { retries: Number(retries) }),
+              ...(backoff === "" ? {} : { retry_backoff_seconds: Number(backoff) }),
             },
           },
         }),
@@ -1198,6 +1234,7 @@ export const JobPage = Html.component({
                     settings.timeout_seconds === undefined
                       ? "no timeout"
                       : `timeout ${elapsed(settings.timeout_seconds * 1000)}`,
+                    retriesSummary(settings),
                     `revision ${job.revision}`,
                   ].join(" · "),
                 ),
@@ -1725,6 +1762,28 @@ export const JobPage = Html.component({
                   .attr("placeholder", "none")
                   .value(model.timeout)
                   .on("input", ({ value }) => JobPageMessage.Typed({ field: "timeout", value })),
+              ),
+              h.label.class("flex flex-col gap-1 text-12 text-muted").children(
+                "Retries: how many times a failed run runs again by itself, 0 to 10",
+                h.input
+                  .class(fieldClass("max-w-trunc font-mono"))
+                  .attr("inputmode", "numeric")
+                  .attr("aria-label", "Retries")
+                  .attr("placeholder", "0")
+                  .value(model.retries)
+                  .on("input", ({ value }) => JobPageMessage.Typed({ field: "retries", value })),
+              ),
+              h.label.class("flex flex-col gap-1 text-12 text-muted").children(
+                "Seconds before the first retry, doubled for each after",
+                h.input
+                  .class(fieldClass("max-w-trunc font-mono"))
+                  .attr("inputmode", "numeric")
+                  .attr("aria-label", "Seconds before the first retry")
+                  .attr("placeholder", "30")
+                  .value(model.retryBackoff)
+                  .on("input", ({ value }) =>
+                    JobPageMessage.Typed({ field: "retryBackoff", value }),
+                  ),
               ),
               h.div.class("flex gap-2").children(
                 Button(h, {

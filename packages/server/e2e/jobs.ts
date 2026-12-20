@@ -1,10 +1,62 @@
 import assert from "node:assert/strict"
+import { mkdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { System } from "./system.ts"
 
 interface Run {
   id: string
+  n: number
   status: string
+  trigger_kind: string
+  started_at: number
+  ended_at: number | null
+  forked_from: string | null
+  attempt: number
+  retry_at: number | null
 }
+
+// A step a restart cuts off: its first try writes the script's process group
+// and sleeps, so the test can signal that group as systemd's control-group
+// stop does, together with lasso. Its second try (after the restart) answers.
+const cutOff = `import { job } from "lasso/jobs"
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+
+export default job({
+  async run({ input, step }) {
+    const dir = (input as { dir: string }).dir
+    await step("before", () => {
+      appendFileSync(dir + "/before", "x")
+      return "kept"
+    })
+    const tries = await step("cut", async () => {
+      appendFileSync(dir + "/cut", "x")
+      const n = readFileSync(dir + "/cut", "utf8").length
+      if (n === 1) {
+        const stat = readFileSync("/proc/self/stat", "utf8")
+        writeFileSync(dir + "/pgid", stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]!)
+        await Bun.sleep(120_000)
+      }
+      return n
+    })
+    return { tries }
+  },
+})
+`
+
+// Fails its first two runs, then succeeds: settings.retries runs it again.
+const flaky = `import { job } from "lasso/jobs"
+import { appendFileSync, readFileSync } from "node:fs"
+
+export default job({
+  async run({ input }) {
+    const dir = (input as { dir: string }).dir
+    appendFileSync(dir + "/tries", "x")
+    const n = readFileSync(dir + "/tries", "utf8").length
+    if (n < 3) throw new Error("try " + n + " fails")
+    return { n }
+  },
+})
+`
 
 const code = `import { job } from "lasso/jobs"
 
@@ -53,4 +105,112 @@ export async function run(s: System) {
   assert.match(kind("72.08F"), /text-ansi-yellow/)
   assert.match(kind("TypeError"), /text-ansi-red/)
   assert.match(kind("passed"), /text-ansi-green/)
+
+  await restartKeepsRuns(s)
+}
+
+/**
+ * A restart never fails a run: a part whose script is signalled with lasso
+ * runs again when lasso starts, and a failed run's retry (settings.retries)
+ * is kept through the restart and started after it.
+ */
+async function restartKeepsRuns(s: System) {
+  const { base, page } = s
+  const getRun = async (id: string) =>
+    await s.tool<{ run: Run; output: unknown }>("get_run", { run: id })
+  const cutDir = join(s.home, "cut")
+  const flakyDir = join(s.home, "flaky")
+  await mkdir(cutDir, { recursive: true })
+  await mkdir(flakyDir, { recursive: true })
+  await s.tool("create_job", { name: "cut off", code: cutOff })
+  await s.tool("create_job", {
+    name: "flaky",
+    code: flaky,
+    settings: { retries: 2, retry_backoff_seconds: 3 },
+  })
+  const { run: cut } = await s.tool<{ run: Run }>("run_job", {
+    job: "cut off",
+    input: { dir: cutDir },
+  })
+  const pgid = await s.until(
+    async () => Number(await readFile(join(cutDir, "pgid"), "utf8").catch(() => "")) || undefined,
+    "the cut-off step to start",
+  )
+  const { run: first } = await s.tool<{ run: Run }>("run_job", {
+    job: "flaky",
+    input: { dir: flakyDir },
+  })
+  const failed = await s.until(async () => {
+    const got = (await getRun(first.id)).run
+    // Its retry is planned just after it is marked failed.
+    return got.status === "failed" && got.retry_at !== null ? got : undefined
+  }, "the flaky job's first run to fail, its retry due")
+  assert.equal(failed.attempt, 1)
+  assert.ok(failed.retry_at !== null, "a failed run with retries left is due to run again")
+  // systemd's default stop: the script's group and lasso signalled at once.
+  const stopping = Date.now()
+  process.kill(-pgid, "SIGTERM")
+  await s.restart()
+
+  const resumed = await s.until(async () => {
+    const got = await getRun(cut.id)
+    return got.run.ended_at === null ? undefined : got
+  }, "the cut-off run to end after the restart")
+  assert.equal(resumed.run.status, "succeeded")
+  assert.deepEqual(resumed.output, { tries: 2 })
+  // The step that finished before the restart was answered, not run again.
+  assert.equal(await readFile(join(cutDir, "before"), "utf8"), "x")
+
+  const chain = await s.until(async () => {
+    const runs = (await s.tool<{ runs: Run[] }>("list_runs", { job: "flaky" })).runs
+    return runs.some((one) => one.status === "succeeded") ? runs : undefined
+  }, "the flaky job to succeed on its third try")
+  const [third, second, firstAgain] = chain
+  assert.equal(chain.length, 3)
+  assert.deepEqual(
+    [firstAgain!.status, second!.status, third!.status],
+    ["failed", "failed", "succeeded"],
+  )
+  assert.deepEqual([firstAgain!.attempt, second!.attempt, third!.attempt], [1, 2, 3])
+  assert.equal(second!.trigger_kind, "retry")
+  assert.equal(second!.forked_from, first.id)
+  assert.equal(third!.forked_from, second!.id)
+  assert.equal(firstAgain!.retry_at, null)
+  assert.equal(third!.retry_at, null)
+  // Due while lasso was stopping: the retry was kept, and started after it.
+  assert.ok(second!.started_at > stopping, "the first retry started after the restart")
+
+  await page.goto(`${base}/runs/${third!.id}`)
+  await page.waitForFunction(() => document.body.innerText.includes("try 3 of 3"))
+  await page.goto(`${base}/jobs/flaky`)
+  await page.waitForFunction(() =>
+    document.body.innerText.includes("2 retries, the first after 3s"),
+  )
+  // "Don't retry" on a failed run due to run again drops its retry for good.
+  const doomedDir = join(s.home, "doomed")
+  await mkdir(doomedDir, { recursive: true })
+  await s.tool("create_job", {
+    name: "doomed",
+    code: flaky,
+    settings: { retries: 3, retry_backoff_seconds: 6 },
+  })
+  const { run: doomed } = await s.tool<{ run: Run }>("run_job", {
+    job: "doomed",
+    input: { dir: doomedDir },
+  })
+  await s.until(async () => {
+    const got = (await getRun(doomed.id)).run
+    return got.status === "failed" && got.retry_at !== null
+  }, "the doomed run to fail, its retry due")
+  await page.goto(`${base}/runs/${doomed.id}`)
+  await page.waitForFunction(() => document.body.innerText.includes("runs again by itself"))
+  await page.click(".run-drop-retry")
+  await s.until(
+    async () => (await getRun(doomed.id)).run.retry_at === null,
+    "the retry to be dropped",
+  )
+  // Past when it was due: the workflow woke, found it dropped, started nothing.
+  await Bun.sleep(8000)
+  const after = (await s.tool<{ runs: Run[] }>("list_runs", { job: "doomed" })).runs
+  assert.equal(after.length, 1)
 }

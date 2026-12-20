@@ -29,6 +29,10 @@ export const RunSummary = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   forked_from: Schema.NullOr(Schema.String),
   parent_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Which try of its run (settings.retries): 1, then one more for each retry. */
+  attempt: Schema.optionalKey(Schema.Number),
+  /** A failed run due to run again by itself: when. */
+  retry_at: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 })
 export type RunSummary = typeof RunSummary.Type
 
@@ -51,6 +55,8 @@ export const JobSettings = Schema.Struct({
   input: Schema.optionalKey(Schema.Unknown),
   one_at_a_time: Schema.optionalKey(Schema.Boolean),
   timeout_seconds: Schema.optionalKey(Schema.Number),
+  retries: Schema.optionalKey(Schema.Number),
+  retry_backoff_seconds: Schema.optionalKey(Schema.Number),
 })
 export type JobSettings = typeof JobSettings.Type
 
@@ -122,6 +128,8 @@ export const RunDetail = Schema.Struct({
   children: Schema.Array(RunSummary),
   code: Schema.String,
   shape: Schema.Array(ShapeStep),
+  /** Its job's settings.retries now: how many times a failed run runs again. */
+  retries: Schema.optionalKey(Schema.Number),
 })
 export type RunDetail = typeof RunDetail.Type
 

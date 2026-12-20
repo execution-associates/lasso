@@ -420,6 +420,11 @@ const steps: readonly string[] = [
   `ALTER TABLE bots ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude';
   ALTER TABLE bots ADD COLUMN started_harness TEXT;
   ALTER TABLE bots ADD COLUMN omp_session TEXT;`,
+  // A job's run-level retries (settings.retries): which try of its run a run
+  // is, and when a failed one is due to run again (its workflow starts it).
+  `ALTER TABLE job_runs ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE job_runs ADD COLUMN retry_at BIGINT;
+  CREATE INDEX job_runs_retry ON job_runs(retry_at) WHERE retry_at IS NOT NULL;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

@@ -14,6 +14,8 @@
 // replays its script, each finished step answering what it answered before
 // without running again. So keep what touches the world inside steps: code
 // outside them runs on every replay, and must take the same path each time.
+// A step's own retries try that step again; a job's settings.retries runs a
+// whole failed run again, as a new run.
 //
 // This file is copied into each job's folder by lasso (build.ts); it needs
 // nothing but Bun.

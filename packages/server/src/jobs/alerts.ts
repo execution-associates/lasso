@@ -2,7 +2,7 @@
 // a run fails, when a job has not succeeded in its time, or when a run goes
 // on too long. A rule is for one job or, with no job, for every job.
 //
-// A failure is told as its run ends. The other two are looked at each
+// A failure is told as its run ends (a run with retries left, after its last). The other two are looked at each
 // minute, and each is told once for what it is about (job_alert_fired): a
 // slow run once, a late job once until it next succeeds.
 import { randomUUID } from "node:crypto"
@@ -91,14 +91,15 @@ export class JobAlerts {
 
   /** A run has ended: its job's failure rules, told once for it. */
   async ended(run: RunSummary): Promise<void> {
-    if (run.status !== "failed") return
+    // A run that runs again by itself (settings.retries) is told only if its last try fails.
+    if (run.status !== "failed" || run.retry_at !== null) return
     for (const one of await this.rules()) {
       if (one.rule.when !== "failed" || (one.job_id !== null && one.job_id !== run.job_id)) continue
       await this.fire(one, run.id, {
         type: "job_failed",
         job: run.job,
         run: run.id,
-        reason: `Run ${run.n} failed${run.step ? ` at ${run.step}` : ""}${run.error ? `: ${run.error}` : ""}`,
+        reason: `Run ${run.n} failed${run.attempt > 1 ? ` (try ${run.attempt})` : ""}${run.step ? ` at ${run.step}` : ""}${run.error ? `: ${run.error}` : ""}`,
         path: runPath(run.id),
       })
     }

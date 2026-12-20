@@ -18,6 +18,14 @@ export const JobSettings = S.Struct({
   one_at_a_time: optional(S.Boolean),
   /** A run is stopped after this long, all its waiting included. */
   timeout_seconds: optional(S.Number),
+  /**
+   * How many times a failed run is run again by itself, 0 to 10: a new run of
+   * the same input and revision. Not a cancelled or timed-out run, nor one
+   * another run started (its parent's retries cover it).
+   */
+  retries: optional(S.Number),
+  /** Seconds before the first of those, doubled for each after; 30 by default. */
+  retry_backoff_seconds: optional(S.Number),
 })
 export type JobSettings = typeof JobSettings.Type
 
@@ -75,7 +83,21 @@ export function checkSpec(spec: JobSpec): JobSpec {
   if (timeout !== undefined && !(timeout >= 1 && timeout <= 30 * 86400)) {
     throw new SpecError("timeout_seconds is 1 second to 30 days")
   }
+  const retries = spec.settings?.retries
+  if (retries !== undefined && !(Number.isInteger(retries) && retries >= 0 && retries <= 10)) {
+    throw new SpecError("retries is a whole number, 0 to 10")
+  }
+  const backoff = spec.settings?.retry_backoff_seconds
+  if (backoff !== undefined && !(backoff >= 0 && backoff <= 86400)) {
+    throw new SpecError("retry_backoff_seconds is 0 to a day (86400)")
+  }
   return spec
+}
+
+/** Seconds before a run's retry when the try that failed was `attempt` (1 for the first). */
+export function retryDelaySeconds(settings: JobSettings, attempt: number): number {
+  const first = settings.retry_backoff_seconds ?? 30
+  return Math.min(first * 2 ** Math.max(attempt - 1, 0), 86400)
 }
 
 export const secretsOf = (spec: JobSpec): ReadonlyArray<string> => spec.settings?.secrets ?? []
