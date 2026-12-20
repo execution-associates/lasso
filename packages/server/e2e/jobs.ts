@@ -19,7 +19,18 @@ export default job({
 
 export async function run(s: System) {
   const { base, page } = s
-  await s.tool("create_job", { name: "coloured log", code })
+  const description = "Prints a thermostat reading.\nShows errors and ANSI colours."
+  await s.tool("create_job", { name: "coloured log", code, description })
+  await page.goto(`${base}/jobs/coloured%20log`)
+  await page.waitForSelector(".job-description p")
+  assert.equal(
+    await page.$eval(".job-description p", (p) => (p as HTMLElement).innerText),
+    description,
+  )
+  await page.click(".job-description a")
+  const field = 'textarea[aria-label="Description"]'
+  await page.waitForSelector(field)
+  assert.equal(await page.$eval(field, (area) => (area as HTMLTextAreaElement).value), description)
   const { run } = await s.tool<{ run: Run }>("run_job", { job: "coloured log" })
   const ended = await s.until(async () => {
     const got = (await s.tool<{ run: Run }>("get_run", { run: run.id })).run
