@@ -46,7 +46,23 @@ export async function run(s: System) {
   await page.keyboard.press("Escape")
   await page.click('[aria-label="Show as a list"]')
   await page.waitForSelector(`.docs-list ${link}`)
+  const diag = () =>
+    page.evaluate(() =>
+      JSON.stringify({
+        layout: localStorage.getItem("lasso.docs.layout"),
+        keys: Object.keys(localStorage),
+        list: !!document.querySelector(".docs-list"),
+        grid: !!document.querySelector(".docs-grid"),
+        href: location.href,
+      }),
+    )
+  console.error("DIAG library before reload", await diag())
+  await Bun.sleep(500)
+  console.error("DIAG library before reload +500ms", await diag())
   await page.reload()
+  console.error("DIAG library after reload", await diag())
+  await Bun.sleep(2000)
+  console.error("DIAG library after reload +2s", await diag())
   await page.waitForSelector(`.docs-list ${link}`)
   await chooseMenu(page, actions(doc.title), "Rename…")
   await shown("Rename Winter plan")

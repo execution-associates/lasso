@@ -31,7 +31,30 @@ export async function chooseMenu(page: Page, trigger: string, label: string) {
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {
     if ((await item.evaluate((node) => node.textContent?.trim())) === label) {
-      await item.click()
+      try {
+        await item.click()
+      } catch (error) {
+        const why = await item.evaluate((node) => {
+          const r = node.getBoundingClientRect()
+          const x = r.left + r.width / 2
+          const y = r.top + r.height / 2
+          const chain = (el: Element | null) => {
+            const out: string[] = []
+            for (let e = el; e; e = e.parentElement)
+              out.push(`${e.tagName.toLowerCase()}.${[...e.classList].join(".")}`)
+            return out.join(" < ")
+          }
+          const at = document.elementFromPoint(x, y)
+          return JSON.stringify({
+            rect: [r.left, r.top, r.width, r.height],
+            at: chain(at),
+            atHtml: at?.outerHTML.slice(0, 400),
+            item: chain(node),
+          })
+        })
+        console.error("DIAG chooseMenu", label, why)
+        throw error
+      }
       return
     }
   }
