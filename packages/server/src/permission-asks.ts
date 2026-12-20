@@ -25,6 +25,7 @@
 import { createHash } from "node:crypto"
 import {
   isBot,
+  isOmpAgent,
   parentOf,
   permissionCall,
   trustMessage,
@@ -47,7 +48,11 @@ const OPTIONS = { allow: "Yes, allow once", deny: "No" } as const
 type Keyed = Awaited<ReturnType<AgentAsks["keyed"]>>[number]
 
 export interface PermissionAsksDeps {
-  readonly asks: Pick<AgentAsks, "create" | "keyed" | "withdraw" | "reportFailure" | "delivered">
+  readonly asks: Pick<
+    AgentAsks,
+    "create" | "keyed" | "withdraw" | "reportFailure" | "delivered" | "hasOmpReview"
+  >
+  readonly ompPlan?: (address: string) => Promise<string | undefined>
   /** The fleet now, or undefined while herdr-core is not connected. */
   readonly terminals: () => ReadonlyArray<Terminal> | undefined
   /** herdr-core's terminal calls: terminal.keys and terminal.read. */
@@ -150,6 +155,18 @@ const toPress = (ask: Keyed): "allow" | "deny" | undefined => {
   return ask.answer?.label === OPTIONS[choice] ? choice : undefined
 }
 
+// A running omp may predate the review hook, or have opened its review
+// while lasso was restarting. Never guess approval keys from a TUI screen.
+function planKey(terminal: Terminal): string | undefined {
+  if (
+    !isOmpAgent(terminal) ||
+    !terminal.status?.msg?.startsWith("Review plan: ") ||
+    promptState(terminal) === undefined
+  )
+    return
+  return `${PERMISSION_KEY}${terminal.statusMs ?? 0}:omp-plan`
+}
+
 export class PermissionAsks {
   private running = false
   /** The answers being pressed now, by ask id. */
@@ -186,7 +203,10 @@ export class PermissionAsks {
       // A terminal out of the fleet is ask-orphans.ts's to judge: its machine may be out of reach.
       if (!terminal) continue
       const state = promptState(terminal)
-      if (state === "unread" && sameStatus(terminal, ask.key)) continue
+      if (parts(ask.key).hash === "omp-plan") {
+        const key = planKey(terminal)
+        if (key && sameDialog(key, ask.key) && !(await this.mirrored(terminal))) continue
+      } else if (state === "unread" && sameStatus(terminal, ask.key)) continue
       if (
         state !== undefined &&
         state !== "unread" &&
@@ -200,21 +220,48 @@ export class PermissionAsks {
         .catch(() => undefined)
     }
     for (const terminal of terminals) {
+      const plan = planKey(terminal)
       const dialog = promptOf(terminal)
-      if (!dialog) continue
-      const key = promptKey(terminal, dialog)
+      const key = plan ?? (dialog && promptKey(terminal, dialog))
+      if (!key) continue
       if (known.some((one) => one.terminal === terminal.address && sameDialog(one.key, key))) {
         continue
       }
       try {
+        const input = plan
+          ? await this.planAsk(terminal, key)
+          : permissionAsk(terminal, dialog!, key)
+        if (!input) continue
         const made = await this.deps.asks.create(
           { address: terminal.address, title: titleOf(terminal), page: pageOf(terminal) },
-          permissionAsk(terminal, dialog, key),
+          input,
         )
         if (made.created) this.deps.filed?.(made.ask)
       } catch (error) {
         this.deps.log?.(`permission asks: ${terminal.address}: ${String(error)}`)
       }
+    }
+  }
+
+  private mirrored(terminal: Terminal) {
+    return this.deps.asks.hasOmpReview(terminal.address, (terminal.statusMs ?? 0) - SAME_STATUS_MS)
+  }
+
+  private async planAsk(terminal: Terminal, key: string) {
+    // Give the extension's POST first refusal. A late native ask replaces this one.
+    if (Date.now() - (terminal.statusMs ?? 0) < SAME_STATUS_MS || (await this.mirrored(terminal)))
+      return
+    const why = await this.deps.ompPlan?.(terminal.address).catch(() => undefined)
+    const current = this.deps.terminals()?.find((one) => one.address === terminal.address)
+    if (!current || planKey(current) !== key || (await this.mirrored(terminal))) return
+    return {
+      question: "Approve omp's plan?",
+      why: why || terminal.status?.msg,
+      blocking: true,
+      source: "hook" as const,
+      terminal_only: true,
+      allow_other: false,
+      dedupe_key: key,
     }
   }
 

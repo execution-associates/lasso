@@ -741,6 +741,16 @@ export class AgentAsks {
     })
   }
 
+  /** A native review owns this prompt even after the person dismisses its card. */
+  async hasOmpReview(address: string, since: number): Promise<boolean> {
+    return !!(await this.db.get(
+      `SELECT id FROM agent_asks WHERE terminal = ? AND source = 'hook'
+         AND dedupe_key LIKE 'omp:plan:%' AND (state = 'open' OR created_ms >= ?) LIMIT 1`,
+      address,
+      since,
+    ))
+  }
+
   /** Every open ask with the terminal and session that filed it (ask-orphans.ts). */
   async openFiled(): Promise<
     Array<{ id: string; terminal: string; session: string | null; title: string }>

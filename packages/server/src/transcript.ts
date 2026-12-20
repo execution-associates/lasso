@@ -13,6 +13,7 @@
 // stays small whatever the session pasted. An image block loses its bytes
 // but keeps `lasso_image` (`<session>:<line>:<n>`, its line and its place
 // among that line's images), by which `image` hands its bytes over alone.
+import { realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { type DialogQuestion, mainTurnEnded } from "@lasso/protocol"
@@ -384,6 +385,25 @@ export class Transcripts {
       () => "",
     )
     return { ...session, imported: importedAsks(prefix) }
+  }
+
+  /** Older omp extensions have no review hook. Only display the foreground
+   * session's own local plan, never a path supplied by the model elsewhere. */
+  async ompPlan(address: string): Promise<string | undefined> {
+    const session = await this.find(address, true)
+    if (session?.kind !== "omp" || session.machine !== null) return
+    const tail = await this.readLast(session, 16)
+    if (tail.last !== tail.lines) return
+    for (const line of tail.text.trimEnd().split("\n").reverse()) {
+      if (!line.startsWith('{"type":"mode_change"')) continue
+      const record = JSON.parse(line)
+      if (record.mode !== "plan") return
+      const name = /^local:\/\/([\w.-]+\.md)$/.exec(record.data?.planFilePath)?.[1]
+      if (!name) return
+      const path = join(session.path.slice(0, -6), "local", name)
+      if ((await realpath(path)) !== path) return
+      return (await Bun.file(path).slice(0, 128_000).text()).trim()
+    }
   }
 
   private async find(address: string, bound = false): Promise<Session | undefined> {

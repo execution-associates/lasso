@@ -139,6 +139,29 @@ const fleetWith = async (screen: () => string) => {
     },
   }
 }
+test("a late native omp review replaces the fallback and stays dismissed", async () => {
+  const w = await fleetWith(() => "")
+  w.set([
+    blocked({
+      program: "omp",
+      status: { state: "blocked", kind: "permission", msg: "Review plan: deploy" },
+    }),
+  ])
+  await w.permission.pass()
+  const [fallback] = await w.asks.listOpen()
+  expect(fallback?.agent.terminal_only).toBe(true)
+  const { ask } = await w.asks.create(
+    { address: "t1", title: "Fix it", session: "s" },
+    { question: "Approve omp's plan?", source: "hook", dedupe_key: "omp:plan:review" },
+  )
+  await w.permission.pass()
+  expect((await w.asks.listOpen()).map((one) => one.id)).toEqual([ask.id])
+  await w.asks.drop(ask.id)
+  await w.permission.pass()
+  expect((await w.asks.get(fallback!.id)).state).toBe("withdrawn")
+  expect(w.pressed).toEqual([])
+})
+
 const dialogScreen = (body: string) =>
   [
     "─".repeat(20),
