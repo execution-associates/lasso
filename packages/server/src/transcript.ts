@@ -13,6 +13,8 @@
 // stays small whatever the session pasted. An image block loses its bytes
 // but keeps `lasso_image` (`<session>:<line>:<n>`, its line and its place
 // among that line's images), by which `image` hands its bytes over alone.
+import { constants } from "node:fs"
+import { open, readlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { type DialogQuestion, mainTurnEnded } from "@lasso/protocol"
@@ -384,6 +386,43 @@ export class Transcripts {
       () => "",
     )
     return { ...session, imported: importedAsks(prefix) }
+  }
+
+  /** Older omp extensions have no review hook. Only display the foreground
+   * session's own local plan, never a path supplied by the model elsewhere. */
+  async ompPlan(address: string): Promise<string | undefined> {
+    const session = await this.find(address, true)
+    if (session?.kind !== "omp" || session.machine !== null) return
+    if (!session.path.startsWith(join(this.home(), ".omp/agent/sessions/"))) return
+    // The last mode change can precede many tool calls. Keep the rest of
+    // the transcript out of the response, including large image records.
+    const mode = await this.exec(null, [
+      "awk",
+      '/^\\{"type":"mode_change"/ { last=$0 } END { print last }',
+      session.path,
+    ])
+    if (!mode.trim()) return
+    const record = JSON.parse(mode)
+    if (record.mode !== "plan") return
+    const name = /^local:\/\/([\w.-]+\.md)$/.exec(record.data?.planFilePath)?.[1]
+    if (!name) return
+    const path = join(session.path.slice(0, -6), "local", name)
+    // Pin the file before checking it; Darwin's O_NOFOLLOW_ANY checks parents too.
+    const file = await open(
+      path,
+      constants.O_NOFOLLOW |
+        constants.O_NONBLOCK |
+        (process.platform === "darwin" ? 0x20000000 : 0),
+    )
+    try {
+      if (!(await file.stat()).isFile()) return
+      if (process.platform === "linux" && (await readlink(`/proc/self/fd/${file.fd}`)) !== path)
+        return
+      const text = await Bun.file(file.fd).slice(0, 128_000).text()
+      return text.trim()
+    } finally {
+      await file.close()
+    }
   }
 
   private async find(address: string, bound = false): Promise<Session | undefined> {

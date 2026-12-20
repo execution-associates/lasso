@@ -129,6 +129,8 @@ granted to each caller.
     message. Native omp plan reviews also appear in the Inbox, the Asks pane
     and Chat. Pick an enabled approval option or write what to change. Answering
     in the terminal closes the ask; dismissing the ask leaves the terminal review open.
+    If an older omp session cannot send the review, a blocking card still shows
+    the plan when available. Answer that card in the agent's terminal.
     For asynchronous questions it uses `scripts/lasso-ask` (on agents' PATH beside
     `lasso-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with

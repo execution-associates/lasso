@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
 import type { Parked } from "@lasso/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
@@ -250,4 +251,39 @@ export async function run(s: System) {
   await shown(receipt)
   await send("Continue")
   await shown("Remembered Survey the harbor. Received Continue")
+
+  // An already-running omp without the review hook reports only its blocked
+  // status. The Inbox reads the plan from that process's open session.
+  await writeFile(
+    `${s.home}/bin/omp`,
+    `#!/bin/sh\nexec "${process.execPath}" "${import.meta.dir}/omp-review.ts" "$@"\n`,
+    { mode: 0o755 },
+  )
+  const review = await s.tool<{ address: string }>("create_agent", {
+    scratch: true,
+    title: "Harbor review",
+    harness: "omp",
+    prompt: "Plan the crossing",
+  })
+  const card = await s.until(async () => {
+    const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
+    return asks.find((one) => one.agent.address === review.address)
+  }, "legacy omp review in the Inbox")
+  expect(card).toMatchObject({
+    question: "Approve omp's plan?",
+    agent: { terminal_only: true },
+    blocking: true,
+  })
+  await press('button.inbox-button[aria-label*="need you"]')
+  await page.waitForSelector(".inbox-slide ::-p-text(Cross the harbor at high tide)", {
+    visible: true,
+  })
+  await press(".inbox-close")
+  await page.goto(`${base}/agent/${review.address}`)
+  await shown("Cross the harbor at high tide")
+  await Bun.$`hc keys ${review.address} Escape`.env(s.env).quiet()
+  await s.until(async () => {
+    const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks?state=closed")
+    return asks.find((one) => one.id === card.id && one.state === "withdrawn")
+  }, "review closed in the terminal")
 }

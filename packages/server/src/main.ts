@@ -1037,6 +1037,7 @@ const askOrphans = new AskOrphans({
 fleet.watch(() => void askOrphans.pass().catch(() => undefined))
 permissionAsks = new PermissionAsks({
   asks: agentAsks,
+  ompPlan: (address) => transcripts.ompPlan(address),
   terminals: () => {
     const now = fleet.snapshot()
     return now.connected ? now.terminals : undefined
