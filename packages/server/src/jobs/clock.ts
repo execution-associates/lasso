@@ -116,6 +116,37 @@ export async function serveJobHook(
   const key = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : ""
   const trigger = key === "" ? undefined : await deps.store.webhook(triggerId, key)
   if (!trigger) return Response.json({ error: "no such webhook" }, { status: 404 })
+  return startFromHook(request, trigger, deps)
+}
+
+const botHookPath = /^\/hooks\/bots\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,64}$/
+
+/**
+ * `POST /hooks/bots/<bot>/<job>`, a bot job's old address that one of these
+ * jobs took (store.takeBotWebhook), keyed as its callers always sent it: a
+ * bearer token or `?key=`. Answers nothing (undefined) when no job's trigger
+ * answers that address with that key, so chat answers it as before.
+ */
+export async function serveBotJobHook(
+  request: Request,
+  url: URL,
+  deps: { readonly store: JobStore; readonly runner: JobRunner },
+): Promise<Response | undefined> {
+  if (request.method !== "POST" || !botHookPath.test(url.pathname)) return undefined
+  const header = request.headers.get("authorization") ?? ""
+  const key = header.toLowerCase().startsWith("bearer ")
+    ? header.slice(7).trim()
+    : (url.searchParams.get("key") ?? "")
+  if (key === "") return undefined
+  const trigger = await deps.store.botWebhook(url.pathname, key)
+  return trigger ? startFromHook(request, trigger, deps) : undefined
+}
+
+async function startFromHook(
+  request: Request,
+  trigger: Trigger,
+  deps: { readonly store: JobStore; readonly runner: JobRunner },
+): Promise<Response> {
   const text = await request.text()
   if (text.length > 1 << 20) return Response.json({ error: "at most 1 MB" }, { status: 413 })
   let input: unknown = text

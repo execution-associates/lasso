@@ -206,4 +206,60 @@ export async function run(s: System) {
   const { messages: after } = await s.api<{ messages: Message[] }>(path)
   const replied = after.filter((one) => one.role === "bot").map((one) => one.in_reply_to)
   expect(new Set(replied).size).toBe(replied.length)
+
+  // A bot job's old address (lasso 8's /hooks/bots/<bot>/<job>) moves to one of
+  // lasso's jobs: its caller keeps the same URL and key, and the job runs.
+  const { job: tide } = await s.tool<{ job: { id: string } }>("chat_job_create", {
+    bot: "echo",
+    name: "tide-watch",
+    message: "A tide alert arrived.",
+    cron: "0 0 1 1 *",
+    time_zone: "UTC",
+  })
+  const oldKey = "lasso8-tide-watch-key"
+  await s.tool("chat_job_webhook_import", {
+    job: tide.id,
+    path: "/hooks/bots/echo/tide-watch",
+    key: oldKey,
+  })
+  const hookUrl = `${s.base}/hooks/bots/echo/tide-watch`
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    })
+  // Before the move, the bot's job answers it.
+  expect((await post(`${hookUrl}?key=${oldKey}`, { tide: "high" })).status).toBe(202)
+  await s.tool("create_job", {
+    name: "tide watcher",
+    code: `import { job } from "lasso/jobs"\nexport default job({ async run({ input }) { return input } })\n`,
+  })
+  const { trigger } = await s.tool<{ trigger: { kind: string; config: { legacy_path?: string } } }>(
+    "take_bot_webhook",
+    { job: "tide watcher", bot_job: tide.id },
+  )
+  expect(trigger).toMatchObject({
+    kind: "webhook",
+    config: { legacy_path: "/hooks/bots/echo/tide-watch" },
+  })
+  // The same URL and key, as ?key= and as a bearer token, now start the job with the body as its input.
+  for (const sent of [
+    await post(`${hookUrl}?key=${oldKey}`, { tide: "low" }),
+    await post(hookUrl, { tide: "slack" }, { authorization: `Bearer ${oldKey}` }),
+  ]) {
+    expect(sent.status).toBe(202)
+    const { run } = (await sent.json()) as { run: string }
+    const ended = await s.until(async () => {
+      const got = await s.tool<{ run: { status: string }; output: unknown }>("get_run", { run })
+      return got.run.status === "succeeded" ? got : undefined
+    }, "the taken webhook's run to end")
+    expect(ended.output).toMatchObject({ tide: expect.stringMatching(/^(low|slack)$/) })
+  }
+  // The bot's job answers it no more, and a wrong key opens nothing.
+  const after_move = await s.tool<{ job: { legacy_path?: string } }>("chat_job_get", {
+    job: tide.id,
+  })
+  expect(after_move.job.legacy_path).toBeUndefined()
+  expect((await post(`${hookUrl}?key=not-the-key`, {})).status).toBe(401)
 }

@@ -29,7 +29,7 @@ import { actionTools, chatTools, runAction, type LassoAction } from "./actions.t
 import { inboxEntry, inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
-import { JobClock, serveJobHook } from "./jobs/clock.ts"
+import { JobClock, serveBotJobHook, serveJobHook } from "./jobs/clock.ts"
 import { JobRunner } from "./jobs/runner.ts"
 import { JobStore } from "./jobs/store.ts"
 import { AgentAsks } from "./agent-asks.ts"
@@ -1864,11 +1864,17 @@ function routesFor(role: Role) {
     )
     for (const prefix of botPrefixes) {
       routes.push(
-        route(`${prefix}/*`, (entry) => {
+        route(`${prefix}/*`, async (entry) => {
           // A job's webhook (jobs/), beside chat's own: its triggers' ids say which.
           const hook = jobHookPath.exec(entry.url.pathname)
           if (hook)
             return serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          // A bot job's old address one of lasso's jobs took over answers there; any other, chat.
+          const taken = await serveBotJobHook(entry.request, entry.url, {
+            store: jobStore,
+            runner: jobRunner,
+          })
+          if (taken) return taken
           return chat.serveBot(entry.request, entry.url) ?? fallback(entry)
         }),
       )
