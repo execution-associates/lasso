@@ -19,6 +19,7 @@ import type { ClaudeUpdates } from "./claude-updates.ts"
 import { startDurable, type DurableWork, type ShareStep } from "./durable.ts"
 import type { JobWorkService } from "./jobs/workflow.ts"
 import { Gateway } from "./gateway/catalog.ts"
+import type { StdioOptions } from "./gateway/stdio.ts"
 import type { Role } from "./http.ts"
 import { Lease } from "./lease.ts"
 import { type Started, startSettings } from "./server-settings.ts"
@@ -159,6 +160,8 @@ export interface GatewayOptions {
   readonly listeners: () => HttpListenersResource | undefined
   readonly env?: Record<string, string | undefined>
   readonly home?: string
+  /** What stdio upstreams need from the rest of lasso (gateway/stdio.ts). */
+  readonly stdio?: StdioOptions
 }
 
 export function gatewayLive(options: GatewayOptions): Layer.Layer<ModelGateway, Error, Database> {
@@ -170,6 +173,7 @@ export function gatewayLive(options: GatewayOptions): Layer.Layer<ModelGateway, 
       const opened = yield* Effect.tryPromise({
         try: async () => {
           const gateway = await Gateway.open(store, {
+            ...(options.stdio ? { stdio: options.stdio } : {}),
             home: options.home ?? realpathSync(stateDir()),
             origins: () => {
               const hostname = publicHostname(env)
@@ -202,7 +206,11 @@ export function gatewayLive(options: GatewayOptions): Layer.Layer<ModelGateway, 
       })
       yield* Effect.acquireRelease(
         Effect.sync(() => opened.start()),
-        (interval) => Effect.sync(() => clearInterval(interval)),
+        (interval) =>
+          Effect.sync(() => {
+            clearInterval(interval)
+            opened.stop()
+          }),
       )
       return opened
     }),

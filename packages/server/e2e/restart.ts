@@ -1,10 +1,66 @@
 import assert from "node:assert/strict"
+import { join } from "node:path"
 import type { System } from "./system.ts"
 
 // One restart proves both kinds of continuity: a persisted setting must be
 // read back from Postgres, and a running shell must survive outside Lasso.
+// A stdio MCP server lasso runs behind its gateway is a third: lasso's own
+// child, it stops with lasso and starts again from the saved registration.
 export async function run(s: System) {
   const { page, base } = s
+  await s.api("secrets", { name: "STDIO_TOKEN", value: "journey-secret-42" }, "PUT")
+  await s.tool("set_gateway_server", {
+    id: "stdio",
+    name: "Stdio fixture",
+    description: "a fixture",
+    enabled: true,
+    auth: "none",
+    mode: "shared",
+    transport: "stdio",
+    command: process.execPath,
+    args: [join(import.meta.dir, "../test/stdio-server.ts")],
+    env: { PLAIN: "journey" },
+    secrets: ["STDIO_TOKEN"],
+  })
+  // An outside MCP client, as Duet or another agent is: the gateway over HTTP.
+  let rpcId = 0
+  const gatewayTool = async (name: string, args: Record<string, unknown> = {}) => {
+    const response = await fetch(`${base}/gw/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: ++rpcId,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+      signal: AbortSignal.timeout(20000),
+    })
+    const reply = (await response.json()) as {
+      result?: { content: Array<{ text: string }> }
+      error?: { message: string }
+    }
+    const text = reply.result?.content[0]?.text
+    if (text === undefined) throw new Error(`${name}: ${reply.error?.message}`)
+    return text
+  }
+  assert.equal(await gatewayTool("stdio_env", { name: "STDIO_TOKEN" }), "journey-secret-42")
+  assert.equal(await gatewayTool("stdio_env", { name: "PLAIN" }), "journey")
+  const firstPid = Number((await gatewayTool("stdio_pid")).split(" ")[0])
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  assert.ok(alive(firstPid))
+  await page.goto(`${base}/settings/gateway`)
+  await page.waitForFunction(() => {
+    const text = document.body.innerText
+    return text.includes("Stdio fixture") && text.includes("4 tools") && text.includes("stdio")
+  })
   await page.goto(`${base}/settings/server`)
   const field = async (label: string) => {
     const id = await page.waitForFunction(
@@ -89,11 +145,15 @@ export async function run(s: System) {
     if (connections.has(requestId) && response.opcode === 2) replayed = true
   })
   await s.restart()
+  await s.until(async () => !alive(firstPid), "the stdio server to stop with lasso")
   await s.until(async () => replayed, "terminal to reattach without a page reload")
   await screen("ready-41")
   await enter("echo resumed-$((answer+1))")
   await screen("resumed-42")
   await assertAdmission()
+  // The new lasso starts the stdio server again on the first call.
+  assert.equal(await gatewayTool("stdio_env", { name: "STDIO_TOKEN" }), "journey-secret-42")
+  assert.notEqual(Number((await gatewayTool("stdio_pid")).split(" ")[0]), firstPid)
   await session.detach()
   await page.goto(`${base}/settings/server`)
   assert.equal(

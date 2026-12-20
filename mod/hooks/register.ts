@@ -892,7 +892,8 @@ async function onExitPlanMode($: EngineInterface, e: any, next: any) {
 /**
  * A permission prompt, in a session outside lasso's terminals: an ask lasso
  * shows and the terminal answers (lasso cannot type there). In one of lasso's
- * terminals lasso shows the prompt from the terminal's status already. The
+ * terminals the server files the prompt's ask from the terminal's status
+ * (permission-asks.ts), answerable in lasso. The
  * verdict is the engine's and is never changed.
  */
 /**

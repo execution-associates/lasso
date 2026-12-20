@@ -10,6 +10,7 @@ import type {
 } from "@lasso/protocol"
 import { ActionError } from "../actions.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
+import { envName, type StdioOptions } from "./stdio.ts"
 
 export interface GatewayOptions {
   stateDir?: string
@@ -23,6 +24,8 @@ export interface GatewayOptions {
   ttlMs?: number
   /** Names this lasso's state, so a copy of its database never refreshes its OAuth grants. */
   home?: string
+  /** What stdio servers need: Settings › Secrets and herdr-core's machines. */
+  stdio?: StdioOptions
 }
 export type Caller = {
   client?: "Duet"
@@ -257,7 +260,79 @@ export class Registry {
       )
     return dest
   }
+  /** A stdio server's config, checked: a command lasso runs, and nothing an HTTP server has. */
+  private stdio(input: GatewayInput) {
+    const { command, args, env, secrets, cwd, host } = input
+    if (!command?.trim()) throw new ActionError("a stdio server needs a command")
+    if (input.url) throw new ActionError("a stdio server has no url")
+    if (
+      input.auth !== "none" ||
+      input.mode !== "shared" ||
+      input.bearer !== undefined ||
+      input.headers !== undefined ||
+      input.clientSecret !== undefined ||
+      input.clientId ||
+      input.authParams ||
+      input.scopes
+    )
+      throw new ActionError(
+        "a stdio server takes auth none and mode shared: its credentials go in secrets",
+      )
+    for (const [name, value] of Object.entries(env ?? {})) {
+      if (!envName.test(name)) throw new ActionError(`invalid environment variable name ${name}`)
+      if (value.startsWith("op://") || value.startsWith("env:"))
+        throw new ActionError(
+          `${name}: env holds plain values; name a secret from Settings › Secrets in secrets instead`,
+        )
+    }
+    for (const name of secrets ?? [])
+      if (!envName.test(name)) throw new ActionError(`invalid secret name ${name}`)
+    if (cwd && !cwd.startsWith("/")) throw new ActionError("cwd must be an absolute path")
+    if (host !== undefined && !/^[\w.-]+$/.test(host)) throw new ActionError("invalid host")
+    return {
+      transport: "stdio" as const,
+      command: command.trim(),
+      ...(args?.length ? { args: [...args] } : {}),
+      ...(env && Object.keys(env).length ? { env: { ...env } } : {}),
+      ...(secrets?.length ? { secrets: [...new Set(secrets)] } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(host ? { host } : {}),
+    }
+  }
   async save(input: GatewayInput, user: string): Promise<GatewayServer> {
+    if (input.transport === "stdio") {
+      const { id, name, description, enabled } = input
+      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || id === "skills" || !name.trim())
+        throw new ActionError("invalid server id or name")
+      const config = this.stdio(input)
+      const now = Date.now()
+      const s = await this.change(async () => {
+        const old = this.snapshot.servers.find((one) => one.id === id)
+        const s: GatewayServer = {
+          id,
+          name,
+          description,
+          url: "",
+          enabled,
+          auth: "none",
+          mode: "shared",
+          ...config,
+          createdAt: old?.createdAt ?? now,
+          updatedAt: now,
+        }
+        await this.forget(id)
+        await this.db.run(
+          "INSERT INTO gateway_servers (id, config) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET config = excluded.config",
+          id,
+          JSON.stringify(s),
+        )
+        return s
+      })
+      this.invalidate(id)
+      return s
+    }
+    if (input.command || input.args || input.env || input.secrets || input.cwd || input.host)
+      throw new ActionError("command, args, env, secrets, cwd and host are for transport stdio")
     const {
       id,
       name,
@@ -275,6 +350,7 @@ export class Registry {
     } = input
     if (id === "skills" || id === "_local" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || !name.trim())
       throw new ActionError("invalid server id or name")
+    if (!url) throw new ActionError("an HTTP server needs a url")
     const dest = this.upstream(url)
     if (
       (bearer !== undefined && auth !== "bearer") ||

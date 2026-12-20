@@ -831,7 +831,7 @@ export const JobPage = Html.component({
               .key(column.map((one) => one.key).join("|"))
               .class(
                 cx(
-                  "flex flex-col gap-2",
+                  "flex min-w-0 max-w-full flex-col gap-2",
                   column.length > 1 && "rounded-surface border border-dashed border-faint p-2",
                 ),
               )
@@ -852,7 +852,7 @@ export const JobPage = Html.component({
                         .children(
                           node.status !== null && Mark(h, markOfStatus(node.status), false),
                           h.span
-                            .class("truncate-1 text-13 font-medium text-strong")
+                            .class("min-w-0 wrap-anywhere text-13 font-medium text-strong")
                             .children(node.name),
                           kindWord(node.kind) !== "" && Tag(h, kindWord(node.kind)),
                         ),
