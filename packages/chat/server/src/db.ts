@@ -236,6 +236,22 @@ const steps: readonly string[] = [
       WHERE external_id IS NOT NULL;
   `,
   `ALTER TABLE chat_asks ADD COLUMN task_id TEXT;`,
+  // Each channel server's last word with lasso, per (bot, source, pid): its
+  // check-in (a push without an event: what it still holds undelivered) or an
+  // event it pushed. How lasso tells a channel that reaches it from one that
+  // does not (channel-watch.ts).
+  `
+  CREATE TABLE chat_channel_seen (
+    bot_id      TEXT NOT NULL REFERENCES chat_bots(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL,
+    pid         BIGINT NOT NULL DEFAULT 0,
+    beat_at     BIGINT,
+    pushed_at   BIGINT,
+    pending     BIGINT,
+    oldest_ms   BIGINT,
+    PRIMARY KEY (bot_id, source, pid)
+  );
+  `,
 ]
 
 /** Brings chat's tables up to date. Safe on every start. */

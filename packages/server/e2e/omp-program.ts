@@ -99,6 +99,29 @@ await client.connect(
     env: { ...relay.env, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID! },
   }),
 )
+// And its other servers by name, the first entry of a name winning, from
+// .omp/mcp.json, .omp/.mcp.json, then .mcp.json, each with the session's
+// environment under its entry's own.
+const only = flag("--only-mcp")!.split(",")
+const files = [".omp/mcp.json", ".omp/.mcp.json", ".mcp.json"]
+const entries = new Map<
+  string,
+  { command: string; args?: string[]; env?: Record<string, string> }
+>()
+for (const name of files) {
+  const servers =
+    ((await Bun.file(name).exists()) ? await Bun.file(name).json() : {}).mcpServers ?? {}
+  for (const [id, entry] of Object.entries(servers))
+    if (!entries.has(id)) entries.set(id, entry as never)
+}
+for (const id of only) {
+  const entry = entries.get(id)
+  if (id === "lasso-chat" || !entry?.command) continue
+  Bun.spawn([entry.command, ...(entry.args ?? [])], {
+    env: { ...process.env, ...entry.env },
+    stdio: ["ignore", "ignore", "inherit"],
+  })
+}
 client.fallbackNotificationHandler = async ({ method }) => {
   // omp shows a session nothing a channel notifies: one arriving is a bug in lasso.
   if (method === "notifications/claude/channel") throw new Error("a channel notified omp")

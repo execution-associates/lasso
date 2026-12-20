@@ -47,30 +47,67 @@ const strings = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {}
 
+/** One entry of an MCP file as lasso shows it, with nothing secret in it. */
+function serverOf(
+  file: { mcpServers?: Record<string, Record<string, unknown>> } & Record<string, unknown>,
+  name: string,
+  entry: Record<string, unknown>,
+): BotMcpServer {
+  const gateway = gatewayEntry(file, name)
+  const managed = gateway || isManaged(name, entry)
+  const type = typeof entry.type === "string" ? entry.type : entry.command ? "stdio" : "other"
+  const kind = type === "stdio" || type === "http" || type === "sse" ? type : "other"
+  const pairs = (record: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(record).map(([key, value]) => [key, shown(key, value, managed)]),
+    )
+  return {
+    name,
+    kind,
+    command: typeof entry.command === "string" ? entry.command : null,
+    args: Array.isArray(entry.args) ? entry.args.map(String) : [],
+    url: typeof entry.url === "string" ? entry.url : null,
+    env: pairs(strings(entry.env)),
+    headers: pairs(strings(entry.headers)),
+    managed,
+    ...(gateway ? { gateway: true } : {}),
+  }
+}
+
 /** Every server of the bot's `.mcp.json`, with nothing secret in it. */
 export async function listServers(folder: BotFolder): Promise<ReadonlyArray<BotMcpServer>> {
   const file = await readMcpFile(folder)
-  return Object.entries(file.mcpServers ?? {}).map(([name, entry]) => {
-    const gateway = gatewayEntry(file, name)
-    const managed = gateway || isManaged(name, entry)
-    const type = typeof entry.type === "string" ? entry.type : entry.command ? "stdio" : "other"
-    const kind = type === "stdio" || type === "http" || type === "sse" ? type : "other"
-    const pairs = (record: Record<string, unknown>) =>
-      Object.fromEntries(
-        Object.entries(record).map(([key, value]) => [key, shown(key, value, managed)]),
-      )
-    return {
-      name,
-      kind,
-      command: typeof entry.command === "string" ? entry.command : null,
-      args: Array.isArray(entry.args) ? entry.args.map(String) : [],
-      url: typeof entry.url === "string" ? entry.url : null,
-      env: pairs(strings(entry.env)),
-      headers: pairs(strings(entry.headers)),
-      managed,
-      ...(gateway ? { gateway: true } : {}),
+  return Object.entries(file.mcpServers ?? {}).map(([name, entry]) => serverOf(file, name, entry))
+}
+
+/**
+ * The servers the bot's harness starts, as it finds them: Claude Code's are
+ * `.mcp.json`'s; omp reads `.omp/mcp.json` and `.omp/.mcp.json` first, and
+ * the first entry of a name wins, so one there shadows `.mcp.json`'s.
+ */
+export async function listHarnessServers(
+  folder: BotFolder,
+  harness: "claude" | "omp",
+): Promise<ReadonlyArray<BotMcpServer>> {
+  const own = await listServers(folder)
+  if (harness !== "omp") return own
+  const byName = new Map<string, BotMcpServer>()
+  for (const name of [".omp/mcp.json", ".omp/.mcp.json"]) {
+    const text = await folder.read(name).catch(() => undefined)
+    if (text === undefined) continue
+    let file: { mcpServers?: Record<string, Record<string, unknown>> }
+    try {
+      file = JSON.parse(text)
+    } catch {
+      continue
     }
-  })
+    for (const [server, entry] of Object.entries(strings(file.mcpServers))) {
+      if (!byName.has(server))
+        byName.set(server, serverOf(file, server, strings(entry) as Record<string, unknown>))
+    }
+  }
+  for (const one of own) if (!byName.has(one.name)) byName.set(one.name, one)
+  return [...byName.values()]
 }
 
 export interface ServerInput {

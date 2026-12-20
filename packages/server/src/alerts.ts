@@ -12,7 +12,8 @@
 //   gone      no live terminal: the bot is not running
 //   shell     a terminal, but Claude Code reports nothing in it and its channel is silent
 //   deaf      up, but cannot hear its channel (it stopped polling, an event
-//             waits undelivered, a health check fails)
+//             waits undelivered, a health check fails, one of its other
+//             channels cannot reach lasso: channel-watch.ts)
 //   unknown   herdr-core is not connected: down only after 3 × down_after
 //
 // A hold (hold_until) is a deliberate outage: the supervisor does not relaunch
@@ -292,6 +293,10 @@ export interface Signals {
   channelAge: number
   /** A chat event queued or claimed longer than handle_within ago (its id), else 0. */
   queued: number
+  /** The channel server that pushed that event, when one did. */
+  queuedFrom?: string
+  /** Its other channels that cannot reach lasso, each naming the channel (channel-watch.ts). */
+  channels?: ReadonlyArray<string>
   /** Its health checks that failed, with why. */
   checks: ReadonlyArray<string>
   /** Why its last launch failed. */
@@ -330,8 +335,15 @@ export function evalHealth(s: Signals): Health {
         : `its lasso-chat channel last polled ${ago(s.channelAge)} ago`,
     )
   }
-  if (s.queued > 0) deaf.push(`chat event ${s.queued} is still waiting to be delivered`)
+  if (s.queued > 0)
+    deaf.push(
+      s.queuedFrom
+        ? `an event ${s.queuedFrom} pushed (chat event ${s.queued}) is still waiting to be delivered`
+        : `chat event ${s.queued} is still waiting to be delivered`,
+    )
   deaf.push(...s.checks)
+  // A launch's channels are still starting inside its grace: judged after it.
+  if (!s.starting) deaf.push(...(s.channels ?? []))
   if (deaf.length > 0) return { state: "deaf", reason: deaf.join("; ") }
   // Inside the grace, a bot already reporting and hearing is up: only a channel
   // that has not polled yet keeps it starting.
@@ -997,6 +1009,8 @@ export interface AlertDeps {
   launching?: (bot: string) => boolean
   /** When lasso was last asked to start or restart the bot (not the supervisor's own relaunch), epoch ms. */
   askedAt?: (bot: string) => number | undefined
+  /** Its other channels that cannot reach lasso, each naming the channel; never waits. */
+  channelProblems?: (bot: string) => ReadonlyArray<string>
   /** The admin's devices: lasso's own push, by kind. */
   push?: (kind: "bot_down" | "bot_recovered", notice: Notice) => Promise<number>
   now?: () => number
@@ -1497,18 +1511,23 @@ export class Alerts {
     }
   }
 
-  private async queued(bot: string, now: number, within: number): Promise<number> {
+  private async queued(
+    bot: string,
+    now: number,
+    within: number,
+  ): Promise<{ id: number; from?: string }> {
     try {
-      const row = await this.db.get<{ id: number; created_at: string }>(
-        `SELECT e.id, e.created_at FROM chat_bot_events e JOIN chat_bots b ON b.id = e.bot_id
+      const row = await this.db.get<{ id: number; created_at: string; source: string | null }>(
+        `SELECT e.id, e.created_at, e.source FROM chat_bot_events e JOIN chat_bots b ON b.id = e.bot_id
          WHERE b.name = ? AND e.state IN ('queued', 'claimed') ORDER BY e.id LIMIT 1`,
         bot,
       )
-      if (!row) return 0
+      if (!row) return { id: 0 }
       const t = Date.parse(row.created_at)
-      return Number.isNaN(t) || now - t < within ? 0 : row.id
+      if (Number.isNaN(t) || now - t < within) return { id: 0 }
+      return row.source ? { id: row.id, from: row.source } : { id: row.id }
     } catch {
-      return 0
+      return { id: 0 }
     }
   }
 
@@ -1578,8 +1597,11 @@ export class Alerts {
     const seen = await this.chatSeen(r.name)
     if (seen !== null) s.channelAge = Math.max(0, now - seen)
     if (s.terminal) {
-      s.queued = await this.queued(r.name, now, cfg.handleWithin)
+      const queued = await this.queued(r.name, now, cfg.handleWithin)
+      s.queued = queued.id
+      if (queued.from) s.queuedFrom = queued.from
       s.checks = this.checkFailures(r.name, cfg.checks, now)
+      s.channels = this.deps.channelProblems?.(r.name) ?? []
     }
     return s
   }

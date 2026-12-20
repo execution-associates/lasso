@@ -155,10 +155,22 @@ export interface BotEventRow {
 export interface ExternalEvent {
   /** The server it came from, such as `gmail-channel`. */
   source: string
+  /** The pushing process, when it says: how lasso ties it to the bot's server. */
+  pid?: number
   /** The server's own id for it: the same event pushed again is kept once. */
   id: string
   content: string
   meta: Record<string, string>
+}
+/** A channel server's check-in (`POST /hooks/bots/<bot>` with `beat`). */
+export interface ChannelBeat {
+  source: string
+  /** Its process id, 0 when it does not say. */
+  pid: number
+  /** Events it holds that lasso has not taken yet, null when it does not count them. */
+  pending: number | null
+  /** How long the oldest of them has waited, ms; null when none or not counted. */
+  oldest_ms: number | null
 }
 export interface StreamEventRow {
   id: number
@@ -1729,6 +1741,25 @@ export class Store {
    * that loaded the server pushes the same event; the first is kept and the
    * rest are `duplicate`, so it reaches the bot's session once.
    */
+  /**
+   * A channel server checking in: it reached lasso now, and says what it
+   * still holds undelivered, if it counts that. No event; nothing wakes.
+   */
+  async channelBeat(botId: string, beat: ChannelBeat): Promise<void> {
+    await this.db.run(
+      `INSERT INTO chat_channel_seen (bot_id, source, pid, beat_at, pending, oldest_ms)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (bot_id, source, pid) DO UPDATE SET beat_at = excluded.beat_at,
+           pending = excluded.pending, oldest_ms = excluded.oldest_ms`,
+      botId,
+      beat.source,
+      beat.pid,
+      Date.now(),
+      beat.pending,
+      beat.oldest_ms,
+    )
+  }
+
   async pushExternal(botId: string, event: ExternalEvent): Promise<"queued" | "duplicate"> {
     const inserted = (
       await this.db.run(
@@ -1742,6 +1773,15 @@ export class Store {
         this.iso(),
       )
     ).changes
+    // A push is a channel reaching lasso as much as a check-in is.
+    await this.db.run(
+      `INSERT INTO chat_channel_seen (bot_id, source, pid, pushed_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (bot_id, source, pid) DO UPDATE SET pushed_at = excluded.pushed_at`,
+      botId,
+      event.source,
+      event.pid ?? 0,
+      Date.now(),
+    )
     if (inserted === 0) return "duplicate"
     this.wake("bot", botId)
     return "queued"
