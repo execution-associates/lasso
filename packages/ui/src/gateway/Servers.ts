@@ -93,7 +93,11 @@ export const ServerDetails = Html.component({
     const facts = h.dl
       .class("gw-facts text-12")
       .children(
-        fact("URL", s.url),
+        s.transport === "stdio"
+          ? fact("Command", [s.command ?? "", ...(s.args ?? [])].join(" "))
+          : fact("URL", s.url),
+        s.transport === "stdio" && fact("Machine", s.host ?? "This machine"),
+        s.transport === "stdio" && !!s.secrets?.length && fact("Secrets", s.secrets.join(", ")),
         fact("Auth", authLabel(s)),
         s.lastSync === null
           ? fact("Synced", "Never")
@@ -537,7 +541,9 @@ export const Servers = Html.component({
         servers: servers.filter(
           (s) =>
             g.of(s) &&
-            `${s.id} ${s.name} ${s.url} ${statusLabel(s.status)}`.toLowerCase().includes(query),
+            `${s.id} ${s.name} ${s.url} ${s.command ?? ""} ${statusLabel(s.status)}`
+              .toLowerCase()
+              .includes(query),
         ),
       }))
       .filter((g) => g.servers.length)
@@ -593,7 +599,13 @@ export const Servers = Html.component({
               m.busy === id && Spinner(h),
             ),
           h.code.class(wide).children(id),
-          h.span.class(wide).children(URL.parse(server.url)?.host ?? ""),
+          h.span
+            .class(wide)
+            .children(
+              server.transport === "stdio"
+                ? `stdio${server.host ? ` on ${server.host}` : ""}`
+                : (URL.parse(server.url)?.host ?? ""),
+            ),
           h.span.class(wide).children(authShort[server.auth]),
           h.span
             .class(wide, "text-right tabular-nums")

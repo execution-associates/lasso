@@ -3,7 +3,7 @@ import { Html } from "@effect/ui/html"
 import { GatewayInput, GatewayView } from "@lasso/protocol"
 import { Effect, Schema as S } from "effect"
 import { Button } from "../ui/Button.ts"
-import { fieldClass } from "../ui/Field.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { ErrorLine } from "../settings/parts.ts"
 import { saveServer } from "./client.ts"
@@ -18,6 +18,12 @@ const Field = S.Literals([
   "authParams",
   "scopes",
   "bearer",
+  "command",
+  "args",
+  "env",
+  "secrets",
+  "cwd",
+  "host",
 ])
 const Header = S.Struct({ name: S.String, value: S.String })
 const emptyHeader = { name: "", value: "" }
@@ -29,9 +35,46 @@ const Draft = S.Struct({
   bearer: S.String,
   authParams: S.String,
   scopes: S.String,
+  transport: S.Literals(["http", "stdio"]),
+  url: S.String,
+  command: S.String,
+  /** One argument a line. */
+  args: S.String,
+  /** NAME=value a line. */
+  env: S.String,
+  /** Names from Settings › Secrets, separated by spaces or commas. */
+  secrets: S.String,
+  cwd: S.String,
+  host: S.String,
 })
+const lines = (text: string) => text.split("\n").filter((line) => line.trim())
 export function inputOf(d: typeof Draft.Type): GatewayInput {
   const { id, name, description, url, enabled, mode, auth } = d
+  if (d.transport === "stdio") {
+    const args = lines(d.args)
+    const env = Object.fromEntries(
+      lines(d.env).map((line) => {
+        const at = line.indexOf("=")
+        return at < 0 ? [line.trim(), ""] : [line.slice(0, at).trim(), line.slice(at + 1)]
+      }),
+    )
+    const secrets = d.secrets.split(/[\s,]+/).filter(Boolean)
+    return {
+      id: id.trim(),
+      name: name.trim(),
+      description,
+      enabled,
+      mode: "shared",
+      auth: "none",
+      transport: "stdio",
+      command: d.command.trim(),
+      ...(args.length ? { args } : {}),
+      ...(Object.keys(env).length ? { env } : {}),
+      ...(secrets.length ? { secrets } : {}),
+      ...(d.cwd.trim() ? { cwd: d.cwd.trim() } : {}),
+      ...(d.host.trim() ? { host: d.host.trim() } : {}),
+    }
+  }
   const headers = d.headers.filter((h) => h.name.trim() && h.value)
   return {
     id: id.trim(),
@@ -65,6 +108,7 @@ export const FormMessage = UiSchema.TaggedEnum({
   Edited: { field: Field, value: S.String },
   PickedAuth: { auth: Draft.fields.auth },
   PickedMode: { mode: Draft.fields.mode },
+  PickedTransport: { transport: Draft.fields.transport },
   ToggledEnabled: {},
   AddedHeader: {},
   RemovedHeader: { index: S.Number },
@@ -112,6 +156,15 @@ export const ServerForm = Html.component({
         clientSecret: "",
         bearer: "",
         headers: [emptyHeader],
+        transport: s?.transport ?? "http",
+        command: s?.command ?? "",
+        args: (s?.args ?? []).join("\n"),
+        env: Object.entries(s?.env ?? {})
+          .map(([k, v]) => `${k}=${v}`)
+          .join("\n"),
+        secrets: (s?.secrets ?? []).join(" "),
+        cwd: s?.cwd ?? "",
+        host: s?.host ?? "",
       },
       error: "",
       saving: false,
@@ -124,6 +177,13 @@ export const ServerForm = Html.component({
         draft: (d) => ({ ...d, auth, bearer: "", clientSecret: "", headers: [emptyHeader] }),
       }),
     PickedMode: ($, { mode }) => $.evolve({ draft: (d) => ({ ...d, mode }) }),
+    PickedTransport: ($, { transport }) =>
+      $.evolve({
+        draft: (d) =>
+          transport === "stdio"
+            ? { ...d, transport, auth: "none", mode: "shared", bearer: "", clientSecret: "" }
+            : { ...d, transport },
+      }),
     ToggledEnabled: ($) => $.evolve({ draft: (d) => ({ ...d, enabled: !d.enabled }) }),
     AddedHeader: ($) =>
       $.evolve({ draft: (d) => ({ ...d, headers: [...d.headers, emptyHeader] }) }),
@@ -143,8 +203,17 @@ export const ServerForm = Html.component({
         input = inputOf(d)
       if (!$.props.server && $.props.ids.includes(input.id))
         return $.evolve({ error: "That server ID is already in use." })
-      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.id) || !input.name || !input.url)
-        return $.evolve({ error: "Enter a valid ID, name and server URL." })
+      if (
+        !/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.id) ||
+        !input.name ||
+        (d.transport === "stdio" ? !input.command : !input.url)
+      )
+        return $.evolve({
+          error:
+            d.transport === "stdio"
+              ? "Enter a valid ID, name and command."
+              : "Enter a valid ID, name and server URL.",
+        })
       if (d.auth === "headers") {
         const names = d.headers.map((x) => x.name.trim().toLowerCase()).filter(Boolean)
         if (
@@ -182,6 +251,21 @@ export const ServerForm = Html.component({
         hint && Hint(h, hint),
         secret && inlineError,
       )
+    const area = (key: "args" | "env", label: string, hint: string, placeholder: string) =>
+      FormRow(
+        h,
+        { key, label, for: h.id(key) },
+        h.textarea
+          .id(h.id(key))
+          .class(areaClass("max-w-field font-mono"))
+          .attr("rows", "3")
+          .attr("spellcheck", "false")
+          .attr("placeholder", placeholder)
+          .value(d[key])
+          .on("input", ({ value }) => M.Edited({ field: key, value })),
+        Hint(h, hint),
+      )
+    const stdio = d.transport === "stdio"
     const keep =
       s?.auth === d.auth && s.secretSet ? "Set. Leave blank to keep or enter a replacement. " : ""
     return h.form
@@ -202,31 +286,79 @@ export const ServerForm = Html.component({
               ),
               field("name", "Name"),
               field("description", "Description"),
-              field(
-                "url",
-                "Server URL",
-                "Use HTTPS without credentials, query parameters or a fragment.",
-              ),
               FormRow(
                 h,
-                { label: "Authentication", for: h.id("auth") },
+                { label: "Runs as", for: h.id("transport") },
                 h.select
                   .class(fieldClass("max-w-field"))
-                  .id(h.id("auth"))
-                  .value(d.auth)
+                  .id(h.id("transport"))
+                  .value(d.transport)
                   .on("change", ({ value }) =>
-                    M.PickedAuth({ auth: S.decodeUnknownSync(Draft.fields.auth)(value) }),
+                    M.PickedTransport({ transport: value === "stdio" ? "stdio" : "http" }),
                   )
                   .children(
-                    Object.entries({
-                      none: "None",
-                      bearer: "Bearer token",
-                      headers: "Headers",
-                      oauth: "OAuth",
-                    }).map(([key, label]) => h.option.key(key).attr("value", key).children(label)),
+                    h.option.attr("value", "http").children("A URL (HTTP)"),
+                    h.option.attr("value", "stdio").children("A command (stdio)"),
                   ),
               ),
-              d.auth !== "none" &&
+              !stdio &&
+                field(
+                  "url",
+                  "Server URL",
+                  "Use HTTPS without credentials, query parameters or a fragment.",
+                ),
+              stdio &&
+                field(
+                  "command",
+                  "Command",
+                  "The program to run, for example uvx or /usr/bin/python3. Lasso starts it on first use and again if it exits. It writes MCP on stdout and logs on stderr.",
+                ),
+              stdio &&
+                area("args", "Arguments", "One argument a line.", "server.py\n--transport\nstdio"),
+              stdio &&
+                area(
+                  "env",
+                  "Environment",
+                  "NAME=value, one a line. Plain values only: put secrets in Secrets.",
+                  "LOG_LEVEL=info",
+                ),
+              stdio &&
+                field(
+                  "secrets",
+                  "Secrets",
+                  "Names from Settings › Secrets, separated by spaces. Each one reaches the command as the variable of that name.",
+                ),
+              stdio && field("cwd", "Working folder", "An absolute path. Blank: the home folder."),
+              stdio &&
+                field(
+                  "host",
+                  "Machine",
+                  "A machine lasso reaches, to run the command there. Blank: this machine.",
+                ),
+              !stdio &&
+                FormRow(
+                  h,
+                  { label: "Authentication", for: h.id("auth") },
+                  h.select
+                    .class(fieldClass("max-w-field"))
+                    .id(h.id("auth"))
+                    .value(d.auth)
+                    .on("change", ({ value }) =>
+                      M.PickedAuth({ auth: S.decodeUnknownSync(Draft.fields.auth)(value) }),
+                    )
+                    .children(
+                      Object.entries({
+                        none: "None",
+                        bearer: "Bearer token",
+                        headers: "Headers",
+                        oauth: "OAuth",
+                      }).map(([key, label]) =>
+                        h.option.key(key).attr("value", key).children(label),
+                      ),
+                    ),
+                ),
+              !stdio &&
+                d.auth !== "none" &&
                 FormRow(
                   h,
                   { label: "Credentials", for: h.id("mode") },

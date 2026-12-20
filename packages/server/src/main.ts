@@ -1199,7 +1199,23 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
 })
 let listeners: HttpListenersResource | undefined
 const gateway = Context.get(
-  await buildLayer(runtime, gatewayLive({ port, listeners: () => listeners })),
+  await buildLayer(
+    runtime,
+    gatewayLive({
+      port,
+      listeners: () => listeners,
+      stdio: {
+        secrets: (names, by) => agentSecrets.values(names, false, by),
+        machine: async (name) => {
+          const { machines } = await call<{
+            machines: ReadonlyArray<{ name: string; target: string; via?: boolean }>
+          }>("machine.list", {})
+          const one = machines.find((m) => m.name === name)
+          return one && { target: one.target, via: one.via === true }
+        },
+      },
+    }),
+  ),
   ModelGateway,
 )
 // Layer acquisition yields to the event loop. Do not reconcile omp files

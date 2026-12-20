@@ -7,8 +7,12 @@ import { askEvent, askEvents, chooseMenu, installCli, type System } from "./syst
 export async function run(s: System) {
   await installCli(s.home, "agent")
   const { page, base } = s
-  const shown = (text: string) =>
-    page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
+  const shown = (text: string, timeout?: number) =>
+    page.waitForFunction(
+      (needle) => document.body.innerText.includes(needle),
+      timeout ? { timeout } : {},
+      text,
+    )
   async function press(selector: string) {
     await page.waitForSelector(selector, { visible: true })
     await page.focus(selector)
@@ -36,7 +40,9 @@ export async function run(s: System) {
   await press('xpath///button[contains(@class,"creator-kind") and contains(.,"Scratch")]')
   await page.type('textarea[aria-label="Prompt (optional)"]', "Survey the harbor")
   await press('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
-  await shown("Echo Survey the harbor")
+  // The agent's first answer waits on a cold program start in a new terminal,
+  // a second alone but far longer when verify runs every job at once.
+  await shown("Echo Survey the harbor", 60_000)
   const address = new URL(page.url()).pathname.split("/")[2]!
   assert.match(address, /^t[0-9a-z]+$/)
   await send("Report the weather")

@@ -65,7 +65,24 @@ async function* events(res: Response, limit: number) {
   }
 }
 
-export class Client {
+/** What the catalog needs of an upstream, over HTTP (Client) or stdio (StdioClient). */
+export interface Upstream {
+  connect(signal?: AbortSignal): Promise<{ info: Fields }>
+  call(
+    method: string,
+    params: Fields,
+    signal: AbortSignal,
+    extra?: Headers,
+    progress?: Progress,
+    limit?: number,
+  ): Promise<Fields>
+  close(): void
+  rediscover(): void
+  /** Why it last failed, when it can say more than "Upstream unavailable". */
+  problem?(): string | undefined
+}
+
+export class Client implements Upstream {
   private session: Promise<Session> | undefined
   private calls = new Map<Promise<Session>, number>()
   private lifetime = new AbortController()
@@ -250,7 +267,7 @@ export class Client {
       throw e
     }
   }
-  connect(signal: AbortSignal) {
+  connect(signal: AbortSignal = AbortSignal.timeout(20000)) {
     if (!this.session) {
       const opening = this.open(signal)
       this.session = opening

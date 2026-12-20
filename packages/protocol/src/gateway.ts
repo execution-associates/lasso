@@ -11,11 +11,24 @@ const config = {
   clientId: S.optionalKey(S.String),
   authParams: S.optionalKey(S.Record(S.String, S.String)),
   scopes: S.optionalKey(S.Array(S.String)),
+  /** http (the default) reaches url; stdio runs command and speaks MCP on its stdin and stdout. */
+  transport: S.optionalKey(S.Literals(["http", "stdio"])),
+  command: S.optionalKey(S.String),
+  args: S.optionalKey(S.Array(S.String)),
+  /** Plain environment for a stdio server. Secrets go in secrets, never here. */
+  env: S.optionalKey(S.Record(S.String, S.String)),
+  /** Names in Settings › Secrets, each handed to a stdio server as the variable of that name. */
+  secrets: S.optionalKey(S.Array(S.String)),
+  cwd: S.optionalKey(S.String),
+  /** A machine herdr-core reaches (list_hosts) to run a stdio server on; absent runs it here. */
+  host: S.optionalKey(S.String),
 }
 export const GatewayServer = S.Struct({ ...config, createdAt: S.Number, updatedAt: S.Number })
 export type GatewayServer = typeof GatewayServer.Type
 export const GatewayInput = S.Struct({
   ...config,
+  /** A stdio server has none. */
+  url: S.optionalKey(S.String),
   bearer: S.optionalKey(S.String),
   headers: S.optionalKey(S.Record(S.String, S.String)),
   clientSecret: S.optionalKey(S.String),

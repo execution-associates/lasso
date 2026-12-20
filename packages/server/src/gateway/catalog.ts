@@ -1,7 +1,8 @@
 import { Skills } from "./skills.ts"
 import type { Db } from "@lasso/chat-server/pg"
 import type { GatewayAccess, GatewayServer, GatewayView } from "@lasso/protocol"
-import { Client } from "./client.ts"
+import { Client, type Upstream } from "./client.ts"
+import { StdioClient } from "./stdio.ts"
 import {
   Credentials,
   RetryError,
@@ -27,7 +28,7 @@ export interface Catalog {
   resourceTemplates: Fields[]
 }
 interface Entry {
-  client: Client
+  client: Upstream
   data?: Catalog
   error?: unknown
   lastSync: number | null
@@ -35,7 +36,7 @@ interface Entry {
   expires: number
   pending: Promise<Catalog> | undefined
 }
-async function sync(client: Client, signal: AbortSignal): Promise<Catalog> {
+async function sync(client: Upstream, signal: AbortSignal): Promise<Catalog> {
   const { info } = await client.connect(signal)
   const capabilities = object(info.capabilities)
   async function list(key: Collection) {
@@ -175,6 +176,11 @@ export class Gateway {
     tick()
     return setInterval(tick, 10000).unref()
   }
+  /** Ends every upstream session, and every stdio server process with it. */
+  stop() {
+    for (const e of this.cache.values()) e.client.close()
+    this.cache.clear()
+  }
   private clear(id: string, credential?: string) {
     this.enqueue(id)
     for (const [key, e] of this.cache)
@@ -187,10 +193,14 @@ export class Gateway {
     const key = keyOf(s, user)
     let entry = this.cache.get(key)
     if (!entry) {
-      const client = new Client(s, user, this.credentials, () => {
+      const changed = () => {
         const e = this.cache.get(key)
         if (e?.client === client && !e.error) e.expires = 0
-      })
+      }
+      const client: Upstream =
+        s.transport === "stdio"
+          ? new StdioClient(s, this.options.stdio ?? {}, changed)
+          : new Client(s, user, this.credentials, changed)
       entry = { client, failures: 0, expires: 0, lastSync: null, pending: undefined }
       this.cache.set(key, entry)
     }
@@ -227,7 +237,7 @@ export class Gateway {
       status === "error"
         ? e?.error instanceof TransientAuthError
           ? `${e.error instanceof SecretResolutionError ? "Secret unavailable" : e.error instanceof RefreshRefused ? "Sign-in server refused a refresh" : "Sign-in server unavailable"}, retrying at ${new Date(e.expires).toISOString()}`
-          : "Upstream unavailable"
+          : (e?.client.problem?.() ?? "Upstream unavailable")
         : status === "needs_auth"
           ? "Credentials required"
           : status
