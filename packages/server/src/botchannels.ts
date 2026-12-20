@@ -38,6 +38,10 @@ export interface ChildProcess {
   readonly args: string
   /** The LASSO_URL in its environment: where it pushes; null when it has none or it cannot be read. */
   readonly pushUrl: string | null
+  /** The LASSO_BOT of the session it runs under: whose session it is; null when that has none. */
+  readonly session?: string | null
+  /** Its descendants' pids: a server started through a wrapper (uv run, sh -c) checks in as one of them. */
+  readonly descendants?: ReadonlyArray<number>
 }
 
 /** An argument that names a file: a path, not a flag or a URL. */
@@ -179,11 +183,13 @@ if [ -d /proc/self ]; then
   table=$(ps -eo pid=,ppid=,comm=,args= 2>/dev/null)
   for p in $(printf '%s\n' "$table" | awk '$3 == "claude" || $3 == "omp" { print $1 }'); do
     if [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$here" ]; then
+      bot=$(tr '\\0' '\\n' <"/proc/$p/environ" 2>/dev/null | sed -n 's/^LASSO_BOT=//p' | head -n 1)
       for c in $(printf '%s\n' "$table" | awk -v p="$p" '$2 == p { print $1 }'); do
         args=$(printf '%s\n' "$table" | awk -v c="$c" '$1 == c { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print; exit }')
         url=$(tr '\\0' '\\n' <"/proc/$c/environ" 2>/dev/null | sed -n 's/^LASSO_URL=//p' | head -n 1)
+        under=$(printf '%s\n' "$table" | awk -v c="$c" '{ parent[$1] = $2 } END { for (x in parent) { y = x; for (i = 0; i < 16 && y in parent; i++) { y = parent[y]; if (y == c) { printf "%s,", x; break } } } }')
         echo "child $args"
-        echo "proc $c \${url:--} $args"
+        echo "proc $c \${url:--} \${bot:--} \${under:--} $args"
       done
     fi
   done
@@ -206,11 +212,13 @@ export async function probe(folder: BotFolder, files: ReadonlyArray<string>): Pr
     else if (line === "procs") procs = true
     else if (line.startsWith("child ")) children.push(line.slice(6))
     else if (line.startsWith("proc ")) {
-      const [, pid, url, ...rest] = line.split(" ")
+      const [, pid, url, bot, under, ...rest] = line.split(" ")
       processes.push({
         pid: Number(pid),
         args: rest.join(" "),
         pushUrl: url && url !== "-" ? url : null,
+        session: bot && bot !== "-" ? bot : null,
+        descendants: under && under !== "-" ? under.split(",").filter(Boolean).map(Number) : [],
       })
     }
   }

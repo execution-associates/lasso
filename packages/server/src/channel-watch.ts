@@ -33,6 +33,8 @@ export const beatFreshMs = 3 * beatEveryMs
 export const backlogMs = 15 * 60_000
 /** After a launch, what has not happened yet is still on its way for this long. */
 export const settleMs = 180_000
+/** A server that checked in within this long is one that checks in: its silence then counts. */
+export const checksInWithinMs = 24 * 3_600_000
 /** How often a bot's machine is looked at for its health. */
 export const lookEveryMs = 60_000
 
@@ -55,8 +57,14 @@ export interface ChannelVerdict {
 
 export interface ChannelCheck {
   readonly bot: string
-  /** none: no channel of it pushes through lasso; passed: every one landed; checking; failed. */
-  readonly state: "none" | "passed" | "checking" | "failed"
+  /**
+   * none: no channel of it pushes through lasso; passed: every one landed;
+   * checking: one is still starting; failed; unverified: none failed, but
+   * lasso could not see one of them (a remote server, a machine without /proc).
+   */
+  readonly state: "none" | "passed" | "checking" | "failed" | "unverified"
+  /** Why the whole check stands where it does, when no channel says it. */
+  readonly detail?: string
   /** When its session was last launched, epoch ms, or null when unknown. */
   readonly launched_at: number | null
   readonly checked_at: number
@@ -93,8 +101,12 @@ export function judge(input: JudgeInput): ChannelCheck {
   const settling = launched !== null && now - launched < settleMs
   const names = input.launchedChannels.filter((one) => one !== chatServer)
   const base = { bot: input.bot, launched_at: launched, checked_at: now }
-  if (!input.pushing || names.length === 0 || !input.running)
-    return { ...base, state: "none", channels: [] }
+  if (!input.pushing || names.length === 0) return { ...base, state: "none", channels: [] }
+  // A session that is not there delivers nothing: on its way inside a launch's settle, else failed.
+  if (!input.running)
+    return settling
+      ? { ...base, state: "checking", channels: [], detail: "its session has not started yet" }
+      : { ...base, state: "failed", channels: [], detail: "the bot is not running" }
   const byName = new Map(input.servers.map((one) => [one.name, one]))
   const channels = names.map((name): ChannelVerdict => {
     const server = byName.get(name)
@@ -109,7 +121,11 @@ export function judge(input: JudgeInput): ChannelCheck {
         state: "unknown",
         detail: `lasso cannot see the processes on the bot's machine`,
       }
-    const mine = input.processes.filter((one) => runsIn(server, [one.args]))
+    // Only its own session's: another claude or omp run in its folder by hand is not the bot.
+    const own = input.processes.some((one) => one.session === input.bot)
+      ? input.processes.filter((one) => one.session === input.bot)
+      : input.processes
+    const mine = own.filter((one) => runsIn(server, [one.args]))
     if (mine.length === 0)
       return settling
         ? { name, state: "checking", detail: `${name} has not started yet` }
@@ -124,7 +140,8 @@ export function judge(input: JudgeInput): ChannelCheck {
           )
       }
     }
-    const pids = new Set(mine.map((one) => one.pid))
+    // A server started through a wrapper checks in as one of the wrapper's descendants.
+    const pids = new Set(mine.flatMap((one) => [one.pid, ...(one.descendants ?? [])]))
     // Its rows: by its own processes, or by its name since this launch.
     const rows = input.seen.filter(
       (one) =>
@@ -154,15 +171,22 @@ export function judge(input: JudgeInput): ChannelCheck {
         last &&
         last.at - first.at >= backlogMs &&
         last.pending > first.pending &&
-        history.filter((one) => one.at >= first.at).every((one) => one.pending > 0)
+        history
+          .filter((one) => one.at >= first.at)
+          .every(
+            (one, at, kept) =>
+              one.pending > 0 && (at === 0 || one.pending >= kept[at - 1]!.pending),
+          )
       )
         return failed(
           `${name}'s undelivered events grew from ${first.pending} to ${last.pending} over ${minutes(last.at - first.at)}`,
         )
       return { name, state: "ok", detail: `${name} checked in ${minutes(now - lastWord)} ago` }
     }
-    // It checked in before this launch, so it is one that checks in: it should have by now.
-    const before = input.seen.some((one) => one.source === name && one.beat_at !== null)
+    // It checked in lately, so it is one that checks in: it should have by now.
+    const before = input.seen.some(
+      (one) => one.source === name && one.beat_at !== null && now - one.beat_at <= checksInWithinMs,
+    )
     if (before)
       return settling
         ? { name, state: "checking", detail: `${name} has not checked in since it started` }
@@ -179,7 +203,9 @@ export function judge(input: JudgeInput): ChannelCheck {
     ? "failed"
     : channels.some((one) => one.state === "checking")
       ? "checking"
-      : "passed"
+      : channels.some((one) => one.state === "unknown")
+        ? "unverified"
+        : "passed"
   return { ...base, state, channels }
 }
 
@@ -230,9 +256,14 @@ export class ChannelWatch {
     return (last?.channels ?? []).filter((one) => one.state === "failed").map((one) => one.detail)
   }
 
-  /** Looks until every channel landed or one failed, or until `ms` passed; answers the last look. */
+  /**
+   * Looks until every channel landed or one failed, or until `ms` passed;
+   * answers the last look. Its first look starts after it was asked: one
+   * already on its way may have seen the session a restart just ended.
+   */
   async wait(bot: string, ms: number, every = 2000): Promise<ChannelCheck> {
     const until = this.now() + ms
+    await this.running.get(bot)?.catch(() => undefined)
     for (;;) {
       const got = await this.check(bot)
       if (got.state !== "checking" || this.now() >= until) return got
@@ -289,7 +320,7 @@ export class ChannelWatch {
       const pids = new Set(
         (processes ?? [])
           .filter((one) => server && runsIn(server, [one.args]))
-          .map((one) => one.pid),
+          .flatMap((one) => [one.pid, ...(one.descendants ?? [])]),
       )
       const rows = seen.filter(
         (one) =>

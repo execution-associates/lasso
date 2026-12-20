@@ -3128,7 +3128,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "check_bot_channels",
       description:
-        "Whether each channel of a bot reaches lasso: its process runs under the session, pushes to lasso's own address (its LASSO_URL), has checked in or pushed recently (a server that checks in sends its first check-in as it starts: the test event of a restart), and holds no backlog that has waited or grown for 15 minutes. state: passed, checking (a launch's channels still starting), failed (each failing channel says why) or none (no channel of it pushes through lasso). Run it after any restart, harness move or migration of a bot, with wait_seconds, and report the change done only when it passed. A failing channel also makes the bot deaf, which alerts.",
+        "Whether each channel of a bot reaches lasso: its process runs under the session, pushes to lasso's own address (its LASSO_URL), has checked in or pushed recently (a server that checks in sends its first check-in as it starts: the test event of a restart), and holds no backlog that has waited or grown for 15 minutes. state: passed, checking (a launch's channels or its session still starting), failed (each failing channel says why, or `detail` for the bot itself, such as a session that is not running), unverified (none failed, but lasso could not see one: a remote server, or a machine without /proc; not proof the change landed) or none (no channel of it pushes through lasso). Run it after any restart, harness move or migration of a bot, with wait_seconds, and report the change done only when it passed. A failing channel also makes the bot deaf, which alerts.",
       method: "GET",
       path: "bots/:name/channel-check",
       input: S.Struct({

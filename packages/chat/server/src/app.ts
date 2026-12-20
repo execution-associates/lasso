@@ -63,7 +63,6 @@ export function externalEventOf(body: unknown): ExternalEvent | string {
   if (typeof body !== "object" || body === null) return "The body is a JSON object."
   const { content, source, id, meta, pid } = body as Record<string, unknown>
   if (typeof content !== "string" || content === "") return "content is the event's text."
-  if (pid !== undefined && !count(pid)) return "pid is the pushing server's process id."
   if (new TextEncoder().encode(content).byteLength > PUSH_CONTENT_MAX)
     return `content is over ${PUSH_CONTENT_MAX} bytes.`
   if (typeof source !== "string" || !PUSH_SOURCE.test(source))
@@ -83,7 +82,8 @@ export function externalEventOf(body: unknown): ExternalEvent | string {
       kept[key] = value
     }
   }
-  return { content, source, id, meta: kept, ...(pid !== undefined ? { pid } : {}) }
+  // A pid that is not one is left out: it only ties the event to its server, and costs no event.
+  return { content, source, id, meta: kept, ...(count(pid) ? { pid } : {}) }
 }
 const KEEPALIVE_MS = 15_000
 const STREAM_MAX_MS = 55 * 60_000

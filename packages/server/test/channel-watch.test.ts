@@ -146,10 +146,58 @@ test("a backlog that has waited or grown for 15 minutes fails, naming the channe
   expect(judge(input({ backlogs: drained })).state).toBe("passed")
 })
 
-test("a bot that pushes nothing through lasso, or is not running, has nothing to check", () => {
+test("a bot that pushes nothing through lasso has nothing to check; one not running fails", () => {
   expect(judge(input({ pushing: false })).state).toBe("none")
-  expect(judge(input({ running: false })).state).toBe("none")
   expect(judge(input({ launchedChannels: ["lasso-chat"] })).state).toBe("none")
+  // A restart's session that died is no pass.
+  expect(judge(input({ running: false }))).toMatchObject({
+    state: "failed",
+    detail: "the bot is not running",
+  })
+  expect(judge(input({ running: false, launchedAt: now - 5_000 })).state).toBe("checking")
+})
+
+test("what lasso cannot see is unverified, never passed", () => {
+  expect(judge(input({ processes: null })).state).toBe("unverified")
+  const remote = {
+    ...whatsapp,
+    kind: "http" as const,
+    command: null,
+    args: [],
+    url: "https://x/mcp",
+  }
+  expect(judge(input({ servers: [remote, gmail] })).state).toBe("unverified")
+})
+
+test("only the bot's own session counts: a claude run by hand in its folder is not the bot", () => {
+  const handRun = { ...proc(31, whatsapp, null), session: null }
+  const mine = (pid: number, server: BotMcpServer) => ({ ...proc(pid, server), session: "flaco" })
+  expect(judge(input({ processes: [mine(11, whatsapp), mine(12, gmail), handRun] })).state).toBe(
+    "passed",
+  )
+  // Its own server gone, a hand-run copy left: not running.
+  expect(failing(judge(input({ processes: [mine(12, gmail), handRun] })))).toEqual([
+    "whatsapp-channel is not running under the bot's session",
+  ])
+})
+
+test("a server started through a wrapper checks in as its descendant, across a lasso restart", () => {
+  // lasso restarted: it knows no launch time, so only pids tie rows to the server.
+  const wrapped = { ...proc(11, whatsapp), descendants: [44] }
+  const seen = [beat(44, "whatsapp-channel", now - 20_000), beat(12, "gmail-channel", now)]
+  expect(
+    judge(input({ processes: [wrapped, proc(12, gmail)], seen, launchedAt: undefined })).state,
+  ).toBe("passed")
+})
+
+test("a check-in long ago does not make a server one that checks in forever", () => {
+  const ancient = [
+    beat(1, "whatsapp-channel", now - 2 * 86_400_000),
+    beat(12, "gmail-channel", now),
+  ]
+  expect(
+    judge(input({ processes: [proc(21, whatsapp), proc(12, gmail)], seen: ancient })).state,
+  ).toBe("passed")
 })
 
 test("unpinning takes the push keys out of every server and keeps everything else", () => {

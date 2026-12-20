@@ -732,19 +732,26 @@ export class Bots {
           return undefined
         })
         if (pushEnv !== undefined && Object.keys(pushEnv).length === 0) {
-          cannot(`its .mcp.json has no ${chatServer} entry: connect it`)
+          cannot(
+            `lasso has no address for its machine, or its .mcp.json has no ${chatServer} token: connect it`,
+          )
+          pushEnv = undefined
+        }
+        // Only once the session is handed an address of lasso's own: a pinned
+        // one is all its servers would have otherwise.
+        if (pushEnv !== undefined) {
+          // A server entry that pins its own would win over the session's, and
+          // keep pushing where lasso used to be.
+          const unpinned = await this.core.unpinPush?.(spec).catch((error: unknown) => {
+            console.warn(
+              `Bot ${row.name}: could not check its MCP files for pinned push settings: ${error}`,
+            )
+            return []
+          })
+          for (const line of unpinned ?? [])
+            console.warn(`Bot ${row.name}: took a pinned push setting out of ${line}`)
         }
       }
-      // A server entry that pins its own would win over the session's, and
-      // keep pushing where lasso used to be.
-      const unpinned = await this.core.unpinPush?.(spec).catch((error: unknown) => {
-        console.warn(
-          `Bot ${row.name}: could not check its MCP files for pinned push settings: ${error}`,
-        )
-        return []
-      })
-      for (const line of unpinned ?? [])
-        console.warn(`Bot ${row.name}: took a pinned push setting out of ${line}`)
     }
     try {
       const gatewayServers = await this.core.gatewayServers?.(spec)
