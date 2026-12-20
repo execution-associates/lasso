@@ -102,8 +102,11 @@ export const isConflict = (err: unknown): boolean => {
   return typeof code === "string" && CONFLICT.has(code)
 }
 
-/** How many times a transaction Postgres refused is run, in all. */
-const ATTEMPTS = 8
+/**
+ * How many times a transaction Postgres refused is run, in all. A crowd on
+ * one row clears one transaction a round, so a slow machine needs the tail.
+ */
+const ATTEMPTS = 12
 
 /**
  * A Db on a pool of connections to a Postgres server. Transactions are
@@ -164,10 +167,8 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
           return await attempt(fn)
         } catch (err) {
           if (n >= ATTEMPTS || !isConflict(err)) throw err
-          // Apart, so the transactions that met do not meet again: the window
-          // doubles (10 ms, 20 ms, … 640 ms), so a crowd on one row thins out
-          // even when each attempt is slow.
-          await Bun.sleep(Math.random() * 10 * 2 ** (n - 1))
+          // A little apart, so the transactions that met do not meet again.
+          await Bun.sleep(Math.random() * 10 * n)
         }
       }
     },
