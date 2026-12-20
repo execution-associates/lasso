@@ -31,30 +31,19 @@ export async function chooseMenu(page: Page, trigger: string, label: string) {
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {
     if ((await item.evaluate((node) => node.textContent?.trim())) === label) {
-      try {
-        await item.click()
-      } catch (error) {
-        const why = await item.evaluate((node) => {
-          const r = node.getBoundingClientRect()
-          const x = r.left + r.width / 2
-          const y = r.top + r.height / 2
-          const chain = (el: Element | null) => {
-            const out: string[] = []
-            for (let e = el; e; e = e.parentElement)
-              out.push(`${e.tagName.toLowerCase()}.${[...e.classList].join(".")}`)
-            return out.join(" < ")
-          }
-          const at = document.elementFromPoint(x, y)
-          return JSON.stringify({
-            rect: [r.left, r.top, r.width, r.height],
-            at: chain(at),
-            atHtml: at?.outerHTML.slice(0, 400),
-            item: chain(node),
-          })
-        })
-        console.error("DIAG chooseMenu", label, why)
-        throw error
-      }
+      // The kit's menu lets presses through to the page until its first frames
+      // have placed it, so a click that soon lands on what is under it. On a
+      // busy machine those frames come late: wait until the item takes the press.
+      await page.waitForFunction(
+        (node) => {
+          const box = node.getBoundingClientRect()
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+          return hit !== null && node.contains(hit)
+        },
+        {},
+        item,
+      )
+      await item.click()
       return
     }
   }
