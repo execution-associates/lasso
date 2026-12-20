@@ -138,10 +138,39 @@ export async function run(s: System) {
   })
   expect(await status.json()).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
 
-  // The person dismisses a third without answering.
+  // omp's radio labels can include the entire explanation, not just a title.
+  const label = `Use the native workspace. ${"Keep shared mail and calendar together. ".repeat(5)}Include booking.`
+  const headers = { "x-lasso-terminal": address, "content-type": "application/json" }
+  const mine = `${base}/api/agent-asks/mine`
+  const filed = await fetch(mine, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      source: "hook",
+      question: "Which scope?",
+      options: [
+        { id: "o0", label },
+        { id: "o1", label: "Mail only" },
+      ],
+    }),
+  })
+  assert.equal(filed.status, 201)
+  const { ask_id } = (await filed.json()) as { ask_id: string }
+  await press('button.inbox-button[aria-label*="need you"]')
+  await page.waitForSelector(".inbox-slide button::-p-text(Mail only)", { visible: true })
+  await page.waitForSelector(".inbox-slide button::-p-text(Include booking.)", { visible: true })
+  await page.keyboard.press("y")
+  await page.waitForSelector(".inbox-empty")
+  await press(".inbox-close")
+  await askEvent(s.home, ask_id, "answered")
+  const result = await fetch(`${mine}/${ask_id}`, { headers: { "x-lasso-terminal": address } })
+  expect(await result.json()).toMatchObject({ state: "answered", choice: "o0", text: label })
+
+  // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")
   await press('button.inbox-button[aria-label*="need you"]')
-  await press(".inbox-slide button.ask-drop")
+  await page.waitForSelector(".inbox-slide button::-p-text(Alpha)", { visible: true })
+  await page.keyboard.press("x")
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
 

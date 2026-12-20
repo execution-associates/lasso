@@ -148,7 +148,7 @@ async function readForm(html) {
       value: decode(option.value),
       label: option.label?.text || labels.get(option.id)?.text || option.aria || option.value,
     }))
-    if (field.options.some((o) => !o.label || o.label.length > 200)) return
+    if (field.options.some((o) => !o.label || o.label.length > 2000)) return
   }
   return [...fields.values()]
 }
