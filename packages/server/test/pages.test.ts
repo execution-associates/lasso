@@ -118,7 +118,11 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
       },
     },
   })
-  expect(heard.at(-1)?.page).toEqual({ id, title: "report" })
+  expect(heard.at(-1)?.page).toEqual({
+    id,
+    title: "report",
+    openedAt: (await uiState(store)).panes["agent-one"].pages[id].openedAt,
+  })
   // The same file again, from a tab of the agent, titled: the same tab, renamed and shown.
   await open.run({ path: join(dir, "report.html"), terminal: "t2", title: "Weekly report" })
   const pane = (await uiState(store)).panes["agent-one"]
@@ -220,16 +224,19 @@ test("the Library keeps every opened page, newest first, past its tab, until it 
   await store.run("UPDATE kv SET value = ? WHERE key = ?", JSON.stringify(state), "ui_state")
   expect((await listed()).length).toBe(3)
   const idA = pageIdOf(null, a)
+  const firstOpened = state.panes["agent-one"].pages[idA].openedAt
   await reopen!.run({ page: "agent-one", id: idA })
   const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.tabs).toEqual([`p:${idA}`])
   // As open_page left it: its events still go to the terminal that opened it.
   expect(pane.pages[idA]).toMatchObject({ path: a, title: "First", address: "t1" })
-  // Reopened, it is the newest, and keeps who opened it.
-  expect((await listed())[0]).toMatchObject({ id: idA, owner: "Agent one" })
+  // Not a new open: it keeps its time, so another lasso does not catch it up as one.
+  expect(pane.pages[idA].openedAt).toBe(firstOpened)
+  // Reopened, it keeps its place and who opened it.
+  expect((await listed())[1]).toMatchObject({ id: idA, owner: "Agent one" })
 
   await remove!.run({ page: "bot:jess", id: "0123456789ab" })
-  expect((await listed()).map((one) => one.title)).toEqual(["First", "Second"])
+  expect((await listed()).map((one) => one.title)).toEqual(["Second", "First"])
   // Read again, the seeded pane page stays removed.
   expect((await listed()).length).toBe(2)
   await expect(remove!.run({ page: "bot:jess", id: "0123456789ab" })).rejects.toThrow(/no such/)
@@ -248,7 +255,12 @@ test("open_page takes an https address: kept as one tab, told to every page, nev
     address: "t1",
     openedAt: expect.any(Number),
   })
-  expect(heard.at(-1)?.page).toEqual({ id, title: "titan.example.ts.net:5173", url })
+  expect(heard.at(-1)?.page).toEqual({
+    id,
+    title: "titan.example.ts.net:5173",
+    url,
+    openedAt: (await uiState(store)).panes["agent-one"].pages[id].openedAt,
+  })
   // The same address again is the same tab.
   expect(((await open.run({ url, terminal: "t1", title: "App" })) as { tab: string }).tab).toBe(
     answer.tab,
@@ -281,6 +293,10 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
   const token = head.headers.get("lasso-page-token")!
   expect(token).toMatch(/^[0-9a-f]{64}$/)
   expect(await (await get("agent-one", id)).text()).toContain(html)
+  // Opened in a tab of its own, the folder goes on to its token.
+  const opened = await get("agent-one", id, { "sec-fetch-dest": "document" })
+  expect(opened.status).toBe(302)
+  expect(opened.headers.get("location")).toBe(`/api/pages/agent-one/${id}/~${token}/index.html`)
   const site = `http://localhost/api/pages/agent-one/${id}`
   const cross = (suffix: string, method = "GET") =>
     new Request(`${site}${suffix}`, {

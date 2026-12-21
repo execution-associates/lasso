@@ -462,7 +462,7 @@ export const keepOpenedPage = (
   forget?: ForgetPage,
   /** Who opened it, by title, for the Library. */
   owner?: string,
-): Promise<void> =>
+): Promise<number> =>
   store.tx(async () => {
     const now = await readUiState(store)
     const panes = new Map(Object.entries(now.panes ?? {}))
@@ -484,6 +484,7 @@ export const keepOpenedPage = (
     const next = { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) }
     await writeUiState(store, next)
     await forgetClosed(store, now, next, forget)
+    return stamped.openedAt
   })
 
 const themesLimit = 64

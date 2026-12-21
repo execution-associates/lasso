@@ -3484,10 +3484,13 @@ export const App = Html.component({
           : $.set({ ...model, remote: { ...model.remote, [message.address]: message.url } })
       // Lasso's is the one state; the first read seeds an empty one from what this browser kept.
       case "LoadedUiState": {
+        const panes = model.uiStateRead
+          ? catchUpPages(model, message.panes)
+          : keptPanes(message.panes ?? {}, model.panes)
         const empty = Object.keys(message.folded).length === 0 && message.agentOrder === null
         const kept = remembered(agentOrderKey)
         if (!model.uiStateRead && empty && (kept === "grouped" || kept === "priority")) {
-          return $.set({ ...model, uiStateRead: true, agentOrder: kept }).run(
+          return $.set({ ...model, panes, uiStateRead: true, agentOrder: kept }).run(
             SaveUiState.make({ agentOrder: kept }),
           )
         }
@@ -3505,10 +3508,7 @@ export const App = Html.component({
           agentOrder: message.agentOrder ?? "priority",
           agentView: { ...message.agentView, ...saving },
           newAgentView: message.newAgentView ?? "chat",
-          // Each page's pane, read once when the page loads: after that only this
-          // tab's own gestures move it, so another tab or device never shifts it live.
-          // One changed here before the read stays as changed.
-          panes: model.uiStateRead ? model.panes : keptPanes(message.panes ?? {}, model.panes),
+          panes,
         }
         // A bot opened with no tab before the kept state came: now it moves to its kept view.
         return model.route._tag === "Bot"
@@ -3928,6 +3928,12 @@ export const App = Html.component({
         const page = pageOf(owner)
         // A page (open_page) is a tab of its own; a file shows in the Files, on the tree.
         const asked = message.page
+        const openedAt = asked?.openedAt ?? model.now
+        if (
+          asked?.openedAt !== undefined &&
+          openedAt <= (model.panes[page]?.pages?.[asked.id]?.openedAt ?? -1)
+        )
+          return model
         const { next: opened, kept } =
           asked === undefined
             ? showTab(model, page, "files", {
@@ -3939,26 +3945,27 @@ export const App = Html.component({
                   ...model.panes[page]?.pages,
                   [asked.id]:
                     asked.url !== undefined
-                      ? { url: asked.url, title: asked.title, openedAt: model.now }
+                      ? { url: asked.url, title: asked.title, openedAt }
                       : {
                           path: message.path,
                           ...(message.host === null ? {} : { host: message.host }),
                           title: asked.title,
-                          openedAt: model.now,
+                          openedAt,
                         },
                 },
               })
-        const save = savePane(page, kept)
-        const shown =
+        const shown = $.set(
           here !== undefined && here.address === owner.address
-            ? $.set(opened).run(save)
-            : $.set(
-                notice(opened, `${bot ?? titleOf(from ?? owner)} opened ${name}`, {
-                  open: owner.address,
-                }),
-              ).run(save)
-        // A page joins the Library: one open now reads its pages again.
-        return asked === undefined ? shown : shown.run(NoteLibrary.make().pipe(Command.asNoop))
+            ? opened
+            : notice(opened, `${bot ?? titleOf(from ?? owner)} opened ${name}`, {
+                open: owner.address,
+              }),
+        )
+        // open_page already saved the tab. Writing this client's tab list back
+        // could erase another open that has not arrived here yet.
+        return asked === undefined
+          ? shown.run(savePane(page, kept))
+          : shown.run(NoteLibrary.make().pipe(Command.asNoop))
       }
       case "ExchangedDraft": {
         const { id, terminal, action, original, text, cursor, status } = message
@@ -4351,18 +4358,18 @@ export const App = Html.component({
           return $.set(next).run(savePane(stored.page, kept)).run(go(owner))
         }
         // Its tab had closed: lasso puts it back in the pane as it kept it, and
-        // this page shows it now, as open_page's tab.
+        // this page shows it now, as open_page's tab, at the time lasso keeps.
         const { next } = showTab(model, stored.page, tab, {
           pages: {
             ...model.panes[stored.page]?.pages,
             [stored.id]:
               stored.url !== undefined
-                ? { url: stored.url, title: stored.title, openedAt: model.now }
+                ? { url: stored.url, title: stored.title, openedAt: stored.openedAt }
                 : {
                     path: stored.path ?? "",
                     ...(stored.host === undefined ? {} : { host: stored.host }),
                     title: stored.title,
-                    openedAt: model.now,
+                    openedAt: stored.openedAt,
                   },
           },
         })
@@ -6473,6 +6480,34 @@ const keptPanes = (
       { ...(kept[page] === undefined ? {} : read(kept[page])), ...here[page] },
     ]),
   )
+}
+
+/**
+ * Recover opens missed while the Files stream was down, not another device's
+ * layout or tab switches. Closing a tab keeps its page metadata locally, so
+ * a poll in flight cannot bring it back unless the agent opened it again.
+ */
+const catchUpPages = (model: AppModel, kept: Readonly<Record<string, PaneKept>> | undefined) => {
+  let next = model
+  for (const page in kept) {
+    const pane = kept[page]!
+    if (!pane.pages) continue
+    const known = model.panes[page]?.pages
+    let latest: string | undefined
+    for (const id in pane.pages) {
+      const opened = pane.pages[id]!
+      if (opened.openedAt === undefined || opened.openedAt <= (known?.[id]?.openedAt ?? -1))
+        continue
+      const tab = pageTab(id)
+      if (latest === undefined || opened.openedAt >= pane.pages[latest]!.openedAt!) latest = id
+      next = showTab(next, page, tab, {
+        pages: { ...next.panes[page]?.pages, [id]: opened },
+      }).next
+    }
+    if (latest !== undefined && next.panes[page]?.selected !== pageTab(latest))
+      next = withPane(next, page, { selected: pageTab(latest) })
+  }
+  return next.panes
 }
 
 /** What a rename starts from: a shell's nothing (its name is the hint), an agent's its title. */

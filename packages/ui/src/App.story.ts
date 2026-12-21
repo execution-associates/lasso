@@ -862,16 +862,15 @@ describe("the app", () => {
             host: null,
             line: null,
             terminal: "t1",
-            page: { id: "abc123", title: "Report" },
+            page: { id: "abc123", title: "Report", openedAt: 42 },
           }),
         )
         assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:abc123"])
         assert.strictEqual(s.model.panes["t1"]?.selected, "p:abc123")
         assert.deepStrictEqual(s.model.panes["t1"]?.pages, {
-          abc123: { path: "/w/report.html", title: "Report", openedAt: s.model.now },
+          abc123: { path: "/w/report.html", title: "Report", openedAt: 42 },
         })
         assert.strictEqual(s.model.panes["t1"]?.file, undefined)
-        s.resolve(SavePane, Component.noop)
         // It joins the Library, which reads its pages again.
         s.resolve(NoteLibrary, undefined)
         // Its tab closed: nothing is held, nothing ends.
@@ -880,6 +879,43 @@ describe("the app", () => {
         assert.deepStrictEqual(s.model.held, {})
         s.resolve(SavePane, Component.noop)
       }),
+  )
+
+  it.effect("a missed page open reaches a running pane once, even across a close and reopen", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t1"))
+      s.send(AppMessage.OpenedPaneView({ page: "t1", view: "files" }))
+      s.resolve(SavePane, Component.noop)
+      const poll = (openedAt: number) =>
+        s.send(
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: null,
+            panes: {
+              t1: {
+                orientation: "below",
+                tabs: ["p:a", "p:b"],
+                selected: "p:a",
+                pages: {
+                  a: { title: "A", url: "https://example.org/", openedAt },
+                  b: { title: "B", path: "/w/b.html", openedAt: 10 },
+                },
+              },
+            },
+          }),
+        )
+      poll(20)
+      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:a", "p:b"])
+      assert.strictEqual(s.model.panes["t1"]?.selected, "p:a")
+      assert.strictEqual(s.model.panes["t1"]?.orientation, undefined)
+      s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "p:a" })).keepPending(SavePane)
+      poll(20)
+      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:b"])
+      s.resolve(SavePane, Component.noop)
+      poll(30)
+      assert.strictEqual(s.model.panes["t1"]?.selected, "p:a")
+      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:b", "p:a"])
+    }),
   )
 
   it.effect("the Files tab's switch shows what changed, and is kept", () =>

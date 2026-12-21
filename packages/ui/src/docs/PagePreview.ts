@@ -9,7 +9,8 @@
 // loads from where it is, in its own origin. It is let reach a private network
 // only where this browser already allows it, so the Library never brings up
 // Chrome's local network prompt. Nothing loads until the card is on screen.
-// While nothing has loaded, the card's mark shows.
+// While nothing has loaded, the card's mark shows. A shield over the frame
+// (the card's own) takes every touch, so a swipe scrolls the Library.
 
 import { Mount } from "@effect/ui"
 import { Effect, Schema, Stream } from "effect"
@@ -38,7 +39,7 @@ const localNetworkGranted = async (): Promise<boolean> => {
 }
 
 /** Where a file page loads: a folder's through the token its HEAD answer names. Null: it can't be shown. */
-export const pageEntry = async (src: string): Promise<string | null> => {
+const pageEntry = async (src: string): Promise<string | null> => {
   const answer = await fetch(src, { method: "HEAD", cache: "no-store" }).catch(() => undefined)
   if (!answer?.ok) return null
   const token = answer.headers.get("lasso-page-token")
@@ -62,6 +63,9 @@ export const PagePreview = Mount.makeStream(
             )
             made.setAttribute("referrerpolicy", "no-referrer")
             made.setAttribute("tabindex", "-1")
+            // iOS scrolls a frame under a finger even with pointer-events off,
+            // so a swipe down the Library would scroll a card's page instead.
+            made.setAttribute("scrolling", "no")
             made.setAttribute("aria-hidden", "true")
             made.hidden = true
             made.addEventListener("load", () => {
