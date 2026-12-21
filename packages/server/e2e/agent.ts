@@ -350,9 +350,14 @@ export async function run(s: System) {
   }, "review closed in the terminal")
   await shown("Crossing at high tide")
   const transcript = `terminals/${review.address}/transcript`
+  // 201 lines: the final backward page ends just before the approval.
   const latest = await s.api<{ older: string }>(`${transcript}?tail=1`)
-  expect(latest.older).toBeTruthy()
-  const earlier = await s.api<{ records: unknown[] }>(`${transcript}?before=${latest.older}`)
+  const first = await s.api<{ older: string }>(`${transcript}?before=${latest.older}`)
+  const earlier = await s.api<{ records: unknown[]; session: string; cursor: string }>(
+    `${transcript}?before=${first.older}`,
+  )
+  expect(earlier.session).toBe("review")
+  expect(earlier.cursor).toBe(first.older)
   expect(earlier.records).toContainEqual(expect.objectContaining({ type: "user" }))
   const unrelated = await s.api<{ records: unknown[] }>(`${transcript}?before=unrelated:10`)
   expect(unrelated.records).toEqual([])

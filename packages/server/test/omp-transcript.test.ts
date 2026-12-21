@@ -2,7 +2,12 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { ompSessionPath, ompSessionScript, ompToClaude } from "../src/omp-transcript.ts"
+import {
+  ompPlanningId,
+  ompSessionPath,
+  ompSessionScript,
+  ompToClaude,
+} from "../src/omp-transcript.ts"
 import { Transcripts } from "../src/transcript.ts"
 
 // Records shaped as omp 17 writes them (the content is made up).
@@ -13,6 +18,26 @@ const header = {
   timestamp: "2026-11-28T23:08:07Z",
   cwd: "/w",
 }
+test("only a unique completed handoff connects planning history", () => {
+  const path = "local://review.md"
+  const candidate = (id: string, cwd = "/w") =>
+    [
+      id,
+      ...[
+        { ...header, timestamp: "2026-11-28T23:09:01Z" },
+        { data: { approvedPlanFilePath: path } },
+        { ...header, cwd },
+        { mode: "plan", data: { planFilePath: path } },
+        { mode: "none", timestamp: "2026-11-28T23:09:00Z" },
+      ].map((record) => JSON.stringify(record)),
+    ].join("\n")
+  const valid = candidate("original")
+  expect(
+    ompPlanningId([candidate("other", "/elsewhere"), "broken\n{\n\n\n\n", valid].join("\n")),
+  ).toBe("original")
+  expect(ompPlanningId(`${valid}\n${candidate("also-valid")}`)).toBeUndefined()
+})
+
 const user = {
   type: "message",
   id: "u1",

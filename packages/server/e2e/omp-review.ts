@@ -45,6 +45,7 @@ process.stdin.once("data", () => {
     header() +
       '{"type":"mode_change","mode":"none","data":{"approvedPlanFilePath":"local://crossing.md"}}\n' +
       message("developer", "Plan approved. Internal instructions") +
+      '{"type":"custom"}\n'.repeat(197) +
       message("assistant", "Crossing at high tide"),
   )
   process.stdout.write("\x1b]7501;state=idle:app=omp\x1b\\")

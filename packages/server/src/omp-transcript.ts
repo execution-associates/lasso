@@ -46,20 +46,22 @@ export const ompPlanningScript = `
     prev=\${plan%/local/*}
     [ "$prev" != "$root" ] && [ -f "$prev.jsonl" ] && [ ! -L "$prev.jsonl" ] &&
       [ -f "$plan" ] && cmp -s "$plan" "$root/local/$name" || continue
-    printf '%s\\n' "\${prev##*/}"
-    printf '%s\\n' "$header"
-    awk '/^\\{"type":"session"/ { print }
+    id=\${prev##*/}
+    case "$id" in *[!a-zA-Z0-9_-]*) continue;; esac
+    metadata=$(awk '/^\\{"type":"session"/ { session=$0 }
       /^\\{"type":"mode_change"/ { previous=last; last=$0 }
-      END { print previous; print last }' "$prev.jsonl"
+      END { if (session && previous && last) { print session; print previous; print last } }' "$prev.jsonl")
+    [ -n "$metadata" ] && printf '%s\\n' "$id" "$header" "$metadata"
   done
-`
+  exit 0
+  `
 
 export function ompPlanningId(output: string): string | undefined {
   const lines = output.trimEnd().split("\n")
   let found: string | undefined
   for (let i = 0; i < lines.length; i += 6) {
     const id = lines[i]!
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) continue
     try {
       const [current, approval, prior, plan, exit] = lines
         .slice(i + 1, i + 6)
@@ -80,7 +82,8 @@ export function ompPlanningId(output: string): string | undefined {
       if (found) return // Ambiguous handoff: never borrow another agent's history.
       found = id
     } catch {
-      return
+      // An incomplete sibling is not a candidate.
+      continue
     }
   }
   return found

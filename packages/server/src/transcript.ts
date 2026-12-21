@@ -720,10 +720,7 @@ export class Transcripts {
     const at = (line: number) => `${session.id}:${line}`
     if (match && match[1] !== session.id && session.kind === "omp") {
       const prior = await this.ancestor(session, match[1]!)
-      if (prior) {
-        const page = await this.before(prior, before)
-        return { ...page, session: session.id, cursor: at(1) }
-      }
+      if (prior) return this.before(prior, before)
     }
     if (!match || match[1] !== session.id) {
       return { records: [], cursor: at(1), session: session.id, more: false, older: null }
@@ -737,7 +734,7 @@ export class Transcripts {
     // its read early: it is marked elided and the read goes on after it.
     const lines: Array<{ line: number; records: ReadonlyArray<unknown>; size: number }> = []
     let pos = start
-    let approved = false
+    let checkHandoff = false
     while (pos < end) {
       const file =
         read !== undefined && read.first === pos
@@ -746,8 +743,14 @@ export class Transcripts {
       read = undefined
       if (!file) break
       const text = file.text
-      if (start === 1 && session.kind === "omp" && text.includes('"approvedPlanFilePath"'))
-        approved = true
+      // The oldest page can be just the title, with the approval on the
+      // next page. Only rule it out from a complete file.
+      if (
+        start === 1 &&
+        session.kind === "omp" &&
+        (end <= file.lines || text.includes('"approvedPlanFilePath"'))
+      )
+        checkHandoff = true
       const whole = text.lastIndexOf("\n") + 1
       const count = text.slice(0, whole).match(/\n/g)?.length ?? 0
       lines.push(...this.parseLines(session, text.slice(0, Math.max(0, whole - 1)), pos))
@@ -788,7 +791,7 @@ export class Transcripts {
       cursor: at(end),
       session: session.id,
       more: false,
-      older: from > 1 ? at(from) : approved ? await this.planningCursor(session) : null,
+      older: from > 1 ? at(from) : checkHandoff ? await this.planningCursor(session) : null,
     }
   }
 
