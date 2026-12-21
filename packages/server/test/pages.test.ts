@@ -236,7 +236,7 @@ test("the Library keeps every opened page, newest first, past its tab, until it 
   expect((await listed())[1]).toMatchObject({ id: idA, owner: "Agent one" })
 
   await remove!.run({ page: "bot:jess", id: "0123456789ab" })
-  expect((await listed()).map((one) => one.title)).toEqual(["First", "Second"])
+  expect((await listed()).map((one) => one.title)).toEqual(["Second", "First"])
   // Read again, the seeded pane page stays removed.
   expect((await listed()).length).toBe(2)
   await expect(remove!.run({ page: "bot:jess", id: "0123456789ab" })).rejects.toThrow(/no such/)
