@@ -581,8 +581,8 @@ export async function run(s: System) {
   await s.restart()
   const migrated = await s.until(
     async () => {
-      const jobs = await botJobs()
-      return jobs.length === 2 ? jobs : undefined
+      const jobs = (await botJobs()).filter((one) => one.legacy_path !== undefined)
+      return jobs.length === 2 ? jobs.toSorted((x, y) => x.name.localeCompare(y.name)) : undefined
     },
     "the chat jobs moved to Jobs",
     30_000,
@@ -591,6 +591,7 @@ export async function run(s: System) {
     ["chat-hook", "/hooks/jobs/j_chathook", "bot"],
     ["old-tide", "/hooks/bots/echo/old-tide", "owner"],
   ])
+  // Right after the restart: the webhook waits for runs to start, then answers.
   const viaOld = await post(
     `${s.bots}/hooks/bots/echo/old-tide?key=lasso8-tide-key-0001`,
     '"rising"',

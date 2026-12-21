@@ -156,7 +156,19 @@ interface Part {
 }
 
 export class JobRunner implements JobWorkService {
-  control: RunControl | undefined
+  private controlled: RunControl | undefined
+  /** Those waiting for DBOS to start (`ready`). */
+  private readonly waiting = new Set<() => void>()
+  /** DBOS's runs, once it has started: set when it starts, and runs start from then. */
+  get control(): RunControl | undefined {
+    return this.controlled
+  }
+  set control(control: RunControl | undefined) {
+    this.controlled = control
+    if (control === undefined) return
+    for (const wake of this.waiting) wake()
+    this.waiting.clear()
+  }
   /** Parts going, by their token's hash. */
   private readonly parts = new Map<string, Part>()
   /** Each run's part going now, by its process group, for cancel. */
@@ -167,6 +179,27 @@ export class JobRunner implements JobWorkService {
   constructor(private readonly deps: RunnerDeps) {}
 
   // ---- starting runs -------------------------------------------------------
+
+  /**
+   * Whether runs can start, waiting up to `ms` for DBOS to start: a lasso
+   * just started takes webhooks before it is up.
+   */
+  async ready(ms: number): Promise<boolean> {
+    if (this.controlled) return true
+    let wake = () => {}
+    const woken = new Promise<void>((resolve) => {
+      wake = resolve
+      this.waiting.add(resolve)
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms)
+    })
+    await Promise.race([woken, late])
+    clearTimeout(timer)
+    this.waiting.delete(wake)
+    return this.controlled !== undefined
+  }
 
   /**
    * Starts a run of a job now: by hand, a schedule, a webhook, an event or

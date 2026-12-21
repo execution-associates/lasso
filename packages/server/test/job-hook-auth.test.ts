@@ -1,8 +1,17 @@
 // A job webhook's signature checks (jobs/hook.ts), against the vectors the
-// Standard Webhooks spec and GitHub's docs publish. The journey (e2e/jobs.ts)
-// covers the requests themselves.
+// Standard Webhooks spec and GitHub's docs publish, its limit, and how long it
+// waits for a lasso still starting. The journeys (e2e/jobs.ts, e2e/bot.ts)
+// cover the requests themselves, one sent right after a restart among them.
 import { expect, test } from "bun:test"
-import { HookLimiter, signedHeaders, verifyGithub, verifyStandard } from "../src/jobs/hook.ts"
+import {
+  HookLimiter,
+  type HookDeps,
+  serveBotJobHook,
+  signedHeaders,
+  verifyGithub,
+  verifyStandard,
+} from "../src/jobs/hook.ts"
+import { JobRunner } from "../src/jobs/runner.ts"
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 
@@ -79,4 +88,35 @@ test("a trigger's limit lets its burst through, then one a second, each trigger 
   now += 1000
   expect(limiter.take("a")).toBe(0)
   expect(limiter.take("a")).toBe(1)
+})
+
+test("a webhook on a lasso still starting waits for its runs to start, and past its bound answers 503", async () => {
+  const runner = new JobRunner({} as never)
+  // Started while it waits: it goes on at once.
+  const waited = runner.ready(5_000)
+  const at = Date.now()
+  runner.control = {} as never
+  expect(await waited).toBe(true)
+  expect(Date.now() - at).toBeLessThan(1_000)
+  expect(await runner.ready(0)).toBe(true)
+
+  const down = new JobRunner({} as never)
+  const trigger = { id: "trg_x", job_id: "job_x" }
+  const deps = {
+    store: { botWebhook: async () => trigger },
+    runner: down,
+    limiter: new HookLimiter(),
+    readyMs: 50,
+  } as unknown as HookDeps
+  const answer = await serveBotJobHook(
+    new Request("http://lasso/hooks/bots/echo/tide", {
+      method: "POST",
+      headers: { authorization: "Bearer k" },
+      body: "{}",
+    }),
+    new URL("http://lasso/hooks/bots/echo/tide"),
+    deps,
+  )
+  expect(answer?.status).toBe(503)
+  expect(answer?.headers.get("retry-after")).toBe("30")
 })

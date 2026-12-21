@@ -90,7 +90,7 @@ describe("JobsFace", () => {
       s.expect(table)
         .toHaveText(/call-dana.*Once.*Once, Thu,? 3 Dec,? 09:00.*next Thu,? 3 Dec,? 09:00/s)
         .expect(table)
-        .toHaveText(/reminded.*Once, Sun,? 29 Nov,? 09:00.*Done.*queued.*2 h ago/s)
+        .toHaveText(/reminded.*Once, Sun,? 29 Nov,? 09:00.*Done.*Handed over.*2 h ago/s)
         .click(button("Edit reminded"))
         .childEmit(
           JobForm,
@@ -117,7 +117,11 @@ describe("JobsFace", () => {
     Effect.gen(function* () {
       const s = yield* scene([job("morning")])
       s.fire(HtmlLocator.role("switch", { name: "morning on" }), "change", { checked: false })
-      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "morning", enabled: false })
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        bot: "stub",
+        id: "morning",
+        enabled: false,
+      })
       s.resolve(
         SetJobEnabled,
         JobsFaceMessage.SucceededChangeJob({ job: job("morning", { enabled: false }) }),
@@ -137,7 +141,7 @@ describe("JobsFace", () => {
       s.click(button("Delete morning")).expectNone()
       s.click(button("Keep")).expectNone()
       s.click(button("Delete morning")).click(button("Delete")).expectExact(DeleteJob)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "morning" })
+      assert.deepStrictEqual(s.pending[0]?.command.args, { bot: "stub", id: "morning" })
       s.resolve(DeleteJob, JobsFaceMessage.SucceededDeleteJob({ id: "morning" }))
         .emitted(JobsFaceEvents.Noticed({ text: "Deleted job morning." }))
         .expect(table)

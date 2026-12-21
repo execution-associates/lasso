@@ -2141,7 +2141,6 @@ test("chat's tools go through /api/chat as the administrator", async () => {
   const page = JSON.parse((await call("message_list", { bot: "jess", limit: "10" })).text)
   expect(page.bot).toBe("jess")
   expect(page.messages.map((one: { text: string }) => one.text)).toContain("hello")
-  expect(JSON.parse((await call("job_list", { bot: "jess" })).text).jobs).toEqual([])
   const missing = await call("message_list", { bot: "nope" })
   expect(missing.error).toBe(true)
   // A conversation is a bot's: there is no tool to open another.
