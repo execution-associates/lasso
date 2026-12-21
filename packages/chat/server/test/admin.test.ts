@@ -314,12 +314,6 @@ describe("provisioning a bot without the CLI", () => {
     })
     await h.call(device.token, "POST", "/v1/bots/other/messages", { text: "hi other" })
     await h.call(jess.token, "POST", "/bot/v1/ask", { question: "Yes?" })
-    await h.call(jess.token, "POST", "/bot/v1/job_create", {
-      name: "j",
-      message: "m",
-      cron: "0 8 * * *",
-      time_zone: "UTC",
-    })
     const files = join(h.dir, "chat-data", "attachments")
     expect(readdirSync(files)).toEqual([file])
 
@@ -330,12 +324,9 @@ describe("provisioning a bot without the CLI", () => {
     expect(existsSync(join(files, file))).toBe(false)
     const count = async (table: string) =>
       ((await h.store.db.get(`SELECT COUNT(*) AS n FROM chat_${table}`)) as { n: number }).n
-    expect([
-      await count("jobs"),
-      await count("asks"),
-      await count("attachments"),
-      await count("bot_tokens"),
-    ]).toEqual([0, 0, 0, 1])
+    expect([await count("asks"), await count("attachments"), await count("bot_tokens")]).toEqual([
+      0, 0, 1,
+    ])
     expect(await count("bot_events")).toBe(1)
 
     // The other bot, the person and their device are as they were.

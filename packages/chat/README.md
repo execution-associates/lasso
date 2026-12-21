@@ -1,8 +1,8 @@
 # chat, inside lasso
 
 Chat gives a long-running Claude Code agent (a bot) an inbox and one
-conversation with each person: people, grants, devices, conversations, messages, asks, jobs and
-watches, attachments, Web Push, and the way into a bot's session: lasso
+conversation with each person: people, grants, devices, conversations, messages, asks, the
+delivery of its jobs and watches, attachments, Web Push, and the way into a bot's session: lasso
 types each event into the bot's terminal, and the bot answers with chat's
 tools over MCP. It runs inside lasso's server (`packages/server/src/chat.ts`): one
 process, lasso's own database, lasso's own listeners. This file is its
@@ -18,8 +18,7 @@ architecture and the rules its code keeps.
   `chat_settings`, found as the one person who owns bots (or named by
   Settings › Server's Administrator in chat, `LASSO_ADMIN_PERSON`, when several do), else made. Lasso calls in on a device
   of theirs labelled `lasso` (`lasso_admin_device`), whose token nobody holds.
-- What a bot reaches with its own token (`/bot/v1`,
-  `/hooks/jobs/<id>`, `/hooks/bots/<bot>`, and `/mcp` when the bearer is a bot token) is served on
+- What a bot reaches with its own token (`/bot/v1`, `/hooks/bots/<bot>`, and `/mcp` when the bearer is a bot token) is served on
   lasso's local listener and on its bots listener (`LASSO_LISTEN_BOTS`), the
   only port forwarded into a bot's sandbox, which serves nothing else. `/mcp`
   with any other credential is lasso's own agent tools.
@@ -72,8 +71,10 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   - `ids.ts`: ids, tokens, hashing, text cleaning.
   - `store.ts` (`Store`): people, bots, grants, devices, conversations, messages,
     delivery to the bot, asks, tool-use approvals, the push outbox, locks.
-  - `jobs.ts` (`Jobs`, `store.jobs`), `cron.ts` (the five-field parser and next
-    fire), `tz.ts` (wall clocks in IANA zones, from `Intl`).
+  - `jobs.ts` (`Jobs`, `store.jobs`): the bot's `job_*` tools over lasso's
+    Jobs (its `backend`), and the queue that hands a firing to the bot.
+    `cron.ts` (the five-field parser and next fire), `tz.ts` (wall clocks in
+    IANA zones, from `Intl`).
   - `files.ts` (`Files`, `store.files`): attachments, `sniff`, `safeName`.
   - `push.ts` (`Notifier`, `WebPush`, `encryptPush`): Web Push on WebCrypto.
   - `runner.ts` (`Runner`): the loops, under a lock in the database.
@@ -125,12 +126,13 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   mailto: or https:, which the option opens as it answers), `allow_other`, `why`, a
   `category` (`money`, `people`, `other`, and Chat's own `permission`), an
   optional deadline, and a resolution the bot records.
-- A **job** (`j_…`) is a bot's: a name, a prompt, a cron expression, an IANA
-  time zone, `enabled`, `next_run`, and optionally a webhook key (`pwh_…`,
-  stored as its hash). With a `command` it is a **watch**: the prompt is
-  optional, and it has `timeout_seconds`, the one run it may have at a time
-  (`run_id`, `run_state` `queued` or `running`), `fail_streak`, and what its
-  last run did (`last_status`, `last_exit`, `last_ms`).
+- A bot's **job** is one of lasso's Jobs whose spec names the bot (`spec.bot`,
+  lasso's `jobs/bot-target.ts`), owned by the bot: a name, a prompt, a cron
+  expression in an IANA time zone or a one-off's `once_at`, and its triggers
+  (a schedule, webhooks). With a `command` it is a **watch**: the prompt is
+  optional, and it has `timeout_seconds`. Every firing is a run of that Job,
+  with its log, status and alerts; Chat keeps no job of its own, only the
+  event that hands a firing to the bot.
 - An **attachment** (`att_…`) is a file: a person's upload until a message of
   theirs takes it, or a bot's for one conversation until its reply takes it. Its
   bytes are in `<data dir>/attachments/<id>`.
@@ -202,9 +204,8 @@ new events, and skips events about a bot the person no longer holds. It sends
 `: keepalive` every 15 s and ends after 55 minutes with `closed`.
 
 **The runner** (`runner.ts`) ticks every 5 s: it expires asks past their
-deadline, tells bots of drops past the undo window, fires due jobs (a watch's as a run for lasso to carry out), drops job
-events and queued runs of bots that went away, counts a run never
-reported on as lost, sweeps uploads nobody used within a day,
+deadline, tells bots of drops past the undo window, drops job
+events of bots that went away, sweeps uploads nobody used within a day,
 announces bots lasso no longer reaches, flushes the push outbox, and about once
 an hour prunes (`Store.prune`) the stream log, closed asks, events the bot took
 or never will and pushes that went out, older than `retentionMs` (30 days; 0
@@ -274,41 +275,29 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   and nothing in `cron.ts` or `tz.ts` assumes UTC. Quiet hours need the
   person's zone the same way. On a zone's wall clock a skipped time does not
   fire and a repeated one fires once (`nextFire`).
-- **One process runs the loops.** Only the holder of the `runner` lock fires
-  jobs; a job is also claimed by the conditional update that moves its
-  `next_run`, in the same transaction as the firing (`Jobs.carryOut`), so a
-  firing is done whole or not at all. A time found more than ten minutes late
-  is skipped (`missed`).
-- **A firing goes through `Jobs.dispatch`, under a key that names it**
-  (`job-<id>-<next_run>` for a due time). By itself Chat carries it out at
-  once; lasso runs it as a durable workflow (`packages/server/src/durable.ts`)
-  and sets `Jobs.watcher`, which then sees each watch run to its end in place
-  of `sweepRuns`.
+- **Lasso's Jobs fire a bot's jobs.** Its clock fires a schedule once however
+  many lassos look, Run now and webhooks start runs, and each run calls
+  `ctx.botJob()`, which hands the firing to Chat (`Jobs.queue` for a prompt,
+  `Jobs.watched` for a watch's result). A firing for a bot lasso has not
+  reached within `jobOfflineMs` is refused, and its run fails as
+  `dropped_offline`; a one-off waits for its bot through its hour's grace.
 - **A job's firings merge and do not pile up.** A firing joins the job's
-  `queued` event (`count` goes up); one already handed to the bot is left
-  alone. A firing for a bot lasso has not reached within `jobOfflineMs`
-  is refused (`bot_offline`, `last_status: dropped_offline`), and the runner
-  drops a job event still waiting for such a bot.
-- **Chat schedules a watch; lasso runs it where the bot runs.** A due watch
-  gets a run (`queueRun`); the bot's pump claims it (`claimRun`) and hands it
-  to `BotPlace.runWatch`, never to the session: lasso has herdr-core run the
-  command in the bot's folder on the bot's machine (`machine.exec`), and the
-  result is settled by `Jobs.report`, for the bot whose run it is, once. Chat
-  itself never executes a command, and a bot lasso does not reach is handed
-  no run.
-- **A watch has one run at a time.** While `run_state` is set, a due time or
-  a run-now is refused (`run_in_progress`). A queued run is dropped when the
-  bot has been away for `jobOfflineMs`; a run taken and not reported
-  within its timeout plus a minute is settled as `lost`, a failure
-  (`sweepRuns`, or the watcher's `runDeadline` and `endRun`).
-- **What a watch says is decided in `settle`.** Exit 0 with no output delivers
-  nothing. Output is appended to the job's one `queued` event under a per-run
-  header, never over what waits there (at most 20 runs and 128 KiB; past that
-  the oldest go and the event says how many). A failure (non-zero exit,
-  timeout, lost) is delivered at the 1st, 2nd, 4th, 8th… in a row
-  (`fail_streak`), and the first success after one delivers a recovery notice.
-  The output is cleaned, sits in a fence with a random nonce under Chat's
-  own headers, and passes `neutralizeBody`; `meta` says `watch="true"`.
+  `queued` event (`count` goes up, a run id is taken once); one already
+  handed to the bot is left alone. The runner drops a job event still
+  waiting for a bot that went away.
+- **Lasso runs a watch where the bot runs.** A watch's run hands its command
+  to `BotPlace.runWatch`, never to the session: lasso has herdr-core run it
+  in the bot's folder on the bot's machine (`machine.exec`). Chat itself never
+  executes a command. A watch has one run at a time (the Job's one at a time).
+- **What a watch says is decided in `Jobs.watched`.** Exit 0 with no output
+  delivers nothing. Output is appended to the job's one `queued` event under a
+  per-run header, never over what waits there (at most 20 runs and 128 KiB;
+  past that the oldest go and the event says how many). A failure (non-zero
+  exit, timeout) is delivered at the 1st, 2nd, 4th, 8th… in a row (the streak
+  each run keeps in its output), and the first success after one delivers a
+  recovery notice. The output is cleaned, sits in a fence with a random nonce
+  under Chat's own headers, and passes `neutralizeBody`; `meta` says
+  `watch="true"`.
 - **A watch's command gets a minimal environment and a bounded life.** `sh -c`
   in the bot's folder, stdin `/dev/null`, stderr with stdout, under `env -i`
   with `PATH` (a default when the machine's shell has none), `HOME`, `LANG`,
@@ -317,13 +306,16 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   ends it and everything it started at its timeout (TERM, then KILL), held
   to 600 s; a timeout reports exit 124. Output is cut at 64 KiB with a
   marker.
-- **A bot touches only its own jobs.** `job_*` take the bot from its token; a
-  job is looked up by `bot_id` and id or name. A bot cannot read a webhook key.
-- **A webhook's body is data.** `/hooks/jobs/<id>` is authenticated by the
-  job's own key alone (`pwh_…`, stored as SHA-256); a wrong key, an unknown job
-  and a webhook that is off are one `401`. The body follows the job's prompt
-  inside a fence with a random nonce, under a line that says it is not from
-  Chat or the owner, and passes `neutralizeBody`.
+- **A bot touches only its own jobs.** `job_*` take the bot from its token and
+  see only the Jobs owned by it. A bot cannot read a webhook key.
+- **A webhook's body is data.** A bot job's webhooks are its Job's triggers
+  (lasso's `jobs/hook.ts`), each answering `202 {run_id}`. Addresses made by
+  Chat keep working, bearer only: `/hooks/jobs/<j_id>` with its `pwh_…` key
+  and `/hooks/bots/<bot>/<job>` (bearer or `?key=`), each kept as a SHA-256
+  hash. The body is saved in the bot's inbox (`webhook.md` under the run's
+  id), and the event's line is `[webhook <job> <run_id> …]`; what it carries
+  follows the job's prompt inside a fence with a random nonce, under a line
+  that says it is not from Chat or the owner, and passes `neutralizeBody`.
 - **Tool-use approvals are opt-in per bot and the owner's alone.** When
   herdr-core reports the bot's terminal blocked on a permission dialog,
   lasso (`bot-permissions.ts`) files it once, under a request id hashed from

@@ -18,14 +18,10 @@ import {
   AdminGrant,
   AdminUpdateBot,
   AnswerAskRequest,
-  CreateJobRequest,
-  ImportWebhookRequest,
   Limits,
-  PreviewRequest,
   PushSubscribeRequest,
   SendMessageRequest,
   UpdateBotRequest,
-  UpdateJobRequest,
   UpdateSettingsRequest,
 } from "@lasso/chat-protocol"
 import type { Schema } from "effect"
@@ -148,141 +144,6 @@ export const personActions: readonly Action<PersonContext>[] = [
     run: async ({ store, auth }, call) => ({
       bot: await store.updateBot(auth.personId, p(call, "bot"), as(UpdateBotRequest, call)),
     }),
-  }),
-  person({
-    name: "job_list",
-    description:
-      "A bot's jobs and watches, for its owner. A one-off has once_at (its instant) and done once it has fired.",
-    method: "GET",
-    path: "bots/:bot/jobs",
-    run: async ({ store, auth }, call) => {
-      const owned = await store.ownedBot(auth.personId, p(call, "bot"))
-      return { jobs: await store.jobs.list(owned.id) }
-    },
-  }),
-  person({
-    name: "job_create",
-    description:
-      "Make a job (a prompt on a cron schedule, or once at once_at) or, with a command, a watch, for a bot the caller owns.",
-    method: "POST",
-    path: "bots/:bot/jobs",
-    input: CreateJobRequest,
-    status: 201,
-    run: async ({ store, auth }, call) => {
-      const owned = await store.ownedBot(auth.personId, p(call, "bot"))
-      return { job: await store.jobs.create(owned.id, as(CreateJobRequest, call), "owner") }
-    },
-  }),
-  person({
-    name: "bot_job_preview",
-    description:
-      "The next fire times of a schedule not saved yet (a cron, or a one-off's once_at), for a bot the caller owns.",
-    method: "POST",
-    path: "bots/:bot/jobs/preview",
-    input: PreviewRequest,
-    run: async ({ store, auth }, call) => {
-      await store.ownedBot(auth.personId, p(call, "bot"))
-      const r = as(PreviewRequest, call)
-      return store.jobs.preview(r.cron, r.time_zone, r.count, r.once_at)
-    },
-  }),
-  person({
-    name: "schedule_preview",
-    description: "The next fire times of a schedule not saved yet: a cron, or a one-off's once_at.",
-    method: "POST",
-    path: "jobs/preview",
-    input: PreviewRequest,
-    run: async ({ store }, call) => {
-      const r = as(PreviewRequest, call)
-      return store.jobs.preview(r.cron, r.time_zone, r.count, r.once_at)
-    },
-  }),
-  person({
-    name: "job_get",
-    description: "One job of a bot the caller owns.",
-    method: "GET",
-    path: "jobs/:job",
-    run: async ({ store, auth }, call) => ({
-      job: (await store.jobs.owned(auth.personId, p(call, "job"))).job,
-    }),
-  }),
-  person({
-    name: "job_update",
-    description:
-      "Change a job: its prompt, schedule (cron, or once_at for a one-off; setting one clears the other), zone, command or whether it is on.",
-    method: "PATCH",
-    path: "jobs/:job",
-    input: UpdateJobRequest,
-    run: async ({ store, auth }, call) => {
-      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
-      return { job: await store.jobs.update(botId, job.id, as(UpdateJobRequest, call)) }
-    },
-  }),
-  person({
-    name: "job_delete",
-    description: "Delete a job.",
-    method: "DELETE",
-    path: "jobs/:job",
-    run: async ({ store, auth }, call) => {
-      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
-      await store.jobs.delete(botId, job.id)
-      return { deleted: true }
-    },
-  }),
-  person({
-    name: "job_run",
-    description: "Fire a job now.",
-    method: "POST",
-    path: "jobs/:job/run",
-    status: 202,
-    run: async ({ store, auth }, call) => {
-      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
-      return await store.jobs.runNow(botId, job.id)
-    },
-  }),
-  person({
-    name: "job_preview",
-    description: "A job's next fire times, as instants.",
-    method: "GET",
-    path: "jobs/:job/preview",
-    query: ["count"],
-    run: async ({ store, auth }, call) => {
-      const { job } = await store.jobs.owned(auth.personId, p(call, "job"))
-      return store.jobs.previewJob(job, count(call.query, "count", Limits.previewMax))
-    },
-  }),
-  person({
-    name: "job_webhook_enable",
-    description: "Turn a job's webhook on, or replace its key; the key is in this answer only.",
-    method: "POST",
-    path: "jobs/:job/webhook",
-    run: async ({ store, auth }, call) => {
-      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
-      return await store.jobs.enableWebhook(botId, job.id)
-    },
-  }),
-  person({
-    name: "job_webhook_import",
-    description:
-      "Move a webhook from lasso 8: the job answers its old address (/hooks/bots/<bot>/<job>) with the key its callers already send, so they change nothing.",
-    method: "PUT",
-    path: "jobs/:job/webhook/import",
-    input: ImportWebhookRequest,
-    run: async ({ store, auth }, call) => {
-      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
-      const body = call.input as ImportWebhookRequest
-      return { job: await store.jobs.importWebhook(botId, job.id, body.path, body.key) }
-    },
-  }),
-  person({
-    name: "job_webhook_disable",
-    description: "Turn a job's webhook off.",
-    method: "DELETE",
-    path: "jobs/:job/webhook",
-    run: async ({ store, auth }, call) => {
-      const { botId, job } = await store.jobs.owned(auth.personId, p(call, "job"))
-      return { job: await store.jobs.disableWebhook(botId, job.id) }
-    },
   }),
   person({
     name: "attachment_delete",
@@ -522,66 +383,6 @@ export const adminActions: readonly Action<AdminContext>[] = [
     method: "POST",
     path: "bots/:bot/token",
     run: async ({ store }, call) => await store.rotateBotToken(p(call, "bot")),
-  }),
-  admin({
-    name: "bot_job_list",
-    description:
-      'A bot\'s jobs, watches included. A one-off has once_at (its instant, cron "") and done: true once it has fired or was missed.',
-    method: "GET",
-    path: "bots/:bot/jobs",
-    run: async ({ store }, call) => ({
-      jobs: await store.jobs.list((await store.botByName(p(call, "bot"))).id),
-    }),
-  }),
-  admin({
-    name: "bot_job_create",
-    description:
-      "Make a job or a watch for a bot: on a cron, or once at once_at (a one-off, fired once and then kept as done).",
-    method: "POST",
-    path: "bots/:bot/jobs",
-    input: CreateJobRequest,
-    status: 201,
-    run: async ({ store }, call) => ({
-      job: await store.jobs.create(
-        (await store.botByName(p(call, "bot"))).id,
-        as(CreateJobRequest, call),
-        "owner",
-      ),
-    }),
-  }),
-  admin({
-    name: "bot_job_update",
-    description:
-      "Change a bot's job, named by id or name. Setting cron clears once_at and the other way round.",
-    method: "PATCH",
-    path: "bots/:bot/jobs/:job",
-    input: UpdateJobRequest,
-    run: async ({ store }, call) => ({
-      job: await store.jobs.update(
-        (await store.botByName(p(call, "bot"))).id,
-        p(call, "job"),
-        as(UpdateJobRequest, call),
-      ),
-    }),
-  }),
-  admin({
-    name: "bot_job_delete",
-    description: "Delete a bot's job.",
-    method: "DELETE",
-    path: "bots/:bot/jobs/:job",
-    run: async ({ store }, call) => {
-      await store.jobs.delete((await store.botByName(p(call, "bot"))).id, p(call, "job"))
-      return { deleted: true }
-    },
-  }),
-  admin({
-    name: "bot_job_run",
-    description: "Fire a bot's job now.",
-    method: "POST",
-    path: "bots/:bot/jobs/:job/run",
-    status: 202,
-    run: async ({ store }, call) =>
-      await store.jobs.runNow((await store.botByName(p(call, "bot"))).id, p(call, "job")),
   }),
   admin({
     name: "grant_list",

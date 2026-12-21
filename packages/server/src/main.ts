@@ -1,3 +1,4 @@
+import type { BotPlace } from "@lasso/chat-server"
 import { libraryActions } from "./library.ts"
 import { Context, Layer } from "effect"
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -30,7 +31,8 @@ import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
 import { JobClock } from "./jobs/clock.ts"
 import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./jobs/hook.ts"
-import { BotJobs } from "./jobs/bot-jobs.ts"
+import { botJobActions } from "./jobs/bot-api.ts"
+import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner } from "./jobs/runner.ts"
 import { JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
@@ -572,6 +574,30 @@ const namer = new Namer({ store, log: (line) => console.log(line) })
 let pushGate: PushGate | undefined
 // Apple's push service, for lasso's iPhone app: a transport beside Web Push (apns.ts).
 const apns = new Apns({ log: (line) => console.log(line) })
+// Where a bot runs now (bot-place.ts): each event is typed into the bot's own
+// terminal through herdr-core, its files saved in its folder there, and a
+// watch's command run there, on whichever machine it runs. An omp bot on this
+// machine takes its lines through lasso's extension in its omp instead.
+const reachBot = async (name: string): Promise<BotPlace | null | undefined> => {
+  const where = await bots.whereRuns(name)
+  if (!where) return where
+  const { terminal, folder, machine, harness } = where
+  const inject =
+    harness === "omp" && machine === null
+      ? async (line: string, id: number) => {
+          const pid = (await transcripts.session(terminal.address).catch(() => undefined))?.ompPid
+          return pid ? injectOmp(homedir(), terminal.address, pid, { id, text: line }) : false
+        }
+      : undefined
+  return botPlace({
+    call,
+    terminal,
+    folder,
+    machine,
+    ...(inject ? { inject } : {}),
+    answerPermission: (requestId, behavior) => botPermissions.answer(name, requestId, behavior),
+  })
+}
 const chat: Chat = new Chat({
   db: store,
   taskAskChanged: refreshPlan,
@@ -586,31 +612,9 @@ const chat: Chat = new Chat({
     ((await adminPush.kindsOf(deviceId)) === undefined ||
       (payload.ask_id !== undefined && (await pushGate?.allows(`ask:${payload.ask_id}`)) === true)),
   log: (line) => console.log(line),
-  // Each event is typed into the bot's own terminal through herdr-core, and
-  // its files saved in its folder there, on whichever machine it runs
-  // (bot-place.ts). An omp bot on this machine takes its lines through
-  // lasso's extension in its omp instead. Only the runner lease's holder hands
-  // anything over, so two lassos on one database type a line once.
-  reach: async (name) => {
-    const where = await bots.whereRuns(name)
-    if (!where) return where
-    const { terminal, folder, machine, harness } = where
-    const inject =
-      harness === "omp" && machine === null
-        ? async (line: string, id: number) => {
-            const pid = (await transcripts.session(terminal.address).catch(() => undefined))?.ompPid
-            return pid ? injectOmp(homedir(), terminal.address, pid, { id, text: line }) : false
-          }
-        : undefined
-    return botPlace({
-      call,
-      terminal,
-      folder,
-      machine,
-      ...(inject ? { inject } : {}),
-      answerPermission: (requestId, behavior) => botPermissions.answer(name, requestId, behavior),
-    })
-  },
+  // Only the runner lease's holder hands anything over, so two lassos on one
+  // database type a line once.
+  reach: reachBot,
   active: () => runner.held() && fleet.client() !== undefined,
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
@@ -889,7 +893,7 @@ const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "aler
 const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)
 let createAgentAction: LassoAction | undefined
-let botJobs: BotJobs | undefined
+let botJobs: BotTargets | undefined
 const jobRunner = new JobRunner({
   store: jobStore,
   secrets: agentSecrets,
@@ -910,8 +914,8 @@ const jobRunner = new JobRunner({
     return { address: made.address }
   },
   botJobs: {
-    fire: (job, at, key) => botJobs!.fire(job, at, key),
-    state: (job, run) => botJobs!.state(job, run),
+    fire: (run, due) => botJobs!.fire(run, due),
+    state: (run) => botJobs!.state(run),
   },
   // herdr-core's word: gone, or anything but working, is done.
   agentIdle: (address) => {
@@ -937,8 +941,22 @@ const jobClock = new JobClock(jobStore, jobRunner)
 // Every listener's job webhooks (jobs/hook.ts) share one rate limit a trigger.
 // Its `started` is told of each run a webhook starts, with the run's id and body.
 const hookDeps: HookDeps = { store: jobStore, runner: jobRunner, limiter: new HookLimiter() }
-// Each bot's chat job has a job here that fires it (jobs/bot-jobs.ts).
-botJobs = new BotJobs(jobStore, jobRunner, chat.store.jobs)
+// Bots' jobs are jobs here that fire a bot (jobs/bot-target.ts): the bots'
+// own job_* tools and the bot-jobs actions (jobs/bot-api.ts) see them.
+botJobs = new BotTargets({
+  store: jobStore,
+  runner: jobRunner,
+  chat: chat.store.jobs,
+  reach: reachBot,
+  log: (line) => console.log(line),
+})
+chat.store.jobs.backend = botJobs
+// Each bot's chat job, kept by chat before, is one of them: moved once.
+if (runsLoops) {
+  await migrateBotJobs(store, jobStore).catch((error: unknown) =>
+    console.error(`jobs: bots' chat jobs were not moved: ${error}`),
+  )
+}
 // Durable work (durable.ts) in the lasso that owns the database: job firings
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
@@ -955,17 +973,11 @@ const durableService = Context.get(
         await shares.step(job, text)
       },
       url: databaseUrl() as string,
-      jobs: chat.store.jobs,
       updates: claudeUpdates,
       runner: jobRunner,
       onStarted: (work) => {
         jobRunner.control = work.runs
         syncBriefSchedules(work)
-        chat.store.jobs.dispatch = work.dispatch
-        chat.store.jobs.watcher = work.watch
-        chat.store.jobs.runEnded = work.ended
-        // Jobs run now, so a bot's job its job here has fired is left to it.
-        chat.store.jobs.lassoFires = true
       },
       log: (line) => console.log(line),
     }),
@@ -977,8 +989,6 @@ if (runsLoops) {
   // Nothing starts while lasso shuts down: lasso's own starts are refused
   // then (the worker drains), and a refused start ends its run as never started.
   setInterval(() => !shuttingDown && void jobClock.tick(), 1000).unref()
-  void botJobs.reconcile()
-  setInterval(() => !shuttingDown && void botJobs?.reconcile(), 15_000).unref()
   setInterval(() => void jobAlerts.tick(), 60_000).unref()
   // An agent going from working to anything else is an event jobs may start on.
   const working = new Set<string>()
@@ -1631,6 +1641,7 @@ const actions: ReadonlyArray<LassoAction> = [
   ),
   ...lassoActions(deps),
   ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts, hooks: hookDeps }),
+  ...botJobActions({ chat: () => chat.store }),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({

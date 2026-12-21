@@ -81,12 +81,13 @@ export interface Context<I = unknown> {
   /** A message in a bot's chat, sent once. */
   bot(name: string, text: string, options?: NodeOptions): Promise<void>
   /**
-   * Fires a bot's chat job (its id, from chat_job_list) as Chat fires it: its
-   * prompt to the bot, or its watch's command in the bot's folder, waiting for
-   * that to end; a watch that failed fails this. A scheduled run fires the
-   * time the bot's job has, once. Lasso keeps a job like this of each bot's job.
+   * Fires the bot this job's spec names (its `bot`): its prompt to the bot, or
+   * its watch's command in the bot's folder where the bot runs, waiting for
+   * that to end; a watch that failed fails this, and so does a bot whose
+   * channel is away (a one-off waits for it, within an hour of its time).
+   * A bot job's script is this one call.
    */
-  botJob(id: string): Promise<BotJobFired>
+  botJob(): Promise<BotJobFired>
   /** Starts a lasso agent with a prompt, in a repo (list_repos) or "scratch". */
   agent(
     options: NodeOptions & {
@@ -109,16 +110,14 @@ export interface Context<I = unknown> {
 
 /** What firing a bot's job came to. */
 export interface BotJobFired {
-  /**
-   * prompt: queued for the bot; watch: its command ran (status, exit);
-   * already: that time was fired before; busy: the watch's last run is still
-   * going, so this time is passed over; off: the bot's job is turned off;
-   * not_due: the bot's job's next time (next) is not this one.
-   */
-  readonly fired: "prompt" | "watch" | "already" | "busy" | "off" | "not_due" | "waiting"
-  readonly status?: string | null
-  readonly exit?: number | null
-  readonly next?: string | null
+  /** prompt: queued for the bot (status queued); watch: its command ran (status, exit, ms). */
+  readonly fired: "prompt" | "watch"
+  /** A watch's: silent, output, failed, timed_out, dropped_offline. */
+  readonly status?: string
+  readonly exit?: number
+  readonly ms?: number
+  /** A watch's failures in a row, this run's included. */
+  readonly streak?: number
 }
 
 export interface JobDefinition<I = unknown, O = unknown> {
@@ -305,40 +304,39 @@ export async function __start(definition: JobDefinition): Promise<never> {
       const key = keyOf(`bot ${name}`)
       await keyed(key, {}, () => call("bot", { bot: name, text, key }))
     },
-    botJob: async (id) => {
+    botJob: async () => {
       // A scheduled run's input says which time it fires.
       const due = (input as { due?: unknown } | null)?.due
-      let fired: { fired: BotJobFired["fired"]; watch_run?: string; next?: string | null }
+      type Fired = Omit<BotJobFired, "fired"> & {
+        fired: BotJobFired["fired"] | "waiting"
+        watch_run?: string
+      }
+      let fired: Fired
       for (;;) {
-        fired = await keyed(keyOf(`bot job ${id}`), {}, () =>
-          call<typeof fired>("bot-job", {
-            job: id,
-            key: `bot job ${id}`,
-            due: typeof due === "string" ? due : null,
-          }),
+        fired = await keyed(keyOf("bot job"), {}, () =>
+          call<Fired>("bot-job", { due: typeof due === "string" ? due : null }),
         )
-        // A one-off whose bot's channel is away waits for it, as Chat would.
+        // A one-off whose bot's channel is away waits for it.
         if (fired.fired !== "waiting") break
         await context.sleep("30s")
       }
-      if (fired.watch_run === undefined) {
-        return { fired: fired.fired, ...(fired.next === undefined ? {} : { next: fired.next }) }
-      }
-      const watchRun = fired.watch_run
-      return await keyed(keyOf(`bot job ${id} ended`), {}, async () => {
+      const { watch_run: watchRun, ...answer } = fired
+      if (watchRun === undefined) return answer as BotJobFired
+      return await keyed(keyOf("bot job ended"), {}, async () => {
         for (;;) {
-          const state = await call<{
-            running: boolean
-            last_status: string | null
-            last_exit: number | null
-          }>("bot-job-state", { job: id, watch_run: watchRun })
+          const state = await call<BotJobFired & { running: boolean }>("bot-job-state", {})
           if (!state.running) {
-            if (["failed", "timed_out", "lost", "gone"].includes(state.last_status ?? "")) {
+            const { running: _, ...ended } = state
+            if (["failed", "timed_out", "dropped_offline"].includes(ended.status ?? "")) {
               throw new Error(
-                `the watch's command ${state.last_status === "failed" ? `failed (exit ${state.last_exit})` : (state.last_status ?? "").replace("_", " ")}`,
+                ended.status === "failed"
+                  ? `the watch's command failed (exit ${ended.exit})`
+                  : ended.status === "timed_out"
+                    ? "the watch's command timed out"
+                    : "the bot's channel is not connected, so the watch's output was dropped",
               )
             }
-            return { fired: "watch" as const, status: state.last_status, exit: state.last_exit }
+            return ended
           }
           await Bun.sleep(2000)
         }

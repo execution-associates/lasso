@@ -9,11 +9,9 @@ import {
   JobDeleteRequest,
   JobListRequest,
   JobUpdateRequest,
-  Limits,
   PermissionRequest,
   ReplyRequest,
   HistoryReadRequest,
-  WatchReport,
 } from "@lasso/chat-protocol"
 import type { Schema } from "effect"
 import { match, personActions, statusOf } from "./actions.ts"
@@ -363,8 +361,6 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         const r = await body(req, AckRequest)
         return json(200, { acked: await store.ack(auth.botId, r.ids) })
       }
-      case "watch_report":
-        return json(200, await store.jobs.report(auth.botId, await body(req, WatchReport)))
       case "permission_request":
         return json(
           200,
@@ -429,48 +425,26 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(session)) throw invalid()
     const wait = Number(url.searchParams.get("wait") ?? "25")
     if (!Number.isFinite(wait) || wait < 0 || wait > CLAIM_WAIT_MAX_S) throw invalid()
-    const watch = url.searchParams.get("watch") === "1"
     const signal = AbortSignal.any([req.signal, shutdown.signal])
     const deadline = Date.now() + wait * 1000
     for (;;) {
       // Nothing is claimed for a caller that has already gone.
       if (signal.aborted) return json(200, { event: null })
       const event = await store.claim(auth.botId, session)
-      // A watch's run is the channel's to carry out, and only a channel that
-      // says it can (`watch=1`) is handed one. It rides beside the event,
-      // never in it: nothing of it is shown to the session.
-      const run = watch ? await store.jobs.claimRun(auth.botId) : null
       const left = deadline - Date.now()
-      if (event || run || left <= 0) {
-        return json(200, { event, ...(run ? { watch_run: run } : {}) })
-      }
+      if (event || left <= 0) return json(200, { event })
       await waiters.wait(`bot:${auth.botId}`, Math.min(left, 5000), signal)
     }
   }
 
   /**
-   * `POST /hooks/jobs/<id>`: a job's webhook. Its own bearer key is the only
-   * credential, and a wrong key, an unknown job and a webhook that is off are
-   * one 401. The body is handed to the bot as data, whatever it says.
+   * `POST /hooks/bots/<bot>`, the bot's own events. A job's webhook
+   * (`/hooks/jobs/…`, `/hooks/bots/<bot>/<job>`) is lasso's Jobs' to answer
+   * (its jobs/hook.ts); one that reaches here answers no job: 401.
    */
-  async function hook(req: Request, url: URL, path: string[]): Promise<Response> {
+  async function hook(req: Request, _url: URL, path: string[]): Promise<Response> {
     if (path[0] === "bots" && path.length === 2) return await push(req, path[1]!)
-    // Lasso 8's address of a job moved here with its key,
-    // `/hooks/bots/<bot>/<job>`, keyed as it was: `?key=` or a bearer token.
-    const legacy = path[0] === "bots" && path.length === 3
-    const key = bearer(req) || (legacy ? (url.searchParams.get("key") ?? "") : "")
-    const jobPath = path[0] === "jobs" && path[1] !== undefined && path.length === 2
-    if (!key || !(jobPath || legacy)) throw unauthorized()
-    if (req.method !== "POST") throw unauthorized()
-    const raw = await bytes(req, Limits.webhookBody)
-    let text: string
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(raw)
-    } catch {
-      text = `(binary, ${raw.byteLength} bytes, not shown)`
-    }
-    if (legacy) return json(202, await store.jobs.legacyWebhook(`${path[1]}/${path[2]}`, key, text))
-    return json(202, await store.jobs.webhook(path[1]!, key, text))
+    throw unauthorized()
   }
 
   /**

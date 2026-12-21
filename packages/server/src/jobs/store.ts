@@ -494,41 +494,24 @@ export class JobStore {
   }
 
   /**
-   * Takes a bot's job's webhook address, `/hooks/bots/<bot>/<job>`, with the
-   * key its callers already send, so they change nothing: the chat job's
-   * address and its key's hash move to a new webhook trigger of this job, in
-   * one transaction, and the chat job answers it no more. Chat keeps only the
-   * key's hash, hashed as here, so the key itself is never needed.
+   * A bearer webhook that answers an earlier address of a bot's job,
+   * `/hooks/bots/<bot>/<job>` or `/hooks/jobs/<j_id>`, with the key its
+   * callers already send: only its hash is given (hashed as here), so the
+   * key itself is never needed and they change nothing.
    */
-  async takeBotWebhook(ref: string, chatJob: string): Promise<Trigger> {
+  async legacyWebhook(ref: string, path: string, keyHash: string): Promise<Trigger> {
     const job = await this.must(ref)
-    return this.db.tx(async () => {
-      const from = await this.db.get<{
-        legacy_hook: string | null
-        webhook_key_hash: string | null
-      }>("SELECT legacy_hook, webhook_key_hash FROM chat_jobs WHERE id = ? FOR UPDATE", chatJob)
-      if (!from) throw new JobError(`no bot job ${chatJob}`, 404)
-      if (from.legacy_hook === null || from.webhook_key_hash === null) {
-        throw new JobError(`bot job ${chatJob} answers no /hooks/bots address`)
-      }
-      const path = `/hooks/bots/${from.legacy_hook}`
-      const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
-      await this.db.run(
-        `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, created_at)
-         VALUES (?, ?, 'webhook', ?::jsonb, true, NULL, ?, ?)`,
-        id,
-        job.id,
-        JSON.stringify({ legacy_path: path }),
-        from.webhook_key_hash,
-        this.now(),
-      )
-      await this.db.run(
-        "UPDATE chat_jobs SET webhook_key_hash = NULL, legacy_hook = NULL, updated_at = ? WHERE id = ?",
-        new Date(this.now()).toISOString(),
-        chatJob,
-      )
-      return (await this.trigger(id))!
-    })
+    const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
+    await this.db.run(
+      `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, created_at)
+       VALUES (?, ?, 'webhook', ?::jsonb, true, NULL, ?, ?)`,
+      id,
+      job.id,
+      JSON.stringify({ legacy_path: path }),
+      keyHash,
+      this.now(),
+    )
+    return (await this.trigger(id))!
   }
 
   /** The webhook trigger that answers a bot job's old address with this key, if one does and is on. */

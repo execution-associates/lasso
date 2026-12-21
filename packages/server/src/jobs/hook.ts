@@ -48,9 +48,8 @@ export interface HookDeps {
   readonly limiter: HookLimiter
   /**
    * Told of each run a webhook started, after it started (its answer is not
-   * held for it, and what it throws is only logged): where a job whose
-   * script fires a bot (bot-jobs.ts, `botJobOf`) can wake the bot with the
-   * run's id and body.
+   * held for it, and what it throws is only logged). A bot job needs none:
+   * its run itself hands the bot the body (bot-target.ts).
    */
   readonly started?: (start: HookStart) => void | Promise<void>
   readonly log?: (line: string) => void
@@ -235,20 +234,24 @@ export async function serveJobHook(
 }
 
 const botHookPath = /^\/hooks\/bots\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,64}$/
+const chatHookPath = /^\/hooks\/jobs\/j_[A-Za-z0-9_-]{1,64}$/
 
 /**
- * `POST /hooks/bots/<bot>/<job>`, a bot job's old address that one of these
- * jobs took (store.takeBotWebhook), keyed as its callers always sent it: a
- * bearer token or `?key=`. Answers nothing (undefined) when no job's trigger
- * answers that address with that key, so chat answers it as before.
+ * A bot job's earlier address, kept by a webhook trigger with config
+ * `{legacy_path}` (store.legacyWebhook): `POST /hooks/bots/<bot>/<job>`,
+ * keyed as its callers always sent it, a bearer token or `?key=`, or
+ * `POST /hooks/jobs/<j_id>`, a bearer token. Answers nothing (undefined) when
+ * no trigger answers that address with that key: chat answers it, 401.
  */
 export async function serveBotJobHook(
   request: Request,
   url: URL,
   deps: HookDeps,
 ): Promise<Response | undefined> {
-  if (request.method !== "POST" || !botHookPath.test(url.pathname)) return undefined
-  const key = bearerOf(request) || (url.searchParams.get("key") ?? "")
+  if (request.method !== "POST") return undefined
+  const legacy = botHookPath.test(url.pathname)
+  if (!legacy && !chatHookPath.test(url.pathname)) return undefined
+  const key = bearerOf(request) || (legacy ? (url.searchParams.get("key") ?? "") : "")
   if (key === "") return undefined
   const trigger = await deps.store.botWebhook(url.pathname, key)
   if (!trigger) return undefined

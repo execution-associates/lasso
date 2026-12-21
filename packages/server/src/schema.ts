@@ -503,6 +503,9 @@ const steps: readonly string[] = [
    CREATE TABLE job_hook_deliveries (trigger_id TEXT NOT NULL REFERENCES job_triggers ON DELETE CASCADE,
      delivery TEXT NOT NULL, expires_at BIGINT NOT NULL, PRIMARY KEY (trigger_id, delivery));
    CREATE INDEX job_hook_deliveries_expiry ON job_hook_deliveries(expires_at);`,
+  // Each bot's chat job (chat_jobs) as the Job it became, a bot job
+  // (jobs/bot-target.ts, migrateBotJobs): moved once, at a start.
+  `CREATE TABLE job_bot_moves (chat_job TEXT PRIMARY KEY, job_id TEXT NOT NULL, at BIGINT NOT NULL);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

@@ -222,6 +222,7 @@ export const UpdateBotRequest = Schema.Struct({
 
 // ---- jobs -----------------------------------------------------------------
 
+/** A bot's job: one of lasso's Jobs that fires the bot. Its id is that Job's. */
 export const Job = Schema.Struct({
   id: Schema.String,
   bot: Schema.String,
@@ -238,24 +239,28 @@ export const Job = Schema.Struct({
   next_run: Schema.optionalKey(Schema.String),
   last_run: Schema.optionalKey(Schema.String),
   /**
-   * What became of the last firing. A prompt job: `queued`, `dropped_offline`
-   * or `missed`. A watch: `silent`, `output`, `failed`, `timed_out`, `lost`
-   * (its channel never reported) or `dropped_offline`.
+   * What became of the last firing, its run in lasso's Jobs. A prompt job:
+   * `queued`, `dropped_offline` or `failed`. A watch: `silent`, `output`,
+   * `failed`, `timed_out` or `dropped_offline`. `running` while it runs.
    */
   last_status: Schema.optionalKey(Schema.String),
-  /** A watch only: the shell line the bot's channel runs in the bot's folder. */
+  /** The last firing's run in lasso's Jobs. */
+  last_run_id: Schema.optionalKey(Schema.String),
+  /** A watch only: the shell line lasso runs in the bot's folder, where the bot runs. */
   command: Schema.optionalKey(Schema.String),
   timeout_seconds: Schema.optionalKey(Schema.Number),
   /** A watch only: its last run's exit code and how long it took. */
   last_exit: Schema.optionalKey(Schema.Number),
   last_ms: Schema.optionalKey(Schema.Number),
-  /** A watch only: a run is queued for the channel or under way. */
+  /** A run of it is under way. */
   running: Schema.optionalKey(Schema.Boolean),
-  /** Whether `POST /hooks/jobs/<id>` is on. The key itself is never read back. */
+  /** Whether it has a webhook that is on. The key itself is never read back. */
   webhook: Schema.Boolean,
+  /** Its webhook's address, `/hooks/jobs/<trigger>`, when it has one. */
+  webhook_path: Schema.optionalKey(Schema.String),
   /**
-   * Lasso 8's address it also answers, `/hooks/bots/<bot>/<job>`,
-   * for a job moved from there with its key, so its callers change nothing.
+   * An earlier address it also answers, `/hooks/bots/<bot>/<job>` or
+   * `/hooks/jobs/j_…`, with the key its callers already send, so they change nothing.
    */
   legacy_path: Schema.optionalKey(Schema.String),
   created_by: Schema.Literals(["owner", "bot"]),
@@ -354,11 +359,10 @@ export const PreviewResponse = Schema.Struct({
 })
 export const JobsResponse = Schema.Struct({ jobs: Schema.Array(Job) })
 export const JobResponse = Schema.Struct({ job: Job })
-/** `event_id` for a prompt job; `run_id` for a watch, whose command the channel now runs. */
+/** The run in lasso's Jobs the firing is. */
 export const RunJobResponse = Schema.Struct({
   job: Job,
-  event_id: Schema.optionalKey(Schema.Number),
-  run_id: Schema.optionalKey(Schema.String),
+  run_id: Schema.String,
 })
 /** The webhook's key is in this one response and nowhere afterwards. */
 export const WebhookResponse = Schema.Struct({
@@ -457,10 +461,7 @@ export const BotEvent = Schema.Struct({
 })
 export type BotEvent = typeof BotEvent.Type
 
-/**
- * A watch's command for the channel to run. It is an instruction to the
- * channel, never shown to the session; the channel answers with a WatchReport.
- */
+/** A watch's command for lasso to run in the bot's folder, where the bot runs. Never shown to the session. */
 export const WatchRun = Schema.Struct({
   run_id: Schema.String,
   job_id: Schema.String,
@@ -471,20 +472,8 @@ export const WatchRun = Schema.Struct({
 })
 export type WatchRun = typeof WatchRun.Type
 
-export const WatchReport = Schema.Struct({
-  run_id: Id,
-  /** The command's exit status; 124 when it was killed for running too long. */
-  exit_code: Schema.Int,
-  timed_out: Schema.Boolean,
-  /** stdout and stderr as they came, cut at the cap. */
-  output: Schema.String.check(Schema.isMaxLength(Limits.watchOutput + 1024)),
-  ms: Schema.Number,
-})
-export type WatchReport = typeof WatchReport.Type
-
 export const ClaimResponse = Schema.Struct({
   event: Schema.NullOr(BotEvent),
-  watch_run: Schema.optionalKey(WatchRun),
 })
 export type ClaimResponse = typeof ClaimResponse.Type
 

@@ -31,9 +31,41 @@ export const JobSettings = S.Struct({
 })
 export type JobSettings = typeof JobSettings.Type
 
+/**
+ * A job that fires a bot (bot-target.ts): each run hands the bot its prompt,
+ * or for a watch runs its command in the bot's folder where the bot runs and
+ * hands the bot what it printed. Its script is always `botTargetCode`.
+ */
+export const BotTarget = S.Struct({
+  /** The bot's name. */
+  bot: S.String,
+  /** The job's name as the bot knows it (job_list). */
+  name: S.String,
+  /** The prompt; with a command, the context shown above its output. */
+  message: S.String,
+  /** The zone the bot's line stamps its times in, and its cron is read in. */
+  time_zone: S.String,
+  /** A watch's shell line, run in the bot's folder. */
+  command: optional(S.String),
+  /** A watch's: seconds before its command is killed (1 to 900). */
+  timeout_seconds: optional(S.Number),
+  /** Who made it: one of the bot's owners, or the bot itself (job_create). */
+  created_by: optional(S.Literals(["owner", "bot"])),
+})
+export type BotTarget = typeof BotTarget.Type
+
+/** The script of every job that fires a bot: one call, which does what its spec's bot says. */
+export const botTargetCode = `// Fires the bot its spec's bot names: its prompt, or its watch's command's output.
+import { job } from "lasso/jobs"
+
+export default job({ run: (ctx) => ctx.botJob() })
+`
+
 export const JobSpec = S.Struct({
   /** main.ts: `export default job({ run })`, from "lasso/jobs". */
   code: S.String,
+  /** A job that fires a bot: its code is then botTargetCode. */
+  bot: optional(BotTarget),
   /** npm packages it imports, by name: a version or range ("^3.23"), pinned at save. */
   dependencies: optional(S.Record(S.String, S.String)),
   settings: optional(JobSettings),
@@ -69,7 +101,33 @@ const packageName = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const packageVersion = /^[A-Za-z0-9^~<>=*.+|\- :/@#]{1,100}$/
 
 /** Refuses a spec a run could not carry out. */
+function checkBotTarget(target: BotTarget): void {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(target.bot)) {
+    throw new SpecError(`bot: ${JSON.stringify(target.bot)} is no bot's name`)
+  }
+  if (target.name.trim() === "" || target.name.length > 64) {
+    throw new SpecError("bot.name is 1 to 64 characters")
+  }
+  if (target.message.length > 16000) throw new SpecError("bot.message is at most 16000 characters")
+  if (target.time_zone.trim() === "") throw new SpecError("bot.time_zone is an IANA zone")
+  const command = target.command
+  if (command !== undefined && (command.trim() === "" || command.length > 4000)) {
+    throw new SpecError("bot.command is 1 to 4000 characters")
+  }
+  if (command === undefined && target.message.trim() === "") {
+    throw new SpecError("a bot's job needs a message (its prompt) or a command")
+  }
+  const timeout = target.timeout_seconds
+  if (timeout !== undefined && !(Number.isInteger(timeout) && timeout >= 1 && timeout <= 900)) {
+    throw new SpecError("bot.timeout_seconds is 1 to 900")
+  }
+}
+
 export function checkSpec(spec: JobSpec): JobSpec {
+  if (spec.bot !== undefined) {
+    checkBotTarget(spec.bot)
+    spec = { ...spec, code: botTargetCode }
+  }
   if (spec.code.trim() === "") throw new SpecError("a job needs its script")
   if (spec.code.length > 512 * 1024) throw new SpecError("a script is at most 512 KB")
   // Bun runs prebuilt bundles as JavaScript even when the file is main.ts.

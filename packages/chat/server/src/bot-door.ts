@@ -29,14 +29,12 @@ import {
   type BotToolName,
   BotTools,
   CreateJobRequest,
-  decode,
   decodeExplained,
   JobDeleteRequest,
   JobUpdateRequest,
   type ReplyToolInput,
   HistoryReadRequest,
   toolInputSchema,
-  WatchReport,
   type WatchRun,
 } from "@lasso/chat-protocol"
 import { mcpMediaError, prefix, RpcError, validateVersion, versions } from "@lasso/protocol"
@@ -348,18 +346,6 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     return true
   }
 
-  /** A watch's command: run where the bot runs, settled by the store from its report. */
-  async function watch(bot: { id: string }, place: BotPlace, run: WatchRun): Promise<void> {
-    try {
-      const result = await place.runWatch(run)
-      const report = decode(WatchReport, { ...result, run_id: run.run_id })
-      if (report) await store.jobs.report(bot.id, report)
-    } catch (error) {
-      // Unreported: the runner counts the run lost once its time is up.
-      log(`chat: bot ${bot.id}: watch ${run.run_id} did not run: ${error}`)
-    }
-  }
-
   async function pump(bot: { id: string; name: string }): Promise<void> {
     if (closed || !options.reach || pumping.has(bot.id) || !active()) return
     const wait = backoff.get(bot.id)
@@ -370,8 +356,6 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
         if (closed || !active()) return
         const place = await options.reach(bot.name)
         if (!place) return
-        const run = await store.jobs.claimRun(bot.id)
-        if (run) void watch(bot, place, run)
         // Every claim also marks the bot as here: this loop is its presence.
         const event = await store.claim(bot.id, session)
         if (!event) {

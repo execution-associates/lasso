@@ -1,18 +1,19 @@
-// Job firings and watch runs on DBOS (durable.ts), with a real DBOS in the
-// test's Postgres database. DBOS is one per process, so the file launches it once.
+// Jobs' runs on DBOS (durable.ts), bots' jobs among them (jobs/bot-target.ts),
+// with a real DBOS in the test's Postgres database. DBOS is one per process,
+// so the file launches it once.
 import { afterEach, afterAll, beforeAll, expect, test } from "bun:test"
 import { readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { DBOS } from "@dbos-inc/dbos-sdk"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
 import { type DurableWork, startDurable } from "../src/durable.ts"
+import { BotTargets, botJobName, migrateBotJobs } from "../src/jobs/bot-target.ts"
 import { JobClock } from "../src/jobs/clock.ts"
 import { JobRunner } from "../src/jobs/runner.ts"
 import { JobStore } from "../src/jobs/store.ts"
 import { migrateLasso } from "../src/schema.ts"
 
-const OFFLINE = 1500
+const OFFLINE = 60_000
 let h: Harness
 let w: Awaited<ReturnType<typeof world>>
 let work: DurableWork
@@ -25,6 +26,10 @@ let jobs: JobStore
 let runner: JobRunner
 let sdk: ReturnType<typeof Bun.serve>
 const botSends: Array<{ bot: string; text: string; clientId: string }> = []
+let targets: BotTargets
+/** What a watch's command answers, run by run, in place of the bot's folder (the journeys run it there). */
+const watchResults: Array<{ exit_code: number; timed_out: boolean; output: string; ms: number }> =
+  []
 /** A secret's value as lasso would serve it to a job's step. */
 const secretValue = "s3cr3t-value-9f2"
 
@@ -61,6 +66,10 @@ beforeAll(async () => {
     },
     createAgent: async () => ({ address: "t99" }),
     agentIdle: () => true,
+    botJobs: {
+      fire: (run, due) => targets.fire(run, due),
+      state: (run) => targets.state(run),
+    },
     ended: (run) =>
       jobs.emit("run_ended", { job: run.job, job_id: run.job_id, status: run.status, run: run.id }),
     log: (line) => lines.push(line),
@@ -72,15 +81,23 @@ beforeAll(async () => {
       shareSteps.push(job + input)
     },
     url: h.address,
-    jobs: h.store.jobs,
     updates,
     runner,
     log: (line) => lines.push(line),
   })
   runner.control = work.runs
-  h.store.jobs.dispatch = work.dispatch
-  h.store.jobs.watcher = work.watch
-  h.store.jobs.runEnded = work.ended
+  targets = new BotTargets({
+    store: jobs,
+    runner,
+    chat: h.store.jobs,
+    reach: async () =>
+      ({
+        runWatch: async () =>
+          watchResults.shift() ?? { exit_code: 0, timed_out: false, output: "", ms: 1 },
+      }) as never,
+    log: (line) => lines.push(line),
+  })
+  h.store.jobs.backend = targets
 }, 60_000)
 
 afterAll(async () => {
@@ -103,124 +120,269 @@ const eventually = async (check: () => Promise<boolean>, ms = 15_000) => {
   }
 }
 
-test("a scheduled firing is carried out once, however often it is dispatched", async () => {
-  const made = await h.call(w.annToken, "POST", "/v1/bots/jess/jobs", {
-    name: "ping",
-    message: "Ping.",
-    cron: "* * * * *",
-    time_zone: "UTC",
-  })
-  expect(made.status).toBe(201)
-  const id = made.json.job.id as string
-  await seen()
-  const due = Date.now() - 1000
-  await h.store.db.run("UPDATE chat_jobs SET next_run = ? WHERE id = ?", due, id)
-  // Two passes at once, and the same firing dispatched again by name.
-  // Both passes see the one workflow's result; the bot gets one event.
-  await Promise.all([h.store.jobs.fireDue(), h.store.jobs.fireDue()])
-  const again = await work.dispatch(`job-${id}-${due}`, { job: id, trigger: "schedule", due })
-  expect("event_id" in again).toBe(true)
-  expect(await h.store.db.all("SELECT count FROM chat_bot_events WHERE job_id = ?", id)).toEqual([
-    { count: 1 },
-  ])
-  expect(lines).toEqual([])
-}, 30_000)
+// ---- bots' jobs (jobs/bot-target.ts) ----------------------------------------
 
-test("run now goes through a workflow and says why it was refused", async () => {
-  const made = await h.call(w.annToken, "POST", "/v1/bots/jess/jobs", {
-    name: "now",
-    message: "Now.",
+/** A run to its end, and what it answered. */
+const settled = async (run: string) => {
+  await eventually(async () => (await jobs.run(run))?.ended_at != null, 30_000)
+  return { run: (await jobs.run(run))!, output: (await jobs.runOutput(run)) as any }
+}
+
+test("a bot's job made with its own tool fires as runs, coalesced into one event until delivered", async () => {
+  const made = await h.call(w.jess.token, "POST", "/bot/v1/job_create", {
+    name: "brief",
+    message: "Write the brief.",
     cron: "0 0 1 1 *",
-    time_zone: "UTC",
+    time_zone: "America/Los_Angeles",
   })
+  expect(made.status).toBe(200)
   const id = made.json.job.id as string
+  expect(made.json.job).toMatchObject({ name: "brief", created_by: "bot", webhook: false })
+  expect(await jobs.get(id)).toMatchObject({
+    name: botJobName("jess", "brief"),
+    owner_kind: "bot",
+    owner: "jess",
+  })
+  // Another bot sees none of it.
+  expect((await h.call(w.other.token, "POST", "/bot/v1/job_list", {})).json.jobs).toEqual([])
   await seen()
-  const ran = await h.call(w.annToken, "POST", `/v1/jobs/${id}/run`)
-  expect(ran.status).toBe(202)
-  expect(typeof ran.json.event_id).toBe("number")
+  const first = await runner.startRun(id, { trigger_kind: "manual" })
+  expect((await settled(first.id)).output).toMatchObject({ fired: "prompt", status: "queued" })
+  const second = await runner.startRun(id, { trigger_kind: "manual" })
+  await settled(second.id)
+  const event = await h.claim(w.jess.token)
+  expect(event?.meta).toMatchObject({
+    event: "job",
+    job: "brief",
+    job_id: id,
+    count: "2",
+    trigger: "manual",
+    time_zone: "America/Los_Angeles",
+  })
+  expect(event?.content).toBe("Write the brief.")
+  await h.ack(w.jess.token, [event!.id])
+  // Away: the firing is dropped, and its run fails saying so.
   await h.store.db.run("UPDATE chat_bots SET channel_seen_at = NULL WHERE id = ?", w.jess.id)
-  const offline = await h.call(w.annToken, "POST", `/v1/jobs/${id}/run`)
-  expect(offline.status).toBe(409)
-  expect(offline.json.error.code).toBe("bot_offline")
-}, 30_000)
+  const away = await settled((await runner.startRun(id, { trigger_kind: "manual" })).id)
+  expect(away.run.status).toBe("failed")
+  expect(away.run.error).toContain("not connected")
+  expect(away.output).toMatchObject({ status: "dropped_offline" })
+  expect((await h.call(w.jess.token, "POST", "/bot/v1/job_list", {})).json.jobs[0]).toMatchObject({
+    last_status: "dropped_offline",
+    last_run_id: away.run.id,
+  })
+  expect((await h.call(w.jess.token, "POST", "/bot/v1/job_delete", { job: "brief" })).status).toBe(
+    200,
+  )
+  expect(await jobs.get(id)).toBeUndefined()
+}, 60_000)
 
-test("a watch run its channel never takes is dropped at its deadline by its workflow", async () => {
-  const made = await h.call(w.annToken, "POST", "/v1/bots/jess/jobs", {
+test("a webhook's run hands the bot its body, fenced, and names the run", async () => {
+  const made = await h.call(w.jess.token, "POST", "/bot/v1/job_create", {
+    name: "deploys",
+    message: "A deploy happened.",
+    cron: "0 0 1 1 *",
+    time_zone: "UTC",
+  })
+  const id = made.json.job.id as string
+  await seen()
+  const run = await runner.startRun(id, { trigger_kind: "webhook", input: { sha: "abc123" } })
+  await settled(run.id)
+  const event = await h.claim(w.jess.token)
+  expect(event?.meta).toMatchObject({ trigger: "webhook", run_id: run.id, webhook_payloads: "1" })
+  expect(event?.content).toContain("A deploy happened.")
+  expect(event?.content).toMatch(
+    /<<<untrusted-webhook-data 1 received=\S+ fence=([0-9a-f]+)>>>\n\{"sha":"abc123"\}\n<<<end fence=\1>>>/,
+  )
+  await h.ack(w.jess.token, [event!.id])
+  await h.call(w.jess.token, "POST", "/bot/v1/job_delete", { job: id })
+}, 60_000)
+
+test("a watch is told only when it prints or fails, its failures damped, then its recovery", async () => {
+  const job = await h.call(w.jess.token, "POST", "/bot/v1/job_create", {
     name: "disk",
+    message: "Check the disk.",
     cron: "0 0 1 1 *",
     time_zone: "UTC",
-    command: "true",
+    command: "df -h",
+    timeout_seconds: 30,
   })
-  expect(made.status).toBe(201)
-  const id = made.json.job.id as string
+  const id = job.json.job.id as string
   await seen()
-  const ran = await h.call(w.annToken, "POST", `/v1/jobs/${id}/run`)
-  expect(ran.status).toBe(202)
-  expect(typeof ran.json.run_id).toBe("string")
-  await eventually(
-    async () =>
-      (
-        await h.store.db.get<{ last_status: string | null }>(
-          "SELECT last_status FROM chat_jobs WHERE id = ?",
-          id,
-        )
-      )?.last_status === "dropped_offline",
+  const fire = async (result: { exit_code: number; timed_out?: boolean; output: string }) => {
+    watchResults.push({ timed_out: false, ms: 3, ...result })
+    return await settled((await runner.startRun(id, { trigger_kind: "manual" })).id)
+  }
+  const quiet = await fire({ exit_code: 0, output: "" })
+  expect(quiet.run.status).toBe("succeeded")
+  expect(quiet.output).toMatchObject({ fired: "watch", status: "silent", exit: 0, streak: 0 })
+  expect(await h.claim(w.jess.token)).toBeNull()
+  const broken = [
+    await fire({ exit_code: 2, output: "no disk\n" }),
+    await fire({ exit_code: 124, timed_out: true, output: "" }),
+    await fire({ exit_code: 2, output: "still no disk\n" }),
+  ]
+  expect(broken.map((one) => [one.run.status, one.output.status, one.output.streak])).toEqual([
+    ["failed", "failed", 1],
+    ["failed", "timed_out", 2],
+    ["failed", "failed", 3],
+  ])
+  await fire({ exit_code: 0, output: "disk back\n" })
+  const told = await h.claim(w.jess.token)
+  expect(told?.meta).toMatchObject({ watch: "true", job: "disk", count: "3" })
+  const content = told!.content
+  expect(content).toStartWith("Check the disk.\n\n[Chat: this job is a watch.")
+  expect(content).toContain(
+    "exit 2, FAILED (1st failure in a row; the next one you are told of is the 2nd)]",
   )
-  expect(await h.store.db.get("SELECT run_id, run_state FROM chat_jobs WHERE id = ?", id)).toEqual({
-    run_id: null,
-    run_state: null,
-  })
-}, 30_000)
-
-test("a run that reports ends its workflow then, not at its deadline", async () => {
-  const made = await h.call(w.annToken, "POST", "/v1/bots/jess/jobs", {
-    name: "reported",
-    cron: "0 0 1 1 *",
-    time_zone: "UTC",
-    command: "true",
-    timeout_seconds: 600,
-  })
-  const id = made.json.job.id as string
-  await seen()
-  const ran = await h.call(w.annToken, "POST", `/v1/jobs/${id}/run`)
-  const run = ran.json.run_id as string
-  const claimed = await h.store.jobs.claimRun(w.jess.id)
-  expect(claimed?.run_id).toBe(run)
-  // Running: its deadline is ten minutes off.
-  await eventually(async () => (await DBOS.getWorkflowStatus(`watch-${run}`)) !== null)
-  await h.store.jobs.report(w.jess.id, {
-    run_id: run,
-    exit_code: 0,
-    timed_out: false,
-    output: "",
-    ms: 5,
-  })
-  await eventually(async () => (await DBOS.getWorkflowStatus(`watch-${run}`))?.status === "SUCCESS")
-}, 30_000)
-
-test("the runner hands a run queued elsewhere to its workflow", async () => {
-  const made = await h.call(w.annToken, "POST", "/v1/bots/jess/jobs", {
-    name: "stray",
-    cron: "0 0 1 1 *",
-    time_zone: "UTC",
-    command: "true",
-  })
-  const id = made.json.job.id as string
-  await seen()
-  // Queued as a lasso without DBOS (a dev server) queues it.
-  const out = await h.store.jobs.carryOut({ job: id, trigger: "manual" })
-  expect("run_id" in out).toBe(true)
-  await h.store.jobs.sweepRuns()
-  await eventually(
-    async () =>
-      (
-        await h.store.db.get<{ run_id: string | null }>(
-          "SELECT run_id FROM chat_jobs WHERE id = ?",
-          id,
-        )
-      )?.run_id === null,
+  expect(content).toContain(
+    "exit 124, TIMED OUT after 30s and was killed (2nd failure in a row; the next one you are told of is the 4th)]",
   )
-}, 30_000)
+  expect(content).not.toContain("still no disk")
+  expect(content).toContain("exit 0, RECOVERED after 3 failures in a row]")
+  expect(content).toContain("disk back")
+  await h.ack(w.jess.token, [told!.id])
+  await h.call(w.jess.token, "POST", "/bot/v1/job_delete", { job: id })
+}, 90_000)
+
+test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhooks at their old addresses", async () => {
+  const at = new Date().toISOString()
+  const hash = (key: string) => new Bun.CryptoHasher("sha256").update(key).digest("hex")
+  const later = Date.now() + 3600_000
+  const once = Date.now() + 2 * 3600_000
+  // The Job that mirrored one of them, with a run of its own.
+  const mirror = await jobs.create({
+    name: "jess.nightly",
+    spec: {
+      code: 'import { job } from "lasso/jobs"\nexport default job({ run: (ctx) => ctx.botJob("j_nightly") })\n',
+    },
+    owner_kind: "bot",
+    owner: "jess",
+  })
+  await jobs.addTrigger(mirror.id, "schedule", { cron: "0 3 * * *", time_zone: "UTC" })
+  await jobs.beginRun({
+    id: "run_mirrorold",
+    job: mirror,
+    revision: 1,
+    trigger_kind: "schedule",
+    input: null,
+  })
+  const row = (id: string, name: string, extra: Record<string, unknown>) => ({
+    id,
+    bot_id: w.jess.id,
+    name,
+    message: `${name} message`,
+    cron: "0 3 * * *",
+    once_at: null,
+    time_zone: "America/New_York",
+    enabled: 1,
+    next_run: later,
+    webhook_key_hash: null,
+    legacy_hook: null,
+    command: null,
+    timeout_seconds: 120,
+    created_by: "owner",
+    lasso_job: null,
+    created_at: at,
+    updated_at: at,
+    ...extra,
+  })
+  const rows = [
+    row("j_nightly", "nightly", { lasso_job: mirror.id }),
+    row("j_soon", "soon", { cron: "", once_at: once, next_run: once }),
+    row("j_spent", "spent", { cron: "", once_at: Date.now() - 86400_000, next_run: null }),
+    row("j_watch", "watch", { command: "df -h", timeout_seconds: 45, created_by: "bot" }),
+    row("j_legacy", "legacy", {
+      webhook_key_hash: hash("lasso8-legacy-key"),
+      legacy_hook: "jess/legacy",
+    }),
+    row("j_hooked", "hooked", { webhook_key_hash: hash("pwh_hooked_key") }),
+    row("j_paused", "paused", { enabled: 0 }),
+  ]
+  for (const r of rows) {
+    const keys = Object.keys(r)
+    await h.store.db.run(
+      `INSERT INTO chat_jobs (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`,
+      ...Object.values(r),
+    )
+  }
+  // One of them had a firing waiting for its bot.
+  await h.store.db.run(
+    `INSERT INTO chat_bot_events (bot_id, kind, job_id, body, count, state, created_at)
+       VALUES (?, 'job', 'j_hooked', ?, 1, 'queued', ?)`,
+    w.jess.id,
+    JSON.stringify({
+      triggers: ["webhook"],
+      first_at: at,
+      last_at: at,
+      payloads: [{ at, text: "old body" }],
+      omitted: 0,
+    }),
+    at,
+  )
+  expect(await migrateBotJobs(h.store.db, jobs, () => {})).toBe(rows.length)
+  // Once: a second start moves nothing.
+  expect(await migrateBotJobs(h.store.db, jobs, () => {})).toBe(0)
+  const moved = await targets.list("jess")
+  const by = (name: string) => moved.find((one) => one.name === name)!
+  expect(moved.map((one) => one.name)).toEqual([
+    "hooked",
+    "legacy",
+    "nightly",
+    "paused",
+    "soon",
+    "spent",
+    "watch",
+  ])
+  // The mirror is the job now: its id and its runs kept, one schedule, its next time carried.
+  expect(by("nightly")).toMatchObject({
+    id: mirror.id,
+    cron: "0 3 * * *",
+    time_zone: "America/New_York",
+    next_run: new Date(later).toISOString(),
+    last_run_id: "run_mirrorold",
+  })
+  expect(
+    (await jobs.list())
+      .find((one) => one.id === mirror.id)
+      ?.triggers.filter((t) => t.kind === "schedule"),
+  ).toHaveLength(1)
+  expect(by("soon")).toMatchObject({
+    once_at: new Date(once).toISOString(),
+    done: false,
+    next_run: new Date(once).toISOString(),
+  })
+  expect(by("spent")).toMatchObject({ done: true, enabled: false })
+  expect(by("spent").next_run).toBeUndefined()
+  expect(by("watch")).toMatchObject({
+    command: "df -h",
+    timeout_seconds: 45,
+    created_by: "bot",
+    webhook: false,
+  })
+  expect(by("paused")).toMatchObject({ enabled: false })
+  expect(by("legacy")).toMatchObject({ webhook: true, legacy_path: "/hooks/bots/jess/legacy" })
+  expect(by("hooked")).toMatchObject({ webhook: true, legacy_path: "/hooks/jobs/j_hooked" })
+  // Their old addresses answer their old keys, and nothing else.
+  expect((await jobs.botWebhook("/hooks/bots/jess/legacy", "lasso8-legacy-key"))?.job_id).toBe(
+    by("legacy").id,
+  )
+  expect((await jobs.botWebhook("/hooks/jobs/j_hooked", "pwh_hooked_key"))?.job_id).toBe(
+    by("hooked").id,
+  )
+  expect(await jobs.botWebhook("/hooks/jobs/j_hooked", "pwh_other")).toBeUndefined()
+  // What waited for the bot is the new job's, and reads as before.
+  await seen()
+  const waiting = await h.claim(w.jess.token)
+  expect(waiting?.meta).toMatchObject({
+    job: "hooked",
+    job_id: by("hooked").id,
+    trigger: "webhook",
+  })
+  expect(waiting?.content).toContain("old body")
+  await h.ack(w.jess.token, [waiting!.id])
+  for (const one of moved) await targets.remove("jess", one.id)
+}, 60_000)
 
 test("the updates' schedule follows the setting", async () => {
   await work.schedule("04:00", "America/Los_Angeles")

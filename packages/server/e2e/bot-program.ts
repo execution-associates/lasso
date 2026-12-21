@@ -51,6 +51,15 @@ async function respond({ content, meta }: ChatEvent) {
     permissionPrompt(asking.command)
     return
   }
+  if (content.startsWith("JOB: ")) {
+    // A job of its own, made with its job_create tool: its arguments as JSON.
+    const made = await chat.tool("job_create", JSON.parse(content.slice(5)))
+    const mine = await chat.tool("job_list", {})
+    const names = (mine.jobs as Array<{ name: string }>).map((one) => one.name).join(",")
+    await reply(reply_token, `Made ${(made.job as { id: string }).id}; mine: ${names}`)
+    status("idle")
+    return
+  }
   if (content === "SEND FILE") {
     mkdirSync(".lasso-chat/outbox", { recursive: true })
     writeFileSync(".lasso-chat/outbox/report.txt", "the tide report\n")
