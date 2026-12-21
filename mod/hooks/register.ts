@@ -1543,7 +1543,7 @@ const copied = (tool: unknown): string => {
 async function onConnectorAsk($: EngineInterface, e: any, next: any) {
   const name = copied(e.tool)
   if (local || (name !== "ask_user" && name !== "list_my_asks")) return next(e)
-  if ("session" in e || "dialog" in e) return next(e)
+  if ((e.session ?? null) !== null || (e.dialog ?? null) !== null) return next(e)
   const id = await $.session.id().catch(() => "")
   return next(id ? { ...e, session: { id, title: await ownTitle($) } } : e)
 }
@@ -1577,7 +1577,11 @@ async function onConnectorCopy($: EngineInterface, e: any, next: any) {
     if (Object.keys(own).some((key) => !known.includes(key))) return next(e)
   }
   const call = { ...own, tool: `mcp__lasso__${name}` }
-  if (doc) return onDocTool($, call)
+  if (doc) {
+    const answered = await onDocTool($, call)
+    // No such Doc here: the connector may reach another lasso that has it.
+    return answered.deny?.startsWith("lasso (404)") ? next(e) : answered
+  }
   if (name === OPEN_FILE.name) return onOpenFile($, call)
   if (PAGE_TOOLS.some((tool) => tool.name === name)) return onOpenPage($, call)
   const asked = { ...own, tool: name }

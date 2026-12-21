@@ -163,6 +163,7 @@ function world(
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
+    if (path === "/api/docs/doc_elsewhere") return answer({ error: "no such doc" }, 404)
     if (path === "/api/page-state") return answer({ rev: 1 })
     if (path === "/api/page-events") return answer({ events: [] })
     if (path === "/api/subagents") return answer({ subagents: [] })
@@ -1162,6 +1163,7 @@ describe("the connector's copies of the mod's own tools", () => {
       args("open_page", { path: "a.html", session: "another-session" }),
       args("open_file", { path: "/a.md", host: "mini" }),
       args("read_doc", { id: "doc_A", version: 3 }),
+      args("read_doc", { id: "doc_elsewhere" }),
       args("list_agents"),
       { tool: "mcp__claude_ai_lasso_two__open_page", tool_use_id: "tu8", path: "a.html" },
     ]
@@ -1183,7 +1185,7 @@ describe("the connector's copies of the mod's own tools", () => {
   test("with no lasso here a new ask goes to the connector naming the session; one that names its own goes as it is", async ($, on) => {
     const w = engine(on, { ...here, lasso: false })
     await start($)
-    await $.tool.call(args("ask_user", { question: "Build it?" }))
+    await $.tool.call(args("ask_user", { question: "Build it?", session: null }))
     expect(w.served.at(-1)).toMatchObject({
       question: "Build it?",
       session: { id: SESSION, title: "Claude Code in site on box" },
