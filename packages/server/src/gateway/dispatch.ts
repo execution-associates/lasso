@@ -1,3 +1,4 @@
+import { mcpMediaError, validateVersion, versions } from "@lasso/protocol"
 import { active, codeCall, codeTools } from "./codemode.ts"
 import { offers } from "./events/catalog.ts"
 import { dispatchEvents } from "./events/dispatch.ts"
@@ -9,12 +10,9 @@ import {
   type Progress,
   eventsExtension,
   identity,
-  legacy,
   object,
   prefix,
   RpcError,
-  validateVersion,
-  versions,
 } from "./protocol.ts"
 import { type Caller, NeedsAuth } from "./registry.ts"
 
@@ -51,7 +49,6 @@ async function dispatch(
   extension?: Extension,
   progress?: Progress,
 ): Promise<Fields> {
-  if (method === "ping" || method === "logging/setLevel") return {}
   if (
     method === "skills/list" ||
     method === "skills/get" ||
@@ -66,8 +63,7 @@ async function dispatch(
     if (method === "resources/read") throw invalid()
     if (method === "resources/list" || method === "resources/templates/list")
       return { ...complete, [method === "resources/list" ? "resources" : "resourceTemplates"]: [] }
-    if (method !== "initialize" && method !== "server/discover")
-      throw new RpcError(-32601, "Method not found")
+    if (method !== "server/discover") throw new RpcError(-32601, "Method not found")
   }
   if (codeMode) {
     if (method === "tools/list") return { ...complete, tools: codeTools }
@@ -95,8 +91,7 @@ async function dispatch(
       : result
   }
   const key = collections.get(method)
-  if (!key && method !== "initialize" && method !== "server/discover")
-    throw new RpcError(-32601, "Method not found")
+  if (!key && method !== "server/discover") throw new RpcError(-32601, "Method not found")
   const rows = localOnly ? [] : await gateway.visible(caller, direct)
   if (key)
     return {
@@ -134,7 +129,6 @@ async function dispatch(
   if (info && declaration(info))
     Object.assign(capabilities, skillCaps(declaration(info)?.directoryRead === true))
   if (
-    method === "server/discover" &&
     !localOnly &&
     gateway.eventRuntime &&
     (await offers(gateway.eventRuntime, caller, direct)).length
@@ -145,16 +139,12 @@ async function dispatch(
     : rows
         .map(({ server, data }) => `${server.id} (${server.name})\n${data.info.instructions ?? ""}`)
         .join("\n\n")
-  const common = { capabilities, instructions }
-  return method === "server/discover"
-    ? { ...common, supportedVersions: versions, _meta: { [prefix + "serverInfo"]: serverInfo } }
-    : {
-        ...common,
-        serverInfo,
-        protocolVersion: legacy.includes(String(params.protocolVersion))
-          ? params.protocolVersion
-          : legacy[0],
-      }
+  return {
+    capabilities,
+    instructions,
+    supportedVersions: versions,
+    _meta: { [prefix + "serverInfo"]: serverInfo },
+  }
 }
 
 const inFlight = new WeakMap<Gateway, Map<string, Set<AbortController>>>()
@@ -178,9 +168,10 @@ export async function serveGateway(
     return new Response("not found", { status: 404 })
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "POST" } })
+  const status = mcpMediaError(request.headers)
+  if (status) return new Response(null, { status })
   let id: unknown = null,
-    validating = false,
-    modernRequest = false
+    validating = true
   try {
     const msg = object(
       await request.json().catch(() => {
@@ -193,6 +184,10 @@ export async function serveGateway(
       (msg.id !== undefined && typeof msg.id !== "number" && typeof msg.id !== "string")
     )
       throw new RpcError(-32600, "Invalid request")
+    id = msg.id ?? null
+    const params = object(msg.params)
+    validateVersion(request.headers, msg.method, params)
+    validating = false
     const key = (requestId: unknown) =>
       JSON.stringify([
         caller.user,
@@ -200,7 +195,6 @@ export async function serveGateway(
         caller.email,
         caller.credential,
         path,
-        request.headers.get("Mcp-Session-Id"),
         requestId,
       ])
     const calls = inFlight.get(gateway) ?? new Map<string, Set<AbortController>>()
@@ -212,12 +206,6 @@ export async function serveGateway(
       }
       return new Response(null, { status: 202 })
     }
-    id = msg.id
-    validating = true
-    const params = object(msg.params),
-      modern = validateVersion(request.headers, msg.method, params)
-    validating = false
-    modernRequest = modern
     const controller = new AbortController(),
       requestKey = key(id)
     const method = msg.method
@@ -232,8 +220,7 @@ export async function serveGateway(
     if (method.startsWith("events/")) {
       let streaming = false
       try {
-        if (!modern || localOnly || !gateway.eventRuntime)
-          throw new RpcError(-32601, "Method not found")
+        if (localOnly || !gateway.eventRuntime) throw new RpcError(-32601, "Method not found")
         const result = await dispatchEvents(
           gateway.eventRuntime,
           session,
@@ -264,37 +251,42 @@ export async function serveGateway(
           path === "/gw/mcp" &&
             active(gateway.registry.settings().codeMode, url.searchParams.get("codemode")),
           direct,
-          modern ? request.headers : undefined,
+          request.headers,
           extension,
           progress,
         )
         return {
           jsonrpc: "2.0",
           id,
-          result: modern ? { resultType: "complete", ...result } : result,
+          result: { resultType: "complete", ...result },
         }
       } finally {
         release()
       }
     }
     // Progress is scoped to a single POST. No general notification channel is advertised.
-    if (
-      !modern &&
-      method === "tools/call" &&
-      object(params._meta).progressToken !== undefined &&
-      request.headers.get("accept")?.includes("text/event-stream")
-    ) {
+    if (method === "tools/call" && object(params._meta).progressToken !== undefined) {
+      // Don't commit HTTP 200 until the catalog has checked parameter mirrors.
+      // The first progress frame or final answer proves admission succeeded.
+      const ready = Promise.withResolvers<void>()
       let closed = false
+      let started = false
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           const encoder = new TextEncoder()
           const send = (message: Fields) => {
+            if (!started) {
+              started = true
+              ready.resolve()
+            }
             if (!closed) controller.enqueue(encoder.encode(`data: ${JSON.stringify(message)}\n\n`))
           }
           try {
             send(await run(send))
           } catch (error) {
-            send(failure(id, error))
+            if (!started && error instanceof RpcError && admissionError(error.code))
+              ready.reject(error)
+            else send(failure(id, error))
           } finally {
             if (!closed) controller.close()
           }
@@ -304,6 +296,7 @@ export async function serveGateway(
           controller.abort()
         },
       })
+      await ready.promise
       return new Response(stream, {
         headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
       })
@@ -312,15 +305,11 @@ export async function serveGateway(
   } catch (error) {
     const body = failure(id, error)
     return Response.json(body, {
-      status:
-        validating ||
-        (id === null && body.error.code === -32700) ||
-        (modernRequest && [-32020, -32021, -32022].includes(body.error.code))
-          ? 400
-          : 200,
+      status: validating || admissionError(body.error.code) ? 400 : 200,
     })
   }
 }
+const admissionError = (code: number) => [-32020, -32021, -32022].includes(code)
 function failure(id: unknown, error: unknown) {
   const { code, message, data } =
     error instanceof RpcError

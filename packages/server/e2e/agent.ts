@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
-import type { Parked } from "@lasso/protocol"
+import { mcpHeaders, modernParams, type Parked } from "@lasso/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
 import { askEvent, askEvents, chooseMenu, installCli, type System } from "./system.ts"
 
@@ -25,6 +25,20 @@ export async function run(s: System) {
     await press(".compose-send:not([disabled])")
   }
 
+  // Discover and enumerate the real action table before calling it, without a session.
+  for (const method of ["server/discover", "tools/list"]) {
+    const params = modernParams({}, { name: "lasso-e2e", version: "1" })
+    const response = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: mcpHeaders(method, params),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.has("Mcp-Session-Id"), false)
+    const { result } = await response.json()
+    if (method === "server/discover") assert.deepEqual(result.supportedVersions, ["2026-07-28"])
+    else expect(result.tools).toContainEqual(expect.objectContaining({ name: "create_job" }))
+  }
   // A job that starts on every change of an agent's ask, and answers what it was given.
   await s.tool("create_job", {
     name: "ask watcher",

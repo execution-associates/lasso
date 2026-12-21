@@ -78,7 +78,15 @@ export const Build = Schema.Struct({
 export type Build = typeof Build.Type
 
 /** A step the script names, in the order it is written (shapeOf). */
-export const ShapeStep = Schema.Struct({ kind: Schema.String, name: Schema.String })
+export const ShapeStep = Schema.Struct({
+  kind: Schema.String,
+  name: Schema.String,
+  description: Schema.optionalKey(Schema.String),
+  step: Schema.optionalKey(Schema.String),
+  next: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ to: Schema.String, label: Schema.String })),
+  ),
+})
 export type ShapeStep = typeof ShapeStep.Type
 
 export const JobView = Schema.Struct({

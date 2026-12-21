@@ -279,13 +279,15 @@ test("a bot on a machine runs there, and is found only there", async () => {
   expect((await bots.list())[0]?.terminal).toBe("sandbox/t1")
 })
 
+const claudeEnv = { LASSO_SESSION: "1", MCP_PROTOCOL_NEGOTIATION: "auto" }
+
 test("a bot on another machine runs in its folder there, under fnox driven there once it has a store", async () => {
   const { bots, runs, stores } = await world()
   const saved = await bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "eba-box" })
   expect(saved.machine).toBe("eba-box")
   await bots.tick()
   expect(runs[0]).toMatchObject({ on: "eba-box", cwd: "/home/dev/bot", argv: mine })
-  expect(runs[0]?.env).toEqual({ LASSO_SESSION: "1" })
+  expect(runs[0]?.env).toEqual(claudeEnv)
   await (await bots.environment("boxed")).set("CLAUDE_CODE_OAUTH_TOKEN", "tok")
   await bots.restart("boxed")
   expect(runs[1]?.argv).toEqual(["fnox", "exec", "--", "claude", "--continue", ...mine.slice(1)])
@@ -386,7 +388,7 @@ test("a bot is launched with the lasso mod when it is installed", async () => {
   expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
 })
 
-test("a bot's profile is its session's environment; on none, only LASSO_SESSION", async () => {
+test("a bot's profile adds to the Claude session environment", async () => {
   const { bots, runs } = await world()
   await bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
   await bots.save({ name: "plain", folder: "/bots/plain" })
@@ -394,8 +396,8 @@ test("a bot's profile is its session's environment; on none, only LASSO_SESSION"
   await bots.tick()
   const env = (name: string) =>
     runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
-  expect(env("cheap")).toEqual({ LASSO_SESSION: "1", ANTHROPIC_MODEL: "deepseek/v4-flash" })
-  expect(env("plain")).toEqual({ LASSO_SESSION: "1" })
+  expect(env("cheap")).toEqual({ ...claudeEnv, ANTHROPIC_MODEL: "deepseek/v4-flash" })
+  expect(env("plain")).toEqual(claudeEnv)
   // A profile that does not exist fails the launch, saying why.
   expect(env("lost")).toBeUndefined()
   expect((await bots.list()).find((one) => one.name === "lost")?.error).toBe(
@@ -563,7 +565,7 @@ test("a bot on this machine goes out through the tap while it is up, labelled so
   const { bots, runs, setTap } = await world()
   await bots.save({ name: "direct", folder: "/bots/direct" })
   await bots.tick()
-  expect(runs[0]?.env).toEqual({ LASSO_SESSION: "1" })
+  expect(runs[0]?.env).toEqual(claudeEnv)
   expect(runs[0]?.labels).not.toHaveProperty("lasso.tap")
   setTap(tapEnvFake)
   await bots.save({ name: "tapped", folder: "/bots/tapped" })
@@ -571,7 +573,7 @@ test("a bot on this machine goes out through the tap while it is up, labelled so
   await bots.tick()
   const run = (name: string) =>
     runs.find((one) => (one.labels as Record<string, string>)["lasso.bot"] === name)
-  expect(run("tapped")?.env).toEqual({ LASSO_SESSION: "1", ...tapEnvFake })
+  expect(run("tapped")?.env).toEqual({ ...claudeEnv, ...tapEnvFake })
   expect(run("tapped")?.labels).toMatchObject({ "lasso.tap": "1" })
   // A profile that keeps Anthropic's endpoint goes through it too.
   expect(run("cheap")?.env).toMatchObject({ ...tapEnvFake, ANTHROPIC_MODEL: "deepseek/v4-flash" })
@@ -704,16 +706,16 @@ test("a bot whose channels push through lasso hands them its relay's address and
   await bots.tick()
   const env = (name: string) =>
     runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
-  expect(env("plain")).toEqual({ LASSO_SESSION: "1" })
+  expect(env("plain")).toEqual(claudeEnv)
   expect(env("pushing")).toEqual({
-    LASSO_SESSION: "1",
+    ...claudeEnv,
     LASSO_URL: "http://127.0.0.1:8787",
     LASSO_BOT: "pushing",
     LASSO_CHANNEL_TOKEN: "token-pushing",
   })
   // What it cannot be handed costs the push, never the launch.
-  expect(env("unprovisioned")).toEqual({ LASSO_SESSION: "1" })
-  expect(env("chatless")).toEqual({ LASSO_SESSION: "1" })
+  expect(env("unprovisioned")).toEqual(claudeEnv)
+  expect(env("chatless")).toEqual(claudeEnv)
   expect((await bots.spec("pushing")).pushViaLasso).toBe(true)
   expect((await bots.spec("plain")).pushViaLasso).toBe(false)
 })

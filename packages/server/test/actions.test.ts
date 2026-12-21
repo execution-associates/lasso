@@ -29,7 +29,7 @@ import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-to
 import { Bots, type Core, type Environment } from "../src/bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "../src/browsers.ts"
 import { saveProviders, setModelAvailable } from "../src/llm/providers.ts"
-import { handleRpc } from "../src/mcp.ts"
+import { handleRpc, mcpRequest } from "./mcp-client.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { Chat } from "../src/chat.ts"
 import { ReplyInbox } from "../src/replies.ts"
@@ -466,11 +466,7 @@ test("/bot-mcp answers only a token lasso gave, as that token's bot", async () =
   const seen: Array<string> = []
   const ask = (authorization?: string) =>
     serveBotTools(
-      new Request("http://127.0.0.1:8397/bot-mcp", {
-        method: "POST",
-        headers: authorization ? { authorization } : {},
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-      }),
+      mcpRequest("http://127.0.0.1:8397/bot-mcp", { id: 1, method: "tools/list" }, authorization),
       tokens,
       (name) => name !== "gone",
       (bot) => {
@@ -2765,16 +2761,11 @@ test("/bot-mcp gives a restricted bot's agents the bot's access, even with zero 
   const token = await tokens.keep("jess")
   const launch = async () => {
     const response = await serveBotTools(
-      new Request("http://127.0.0.1:8397/bot-mcp", {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "create_agent", arguments: { cwd } },
-        }),
-      }),
+      mcpRequest(
+        "http://127.0.0.1:8397/bot-mcp",
+        { id: 1, method: "tools/call", params: { name: "create_agent", arguments: { cwd } } },
+        `Bearer ${token}`,
+      ),
       tokens,
       () => true,
       (name) => botTools(actions, name),

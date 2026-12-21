@@ -7,7 +7,7 @@ import type { Fleet, Terminal } from "@lasso/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { Bots, type Core } from "../src/bots.ts"
-import { handleRpc } from "../src/mcp.ts"
+import { handleRpc } from "./mcp-client.ts"
 import {
   claudeAsker,
   cleanTitle,

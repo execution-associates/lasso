@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { chmod, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { mcpHeaders, modernParams } from "@lasso/protocol"
 import type { FakeVaults } from "../test/fake-op.ts"
 import { fromBase32, totp } from "../src/totp.ts"
 import type { System } from "./system.ts"
@@ -86,14 +87,15 @@ export async function run(s: System) {
   // An outside MCP client, as Duet or another agent is: the gateway over HTTP.
   let rpcId = 0
   const gatewayTool = async (name: string, args: Record<string, unknown> = {}) => {
+    const params = modernParams({ name, arguments: args }, { name: "restart", version: "1" })
     const response = await fetch(`${base}/gw/mcp`, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: mcpHeaders("tools/call", params),
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: ++rpcId,
         method: "tools/call",
-        params: { name, arguments: args },
+        params,
       }),
       signal: AbortSignal.timeout(20000),
     })

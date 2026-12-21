@@ -1,7 +1,7 @@
 package main
 
 // lasso-chat-relay: the small program Claude Code spawns as a bot's stdio MCP
-// server. It holds no MCP logic. Each JSON-RPC message it reads on stdin is
+// server. Each JSON-RPC message it reads on stdin is
 // posted to the Chat server, whose answer it writes to stdout; and it holds
 // one stream on which the server pushes what the session should be told and
 // the three things that can only be done where the bot lives (ops.go).
@@ -63,7 +63,7 @@ type relay struct {
 	out   io.Writer
 
 	mu sync.Mutex
-	// The last answers to initialize and tools/list, for when the server is away.
+	// Discovery (initialize for Claude channels) and tools/list while the server is away.
 	cache map[string]json.RawMessage
 	// When Claude Code first listed the tools.
 	listedAt time.Time
@@ -180,7 +180,7 @@ func (r *relay) post(ctx context.Context, line []byte, timeout time.Duration) ([
 }
 
 // handle carries one line from stdin to the server and its answer back. When
-// the server is away, the stdio side stays alive: the handshake and the tool
+// the server is away, the stdio side stays alive: discovery and the tool
 // list are answered from what the server last said, and a tool call gets an
 // error the bot can read.
 func (r *relay) handle(ctx context.Context, line []byte) {
@@ -189,8 +189,8 @@ func (r *relay) handle(ctx context.Context, line []byte) {
 		return
 	}
 	isRequest := msg.Method != "" && hasID(msg.ID)
-	// A tool call is tried once: tried again, a reply could be sent twice. The
-	// handshake is worth waiting for, since without it Claude Code gives up on
+	// A tool call is tried once: tried again, a reply could be sent twice.
+	// Discovery is worth waiting for, since without it the client gives up on
 	// the server altogether.
 	attempts, timeout := 1, 120*time.Second
 	if isRequest && msg.Method != "tools/call" {
@@ -230,14 +230,33 @@ func (r *relay) handle(ctx context.Context, line []byte) {
 	}
 	logf("%s was not answered: %v", msg.Method, err)
 	id := string(msg.ID)
+	cached := r.cached(msg.Method)
 	switch {
+	case errors.Is(err, errToken):
+		// A rejected credential must not grant access to cached results.
+	case (cached != nil || msg.Method == "tools/call") && r.cached("initialize") == nil && !modernRequest(line):
+		// No modern cache entry applies. Only Claude channels have a
+		// successful initialize instead of per-request metadata.
 	case msg.Method == "tools/call":
-		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":{"content":[{"type":"text","text":"Lasso is not reachable right now, so nothing was sent. Try again shortly."}],"isError":true}}`))
-	case r.cached(msg.Method) != nil:
-		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":` + string(r.cached(msg.Method)) + `}`))
-	default:
-		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"Lasso is not reachable"}}`))
+		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":{"resultType":"complete","content":[{"type":"text","text":"Lasso is not reachable right now, so nothing was sent. Try again shortly."}],"isError":true}}`))
+		return
+	case cached != nil:
+		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":` + string(cached) + `}`))
+		return
 	}
+	r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"Lasso is not reachable"}}`))
+}
+
+func modernRequest(line []byte) bool {
+	var request struct {
+		Params struct {
+			Meta struct {
+				Version      string                     `json:"io.modelcontextprotocol/protocolVersion"`
+				Capabilities map[string]json.RawMessage `json:"io.modelcontextprotocol/clientCapabilities"`
+			} `json:"_meta"`
+		} `json:"params"`
+	}
+	return json.Unmarshal(line, &request) == nil && request.Params.Meta.Version == "2026-07-28" && request.Params.Meta.Capabilities != nil
 }
 
 func (r *relay) cached(method string) json.RawMessage {
@@ -246,10 +265,10 @@ func (r *relay) cached(method string) json.RawMessage {
 	return r.cache[method]
 }
 
-// remember keeps the handshake's and the tool list's answers, and notes when
+// remember keeps discovery and the tool list, and notes when
 // the tools were first listed: the server counts its settle time from there.
 func (r *relay) remember(method string, answer []byte) {
-	if method != "initialize" && method != "tools/list" {
+	if method != "server/discover" && method != "initialize" && method != "tools/list" {
 		return
 	}
 	var parsed struct {

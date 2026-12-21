@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { handleRpc, mcpAdmitted, serveMcp, type Tool } from "../src/mcp.ts"
+import { mcpAdmitted, serveMcp, type Tool } from "../src/mcp.ts"
+import { handleRpc, mcpRequest } from "./mcp-client.ts"
 
 const tools: ReadonlyArray<Tool> = [
   {
@@ -13,20 +14,21 @@ const tools: ReadonlyArray<Tool> = [
   },
 ]
 
-test("initialize, tools/list, ping, a notification and an unknown method", async () => {
-  const init = await handleRpc(
-    { id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } },
-    tools,
-  )
-  expect(init).toMatchObject({
-    result: { protocolVersion: "2025-03-26", capabilities: { tools: {} } },
+test("discovery and listing stand alone without a session", async () => {
+  const discover = mcpRequest("http://localhost/mcp", { id: 1, method: "server/discover" })
+  const response = await serveMcp(discover, tools, () => " Current grants.")
+  expect(response.headers.has("Mcp-Session-Id")).toBe(false)
+  expect(await response.json()).toMatchObject({
+    result: {
+      supportedVersions: ["2026-07-28"],
+      capabilities: { tools: { listChanged: false } },
+      instructions: expect.stringContaining("Current grants."),
+    },
   })
   const listed = await handleRpc({ id: 2, method: "tools/list" }, tools)
-  expect((listed as { result: { tools: Array<{ name: string }> } }).result.tools).toEqual([
+  expect(listed.result.tools).toEqual([
     { name: "echo", description: "Says it back.", inputSchema: tools[0]?.inputSchema },
   ])
-  expect(await handleRpc({ id: 3, method: "ping" }, tools)).toMatchObject({ result: {} })
-  expect(await handleRpc({ method: "notifications/initialized" }, tools)).toBeUndefined()
   expect(await handleRpc({ id: 4, method: "nope" }, tools)).toMatchObject({
     error: { code: -32601 },
   })
@@ -42,19 +44,28 @@ test("a call answers text, a thrown error is a tool error, an unknown tool a pro
   expect(await call("nope", "")).toMatchObject({ error: { code: -32602 } })
 })
 
-test("over HTTP: a request, a notification, a batch, bad JSON and GET", async () => {
+test("rejects legacy initialization, mismatched mirrors, bad JSON and GET", async () => {
+  const url = "http://localhost/mcp"
+  const call = mcpRequest(url, { id: 1, method: "tools/call", params: { name: "echo" } })
+  call.headers.set("Mcp-Name", "other")
+  expect((await serveMcp(call, tools)).status).toBe(400)
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  }
   const post = (body: string) =>
-    serveMcp(new Request("http://localhost/mcp", { method: "POST", body }), tools)
-  expect(await (await post('{"jsonrpc":"2.0","id":1,"method":"ping"}')).json()).toMatchObject({
-    id: 1,
-  })
-  expect((await post('{"jsonrpc":"2.0","method":"notifications/initialized"}')).status).toBe(202)
-  const batch = await (
-    await post('[{"id":1,"method":"ping"},{"method":"x"},{"id":2,"method":"ping"}]')
-  ).json()
-  expect((batch as Array<unknown>).length).toBe(2)
-  expect((await post("{nope")).status).toBe(400)
-  expect((await serveMcp(new Request("http://localhost/mcp"), tools)).status).toBe(405)
+    serveMcp(new Request(url, { method: "POST", headers, body }), tools)
+  const legacy = await post(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25" },
+    }),
+  )
+  expect((await legacy.json()).error).toBeDefined()
+  expect(await (await post("{nope")).json()).toMatchObject({ error: { code: -32700 } })
+  expect((await serveMcp(new Request(url), tools)).status).toBe(405)
 })
 
 test("behind Access, /mcp is the admin's verified identity only", () => {

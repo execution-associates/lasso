@@ -177,10 +177,20 @@ attachments in `LASSO_CHAT_DATA`.
   timed_out, output, ms}`, a write's `{path}`, a read's bytes (and
   `X-Filename`), or `{error}`.
 
-`/mcp` serves the same sessions as MCP's streamable HTTP, for a Claude Code
-that connects with `"type": "http"`: no operations, and an event is acked when
-it is written to the stream. `/bot/v1` is the same store as plain HTTP calls
-(claim, ack, the tools), which the server's tests drive.
+`POST /mcp` with a bot token serves the bot's tools over MCP 2026-07-28.
+Send `params._meta` with `io.modelcontextprotocol/protocolVersion` and
+`io.modelcontextprotocol/clientCapabilities` on each request, and matching
+`MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`) `Mcp-Name`
+headers. Send JSON and accept both JSON and `text/event-stream`. Discovery
+(`server/discover`) is optional. There's no MCP session or unsolicited
+notification stream. Without a relay, use `/bot/v1` to claim and acknowledge
+events; local files and watches need the relay.
+
+The relay carries the same MCP requests on stdio, without HTTP headers.
+An omp bot gets its events directly through its extension. The one exception
+is Claude Code's stdio channel: Claude Code refuses channel notifications on
+modern connections, so that link uses `initialize` and MCP 2025-11-25.
+The bot's running harness determines which link it gets.
 
 An event claimed and not acked goes back to the queue when a claim arrives from
 another `session` (the relay restarted), or after `leaseMs` (60 s) for the
@@ -339,12 +349,10 @@ them when changing the code they name.
   is a link; an incoming file never overwrites (`O_EXCL`) and one that did not
   arrive whole is removed. The server also checks that the path a `write`
   reports is inside that message's folder before it tells the bot.
-- **The relay holds no logic.** Everything MCP is answered by `relay.ts` in
-  the server: the handshake, capabilities, `tools/list`, `tools/call`, the
-  instructions. The relay passes messages, runs the three operations, and
-  remembers the last `initialize` and `tools/list` answers only to repeat them
-  while the server is away. A change to what the channel says or does is a
-  server change and never a relay release.
+- **The server defines the tools.** `relay.ts` answers discovery, `tools/list`
+  and `tools/call` and supplies the instructions. The relay passes messages,
+  runs the three operations and caches discovery and the tool list while
+  the server is away.
 - **Frames are numbered, acknowledged and never repeated.** Each thing pushed
   to a relay has an id, `<epoch>:<seq>`: the epoch names the server process,
   the sequence the session's frames. The relay passes over a frame at or
@@ -372,9 +380,8 @@ them when changing the code they name.
   relay asks again in 3 s. A relay older than protocol 1.1 names no terminal
   and is let through, as is any relay of a bot that runs in no terminal lasso
   knows. A `claude -p` the bot runs inside its own terminal shares its
-  terminal and is not told apart. The check is on the relay's stream only;
-  `/mcp`'s stream and the Bot API's claim, which bots without a relay use, do
-  not make it.
+  terminal and is not told apart. The check is on the relay's stream only,
+  not the Bot API's claim.
 - **What the bot's other servers push reaches it once.** `POST
   /hooks/bots/<bot>` with the bot's token takes `{content, source, id, meta}`
   from its Gmail, Mattermost or hotline server and queues an `external`
@@ -389,11 +396,12 @@ them when changing the code they name.
 - **A relay of another major protocol is refused where the bot can read it.**
   `Lasso-Chat-Relay-Protocol` is `major.minor` (`RELAY_PROTOCOL` in `relay.ts`,
   `protocol` in `relay/relay.go`). The same major is accepted whatever the
-  minor. Another major still gets the handshake and the tool list, every
+  minor. Another major still gets discovery and the tool list, every
   `tools/call` answers that the relay (or the server) needs updating, and its
   stream is closed with `too_old`: it is handed nothing.
 - **The relay keeps the session alive when the server is away.** `handle`
-  answers `initialize` and `tools/list` from its cache, a `tools/call` with an
+  answers `server/discover` (`initialize` for Claude channels) and `tools/list`
+  from its cache, a `tools/call` with an
   `isError` result saying Chat is not reachable (tried once, never retried:
   a reply must not be sent twice), and anything else with a JSON-RPC error.
   The stream reconnects after 0.5 s, doubling to 10 s. It exits when stdin

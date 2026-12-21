@@ -617,6 +617,10 @@ and limits links to external HTTPS destinations. It shares `rich-core.ts` and
 ### HTTP and agent actions
 
 The owner's `/mcp`, the mod and the omp extension expose the same actions.
+`/mcp` and `/bot-mcp` accept MCP `2026-07-28` only. Each POST carries its
+own credentials, protocol metadata and mirrored headers. Send `Content-Type:
+application/json` and accept both `application/json` and `text/event-stream`.
+Use `server/discover` instead of `initialize`; no session id is needed.
 Routes below are relative to `/api/docs`. In tool arguments `id` names the
 Doc and `at` is a snapshot number. `revision` identifies a body revision.
 
@@ -728,8 +732,21 @@ Lasso keeps the keys agents, bots, jobs and scripts need, one kind of secret (`a
 
 A job is a Bun script that lasso runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
 
-- `spec.ts`: a job is `main.ts`, the npm packages it uses, and settings (the secrets it reads, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first). `shapeOf` reads the steps a script names (`step("…")`, `sleep`, `waitFor`, `bot`, `run`, `map`) for its shape before it has run.
+- `spec.ts`: a job is `main.ts`, the npm packages it uses, and settings (the secrets it reads, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
+- Shape reads literal SDK calls from the exported job without running it. Give each node a short verb phrase: `step("window", { description: "Record delivery totals" }, fn)`. Put `description` in the second argument for `step`, `sleep`, `waitFor`, the third for `bot`, `run`, `map`, or in `agent`'s options. Use an inline object and literal text. Descriptions change only what people see, never replay or retry keys. Computed names appear after a run under their recorded keys.
 - `sdk/jobs.ts`: `lasso/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `botJob`, `agent`, `run`, `map`, `secrets` and `log`. Bun's own `$` runs shell commands. The file is lasso's, copied into each job's folder; it is also the starter of each part (`__start`).
+- To show work outside checkpoints, add a named `workflow` export alongside the default job. This diagram replaces the inferred Shape without changing execution, retries, or the run timeline. Write stages in display order with unique IDs. Omit `next` to continue to the following stage, use an ID to jump, `{}` to stop, or short labels mapped to IDs to branch or loop. Only `step` links a stage to a recorded key. A loop does not imply the branch was taken, and its timing is not inferred.
+
+```ts
+import type { Workflow } from "lasso/jobs"
+
+export const workflow = [
+  { id: "read", description: "Read pending notes", next: { Ready: "send", Empty: "save" } },
+  { id: "send", description: "Deliver a batch", next: { More: "read", Done: "save" } },
+  { id: "save", description: "Record delivery totals", step: "window" },
+] satisfies Workflow
+```
+
 - `build.ts`: each revision is a folder, `<state>/jobs/<job>/r<revision>`: `main.ts`, the SDK as the package `lasso`, a `package.json` of the packages it names and any it imports without naming (at their latest), installed by `bun install`. Lasso's binary is Bun (`BUN_BE_BUN=1`), so nothing else is needed. The first build of a revision keeps its `bun.lock` in `job_versions.build`; a later one (an emptied state folder) installs from that lock, so a revision always runs the same packages. A save builds at once and answers how it went; a script that does not parse fails there.
 - `runner.ts` and `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. It runs the script in parts: each part is `bun .lasso-start.ts` in the revision's folder, as lasso's user, in its own process group killed if lasso dies, and replays the script from the top. The SDK asks lasso, at `POST /api/job-sdk/<op>` on the local listener with the part's own token, what each step answered before: a finished step answers it again without running. A `sleep`, a `waitFor` or a child run stops the script (exit 75); the workflow sleeps durably until the first of them is due or a `wake` message comes (an event sent, a child run ending), then runs the next part. A part cut off by a restart runs again on recovery the same way: once lasso has its SIGTERM or SIGINT (`stopping`, main.ts), a part whose script ends badly is left unanswered, so DBOS checkpoints nothing and recovers the workflow on the next start. A script ended by a signal waits up to 3 seconds for lasso's own, which can come second. `lasso.service` has `KillMode=mixed`, so a stop signals lasso alone and its scripts die with it (their pipes to it close). So a script keeps what touches the world in steps, and code outside them takes the same path every time. A step's answer is kept whole, up to 1 MB. Retry from a step makes a new run with the steps that ended before it copied over. A run that fails (not one cancelled or timed out, nor a child run) with `settings.retries` left gets `retry_at` (`job_runs`), and its workflow goes on past `end`: it sleeps durably for the backoff, `retry#N` makes the retry's row (trigger_kind `retry`, `forked_from` the failed run, `attempt` one more, one id per failed run), and it starts the retry's own `job-run`, a start DBOS checkpoints, so a restart in between neither loses the retry nor starts it twice. A one-at-a-time job's retry looks again every 10 seconds while a run is going, for up to a day; one whose job is turned off is dropped, as is one `cancel_run` is called on. A retry by hand counts its tries from 1 again. The failed-run alert waits for the last try.
 - Secrets: a job's settings name the secrets it reads; lasso reads them for each part (`AgentSecrets.values`, logged as read by `job <name>`) and hands them over as environment variables, and cuts every value out (`••••`) of the log, each step's answer and error, and the run's output before keeping any of it. A missing secret fails the run by name before the script starts.
@@ -784,7 +801,7 @@ tool tables independently.
 
 ### MCP Events
 
-The modern gateway (`2026-07-28`) serves the
+The gateway serves the
 [Events beta](https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx).
 Discover with `server/discover`, then `events/list`. `/gw/s/<id>/mcp` keeps
 upstream names; `/gw/mcp` also offers `lasso.job.run_status` (filter by
@@ -856,11 +873,20 @@ An ungranted or disabled server's individual endpoint returns 404.
   `lasso-gw://<id>/<original>` with the complete original URI or template
   appended verbatim. Treat the suffix as opaque, including escapes, query
   and fragment. `resources/read` removes the prefix and wraps returned
-  content URIs. Tool results pass through unchanged.
+  content URIs. Lasso adds `resultType: "complete"` when an upstream
+  tool result lacks a result type.
 
-`protocol.ts` and `client.ts` handle Streamable HTTP JSON and SSE. A
-`2026-07-28` request uses per-request metadata and mirrored HTTP headers,
-with `server/discover` for discovery. Legacy connections use `initialize`,
+All gateway MCP endpoints accept only `2026-07-28`. Send each POST with
+`Content-Type: application/json`, `Accept: application/json, text/event-stream`,
+`MCP-Protocol-Version: 2026-07-28` and `Mcp-Method` matching the JSON-RPC
+method. Mirror the name or URI in `Mcp-Name` where required. Set
+`io.modelcontextprotocol/protocolVersion` and
+`io.modelcontextprotocol/clientCapabilities` in `params._meta` on each request.
+Use `server/discover` for capabilities and instructions. There is no
+`initialize` handshake or gateway session.
+
+Upstream, `protocol.ts` and `client.ts` handle Streamable HTTP JSON and SSE.
+Legacy upstream connections use `initialize`,
 `notifications/initialized`, negotiated version and session headers, and
 one reconnect on session loss or version error. Any failed discovery probe
 except authentication failures, HTTP 429 and errors with `Retry-After` falls
@@ -904,9 +930,9 @@ repeats discovery. Background sync skips `needs_auth` until an edit, sign-in
 or manual refresh. Calls have a 120-second timeout.
 A disconnected client or unambiguous `notifications/cancelled` aborts the
 matching upstream call. JSON responses and SSE streams have a 32 MiB limit.
-Legacy JSON-RPC errors use HTTP 200 and preserve upstream codes and safe
-messages. Malformed JSON and modern metadata or header errors use HTTP 400.
-A legacy tool POST with a progress token accepting SSE gets matching progress
+JSON-RPC operation errors use HTTP 200 and preserve upstream codes and safe
+messages. Malformed JSON and metadata or mirror errors use HTTP 400.
+A tool POST with a progress token gets matching progress over SSE
 and the final response or error. There is no GET subscription stream.
 `dispatch.ts` accepts extra aggregate methods and capabilities. `Gateway.callTool`
 enforces the same grants for callers inside the process.
@@ -984,7 +1010,7 @@ remain visible over MCP. `gateway.skills.granted(principal)` returns only
 problem-free local skills for provisioning.
 
 Use `POST /gw/skills/mcp` as the `skills` server for granted local skills.
-Both `initialize` and `server/discover` advertise the
+`server/discover` advertises the
 [Skills extension](https://github.com/modelcontextprotocol/ext-skills)
 under `capabilities.extensions["io.modelcontextprotocol/skills"]` alongside
 `resources`. `skills/list` pages 25 complete entries at a time. `skills/get`
