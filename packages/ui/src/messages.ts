@@ -171,6 +171,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedMeeting: {},
   /** `closed`: the asks settled lately, when they were read too. */
   LoadedAsks: {
+    rev: Schema.Number,
     asks: Schema.Array(Ask),
     closed: Schema.optionalKey(Schema.Array(Ask)),
     now: Schema.Number,

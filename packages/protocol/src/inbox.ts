@@ -83,6 +83,10 @@ export const becameAgent = (terminal: Terminal): boolean =>
 export const terminalKind = (terminal: Terminal): "bot" | "agent" | "terminal" =>
   isBot(terminal) ? "bot" : isTerminal(terminal) ? "terminal" : "agent"
 
+/** Nesting follows the live agent terminal, even while its launcher is in the foreground. */
+export const isNestingAgent = (terminal: Terminal): boolean =>
+  terminal.labels[kindLabel] === "agent" || terminalKind(terminal) === "agent"
+
 /**
  * What a child nests under: herdr-core's own parent (an agent's `hc run
  * --bg`), else the label lasso puts on the splits and agents it starts. That

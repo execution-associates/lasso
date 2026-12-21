@@ -155,11 +155,12 @@ export const LoadMeeting = Command.make("app/LoadMeeting", {}, () =>
 )
 
 /** The asks chat holds open. A lasso with no chat answers 404: no asks, and nothing to say. */
-export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
+export const LoadAsks = Command.make("app/LoadAsks", { args: { rev: Schema.Number } }, ({ rev }) =>
   Effect.promise(async () => {
     const read = await client.loadAsks()
     return read.ok
       ? AppMessage.LoadedAsks({
+          rev,
           asks: read.value.open,
           ...(read.value.closed === undefined ? {} : { closed: read.value.closed }),
           now: Date.now(),

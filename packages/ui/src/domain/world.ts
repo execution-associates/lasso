@@ -108,6 +108,8 @@ export const World = Schema.Struct({
   projectsLoaded: Schema.optionalKey(Schema.Boolean),
   /** The bots' asks chat holds for the person: open, or dropped a moment ago. */
   asks: Schema.Array(Ask),
+  /** A newer read, stream event or settlement invalidates an outstanding Inbox snapshot. */
+  askRev: Schema.Number,
   /** Asks settled lately, bots' and agents', newest first: Done's. */
   closedAsks: Schema.Array(Ask),
   chat: Availability,
@@ -142,6 +144,7 @@ export const emptyWorld: World = {
   bots: [],
   botsLoaded: false,
   asks: [],
+  askRev: 0,
   closedAsks: [],
   chat: "unknown",
   parked: [],

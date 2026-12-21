@@ -171,7 +171,7 @@ describe("the app", () => {
       s.send(
         AppMessage.ChangedFleet({ fleet: fleetOf(question("t1"), working("t2"), terminal("t3")) }),
       )
-      s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [ask("a1", 0)], now: 0 }))
       assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
       s.expectNone()
     }),
@@ -182,8 +182,13 @@ describe("the app", () => {
       const s = yield* story()
       const of = (id: string, title: string) =>
         ask(id, 0, { bot: "", agent: { address: title, title, source: "tool" } })
-      s.send(AppMessage.LoadedAsks({ asks: [ask("b1", 0), of("t1a", "t1")], now: 0 }))
+      const snapshot = [ask("b1", 0), of("t1a", "t1")]
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: snapshot, now: 0 }))
+      s.send(AppMessage.OpenedChatStream()).keepPending(LoadAsks)
+      const rev = s.model.world.askRev
       s.send(AppMessage.ChangedAsk({ ask: of("t1b", "t1"), now: 0 }))
+      // The reconnect read started before the second question arrived.
+      s.resolve(LoadAsks, AppMessage.LoadedAsks({ rev, asks: snapshot, now: 1 }))
       const toast = s.model.toasts.at(-1)!
       s.send(AppMessage.OpenedToast({ n: toast.n, ask: "t1b" }))
       const ids = waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : ""))
@@ -210,6 +215,7 @@ describe("the app", () => {
               s.resolve(one, Component.noop)
           s.send(
             AppMessage.LoadedAsks({
+              rev: 0,
               asks: [ask("b1", 0), of("t2a", "t2"), of("t1a", "t1")],
               now: 0,
             }),
@@ -233,6 +239,7 @@ describe("the app", () => {
       const s = yield* story(botRoute("kit", "chat"))
       s.send(
         AppMessage.LoadedAsks({
+          rev: 0,
           asks: [
             ask("o1", 0, { bot: "other" }),
             ask("k1", 0, { bot: "kit" }),
@@ -262,7 +269,7 @@ describe("the app", () => {
   it.effect("x drops the focused ask; the notice's Undo, or ⌘Z, brings it back", () =>
     Effect.gen(function* () {
       const s = yield* story()
-      s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [ask("a1", 0)], now: 0 }))
       s.send(AppMessage.PressedDrop())
       assert.deepStrictEqual(
         s.pending.find((run) => run.command.name === DropAskNow.name)?.command.args,
@@ -1190,7 +1197,7 @@ describe("the app", () => {
       )
       const of = (id: string, address: string) =>
         ask(id, 0, { bot: "", agent: { address, title: address, source: "tool" } })
-      s.send(AppMessage.LoadedAsks({ asks: [of("a1", "t1"), of("a2", "t2")], now: 0 }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [of("a1", "t1"), of("a2", "t2")], now: 0 }))
       assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
       s.send(AppMessage.ClickedPark({ id: "t1" }))
       assert.deepStrictEqual(
@@ -1975,7 +1982,7 @@ describe("the app", () => {
   it.effect("answers a bot's ask and keeps it hidden until chat says what became of it", () =>
     Effect.gen(function* () {
       const s = yield* story()
-      s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [ask("a1", 0)], now: 0 }))
       s.send(AppMessage.AnsweredAsk({ ask: "a1", option: "yes" }))
       assert.strictEqual(shownWorld(s.model).asks.length, 0)
       s.resolve(
