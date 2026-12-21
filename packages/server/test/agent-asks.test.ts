@@ -326,6 +326,45 @@ test("the mod's hooks ask on /mcp as the session they name, and a dialog's ask i
   expect((await run("ask_user", { question: "x?", dialog: "other" })).isError).toBe(true)
 })
 
+test("an ask on /mcp naming a session is the terminal's that runs it, wherever that is; one running nowhere stays the session's", async () => {
+  const { deps } = await setup()
+  const session = "0b1c2d3e-aaaa-bbbb-cccc-000000000001"
+  const tools = agentAskTools(
+    {
+      ...deps,
+      terminals: () => [terminal("t1"), terminal("gone/t2"), terminal("mini/t3", { title: "Far" })],
+      // One machine never answers: the ask is not held up by it.
+      session: (address) =>
+        address === "gone/t2"
+          ? Promise.reject(new Error("unreachable"))
+          : Promise.resolve(address === "mini/t3" ? session : "another"),
+      pushes: () => true,
+    },
+    () => ({ address: "", title: "claude.ai" }),
+  )
+  const file = async (id: string) => {
+    const got = (await handleRpc(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "ask_user", arguments: { question: "Build it?", session: { id } } },
+      },
+      tools,
+    )) as { result: { content: Array<{ text: string }> } }
+    const out = JSON.parse(got.result.content[0]!.text)
+    return { delivery: out.delivery, agent: (await deps.asks.get(out.ask_id)).agent }
+  }
+  expect(await file(session)).toMatchObject({
+    delivery: "push",
+    agent: { address: "mini/t3", title: "Far" },
+  })
+  expect(await file("0b1c2d3e-aaaa-bbbb-cccc-000000000009")).toMatchObject({
+    delivery: "pull",
+    agent: { address: "session:0b1c2d3e-aaaa-bbbb-cccc-000000000009" },
+  })
+})
+
 test("closed asks for Done: settled ones newest first, with when, within the days asked for", async () => {
   const { call, agent, now } = await setup()
   const file = async (question: string) =>
