@@ -14,7 +14,7 @@ their phone. A page reaches only whoever happens to be looking at that tab.
 
 The canvas runs through `pane`, in this skill's folder (the base directory given above). It needs
 nothing installed: it runs on bun, lasso's own binary, or Node 22.18 and newer, whichever the
-machine has, with [tui](https://github.com/vercel-labs/tui) 0.2.1 vendored beside it.
+machine has.
 
 ## When to use one
 
@@ -101,34 +101,13 @@ A `shader` without a `height` takes the rest of the pane. `expr` is a JavaScript
 channels 0..1; `sin`, `cos`, `hypot` and `PI` are in scope. Example: `"rgb(x / w, y / h, 0.5 + 0.5 * sin(t))"`.
 A pane whose spec has a shader when it starts draws at 30 frames a second, any other at 15.
 
-## Reading a pane, and your own tui app
+## Reading a pane
 
 Pass the address from `start_terminal` or `list_terminals` to `read_terminal` to check what the
 person sees. In plain terminals, `send_terminal_keys` presses keys in order and `send_terminal` submits text with Enter.
 
-When a spec isn't enough (something to navigate, a layout of your own), write a
-[tui](https://github.com/vercel-labs/tui) app and run it in a pane. tui is vendored at
-`<skill dir>/vendor/tui/dist`: import `runApp` and its components from `index.js` (the `*.d.ts`
-files beside it list them), and open the app through `start_terminal` with
-`command: "bun /abs/path/app.ts"` (or `node`, 22.18 and newer).
-
-To drive it by its parts rather than by keys, give `runApp` an agent: while the app runs in its pane,
-`bun /abs/path/app.ts mcp` is tui's MCP server for it (stdio), with `snapshot` and `act` tools:
-
-```ts
-import { agentServer } from "<skill dir>/vendor/tui/dist/agent/index.js"
-import { runApp } from "<skill dir>/vendor/tui/dist/index.js"
-
-runApp({
-  view: (frame) => {
-    /* draw */
-  },
-  agent: agentServer({ name: "explorer", allow: () => true }),
-})
-```
-
-A pane, or an app you build, is for showing things and for you to drive. It is never a way to ask
-the person anything: put every question in `ask_user`, even when the app could take input.
+A pane is for showing things and for you to drive. It is never a way to ask the person anything:
+put every question in `ask_user`, even when what runs in it could take input.
 
 ## Pages: HTML and artifacts
 
@@ -427,6 +406,5 @@ can't click a page or read its screen for you.
   tab clears them. Queued events expire after 24 hours. A send fits 20 lines and 6144 bytes.
   Titles and JSON escape `@` as `\u0040`. For `{"truncated":true,"seq":42}`, read the stored
   event with `page_events(id: "p:9c21a7d04b63", since: 41, limit: 1)`.
-- tui's API is experimental; this skill pins 0.2.1, and the spec formats here are this skill's own.
 - On a machine with neither bun, lasso, nor Node 22.18+, `pane` says so and stops.
 - A canvas stays in its terminal. Guests open a shared Page at the edge.
