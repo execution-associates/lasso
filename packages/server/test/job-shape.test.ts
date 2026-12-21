@@ -32,6 +32,28 @@ test("invalid diagram metadata cannot silently redirect a job's graph", () => {
   ])
 })
 
+test("exported job and run bindings follow forwarded context without recursing forever", () => {
+  expect(
+    shapeOf(`import { job } from "lasso/jobs"
+    function deliver(batch, { step }) {
+      return step("send", {description:"Send notes"}, () => batch)
+    }
+    const drain = async (ctx) => {
+      await deliver([], ctx)
+      if (ctx.input.more) await drain(ctx)
+    }
+    export async function run(context) {
+      await drain(context)
+      await context.step("finish", () => true)
+    }
+    export const definition = job({ run })
+    export default definition`),
+  ).toEqual([
+    { kind: "step", name: "send", description: "Send notes" },
+    { kind: "step", name: "finish" },
+  ])
+})
+
 test("only the exported job contributes nodes, not bundled helpers, SQL or text", () => {
   expect(
     shapeOf(`

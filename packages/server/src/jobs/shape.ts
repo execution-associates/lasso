@@ -113,14 +113,16 @@ export function shapeOf(code: string, invalid?: (message: string) => never): rea
         }
       }
     }
+    const declaration =
+      statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
     if (statement.type === "ImportDeclaration" && statement.source.value === "lasso/jobs") {
       for (const spec of statement.specifiers) constructors.add(spec.local.name)
-    } else if (statement.type === "VariableDeclaration") {
-      for (const decl of statement.declarations) {
+    } else if (declaration?.type === "VariableDeclaration") {
+      for (const decl of declaration.declarations) {
         if (decl.id.type === "Identifier" && decl.init) bindings.set(decl.id.name, decl.init)
       }
-    } else if (statement.type === "FunctionDeclaration" && statement.id) {
-      bindings.set(statement.id.name, statement)
+    } else if (declaration?.type === "FunctionDeclaration" && declaration.id) {
+      bindings.set(declaration.id.name, declaration)
     } else if (statement.type === "ExportDefaultDeclaration") entry = statement.declaration
     else if (statement.type === "ExportNamedDeclaration") {
       for (const spec of statement.specifiers) {
@@ -161,56 +163,67 @@ export function shapeOf(code: string, invalid?: (message: string) => never): rea
         !constructors.has(node.callee.name)
       )
         return
-      const run = resolve(property(resolve(node.arguments[0]), "run"))
-      if (!run || !("params" in run) || !("body" in run)) return
-      const context = run.params[0]
-      const methods = new Map<string, string>()
-      if (context?.type === "ObjectPattern") {
-        for (const p of context.properties) {
-          if (
-            p.type === "ObjectProperty" &&
-            p.key.type === "Identifier" &&
-            p.value.type === "Identifier"
+      visitRun(resolve(property(resolve(node.arguments[0]), "run")), 0)
+      return traverseFast.skip
+    })
+  }
+  function visitRun(run: Node | undefined, position: number) {
+    if (!run || !("params" in run) || !("body" in run)) return
+    const context = run.params[position]
+    if (!context || visited.has(context)) return
+    visited.add(context)
+    const methods = new Map<string, string>()
+    if (context?.type === "ObjectPattern") {
+      for (const p of context.properties) {
+        if (
+          p.type === "ObjectProperty" &&
+          p.key.type === "Identifier" &&
+          p.value.type === "Identifier"
+        )
+          methods.set(p.value.name, p.key.name)
+      }
+    }
+    traverseFast(run.body, (call) => {
+      if (call.type !== "CallExpression") return
+      const fn = call.callee
+      let kind
+      if (fn.type === "Identifier") {
+        kind = methods.get(fn.name)
+        if (!kind && context.type === "Identifier" && bindings.has(fn.name)) {
+          const index = call.arguments.findIndex(
+            (arg) => arg.type === "Identifier" && arg.name === context.name,
           )
-            methods.set(p.value.name, p.key.name)
+          if (index >= 0) visitRun(resolve(fn), index)
+        }
+      } else if (
+        fn.type === "MemberExpression" &&
+        !fn.computed &&
+        fn.object.type === "Identifier" &&
+        context?.type === "Identifier" &&
+        fn.property.type === "Identifier"
+      ) {
+        if (fn.object.name === context.name) kind = fn.property.name
+        else if (
+          fn.property.name === "run" &&
+          call.arguments[0]?.type === "Identifier" &&
+          call.arguments[0].name === context.name
+        ) {
+          // A wrapper can guard the run and delegate to another job with the same context.
+          visit(fn.object)
         }
       }
-      traverseFast(run.body, (call) => {
-        if (call.type !== "CallExpression") return
-        const fn = call.callee
-        let kind
-        if (fn.type === "Identifier") kind = methods.get(fn.name)
-        else if (
-          fn.type === "MemberExpression" &&
-          !fn.computed &&
-          fn.object.type === "Identifier" &&
-          context?.type === "Identifier" &&
-          fn.property.type === "Identifier"
-        ) {
-          if (fn.object.name === context.name) kind = fn.property.name
-          else if (
-            fn.property.name === "run" &&
-            call.arguments[0]?.type === "Identifier" &&
-            call.arguments[0].name === context.name
-          ) {
-            // A wrapper can guard the run and delegate to another job with the same context.
-            visit(fn.object)
-          }
-        }
-        if (!kind || !Object.hasOwn(optionsIndex, kind)) return
-        const [first] = call.arguments
-        const name =
-          kind === "agent"
-            ? literal(property(first, "title") ?? property(first, "repo"))
-            : kind === "sleep" && first?.type === "NumericLiteral"
-              ? `${first.value}ms`
-              : literal(first)
-        if (!name) return
-        const options = call.arguments[optionsIndex[kind]!]
-        const description = literal(property(options, "description"))?.trim()
-        out.push(description ? { kind, name, description } : { kind, name })
-      })
-      return traverseFast.skip
+      if (!kind || !Object.hasOwn(optionsIndex, kind)) return
+      const [first] = call.arguments
+      const name =
+        kind === "agent"
+          ? literal(property(first, "title") ?? property(first, "repo"))
+          : kind === "sleep" && first?.type === "NumericLiteral"
+            ? `${first.value}ms`
+            : literal(first)
+      if (!name) return
+      const options = call.arguments[optionsIndex[kind]!]
+      const description = literal(property(options, "description"))?.trim()
+      out.push(description ? { kind, name, description } : { kind, name })
     })
   }
   visit(entry)
