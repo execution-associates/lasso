@@ -9,7 +9,7 @@ test("an unknown command exits without starting a server", async () => {
   const state = mkdtempSync(join(tmpdir(), "lasso-cli-"))
   try {
     const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, "../src/main.ts"), "create_agent", "--title", "x"],
+      [process.execPath, join(import.meta.dir, "../src/cli.ts"), "create_agent", "--title", "x"],
       {
         env: { ...process.env, LASSO_STATE_DIR: state, LASSO_PORT: "1", LASSO_DATABASE_URL: "" },
         stdout: "pipe",
@@ -31,7 +31,7 @@ test("lasso pane runs the panes skill's command", async () => {
   const panes = mkdtempSync(join(tmpdir(), "lasso-panes-"))
   try {
     const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, "../src/main.ts"), "pane", "dir", "build"],
+      [process.execPath, join(import.meta.dir, "../src/cli.ts"), "pane", "dir", "build"],
       { env: { ...process.env, LASSO_PANES_DIR: panes }, stdout: "pipe", stderr: "pipe" },
     )
     expect(await child.exited).toBe(0)

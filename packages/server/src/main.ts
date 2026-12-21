@@ -175,86 +175,6 @@ import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 import { Drafts } from "./drafts.ts"
 
-// A link to this binary named for one of its commands runs that command:
-// `lasso-ask` is `lasso ask`, `lasso-ask-wait` is `lasso ask wait`. The name
-// it was run by is process.argv0 (process.execPath resolves the link).
-{
-  const { linkCommand, runAsk, runAskWait } = await import("./ask-cli.ts")
-  const link = linkCommand(process.argv0)
-  if (link === "lasso-ask") process.exit(await runAsk(process.argv.slice(2)))
-  if (link === "lasso-ask-wait") process.exit(await runAskWait(process.argv.slice(2)))
-}
-
-// Anything else on the command line is a mistake: starting the server for it
-// would run a second lasso on this user's state.
-const command = process.argv[2]
-if (
-  command !== undefined &&
-  !["--version", "version", "sdk-run", "tap", "llm", "secret", "ask", "mcp", "pane"].includes(
-    command,
-  )
-) {
-  console.error(
-    `lasso: unknown command ${JSON.stringify(command)}; run lasso with no arguments for the server`,
-  )
-  process.exit(2)
-}
-
-if (process.argv[2] === "--version" || process.argv[2] === "version") {
-  const { lassoVersion } = await import("./version.ts")
-  console.log(lassoVersion)
-  process.exit(0)
-}
-
-// `lasso sdk-run <dir>`: an agent on the Claude Agent SDK (sdk/runner.ts), in
-// its own terminal, never the server.
-if (process.argv[2] === "sdk-run") {
-  const { runSdkAgent } = await import("./sdk/runner.ts")
-  process.exit(await runSdkAgent(process.argv[3] ?? ""))
-}
-
-// `lasso secret …`: an agent's or a script's way to the secrets lasso keeps
-// for agents (secret-cli.ts, agent-secrets.ts), never the server.
-if (process.argv[2] === "secret") {
-  const { runSecretCli } = await import("./secret-cli.ts")
-  process.exit(await runSecretCli(process.argv.slice(3)))
-}
-
-// `lasso ask …` and `lasso ask wait …`: an agent's or a bot's asks to the
-// person, from any harness that can run a command (ask-cli.ts).
-if (process.argv[2] === "ask") {
-  const { runAsk, runAskWait } = await import("./ask-cli.ts")
-  const args = process.argv.slice(3)
-  process.exit(await (args[0] === "wait" ? runAskWait(args.slice(1)) : runAsk(args)))
-}
-
-// `lasso mcp …`: a command line for an MCP server's tools, this lasso's own
-// /mcp unless told otherwise (mcp-cli.ts).
-if (process.argv[2] === "mcp") {
-  const { runMcpCli } = await import("./mcp-cli.ts")
-  process.exit(await runMcpCli(process.argv.slice(3)))
-}
-
-// `lasso pane …`: the panes skill's terminal canvas (mod/skills/panes), built in.
-if (process.argv[2] === "pane") {
-  const { runPane } = await import("../../../mod/skills/panes/src/pane.ts")
-  await runPane(process.argv.slice(3))
-}
-
-// `lasso tap`: the proxy Claude Code agents go out through, so their Chats
-// stream (tap-proxy.ts). Its own process, under its own unit.
-if (process.argv[2] === "tap") {
-  const { runTap } = await import("./tap-proxy.ts")
-  await runTap()
-}
-
-// `lasso llm`: the model gateway, its own process under its own unit
-// (llm-service.ts), so a lasso restart never cuts a model's reply.
-if (process.argv[2] === "llm") {
-  const { runLlm } = await import("./llm-service.ts")
-  await runLlm()
-}
-
 /** A terminal viewer, a browser DevTools client, or a Doc editor. */
 type Socket = Viewer | CdpSocket | DocSocketData
 
@@ -1453,7 +1373,7 @@ const deps: ApiDeps = {
   // The runner is this very program: the compiled binary, or bun with this file.
   sdkRunner: process.argv[1]?.startsWith("/$bunfs")
     ? [process.execPath, "sdk-run"]
-    : [process.execPath, process.argv[1] ?? "", "sdk-run"],
+    : [process.execPath, join(import.meta.dir, "cli.ts"), "sdk-run"],
 }
 // The Files tab's reads and saves, and open_file, by which an agent shows a file.
 const settingsWithListener = async () => ({

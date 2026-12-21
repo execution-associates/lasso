@@ -10,7 +10,7 @@ import { serveAgentAsks } from "../src/agent-asks-http.ts"
 import { linkCommand } from "../src/ask-cli.ts"
 import { memoryStore } from "../src/store.ts"
 
-const main = join(import.meta.dir, "../src/main.ts")
+const main = join(import.meta.dir, "../src/cli.ts")
 
 /**
  * lasso with these arguments, or by a link's name: `lasso-ask` runs

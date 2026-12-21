@@ -15,5 +15,5 @@ for package in \
   external+=(--external "$package")
 done
 exec bun build --compile --minify "$@" "${external[@]}" \
-  packages/server/src/main.ts packages/server/src/docs-worker.ts packages/server/src/gateway/codemode-worker.ts \
+  packages/server/src/cli.ts packages/server/src/docs-worker.ts packages/server/src/gateway/codemode-worker.ts \
   packages/server/src/gateway/events/schema-worker.ts --outfile "$out"
