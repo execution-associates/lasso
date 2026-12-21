@@ -238,6 +238,16 @@ export const groupLeads = <A extends InboxAsk>(asks: ReadonlyArray<A>): Readonly
   })
 }
 
+/**
+ * How many of a dialog's questions lasso has filed so far, in any state: one
+ * answered elsewhere (an MCP tool) counts, as the server counts it.
+ */
+export const groupArrived = (asks: ReadonlyArray<InboxAsk>, ask: InboxAsk): number => {
+  const id = askGroupId(ask)
+  if (id === undefined) return 1
+  return new Set(asks.filter((one) => askGroupId(one) === id).map((one) => one.id)).size
+}
+
 /** The open asks of the dialog this ask is part of, in its order; just this one when it stands alone. */
 export const groupMembers = <A extends InboxAsk>(
   asks: ReadonlyArray<A>,

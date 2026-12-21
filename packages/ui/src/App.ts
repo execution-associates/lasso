@@ -7,6 +7,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
   askGroupId,
+  groupArrived,
   groupMembers,
   inboxTag,
   isOmpAgent,
@@ -1828,6 +1829,9 @@ export const App = Html.component({
       const lead = world.asks.find((one) => one.id === leadId)
       if (!lead) return $.set(model)
       const members = groupMembers(world.asks, lead)
+      // Not before every question has arrived: lasso would refuse a part of the dialog.
+      if (groupArrived([...world.asks, ...world.closedAsks], lead) < (lead.group?.size ?? 1))
+        return $.set(model)
       const answers: Array<{ ask: string; choice: string | null; other: string | null }> = []
       for (const one of members) {
         const key = `ask:${one.id}`
@@ -1839,8 +1843,7 @@ export const App = Html.component({
           answers.push({ ask: one.id, choice: pick, other: null })
         else return $.set(model)
       }
-      const keys = members.map((one) => `ask:${one.id}`)
-      const none = Object.fromEntries(keys.map((key) => [key, [] as ReadonlyArray<never>]))
+      // The answers stay held until lasso has them: a refused Submit loses nothing.
       return $.set(
         notice(
           {
@@ -1849,9 +1852,6 @@ export const App = Html.component({
               ...model.answeredAsks,
               ...Object.fromEntries(members.map((one) => [one.id, true])),
             },
-            drafts: { ...model.drafts, ...Object.fromEntries(keys.map((key) => [key, ""])) },
-            draftFiles: { ...model.draftFiles, ...none },
-            picks: { ...model.picks, ...none },
           },
           `Answered ${askerOf(lead)}'s ${members.length} questions.`,
         ),
@@ -4605,6 +4605,8 @@ export const App = Html.component({
         const answeredAsks = Object.fromEntries(
           Object.entries(model.answeredAsks).filter(([id]) => !settled.has(id)),
         )
+        const keys = message.asks.map((one) => `ask:${one.id}`)
+        const none = Object.fromEntries(keys.map((key) => [key, [] as ReadonlyArray<never>]))
         let next = world
         for (const ask of message.asks) {
           next = {
@@ -4613,7 +4615,14 @@ export const App = Html.component({
             closedAsks: withClosedAsk(next.closedAsks, ask),
           }
         }
-        return $.set({ ...model, world: next, answeredAsks })
+        return $.set({
+          ...model,
+          world: next,
+          answeredAsks,
+          drafts: { ...model.drafts, ...Object.fromEntries(keys.map((key) => [key, ""])) },
+          draftFiles: { ...model.draftFiles, ...none },
+          picks: { ...model.picks, ...none },
+        })
       }
       case "FailedAsks": {
         const failed = new Set(message.asks)
@@ -4636,8 +4645,24 @@ export const App = Html.component({
         )
         const until =
           message.ask.reopen_until === undefined ? Number.NaN : Date.parse(message.ask.reopen_until)
+        // Its questions were dropped with it: shown so at once, not open until their own events come.
+        let next: World = { ...world, ...asksWith(message.ask, 0) }
+        for (const one of world.asks) {
+          if (one.id === message.ask.id || !dialog.has(one.id) || one.state !== "open") continue
+          const dropped: Ask = {
+            ...one,
+            state: "dropped",
+            ...(message.ask.reopen_until ? { reopen_until: message.ask.reopen_until } : {}),
+          }
+          next = {
+            ...next,
+            asks: withAsk(next.asks, dropped, 0),
+            closedAsks: withClosedAsk(next.closedAsks, dropped),
+          }
+        }
         return $.set({
-          ...withWorld(asksWith(message.ask, 0)),
+          ...model,
+          world: next,
           answeredAsks,
           lastDrop: Number.isNaN(until) ? model.lastDrop : { ask: message.ask.id, until },
         })

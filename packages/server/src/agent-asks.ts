@@ -981,17 +981,22 @@ export class AgentAsks {
     if (row.state === "dropped") return this.view(row)
     if (row.state !== "open") throw new AskError(`that ask is ${row.state}`, 409)
     const now = this.now()
-    // A dialog's questions go together: dismissing one dismisses the dialog.
-    for (const one of await this.groupRows(row)) {
-      const changed = await this.db.run(
-        "UPDATE agent_asks SET state = 'dropped', closed_ms = ?, updated_ms = ?, tell_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'open'",
-        now,
-        now,
-        now + this.undoMs,
-        one.id,
-      )
-      if (changed.changes > 0) await this.announce(one.id)
-    }
+    // A dialog's questions go together, in one step: dismissing one dismisses the dialog.
+    const changed = await this.db.tx(async () => {
+      const ids: string[] = []
+      for (const one of await this.groupRows(row)) {
+        const done = await this.db.run(
+          "UPDATE agent_asks SET state = 'dropped', closed_ms = ?, updated_ms = ?, tell_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'open'",
+          now,
+          now,
+          now + this.undoMs,
+          one.id,
+        )
+        if (done.changes > 0) ids.push(one.id)
+      }
+      return ids
+    })
+    for (const one of changed) await this.announce(one)
     return this.view((await this.row(id)) as Row)
   }
 
@@ -1005,21 +1010,27 @@ export class AgentAsks {
       throw new AskError("that ask can no longer be reopened", 409)
     }
     const now = this.now()
-    // Only while the agent has not heard of the dismissal (the sweep clears tell_ms as it tells).
-    const reopen = (one: string) =>
-      this.db.run(
-        "UPDATE agent_asks SET state = 'open', closed_ms = NULL, tell_ms = NULL, updated_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'dropped' AND tell_ms IS NOT NULL",
-        now,
-        one,
+    // Only while the agent has not heard of the dismissal (the sweep clears
+    // tell_ms as it tells), and a dialog only whole: in one step, every question
+    // dismissed with it comes back, or none does.
+    const changed = await this.db.tx(async () => {
+      const rows = (await this.groupRows(row)).filter(
+        (one) => one.id === id || (one.state === "dropped" && one.closed_ms === row.closed_ms),
       )
-    if ((await reopen(id)).changes === 0) {
-      throw new AskError("that ask can no longer be reopened", 409)
-    }
-    await this.announce(id)
-    // The rest of its dialog, dismissed with it, comes back with it.
-    for (const one of await this.groupRows(row)) {
-      if (one.id !== id && (await reopen(one.id)).changes > 0) await this.announce(one.id)
-    }
+      if (rows.some((one) => one.state !== "dropped" || one.tell_ms === null)) {
+        throw new AskError("that ask can no longer be reopened", 409)
+      }
+      for (const one of rows) {
+        const done = await this.db.run(
+          "UPDATE agent_asks SET state = 'open', closed_ms = NULL, tell_ms = NULL, updated_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'dropped' AND tell_ms IS NOT NULL",
+          now,
+          one.id,
+        )
+        if (done.changes === 0) throw new AskError("that ask can no longer be reopened", 409)
+      }
+      return rows.map((one) => one.id)
+    })
+    for (const one of changed) await this.announce(one)
     return this.view((await this.row(id)) as Row)
   }
 

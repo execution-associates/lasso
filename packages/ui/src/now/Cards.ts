@@ -37,7 +37,7 @@ import { areaClass } from "../ui/Field.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pendingPlan } from "../domain/turns.ts"
 import { isPlanAsk } from "../domain/agentAsks.ts"
-import { groupMembers } from "@lasso/protocol"
+import { groupArrived, groupMembers } from "@lasso/protocol"
 
 /** One ref per card place, so j/k can move focus onto a card. */
 export const cardRefs = Array.from({ length: 12 }, (_, index) =>
@@ -490,8 +490,10 @@ const DialogQuestions = (
 ) => {
   const lead = members[0]!
   const size = Math.max(lead.group?.size ?? members.length, members.length)
+  // Filed so far, whatever their state: a question answered elsewhere has arrived too.
+  const arrived = groupArrived([...model.world.asks, ...model.world.closedAsks], lead)
   const done = members.filter((one) => groupAnswered(model, one)).length
-  const ready = done === members.length && members.length === size
+  const ready = done === members.length && arrived >= size
   // The number keys pick for the first question still without an answer.
   const next = members.find((one) => !groupAnswered(model, one))
   return [
@@ -565,9 +567,9 @@ const DialogQuestions = (
         .on("keydown", stay),
       CardDetail(
         h,
-        members.length < size
-          ? `${members.length} of ${size} questions here so far`
-          : `${done} of ${size} answered`,
+        arrived < size
+          ? `${arrived} of ${size} questions here so far`
+          : `${done + size - members.length} of ${size} answered`,
       ).key("progress"),
     ).key("submit"),
   ]
