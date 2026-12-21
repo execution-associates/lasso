@@ -40,6 +40,18 @@ export interface RunnerDeps {
     title: string
   }) => Promise<{ address: string }>
   readonly agentIdle: (address: string) => boolean
+  /** A bot's chat job, fired by its Job (bot-jobs.ts). */
+  readonly botJobs?: {
+    readonly fire: (
+      job: string,
+      scheduled: boolean,
+      key: string,
+    ) => Promise<{ fired: "prompt" | "watch" | "already"; watch_run?: string }>
+    readonly state: (
+      job: string,
+      run: string,
+    ) => Promise<{ running: boolean; last_status: string | null; last_exit: number | null }>
+  }
   /** After a run ends: events and alerts. */
   readonly ended?: (run: RunSummary) => Promise<void>
   /**
@@ -811,6 +823,19 @@ export class JobRunner implements JobWorkService {
       }
       case "agent-idle":
         return { idle: this.deps.agentIdle(String(body.address)) }
+      case "bot-job": {
+        if (!this.deps.botJobs) throw new JobError("bots' jobs cannot be fired yet", 503)
+        const summary = await store.run(run)
+        return await this.deps.botJobs.fire(
+          String(body.job),
+          summary?.trigger_kind === "schedule",
+          `lasso-${run}-${String(body.job)}`,
+        )
+      }
+      case "bot-job-state": {
+        if (!this.deps.botJobs) throw new JobError("bots' jobs cannot be fired yet", 503)
+        return await this.deps.botJobs.state(String(body.job), String(body.watch_run))
+      }
       case "done":
         part.output = redactJson(body.output ?? null, part.values)
         await store.markRun(run, "running", { output: part.output })

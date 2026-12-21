@@ -290,6 +290,46 @@ describe("the runner", () => {
   })
 })
 
+describe("a job lasso's Jobs fire (lasso's bot-jobs.ts)", () => {
+  test("its time is the Job's first; Chat's pass fires it only when the Job has not, and never once the Job has", async () => {
+    const job = (await create({ cron: "* * * * *" })).json.job
+    h.store.jobs.lassoFires = true
+    await h.store.jobs.linkLasso(job.id, "job_here", "v1")
+    // At 12:01:05 the minute is the Job's: Chat's pass leaves it.
+    await fireAt("2026-06-01T12:01:05-07:00")
+    expect(await jobEvents(job.id)).toHaveLength(0)
+    // The Job fires it; that time is then spent, so firing it again is a no-op.
+    expect(await h.store.jobs.fireForLasso(job.id, true, "k1")).toHaveProperty("event_id")
+    expect(await h.store.jobs.fireForLasso(job.id, true, "k2")).toEqual({ skipped: true })
+    expect(await jobEvents(job.id)).toHaveLength(1)
+    // From now on Chat's pass leaves every time to the Job, however late.
+    await fireAt("2026-06-01T12:02:45-07:00")
+    expect(await jobEvents(job.id)).toHaveLength(1)
+    // The Job fires that time late as well, and never the next one early.
+    h.clock.offset = Date.parse("2026-06-01T12:02:50-07:00") - Date.now()
+    expect(await h.store.jobs.fireForLasso(job.id, true, "k3")).toHaveProperty("event_id")
+    expect(await h.store.jobs.fireForLasso(job.id, true, "k4")).toEqual({ skipped: true })
+  })
+
+  test("a Job that never fires leaves the job to Chat's pass after half a minute", async () => {
+    const job = (await create({ cron: "* * * * *" })).json.job
+    h.store.jobs.lassoFires = true
+    await h.store.jobs.linkLasso(job.id, "job_here", "v1")
+    await fireAt("2026-06-01T12:01:40-07:00")
+    expect(await jobEvents(job.id)).toHaveLength(1)
+    // Chat fired that time, so the Job's late try finds it spent.
+    expect(await h.store.jobs.fireForLasso(job.id, true, "late")).toEqual({ skipped: true })
+  })
+
+  test("a time far off is not the Job's to fire, and a job gone says so", async () => {
+    const job = (await create()).json.job
+    expect(await h.store.jobs.fireForLasso(job.id, true, "k")).toEqual({
+      not_due: Date.parse("2026-06-02T08:30:00-07:00"),
+    })
+    expect(await h.store.jobs.fireForLasso("j_none", true, "k")).toEqual({ gone: true })
+  })
+})
+
 describe("a job's webhook", () => {
   const hook = (id: string, key: string | undefined, body: string, method = "POST") =>
     fetch(`${h.url}/hooks/jobs/${id}`, {

@@ -62,6 +62,13 @@ export interface Context<I = unknown> {
   ): Promise<T | undefined>
   /** A message in a bot's chat, sent once. */
   bot(name: string, text: string): Promise<void>
+  /**
+   * Fires a bot's chat job (its id, from chat_job_list) as Chat fires it: its
+   * prompt to the bot, or its watch's command in the bot's folder, waiting for
+   * that to end; a watch that failed fails this. A scheduled run fires the
+   * time the bot's job has, once. Lasso keeps a job like this of each bot's job.
+   */
+  botJob(id: string): Promise<BotJobFired>
   /** Starts a lasso agent with a prompt, in a repo (list_repos) or "scratch". */
   agent(options: {
     readonly repo: string
@@ -78,6 +85,14 @@ export interface Context<I = unknown> {
   ): Promise<ReadonlyArray<RunResult<T>>>
   /** A line in the run's log; console.log does the same. */
   log(...values: ReadonlyArray<unknown>): void
+}
+
+/** What firing a bot's job came to. */
+export interface BotJobFired {
+  /** A prompt queued for the bot, or a watch whose command ran (status, exit), or nothing: its time was already fired. */
+  readonly fired: "prompt" | "watch" | "already"
+  readonly status?: string | null
+  readonly exit?: number | null
 }
 
 export interface JobDefinition<I = unknown, O = unknown> {
@@ -263,6 +278,31 @@ export async function __start(definition: JobDefinition): Promise<never> {
       // Chat keeps one message per key: a step tried again after a crash sends once.
       const key = keyOf(`bot ${name}`)
       await keyed(key, {}, () => call("bot", { bot: name, text, key }))
+    },
+    botJob: async (id) => {
+      const fired = await keyed(keyOf(`bot job ${id}`), {}, () =>
+        call<{ fired: BotJobFired["fired"]; watch_run?: string }>("bot-job", { job: id }),
+      )
+      if (fired.watch_run === undefined) return { fired: fired.fired }
+      const watchRun = fired.watch_run
+      return await keyed(keyOf(`bot job ${id} ended`), {}, async () => {
+        for (;;) {
+          const state = await call<{
+            running: boolean
+            last_status: string | null
+            last_exit: number | null
+          }>("bot-job-state", { job: id, watch_run: watchRun })
+          if (!state.running) {
+            if (["failed", "timed_out", "lost", "gone"].includes(state.last_status ?? "")) {
+              throw new Error(
+                `the watch's command ${state.last_status === "failed" ? `failed (exit ${state.last_exit})` : (state.last_status ?? "").replace("_", " ")}`,
+              )
+            }
+            return { fired: "watch" as const, status: state.last_status, exit: state.last_exit }
+          }
+          await Bun.sleep(2000)
+        }
+      })
     },
     agent: async (options) => {
       const key = keyOf(`agent ${options.title ?? options.repo}`)
