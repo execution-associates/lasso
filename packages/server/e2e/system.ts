@@ -31,6 +31,19 @@ export async function chooseMenu(page: Page, trigger: string, label: string) {
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {
     if ((await item.evaluate((node) => node.textContent?.trim())) === label) {
+      // The kit's menu lets presses through to the page until its first frames
+      // have placed it, so a click that soon lands on what is under it. On a
+      // busy machine those frames come late: wait until the item takes the press.
+      await item.evaluate((node) => node.scrollIntoView({ block: "nearest" }))
+      await page.waitForFunction(
+        (node) => {
+          const box = node.getBoundingClientRect()
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+          return hit !== null && node.contains(hit)
+        },
+        {},
+        item,
+      )
       await item.click()
       return
     }

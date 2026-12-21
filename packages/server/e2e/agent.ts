@@ -167,6 +167,68 @@ export async function run(s: System) {
   const result = await fetch(`${mine}/${ask_id}`, { headers: { "x-lasso-terminal": address } })
   expect(await result.json()).toMatchObject({ state: "answered", choice: "o0", text: label })
 
+  // A dialog of several questions (omp's form, Claude Code's AskUserQuestion)
+  // is one card: a choice is held, not sent, and one Submit sends every
+  // answer once each question has one.
+  const fileQuestion = async (index: number, question: string, options: object[]) => {
+    const made = await fetch(mine, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        source: "hook",
+        question,
+        options,
+        allow_other: true,
+        dedupe_key: `omp:${index}:call-dialog`,
+        group: { key: "omp:call-dialog", index, size: 2 },
+      }),
+    })
+    assert.equal(made.status, 201)
+    return ((await made.json()) as { ask_id: string }).ask_id
+  }
+  const vaults = await fileQuestion(0, "Which vaults should lasso sync?", [
+    { id: "o0", label: "titan + Agents" },
+    { id: "o1", label: "titan only" },
+  ])
+  const writes = await fileQuestion(1, "When a secret changes, what happens in 1Password?", [
+    { id: "o0", label: "Write to 1Password" },
+    { id: "o1", label: "Write, but ask first" },
+  ])
+  const stateOf = async (id: string) =>
+    ((await (await fetch(`${mine}/${id}`, { headers })).json()) as { state: string }).state
+  await press('button.inbox-button[aria-label*="need you"]')
+  await page.waitForSelector(".inbox-slide button::-p-text(Write, but ask first)", {
+    visible: true,
+  })
+  // Both questions on one card, so one slide.
+  assert.equal(await page.$$eval(".inbox-slide", (all) => all.length), 1)
+  // The card's number keys pick for its first question still without an answer.
+  await page.keyboard.press("2")
+  // The choice is held (pressed), and Submit waits for the other question.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.inbox-slide button[aria-pressed="true"]')].some((one) =>
+      one.textContent?.includes("titan only"),
+    ),
+  )
+  assert.equal(await page.$eval(".inbox-slide button.ask-submit", (b) => b.disabled), true)
+  // The first answer alone reaches nobody.
+  assert.equal(await stateOf(vaults), "open")
+  await page.type(`.inbox-slide [data-group-ask="${writes}"] textarea`, "only the Agents vault")
+  await page.waitForSelector(".inbox-slide button.ask-submit:not([disabled])")
+  await page.$eval(".inbox-slide button.ask-submit", (b) => b.click())
+  await page.waitForSelector(".inbox-empty")
+  await press(".inbox-close")
+  expect(await (await fetch(`${mine}/${vaults}`, { headers })).json()).toMatchObject({
+    state: "answered",
+    choice: "o1",
+    text: "titan only",
+  })
+  expect(await (await fetch(`${mine}/${writes}`, { headers })).json()).toMatchObject({
+    state: "answered",
+    choice: null,
+    text: "only the Agents vault",
+  })
+
   // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")
   await press('button.inbox-button[aria-label*="need you"]')

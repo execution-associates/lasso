@@ -561,3 +561,85 @@ test("the person's /mcp tools list, answer, drop and reopen every agent's asks, 
   expect(closed.map((one) => one.id).toSorted()).toEqual([a.ask.id, b.ask.id].toSorted())
   expect((await run("agent_ask_list", { state: "all" })).isError).toBe(true)
 })
+
+test("a dialog's questions are answered all at once or not at all, and dismissed together", async () => {
+  const { call, agent, deps } = await setup()
+  const file = async (index: number, size: number, question: string) =>
+    (
+      await call(
+        "POST",
+        "/api/agent-asks/mine",
+        {
+          source: "hook",
+          question,
+          options: [{ id: "o0", label: "Yes" }],
+          group: { key: "dialog:k", index, size },
+        },
+        agent,
+      )
+    ).body.ask_id as string
+  const first = await file(0, 3, "First?")
+  const second = await file(1, 3, "Second?")
+  const answers = [
+    { ask: first, choice: "o0" },
+    { ask: second, other: "my words" },
+  ]
+  // The third has not arrived yet: nothing is answered.
+  const early = await call("POST", "/api/agent-asks/answers", { answers })
+  expect(early.status).toBe(409)
+  const third = await file(2, 3, "Third?")
+  // A part of the dialog's answers is refused, and leaves every question open.
+  const part = await call("POST", "/api/agent-asks/answers", { answers })
+  expect(part.status).toBe(409)
+  const open = (await call("GET", "/api/agent-asks")).body.asks as Array<{ state: string }>
+  expect(open.map((one) => one.state)).toEqual(["open", "open", "open"])
+  // The Inbox shows the dialog once.
+  const items = inboxItems({ terminals: deps.terminals(), asks: await deps.asks.listOpen() })
+  expect(items.map((one) => (one.kind === "ask" ? one.ask.id : ""))).toEqual([first])
+  // Every answer at once.
+  const all = await call("POST", "/api/agent-asks/answers", {
+    answers: [...answers, { ask: third, choice: "o0" }],
+  })
+  expect(all.status).toBe(200)
+  expect(all.body.asks.map((one: { state: string }) => one.state)).toEqual([
+    "answered",
+    "answered",
+    "answered",
+  ])
+  expect(
+    (await call("GET", `/api/agent-asks/mine/${second}`, undefined, agent)).body,
+  ).toMatchObject({ state: "answered", choice: null, text: "my words" })
+
+  // Another dialog: dismissing one question dismisses it, and Undo brings it back whole.
+  const fileB = async (index: number) =>
+    (
+      await call(
+        "POST",
+        "/api/agent-asks/mine",
+        { source: "hook", question: `B${index}?`, group: { key: "dialog:b", index, size: 2 } },
+        agent,
+      )
+    ).body.ask_id as string
+  const b0 = await fileB(0)
+  const b1 = await fileB(1)
+  await call("POST", `/api/agent-asks/${b1}/drop`)
+  const dropped = (await call("GET", "/api/agent-asks")).body.asks as Array<{
+    id: string
+    state: string
+  }>
+  expect(dropped.filter((one) => one.id === b0 || one.id === b1).map((one) => one.state)).toEqual([
+    "dropped",
+    "dropped",
+  ])
+  await call("POST", `/api/agent-asks/${b0}/reopen`)
+  const back = (await call("GET", "/api/agent-asks")).body.asks as Array<{ state: string }>
+  expect(back.map((one) => one.state)).toEqual(["open", "open"])
+  // A dialog's answers name its own questions only.
+  const stray = await call("POST", "/api/agent-asks/answers", {
+    answers: [
+      { ask: b0, other: "x" },
+      { ask: first, choice: "o0" },
+    ],
+  })
+  expect(stray.status).toBe(400)
+})

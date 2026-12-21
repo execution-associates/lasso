@@ -13,11 +13,19 @@
 // open asks with their options, and its bot's when its terminal runs one.
 // `/api/agent-asks/mine/viewed` tells the mod whether a page of lasso shows its
 // asks (its Asks tab), which `/api/agent-asks/viewed` reports.
-// `/api/agent-asks` and `…/:id/answer|drop|reopen` are the person's (the UI).
+// `/api/agent-asks`, `…/:id/answer|drop|reopen` and `…/answers` (a dialog of
+// several questions, answered at once) are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
 import type { Terminal } from "@lasso/protocol"
-import { AgentAsks, AskError, lineOf, type Asker, type NewAsk } from "./agent-asks.ts"
+import {
+  AgentAsks,
+  AskError,
+  lineOf,
+  type Asker,
+  type GroupAnswer,
+  type NewAsk,
+} from "./agent-asks.ts"
 import type { AskViews } from "./ask-views.ts"
 import type { Tool } from "./mcp.ts"
 import { pageOf, titleOf } from "./push.ts"
@@ -205,7 +213,35 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
     task: optionalString(raw.task, "task"),
     dedupe_key: optionalString(raw.dedupe_key, "dedupe_key"),
     expires_in_minutes: (minutes as number | undefined) ?? undefined,
+    group: groupOf(raw.group),
   }
+}
+
+/** A dialog's place for one of its questions, as given: {key, index, size}. */
+function groupOf(raw: unknown): NewAsk["group"] {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== "object" || Array.isArray(raw))
+    throw new AskError("group is {key, index, size}")
+  const { key, index, size } = raw as { key?: unknown; index?: unknown; size?: unknown }
+  if (typeof key !== "string" || typeof index !== "number" || typeof size !== "number") {
+    throw new AskError("group is {key, index, size}")
+  }
+  return { key, index, size }
+}
+
+/** A dialog's answers, as the UI sends them: [{ask, choice} | {ask, other}]. */
+function groupAnswersOf(raw: unknown): GroupAnswer[] {
+  if (!Array.isArray(raw)) throw new AskError("answers is a list of {ask, choice} or {ask, other}")
+  return raw.map((one) => {
+    if (typeof one !== "object" || one === null) throw new AskError("an answer is {ask, choice}")
+    const { ask, choice, other } = one as { ask?: unknown; choice?: unknown; other?: unknown }
+    if (typeof ask !== "string") throw new AskError("an answer names its ask")
+    return {
+      ask,
+      choice: optionalString(choice, "choice"),
+      other: optionalString(other, "other"),
+    }
+  })
 }
 
 /** The command that waits for one ask and prints its line. */
@@ -253,6 +289,11 @@ export async function serveAgentAsks(
         throw new AskError(error instanceof Error ? error.message : "bad viewer")
       }
       return json({ ok: true })
+    }
+    // A dialog of several questions: every answer at once, or none.
+    if (parts.length === 1 && parts[0] === "answers" && method === "POST") {
+      const b = await body(request)
+      return json({ asks: await asks.answerGroup(groupAnswersOf(b.answers)) })
     }
     if (parts.length === 2 && parts[0] !== "mine" && method === "POST") {
       const [id, verb] = parts as [string, string]
@@ -472,6 +513,18 @@ export const askUserSchema = {
       enum: ["question", "permission"],
       description:
         "Set by lasso's Claude Code mod when the ask mirrors a dialog the session shows: a question (answered here or there, whichever is first) or a permission prompt (shown here, answered in that session's terminal). Leave it out otherwise.",
+    },
+    group: {
+      type: "object",
+      description:
+        "Set by lasso's Claude Code mod for one question of a dialog of several: the Inbox shows the dialog as one card and sends every answer at once. Leave it out otherwise.",
+      properties: {
+        key: { type: "string" },
+        index: { type: "integer", minimum: 0 },
+        size: { type: "integer", minimum: 1, maximum: 9 },
+      },
+      required: ["key", "index", "size"],
+      additionalProperties: false,
     },
   },
   required: ["question"],

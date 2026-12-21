@@ -237,6 +237,10 @@ test("a form's fields become hook asks, and lasso's answers come back as omp's f
   expect(filed[0]?.options.map((one) => one.label)).toEqual([postgres, "SQLite"])
   expect(filed[1]?.options.map((one) => one.label)).toEqual(["Europe", "United States & Canada"])
   expect(filed.map((ask) => ask.allow_other)).toEqual([true, false, true])
+  // One form is one dialog: the Inbox draws one card for it, with one Submit.
+  expect(filed.map((ask) => ask.group?.index)).toEqual([0, 1, 2])
+  expect(new Set(filed.map((ask) => `${ask.group?.key}/${ask.group?.size}`)).size).toBe(1)
+  expect(filed[0]?.group?.size).toBe(3)
   expect(await lasso.asks.listOpen()).toEqual([])
   expect(lasso.paths.some((path) => path.endsWith("/wait"))).toBe(false)
 

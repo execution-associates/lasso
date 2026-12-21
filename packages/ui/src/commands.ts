@@ -813,6 +813,35 @@ export const AnswerAsk = Command.make(
     }),
 )
 
+/** Answers every question of an agent's dialog of several at once. */
+export const AnswerAsks = Command.make(
+  "app/AnswerAsks",
+  {
+    args: {
+      answers: Schema.Array(
+        Schema.Struct({
+          ask: Schema.String,
+          choice: Schema.NullOr(Schema.String),
+          other: Schema.NullOr(Schema.String),
+        }),
+      ),
+    },
+  },
+  ({ answers }) =>
+    Effect.promise(async () => {
+      const read = await client.answerAsks(
+        answers.map((one) =>
+          one.choice !== null
+            ? { ask: one.ask, choice: one.choice }
+            : { ask: one.ask, other: one.other ?? "" },
+        ),
+      )
+      return read.ok
+        ? AppMessage.SettledAsks({ asks: read.value })
+        : AppMessage.FailedAsks({ asks: answers.map((one) => one.ask), reason: read.reason })
+    }),
+)
+
 /** Dismisses an ask without answering it; chat tells the bot only once its undo window is over. */
 export const DropAskNow = Command.make("app/DropAsk", { args: { id: Schema.String } }, ({ id }) =>
   Effect.promise(async () => {
