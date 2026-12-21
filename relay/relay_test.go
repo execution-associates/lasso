@@ -212,10 +212,14 @@ func TestStreamBacksOffAndStopsWhenToldItIsTooOld(t *testing.T) {
 	if len(at) != 5 {
 		t.Fatalf("%d connections", len(at))
 	}
-	// 5 ms, 10 ms, 20 ms, 40 ms: each wait at least as long as the last, up to the cap.
-	for i := 2; i < len(at); i++ {
-		if gap, prev := at[i].Sub(at[i-1]), at[i-1].Sub(at[i-2]); gap+3*time.Millisecond < prev {
-			t.Fatalf("wait %d (%s) was shorter than the one before (%s)", i, gap, prev)
+	// 5 ms, 10 ms, 20 ms, 40 ms: each wait doubles, up to the cap. A gap is its
+	// wait plus however long that request took, which on a busy machine can be
+	// longer than the wait itself, so each gap is held to its own floor rather
+	// than compared with the gap before it.
+	for i, want := range []time.Duration{5, 10, 20, 40} {
+		floor := want*time.Millisecond - 2*time.Millisecond
+		if gap := at[i+1].Sub(at[i]); gap < floor {
+			t.Fatalf("wait %d was %s, shorter than its %s", i+1, gap, want*time.Millisecond)
 		}
 	}
 	if total := at[4].Sub(at[0]); total < 70*time.Millisecond || total > time.Second {

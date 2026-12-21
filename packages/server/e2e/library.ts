@@ -46,6 +46,9 @@ export async function run(s: System) {
   await page.keyboard.press("Escape")
   await page.click('[aria-label="Show as a list"]')
   await page.waitForSelector(`.docs-list ${link}`)
+  // The list is drawn before the browser remembers it (a command, run in a
+  // later task): a reload in between would rightly come back as cards.
+  await page.waitForFunction(() => localStorage.getItem("lasso.docs.layout") === "list")
   await page.reload()
   await page.waitForSelector(`.docs-list ${link}`)
   await chooseMenu(page, actions(doc.title), "Rename…")
