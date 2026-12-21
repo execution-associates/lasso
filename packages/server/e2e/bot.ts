@@ -305,4 +305,154 @@ export async function run(s: System) {
   })
   expect(after_move.job.legacy_path).toBeUndefined()
   expect((await post(`${hookUrl}?key=not-the-key`, {})).status).toBe(401)
+
+  // Each bot's job gets one of lasso's jobs that fires it on its schedule: a
+  // one-off half a minute out is fired by that job, once, and Chat's own pass
+  // leaves it to it.
+  type JobRun = {
+    run: { status: string; trigger_kind: string; error: string | null }
+    output: unknown
+  }
+  const jobRuns = async (name: string) =>
+    (
+      await s.tool<{ runs: Array<{ id: string; trigger_kind: string; status: string }> }>(
+        "list_runs",
+        {
+          job: name,
+        },
+      )
+    ).runs
+  const endedRun = (run: string, what: string) =>
+    s.until(
+      async () => {
+        const got = await s.tool<JobRun>("get_run", { run })
+        return ["succeeded", "failed"].includes(got.run.status) ? got : undefined
+      },
+      what,
+      60_000,
+    )
+  const { job: hello } = await s.tool<{ job: { id: string } }>("chat_job_create", {
+    bot: "echo",
+    name: "say-hello",
+    message: "Say hello.",
+    once_at: new Date(Date.now() + 30_000).toISOString(),
+    time_zone: "UTC",
+  })
+  const mirrored = await s.until(
+    async () => {
+      const { jobs } = await s.tool<{
+        jobs: Array<{
+          name: string
+          owner_kind: string
+          enabled: boolean
+          triggers: Array<{ kind: string; config: unknown }>
+        }>
+      }>("list_jobs", {})
+      return jobs.find((one) => one.name === "echo.say-hello")
+    },
+    "the bot's job's job here",
+    30_000,
+  )
+  expect(mirrored).toMatchObject({
+    owner_kind: "bot",
+    enabled: true,
+    triggers: [{ kind: "schedule", config: { once_at: expect.any(String) } }],
+  })
+  const scheduled = await s.until(
+    async () => (await jobRuns("echo.say-hello")).find((one) => one.trigger_kind === "schedule"),
+    "the one-off's scheduled run",
+    60_000,
+  )
+  const fired = await endedRun(scheduled.id, "the one-off's run to end")
+  expect(fired.run.status).toBe("succeeded")
+  expect(fired.output).toEqual({ fired: "prompt" })
+  // The bot was handed the job and reported to its owner, once.
+  const reports = async (text: string) =>
+    (await s.api<{ messages: Message[] }>(path)).messages.filter(
+      (one) => one.role === "bot" && one.text === text,
+    )
+  await s.until(
+    async () => (await reports("Job say-hello: Say hello.")).length > 0,
+    "the bot's report of its job",
+    30_000,
+  )
+  // It fired the bot's job: one firing, the job's time used up.
+  const helloAfter = await s.tool<{ job: { last_status: string; next_run?: string | null } }>(
+    "chat_job_get",
+    { job: hello.id },
+  )
+  expect(helloAfter.job.last_status).not.toBe("missed")
+  expect(helloAfter.job.next_run ?? null).toBeNull()
+  // Its job here is off once its one time has gone.
+  await s.until(
+    async () => {
+      const { jobs } = await s.tool<{ jobs: Array<{ name: string; enabled: boolean }> }>(
+        "list_jobs",
+        {},
+      )
+      return jobs.find((one) => one.name === "echo.say-hello" && !one.enabled)
+    },
+    "the fired one-off's job to turn off",
+    30_000,
+  )
+
+  // A watch, run by hand from its job here: the bot's channel runs its
+  // command in the bot's folder, and the run waits for that to end and says how.
+  const { job: tideCheck } = await s.tool<{ job: { id: string } }>("chat_job_create", {
+    bot: "echo",
+    name: "tide-check",
+    message: "The tide changed.",
+    cron: "0 0 1 1 *",
+    time_zone: "UTC",
+    command: "echo tide is in",
+  })
+  await s.until(
+    async () => {
+      const { jobs } = await s.tool<{ jobs: Array<{ name: string }> }>("list_jobs", {})
+      return jobs.some((one) => one.name === "echo.tide-check")
+    },
+    "the watch's job here",
+    30_000,
+  )
+  const { run: byHand } = await s.tool<{ run: { id: string } }>("run_job", {
+    job: "echo.tide-check",
+  })
+  const watched = await endedRun(byHand.id, "the watch's run to end")
+  expect(watched.run).toMatchObject({ status: "succeeded", trigger_kind: "manual" })
+  expect(watched.output).toEqual({ fired: "watch", status: "output", exit: 0 })
+  await s.until(
+    async () => (await reports("Job tide-check: The tide changed.")).length > 0,
+    "the bot's report of its watch",
+    30_000,
+  )
+  expect(await reports("Job say-hello: Say hello.")).toHaveLength(1)
+
+  // An edit here to what it fires is put back, on the same job, with no second one made.
+  await s.tool("update_job", {
+    job: "echo.tide-check",
+    code: 'import { job } from "lasso/jobs"\nexport default job({ run: (ctx) => ctx.botJob("j_someone_else") })\n',
+  })
+  await s.until(
+    async () => {
+      const { job } = await s.tool<{ job: { spec: { code: string } } }>("get_job", {
+        job: "echo.tide-check",
+      })
+      return job.spec.code.includes(`ctx.botJob("${tideCheck.id}")`)
+    },
+    "the edited job's script put back",
+    30_000,
+  )
+  const { jobs: echoJobs } = await s.tool<{ jobs: Array<{ name: string }> }>("list_jobs", {})
+  expect(echoJobs.filter((one) => one.name.startsWith("echo.tide-check"))).toHaveLength(1)
+
+  // The bot's job removed, its job here goes too.
+  await s.tool("chat_job_delete", { job: tideCheck.id })
+  await s.until(
+    async () => {
+      const { jobs } = await s.tool<{ jobs: Array<{ name: string }> }>("list_jobs", {})
+      return !jobs.some((one) => one.name === "echo.tide-check")
+    },
+    "the removed watch's job to go",
+    30_000,
+  )
 }

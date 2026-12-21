@@ -133,6 +133,18 @@ async function turn(text: string) {
     [...tag[1]!.matchAll(/ (\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]),
   )
   const content = tag[2]!
+  if (attrs.event === "job") {
+    // A job's run reports to its owner, as a bot's run does.
+    const reported = await client.call("tools/call", {
+      name: "reply",
+      arguments: {
+        reply_token: attrs.reply_token,
+        text: `Job ${attrs.job}: ${content.split("\n")[0]}`,
+      },
+    })
+    assert.ok(!reported.isError)
+    return
+  }
   if (attrs.event !== "message") return
   const answer = history.length ? `After ${history[0]}: ${content}` : `Received: ${content}`
   const result = await client.call("tools/call", {

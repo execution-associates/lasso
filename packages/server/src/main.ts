@@ -30,6 +30,7 @@ import { inboxEntry, inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
 import { JobClock, serveBotJobHook, serveJobHook } from "./jobs/clock.ts"
+import { BotJobs } from "./jobs/bot-jobs.ts"
 import { JobRunner } from "./jobs/runner.ts"
 import { JobStore } from "./jobs/store.ts"
 import { AgentAsks } from "./agent-asks.ts"
@@ -853,6 +854,7 @@ const jobStore = new JobStore(store)
 const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)
 let createAgentAction: LassoAction | undefined
+let botJobs: BotJobs | undefined
 const jobRunner = new JobRunner({
   store: jobStore,
   secrets: agentSecrets,
@@ -871,6 +873,10 @@ const jobRunner = new JobRunner({
     )) as { address?: string }
     if (!made.address) throw new Error("create_agent answered no address")
     return { address: made.address }
+  },
+  botJobs: {
+    fire: (job, at, key) => botJobs!.fire(job, at, key),
+    state: (job, run) => botJobs!.state(job, run),
   },
   // herdr-core's word: gone, or anything but working, is done.
   agentIdle: (address) => {
@@ -893,6 +899,8 @@ const jobRunner = new JobRunner({
   log: (line) => console.log(line),
 })
 const jobClock = new JobClock(jobStore, jobRunner)
+// Each bot's chat job has a job here that fires it (jobs/bot-jobs.ts).
+botJobs = new BotJobs(jobStore, jobRunner, chat.store.jobs)
 // Durable work (durable.ts) in the lasso that owns the database: job firings
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
@@ -918,6 +926,8 @@ const durableService = Context.get(
         chat.store.jobs.dispatch = work.dispatch
         chat.store.jobs.watcher = work.watch
         chat.store.jobs.runEnded = work.ended
+        // Jobs run now, so a bot's job its job here has fired is left to it.
+        chat.store.jobs.lassoFires = true
       },
       log: (line) => console.log(line),
     }),
@@ -929,6 +939,8 @@ if (runsLoops) {
   // Nothing starts while lasso shuts down: lasso's own starts are refused
   // then (the worker drains), and a refused start ends its run as never started.
   setInterval(() => !shuttingDown && void jobClock.tick(), 1000).unref()
+  void botJobs.reconcile()
+  setInterval(() => !shuttingDown && void botJobs?.reconcile(), 15_000).unref()
   setInterval(() => void jobAlerts.tick(), 60_000).unref()
   // An agent going from working to anything else is an event jobs may start on.
   const working = new Set<string>()
