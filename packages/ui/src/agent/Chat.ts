@@ -29,7 +29,7 @@ import {
 } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type ChatFile, draftOf } from "../model.ts"
-import { loadHarnesses } from "../client.ts"
+import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
 import {
@@ -1597,6 +1597,24 @@ export const ChatOmpCatalog = Mount.makeStream(
     ),
 )
 
+// Without live metadata, use the model list from the machine running omp.
+const OmpWindows = Mount.makeStream(
+  "OmpWindows",
+  { args: { machine: Schema.String } },
+  (_node: HTMLElement, { machine }) =>
+    EffectStream.callback<Record<string, number>>(
+      Effect.fnUntraced(function* (queue) {
+        const read = yield* Effect.promise(() => loadOmpModels(machine, false))
+        const windows: Record<string, number> = {}
+        if (read.ok) {
+          for (const row of read.value.models)
+            if (row.contextWindow > 0) windows[row.selector] = row.contextWindow
+        }
+        Queue.offerUnsafe(queue, windows)
+      }),
+    ),
+)
+
 /** A session's model and effort, each switchable, and how full its context is. */
 const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, id: string) => {
   const omp = isOmpAgent(terminal)
@@ -1608,8 +1626,9 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
     terminal.labels,
     model.sdkLive[terminal.address]?.efforts,
     model.world.providers,
+    omp ? (catalog ?? null) : undefined,
   )
-  const used = settings.used
+  const used = settings.window > 0 ? settings.used : undefined
   const percent = used === undefined ? 0 : Math.min(100, Math.round((used / settings.window) * 100))
   const tone = percent >= 85 ? "bg-bad" : percent >= 60 ? "bg-ansi-yellow" : "bg-accent"
   const bar = h.div.class("chat-session mt-1 flex min-w-0 items-center gap-1 px-1").children(
@@ -1675,6 +1694,14 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
             .children(`${tokenCount(used)} / ${tokenCount(settings.window)}`),
         ),
   )
+  if (catalog && !catalog.windows && settings.used !== undefined && !settings.window)
+    return bar.onMount(
+      OmpWindows({ machine }).pipe(
+        Mount.map((windows) =>
+          AppMessage.LoadedOmpCatalog({ machine, catalog: { ...catalog, windows } }),
+        ),
+      ),
+    )
   return omp && catalog === undefined
     ? bar.onMount(
         ChatOmpCatalog({ machine }).pipe(

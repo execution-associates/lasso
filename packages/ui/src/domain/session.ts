@@ -47,6 +47,7 @@ export const OmpCatalog = Schema.Struct({
   models: Schema.Array(Schema.String),
   aliases: Schema.Record(Schema.String, Schema.String),
   efforts: Schema.Array(Schema.String),
+  windows: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
 })
 export type OmpCatalog = typeof OmpCatalog.Type
 
@@ -61,12 +62,7 @@ const millionWindow = 1_000_000
  */
 export function windowOf(model: string): number {
   if (/\[1m\]/i.test(model)) return millionWindow
-  const bare =
-    model
-      .replace(/\[[^\]]*\]$/, "")
-      .toLowerCase()
-      .split("/")
-      .pop() ?? ""
+  const bare = model.replace(/\[[^\]]*\]$/, "").toLowerCase()
   if (modelAliases.includes(bare)) return millionWindow
   const match = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(bare)
   if (!match) return standardWindow
@@ -126,6 +122,7 @@ export function sessionSettingsOf(
   labels: Readonly<Record<string, string>>,
   efforts?: ClaudeEfforts | null,
   providers: ReadonlyArray<Provider> = [],
+  omp?: OmpCatalog | null,
 ): SessionSettings {
   let pickedModel: string | undefined
   let pickedEffort: string | undefined
@@ -205,9 +202,11 @@ export function sessionSettingsOf(
     (labels["lasso.effort"] || configured)
   const tapWindow = typeof meta?.window === "number" && meta.window > 0 ? meta.window : undefined
   const window =
-    tapWindow ??
-    findModel(providers, model ?? "")?.model.contextWindow ??
-    ((used ?? 0) > standardWindow ? millionWindow : windowOf(model ?? ""))
+    omp !== undefined
+      ? ((meta?.model === model ? tapWindow : undefined) ?? omp?.windows?.[model ?? ""] ?? 0)
+      : (findModel(providers, model ?? "")?.model.contextWindow ??
+        tapWindow ??
+        ((used ?? 0) > standardWindow ? millionWindow : windowOf(model ?? "")))
   return {
     model: model === undefined || model === "" ? undefined : model,
     effort: effort === undefined || effort === "" ? undefined : effort,

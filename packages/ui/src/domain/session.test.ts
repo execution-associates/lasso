@@ -156,6 +156,9 @@ describe("sessionSettingsOf", () => {
       ],
       { model: "anthropic/claude-opus-5", effort: "high", window: 200_000 },
       {},
+      null,
+      [],
+      null,
     )
     expect(settings.used).toBe(48_643)
     expect(settings.window).toBe(200_000)
@@ -256,7 +259,6 @@ describe("windowOf", () => {
       "opus",
       "haiku",
       "claude-sonnet-4-5[1m]",
-      "anthropic/claude-opus-5-5",
     ])
       expect(windowOf(model)).toBe(1_000_000)
     for (const model of [
@@ -265,7 +267,6 @@ describe("windowOf", () => {
       "claude-sonnet-4-5",
       "claude-3-7-sonnet",
       "gpt-5",
-      "anthropic/claude-haiku-4-5",
     ])
       expect(windowOf(model)).toBe(200_000)
   })
