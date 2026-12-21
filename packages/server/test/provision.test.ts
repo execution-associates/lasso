@@ -48,16 +48,11 @@ function services() {
   return { chat, tools }
 }
 
-const settings = (
-  relay: string,
-  s: ReturnType<typeof services>,
-  remote?: string,
-): ProvisionSettings => ({
+const settings = (s: ReturnType<typeof services>, remote?: string): ProvisionSettings => ({
   chat: {
     inbox: async (name, keep) => s.chat.issue(name, keep),
     url: "http://127.0.0.1:8390",
     remoteUrl: remote,
-    relay,
   },
   tools: {
     token: s.tools.issue,
@@ -79,11 +74,7 @@ test("connecting writes chat and lasso's tools, keeps the bot's own, and drops g
     }),
   )
   const s = services()
-  const done = await connectBot(
-    bot(folder),
-    settings("/opt/lasso/lasso-chat-relay", s),
-    localFolder(folder),
-  )
+  const done = await connectBot(bot(folder), settings(s), localFolder(folder))
   expect(done).toEqual({ chat: true, tools: true })
 
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
@@ -91,9 +82,9 @@ test("connecting writes chat and lasso's tools, keeps the bot's own, and drops g
   expect(file.mcpServers.mine).toEqual({ command: "x" })
   expect(file.mcpServers.gate).toBeUndefined()
   expect(file.mcpServers["lasso-chat"]).toEqual({
-    command: "/opt/lasso/lasso-chat-relay",
-    args: [],
-    env: { LASSO_CHAT_URL: "http://127.0.0.1:8390", LASSO_CHAT_TOKEN: "pb_1" },
+    type: "http",
+    url: "http://127.0.0.1:8390/mcp",
+    headers: { Authorization: "Bearer pb_1" },
   })
   expect(file.mcpServers.lasso).toEqual({
     type: "http",
@@ -108,9 +99,9 @@ test("connecting writes chat and lasso's tools, keeps the bot's own, and drops g
 test("connecting again keeps both tokens and changes nothing", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const s = services()
-  await connectBot(bot(folder), settings("/x", s), localFolder(folder))
+  await connectBot(bot(folder), settings(s), localFolder(folder))
   const before = await readFile(join(folder, ".mcp.json"), "utf8")
-  await connectBot(bot(folder), settings("/x", s), localFolder(folder))
+  await connectBot(bot(folder), settings(s), localFolder(folder))
   expect(await readFile(join(folder, ".mcp.json"), "utf8")).toBe(before)
   expect(s.chat.asked.at(-1)).toEqual({ name: "jess", keep: "pb_1" })
   expect(s.tools.asked.at(-1)).toEqual({ name: "jess", keep: "lbt_1" })
@@ -123,8 +114,8 @@ test("a `lasso` server of the bot's own stays, and lasso's tools take lasso-tool
     JSON.stringify({ mcpServers: { lasso: { type: "http", url: "https://elsewhere/mcp" } } }),
   )
   const s = services()
-  await connectBot(bot(folder), settings("/x", s), localFolder(folder))
-  await connectBot(bot(folder), settings("/x", s), localFolder(folder))
+  await connectBot(bot(folder), settings(s), localFolder(folder))
+  await connectBot(bot(folder), settings(s), localFolder(folder))
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect(file.mcpServers.lasso).toEqual({ type: "http", url: "https://elsewhere/mcp" })
   expect(file.mcpServers["lasso-tools"].url).toBe("http://127.0.0.1:8390/bot-mcp")
@@ -147,14 +138,38 @@ test("an entry under the chat's former name is moved to lasso-chat, with its tok
       },
     }),
   )
-  await connectBot(bot(folder), settings("/opt/lasso/lasso-chat-relay", s), localFolder(folder))
+  await connectBot(bot(folder), settings(s), localFolder(folder))
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect(file.mcpServers.parley).toBeUndefined()
   expect(file.mcpServers.mine).toEqual({ command: "my-server" })
   expect(file.mcpServers["lasso-chat"]).toEqual({
-    command: "/opt/lasso/lasso-chat-relay",
-    args: [],
-    env: { LASSO_CHAT_URL: "http://127.0.0.1:8390", LASSO_CHAT_TOKEN: "pb_kept" },
+    type: "http",
+    url: "http://127.0.0.1:8390/mcp",
+    headers: { Authorization: "Bearer pb_kept" },
+  })
+})
+
+test("a relay entry lasso wrote before keeps its token as the bot's bearer", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
+  const s = services()
+  s.chat.valid.add("pb_kept")
+  await writeFile(
+    join(folder, ".mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        "lasso-chat": {
+          command: "/opt/lasso/lasso-chat-relay",
+          env: { LASSO_CHAT_URL: "http://127.0.0.1:8390", LASSO_CHAT_TOKEN: "pb_kept" },
+        },
+      },
+    }),
+  )
+  await connectBot(bot(folder), settings(s), localFolder(folder))
+  const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
+  expect(file.mcpServers["lasso-chat"]).toEqual({
+    type: "http",
+    url: "http://127.0.0.1:8390/mcp",
+    headers: { Authorization: "Bearer pb_kept" },
   })
 })
 
@@ -174,31 +189,31 @@ test("a token that is no longer the bot's is replaced", async () => {
     }),
   )
   const s = services()
-  await connectBot(bot(folder), settings("/x", s), localFolder(folder))
+  await connectBot(bot(folder), settings(s), localFolder(folder))
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
-  expect(file.mcpServers["lasso-chat"].env.LASSO_CHAT_TOKEN).toBe("pb_1")
+  expect(file.mcpServers["lasso-chat"].headers.Authorization).toBe("Bearer pb_1")
   expect(s.tools.asked).toEqual([{ name: "jess", keep: "lbt_stale" }])
   expect(file.mcpServers.lasso.headers.Authorization).toBe("Bearer lbt_1")
 })
 
-test("a bot on another machine carries the relay in its folder there and reaches lasso's bots listener", async () => {
+test("a bot on another machine reaches lasso's bots listener, its token as its bearer", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
-  const relay = join(folder, "fake-relay")
-  await writeFile(relay, "#!/bin/sh\n")
   const s = services()
   // The folder as another machine's: here it is written locally, under that machine's name.
   const there = { ...localFolder(folder), machine: "box" }
   const done = await connectBot(
     bot(folder, { machine: "box" }),
-    settings(relay, s, "http://127.0.0.1:8397"),
+    settings(s, "http://127.0.0.1:8397"),
     there,
   )
   expect(done).toEqual({ chat: true, tools: true })
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
-  expect(file.mcpServers["lasso-chat"].command).toBe(`${folder}/.lasso/lasso-chat-relay`)
-  expect(file.mcpServers["lasso-chat"].env.LASSO_CHAT_URL).toBe("http://127.0.0.1:8397")
+  expect(file.mcpServers["lasso-chat"]).toEqual({
+    type: "http",
+    url: "http://127.0.0.1:8397/mcp",
+    headers: { Authorization: "Bearer pb_1" },
+  })
   expect(file.mcpServers.lasso.url).toBe("http://127.0.0.1:8397/bot-mcp")
-  expect((await stat(join(folder, ".lasso", "lasso-chat-relay"))).mode & 0o111).not.toBe(0)
   expect((await stat(join(folder, ".mcp.json"))).mode & 0o777).toBe(0o600)
 })
 
@@ -206,7 +221,7 @@ test("a bot on another machine is never given lasso's local listener", async () 
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const s = services()
   await expect(
-    connectBot(bot(folder, { machine: "box" }), settings("/x", s), {
+    connectBot(bot(folder, { machine: "box" }), settings(s), {
       ...localFolder(folder),
       machine: "box",
     }),
@@ -217,7 +232,7 @@ test("a bot on another machine is never given lasso's local listener", async () 
 test("only what is configured is connected", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const s = services()
-  const { tools } = settings("/x", s)
+  const { tools } = settings(s)
   expect(await connectBot(bot(folder), { tools }, localFolder(folder))).toEqual({
     chat: false,
     tools: true,
@@ -234,7 +249,7 @@ test("remote bot starts reuse the forwarded tools listener, rotate the bearer an
   })
   const { registry } = gateway
   const s = services()
-  const tools = settings("unused", s, "http://127.0.0.1:8397").tools!
+  const tools = settings(s, "http://127.0.0.1:8397").tools!
   const read = async () => JSON.parse((await there.read(".mcp.json"))!).mcpServers
   const grant = (target: string) => ({
     principal: `bot:${spec.name}`,
@@ -297,7 +312,7 @@ test("explicit connect backs up invalid MCP files and refuses occupied tools slo
     await here.write(".mcp.json", text)
     await writeBotBrowsers(here, [{ id: "test", url: "http://127.0.0.1:1234" }], null)
     expect(await here.read(".mcp.json")).toBe(text)
-    const { backup } = await connectBot(bot(folder), settings("relay", services()), here)
+    const { backup } = await connectBot(bot(folder), settings(services()), here)
     expect(await here.read(backup!)).toBe(text)
     expect((await stat(join(folder, backup!))).mode & 0o777).toBe(0o600)
     expect(await here.read(".mcp.json.bak")).toBe("existing")
@@ -310,7 +325,7 @@ test("explicit connect backs up invalid MCP files and refuses occupied tools slo
     }),
   )
   const before = await here.read(".mcp.json")
-  await expect(connectBot(bot(folder), settings("relay", services()), here)).rejects.toThrow(
+  await expect(connectBot(bot(folder), settings(services()), here)).rejects.toThrow(
     "Both lasso and lasso-tools",
   )
   expect(await here.read(".mcp.json")).toBe(before)
@@ -323,7 +338,7 @@ test("explicit connect backs up invalid MCP files and refuses occupied tools slo
       },
     }),
   )
-  await expect(connectBot(bot(folder), settings("relay", services()), here)).rejects.toThrow(
+  await expect(connectBot(bot(folder), settings(services()), here)).rejects.toThrow(
     "Both lasso and lasso-tools",
   )
 })
@@ -358,7 +373,7 @@ test("default bot starts write stable enabled entries once and refresh every gat
       "owner",
     )
   }
-  const tools = settings("relay", services()).tools!
+  const tools = settings(services()).tools!
   const start = (url: string) => startBotGateway(bot(folder), here, gateway, { ...tools, url })
   const names = await start(tools.url)
   expect(names).toHaveLength(37)

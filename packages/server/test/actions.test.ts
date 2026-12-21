@@ -2011,7 +2011,11 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
     JSON.stringify({
       keep: true,
       mcpServers: {
-        "lasso-chat": { command: "relay", env: { LASSO_CHAT_TOKEN: "pb_secret" } },
+        "lasso-chat": {
+          type: "http",
+          url: "http://127.0.0.1:1/mcp",
+          headers: { Authorization: "Bearer pb_secret" },
+        },
         mine: { command: "x", env: { API_KEY: "literal-secret", MODE: "fast" } },
       },
     }),
@@ -2076,7 +2080,7 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
   ).toBe(true)
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect(file.keep).toBe(true)
-  expect(file.mcpServers["lasso-chat"].env.LASSO_CHAT_TOKEN).toBe("pb_secret")
+  expect(file.mcpServers["lasso-chat"].headers.Authorization).toBe("Bearer pb_secret")
   expect(file.mcpServers.isb).toEqual({
     type: "http",
     url: "https://isb.example/mcp",

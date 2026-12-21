@@ -1,107 +1,166 @@
-/** The channel as a child process, with an MCP client from the SDK standing in for Claude Code. */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { join } from "node:path"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-
-const ROOT = join(import.meta.dir, "..", "..", "..", "..")
-
-let built: string | undefined
 /**
- * `lasso-chat-relay`, built once per test run from `relay/` exactly as it ships:
- * static, trimmed, stripped.
+ * A bot as Chat reaches it, standing in for Claude Code in its terminal: the
+ * lines lasso types are read back into their attributes, the bot answers with
+ * the tools of `/mcp` over HTTP with its own token, and its folder is the
+ * real `botPlace` (packages/server/src/bot-place.ts) with herdr-core's
+ * `machine.exec` run here, so the inbox, the outbox and the watches are the
+ * scripts that run beside a real bot.
  */
-export function relayBinary(): string {
-  if (built) return built
-  // The chat and server test processes build and execute the relay concurrently.
-  const parent = join(ROOT, ".dev", "test-bin")
-  mkdirSync(parent, { recursive: true })
-  const dir = mkdtempSync(join(parent, "relay-"))
-  process.once("exit", () => rmSync(dir, { recursive: true, force: true }))
-  const out = join(dir, "lasso-chat-relay")
-  const made = Bun.spawnSync(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", out, "."], {
-    cwd: join(ROOT, "relay"),
-    env: { ...process.env, CGO_ENABLED: "0" },
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  if (made.exitCode !== 0) throw new Error(`lasso-chat-relay did not build: ${made.stderr}`)
-  built = out
-  return out
-}
+import { readFileSync } from "node:fs"
+import { mcpHeaders, modernParams } from "@lasso/protocol"
+import type { BotPlace } from "@lasso/chat-server"
+import type { Terminal } from "@lasso/protocol"
+import { botPlace } from "../../../server/src/bot-place.ts"
 
 export interface ChannelEvent {
   content: string
   meta: Record<string, string>
+  line: string
 }
 
-export function relayTransport(
-  url: string,
-  botToken: string,
-  botDir: string,
-  env?: Record<string, string>,
-) {
-  return new StdioClientTransport({
-    command: relayBinary(),
-    args: [],
-    cwd: botDir,
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: process.env.HOME ?? "",
-      LASSO_CHAT_URL: url,
-      LASSO_CHAT_TOKEN: botToken,
-      ...env,
-    },
+/** Every bot's place now, by name: the harness's `reach` reads it. */
+export const places = new Map<string, BotPlace>()
+/** What the server's door is handed for `reach`. */
+export const reach = async (name: string): Promise<BotPlace | null> => places.get(name) ?? null
+
+/** One line's words, split on spaces outside quotes. */
+function words(head: string): string[] {
+  const out: string[] = []
+  const rule = /"([^"]*)"|(\S+)/g
+  for (let m = rule.exec(head); m; m = rule.exec(head)) out.push(m[1] ?? m[2] ?? "")
+  return out
+}
+
+/** A typed line back into what it carries: its mark's attributes and its body. */
+export function parseLine(line: string, read: (path: string) => string): ChannelEvent {
+  const m = /^\[([^\]]*)\] ?(.*)$/s.exec(line)
+  if (!m) throw new Error(`not a line of lasso's: ${line}`)
+  const head = m[1]!
+  const body = m[2]!
+  const meta: Record<string, string> = {}
+  // Attributes: key=value or key="value with spaces".
+  const attrs = /\s([A-Za-z0-9_]+)=("[^"]*"|\S+)/g
+  const first = head.search(/\s[A-Za-z0-9_]+=/)
+  const lead = words(first < 0 ? head : head.slice(0, first))
+  for (let a = attrs.exec(head); a; a = attrs.exec(head)) {
+    meta[a[1]!] = a[2]!.startsWith('"') ? a[2]!.slice(1, -1) : a[2]!
+  }
+  const [kind, ...rest] = lead
+  if (kind === "webhook") {
+    meta.event = "job"
+    meta.job = rest[0] ?? ""
+    meta.run_id = rest[1] ?? ""
+  } else if (head.slice(5).startsWith('"')) {
+    meta.event = "message"
+    meta.person = rest[0] ?? ""
+    meta.message_id = rest[1] ?? ""
+  } else {
+    meta.event = rest[0] ?? ""
+  }
+  const file = /^\(the whole text is in (\S+): read it\)$/.exec(body)
+  const content = file ? read(file[1]!).replace(/\n$/, "") : body
+  return { content, meta, line }
+}
+
+const exec = async (params: Record<string, unknown>) => {
+  const argv = params.argv as string[]
+  const child = Bun.spawn(argv, {
+    cwd: params.cwd as string,
+    stdin: typeof params.input === "string" ? Buffer.from(params.input, "base64") : "ignore",
+    stdout: "pipe",
     stderr: "pipe",
+    // herdr-core's: everything it started ends with it.
+    detached: true,
   })
+  const started = Date.now()
+  let timedOut = false
+  const timer = setTimeout(
+    () => {
+      timedOut = true
+      try {
+        process.kill(-child.pid, "SIGTERM")
+      } catch {}
+    },
+    Number(params.timeout ?? 60) * 1000,
+  )
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).arrayBuffer(),
+    child.exited,
+  ])
+  clearTimeout(timer)
+  return {
+    code: timedOut ? null : code,
+    signal: timedOut ? 15 : null,
+    stdout: Buffer.from(stdout).toString("base64"),
+    stderr: Buffer.from(stderr).toString("base64"),
+    timed_out: timedOut,
+    truncated: false,
+    ms: Date.now() - started,
+  }
 }
 
 /**
- * Spawns `lasso-chat-relay` in a bot's folder and connects to it as Claude Code
- * would. `list: false` holds back the first tools/list, which is what the
- * server's settle time counts from. `env` is added to the relay's own
- * environment.
+ * A bot in `botDir` with the token given, its terminal ready to be typed
+ * into. `ready: false` holds its terminal as one still starting.
  */
 export async function spawnChannel(
   url: string,
   botToken: string,
   botDir: string,
-  start: { list?: boolean; env?: Record<string, string> } = {},
+  start: { bot?: string; ready?: boolean } = {},
 ) {
-  const transport = relayTransport(url, botToken, botDir, start.env)
-  let stderr = ""
-  transport.stderr?.on("data", (chunk: Buffer) => {
-    stderr += chunk.toString()
-  })
-  const client = new Client({ name: "claude-code-stand-in", version: "0" })
+  const name = start.bot ?? "jess"
   const received: ChannelEvent[] = []
   const waiting: ((e: ChannelEvent) => void)[] = []
   const verdicts: { request_id: string; behavior: string }[] = []
-  client.fallbackNotificationHandler = async (n) => {
-    if (n.method === "notifications/claude/channel/permission") {
-      verdicts.push(n.params as unknown as { request_id: string; behavior: string })
-      return
-    }
-    if (n.method !== "notifications/claude/channel") return
-    const e = n.params as unknown as ChannelEvent
-    const next = waiting.shift()
-    if (next) next(e)
-    else received.push(e)
+  const terminal = {
+    address: "t1",
+    live: true,
+    createdMs: 0,
+    labels: {},
+    status: { state: start.ready === false ? undefined : "idle" },
+  } as unknown as Terminal
+  const read = (path: string) => readFileSync(`${botDir}/${path}`, "utf8")
+  const place = botPlace({
+    call: async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+      if (method === "machine.exec") return (await exec(params)) as T
+      if (method === "terminal.send") {
+        const e = parseLine(params.text as string, read)
+        const next = waiting.shift()
+        if (next) next(e)
+        else received.push(e)
+        return {} as T
+      }
+      throw new Error(`no ${method} here`)
+    },
+    terminal,
+    folder: botDir,
+    machine: null,
+    answerPermission: async (request_id, behavior) => {
+      verdicts.push({ request_id, behavior })
+    },
+  })
+  places.set(name, place)
+  let id = 0
+  const rpc = async (method: string, params: Record<string, unknown>, token = botToken) => {
+    const sent = modernParams(params, { name: "claude-code-stand-in", version: "0" })
+    const res = await fetch(`${url}/mcp`, {
+      method: "POST",
+      headers: {
+        ...Object.fromEntries(mcpHeaders(method, sent)),
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params: sent }),
+    })
+    return { status: res.status, body: (await res.json().catch(() => undefined)) as any }
   }
-  await client.connect(transport)
-  // Claude Code lists a server's tools as it connects; the channel waits for that.
-  if (start.list !== false) await client.listTools()
   return {
-    client,
-    stderr: () => stderr,
+    rpc,
     verdicts,
-    /** Claude Code asking for a tool-use approval. */
-    askPermission(params: Record<string, unknown>) {
-      return client.notification({
-        method: "notifications/claude/channel/permission_request",
-        params,
-        // oxlint-disable-next-line typescript/no-explicit-any -- Claude Code's own notification
-      } as any)
+    /** The terminal comes up: its program reports a status. */
+    ready() {
+      ;(terminal as { status: unknown }).status = { state: "idle" }
     },
     next(timeoutMs = 8000): Promise<ChannelEvent> {
       const ready = received.shift()
@@ -115,22 +174,20 @@ export async function spawnChannel(
           // Whoever gave up waiting must not swallow the next event.
           const at = waiting.indexOf(taker)
           if (at >= 0) waiting.splice(at, 1)
-          reject(new Error(`no channel event in time. stderr: ${stderr}`))
+          reject(new Error("no channel event in time"))
         }, timeoutMs)
         waiting.push(taker)
       })
     },
     async tool(name: string, args: Record<string, unknown>) {
-      const r = (await client.callTool({ name, arguments: args })) as {
-        isError?: boolean
-        content: { type: string; text: string }[]
-      }
-      const text = r.content[0]?.text ?? ""
+      const { body } = await rpc("tools/call", { name, arguments: args })
+      const r = body?.result ?? { isError: true, content: [{ text: JSON.stringify(body?.error) }] }
+      const text = r.content?.[0]?.text ?? ""
       return { isError: r.isError === true, text, json: safeJson(text) }
     },
-    /** The relay's process id. */
-    pid: () => transport.pid,
-    close: () => client.close(),
+    close: async () => {
+      if (places.get(name) === place) places.delete(name)
+    },
   }
 }
 

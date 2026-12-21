@@ -437,19 +437,19 @@ export const StreamEvents = {
 // ---- Bot API (/bot/v1) and the channel's tools ----------------------------
 
 /**
- * One delivery to a bot. `content` is the body of the `<channel>` tag and
- * `meta` its attributes; the server fills both from its own records at claim
- * time, and the channel passes them on untouched.
+ * One delivery to a bot. `content` is the body of the line lasso types into
+ * its terminal and `meta` the facts in its mark; the server fills both from
+ * its own records at claim time.
  */
 export const BotEvent = Schema.Struct({
   id: Schema.Number,
   content: Schema.String,
   meta: Schema.Record(Schema.String, Schema.String),
-  /** The message's files: the channel saves each in the bot's folder before it notifies. */
+  /** The message's files: each is saved in the bot's folder before its line is typed. */
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   /**
-   * Set on a relayed approval's verdict. The channel then sends Claude Code
-   * `notifications/claude/channel/permission` and shows the bot nothing.
+   * Set on a relayed approval's verdict. Lasso presses the answer in the
+   * bot's dialog and types the bot nothing.
    */
   permission: Schema.optionalKey(
     Schema.Struct({ request_id: Schema.String, behavior: Schema.Literals(["allow", "deny"]) }),
@@ -624,8 +624,8 @@ export type JobUpdateRequest = typeof JobUpdateRequest.Type
 export const JobDeleteRequest = Schema.Struct({ job: JobRef })
 
 /**
- * Claude Code's `notifications/claude/channel/permission_request`, as the
- * channel hands it on. `request_id` is five letters a-z without `l`.
+ * A tool-use dialog on a bot's screen, as lasso files it for the owner.
+ * `request_id` is five letters a-z without `l`, made from the dialog.
  */
 export const PermissionRequest = Schema.Struct({
   request_id: Schema.String.check(Schema.isPattern(/^[a-km-z]{5}$/u)),
@@ -636,7 +636,7 @@ export const PermissionRequest = Schema.Struct({
 export type PermissionRequest = typeof PermissionRequest.Type
 export const PermissionRequestResponse = Schema.Struct({ ask_id: Schema.String })
 
-/** What the channel reads at start, before it declares its capabilities. */
+/** The bot's own settings, as `/bot/v1/config` answers them. */
 export const BotConfig = Schema.Struct({
   bot: Schema.String,
   permission_relay: Schema.Boolean,
@@ -657,7 +657,7 @@ export const HistoryReadResponse = Schema.Struct({
   older_cursor: Schema.NullOr(Schema.String),
 })
 
-/** The channel's tools: the Bot API route each one calls and its input. */
+/** lasso-chat's tools: the Bot API route each one calls and its input. */
 export const BotTools = {
   reply: { path: "/bot/v1/reply", input: ReplyToolInput },
   ask: { path: "/bot/v1/ask", input: AskRequest },

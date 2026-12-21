@@ -20,7 +20,7 @@ import { match, personActions, statusOf } from "./actions.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { tooLarge } from "./files.ts"
 import type { Notifier } from "./push.ts"
-import { createRelay, type RelayOptions } from "./relay.ts"
+import { type BotDoorOptions, createBotDoor } from "./bot-door.ts"
 import type { BotAuth, ChannelBeat, DeviceAuth, ExternalEvent, Store } from "./store.ts"
 
 const MAX_BODY = 256 * 1024
@@ -89,7 +89,7 @@ const KEEPALIVE_MS = 15_000
 const STREAM_MAX_MS = 55 * 60_000
 const CLAIM_WAIT_MAX_S = 30
 
-export interface AppOptions extends RelayOptions {
+export interface AppOptions extends BotDoorOptions {
   /** How often an open stream re-checks its device and looks for events. */
   streamTickMs?: number
 }
@@ -102,6 +102,8 @@ export interface App {
    * device token: lasso's own door for its administrator.
    */
   person(req: Request, auth: DeviceAuth, path: string[]): Promise<Response>
+  /** Looks at a bot's queue now (its terminal came up, a dialog cleared), or every bot's. */
+  kick(botName?: string): void
   /** Ends every open stream and long-poll. */
   close(): void
 }
@@ -233,7 +235,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     if (kind === "push") void notifier.flush().catch(() => {})
     else waiters.wake(`${kind}:${id}`)
   })
-  const relay = createRelay(store, options)
+  const door = createBotDoor(store, options)
   /** Open streams per person: a reply to someone watching is not pushed. */
   const watching = new Map<string, number>()
   store.presence = (personId) => (watching.get(personId) ?? 0) > 0
@@ -525,7 +527,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         const path = url.pathname.split("/").filter(Boolean)
         if (url.pathname === "/healthz") return json(200, { ok: true })
         if (path[0] === "hooks") return await hook(req, url, path.slice(1))
-        if (path[0] === "relay" || path[0] === "mcp") return await relay.fetch(req, url, path)
+        if (path[0] === "mcp") return await door.fetch(req, url, path)
         if (path[0] === "v1") return await people(req, url, path.slice(1))
         if (path[0] === "bot" && path[1] === "v1") {
           return await bot(req, url, path.slice(2))
@@ -535,8 +537,11 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         return answer(err)
       }
     },
+    kick(botName) {
+      door.kick(botName)
+    },
     close() {
-      relay.close()
+      door.close()
       unsubscribe()
       shutdown.abort()
       waiters.wakeAll()

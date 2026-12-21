@@ -39,7 +39,19 @@ export {
   type Subscription,
   type Transport,
 } from "./push.ts"
-export { channelText, createRelay, type Injector, RELAY_PROTOCOL } from "./relay.ts"
+export {
+  attrValue,
+  type BotDoor,
+  type BotDoorOptions,
+  type BotPlace,
+  chatLine,
+  createBotDoor,
+  INBOX_DIR,
+  LINE_MAX,
+  lineText,
+  PlaceError,
+  type WatchResult,
+} from "./bot-door.ts"
 export { Runner } from "./runner.ts"
 export { type Running, type ServeOptions, serve } from "./serve.ts"
 export { type BotAuth, type DeviceAuth, Store, type StoreOptions } from "./store.ts"

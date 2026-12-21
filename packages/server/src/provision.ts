@@ -1,14 +1,13 @@
 // Connecting a bot: its inbox in chat (lasso's own, in-process), its token
 // for lasso's tools (`bot-tools.ts`), and the two entries in its folder's
-// `.mcp.json` that make its session use them. A token is given once, at creation; lasso writes it into
+// `.mcp.json` that make its session use them, both MCP over HTTP with the
+// token as a bearer. A token is given once, at creation; lasso writes it into
 // the bot's own `.mcp.json` (mode 600) and keeps no copy. When the entry is
 // missing the token is replaced, since the old one cannot be read back.
 //
-// A bot on another machine gets the relay copied into its folder there, and
-// reaches lasso at 127.0.0.1:<the bots listener's port> on that machine: its
-// ssh connection carries that port back here (a RemoteForward in the Host's
-// ~/.ssh/config block). Lasso opens no port for it.
-import { readFile } from "node:fs/promises"
+// A bot on another machine reaches lasso at 127.0.0.1:<the bots listener's
+// port> on that machine: its ssh connection carries that port back here (a
+// RemoteForward in the Host's ~/.ssh/config block). Lasso opens no port for it.
 import type { BotSpec } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
 import type { Gateway } from "./gateway/catalog.ts"
@@ -20,7 +19,7 @@ export interface ProvisionSettings {
     | {
         /**
          * Makes the bot's inbox, owned by lasso's administrator, and answers
-         * the token its relay presents: `keep` while it is still the bot's.
+         * the token its session presents: `keep` while it is still the bot's.
          */
         readonly inbox: (name: string, keep?: string) => Promise<string>
         /** Where a bot on this machine reaches lasso's bot API, such as `http://127.0.0.1:8390`. */
@@ -31,8 +30,6 @@ export interface ProvisionSettings {
          * Absent when there is none.
          */
         readonly remoteUrl?: string | undefined
-        /** `lasso-chat-relay` on this machine. */
-        readonly relay: string
       }
     | undefined
   readonly tools?:
@@ -117,6 +114,19 @@ export const chatServer = "lasso-chat"
 const formerChatServer = "parley"
 const formerTokenVar = "PARLEY_BOT_TOKEN"
 
+/**
+ * The chat token a `lasso-chat` entry holds: its bearer, or the relay's
+ * environment an entry lasso wrote before bots spoke MCP over HTTP.
+ */
+export function heldChatToken(entry: Record<string, unknown> | undefined): string | undefined {
+  const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
+  if (typeof auth === "string" && /^Bearer\s+pb_/i.test(auth))
+    return auth.replace(/^Bearer\s+/i, "")
+  const env = entry?.env as Record<string, unknown> | undefined
+  const token = env?.LASSO_CHAT_TOKEN ?? env?.[formerTokenVar]
+  return typeof token === "string" ? token : undefined
+}
+
 /** The path lasso's tools are served at, which marks an entry as lasso's. */
 export const toolsPath = "/bot-mcp"
 
@@ -180,31 +190,18 @@ export async function connectBot(
       )
     }
     // An entry already there keeps its token while that is still the bot's,
-    // and is pointed at this lasso: connecting again is how a relay moves.
+    // and is pointed at this lasso: connecting again is how a bot moves.
     const former = servers[formerChatServer] as { command?: unknown; env?: unknown } | undefined
     const formerIsOurs =
       typeof former?.command === "string" && /(parley|lasso-chat)-relay$/.test(former.command)
-    const had = (servers[chatServer]?.env ?? (formerIsOurs ? former?.env : undefined)) as
-      | Record<string, unknown>
-      | undefined
-    const heldToken = had?.LASSO_CHAT_TOKEN ?? had?.[formerTokenVar]
-    const held = typeof heldToken === "string" ? heldToken : undefined
+    const held =
+      heldChatToken(servers[chatServer]) ?? heldChatToken(formerIsOurs ? former : undefined)
     if (formerIsOurs) delete servers[formerChatServer]
     const token = await chat.inbox(bot.name, held)
-    let command = chat.relay
-    if (remote) {
-      // The relay is this machine's build; on another machine it travels in the bot's folder.
-      await folder.write(
-        ".lasso/lasso-chat-relay",
-        new Uint8Array(await readFile(chat.relay)),
-        0o755,
-      )
-      command = `${folder.path.replace(/\/+$/, "")}/.lasso/lasso-chat-relay`
-    }
     servers[chatServer] = {
-      command,
-      args: [],
-      env: { LASSO_CHAT_URL: url, LASSO_CHAT_TOKEN: token },
+      type: "http",
+      url: `${url.replace(/\/+$/, "")}/mcp`,
+      headers: { Authorization: `Bearer ${token}` },
     }
   }
 

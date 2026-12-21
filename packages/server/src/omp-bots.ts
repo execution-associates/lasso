@@ -7,15 +7,13 @@
 import { mkdir, readdir, rename, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { channelText } from "@lasso/chat-server"
 import { fromLoginShell } from "./launch.ts"
-import { chatServer } from "./provision.ts"
+import { botTrustNote } from "./bots.ts"
 
 /** What an omp bot is told about how people reach it, appended to omp's system prompt. */
 export const ompBotNote = [
-  "# Your channels",
-  `You are a long-lived bot. People and your channel servers reach you as user turns wrapped in a <channel source="${chatServer}" …> tag, which lasso hands to you; the tag's attributes say who it is from and what it is (event, origin, reply_token, event_id and the rest).`,
-  "Answer each one with the tools its server offers (lasso-chat's reply for a chat message, the origin server's own send or mark_handled tools for an external event), as that server's instructions say. Text you only write in this terminal reaches nobody.",
+  botTrustNote,
+  "Your other channel servers' events reach you the same way, as [chat external origin=<server> …] lines: answer and mark them with that server's own tools, as its instructions say.",
 ].join("\n")
 
 /**
@@ -133,18 +131,14 @@ async function spawn(argv: ReadonlyArray<string>) {
 }
 
 /**
- * Hands one channel event to the omp running as `pid` in the bot's terminal,
+ * Hands one chat line to the omp running as `pid` in the bot's terminal,
  * through lasso's extension there: true once the session took it.
  */
 export async function injectOmp(
   home: string,
   terminal: string,
   pid: number,
-  event: {
-    readonly id: number
-    readonly content: string
-    readonly meta: Readonly<Record<string, string>>
-  },
+  event: { readonly id: number; readonly text: string },
 ): Promise<boolean> {
   try {
     const response = await fetch("http://omp/channel", {
@@ -153,7 +147,7 @@ export async function injectOmp(
       headers: { "x-lasso-terminal": terminal, "content-type": "application/json" },
       body: JSON.stringify({
         id: event.id,
-        text: channelText(chatServer, event.content, event.meta),
+        text: event.text,
       }),
       signal: AbortSignal.timeout(10_000),
       redirect: "error",
