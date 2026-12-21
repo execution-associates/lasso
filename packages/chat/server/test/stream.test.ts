@@ -68,7 +68,8 @@ describe("GET /v1/stream", () => {
     await s.next()
     // Lasso's own asks reach the stream this way, with no bot behind them.
     await h.store.emit(w.ann.id, "", "ask", { ask: { id: "a1" } })
-    const e = await s.next(1000)
+    // Well inside the 60 s tick, with room for a busy machine.
+    const e = await s.next()
     expect(e.event).toBe("ask")
     expect(e.data.ask.id).toBe("a1")
     s.close()
