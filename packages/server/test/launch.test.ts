@@ -48,9 +48,22 @@ test("a claude typed in the shell that stays gets lasso's mod and servers again"
   )
   const argv = fromLoginShell(
     [
-      ...["claude", "--plugin-dir", mod, "--model", "opus", "--session-id", "s1"],
-      ...["--permission-mode", "plan", "--settings", '{"theme":"x"}', "--mcp-config", servers],
-      ...["--append-system-prompt", "Two\nlines", "the first prompt"],
+      "claude",
+      "--plugin-dir",
+      mod,
+      "--model",
+      "opus",
+      "--session-id",
+      "s1",
+      "--permission-mode",
+      "plan",
+      "--settings",
+      '{"theme":"x"}',
+      "--mcp-config",
+      servers,
+      "--append-system-prompt",
+      "Two\nlines",
+      "the first prompt",
     ],
     { stay: true },
   )
