@@ -151,9 +151,10 @@ To run it as a service, see [Deploying](docs/development.md#deploying).
 For streaming Claude Code replies, run `lasso tap` beside it ([below](#streaming-chat-the-tap)).
 
 Oh My Pi agents started or resumed on the same machine stream directly into
-Chat, without the tap. Lasso loads an extension for that run only. When omp
-asks a question, answer in the Inbox or the terminal, whichever is handy.
-Forms the Inbox can't represent stay in the terminal.
+Chat, without the tap. Lasso loads an extension for that run only. Chat shows
+the model, thinking effort and how full the context is under its composer.
+When omp asks a question, answer in the Inbox or the terminal, whichever is
+handy. Forms the Inbox can't represent stay in the terminal.
 
 ### The desktop app
 

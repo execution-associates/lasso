@@ -3,6 +3,7 @@ import { RetryError, type Credentials } from "./credentials.ts"
 import { NeedsAuth } from "./registry.ts"
 import {
   boundedBody,
+  eventsExtension,
   maxResponseBytes,
   type Fields,
   type Progress,
@@ -17,7 +18,63 @@ import {
 } from "./protocol.ts"
 
 class SessionLost extends Error {}
-function upstreamError(value: unknown, secrets: string[]) {
+
+export type EventFrame = (method: string, params: Fields) => Promise<void>
+
+export function discovery(info: Fields) {
+  if (!Array.isArray(info.supportedVersions) || !info.supportedVersions.includes(modern))
+    throw new Error("Unsupported protocol version")
+  const settings = object(object(info.capabilities).extensions)[eventsExtension]
+  return {
+    info: { ...info, serverInfo: object(info._meta)[prefix + "serverInfo"] ?? identity },
+    events: settings !== null && typeof settings === "object" && !Array.isArray(settings),
+  }
+}
+
+export function eventParams(events: boolean, params: Fields) {
+  if (!events) throw new RpcError(-32601, "Events not supported")
+  if (!("_meta" in params)) return params
+  const clean = { ...params }
+  delete clean._meta
+  return clean
+}
+
+// Never relay peer error text or arbitrary data: it may include callback credentials.
+export function eventError(value: unknown) {
+  const { code, data } = object(value)
+  const { kind, feature, reason, value: mode, max, limit } = object(data)
+  let safe: Fields | undefined
+  if (code === -32023 && (kind === "event" || kind === "subscription")) safe = { kind }
+  if (code === -32025 && (limit === "subscriptions" || limit === "registrations"))
+    safe = Number.isSafeInteger(max) ? { limit, max } : { limit }
+  if (code === -32026) {
+    if (feature === "deliveryMode" && (mode === "push" || mode === "poll" || mode === "webhook"))
+      safe = { feature, value: mode }
+    if ((feature === "inputSchema" || feature === "payloadSchema") && reason === "schema_changed")
+      safe = { feature, reason }
+  }
+  if (
+    code === -32027 &&
+    typeof reason === "string" &&
+    [
+      "connection_refused",
+      "timeout",
+      "tls_error",
+      "http_4xx",
+      "http_5xx",
+      "challenge_failed",
+    ].includes(reason)
+  )
+    safe = { reason }
+  return new RpcError(
+    typeof code === "number" ? code : -32603,
+    "Upstream event request failed",
+    safe,
+  )
+}
+
+function upstreamError(value: unknown, secrets: string[], method: string) {
+  if (method.startsWith("events/")) return eventError(value)
   const { code, message } = object(value)
   const sensitive =
     /(?:bearer|basic)\s+\S+|(?:authorization|api[_-]?key|token|password|secret)["']?\s*[:=]|op:\/\//i
@@ -30,44 +87,48 @@ function upstreamError(value: unknown, secrets: string[]) {
   return new RpcError(typeof code === "number" ? code : -32603, text)
 }
 interface Session {
+  events: boolean
   version: string
   id: string | null
   headers?: Headers
   info: Fields
 }
 
-async function* events(res: Response, limit: number) {
-  const body = boundedBody(res, limit)
+async function* events(res: Response, limit: number, stream: boolean) {
   if (!res.headers.get("content-type")?.includes("text/event-stream")) {
-    yield object(await new Response(body).json())
+    yield object(await new Response(boundedBody(res, limit)).json())
     return
   }
-
-  let buffer = ""
-  const delimiter = /\r?\n\r?\n/g
+  const body = stream ? res.body : boundedBody(res, limit)
+  if (!body) throw new Error("Missing upstream response")
   const decoder = new TextDecoder()
+  let line = ""
+  let data = ""
+  let bytes = 0
   for await (const chunk of body) {
-    delimiter.lastIndex = Math.max(0, buffer.length - 3)
-    buffer += decoder.decode(chunk, { stream: true })
-    for (;;) {
-      const end = delimiter.exec(buffer)
-      if (!end) break
-      const data = buffer
-        .slice(0, end.index)
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trimStart())
-        .join("\n")
-      buffer = buffer.slice(delimiter.lastIndex)
-      delimiter.lastIndex = 0
-      if (data) yield object(JSON.parse(data))
+    for (let start = 0; start < chunk.length;) {
+      const end = chunk.indexOf(10, start)
+      const next = end < 0 ? chunk.length : end + 1
+      bytes += next - start
+      if (bytes > limit) throw new Error("Upstream frame too large")
+      line += decoder.decode(chunk.subarray(start, end < 0 ? next : end), { stream: end < 0 })
+      start = next
+      if (end < 0) break
+      if (line.endsWith("\r")) line = line.slice(0, -1)
+      if (!line) {
+        if (data) yield object(JSON.parse(data))
+        data = ""
+        bytes = 0
+      } else if (line.startsWith("data:")) data += line.slice(5).trimStart() + "\n"
+      line = ""
     }
   }
 }
 
 /** What the catalog needs of an upstream, over HTTP (Client) or stdio (StdioClient). */
 export interface Upstream {
-  connect(signal?: AbortSignal): Promise<{ info: Fields }>
+  connect(signal?: AbortSignal): Promise<{ info: Fields; events: boolean }>
+  stream(params: Fields, signal: AbortSignal, headers: Headers, onFrame: EventFrame): Promise<void>
   call(
     method: string,
     params: Fields,
@@ -131,14 +192,20 @@ export class Client implements Upstream {
       headers.set("Accept", "application/json, text/event-stream")
       if (session.version === modern) {
         for (const [k, v] of mirrors(method, object(body.params))) headers.set(k, v)
-        if (extra) for (const [k, v] of extra) headers.set(k, v)
-        body = { ...body, params: modernParams(object(body.params)) }
+        if (extra)
+          for (const [k, v] of extra)
+            if (!method.startsWith("events/") || k.toLowerCase().startsWith("mcp-param-"))
+              headers.set(k, v)
       } else if (session.version) headers.set("MCP-Protocol-Version", session.version)
       if (session.id) headers.set("Mcp-Session-Id", session.id)
       const res = await fetch(this.server.url, {
         method: "POST",
         headers,
-        body: JSON.stringify(body),
+        body: JSON.stringify(
+          session.version === modern
+            ? { ...body, params: modernParams(object(body.params)) }
+            : body,
+        ),
         signal: AbortSignal.any([this.lifetime.signal, signal]),
         redirect: "error",
       })
@@ -169,7 +236,7 @@ export class Client implements Upstream {
     }
     if (!res.ok) {
       const error = object(await new Response(boundedBody(res)).json().catch(() => null)).error
-      if (error) throw upstreamError(error, secrets)
+      if (error) throw upstreamError(error, secrets, method)
       throw new Error()
     }
     return { res, secrets }
@@ -182,8 +249,10 @@ export class Client implements Upstream {
     extra?: Headers,
     progress?: Progress,
     limit = maxResponseBytes,
+    onFrame?: EventFrame,
   ) {
     const id = crypto.randomUUID()
+    if (method.startsWith("events/")) params = eventParams(session.events, params)
     if (session.version !== modern && params._meta) {
       const meta = { ...object(params._meta) }
       for (const key of ["protocolVersion", "clientInfo", "clientCapabilities"])
@@ -197,8 +266,24 @@ export class Client implements Upstream {
       extra,
     )
     if (method === "initialize") session.id = res.headers.get("Mcp-Session-Id")
-    for await (const msg of events(res, limit)) {
+    const sse = res.headers.get("content-type")?.includes("text/event-stream")
+    for await (const msg of events(res, limit, !!onFrame)) {
+      signal.throwIfAborted()
       if (typeof msg.method === "string") {
+        if (onFrame) {
+          const frame = object(msg.params)
+          if (
+            !sse ||
+            msg.jsonrpc !== "2.0" ||
+            msg.id !== undefined ||
+            !msg.method.startsWith("notifications/events/") ||
+            object(frame._meta)[prefix + "subscriptionId"] !== id
+          )
+            throw new Error("Unexpected stream message")
+          await onFrame(msg.method, frame)
+          if (msg.method === "notifications/events/terminated") return {}
+          continue
+        }
         if (msg.id !== undefined && session.version !== modern) {
           const declined = await this.post(
             msg.method === "ping"
@@ -212,7 +297,11 @@ export class Client implements Upstream {
             signal,
           )
           await declined.res.body?.cancel()
-        } else if (msg.method.endsWith("/list_changed")) this.changed()
+        } else if (
+          msg.method.endsWith("/list_changed") &&
+          msg.method !== "notifications/events/list_changed"
+        )
+          this.changed()
         else if (
           msg.method === "notifications/progress" &&
           object(msg.params).progressToken === object(params._meta).progressToken
@@ -221,14 +310,15 @@ export class Client implements Upstream {
         continue
       }
       if (msg.id !== id) continue
-      if (msg.error) throw upstreamError(msg.error, secrets)
+      if (msg.error) throw upstreamError(msg.error, secrets, method)
+      if (onFrame) throw new Error("Stream ended without termination")
       if (!msg.result || typeof msg.result !== "object") throw new Error()
       return object(msg.result)
     }
     throw new Error()
   }
   private async open(signal: AbortSignal) {
-    const session: Session = { version: modern, id: null, info: {} }
+    const session: Session = { version: modern, id: null, info: {}, events: false }
     try {
       const info = await this.rpc(
         "server/discover",
@@ -236,10 +326,7 @@ export class Client implements Upstream {
         session,
         AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       )
-      if (!Array.isArray(info.supportedVersions)) throw new Error()
-      if (!info.supportedVersions.includes(modern)) throw new Error()
-      session.info = { ...info, serverInfo: object(info._meta)[prefix + "serverInfo"] ?? identity }
-      return session
+      return { ...session, ...discovery(info) }
     } catch (e) {
       if (e instanceof NeedsAuth || e instanceof RetryError || signal.aborted) throw e
     }
@@ -276,6 +363,29 @@ export class Client implements Upstream {
       })
     }
     return this.session
+  }
+  async stream(params: Fields, signal: AbortSignal, headers: Headers, onFrame: EventFrame) {
+    const connecting = this.connect(signal)
+    const session = await connecting
+    const controller = new AbortController()
+    try {
+      await this.rpc(
+        "events/stream",
+        params,
+        session,
+        AbortSignal.any([signal, controller.signal]),
+        headers,
+        undefined,
+        maxResponseBytes,
+        onFrame,
+      )
+    } catch (error) {
+      // A replacement HTTP peer must advertise Events before the next stream opens.
+      if (this.session === connecting && !signal.aborted) this.rediscover()
+      throw error
+    } finally {
+      controller.abort()
+    }
   }
   async call(
     method: string,

@@ -6,15 +6,13 @@ import type { Registry } from "./gateway/registry.ts"
 import type { PageTokens } from "./page-assets.ts"
 import type { DocSocketData } from "./docs-socket.ts"
 
+// These POST paths need matching Cloudflare Access exceptions. Jobs verify
+// their hashed bearer key; MCP Events verify the signature over the raw body.
+export const jobHookPath = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/
+export const eventHookPath = /^\/hooks\/mcp-events\/([A-Za-z0-9_-]{43})$/
+
 /** The role comes from the listener, never from a request header. A Doc
  * upgrade can only be returned after the same checks as an API request. */
-/**
- * A job's webhook (jobs/clock.ts): the one path the Access listener takes
- * without an Access assertion, as Cloudflare Access bypasses it so outside
- * services can call it. Its own bearer key, kept hashed, is what lets it in.
- */
-export const jobHookPath = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/
-
 export async function listenerEntry(
   request: Request,
   url: URL,
@@ -29,7 +27,14 @@ export async function listenerEntry(
   const refusal = refuse(request, role === "local", deps.assetTokens)
   if (refusal) return refusal
   let caller: AccessIdentity | undefined
-  if (role === "access" && request.method === "POST" && jobHookPath.test(url.pathname)) {
+  const eventHook = eventHookPath.test(url.pathname)
+  if (eventHook && (role === "bots" || (role === "local" && request.method !== "POST")))
+    return new Response("not found", { status: 404 })
+  if (
+    role === "access" &&
+    request.method === "POST" &&
+    (jobHookPath.test(url.pathname) || eventHook)
+  ) {
     return { caller: undefined }
   }
   if (role === "access") {

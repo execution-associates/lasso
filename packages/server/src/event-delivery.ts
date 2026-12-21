@@ -16,6 +16,8 @@ export interface EventProvider {
   /** Include leased items so later lines cannot pass them. */
   items(): Promise<readonly EventItem[]>
   hold(seqs: readonly number[], ms: number): Promise<boolean>
+  /** Recheck revocable wake pointers after editor I/O, including an Enter retry. */
+  valid?(seqs: readonly number[]): Promise<boolean>
   release(seqs: readonly number[]): Promise<void>
   delivered(seqs: readonly number[]): Promise<unknown>
   holdForPull(address: string, seqs: readonly number[]): Promise<void>
@@ -207,11 +209,15 @@ export class EventDelivery {
         // Between turns a program reports idle, or done once it has finished one.
         const idle = idleStates.has(terminal.state ?? "")
         const batch: EventItem[] = []
-        const notice = await this.deps.provider.notice(first.key, address)
+        // Negative positions belong to MCP. Never attach page notices to a wake
+        // or acknowledge items from the two stores in a single batch.
+        const wake = first.seq < 0
+        const notice = wake ? undefined : await this.deps.provider.notice(first.key, address)
         let text = notice?.line ?? ""
         for (const item of items) {
           if (
             batch.length === (notice ? 19 : 20) ||
+            item.seq < 0 !== wake ||
             (!idle && item.mode === "idle") ||
             (item.until ?? 0) > this.now() ||
             (this.retry.get(item.key)?.at ?? 0) > this.now()
@@ -279,6 +285,7 @@ export class EventDelivery {
     try {
       const draft = await drafts.read(address, delivery)
       if (draft.status === "conflict") return failed
+      if (first.seq < 0 && (draft.text || this.deps.human(address).typing)) return failed
       if (draft.status === "unavailable") {
         if (!draft.noBridge || draft.text) return failed
         const { typing, lastKeyAt } = this.deps.human(address)
@@ -294,6 +301,7 @@ export class EventDelivery {
         const current = this.deps.terminal(address)
         if (
           !this.active() ||
+          (first.seq < 0 && this.deps.human(address).typing) ||
           !current?.live ||
           current.program !== original.program ||
           current.createdMs !== original.createdMs ||
@@ -308,6 +316,7 @@ export class EventDelivery {
           return blocked
         return this.quiet(address)
       }
+      if (first.seq < 0 && provider.valid && !(await provider.valid(claimed))) return failed
       const pause = check()
       if (pause) return pause
       const state = this.deps.terminal(address)?.state
@@ -357,6 +366,7 @@ export class EventDelivery {
           if (filled.text && !filled.text.startsWith(text)) owed.altered = filled.text
           return failed
         }
+        if (first.seq < 0 && provider.valid && !(await provider.valid(claimed))) return failed
         const beforeEnter = check(true)
         if (beforeEnter) return beforeEnter
         await this.deps.enter(address)
@@ -431,6 +441,12 @@ export class EventDelivery {
             !this.stopped &&
             !submission.retried &&
             expected === submission.text &&
+            (submission.seqs[0]! >= 0 ||
+              !this.deps.provider.valid ||
+              (await this.deps.provider.valid(submission.seqs))) &&
+            sameTerminal() &&
+            this.active() &&
+            (submission.seqs[0]! >= 0 || !this.deps.human(address).typing) &&
             idleStates.has(terminal.state ?? "") &&
             !this.quiet(address)
           ) {

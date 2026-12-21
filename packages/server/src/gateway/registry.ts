@@ -32,6 +32,8 @@ export type Caller = {
   user: string
   principal?: string
   access?: boolean
+  email?: string
+  credential?: string
   signal?: AbortSignal
 }
 export const owner: Caller = { user: "local-owner" }

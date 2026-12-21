@@ -349,6 +349,9 @@ export async function run(s: System) {
     return asks.find((one) => one.id === card.id && one.state === "withdrawn")
   }, "review closed in the terminal")
   await shown("Crossing at high tide")
+  await page.waitForSelector('.chat-context-use[aria-label="Context: 250k of 272k tokens, 92%"]', {
+    visible: true,
+  })
   const transcript = `terminals/${review.address}/transcript`
   // 201 lines: the final backward page ends just before the approval.
   const latest = await s.api<{ older: string }>(`${transcript}?tail=1`)

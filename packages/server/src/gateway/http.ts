@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { createHash } from "node:crypto"
 import type { AccessIdentity } from "../access.ts"
 import { ActionError } from "../actions.ts"
 import { mcpAdmitted } from "../mcp.ts"
@@ -14,6 +15,15 @@ export function admin() {
   if (!caller || caller.principal) throw new ActionError("Gateway administrator required", 403)
   return caller.user
 }
+// A domain-separated generation, not the token or even its stored verifier.
+export const botGeneration = (verifier: string) =>
+  createHash("sha256").update("lasso:bot-generation:").update(verifier).digest("base64url")
+
+export function botCaller(bot: string, token: string): Caller {
+  const credential = botGeneration(createHash("sha256").update(token).digest("hex"))
+  return { ...owner, principal: `bot:${bot}`, credential }
+}
+
 export function gatewayCaller(
   request: Request,
   role: "local" | "access" | "bots",
@@ -29,11 +39,13 @@ export function gatewayCaller(
       : owner
   const auth = request.headers.get("authorization")
   if (role === "access")
-    return identity && mcpAdmitted(identity, admins, auth) ? { ...person, access: true } : undefined
+    return identity && mcpAdmitted(identity, admins, auth)
+      ? { ...person, access: true, email: identity.email.toLowerCase() }
+      : undefined
   if (auth) {
     const token = /^Bearer\s+(lbt_\S+)$/i.exec(auth)?.[1]
     const bot = token && botOf(token)
-    return bot ? { ...owner, principal: `bot:${bot}` } : undefined
+    return bot && token ? botCaller(bot, token) : undefined
   }
   if (role === "bots") return undefined
   const address = request.headers.get("x-lasso-terminal")
