@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BotSpec } from "@lasso/protocol"
@@ -12,6 +12,7 @@ import {
   startBotGateway,
   connectBot,
   ProvisionError,
+  refreshChat,
   type ProvisionSettings,
 } from "../src/provision.ts"
 
@@ -395,4 +396,45 @@ test("a legacy skills upstream and the local skill endpoint both survive handoff
   expect(map.skills?.url).toEndWith("/gw/s/skills/mcp")
   expect(map["lasso-skills"]?.url).toEndWith("/gw/s/lasso-skills/mcp")
   expect(map["lasso-lasso-skills"]?.url).toEndWith("/gw/skills/mcp")
+})
+
+test("a start moves a relay entry to HTTP with its token, in every file the harness reads", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
+  await mkdir(join(folder, ".omp"))
+  const s = services()
+  s.chat.valid.add("pb_kept")
+  const relay = {
+    command: "/opt/lasso/lasso-chat-relay",
+    env: { LASSO_CHAT_TOKEN: "pb_kept" },
+  }
+  const files = [".mcp.json", ".omp/mcp.json"]
+  for (const file of files)
+    await writeFile(
+      join(folder, file),
+      JSON.stringify({ mcpServers: { "lasso-chat": relay, mine: { command: "my-server" } } }),
+    )
+  const chat = settings(s).chat
+  expect(await refreshChat(bot(folder, { harness: "omp" }), chat, localFolder(folder))).toBe(true)
+  for (const file of files) {
+    const written = JSON.parse(await readFile(join(folder, file), "utf8"))
+    expect(written.mcpServers).toEqual({
+      "lasso-chat": {
+        type: "http",
+        url: "http://127.0.0.1:8390/mcp",
+        headers: { Authorization: "Bearer pb_kept" },
+      },
+      mine: { command: "my-server" },
+    })
+  }
+})
+
+test("a start connects no bot that was not, and takes over no server of its own", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
+  const chat = settings(services()).chat
+  const refresh = () => refreshChat(bot(folder), chat, localFolder(folder))
+  expect(await refresh()).toBe(false)
+  const own = JSON.stringify({ mcpServers: { "lasso-chat": { command: "my-own" } } })
+  await writeFile(join(folder, ".mcp.json"), own)
+  expect(await refresh()).toBe(false)
+  expect(await readFile(join(folder, ".mcp.json"), "utf8")).toBe(own)
 })

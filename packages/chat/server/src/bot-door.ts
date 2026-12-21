@@ -16,7 +16,9 @@
  *
  * The claim / ack logic is the store's: an event is claimed under this
  * process's session, handed over, and acknowledged; one not taken goes back
- * to the queue, ahead of every later one. Only the process that `active`
+ * to the queue, ahead of every later one but a permission verdict, which goes
+ * first. One whose text cannot be saved in the bot's folder waits alone: the
+ * bot is told, and later events pass it. Only the process that `active`
  * names hands anything over, so two lassos on one database type a line once.
  * A bot that runs nowhere gets nothing: its events wait in the queue.
  */
@@ -61,6 +63,11 @@ export interface WatchResult {
  * Each refusal of a path is a `PlaceError`, in words the bot may read.
  */
 export interface BotPlace {
+  /**
+   * False when the session running there was started without what answers a
+   * typed line: nothing is claimed for it, and its events wait. Default: true.
+   */
+  readonly hears?: boolean
   /** Hands one event's line to the bot's session: true once it took it, false when it cannot now. */
   readonly send: (line: string, event: { readonly id: number }) => Promise<boolean>
   /** Writes one new file under `.lasso-chat/inbox/<dir>/`, never over another; answers its path in the folder. */
@@ -144,26 +151,35 @@ const META_KEY = /^[A-Za-z0-9_]+$/
 /** A folder of the inbox: a message's, an event's or a run's id. */
 export const INBOX_DIR = /^[a-z]{1,8}_[A-Za-z0-9_-]{1,64}$/
 
+/** Everything some reader takes as the end of a line. */
+const LINE_BREAKS = /[\n\v\f\r\u0085\u2028\u2029]/
+
 /** Every control character, and the invisible ones that could hide a second line. */
 const CONTROL =
   // oxlint-disable-next-line eslint/no-control-regex -- control characters are what it strips
   /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
-/** A line's mark, at the start of a body, that would read as lasso's own. */
-const FORGED =
-  /^\s*(?:\[\s*(?:chat|webhook|lasso\s+inbox)\b[^\]\n]*\]?|\[\s*(?:chat|webhook|lasso\s+inbox)\b)\s*/i
+/** A bracket, at the start of a body, that opens as one of lasso's marks does. */
+const OPENS = /^\s*\[\s*(?:chat|webhook|lasso\s+inbox)\b/i
+/** A whole mark: `[lasso inbox]`, or a chat or webhook one with its quoted name or attributes. */
+const MARK = /^\s*\[\s*(?:lasso\s+inbox\s*|(?:chat|webhook)\b[^\]]*["=][^\]]*)\]\s*/i
 
 /**
  * A body as it may follow a line's mark: one line, no control characters,
  * and nothing at its start that reads as lasso's mark (`[chat`, `[webhook`,
- * `[lasso inbox]`), so nobody's words can pass as another sender's.
+ * `[lasso inbox]`), so nobody's words can pass as another sender's. A whole
+ * mark there is left out; any other such bracket is the person's own words and
+ * only loses the bracket, as does a mark that is all they wrote.
  */
 export function lineText(text: string): string {
-  let out = text.replace(/[\t\r\n]+/g, " ").replace(CONTROL, "")
-  for (;;) {
-    const next = out.replace(FORGED, "")
-    if (next === out) return out.trim()
-    out = next
+  let out = text
+    .replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, " ")
+    .replace(CONTROL, "")
+    .trim()
+  while (OPENS.test(out)) {
+    const rest = out.replace(MARK, "")
+    out = (rest !== out && rest !== "" ? rest : out.replace(/^\s*\[/, "")).trim()
   }
+  return out
 }
 
 /** One attribute's value: bare when it is a plain word, else quoted with what would end it taken out. */
@@ -178,8 +194,10 @@ const FIRST = ["reply_token", "is_owner", "person_id", "event_id"]
 
 /**
  * The line an event is typed as. Its mark is lasso's alone: `[chat` and the
- * attributes Chat set from its own records, then `] ` and the body, which
- * `lineText` has made one line that cannot start with a mark of its own.
+ * attributes Chat set from its own records, at the start of the line, then
+ * `] ` and the body, which `lineText` has made one line that cannot start with
+ * a mark of its own. Claude Code may hand its model several such lines as one
+ * prompt, so a mark is lasso's where a line starts, wherever that line is.
  * A message reads `[chat "<person>" <message_id> …]`; a job a webhook started,
  * `[webhook <job> <run_id> …]`; anything else, `[chat <event> …]`.
  */
@@ -220,12 +238,33 @@ const inboxDir = (event: BotEvent): string => {
 
 /** Whether a body goes to a file rather than on the line. */
 const needsFile = (content: string): boolean =>
-  /[\r\n]/.test(content.trim()) || content.length > LINE_MAX
+  LINE_BREAKS.test(content.trim()) || content.length > LINE_MAX
 
 /** What is saved in the bot's folder for an event, once: its files' attributes and its body. */
 interface Prepared {
+  /** What the event held when it was saved: a job's event gathers later firings while it waits. */
+  readonly of: string
   readonly files: Readonly<Record<string, string>>
   readonly body: string
+}
+
+/** An event's content apart from the fences made afresh for each claim. */
+const heldBy = (event: BotEvent): string =>
+  `${event.meta.count ?? ""}\n${event.content.replace(/fence=[0-9a-f]{16}/g, "fence=")}`
+
+/** An event's text could not be saved in the bot's folder. */
+class NotSaved extends Error {}
+
+/** After this many failures that are not a refusal, the event is what fails, not the machine. */
+const SAVE_TRIES = 3
+
+/** An event set aside because its text could not be saved, tried again later, alone. */
+interface Deferred {
+  readonly bot: string
+  until: number
+  failures: number
+  /** Whether the bot has been told of it. */
+  told: boolean
 }
 
 export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDoor {
@@ -238,6 +277,11 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
   const backoff = new Map<string, { until: number; failures: number }>()
   /** An event's line once its files are saved, kept while it waits to be taken: saved once. */
   const prepared = new Map<number, Prepared>()
+  const deferred = new Map<number, Deferred>()
+  /** Saves that threw what is no refusal, by event: the machine, or the event. */
+  const saveFailures = new Map<number, number>()
+  /** Bots woken while their pump ran: looked at again once it ends. */
+  const woken = new Set<string>()
   let closed = false
 
   const unsubscribe = store.onWake((kind, id) => {
@@ -255,7 +299,17 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     const row = await store.db
       .get<{ name: string }>("SELECT name FROM chat_bots WHERE id = ?", id)
       .catch(() => undefined)
-    if (row) await pump({ id, name: row.name })
+    if (!row) return
+    // An owner's verdict does not wait out the backoff of the message its dialog holds up.
+    const verdict = await store.db
+      .get(
+        "SELECT 1 FROM chat_bot_events WHERE bot_id = ? AND kind = 'permission' AND state = 'queued' LIMIT 1",
+        id,
+      )
+      .catch(() => undefined)
+    if (verdict) backoff.delete(id)
+    if (pumping.has(id)) woken.add(id)
+    else await pump({ id, name: row.name })
   }
 
   async function sweep(): Promise<void> {
@@ -300,8 +354,9 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
   // Files are saved once per event; the line is made again for each claim,
   // since each claim carries a reply_token of its own.
   async function prepare(bot: { id: string }, place: BotPlace, event: BotEvent): Promise<string> {
+    const of = heldBy(event)
     let ready = prepared.get(event.id)
-    if (!ready) {
+    if (ready?.of !== of) {
       const files = await saveAttachments(bot, place, event)
       let body = event.content
       // What a webhook brought is always a file: it is a stranger's data, never part of a line.
@@ -314,10 +369,21 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
             : fromWebhook
               ? "webhook.md"
               : `${event.meta.event ?? "event"}.md`
-        const path = await place.saveInbox(dir, name, new TextEncoder().encode(`${body}\n`))
+        let path: string
+        try {
+          path = await place.saveInbox(dir, name, new TextEncoder().encode(`${body}\n`))
+        } catch (error) {
+          const failures = (saveFailures.get(event.id) ?? 0) + 1
+          saveFailures.set(event.id, failures)
+          if (!(error instanceof PlaceError) && failures < SAVE_TRIES) throw error
+          throw new NotSaved(
+            error instanceof PlaceError ? error.message : "the file could not be made",
+          )
+        }
+        saveFailures.delete(event.id)
         body = `(the whole text is in ${path}: read it)`
       }
-      ready = { files, body }
+      ready = { of, files, body }
       prepared.set(event.id, ready)
       if (prepared.size > 1000) prepared.delete(prepared.keys().next().value!)
     }
@@ -346,6 +412,38 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     return true
   }
 
+  /** Sets one event aside, and tells the bot once, so it holds nothing else back. */
+  async function defer(
+    bot: { id: string },
+    place: BotPlace,
+    event: BotEvent,
+    why: string,
+  ): Promise<void> {
+    const before = deferred.get(event.id)
+    const failures = (before?.failures ?? 0) + 1
+    const one: Deferred = {
+      bot: bot.id,
+      until: Date.now() + Math.min(2000 * 2 ** (failures - 1), 300_000),
+      failures,
+      told: before?.told ?? false,
+    }
+    deferred.set(event.id, one)
+    if (deferred.size > 1000) deferred.delete(deferred.keys().next().value!)
+    if (one.told) return
+    const what =
+      event.meta.event === "message"
+        ? `a message from ${event.meta.person ?? "someone"}`
+        : event.meta.job
+          ? `what job ${event.meta.job} brought`
+          : `a ${event.meta.event ?? "chat"} event`
+    log(`chat: bot ${bot.id}: event ${event.id} could not be saved: ${why}`)
+    const line = chatLine(
+      { event: "not_saved", event_id: String(event.id) },
+      `Lasso could not save ${what} in your folder under .lasso-chat/inbox/: ${why}. It is kept and tried again, and later events come first meanwhile. Fix that folder, or tell your owner.`,
+    )
+    one.told = await place.send(line, event).catch(() => false)
+  }
+
   async function pump(bot: { id: string; name: string }): Promise<void> {
     if (closed || !options.reach || pumping.has(bot.id) || !active()) return
     const wait = backoff.get(bot.id)
@@ -353,20 +451,33 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     pumping.add(bot.id)
     try {
       for (;;) {
-        if (closed || !active()) return
+        if (closed || !active()) break
         const place = await options.reach(bot.name)
-        if (!place) return
+        if (!place || place.hears === false) break
+        const waiting = [...deferred]
+          .filter(([, one]) => one.bot === bot.id && Date.now() < one.until)
+          .map(([id]) => id)
         // Every claim also marks the bot as here: this loop is its presence.
-        const event = await store.claim(bot.id, session)
+        const event = await store.claim(bot.id, session, waiting)
         if (!event) {
           backoff.delete(bot.id)
-          return
+          break
         }
-        if (!(await deliver(bot, place, event))) {
+        let taken: boolean
+        try {
+          taken = await deliver(bot, place, event)
+        } catch (error) {
+          if (!(error instanceof NotSaved)) throw error
+          await store.releaseClaims(bot.id, session)
+          await defer(bot, place, event, error.message)
+          continue
+        }
+        if (!taken) {
           // Not taken (a dialog up, a session still starting): back first in the queue.
           await store.releaseClaims(bot.id, session)
           throw new Error("the bot's session did not take it")
         }
+        deferred.delete(event.id)
         backoff.delete(bot.id)
       }
     } catch (error) {
@@ -380,6 +491,7 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     } finally {
       pumping.delete(bot.id)
     }
+    if (woken.delete(bot.id)) await pump(bot)
   }
 
   // ---- the tools ----------------------------------------------------------

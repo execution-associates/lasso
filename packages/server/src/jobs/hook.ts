@@ -8,7 +8,9 @@
 // A signed kind's delivery id (webhook-id, X-GitHub-Delivery) is kept a
 // while in the database, so a replay is refused (409). Each trigger takes
 // `hookRate` requests a minute, past a burst (429 with Retry-After), and
-// a body up to `hookBodyCap` (413), cut off as it is read.
+// a body up to `hookBodyCap` (413), cut off as it is read. A request that
+// does not prove itself is counted apart, at the same rate: whoever only has
+// the address cannot use up what the webhook's senders may send.
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { sign } from "../gateway/events/signature.ts"
 import type { JobRunner } from "./runner.ts"
@@ -212,31 +214,38 @@ export async function serveJobHook(
   if (request.method !== "POST") return refuse(405, "POST only")
   const found = await deps.store.hook(triggerId)
   if (!found) return refuse(404, "no such webhook")
-  const wait = deps.limiter.take(triggerId)
-  if (wait > 0) {
-    return refuse(429, "too many requests to this webhook", { "retry-after": String(wait) })
+  const { trigger } = found
+  const limited = (id: string) => {
+    const wait = deps.limiter.take(id)
+    return wait > 0
+      ? refuse(429, "too many requests to this webhook", { "retry-after": String(wait) })
+      : undefined
+  }
+  const unproven = (why: string) => limited(`unproven:${triggerId}`) ?? refuse(401, why)
+  const needsKey = "authorization: Bearer <key> is needed, with this webhook's key"
+  // A bearer key is checked before a byte of the body is read.
+  if (trigger.auth === "bearer" && !vouched && !deps.store.opens(found, bearerOf(request))) {
+    return unproven(needsKey)
   }
   const bytes = await readCapped(request)
   if (bytes === "too big") return refuse(413, `a body is at most ${hookBodyCap} bytes`)
-  const { trigger } = found
   let delivery: string | undefined
-  if (trigger.auth === "bearer") {
-    if (!vouched && !deps.store.opens(found, bearerOf(request))) {
-      return refuse(401, "authorization: Bearer <key> is needed, with this webhook's key")
-    }
-  } else {
+  let verified: Verdict | undefined
+  if (trigger.auth !== "bearer") {
     const secret = await deps.store.hookSecret(trigger.id)
     if (secret === undefined) return refuse(503, "this webhook's secret cannot be read")
-    const verdict =
+    verified =
       trigger.auth === "standard"
         ? verifyStandard(secret, request.headers, bytes)
         : verifyGithub(secret, request.headers, bytes)
-    if (!verdict.ok) return refuse(401, verdict.why)
-    if (verdict.delivery !== "") {
-      delivery = verdict.delivery
-      if (!(await deps.store.claimDelivery(trigger.id, delivery, keepDelivery[trigger.auth]))) {
-        return refuse(409, `delivery ${delivery} was already taken: a replay`)
-      }
+    if (!verified.ok) return unproven(verified.why)
+  }
+  const over = limited(triggerId)
+  if (over) return over
+  if (trigger.auth !== "bearer" && verified?.ok && verified.delivery !== "") {
+    delivery = verified.delivery
+    if (!(await deps.store.claimDelivery(trigger.id, delivery, keepDelivery[trigger.auth]))) {
+      return refuse(409, `delivery ${delivery} was already taken: a replay`)
     }
   }
   return startFromHook(bytes, trigger, deps, delivery)

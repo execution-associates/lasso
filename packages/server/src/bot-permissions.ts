@@ -17,12 +17,10 @@ import {
   type PermissionDialog,
   type Terminal,
 } from "@lasso/protocol"
+import { hearsLines } from "./bot-place.ts"
 import { botLabel } from "./bots.ts"
 import { answerPermission, permissionDialog, type DialogDeps } from "./dialogs.ts"
-import { promptKey } from "./permission-asks.ts"
-
-/** How long a filed dialog's key is remembered, so a dialog is filed for once. */
-const REMEMBER_MS = 24 * 60 * 60_000
+import { promptKey, sameDialog, words } from "./permission-asks.ts"
 
 /** Chat's id for a dialog: five letters a-z without `l`, from its key. */
 export function requestIdOf(key: string): string {
@@ -52,19 +50,30 @@ export interface BotPermissionsDeps {
   readonly active?: () => boolean
   readonly sleep?: (ms: number) => Promise<void>
   readonly log?: (line: string) => void
-  readonly now?: () => number
 }
+
+/** A dialog a bot shows: its key, the id Chat knows it by, and whether it is filed. */
+interface Shown {
+  readonly key: string
+  readonly id: string
+  filed: boolean
+}
+
+/** Text without spaces or what Chat takes out of an ask's (controls, formats). */
+const squash = (text: string): string => text.replace(/[\s\p{Cc}\p{Cf}]/gu, "")
+
+/** Whether a bot's terminal is on a permission dialog, read off its screen yet or not. */
+const onDialog = (terminal: Terminal): boolean =>
+  terminal.status?.state === "blocked" && terminal.status.kind === "permission"
 
 export class BotPermissions {
   private running = false
-  /** Dialogs filed for, by key, and when. */
-  private readonly filed = new Map<string, number>()
+  /** The dialog each bot shows, while it shows it. */
+  private readonly shown = new Map<string, Shown>()
+  /** Bots whose dialog was looked for in Chat since lasso started. */
+  private readonly looked = new Set<string>()
 
   constructor(private readonly deps: BotPermissionsDeps) {}
-
-  private now() {
-    return (this.deps.now ?? Date.now)()
-  }
 
   private async botId(name: string): Promise<string | undefined> {
     return (
@@ -79,12 +88,12 @@ export class BotPermissions {
     if (!terminals) return
     this.running = true
     try {
-      for (const [key, at] of this.filed) if (this.now() - at > REMEMBER_MS) this.filed.delete(key)
       // The newest terminal of each bot is the bot.
       const byBot = new Map<string, Terminal>()
       for (const one of terminals) {
         const name = one.labels[botLabel]
-        if (!one.live || !isBot(one) || !name) continue
+        // A session that hears no typed lines relays its approvals itself.
+        if (!one.live || !isBot(one) || !name || !hearsLines(one)) continue
         const seen = byBot.get(name)
         if (!seen || seen.createdMs < one.createdMs) byBot.set(name, one)
       }
@@ -102,32 +111,79 @@ export class BotPermissions {
     const id = await this.botId(name)
     if (!id) return
     const dialog = botPrompt(terminal)
-    const current = dialog ? requestIdOf(promptKey(terminal, dialog)) : undefined
+    // Blocked, and its dialog not read again yet (herdr-core just reached): as it was.
+    if (!dialog && onDialog(terminal) && !terminal.status?.permission) return
+    const current = dialog ? await this.identify(name, id, terminal, dialog) : undefined
+    if (!current) this.shown.delete(name)
     const open = await this.deps.store.db.all<{ permission_request_id: string }>(
       "SELECT permission_request_id FROM chat_asks WHERE bot_id = ? AND category = 'permission' AND state = 'open'",
       id,
     )
     // The dialog an open ask was filed for is gone (answered in the terminal, or another came up).
-    if (open.some((one) => one.permission_request_id !== current)) {
+    if (open.some((one) => one.permission_request_id !== current?.id)) {
       await this.deps.store.expirePermissionAsks(id)
     }
-    if (!dialog || !current) return
-    const key = `${name}:${promptKey(terminal, dialog)}`
-    if (this.filed.has(key)) return
-    this.filed.set(key, this.now())
+    if (!dialog || !current || current.filed) return
     const what = permissionCall(terminal.status?.msg) ?? dialog.title
     try {
       await this.deps.store.permissionRequest(id, {
-        request_id: current,
+        request_id: current.id,
         tool_name: what.slice(0, 200),
         description: [dialog.title, dialog.question].filter((one) => one.trim()).join("\n"),
         input_preview: dialog.body,
       })
+      current.filed = true
     } catch (error) {
       // Its relay is off, or it has no single owner: the dialog is answered in its terminal.
       const code = (error as { code?: unknown })?.code
       if (code !== "permission_relay_off" && code !== "no_single_owner") throw error
     }
+  }
+
+  /**
+   * The dialog on a bot's screen. It keeps one id while it is up, however far
+   * herdr-core's time for its status drifts (permission-asks.ts), and across a
+   * restart of lasso, from the ask it was filed as.
+   */
+  private async identify(
+    name: string,
+    botId: string,
+    terminal: Terminal,
+    dialog: PermissionDialog,
+  ): Promise<Shown> {
+    const key = promptKey(terminal, dialog)
+    const known = this.shown.get(name)
+    if (known && sameDialog(known.key, key)) return known
+    const before = this.looked.has(name)
+      ? undefined
+      : await this.filedBefore(botId, terminal, dialog)
+    this.looked.add(name)
+    const shown: Shown = before ? { key, ...before } : { key, id: requestIdOf(key), filed: false }
+    this.shown.set(name, shown)
+    return shown
+  }
+
+  /** The ask filed for this very dialog by the lasso before this one, if there is one. */
+  private async filedBefore(
+    botId: string,
+    terminal: Terminal,
+    dialog: PermissionDialog,
+  ): Promise<{ id: string; filed: boolean } | undefined> {
+    const row = await this.deps.store.db.get<{
+      permission_request_id: string
+      permission: string
+      state: string
+      created_at: string
+    }>(
+      "SELECT permission_request_id, permission, state, created_at FROM chat_asks WHERE bot_id = ? AND category = 'permission' ORDER BY created_at DESC LIMIT 1",
+      botId,
+    )
+    if (!row || row.state === "expired") return undefined
+    // Its status began before the ask was filed: not a later dialog of the same words.
+    if ((terminal.statusMs ?? 0) > Date.parse(row.created_at) + 5000) return undefined
+    const filed = JSON.parse(row.permission) as { input_preview: string }
+    if (!squash(dialog.body).startsWith(squash(filed.input_preview))) return undefined
+    return { id: row.permission_request_id, filed: true }
   }
 
   /** The owner's verdict: pressed only while the dialog it was filed for is still on screen. */
@@ -136,12 +192,15 @@ export class BotPermissions {
       .filter((one) => one.live && isBot(one) && one.labels[botLabel] === name)
       .toSorted((a, b) => b.createdMs - a.createdMs)[0]
     const dialog = terminal ? botPrompt(terminal) : undefined
-    if (!terminal || !dialog || requestIdOf(promptKey(terminal, dialog)) !== requestId) {
+    const botId = await this.botId(name)
+    const up =
+      terminal && dialog && botId ? await this.identify(name, botId, terminal, dialog) : undefined
+    if (!terminal || !dialog || up?.id !== requestId) {
       throw new Error("the dialog was no longer on screen: nothing was pressed")
     }
     const keys = this.keysOf(terminal.address)
-    const shown = permissionDialog(await keys.screen())
-    if (!shown || shown.title !== dialog.title || shown.question !== dialog.question) {
+    // The command too: one Bash dialog after another has the same title and question.
+    if (words(permissionDialog(await keys.screen())) !== words(dialog)) {
       throw new Error("the dialog changed before it was answered: nothing was pressed")
     }
     await answerPermission(keys, behavior === "allow")
