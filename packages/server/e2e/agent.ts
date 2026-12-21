@@ -325,7 +325,7 @@ export async function run(s: System) {
         terminals: Array<{ address: string; program: string; status: unknown }>
       }>("fleet")
       const one = terminals.find((each) => each.address === address)
-      return one?.program === program && (program === "bash" || one.status !== null)
+      return one?.program === program && (program === "bash") === (one.status === null)
     }, `${program} in the agent's terminal`)
   await running("bash")
   await Bun.$`hc send ${address} ${"claude -c --model sonnet"}`.env(s.env).quiet()

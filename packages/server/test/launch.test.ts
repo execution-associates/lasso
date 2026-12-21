@@ -17,7 +17,7 @@ test("with stay, a shell takes the program's place when it exits", async () => {
   expect(argv.slice(0, 4)).toEqual([
     "bash",
     "-lic",
-    '"$@"\nif [ -n "$LASSO_OMP_CONFIG" ] && [ -f "$HOME/.lasso/omp/bashrc" ]; then exec bash --rcfile "$HOME/.lasso/omp/bashrc" -i; fi; exec bash -li',
+    '"$@"; if [ -n "$LASSO_OMP_CONFIG" ] && [ -f "$HOME/.lasso/omp/bashrc" ]; then exec bash --rcfile "$HOME/.lasso/omp/bashrc" -i; fi; exec bash -li',
     "lasso",
   ])
   // The shell after it reads its commands from stdin: here one echo, then EOF.
@@ -61,10 +61,12 @@ test("a claude typed in the shell that stays gets lasso's mod and servers again"
     stderr: "ignore",
   })
   child.stdin.write(
-    `echo ==; sonnet -c\necho ==; \\claude 'a new prompt'\necho ==; \\claude update\nrm '${servers}'\necho ==; \\claude\n`,
+    `echo ==; sonnet -c\necho ==; \\claude 'a new prompt'\necho ==; \\claude update\necho ==; \\claude /wrap\necho ==; \\claude --strict-mcp-config\nrm '${servers}'\necho ==; \\claude\n`,
   )
   child.stdin.end()
-  const [first, aliased, prompted, update, bare] = (await new Response(child.stdout).text())
+  const [first, aliased, prompted, update, slash, strict, bare] = (
+    await new Response(child.stdout).text()
+  )
     .split("==\n")
     .map((one) => one.trimEnd())
   const plugin = `<--plugin-dir=${mod}>`
@@ -75,6 +77,8 @@ test("a claude typed in the shell that stays gets lasso's mod and servers again"
   expect(aliased).toBe(`${plugin}${settings}${config}${note}<--verbose><--model><sonnet><-c>`)
   expect(prompted).toBe(`${plugin}${settings}${config}${note}<a new prompt>`)
   expect(update).toStartWith("<update>")
+  expect(slash).toBe(`${plugin}${settings}${config}${note}</wrap>`)
+  expect(strict).toBe(`${plugin}${settings}${note}<--strict-mcp-config>`)
   // Lasso deletes an old MCP config: the session still starts, without it.
   expect(bare).toBe(`${plugin}${settings}${note}`)
 })
