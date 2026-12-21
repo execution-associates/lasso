@@ -11,7 +11,7 @@ import { fieldClass } from "../ui/Field.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Prose } from "../ui/Prose.ts"
-import { pageEntry, PagePreview } from "./PagePreview.ts"
+import { PagePreview } from "./PagePreview.ts"
 import { ShareDialog } from "../share/ShareDialog.ts"
 import { MoreButton } from "../ui.ts"
 import {
@@ -208,20 +208,6 @@ export const ChangeIndexDoc = Command.make(
  * at once, while the click still allows it, then sent where the page loads (a
  * folder's through its token, so its other files load with it).
  */
-export const OpenElsewhere = Command.make(
-  "docs/OpenElsewhere",
-  { args: { url: Schema.String, address: Schema.Boolean } },
-  ({ url, address }) =>
-    Effect.promise(async () => {
-      const tab = window.open("", "_blank")
-      if (tab === null) return
-      tab.opener = null
-      const target = address ? url : await pageEntry(url)
-      if (target === null) tab.close()
-      else tab.location.href = target
-    }),
-)
-
 /** The pages the Library keeps. */
 export const ListLibraryPages = Command.make(
   "docs/ListLibraryPages",
@@ -369,15 +355,8 @@ export const DocsIndex = Html.component({
     ClickedPage: ($, { page, id }) => {
       const owner = $.props.owners.find((one) => one.page === page)
       const stored = $.model.stored?.find((one) => one.page === page && one.id === id)
-      if (stored === undefined) return $.model
-      return owner === undefined
-        ? $.run(
-            OpenElsewhere.make({
-              url: stored.url ?? pageUrl(page, id),
-              address: stored.url !== undefined,
-            }).pipe(Command.asNoop),
-          )
-        : $.emit(DocsIndexEvents.OpenedPage({ stored, open: owner.open.includes(id) }))
+      if (stored === undefined || owner === undefined) return $.model
+      return $.emit(DocsIndexEvents.OpenedPage({ stored, open: owner.open.includes(id) }))
     },
     SucceededListPages: ($, { pages, n }) =>
       n === $.model.pagesAsked ? $.evolve({ stored: pages }) : $.model,
@@ -458,16 +437,11 @@ export const DocsIndex = Html.component({
           return closed.run(RemoveLibraryPage.make({ page, id: pageId, title: one.title }))
         if (id === "open") {
           const owner = $.props.owners.find((o) => o.page === page)
-          if (owner !== undefined)
-            return closed.emit(
-              DocsIndexEvents.OpenedPage({ stored: one, open: owner.open.includes(pageId) }),
-            )
-          return closed.run(
-            OpenElsewhere.make({
-              url: one.url ?? pageUrl(page, pageId),
-              address: one.url !== undefined,
-            }).pipe(Command.asNoop),
-          )
+          return owner === undefined
+            ? closed
+            : closed.emit(
+                DocsIndexEvents.OpenedPage({ stored: one, open: owner.open.includes(pageId) }),
+              )
         }
         return closed
       }
@@ -561,7 +535,10 @@ export const DocsIndex = Html.component({
 
     // An address is never shared; a page whose agent has ended is shared as the person's.
     const pageItems = (page: LibraryPage): ReadonlyArray<MenuItem> => [
-      { id: "open", label: "Open", danger: false },
+      // Its agent ended: a real link, which iOS follows where a later window.open is blocked.
+      page.live
+        ? { id: "open", label: "Open", danger: false }
+        : { id: "open", label: "Open", danger: false, href: page.href },
       ...(page.address ? [] : [{ id: "share", label: "Share…", danger: false }]),
       { id: "remove", label: "Remove from Library", danger: true, apart: true },
     ]
@@ -737,13 +714,16 @@ export const DocsIndex = Html.component({
 
     /** Its owner's page, where its tab shows; with its owner gone, the page itself in a new tab. */
     const pageAnchor = (page: LibraryPage) =>
-      h.a
-        .attr("href", page.href)
-        .attr("target", page.live ? undefined : "_blank")
-        .attr("rel", page.live ? undefined : "noopener")
-        .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
-          preventDefault: true,
-        })
+      page.live
+        ? h.a
+            .attr("href", page.href)
+            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
+              preventDefault: true,
+            })
+        : // Its agent ended: the link opens the page itself, natively, since iOS
+          // blocks a window opened later, from a message (a folder's GET sends it
+          // on to its token).
+          h.a.attr("href", page.href).attr("target", "_blank").attr("rel", "noopener")
 
     const pageActions = (page: LibraryPage) =>
       MoreButton(
@@ -759,7 +739,7 @@ export const DocsIndex = Html.component({
         .class("relative min-w-0")
         .children(
           pageAnchor(page)
-            .class("doc-card docs-card library-page")
+            .class("doc-card docs-card library-page relative")
             .attr("aria-label", `${page.title}, ${pageMeta(page)}`)
             .attr("data-menu", "")
             .on("contextmenu", pageOpened(page), { preventDefault: true })
@@ -778,6 +758,7 @@ export const DocsIndex = Html.component({
                         .children(Icon(h, page.address ? "external" : "artifact")),
                     ),
                 ),
+              h.span.class("library-preview-shield").attr("aria-hidden", "true"),
               h.div
                 .class("flex min-w-0 flex-col gap-1 border-t border-line pl-4 pr-doc-actions py-3")
                 .children(

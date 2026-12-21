@@ -151,3 +151,13 @@
   transform-origin: 0 0;
   pointer-events: none;
 }
+/*
+ * Over the preview, in the card's link: iOS hands a touch on a frame to the
+ * frame's own scrolling even with pointer-events off, so this takes it and the
+ * swipe scrolls the Library (a tap follows the card's link).
+ */
+.library-preview-shield {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 188px;
+}

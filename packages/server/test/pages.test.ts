@@ -281,6 +281,10 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
   const token = head.headers.get("lasso-page-token")!
   expect(token).toMatch(/^[0-9a-f]{64}$/)
   expect(await (await get("agent-one", id)).text()).toContain(html)
+  // Opened in a tab of its own, the folder goes on to its token.
+  const opened = await get("agent-one", id, { "sec-fetch-dest": "document" })
+  expect(opened.status).toBe(302)
+  expect(opened.headers.get("location")).toBe(`/api/pages/agent-one/${id}/~${token}/index.html`)
   const site = `http://localhost/api/pages/agent-one/${id}`
   const cross = (suffix: string, method = "GET") =>
     new Request(`${site}${suffix}`, {
