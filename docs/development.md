@@ -85,6 +85,11 @@ granted to each caller.
     files its dialogs' asks through the person's lasso connector, on `/mcp`,
     naming the session (`session: {id, title}`) and the dialog (`dialog:
     question | permission`), and the asker is that session.
+    When an agent's model picks the connector's copy of a tool the mod has
+    (`ask_user`, `open_page`, a Docs tool), the mod's own answers it
+    (`onConnectorCopy`). With no lasso on the machine the mod adds `session` to
+    a new ask, and lasso files it as the terminal running that session
+    (`withTerminal`), so it opens beside that agent and its answer is typed there.
   - `chat-queue.ts`: what the person sends from an agent's chat while it
     works. Lasso holds it (`queue_message`, kept in lasso's database) and the chat
     shows it as Queued, with Edit (back into the box) and Remove
@@ -137,7 +142,8 @@ granted to each caller.
     `X-Lasso-Terminal`, where `option` is a label and `option_url` is
     `<label>=<link>`; `ask_user` on the local `/mcp` with that header does
     the same) and lasso reads which session its terminal runs. Access MCP
-    calls stay pull-only, even after `whoami`: use `get_ask` for those.
+    calls that name no session stay pull-only, even after `whoami`: use
+    `get_ask` for those.
     An omp agent
     lasso starts on its own machine is told of the command in its system
     prompt (`harness.ts` `askCommandNote`). A bot may use it too: the ask is

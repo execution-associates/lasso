@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
 import { mcpHeaders, modernParams, type Parked } from "@lasso/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
@@ -244,6 +244,23 @@ export async function run(s: System) {
     choice: null,
     text: "only the Agents vault",
   })
+
+  // Filed through the person's connector, a call names no terminal, only the
+  // session the mod adds: the ask still opens beside the agent running it, and
+  // an answer given there is typed into its terminal.
+  const sessions = `${s.home}/.claude/sessions`
+  const [record, ...others] = await readdir(sessions)
+  assert.deepEqual(others, [])
+  const { sessionId } = JSON.parse(await readFile(`${sessions}/${record}`, "utf8"))
+  const connected = await s.tool<{ ask_id: string; delivery: string }>("ask_user", {
+    question: "Which pier should I build?",
+    options: [{ id: "north", label: "North pier" }],
+    session: { id: sessionId, title: "Claude Code in harbor" },
+  })
+  assert.equal(connected.delivery, "push")
+  const beside = `[data-pane-ask="${connected.ask_id}"]`
+  await press(`${beside} .card-choices button`)
+  await shown(`Acknowledged: [lasso inbox] ${connected.ask_id} answered north North pier`)
 
   // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")

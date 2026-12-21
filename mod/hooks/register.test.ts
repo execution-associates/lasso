@@ -163,6 +163,7 @@ function world(
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
+    if (path === "/api/docs/doc_elsewhere") return answer({ error: "no such doc" }, 404)
     if (path === "/api/page-state") return answer({ rev: 1 })
     if (path === "/api/page-events") return answer({ events: [] })
     if (path === "/api/subagents") return answer({ subagents: [] })
@@ -1087,6 +1088,114 @@ describe("the unsent prompt", () => {
     expect(polls(w).length).toBe(1)
     expect(w.drafts?.fills).toEqual([])
     expect(w.drafts?.results).toEqual([])
+  })
+})
+
+describe("the connector's copies of the mod's own tools", () => {
+  /** The engine's own order: tool.call and the permission check, then tool.run, then the server. */
+  const engine = (on: any, o: Parameters<typeof world>[1]) => {
+    const w = world(on, o)
+    const served: any[] = []
+    on("tool.run", async (_$: any, e: any) => {
+      served.push(e)
+      return { result: "from the connector" }
+    })
+    return { ...w, served }
+  }
+  const args = (name: string, more: Record<string, unknown> = {}) => ({
+    tool: `mcp__claude_ai_lasso__${name}`,
+    tool_use_id: "tu8",
+    ...more,
+  })
+  const here = { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } }
+  const bodyOf = (w: { sent: Sent[] }, path: string) =>
+    w.sent.find((one) => one.method === "POST" && one.url === `${LOOPBACK}${path}`)
+
+  test("an ask is filed by the session's own tool, as its terminal", async ($, on) => {
+    const w = engine(on, here)
+    await start($)
+    const got: any = await $.tool.run(
+      args("ask_user", { question: "Build it?", options: [{ label: "Yes" }] }),
+    )
+    expect(String(got.result)).toContain("aask_h1")
+    const filed = bodyOf(w, "/api/agent-asks/mine")
+    expect(filed?.headers).toMatchObject({ "x-lasso-terminal": "t7", "x-lasso-session": SESSION })
+    expect(filed?.body).toEqual({ question: "Build it?", options: [{ label: "Yes" }] })
+    await $.tool.run(args("list_my_asks"))
+    await $.tool.run(args("withdraw_ask", { ask_id: "aask_h1" }))
+    expect(bodyOf(w, "/api/agent-asks/mine/aask_h1/withdraw")).toBeDefined()
+    expect(w.served).toEqual([])
+  })
+
+  test("a call the engine lets through is answered as the tool runs, not before", async ($, on) => {
+    const w = engine(on, here)
+    await start($)
+    await $.tool.call(args("delete_doc", { id: "doc_A" }))
+    expect(paths(w.sent)).toContain(`DELETE ${LOOPBACK}/api/docs/doc_A`)
+  })
+
+  test("pages, files, sharing and Docs are the mod's too, whether or not the call names this terminal", async ($, on) => {
+    const w = engine(on, here)
+    await start($)
+    await $.tool.run(args("open_page", { path: "a.html", terminal: "t7" }))
+    expect(bodyOf(w, "/api/open-page")?.body).toEqual({ path: "a.html", session: SESSION })
+    await $.tool.run(args("open_file", { path: "a.md", host: null }))
+    expect(bodyOf(w, "/api/open-file")?.body).toMatchObject({ path: "a.md", terminal: "t7" })
+    await $.tool.run(args("share", { page: "p1", host: "pages.example.test" }))
+    expect(bodyOf(w, "/api/share")?.body).toEqual({
+      page: "p1",
+      host: "pages.example.test",
+      session: SESSION,
+    })
+    await $.tool.run(args("page_state", { id: "p1", op: "keys" }))
+    await $.tool.run(args("page_events", { id: "p1" }))
+    await $.tool.run(args("send_page", { id: "p1", data: 1 }))
+    await $.tool.run(args("create_doc", { title: "Plan" }))
+    expect(bodyOf(w, "/api/docs")?.body).toEqual({ title: "Plan", terminal: "t7" })
+    expect(w.served).toEqual([])
+  })
+
+  test("a call aimed at another agent or machine, and a tool the mod has no copy of, stay the connector's", async ($, on) => {
+    const w = engine(on, here)
+    await start($)
+    const others = [
+      args("open_page", { path: "a.html", terminal: "t9" }),
+      args("open_page", { path: "a.html", session: "another-session" }),
+      args("open_file", { path: "/a.md", host: "mini" }),
+      args("read_doc", { id: "doc_A", version: 3 }),
+      args("read_doc", { id: "doc_elsewhere" }),
+      args("list_agents"),
+      { tool: "mcp__claude_ai_lasso_two__open_page", tool_use_id: "tu8", path: "a.html" },
+    ]
+    for (const one of others) await $.tool.run(one as any)
+    expect(w.served.map((one) => one.tool)).toEqual(others.map((one) => one.tool))
+  })
+
+  test("get_ask waits as the connector's does, and an ask that is not this session's here is the connector's", async ($, on) => {
+    const w = engine(on, { ...here, ask: { state: "answered", text: "Yes" } })
+    await start($)
+    const got: any = await $.tool.run(args("get_ask", { ask_id: "aask_h1", wait_seconds: 90 }))
+    expect(String(got.result)).toContain("answered")
+    expect(paths(w.sent)).toContain(`GET ${LOOPBACK}/api/agent-asks/aask_h1/wait?timeout=50`)
+    expect(w.served).toEqual([])
+    await $.tool.run(args("get_ask", { ask_id: "elsewhere" }))
+    expect(w.served.at(-1)).toMatchObject({ ask_id: "elsewhere" })
+  })
+
+  test("with no lasso here a new ask goes to the connector naming the session; one that names its own goes as it is", async ($, on) => {
+    const w = engine(on, { ...here, lasso: false })
+    await start($)
+    await $.tool.call(args("ask_user", { question: "Build it?", session: null }))
+    expect(w.served.at(-1)).toMatchObject({
+      question: "Build it?",
+      session: { id: SESSION, title: "Claude Code in site on box" },
+    })
+    await $.tool.call(args("ask_user", { question: "Build it?", session: { id: "another-one" } }))
+    expect(w.served.at(-1).session).toEqual({ id: "another-one" })
+    await $.tool.call(args("get_ask", { ask_id: "aask_m1" }))
+    expect("session" in w.served.at(-1)).toBe(false)
+    await $.tool.run(args("open_page", { path: "a.html" }))
+    expect(w.served.at(-1)).toMatchObject({ path: "a.html" })
   })
 })
 
