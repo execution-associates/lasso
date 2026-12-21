@@ -1,6 +1,67 @@
 import assert from "node:assert/strict"
+import { chmod, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { FakeVaults } from "../test/fake-op.ts"
+import { fromBase32, totp } from "../src/totp.ts"
 import type { System } from "./system.ts"
+
+/** RFC 6238's seed, in base32. */
+const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+/** A 1Password for lasso's `op`: the fake CLI on its PATH, its vaults a file that counts calls. */
+async function fakeOnePassword(home: string) {
+  const file = join(home, "op-vaults.json")
+  const vaults: FakeVaults = {
+    vaults: [
+      { id: "v-titan", name: "titan" },
+      { id: "v-agents", name: "Agents" },
+    ],
+    items: [
+      {
+        id: "i-global",
+        title: "titan/global",
+        version: 1,
+        category: "API_CREDENTIAL",
+        vault: { id: "v-titan", name: "titan" },
+        fields: [
+          { id: "f-stripe", label: "STRIPE_KEY", type: "CONCEALED", value: "sk-journey-0001" },
+          { id: "f-old", label: "OLD_KEY", type: "CONCEALED", value: "old-journey-key" },
+        ],
+      },
+      {
+        id: "i-github",
+        title: "GitHub",
+        version: 1,
+        category: "LOGIN",
+        vault: { id: "v-agents", name: "Agents" },
+        urls: [{ href: "https://github.com/login" }],
+        additional_information: "octocat",
+        fields: [
+          { id: "username", label: "username", purpose: "USERNAME", value: "octocat" },
+          { id: "password", label: "password", purpose: "PASSWORD", value: "journey-password" },
+          {
+            id: "TOTP_x",
+            label: "one-time password",
+            type: "OTP",
+            value: `otpauth://totp/GitHub?secret=${seed}`,
+          },
+        ],
+      },
+    ],
+    calls: {},
+  }
+  await writeFile(file, JSON.stringify(vaults))
+  const op = join(home, "bin/op")
+  await writeFile(
+    op,
+    `#!/bin/sh\nFAKE_OP_FILE=${JSON.stringify(file)} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, "../test/fake-op.ts"))} "$@"\n`,
+  )
+  await chmod(op, 0o755)
+  return {
+    read: async () => JSON.parse(await readFile(file, "utf8")) as FakeVaults,
+    write: (state: FakeVaults) => writeFile(file, JSON.stringify(state)),
+  }
+}
 
 // One restart proves both kinds of continuity: a persisted setting must be
 // read back from Postgres, and a running shell must survive outside Lasso.
@@ -109,6 +170,46 @@ export async function run(s: System) {
     assert.equal((await fetch(`${s.bots}/api/server-settings`)).status, 404)
   }
   await assertAdmission()
+  // A 1Password vault linked from Settings › Secrets: its key served, changed there from lasso.
+  const vaults = await fakeOnePassword(s.home)
+  // A reference an earlier import made: linking its item adopts it, same name.
+  await s.api("secrets", { name: "STRIPE_KEY", value: "op://v-titan/i-global/STRIPE_KEY" }, "PUT")
+  await page.goto(`${base}/settings/secrets`)
+  await page.type(await field("Vault"), "titan")
+  await page.type(await field("Item"), "titan/global")
+  await page.focus('xpath///button[normalize-space(.)="Link" and not(@disabled)]')
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() =>
+    document.body.innerText.includes("1Password titan › titan/global"),
+  )
+  const served = async (name: string) =>
+    (await s.api<{ values: Record<string, string> }>("secrets/values", { names: [name] })).values[
+      name
+    ]
+  assert.equal(await served("STRIPE_KEY"), "sk-journey-0001")
+  const listed = await s.api<{ secrets: Array<{ name: string; linked?: unknown }> }>("secrets")
+  assert.deepEqual(
+    listed.secrets
+      .filter((one) => one.name === "STRIPE_KEY")
+      .map((one) => one.linked !== undefined),
+    [true],
+  )
+  await s.api("secrets", { name: "STRIPE_KEY", value: "sk-journey-0002" }, "PUT")
+  const written = await vaults.read()
+  assert.equal(written.items[0]!.fields[0]!.value, "sk-journey-0002")
+  assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
+  // A login's one-time code, computed by lasso from its seed.
+  await s.tool("link_vault", { provider: "1password", vault: "Agents", mode: "logins" })
+  const login = await s.tool<{ username: string; otp: { code: string } }>("read_login", {
+    login: "github",
+    otp: true,
+  })
+  assert.equal(login.username, "octocat")
+  const spec = { secret: fromBase32(seed), digits: 6, period: 30, algorithm: "sha1" as const }
+  const now = Date.now()
+  assert.ok([totp(spec, now).code, totp(spec, now - 30_000).code].includes(login.otp.code))
+  // Every 1Password call from here on is counted: a restart reads nothing again.
+  await vaults.write({ ...(await vaults.read()), calls: {} })
   const { address } = await s.api<{ address: string }>("terminals", {
     cwd: s.home,
     title: "Continuity",
@@ -151,6 +252,25 @@ export async function run(s: System) {
   await enter("echo resumed-$((answer+1))")
   await screen("resumed-42")
   await assertAdmission()
+  // The linked key is served from what was read and sealed before: listed again, never read.
+  assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
+  assert.equal((await vaults.read()).calls["item get"], undefined)
+  // Removing a linked secret deletes its field in the vault.
+  const removed = await fetch(`${base}/api/secrets/OLD_KEY`, { method: "DELETE" })
+  assert.equal(removed.status, 200)
+  assert.equal(
+    (await vaults.read()).items[0]!.fields.some((one) => one.label === "OLD_KEY"),
+    false,
+  )
+  // Unlinking keeps the key served, as a reference read from 1Password.
+  const links = await s.tool<{ links: Array<{ id: string; mode: string }> }>(
+    "list_secret_links",
+    {},
+  )
+  const keys = links.links.find((one) => one.mode === "keys")!
+  const unlinked = await s.tool<{ keptAsReferences: number }>("unlink_vault", { id: keys.id })
+  assert.equal(unlinked.keptAsReferences, 1)
+  assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
   // The new lasso starts the stdio server again on the first call.
   assert.equal(await gatewayTool("stdio_env", { name: "STDIO_TOKEN" }), "journey-secret-42")
   assert.notEqual(Number((await gatewayTool("stdio_pid")).split(" ")[0]), firstPid)

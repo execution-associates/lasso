@@ -69,7 +69,8 @@ test("a dialog's questions become asks, and lasso's answers its result", () => {
     },
     { question: "Name?", header: "Name", options: [], multiSelect: false, kind: "text" },
   ]
-  const asks = dialogAsks(questions)!
+  const asks = dialogAsks(questions, "dialog:k")!
+  // Two questions are one dialog: lasso shows one card and sends both answers at once.
   expect(asks[0]).toEqual({
     question: "Which db?",
     why: "Postgres: the usual",
@@ -78,16 +79,20 @@ test("a dialog's questions become asks, and lasso's answers its result", () => {
       { id: "o2", label: "SQLite" },
     ],
     allow_other: true,
+    group: { key: "dialog:k", index: 0, size: 2 },
   })
   expect(asks[1]?.options).toEqual([])
+  expect(asks[1]?.group).toEqual({ key: "dialog:k", index: 1, size: 2 })
+  // One question stands alone.
+  expect(dialogAsks([questions[0]], "dialog:k")![0]).not.toHaveProperty("group")
   expect(dialogResult(questions, ["Postgres", "lasso-two"])).toEqual({
     questions,
     answers: { "Which db?": "Postgres", "Name?": "lasso-two" },
   })
   // A multi-select or a number stays in the terminal alone.
-  expect(dialogAsks([{ ...questions[0], multiSelect: true }])).toBeNull()
-  expect(dialogAsks([{ question: "How many?", kind: "number" }])).toBeNull()
-  expect(dialogAsks([])).toBeNull()
+  expect(dialogAsks([{ ...questions[0], multiSelect: true }], "k")).toBeNull()
+  expect(dialogAsks([{ question: "How many?", kind: "number" }], "k")).toBeNull()
+  expect(dialogAsks([], "k")).toBeNull()
 })
 
 test("ids, answers and permission prompts as the person reads them", () => {

@@ -105,7 +105,11 @@ const nameRule = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** Where a secret's value lives: in lasso, or the 1Password reference as written. */
 const source = (secret: AgentSecret) =>
-  secret.onePassword === undefined ? "In Lasso" : `1Password ${secret.onePassword}`
+  secret.linked !== undefined
+    ? `Linked: ${secret.linked.vault} › ${secret.linked.item}`
+    : secret.onePassword === undefined
+      ? "In Lasso"
+      : `1Password ${secret.onePassword}`
 
 /** At most this many rows; a search narrows the rest. */
 const shownMost = 100
@@ -346,7 +350,10 @@ export const AgentSecretsPanel = Html.component({
                   uses(h, secret),
                   model.confirming === secret.name
                     ? Confirm(h, {
-                        question: `Remove ${secret.name}? Agents stop getting it at once.`,
+                        question:
+                          secret.linked === undefined
+                            ? `Remove ${secret.name}? Agents stop getting it at once.`
+                            : `Remove ${secret.name}? It is deleted in ${secret.linked.vault} too, and agents stop getting it at once.`,
                         yes: "Remove",
                         confirm: M.ConfirmedRemove({ name: secret.name }),
                         no: "Keep",

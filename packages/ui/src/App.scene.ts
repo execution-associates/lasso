@@ -448,7 +448,7 @@ describe("the app on screen", () => {
   )
 
   it.effect(
-    "a chat is turns: the ask heads it, what the agent wrote between its calls reads in full, its calls fold into runs, the answer reads in full",
+    "a chat turn shows the prompt and answer, with narration and tool runs folded under the work summary",
     () =>
       Effect.gen(function* () {
         const s = yield* scene(agentRoute("t1"))
@@ -535,12 +535,14 @@ describe("the app on screen", () => {
         const turn = HtmlLocator.role("region", { name: "Chat with Login fix" })
         s.expect(turn).toHaveText(/conversationFix the login/)
         s.expect(turn).toHaveText(/Fixed: the form posts/)
-        // What the agent wrote between its calls is on screen, as the terminal
-        // shows it; its calls are one line per run, opened on demand.
         const work = button(/Worked · ran 2 commands, read 1 file/)
+        const run = button(/Ran 2 commands · Read 1 file/)
+        s.expect(work).toHaveAttribute("aria-expanded", "false")
+        s.expect(turn).toHaveText(/^(?![\s\S]*Looking at the form)/)
+        s.expect(run).toBeAbsent()
+        s.click(work)
         s.expect(work).toHaveAttribute("aria-expanded", "true")
         s.expect(turn).toHaveText(/Looking at the form/)
-        const run = button(/Ran 2 commands · Read 1 file/)
         s.expect(run).toExist()
         s.expect(turn).toHaveText(/^(?![\s\S]*Ran\s*bun test)/)
         s.click(run)

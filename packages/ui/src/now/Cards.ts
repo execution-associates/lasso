@@ -37,6 +37,7 @@ import { areaClass } from "../ui/Field.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pendingPlan } from "../domain/turns.ts"
 import { isPlanAsk } from "../domain/agentAsks.ts"
+import { groupArrived, groupMembers } from "@lasso/protocol"
 
 /** One ref per card place, so j/k can move focus onto a card. */
 export const cardRefs = Array.from({ length: 12 }, (_, index) =>
@@ -470,6 +471,110 @@ export const AgentCard = (
     )
 }
 
+/** A question of a dialog's, answered for its Submit: the person's words, else the choice they picked. */
+const groupAnswered = (model: AppModel, ask: Ask): boolean =>
+  draftOf(model, `ask:${ask.id}`).trim() !== "" ||
+  ask.options.some((option) => option.id === model.picks[`ask:${ask.id}`]?.[0])
+
+/**
+ * An agent's dialog of several questions, on one card: each question's
+ * choices are held (pressed) rather than sent, its own words beside them, and
+ * one Submit sends every answer once each question has one. Never a part of
+ * them: the agent goes on only with the whole dialog answered.
+ */
+const DialogQuestions = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  members: ReadonlyArray<Ask>,
+  options: { readonly who: string; readonly machine: string; readonly focused: boolean },
+) => {
+  const lead = members[0]!
+  const size = Math.max(lead.group?.size ?? members.length, members.length)
+  // Filed so far, whatever their state: a question answered elsewhere has arrived too.
+  const arrived = groupArrived([...model.world.asks, ...model.world.closedAsks], lead)
+  const done = members.filter((one) => groupAnswered(model, one)).length
+  const ready = done === members.length && arrived >= size
+  // The number keys pick for the first question still without an answer.
+  const next = members.find((one) => !groupAnswered(model, one))
+  return [
+    Body(
+      h,
+      ...members.map((ask, at) => {
+        const key = `ask:${ask.id}`
+        const words = draftOf(model, key).trim() !== ""
+        const picked = words ? undefined : model.picks[key]?.[0]
+        return h.section
+          .key(`q-${ask.id}`)
+          .class(
+            "card-dialog-question flex min-w-0 flex-col gap-2",
+            at > 0 && "border-t border-line pt-3",
+          )
+          .attr("aria-label", `Question ${at + 1} of ${size}`)
+          .attr("data-group-ask", ask.id)
+          .children(
+            CardTitle(h, ask.question),
+            ask.why ? CardProse(h, ask.why) : false,
+            CardActions(
+              h,
+              ...ask.options.map((option, index) =>
+                Chip(h, {
+                  label: option.label,
+                  message: AppMessage.PickedAskOption({ ask: ask.id, option: option.id }),
+                  pressed: picked === option.id,
+                  ...(index < 9 && next === ask ? { key: String(index + 1) } : {}),
+                  live: options.focused && next === ask,
+                }),
+              ),
+              ask.allow_other &&
+                h.textarea
+                  .class(
+                    areaClass(
+                      "own-field min-h-control min-w-0 basis-full resize-none field-sizing-content",
+                    ),
+                  )
+                  .attr("rows", "1")
+                  .attr("aria-label", `Answer "${ask.question.slice(0, 80)}" in your own words`)
+                  .attr(
+                    "placeholder",
+                    touchKeyboard()
+                      ? "Or in your own words"
+                      : "Or in your own words · paste an image",
+                  )
+                  .attr("enterkeyhint", enterKeyHint())
+                  .value(draftOf(model, key))
+                  .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value }))
+                  // The send key submits the dialog, and only once every question has its answer.
+                  .on(
+                    "keydown",
+                    ({ key: pressed, shift, meta, ctrl, composing }) =>
+                      sends({ key: pressed, shift, meta, ctrl, composing })
+                        ? AppMessage.SubmittedAskGroup({ lead: lead.id })
+                        : undefined,
+                    { preventDefault: true },
+                  )
+                  .attr("data-answer-field", key)
+                  .attr("data-answer-machine", options.machine),
+            ),
+          )
+      }),
+    ),
+    CardActions(
+      h,
+      Button(h, { kind: "primary", label: "Submit", hook: "ask-submit" })
+        .attr("aria-label", `Submit ${size} answers to ${options.who}`)
+        .disabled(!ready)
+        .on("click", AppMessage.SubmittedAskGroup({ lead: lead.id }))
+        .on("keydown", stay),
+      CardDetail(
+        h,
+        arrived < size
+          ? `${arrived} of ${size} questions here so far`
+          : `${done + size - members.length} of ${size} answered`,
+      ).key("progress"),
+    ).key("submit"),
+  ]
+}
+
 const categoryLabel: Record<Ask["category"], string> = {
   money: "Money",
   people: "People",
@@ -506,6 +611,18 @@ export const AskCard = (
   const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask))
   // A plan reads as a document: it takes the width it is given, where other asks keep a dialog's.
   const inline = !linked && !isPlanAsk(ask)
+  // A dialog of several questions: one card for all of them, answered with one Submit.
+  const members =
+    ask.group !== undefined && !terminalOnly
+      ? groupMembers(
+          model.world.asks.filter((one) => model.answeredAsks[one.id] !== true),
+          ask,
+        )
+      : []
+  const dialog = members.length > 0 ? members : undefined
+  const machine = agent
+    ? machineOfAddress(agent.address)
+    : (model.world.bots.find((one) => one.name === ask.bot)?.machine ?? "")
   return CardShell(
     h,
     index,
@@ -527,6 +644,7 @@ export const AskCard = (
         where: linked ? where : "",
         link: linked ? link : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
+        ...(dialog ? { step: `${Math.max(ask.group?.size ?? 0, dialog.length)} questions` } : {}),
         aside: h.span.class("flex items-center gap-3").children(
           // Out of the way of the conversation under it, and back: the ask stays open either way.
           minimizable &&
@@ -557,6 +675,10 @@ export const AskCard = (
           .attr("title", ask.question)
           .children(ask.question),
       !minimized &&
+        dialog !== undefined &&
+        DialogQuestions(h, model, dialog, { who, machine, focused }),
+      !minimized &&
+        dialog === undefined &&
         Body(
           h,
           // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
@@ -579,6 +701,7 @@ export const AskCard = (
             ),
         ),
       !minimized &&
+        dialog === undefined &&
         CardActions(
           h,
           ...(terminalOnly ? [] : ask.options).map((option, index) => {
@@ -602,9 +725,7 @@ export const AskCard = (
               send: AppMessage.SentAskReply({ ask: ask.id }),
               value: draftOf(model, `ask:${ask.id}`),
               // The asker's machine: an agent's, or where the bot runs.
-              machine: agent
-                ? machineOfAddress(agent.address)
-                : (model.world.bots.find((one) => one.name === ask.bot)?.machine ?? ""),
+              machine,
             }),
         ),
     )

@@ -425,6 +425,12 @@ const steps: readonly string[] = [
   `ALTER TABLE job_runs ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE job_runs ADD COLUMN retry_at BIGINT;
   CREATE INDEX job_runs_retry ON job_runs(retry_at) WHERE retry_at IS NOT NULL;`,
+  // A dialog of several questions, filed as one ask per question: which
+  // dialog (its key, unique for its terminal), where in it, and how many it has.
+  // The Inbox shows them as one card and sends every answer at once.
+  `ALTER TABLE agent_asks ADD COLUMN group_key TEXT;
+  ALTER TABLE agent_asks ADD COLUMN group_index INTEGER;
+  ALTER TABLE agent_asks ADD COLUMN group_size INTEGER;`,
   // A recreated server is not the source to which a subscriber consented.
   `CREATE SEQUENCE mcp_source_generation;
    ALTER TABLE gateway_servers ADD COLUMN event_generation BIGINT NOT NULL DEFAULT nextval('mcp_source_generation');

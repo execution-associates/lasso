@@ -715,7 +715,10 @@ async function answeredInLasso(
  */
 async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
   if (e.agentId !== undefined) return next(e)
-  const asks = dialogAsks(e.questions)
+  const asks = dialogAsks(
+    e.questions,
+    `dialog:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`,
+  )
   if (!asks) return next(e)
   const through = await door($).catch(() => null)
   if (!through) return next(e)

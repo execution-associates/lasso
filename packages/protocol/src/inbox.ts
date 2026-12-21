@@ -209,6 +209,55 @@ export interface InboxAsk {
   readonly agent?: { readonly address: string; readonly source?: string } | undefined
   /** The agent cannot go on without the answer. */
   readonly blocking?: boolean | undefined
+  /** One question of a dialog of several, answered together on one card. */
+  readonly group?:
+    | { readonly key: string; readonly index: number; readonly size: number }
+    | undefined
+}
+
+/** Which dialog a grouped ask belongs to, across terminals; undefined when it stands alone. */
+export const askGroupId = (ask: InboxAsk): string | undefined =>
+  ask.group === undefined ? undefined : `${ask.agent?.address ?? ""}\u0000${ask.group.key}`
+
+/**
+ * The asks a list shows a card for: one per dialog of several questions (its
+ * first open question stands for it), and every ask that stands alone, in
+ * their order.
+ */
+export const groupLeads = <A extends InboxAsk>(asks: ReadonlyArray<A>): ReadonlyArray<A> => {
+  const lead = new Map<string, A>()
+  for (const ask of asks) {
+    const id = askGroupId(ask)
+    if (id === undefined || ask.state !== "open") continue
+    const held = lead.get(id)
+    if (!held || (ask.group?.index ?? 0) < (held.group?.index ?? 0)) lead.set(id, ask)
+  }
+  return asks.filter((ask) => {
+    const id = askGroupId(ask)
+    return id === undefined || ask.state !== "open" || lead.get(id) === ask
+  })
+}
+
+/**
+ * How many of a dialog's questions lasso has filed so far, in any state: one
+ * answered elsewhere (an MCP tool) counts, as the server counts it.
+ */
+export const groupArrived = (asks: ReadonlyArray<InboxAsk>, ask: InboxAsk): number => {
+  const id = askGroupId(ask)
+  if (id === undefined) return 1
+  return new Set(asks.filter((one) => askGroupId(one) === id).map((one) => one.id)).size
+}
+
+/** The open asks of the dialog this ask is part of, in its order; just this one when it stands alone. */
+export const groupMembers = <A extends InboxAsk>(
+  asks: ReadonlyArray<A>,
+  ask: A,
+): ReadonlyArray<A> => {
+  const id = askGroupId(ask)
+  if (id === undefined) return [ask]
+  return asks
+    .filter((one) => one.state === "open" && askGroupId(one) === id)
+    .toSorted((a, b) => (a.group?.index ?? 0) - (b.group?.index ?? 0))
 }
 
 /**
@@ -287,7 +336,8 @@ export const stillFailing = (state: string | undefined) =>
 /**
  * Everything in the Inbox, the longest wait first: each top-level agent (not
  * a bot, not a child, but an agent working for another) blocked on a dialog (unless an ask of its stands for the
- * dialog: `dialogAsk`), each open ask, a bot's or an agent's, and each bot whose
+ * dialog: `dialogAsk`), each open ask, a bot's or an agent's (a dialog of
+ * several questions once: `groupLeads`), and each bot whose
  * outage was alerted, that still fails, and that is neither stopped nor held. Within one
  * minute, a bot that is down and an ask about money, people or a permission
  * go first.
@@ -310,9 +360,12 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
         terminal,
         at: terminal.statusMs ?? 0,
       })),
-    ...world.asks
-      .filter((ask) => ask.state === "open")
-      .map((ask): InboxItem<A, B> => ({ kind: "ask", ask, at: ms(ask.created_at) })),
+    // A dialog of several questions is one item: its first open question stands for it.
+    ...groupLeads(world.asks.filter((ask) => ask.state === "open")).map((ask): InboxItem<A, B> => ({
+      kind: "ask",
+      ask,
+      at: ms(ask.created_at),
+    })),
     ...(world.bots ?? [])
       .filter(
         (bot) =>

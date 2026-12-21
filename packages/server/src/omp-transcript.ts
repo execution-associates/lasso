@@ -32,6 +32,63 @@ export const ompSessionScript = [
   '[ "$(stat -c %Y -- "$f")" -ge "$start" ] && printf %s "$PWD/$f"',
 ].join("")
 
+// Approving with a fresh context copies the plan, but omp writes no parent
+// id. Look only for the same local plan beside a completed planning session.
+// Return metadata, never the plan or the developer instructions it generated.
+export const ompPlanningScript = `
+  root=\${1%.jsonl}
+  header=$(awk '/^\\{"type":"session"/ { print }
+    /^\\{"type":"message"/ { exit }
+    /^\\{"type":"mode_change"/ { if (/"approvedPlanFilePath"/) print; exit }' "$1")
+  name=$(printf '%s\\n' "$header" | sed -n 's|.*"approvedPlanFilePath":"local://\\([a-zA-Z0-9_.-]*\\.md\\)".*|\\1|p')
+  [ -n "$name" ] && [ -f "$root/local/$name" ] || exit 0
+  for plan in "\${root%/*}"/*/local/"$name"; do
+    prev=\${plan%/local/*}
+    [ "$prev" != "$root" ] && [ -f "$prev.jsonl" ] && [ ! -L "$prev.jsonl" ] &&
+      [ -f "$plan" ] && cmp -s "$plan" "$root/local/$name" || continue
+    id=\${prev##*/}
+    case "$id" in *[!a-zA-Z0-9_-]*) continue;; esac
+    metadata=$(awk '/^\\{"type":"session"/ { session=$0 }
+      /^\\{"type":"mode_change"/ { previous=last; last=$0 }
+      END { if (session && previous && last) { print session; print previous; print last } }' "$prev.jsonl")
+    [ -n "$metadata" ] && printf '%s\\n' "$id" "$header" "$metadata"
+  done
+  exit 0
+  `
+
+export function ompPlanningId(output: string): string | undefined {
+  const lines = output.trimEnd().split("\n")
+  let found: string | undefined
+  for (let i = 0; i < lines.length; i += 6) {
+    const id = lines[i]!
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) continue
+    try {
+      const [current, approval, prior, plan, exit] = lines
+        .slice(i + 1, i + 6)
+        .map((s) => JSON.parse(s))
+      // The old session leaves plan mode immediately before the new one opens.
+      const gap = Date.parse(current.timestamp) - Date.parse(exit.timestamp)
+      if (
+        !(Date.parse(prior.timestamp) < Date.parse(current.timestamp)) ||
+        current.cwd !== prior.cwd ||
+        !current.cwd ||
+        plan.mode !== "plan" ||
+        exit.mode !== "none" ||
+        !approval.data?.approvedPlanFilePath ||
+        plan.data?.planFilePath !== approval.data.approvedPlanFilePath ||
+        !(gap >= 0 && gap < 10_000)
+      )
+        continue
+      if (found) return // Ambiguous handoff: never borrow another agent's history.
+      found = id
+    } catch {
+      // An incomplete sibling is not a candidate.
+      continue
+    }
+  }
+  return found
+}
+
 // Read only the imported prefix, on the machine holding the transcript. Keep
 // ask ids from Claude tool results, not prompts or later references to an ask.
 // A snapshot made before the question was filed does not inherit it.
