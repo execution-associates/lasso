@@ -540,6 +540,22 @@ for (const manual of [false, true])
     expect((await callback(cancelled)).status).toBe(400)
   })
 
+test("parameter mirror errors precede progress stream admission", async () => {
+  const { request, gateway, fake, save } = await world()
+  const query = { type: "string", "x-mcp-header": "Query" }
+  fake.state.tool = { ...tool, inputSchema: { type: "object", properties: { query } } }
+  await save("sse")
+  const call = request("tools/call", {
+    name: "sse_look_up",
+    arguments: { query: "hello" },
+    _meta: { progressToken: 7 },
+  })
+  const response = await gatewayRoute(call, gateway, owner)
+  expect(response.status).toBe(400)
+  expect((await response.json()).error.code).toBe(-32020)
+  expect(fake.state.calls).toBe(0)
+})
+
 test("a modern tool call streams matching legacy upstream progress before its result", async () => {
   const { request, gateway, save } = await world()
   await save("sse")

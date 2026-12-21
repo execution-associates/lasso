@@ -266,17 +266,27 @@ export async function serveGateway(
     }
     // Progress is scoped to a single POST. No general notification channel is advertised.
     if (method === "tools/call" && object(params._meta).progressToken !== undefined) {
+      // Don't commit HTTP 200 until the catalog has checked parameter mirrors.
+      // The first progress frame or final answer proves admission succeeded.
+      const ready = Promise.withResolvers<void>()
       let closed = false
+      let started = false
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           const encoder = new TextEncoder()
           const send = (message: Fields) => {
+            if (!started) {
+              started = true
+              ready.resolve()
+            }
             if (!closed) controller.enqueue(encoder.encode(`data: ${JSON.stringify(message)}\n\n`))
           }
           try {
             send(await run(send))
           } catch (error) {
-            send(failure(id, error))
+            if (!started && error instanceof RpcError && admissionError(error.code))
+              ready.reject(error)
+            else send(failure(id, error))
           } finally {
             if (!closed) controller.close()
           }
@@ -286,6 +296,7 @@ export async function serveGateway(
           controller.abort()
         },
       })
+      await ready.promise
       return new Response(stream, {
         headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
       })
@@ -294,10 +305,11 @@ export async function serveGateway(
   } catch (error) {
     const body = failure(id, error)
     return Response.json(body, {
-      status: validating || [-32020, -32021, -32022].includes(body.error.code) ? 400 : 200,
+      status: validating || admissionError(body.error.code) ? 400 : 200,
     })
   }
 }
+const admissionError = (code: number) => [-32020, -32021, -32022].includes(code)
 function failure(id: unknown, error: unknown) {
   const { code, message, data } =
     error instanceof RpcError

@@ -10,7 +10,7 @@ import { mcpHeaders, modern, modernParams, prefix } from "@lasso/protocol"
 import { channelText, type Injector } from "../../server/src/relay.ts"
 import { type Harness, harness, world } from "../../server/test/helpers.ts"
 import { type ChannelEvent, relayBinary, relayTransport, spawnChannel } from "./spawn.ts"
-import { ompClient } from "./omp-client.ts"
+import { ompClient, relayRequests } from "./omp-client.ts"
 
 // Built once before the first test starts its clock: a cold Go cache takes longer than a test may.
 beforeAll(() => void relayBinary(), 180_000)
@@ -457,11 +457,47 @@ describe("a server that goes away and comes back", () => {
   }, 30_000)
 })
 
+test("a permission request can beat the relay stream back after restart", async () => {
+  await h.store.setPermissionRelay("jess", true)
+  await rpc("initialize")
+  await h.down()
+  await h.up()
+  const result = await raw("/relay/v1/rpc", {
+    method: "POST",
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      method: "notifications/claude/channel/permission_request",
+      params: {
+        request_id: "abcde",
+        tool_name: "Bash",
+        description: "List files",
+        input_preview: "ls",
+      },
+    }),
+  })
+  expect(result.status).toBe(204)
+  expect((await h.call(w.annToken, "GET", "/v1/asks")).json.asks).toMatchObject([
+    { bot: "jess", category: "permission" },
+  ])
+})
+
 describe("version skew", () => {
   test("Claude channel discovery falls back to the notification-capable handshake", async () => {
-    expect((await rpc("server/discover", {})).json.error.code).toBe(-32601)
-    await relay()
+    const transport = relayTransport(h.url, w.jess.token, botDir)
+    channels.push(transport)
+    const notifications: string[] = []
+    const send = await relayRequests(transport, (method) => notifications.push(method))
+    expect((await send("server/discover", modernParams({}, clientInfo))).error?.code).toBe(-32601)
+    expect(
+      (await send("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo }))
+        .result,
+    ).toMatchObject({
+      capabilities: { experimental: { "claude/channel": {} } },
+    })
+    await transport.send({ jsonrpc: "2.0", method: "notifications/initialized" })
+    expect((await send("tools/list", {})).result?.tools).toBeArray()
     await w.send(w.annToken, "jess", "via Claude")
+    await until(() => notifications.includes("notifications/claude/channel"))
     await until(async () => (await states())[0] === "via Claude:delivered")
   })
 
@@ -577,6 +613,13 @@ describe("bot tools over HTTP, with no relay", () => {
 
   test("rejects missing metadata, legacy versions and mismatched mirrors before a tool runs", async () => {
     expect((await post("initialize", { protocolVersion: "2025-11-25" })).status).toBe(400)
+    const method = "notifications/initialized"
+    const invalid = await raw("/mcp", {
+      method: "POST",
+      headers: Object.fromEntries(mcpHeaders(method, {})),
+      body: JSON.stringify({ jsonrpc: "2.0", method, params: {} }),
+    })
+    expect(invalid.status).toBe(400)
     const params = modernParams({ name: "job_list" }, clientInfo)
     const headers = mcpHeaders("tools/call", params)
     headers.set("Mcp-Name", "job_delete")

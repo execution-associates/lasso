@@ -173,6 +173,7 @@ class Session {
   ended = false
   /** Claude Code refuses channel notifications on a modern MCP connection. */
   claudeChannel: boolean | undefined
+  recovery: Promise<number> | undefined
   lastSeen = Date.now()
   readonly acks = new Map<number, (ok: boolean) => void>()
   /** An event's saved attachments while it waits to be handed over again: saved once. */
@@ -306,20 +307,15 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   }, 30_000)
   reaper.unref?.()
 
-  function session(
-    auth: BotAuth,
-    id: string,
-    kind: "relay" | "http",
-  ): { s: Session; fresh: boolean } {
+  function session(auth: BotAuth, id: string): Session {
     const key = `${auth.botId}:${id}`
     let s = sessions.get(key)
-    const fresh = !s
     if (!s) {
-      s = new Session(auth.botId, auth.botName, id, kind)
+      s = new Session(auth.botId, auth.botName, id, "relay")
       sessions.set(key, s)
     }
     s.lastSeen = Date.now()
-    return { s, fresh }
+    return s
   }
 
   const alive = (s: Session): boolean =>
@@ -710,11 +706,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         typeof msg.params === "object" && msg.params !== null && !Array.isArray(msg.params)
           ? (msg.params as Record<string, unknown>)
           : {}
-      if (msg.id === undefined) {
-        if (s.claudeChannel && tooOld === undefined) await notification(s, msg.method, params)
-        return empty(http ? 202 : 204)
-      }
-      id = msg.id
+      id = msg.id ?? null
       // The running harness, not self-reported clientInfo, determines whether
       // this private stdio link must carry unsolicited channel notifications.
       if (!http) {
@@ -736,6 +728,10 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
       }
       if (!s.claudeChannel) validateVersion(http ? req.headers : undefined, msg.method, params)
       validating = false
+      if (msg.id === undefined) {
+        if (s.claudeChannel && tooOld === undefined) await notification(s, msg.method, params)
+        return empty(http ? 202 : 204)
+      }
       const result = await request(s, msg.method, params, tooOld)
       if (msg.method === "tools/list") void pump(s)
       return json(200, {
@@ -773,7 +769,6 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   async function stream(
     req: Request,
     s: Session,
-    fresh: boolean,
     write: (frame: Frame) => string,
     hello: string,
   ): Promise<Response> {
@@ -784,7 +779,12 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     }
     // A session this process has not seen before held its claims under
     // another: what it had not confirmed is queued again, now.
-    if (fresh) await store.releaseClaims(s.botId, s.id)
+    // RPCs can create the session before its first stream. Recover once per
+    // session, sharing concurrent attempts and retrying a failed release.
+    await (s.recovery ??= store.releaseClaims(s.botId, s.id).catch((error) => {
+      s.recovery = undefined
+      throw error
+    }))
     const prior = holders.get(s.botId)
     if (prior && prior !== s) {
       prior.stream?.close("replaced", "Another session for this bot connected.")
@@ -890,8 +890,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     if (!SESSION_ID.test(id)) throw invalid()
     const tooOld = skew(req)
     if (a === "rpc" && b === undefined && req.method === "POST") {
-      const { s } = session(auth, id, "relay")
-      return rpc(s, req, tooOld)
+      return rpc(session(auth, id), req, tooOld)
     }
     if (a === "stream" && b === undefined && req.method === "GET") {
       if (tooOld !== undefined) {
@@ -911,7 +910,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
           headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
         })
       }
-      const { s, fresh } = session(auth, id, "relay")
+      const s = session(auth, id)
       // After a server restart the relay says how long ago the tools were listed.
       const ready = url.searchParams.get("ready_ms")
       if (ready !== null && /^\d{1,12}$/.test(ready)) {
@@ -921,7 +920,6 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
       return await stream(
         req,
         s,
-        fresh,
         (f) => `id: ${epoch}:${f.seq}\nevent: ${f.event}\ndata: ${f.data}\n\n`,
         `event: hello\ndata: ${JSON.stringify({
           epoch,

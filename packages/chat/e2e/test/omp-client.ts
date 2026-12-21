@@ -2,10 +2,10 @@ import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdi
 import { modernParams } from "@lasso/protocol"
 import assert from "node:assert/strict"
 
-// The SDK client speaks initialize only. Use its line transport to drive the
-// same sequence as omp, including the rejected probe on the same process.
-export async function ompClient(transport: StdioClientTransport, notify: (method: string) => void) {
-  const clientInfo = { name: "omp", version: "1" }
+export async function relayRequests(
+  transport: StdioClientTransport,
+  notify: (method: string) => void,
+) {
   let id = 0
   await transport.start()
   async function send(method: string, params: Record<string, unknown>) {
@@ -21,6 +21,14 @@ export async function ompClient(transport: StdioClientTransport, notify: (method
     await transport.send({ jsonrpc: "2.0", id: ++id, method, params })
     return reply.promise
   }
+  return send
+}
+
+// The SDK client speaks initialize only. Use its line transport to drive the
+// same sequence as omp, including the rejected probe on the same process.
+export async function ompClient(transport: StdioClientTransport, notify: (method: string) => void) {
+  const clientInfo = { name: "omp", version: "1" }
+  const send = await relayRequests(transport, notify)
   const probe = await send("initialize", {
     protocolVersion: "2025-11-25",
     clientInfo,
