@@ -1,7 +1,7 @@
 // Lasso's model gateway in a process of its own: `lasso llm`, under
 // lasso-llm.service. Sessions on a gateway model, and the subagents the mod
 // routes to one (an Astra reviewer), talk to it straight, so a lasso restart
-// or deploy never cuts a reply off. scripts/deploy.sh restarts it only when
+// or deploy never cuts a reply off. infra/deploy.ts restarts it only when
 // the gateway's own code changed.
 //
 // Lasso sends sessions here while it answers, and to the gateway it still

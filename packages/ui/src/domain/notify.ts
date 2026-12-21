@@ -61,7 +61,7 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     blurb:
       "A bot that should be running is gone, stuck, or not hearing its channel. It is in the Inbox until it is back.",
     byDefault: true,
-    preview: { title: "olivia is deaf", body: "its lasso-chat channel last polled 3m ago" },
+    preview: { title: "olivia is deaf", body: "lasso-chat last reached its terminal 3m ago" },
   },
   {
     id: "bot_recovered",

@@ -19,16 +19,14 @@ export { CronError, nextFire, nextFires, parseCron } from "./cron.ts"
 export { ApiError } from "./errors.ts"
 export { safeName, sniff } from "./files.ts"
 export {
-  type Dispatch,
-  type Fired,
-  type Firing,
+  type BotJobDraft,
+  type BotJobsBackend,
+  type JobFiring,
+  type JobSnapshot,
   Jobs,
-  type LassoFired,
-  type LassoJobRow,
-  type LassoRunState,
-  type RunDeadline,
-  type RunWatcher,
   type Trigger,
+  type Watched,
+  type WatchOutcome,
 } from "./jobs.ts"
 export { cleanAttr, hashToken, neutralizeBody } from "./ids.ts"
 export {
@@ -39,7 +37,19 @@ export {
   type Subscription,
   type Transport,
 } from "./push.ts"
-export { channelText, createRelay, type Injector, RELAY_PROTOCOL } from "./relay.ts"
+export {
+  attrValue,
+  type BotDoor,
+  type BotDoorOptions,
+  type BotPlace,
+  chatLine,
+  createBotDoor,
+  INBOX_DIR,
+  LINE_MAX,
+  lineText,
+  PlaceError,
+  type WatchResult,
+} from "./bot-door.ts"
 export { Runner } from "./runner.ts"
 export { type Running, type ServeOptions, serve } from "./serve.ts"
 export { type BotAuth, type DeviceAuth, Store, type StoreOptions } from "./store.ts"
@@ -53,3 +63,9 @@ export {
   personActions,
   statusOf,
 } from "./actions.ts"
+export {
+  CreateJobRequest,
+  type Job as BotJob,
+  PreviewRequest,
+  UpdateJobRequest,
+} from "@lasso/chat-protocol"

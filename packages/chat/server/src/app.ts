@@ -9,18 +9,16 @@ import {
   JobDeleteRequest,
   JobListRequest,
   JobUpdateRequest,
-  Limits,
   PermissionRequest,
   ReplyRequest,
   HistoryReadRequest,
-  WatchReport,
 } from "@lasso/chat-protocol"
 import type { Schema } from "effect"
 import { match, personActions, statusOf } from "./actions.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { tooLarge } from "./files.ts"
 import type { Notifier } from "./push.ts"
-import { createRelay, type RelayOptions } from "./relay.ts"
+import { type BotDoorOptions, createBotDoor } from "./bot-door.ts"
 import type { BotAuth, ChannelBeat, DeviceAuth, ExternalEvent, Store } from "./store.ts"
 
 const MAX_BODY = 256 * 1024
@@ -89,7 +87,7 @@ const KEEPALIVE_MS = 15_000
 const STREAM_MAX_MS = 55 * 60_000
 const CLAIM_WAIT_MAX_S = 30
 
-export interface AppOptions extends RelayOptions {
+export interface AppOptions extends BotDoorOptions {
   /** How often an open stream re-checks its device and looks for events. */
   streamTickMs?: number
 }
@@ -102,6 +100,8 @@ export interface App {
    * device token: lasso's own door for its administrator.
    */
   person(req: Request, auth: DeviceAuth, path: string[]): Promise<Response>
+  /** Looks at a bot's queue now (its terminal came up, a dialog cleared), or every bot's. */
+  kick(botName?: string): void
   /** Ends every open stream and long-poll. */
   close(): void
 }
@@ -233,7 +233,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     if (kind === "push") void notifier.flush().catch(() => {})
     else waiters.wake(`${kind}:${id}`)
   })
-  const relay = createRelay(store, options)
+  const door = createBotDoor(store, options)
   /** Open streams per person: a reply to someone watching is not pushed. */
   const watching = new Map<string, number>()
   store.presence = (personId) => (watching.get(personId) ?? 0) > 0
@@ -361,8 +361,6 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         const r = await body(req, AckRequest)
         return json(200, { acked: await store.ack(auth.botId, r.ids) })
       }
-      case "watch_report":
-        return json(200, await store.jobs.report(auth.botId, await body(req, WatchReport)))
       case "permission_request":
         return json(
           200,
@@ -427,48 +425,26 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(session)) throw invalid()
     const wait = Number(url.searchParams.get("wait") ?? "25")
     if (!Number.isFinite(wait) || wait < 0 || wait > CLAIM_WAIT_MAX_S) throw invalid()
-    const watch = url.searchParams.get("watch") === "1"
     const signal = AbortSignal.any([req.signal, shutdown.signal])
     const deadline = Date.now() + wait * 1000
     for (;;) {
       // Nothing is claimed for a caller that has already gone.
       if (signal.aborted) return json(200, { event: null })
       const event = await store.claim(auth.botId, session)
-      // A watch's run is the channel's to carry out, and only a channel that
-      // says it can (`watch=1`) is handed one. It rides beside the event,
-      // never in it: nothing of it is shown to the session.
-      const run = watch ? await store.jobs.claimRun(auth.botId) : null
       const left = deadline - Date.now()
-      if (event || run || left <= 0) {
-        return json(200, { event, ...(run ? { watch_run: run } : {}) })
-      }
+      if (event || left <= 0) return json(200, { event })
       await waiters.wait(`bot:${auth.botId}`, Math.min(left, 5000), signal)
     }
   }
 
   /**
-   * `POST /hooks/jobs/<id>`: a job's webhook. Its own bearer key is the only
-   * credential, and a wrong key, an unknown job and a webhook that is off are
-   * one 401. The body is handed to the bot as data, whatever it says.
+   * `POST /hooks/bots/<bot>`, the bot's own events. A job's webhook
+   * (`/hooks/jobs/…`, `/hooks/bots/<bot>/<job>`) is lasso's Jobs' to answer
+   * (its jobs/hook.ts); one that reaches here answers no job: 401.
    */
-  async function hook(req: Request, url: URL, path: string[]): Promise<Response> {
+  async function hook(req: Request, _url: URL, path: string[]): Promise<Response> {
     if (path[0] === "bots" && path.length === 2) return await push(req, path[1]!)
-    // Lasso 8's address of a job moved here with its key,
-    // `/hooks/bots/<bot>/<job>`, keyed as it was: `?key=` or a bearer token.
-    const legacy = path[0] === "bots" && path.length === 3
-    const key = bearer(req) || (legacy ? (url.searchParams.get("key") ?? "") : "")
-    const jobPath = path[0] === "jobs" && path[1] !== undefined && path.length === 2
-    if (!key || !(jobPath || legacy)) throw unauthorized()
-    if (req.method !== "POST") throw unauthorized()
-    const raw = await bytes(req, Limits.webhookBody)
-    let text: string
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(raw)
-    } catch {
-      text = `(binary, ${raw.byteLength} bytes, not shown)`
-    }
-    if (legacy) return json(202, await store.jobs.legacyWebhook(`${path[1]}/${path[2]}`, key, text))
-    return json(202, await store.jobs.webhook(path[1]!, key, text))
+    throw unauthorized()
   }
 
   /**
@@ -525,7 +501,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         const path = url.pathname.split("/").filter(Boolean)
         if (url.pathname === "/healthz") return json(200, { ok: true })
         if (path[0] === "hooks") return await hook(req, url, path.slice(1))
-        if (path[0] === "relay" || path[0] === "mcp") return await relay.fetch(req, url, path)
+        if (path[0] === "mcp") return await door.fetch(req, url, path)
         if (path[0] === "v1") return await people(req, url, path.slice(1))
         if (path[0] === "bot" && path[1] === "v1") {
           return await bot(req, url, path.slice(2))
@@ -535,8 +511,11 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         return answer(err)
       }
     },
+    kick(botName) {
+      door.kick(botName)
+    },
     close() {
-      relay.close()
+      door.close()
       unsubscribe()
       shutdown.abort()
       waiters.wakeAll()

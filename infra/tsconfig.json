@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "include": ["alchemy.run.ts", "src"]
+  "include": ["*.ts", "src", "verify"]
 }

@@ -6,7 +6,7 @@
 // `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`,
 // `/api/agent-asks/wait` and `/api/agent-asks/:id/ack` are for
 // `lasso-ask-wait`: the pull beside lasso's own push (ask-delivery.ts).
-// `scripts/lasso-ask` is the same side as a command, for an agent or bot on a
+// `lasso ask` (`lasso-ask`, ask-cli.ts) is the same side as a command, for an agent or bot on a
 // harness without Claude's mod: it names its terminal, posts a form, and
 // lasso reads which session that terminal runs.
 // `/api/agent-asks/mine/open` is what the mod's `/asks` pane lists: the asker's

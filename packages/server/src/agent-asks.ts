@@ -16,7 +16,7 @@
 // - pull: `GET /api/agent-asks/wait?terminal=&undelivered=1` answers one
 //   line per ask of that agent settled and not yet delivered, and
 //   `GET /api/agent-asks/<id>/wait` one line once that ask is settled.
-//   `lasso-ask-wait` (scripts/lasso-ask-wait) wraps both and acknowledges each
+//   `lasso ask wait` (`lasso-ask-wait`, ask-cli.ts) wraps both and acknowledges each
 //   line it printed (`POST /api/agent-asks/<id>/ack`);
 // - read: the agent reads its settled ask itself (`get_ask`, `list_my_asks`).
 // A line handed to a pull that says it will acknowledge is held for it a short

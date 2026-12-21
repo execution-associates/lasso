@@ -2011,7 +2011,11 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
     JSON.stringify({
       keep: true,
       mcpServers: {
-        "lasso-chat": { command: "relay", env: { LASSO_CHAT_TOKEN: "pb_secret" } },
+        "lasso-chat": {
+          type: "http",
+          url: "http://127.0.0.1:1/mcp",
+          headers: { Authorization: "Bearer pb_secret" },
+        },
         mine: { command: "x", env: { API_KEY: "literal-secret", MODE: "fast" } },
       },
     }),
@@ -2076,7 +2080,7 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
   ).toBe(true)
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect(file.keep).toBe(true)
-  expect(file.mcpServers["lasso-chat"].env.LASSO_CHAT_TOKEN).toBe("pb_secret")
+  expect(file.mcpServers["lasso-chat"].headers.Authorization).toBe("Bearer pb_secret")
   expect(file.mcpServers.isb).toEqual({
     type: "http",
     url: "https://isb.example/mcp",
@@ -2137,7 +2141,6 @@ test("chat's tools go through /api/chat as the administrator", async () => {
   const page = JSON.parse((await call("message_list", { bot: "jess", limit: "10" })).text)
   expect(page.bot).toBe("jess")
   expect(page.messages.map((one: { text: string }) => one.text)).toContain("hello")
-  expect(JSON.parse((await call("job_list", { bot: "jess" })).text).jobs).toEqual([])
   const missing = await call("message_list", { bot: "nope" })
   expect(missing.error).toBe(true)
   // A conversation is a bot's: there is no tool to open another.

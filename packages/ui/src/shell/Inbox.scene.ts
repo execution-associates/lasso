@@ -37,7 +37,7 @@ import { InboxCarousel, NowCarousel } from "./Inbox.ts"
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
-// The examples scripts/example-asks.sh files on a real lasso.
+// The examples scripts/example-asks.ts files on a real lasso.
 const examples = [
   ask("budget", 0, {
     bot: "eba",

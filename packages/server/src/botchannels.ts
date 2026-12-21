@@ -89,8 +89,8 @@ export const carriesOf = (name: string, server: BotMcpServer | null): string | n
 
 /**
  * Every server of the bot sorted into channels and tool servers: pure, from
- * its launch, its .mcp.json, what the probe found and when lasso-chat's
- * relay last polled (ms ago, or null for never or unknown).
+ * its launch, its .mcp.json, what the probe found and when chat last
+ * reached its terminal (ms ago, or null for never or unknown).
  */
 export function classify(
   spec: Pick<BotSpec, "channel" | "channels" | "harness">,
@@ -141,8 +141,8 @@ export function classify(
     if (name === chatServer && isLaunched && running) {
       notes.push(
         chatAge === null
-          ? "its relay has not polled lasso"
-          : `its relay polled lasso ${Math.round(chatAge / 1000)} s ago`,
+          ? "lasso has not reached its terminal"
+          : `lasso reached its terminal ${Math.round(chatAge / 1000)} s ago`,
       )
     }
     if (live === "down") notes.push("not running under the bot's session")

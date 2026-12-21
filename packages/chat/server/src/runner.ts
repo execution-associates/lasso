@@ -39,9 +39,7 @@ export class Runner {
       }
       await this.store.expireAsks()
       await this.store.tellDroppedAsks()
-      await this.store.jobs.fireDue()
       await this.store.jobs.dropStale()
-      await this.store.jobs.sweepRuns()
       await this.store.files.sweep()
       await this.store.sweepPresence()
       if (this.retentionMs > 0 && this.store.clock() - this.prunedAt >= 60 * 60_000) {

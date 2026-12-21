@@ -59,8 +59,8 @@ test("health: each state from its signals", () => {
   expect(evalHealth(signals({ reporting: false })).state).toBe("ok")
   const deaf = evalHealth(signals({ channelAge: 200_000 }))
   expect(deaf.state).toBe("deaf")
-  expect(deaf.reason).toContain("last polled 200s ago")
-  expect(evalHealth(signals({ channelAge: -1 })).reason).toContain("never polled")
+  expect(deaf.reason).toContain("last reached its terminal 200s ago")
+  expect(evalHealth(signals({ channelAge: -1 })).reason).toContain("never reached its terminal")
   expect(evalHealth(signals({ queued: 42 })).reason).toContain("chat event 42")
   expect(evalHealth(signals({ checks: ["bridge: answered HTTP 500"] })).state).toBe("deaf")
   // Without lasso-chat, a silent channel says nothing.

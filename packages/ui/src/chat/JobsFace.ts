@@ -44,9 +44,13 @@ const decodeJob = Schema.decodeUnknownSync(Schema.Struct({ job: JobRow }))
 
 const nonsense = "lasso's answer made no sense"
 
+/** A bot's job in lasso's Jobs API (bot-jobs). */
+const jobPath = (bot: string, id: string) =>
+  `/api/bot-jobs/${encodeURIComponent(bot)}/${encodeURIComponent(id)}`
+
 export const ListJobs = Command.make("jobs/ListJobs", { args: { bot: Schema.String } }, ({ bot }) =>
   Effect.promise(async () => {
-    const answer = await request("GET", `/api/chat/bots/${encodeURIComponent(bot)}/jobs`)
+    const answer = await request("GET", `/api/bot-jobs/${encodeURIComponent(bot)}`)
     if (!answer.ok) return JobsFaceMessage.FailedListJobs({ reason: answer.reason })
     try {
       return JobsFaceMessage.SucceededListJobs(decodeJobs(answer.body))
@@ -58,12 +62,10 @@ export const ListJobs = Command.make("jobs/ListJobs", { args: { bot: Schema.Stri
 
 export const SetJobEnabled = Command.make(
   "jobs/SetJobEnabled",
-  { args: { id: Schema.String, enabled: Schema.Boolean } },
-  ({ id, enabled }) =>
+  { args: { bot: Schema.String, id: Schema.String, enabled: Schema.Boolean } },
+  ({ bot, id, enabled }) =>
     Effect.promise(async () => {
-      const answer = await request("PATCH", `/api/chat/jobs/${encodeURIComponent(id)}`, {
-        enabled,
-      })
+      const answer = await request("PATCH", jobPath(bot, id), { enabled })
       if (!answer.ok) return JobsFaceMessage.FailedJob({ reason: answer.reason })
       try {
         return JobsFaceMessage.SucceededChangeJob(decodeJob(answer.body))
@@ -74,25 +76,31 @@ export const SetJobEnabled = Command.make(
 )
 
 /** Fires a job now, whatever its schedule says. */
-export const RunJob = Command.make("jobs/RunJob", { args: { id: Schema.String } }, ({ id }) =>
-  Effect.promise(async () => {
-    const answer = await request("POST", `/api/chat/jobs/${encodeURIComponent(id)}/run`)
-    if (!answer.ok) return JobsFaceMessage.FailedJob({ reason: answer.reason })
-    try {
-      return JobsFaceMessage.SucceededRunJob(decodeJob(answer.body))
-    } catch {
-      return JobsFaceMessage.FailedJob({ reason: nonsense })
-    }
-  }),
+export const RunJob = Command.make(
+  "jobs/RunJob",
+  { args: { bot: Schema.String, id: Schema.String } },
+  ({ bot, id }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", `${jobPath(bot, id)}/run`)
+      if (!answer.ok) return JobsFaceMessage.FailedJob({ reason: answer.reason })
+      try {
+        return JobsFaceMessage.SucceededRunJob(decodeJob(answer.body))
+      } catch {
+        return JobsFaceMessage.FailedJob({ reason: nonsense })
+      }
+    }),
 )
 
-export const DeleteJob = Command.make("jobs/DeleteJob", { args: { id: Schema.String } }, ({ id }) =>
-  Effect.promise(async () => {
-    const answer = await request("DELETE", `/api/chat/jobs/${encodeURIComponent(id)}`)
-    return answer.ok
-      ? JobsFaceMessage.SucceededDeleteJob({ id })
-      : JobsFaceMessage.FailedJob({ reason: answer.reason })
-  }),
+export const DeleteJob = Command.make(
+  "jobs/DeleteJob",
+  { args: { bot: Schema.String, id: Schema.String } },
+  ({ bot, id }) =>
+    Effect.promise(async () => {
+      const answer = await request("DELETE", jobPath(bot, id))
+      return answer.ok
+        ? JobsFaceMessage.SucceededDeleteJob({ id })
+        : JobsFaceMessage.FailedJob({ reason: answer.reason })
+    }),
 )
 
 /** How often the list is read again: a job's next run moves as it fires. */
@@ -123,7 +131,7 @@ const upsert = (jobs: ReadonlyArray<JobRow> | null, job: JobRow): ReadonlyArray<
       : [...jobs, job]
 
 const failedStatus = (status: string | undefined) =>
-  status !== undefined && (status.startsWith("failed") || status === "error")
+  status !== undefined && (status.startsWith("failed") || status === "timed_out")
 
 /** A job's last result, in words. */
 const resultOf = (status: string | undefined): string => {
@@ -132,10 +140,12 @@ const resultOf = (status: string | undefined): string => {
       return "Never run"
     case "dropped_offline":
       return "Dropped: the bot was away"
-    case "missed":
-      return "Missed"
-    case "delivered":
+    case "queued":
       return "Handed over"
+    case "running":
+      return "Running"
+    case "timed_out":
+      return "Timed out"
     default:
       return status
   }
@@ -163,12 +173,12 @@ export const JobsFace = Html.component({
     SucceededListJobs: ($, { jobs }) => $.evolve({ jobs, error: null }),
     FailedListJobs: ($, { reason }) => $.evolve({ error: reason }),
     ToggledEnabled: ($, { id, enabled }) =>
-      $.evolve({ error: null }).run(SetJobEnabled.make({ id, enabled })),
-    ClickedRun: ($, { id }) => $.evolve({ error: null }).run(RunJob.make({ id })),
+      $.evolve({ error: null }).run(SetJobEnabled.make({ bot: $.props.bot, id, enabled })),
+    ClickedRun: ($, { id }) => $.evolve({ error: null }).run(RunJob.make({ bot: $.props.bot, id })),
     ClickedDelete: ($, { id }) => $.evolve({ deleting: id }),
     ClickedKeep: ($) => $.evolve({ deleting: null }),
     ClickedConfirmDelete: ($, { id }) =>
-      $.evolve({ deleting: null, error: null }).run(DeleteJob.make({ id })),
+      $.evolve({ deleting: null, error: null }).run(DeleteJob.make({ bot: $.props.bot, id })),
     SucceededChangeJob: ($, { job }) => $.evolve({ jobs: (jobs) => upsert(jobs, job) }),
     SucceededRunJob: ($, { job }) =>
       $.evolve({ jobs: (jobs) => upsert(jobs, job) }).emit(
