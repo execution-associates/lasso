@@ -292,6 +292,10 @@ export const AgentSecret = Schema.Struct({
   served: Schema.Number,
   /** Why 1Password could not give it when lasso last asked. */
   problem: Schema.optionalKey(Schema.String),
+  /** Served from a linked vault: changed and removed there. */
+  linked: Schema.optionalKey(
+    Schema.Struct({ link: Schema.String, vault: Schema.String, item: Schema.String }),
+  ),
 })
 export type AgentSecret = typeof AgentSecret.Type
 export const AgentSecrets = Schema.Struct({ secrets: Schema.Array(AgentSecret) })
@@ -313,6 +317,50 @@ export const saveAgentSecret = (change: {
 /** `DELETE /api/secrets/:name` (remove_secret). */
 export const removeAgentSecret = (name: string) =>
   send(decodeAgentSecrets)("DELETE", `/api/secrets/${segment(name)}`)
+
+/** A vault lasso links (list_secret_links): served from, and kept in step with. */
+export const SecretLink = Schema.Struct({
+  id: Schema.String,
+  provider: Schema.String,
+  providerLabel: Schema.String,
+  vault: Schema.String,
+  vaultName: Schema.String,
+  item: Schema.optionalKey(Schema.String),
+  itemTitle: Schema.optionalKey(Schema.String),
+  mode: Schema.Literals(["keys", "logins"]),
+  prefix: Schema.optionalKey(Schema.String),
+  syncedAt: Schema.optionalKey(Schema.String),
+  problem: Schema.optionalKey(Schema.String),
+  items: Schema.Number,
+  served: Schema.Number,
+})
+export type SecretLink = typeof SecretLink.Type
+export const SecretLinks = Schema.Struct({
+  providers: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  links: Schema.Array(SecretLink),
+})
+export type SecretLinks = typeof SecretLinks.Type
+const decodeSecretLinks = Schema.decodeUnknownSync(SecretLinks)
+
+/** `GET /api/secrets/links` (list_secret_links). */
+export const loadSecretLinks = () => send(decodeSecretLinks)("GET", "/api/secrets/links")
+
+/** `POST /api/secrets/links` (link_vault). */
+export const linkVault = (given: {
+  readonly provider: string
+  readonly vault: string
+  readonly item?: string
+  readonly mode: "keys" | "logins"
+  readonly prefix?: string
+}) => send(() => undefined)("POST", "/api/secrets/links", given)
+
+/** `DELETE /api/secrets/links/:id` (unlink_vault). */
+export const unlinkVault = (id: string) =>
+  send(() => undefined)("DELETE", `/api/secrets/links/${segment(id)}`)
+
+/** `POST /api/secrets/links/sync` (sync_secret_links). */
+export const syncSecretLinks = (id?: string) =>
+  send(() => undefined)("POST", "/api/secrets/links/sync", id === undefined ? {} : { id })
 
 // ---------------------------------------------------------------- server
 

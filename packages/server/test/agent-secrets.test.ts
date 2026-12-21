@@ -145,8 +145,15 @@ test("the actions never answer a value unasked, and change only locally", async 
     "search_secrets",
     "read_secret",
     "unmask_secret",
+    "read_login",
+    "list_secret_links",
+    "list_link_vaults",
+    "sync_secret_links",
   ])
   expect(refusedRoute("access", "PUT", "/api/secrets", actions)).toBe("set_secret")
+  // Linking and unlinking a vault decide what every session is served: local only.
+  expect(refusedRoute("access", "POST", "/api/secrets/links", actions)).toBe("link_vault")
+  expect(refusedRoute("access", "DELETE", "/api/secrets/links/l1", actions)).toBe("unlink_vault")
   expect(refusedRoute("access", "DELETE", "/api//secrets/K", actions)).toBe("remove_secret")
   expect(refusedRoute("local", "PUT", "/api/secrets", actions)).toBeUndefined()
   expect(notActions.some((one) => one.path === "secrets/values")).toBe(true)
