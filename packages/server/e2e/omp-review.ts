@@ -2,6 +2,11 @@
 // open while the terminal waits for a decision, with no extension to answer it.
 import { closeSync, copyFileSync, mkdirSync, openSync, writeFileSync } from "node:fs"
 
+if (process.argv[2] === "models") {
+  console.log(JSON.stringify({ models: [{ selector: "example/fast", contextWindow: 272_000 }] }))
+  process.exit(0)
+}
+
 writeFileSync("/proc/self/comm", "omp")
 const bucket = process.cwd().replaceAll("/", "-")
 const root = `${process.env.HOME}/.omp/agent/sessions/${bucket}/review`
@@ -15,7 +20,17 @@ const message = (role: string, text: string) =>
     type: "message",
     id: role,
     timestamp: new Date(),
-    message: { role, content: [{ type: "text", text }] },
+    message: {
+      role,
+      content: [{ type: "text", text }],
+      ...(role === "assistant"
+        ? {
+            provider: "example",
+            model: "fast",
+            usage: { input: 900, cacheRead: 249_000, cacheWrite: 0, output: 100 },
+          }
+        : {}),
+    },
   }) + "\n"
 writeFileSync(fd, header() + message("user", "Plan the crossing"))
 writeFileSync(
