@@ -39,7 +39,7 @@ export const ompPlanningScript = `
   root=\${1%.jsonl}
   header=$(awk '/^\\{"type":"session"/ { print }
     /^\\{"type":"message"/ { exit }
-    /^\\{"type":"mode_change"/ { if (/\"approvedPlanFilePath\"/) print; exit }' "$1")
+    /^\\{"type":"mode_change"/ { if (/"approvedPlanFilePath"/) print; exit }' "$1")
   name=$(printf '%s\\n' "$header" | sed -n 's|.*"approvedPlanFilePath":"local://\\([a-zA-Z0-9_.-]*\\.md\\)".*|\\1|p')
   [ -n "$name" ] && [ -f "$root/local/$name" ] || exit 0
   for plan in "\${root%/*}"/*/local/"$name"; do
