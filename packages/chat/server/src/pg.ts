@@ -102,8 +102,11 @@ export const isConflict = (err: unknown): boolean => {
   return typeof code === "string" && CONFLICT.has(code)
 }
 
-/** How many times a transaction Postgres refused is run, in all. */
-const ATTEMPTS = 8
+/**
+ * How many times a transaction Postgres refused is run, in all. A crowd on
+ * one row clears one transaction a round, so a slow machine needs the tail.
+ */
+const ATTEMPTS = 12
 
 /**
  * A Db on a pool of connections to a Postgres server. Transactions are
