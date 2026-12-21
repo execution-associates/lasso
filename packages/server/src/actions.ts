@@ -93,6 +93,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   },
   { path: "themes/stream", why: "the themes folder, live, for the theme editor" },
   { path: "file/raw", why: "a file's bytes for the viewer, with Range" },
+  {
+    path: "jobs/:name/ui",
+    why: "a job's HTML UI as a document for its UI tab's sandboxed frame (jobs/ui.ts), not JSON",
+  },
   { path: "chat/stream", why: "chat's live stream of events" },
   {
     path: "agent-asks",

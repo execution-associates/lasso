@@ -3,6 +3,7 @@
 // run runs the revision it started on, its packages pinned by that
 // revision's bun.lock (build.ts), so editing a job never changes a run that
 // is going.
+import { checkJobUi, type JobUi } from "@lasso/protocol"
 import { Schema } from "effect"
 import { envNameRule } from "../fnox.ts"
 import { shapeOf } from "./shape.ts"
@@ -36,8 +37,10 @@ export const JobSpec = S.Struct({
   /** npm packages it imports, by name: a version or range ("^3.23"), pinned at save. */
   dependencies: optional(S.Record(S.String, S.String)),
   settings: optional(JobSettings),
+  /** Its own UI tab: a json-render spec or an HTML document (@lasso/protocol's jobui.ts). */
+  ui: optional(S.Unknown),
 })
-export type JobSpec = typeof JobSpec.Type
+export type JobSpec = Omit<typeof JobSpec.Type, "ui"> & { readonly ui?: JobUi }
 
 export const ScheduleConfig = S.Union([
   S.Struct({ cron: S.String, time_zone: S.String }),
@@ -98,6 +101,10 @@ export function checkSpec(spec: JobSpec): JobSpec {
   const retries = spec.settings?.retries
   if (retries !== undefined && !(Number.isInteger(retries) && retries >= 0 && retries <= 10)) {
     throw new SpecError("retries is a whole number, 0 to 10")
+  }
+  if (spec.ui !== undefined) {
+    const problem = checkJobUi(spec.ui)
+    if (problem) throw new SpecError(`ui: ${problem}`)
   }
   const backoff = spec.settings?.retry_backoff_seconds
   if (backoff !== undefined && !(backoff >= 0 && backoff <= 86400)) {

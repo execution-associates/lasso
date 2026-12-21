@@ -16,6 +16,7 @@
     "@codemirror/view": "6.44.3",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
     "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0",
+    "@json-render/core": "0.24.0",
     "@lasso/docs": "workspace:*",
     "@lasso/protocol": "workspace:*",
     "@lezer/highlight": "1.2.5",
@@ -41,7 +42,8 @@
     "react-dom": "19.3.1",
     "thinking-orbs": "0.3.2",
     "y-protocols": "1.0.7",
-    "yjs": "13.6.33"
+    "yjs": "13.6.33",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@effect/vitest": "^4.1.7",

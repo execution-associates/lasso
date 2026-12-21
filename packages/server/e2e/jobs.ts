@@ -367,4 +367,109 @@ async function restartKeepsRuns(s: System) {
   await Bun.sleep(8000)
   const after = (await s.tool<{ runs: Run[] }>("list_runs", { job: "doomed" })).runs
   assert.equal(after.length, 1)
+
+  await jobUi(s)
+}
+
+const greeter = `import { job } from "lasso/jobs"
+
+export default job({
+  async run({ input }) {
+    const { name } = (input ?? {}) as { name?: string }
+    return { greeting: "Hello " + (name ?? "nobody") }
+  },
+})
+`
+
+// A job's own UI: a json-render spec, made over MCP, drawn in its UI tab, its
+// form's state the run's input and the run's output back in the tab; then an
+// HTML document in its sandboxed frame, running the job through window.lasso.job.
+async function jobUi(s: System) {
+  const { base, page } = s
+  const captures = join(import.meta.dir, "../../../.dev/e2e")
+  await page.setViewport({ width: 1280, height: 900 })
+  const spec = {
+    root: "main",
+    state: { form: { name: "Ada" } },
+    elements: {
+      main: { type: "Stack", props: {}, children: ["name", "go", "greeting"] },
+      name: { type: "Input", props: { label: "Name", value: { $bindState: "/form/name" } } },
+      go: {
+        type: "Button",
+        props: { label: "Greet" },
+        on: { press: { action: "run", params: { input: { $state: "/form" } } } },
+      },
+      greeting: {
+        type: "Stat",
+        props: { label: "Greeting", value: { $state: "/output/greeting" } },
+        visible: { $state: "/output" },
+      },
+    },
+  }
+  await assert.rejects(
+    s.tool("create_job", {
+      name: "greeter",
+      code: greeter,
+      ui: {
+        spec: { ...spec, elements: { ...spec.elements, main: { type: "Carousel", props: {} } } },
+      },
+    }),
+    /Carousel.*is no component/,
+  )
+  await s.tool("create_job", { name: "greeter", code: greeter, ui: { spec } })
+  await page.goto(`${base}/jobs/greeter/ui`)
+  const field = 'input[aria-label="Name"]'
+  await page.waitForSelector(field)
+  await page.click(field, { count: 3 })
+  await page.type(field, "Grace")
+  await page.click(".job-ui-button")
+  const { runs } = await s.until(async () => {
+    const got = await s.tool<{ runs: Run[] }>("list_runs", { job: "greeter" })
+    return got.runs[0]?.status === "succeeded" ? got : undefined
+  }, "the UI's run")
+  const ran = await s.tool<{ input: unknown }>("get_run", { run: runs[0]!.id })
+  assert.deepEqual(ran.input, { name: "Grace" })
+  await page.waitForFunction(
+    () => document.querySelector(".job-ui-stat")?.textContent?.includes("Hello Grace"),
+    { timeout: 15_000 },
+  )
+  await page.screenshot({ path: `${captures}/job-ui.png` })
+  // The Code tab has the UI beside the script, in its own editor.
+  await page.goto(`${base}/jobs/greeter/code`)
+  await page.waitForSelector(".code-files button")
+  await page.$$eval(".code-files button", (buttons) =>
+    (buttons as HTMLElement[]).find((one) => one.textContent === "UI")!.click(),
+  )
+  await page.waitForFunction(() =>
+    document.querySelector(".job-ui-editor .cm-content")?.textContent?.includes('"Greet"'),
+  )
+
+  const html = `<!doctype html><title>Greeter</title>
+<button id="go">Greet from HTML</button><output id="out"></output>
+<script>
+  lasso.job.on((data) => { document.getElementById("out").textContent = data.output?.greeting ?? "" })
+  document.getElementById("go").onclick = () => lasso.job.run({ name: "HTML" })
+</script>`
+  await s.tool("update_job", { job: "greeter", ui: { html } })
+  await page.goto(`${base}/jobs/greeter/ui`)
+  const frame = await s.until(async () => {
+    const one = page.frames().find((f) => f.url().includes("/api/jobs/greeter/ui"))
+    return one && (await one.$("#go")) ? one : undefined
+  }, "the UI's frame")
+  // Sandboxed: an opaque origin, so lasso's API is out of its reach.
+  assert.equal(await frame.evaluate(() => window.origin), "null")
+  await frame.waitForFunction(() => document.getElementById("out")?.textContent === "Hello Grace")
+  await frame.click("#go")
+  await s.until(async () => {
+    const got = await s.tool<{ runs: Run[] }>("list_runs", { job: "greeter" })
+    return got.runs.length === 2 && got.runs[0]!.status === "succeeded" ? got : undefined
+  }, "the frame's run")
+  await frame.waitForFunction(() => document.getElementById("out")?.textContent === "Hello HTML", {
+    timeout: 15_000,
+  })
+  const removed = await s.tool<{ job: { spec: { ui?: unknown } } }>("update_job", {
+    job: "greeter",
+    ui: null,
+  })
+  assert.equal(removed.job.spec.ui, undefined)
 }

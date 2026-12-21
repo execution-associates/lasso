@@ -34,6 +34,7 @@ import { JobClock, serveBotJobHook, serveJobHook } from "./jobs/clock.ts"
 import { BotJobs } from "./jobs/bot-jobs.ts"
 import { JobRunner } from "./jobs/runner.ts"
 import { JobStore } from "./jobs/store.ts"
+import { serveJobUi } from "./jobs/ui.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskEventLog } from "./ask-event-log.ts"
@@ -2087,6 +2088,9 @@ function routesFor(role: Role) {
     route("/api/paste-file", ({ request, url }) => servePasteFile(request, url, { call })),
     route("/api/paste-file/*", ({ request, url }) => pasteUploads.serve(request, url)),
     route("/api/file/raw", ({ request, url }) => serveFileRaw(request, url, call)),
+    route("/api/jobs/:name/ui", ({ request }, { name }) =>
+      serveJobUi(request, jobStore, name ?? ""),
+    ),
     route("/api/pages", api),
     route("/api/pages/*", ({ request, caller }) =>
       pageRoute(
