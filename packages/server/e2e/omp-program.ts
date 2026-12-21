@@ -135,7 +135,7 @@ async function turn(text: string) {
   const content = tag[2]!
   if (attrs.event === "job") {
     // A job's run reports to its owner, as a bot's run does.
-    const reported = await client.callTool({
+    const reported = await client.call("tools/call", {
       name: "reply",
       arguments: {
         reply_token: attrs.reply_token,
