@@ -100,13 +100,14 @@ export const inputOf = (
  * a step is its name; the others are prefixed with what they are.
  */
 export const keyOfShape = (one: ShapeStep): string =>
-  one.kind === "step"
+  one.step ??
+  (one.kind === "step"
     ? one.name
     : one.kind === "waitFor"
       ? `waitFor ${one.name}`
       : one.kind === "map"
         ? `run ${one.name}`
-        : `${one.kind} ${one.name}`
+        : `${one.kind} ${one.name}`)
 
 /** A step's label: what it is, in a word, when it is not a plain step. */
 export const kindWord = (kind: string): string =>
@@ -123,10 +124,8 @@ export const kindWord = (kind: string): string =>
   })[kind] ?? kind
 
 /** A node of a job's shape: what the script names, and how it went in the run drawn. */
-export interface ShapeNode {
+export interface ShapeNode extends ShapeStep {
   readonly key: string
-  readonly kind: string
-  readonly name: string
   readonly status: string | null
   readonly took: number | null
   readonly tries: number
@@ -154,6 +153,21 @@ export const shapeColumns = (
   steps: ReadonlyArray<StepRow>,
 ): ReadonlyArray<ReadonlyArray<ShapeNode>> => {
   const tries = lastTries(steps)
+  // The script owns the topology. Never infer a path from checkpoint order,
+  // or attach a result merely because an untracked stage shares a name.
+  if (shape[0]?.kind === "stage")
+    return shape.map((stage) => {
+      const row = stage.step ? tries.get(stage.step) : undefined
+      return [
+        {
+          ...stage,
+          key: stage.step ?? stage.name,
+          status: row?.status ?? null,
+          took: row && row.ended_at !== null ? row.ended_at - row.started_at : null,
+          tries: row?.tries ?? 0,
+        },
+      ]
+    })
   const seen = new Set<string>()
   const nodes: Array<ShapeNode & { from: number | null; to: number | null }> = []
   for (const one of shape) {
@@ -163,8 +177,7 @@ export const shapeColumns = (
     const row = tries.get(key)
     nodes.push({
       key,
-      kind: one.kind,
-      name: one.name,
+      ...one,
       status: row?.status ?? null,
       took: row && row.ended_at !== null ? row.ended_at - row.started_at : null,
       tries: row?.tries ?? 0,

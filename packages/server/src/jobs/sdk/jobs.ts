@@ -22,7 +22,25 @@
 
 type Duration = number | `${number}${"ms" | "s" | "m" | "h" | "d"}`
 
-export interface StepOptions {
+/**
+ * Optional named export in main.ts: `export const workflow = [...] satisfies Workflow`.
+ * Diagram only. Order is top to bottom. Omit next to continue, use {} to stop,
+ * or map short branch labels to stage IDs (including earlier IDs for loops).
+ * Only step links to an existing replay key; it never creates a checkpoint.
+ */
+export type Workflow = ReadonlyArray<{
+  readonly id: string
+  readonly description: string
+  readonly step?: string
+  readonly next?: string | Readonly<Record<string, string>>
+}>
+
+interface NodeOptions {
+  /** A short literal phrase shown in Shape. Never changes the step's replay key. */
+  readonly description?: string
+}
+
+export interface StepOptions extends NodeOptions {
   /** Tries after the first when fn throws, 0 to 10. */
   readonly retries?: number
   /** Seconds before the first retry, doubled each time after; 5 by default. */
@@ -54,27 +72,29 @@ export interface Context<I = unknown> {
   step<T>(name: string, fn: () => T | Promise<T>): Promise<T>
   step<T>(name: string, options: StepOptions, fn: () => T | Promise<T>): Promise<T>
   /** Waits, the script stopped meanwhile: "30s", "2h", "1d" or milliseconds. */
-  sleep(duration: Duration): Promise<void>
+  sleep(duration: Duration, options?: NodeOptions): Promise<void>
   /** Waits for send_run_event with this topic; undefined when timeout comes first. */
   waitFor<T = unknown>(
     topic: string,
-    options: { readonly timeout: Duration },
+    options: NodeOptions & { readonly timeout: Duration },
   ): Promise<T | undefined>
   /** A message in a bot's chat, sent once. */
-  bot(name: string, text: string): Promise<void>
+  bot(name: string, text: string, options?: NodeOptions): Promise<void>
   /** Starts a lasso agent with a prompt, in a repo (list_repos) or "scratch". */
-  agent(options: {
-    readonly repo: string
-    readonly prompt: string
-    readonly title?: string
-  }): Promise<Agent>
+  agent(
+    options: NodeOptions & {
+      readonly repo: string
+      readonly prompt: string
+      readonly title?: string
+    },
+  ): Promise<Agent>
   /** Runs another job and waits for it to end. */
-  run<T = unknown>(job: string, input?: unknown): Promise<RunResult<T>>
+  run<T = unknown>(job: string, input?: unknown, options?: NodeOptions): Promise<RunResult<T>>
   /** Runs another job once per item, `concurrency` at a time (4), and waits for all. */
   map<T = unknown>(
     job: string,
     items: ReadonlyArray<unknown>,
-    options?: { readonly concurrency?: number },
+    options?: NodeOptions & { readonly concurrency?: number },
   ): Promise<ReadonlyArray<RunResult<T>>>
   /** A line in the run's log; console.log does the same. */
   log(...values: ReadonlyArray<unknown>): void
@@ -267,7 +287,12 @@ export async function __start(definition: JobDefinition): Promise<never> {
     agent: async (options) => {
       const key = keyOf(`agent ${options.title ?? options.repo}`)
       const made = await keyed(key, {}, () =>
-        call<{ address: string }>("agent", { ...options, key }),
+        call<{ address: string }>("agent", {
+          repo: options.repo,
+          prompt: options.prompt,
+          title: options.title,
+          key,
+        }),
       )
       return {
         address: made.address,

@@ -61,7 +61,17 @@ export default job({
 const code = `import { job } from "lasso/jobs"
 
 export default job({
-  async run() {
+  async run({ step }) {
+    await step("window", { description: "Read the indoor temperature from the upstairs thermostat and record its timestamp" }, () => 72.08)
+    await Promise.all([
+      step("indoor", () => Bun.sleep(150)),
+      step("outdoor", () => Bun.sleep(150)),
+    ])
+    await Promise.all([
+      step("daily mean", () => Bun.sleep(150)),
+      step("weekly mean", () => Bun.sleep(150)),
+    ])
+    await step("report", { description: "Publish the readings" }, () => true)
     console.log("2026-12-19T04:39:58Z indoor=72.08F")
     console.error("TypeError: failed to fetch")
     console.log("\\x1b[32mpassed\\x1b[0m")
@@ -79,6 +89,26 @@ export async function run(s: System) {
     await page.$eval(".job-description p", (p) => (p as HTMLElement).innerText),
     description,
   )
+  await page.waitForFunction(
+    () => document.querySelectorAll(".job-shape .react-flow__edge-path").length === 5,
+  )
+  const positions = () =>
+    page.$$eval(".job-node", (nodes) =>
+      nodes.map((node) => {
+        const { x, y, bottom, width } = node.getBoundingClientRect()
+        return { x, y, bottom, width, text: (node as HTMLElement).innerText }
+      }),
+    )
+  const script = await positions()
+  assert.match(script[0]!.text, /record its timestamp/)
+  assert.doesNotMatch(script[0]!.text, /window/)
+  assert.ok(script.every((node, i) => !i || node.y > script[i - 1]!.bottom))
+  await page.click(".job-shape .react-flow__controls-zoomout")
+  await page.waitForFunction(
+    (width) => document.querySelector(".job-node")!.getBoundingClientRect().width < width,
+    {},
+    script[0]!.width,
+  )
   await page.click(".job-description a")
   const field = 'textarea[aria-label="Description"]'
   await page.waitForSelector(field)
@@ -89,7 +119,54 @@ export async function run(s: System) {
     return got.status === "succeeded" || got.status === "failed" ? got : undefined
   }, "the run to end")
   assert.equal(ended.status, "succeeded")
+  await page.goto(`${base}/jobs/coloured%20log`)
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.job-node[data-status="succeeded"]').length === 6 &&
+      document.querySelectorAll(".job-shape .react-flow__edge-path").length === 8,
+  )
+  const ran = await positions()
+  assert.equal(ran[1]!.y, ran[2]!.y)
+  assert.ok(ran[1]!.x + ran[1]!.width < ran[2]!.x)
+  assert.ok(ran[0]!.bottom < ran[1]!.y && ran[2]!.bottom < ran[3]!.y)
+  assert.equal(ran[3]!.y, ran[4]!.y)
+  assert.ok(ran[4]!.bottom < ran[5]!.y)
+  assert.match(ran[5]!.text, /Publish the readings.*succeeded · \d+ms/s)
+  const recorded = await s.tool<{ steps: Array<{ step: string }> }>("get_run", { run: run.id })
+  assert.ok(recorded.steps.some((step) => step.step === "window"))
+  const captures = join(import.meta.dir, "../../../.dev/e2e")
+  await page.screenshot({ path: `${captures}/job-shape.png` })
+  const viewport = page.viewport()!
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
+  await page.waitForFunction(() => matchMedia("(prefers-color-scheme: dark)").matches)
+  assert.equal(await page.$(".job-shape .react-flow__attribution"), null)
+  assert.equal(
+    await page.$eval(
+      ".job-shape .react-flow",
+      (canvas) => getComputedStyle(canvas).backgroundColor,
+    ),
+    "rgba(0, 0, 0, 0)",
+  )
+  await page.setViewport({ width: 390, height: 844 })
+  await page.waitForFunction(() => {
+    const panel = document.querySelector(".job-shape")!.getBoundingClientRect()
+    return (
+      panel.width <= 390 &&
+      [...document.querySelectorAll(".job-node")].every((node) => {
+        const box = node.getBoundingClientRect()
+        return (
+          box.left >= panel.left && box.right <= panel.right && node.scrollWidth <= node.clientWidth
+        )
+      })
+    )
+  })
+  await page.screenshot({ path: `${captures}/job-shape-mobile.png` })
+  await page.setViewport(viewport)
+  await page.emulateMediaFeatures([])
   await page.goto(`${base}/runs/${run.id}`)
+  await page.waitForFunction(() =>
+    document.querySelector(".run-timeline")?.textContent?.includes("Publish the readings"),
+  )
   const log = ".run-log .run-pre"
   await page.waitForSelector(`${log} span`)
   const shown = await page.$eval(log, (pre) => ({
@@ -105,6 +182,55 @@ export async function run(s: System) {
   assert.match(kind("72.08F"), /text-ansi-yellow/)
   assert.match(kind("TypeError"), /text-ansi-red/)
   assert.match(kind("passed"), /text-ansi-green/)
+
+  const loop = `import { job, type Workflow } from "lasso/jobs"
+    export const workflow = [
+      {id:"window", description:"Read pending notes", next:{"Ready":"send","Empty":"record"}},
+      {id:"send", description:"Deliver a batch", next:{"More":"window","Done":"record"}},
+      {id:"record", description:"Record delivery totals", step:"window"}
+    ] satisfies Workflow
+    export default job({ async run({ step }) {
+      const notes = ["one", "two"]
+      let sent = 0
+      while (notes.length) { notes.shift(); sent++ }
+      return step("window", () => sent)
+    } })`
+  await s.tool("create_job", { name: "batch", code: loop })
+  await page.goto(`${base}/jobs/batch`)
+  await page.waitForFunction(
+    () => document.querySelectorAll(".job-shape .react-flow__edge-path").length === 4,
+  )
+  const { run: batch } = await s.tool<{ run: Run }>("run_job", { job: "batch" })
+  const result = await s.until(async () => {
+    const data = await s.tool<{ run: Run; steps: Array<{ step: string }>; output: number }>(
+      "get_run",
+      { run: batch.id },
+    )
+    return data.run.status === "succeeded" ? data : undefined
+  }, "batch completion")
+  assert.equal(result.output, 2)
+  assert.deepEqual(
+    result.steps.map((row) => row.step),
+    ["window"],
+  )
+  await page.reload()
+  await page.waitForSelector('.job-node[data-status="succeeded"]')
+  await page.waitForFunction(() =>
+    document.querySelector(".job-shape")?.textContent?.includes("More"),
+  )
+  const stages = await positions()
+  assert.deepEqual(
+    stages.slice(0, 2).map(({ text }) => text),
+    ["Read pending notes", "Deliver a batch"],
+  )
+  assert.match(stages[2]!.text, /Record delivery totals.*succeeded/s)
+  await page.screenshot({ path: `${captures}/job-workflow.png` })
+  await page.setViewport({ width: 390, height: 844 })
+  await page.waitForFunction(
+    () => document.querySelector(".job-node")!.getBoundingClientRect().width < 300,
+  )
+  await page.screenshot({ path: `${captures}/job-workflow-mobile.png` })
+  await page.setViewport(viewport)
 
   await restartKeepsRuns(s)
 }

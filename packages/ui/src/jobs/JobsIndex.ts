@@ -123,7 +123,7 @@ export const JobsIndex = Html.component({
                 ? job.description
                 : steps === 0
                   ? "No steps named yet"
-                  : (job.shape ?? []).map((one) => one.name).join(" → "),
+                  : (job.shape ?? []).map((one) => one.description ?? one.name).join(" → "),
             ),
           h.div.class("flex min-w-0 flex-col gap-1 text-12 text-ink").children(
             job.triggers.length === 0

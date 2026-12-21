@@ -1,0 +1,43 @@
+.job-shape .react-flow {
+  --xy-node-border: none;
+  --xy-node-border-selected: none;
+  --xy-edge-stroke: var(--muted);
+  --xy-edge-stroke-width: 1.5;
+  --xy-background-color: transparent;
+  color-scheme: inherit;
+  color: var(--muted);
+}
+.job-shape .react-flow__handle {
+  opacity: 0;
+}
+.job-shape .react-flow__node:focus-visible .job-node {
+  outline: 2px solid var(--peach);
+}
+.job-node[data-status="succeeded"] {
+  border-color: var(--good);
+}
+.job-node[data-status="failed"] {
+  border-color: var(--coral);
+}
+.job-node:is([data-status="waiting"], [data-status="running"]) {
+  border-color: var(--warn);
+}
+.job-shape .react-flow__controls-button {
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+}
+.job-shape .react-flow__controls-button + button {
+  border-left: 1px solid var(--faint);
+}
+.job-shape .react-flow__controls-button:enabled:hover {
+  background: var(--hover);
+  color: var(--white);
+}
+.job-shape .react-flow__controls-button:focus-visible {
+  outline: 2px solid var(--peach);
+  outline-offset: -2px;
+}
+.job-shape .react-flow__controls-button:disabled {
+  opacity: 0.5;
+}
