@@ -104,6 +104,8 @@ export function openFileStream(request: Request, files: Files, messages: PageMes
           request.signal.removeEventListener("abort", stop)
         }
         request.signal.addEventListener("abort", stop)
+        // Flush the response now, even if no agent opens anything before the first beat.
+        send(": ready\n\n")
       },
       cancel() {
         stop()

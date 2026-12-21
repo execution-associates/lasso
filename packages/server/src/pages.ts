@@ -329,7 +329,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("a folder page needs an index.html")
         const source = link ? { url: link } : { path: full }
         let id = base
-        const revoke = await deps.store.tx(async () => {
+        const { revoke, openedAt } = await deps.store.tx(async () => {
           let takeover = false
           if (owner.identity) {
             id = await ownedId(owner, base)
@@ -397,7 +397,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
               : undefined
           const folder = detected ?? !!site?.folder
           const same = site && !!site.folder === folder
-          await keepOpenedPage(
+          const openedAt = await keepOpenedPage(
             deps.store,
             owner.page,
             id,
@@ -416,7 +416,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
             deps.events?.forget.bind(deps.events),
             owner.title,
           )
-          return !same || !folder
+          return { revoke: !same || !folder, openedAt }
         })
         if (revoke) (await pageTokens(deps.store)).revoke(owner.page, id)
         // A share the person made while this agent was gone comes back to it.
@@ -426,7 +426,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           host,
           line: null,
           terminal: owner.address,
-          page: { id, title: name, ...(link ? { url: link } : {}) },
+          page: { id, title: name, openedAt, ...(link ? { url: link } : {}) },
         })
         return { ...source, page: owner.page, tab: `p:${id}`, shown }
       },
@@ -545,7 +545,23 @@ export async function servePage(
       asset.nonce !== (opened.nonce ?? ""))
   )
     return missing()
-  if (!asset && new URL(request.url).pathname.split("/").length !== 5) return missing()
+  const { pathname } = new URL(request.url)
+  if (!asset && pathname.split("/").length !== 5) return missing()
+  // A folder opened in a tab of its own (the Library's link, once its agent
+  // has ended) goes on to its token, so its index's relative assets load.
+  if (
+    opened.folder &&
+    !asset &&
+    request.method === "GET" &&
+    request.headers.get("sec-fetch-dest") === "document"
+  )
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `${pathname}/~${tokens.mint(page, id, opened.nonce)}/index.html`,
+        "Cache-Control": "no-store",
+      },
+    })
   const host = opened.host ?? null
   const path = opened.folder
     ? posix.join(opened.path, asset?.relative ?? "index.html")

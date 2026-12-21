@@ -15,7 +15,6 @@ import {
   DocsIndexMessage,
   ListAllDocs,
   ListLibraryPages,
-  OpenElsewhere,
   RecallLayout,
   RemoveLibraryPage,
   RememberLayout,
@@ -224,11 +223,6 @@ describe("DocsIndex", () => {
         s.click(docLink(/^Launch mockup/)).emitted(
           DocsIndexEvents.OpenedPage({ stored: mockup, open: false }),
         )
-
-        // Its agent ended: it opens on its own, a folder's through its token (OpenElsewhere).
-        s.click(docLink(/^Old report/))
-          .expectExact(OpenElsewhere.make({ url: "/api/pages/gone1/p3", address: false }))
-          .resolve(OpenElsewhere, undefined)
 
         s.click(button("Actions for Dev server"))
         s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "remove" }))

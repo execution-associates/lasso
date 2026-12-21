@@ -188,7 +188,16 @@ export function libraryActions(
           id,
         )
         if (!row) throw new ActionError("no such page in the Library", 404)
-        await keepOpenedPage(store, page, id, kept(row), forget)
+        // A reopen is not a new open: it keeps the time its agent opened it, in
+        // its pane and the Library, so no other lasso takes it for an open it
+        // missed (App.ts, catchUpPages) and moves its pane over it.
+        await keepOpenedPage(
+          store,
+          page,
+          id,
+          { ...kept(row), openedAt: Number(row.opened_at) },
+          forget,
+        )
         return { reopened: true, tab: `p:${id}` }
       },
     }),
