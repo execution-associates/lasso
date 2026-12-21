@@ -905,8 +905,8 @@ const ProgressDock = (
 
 /**
  * The session as turns, as orca's native chat draws it: each turn headed by
- * what the person asked, its work folded into one line (open while it
- * runs), and its answer in full under it, the files it changed after.
+ * what the person asked, its work folded into one line even while it runs,
+ * and its answer in full under it, the files it changed after.
  */
 const Stream = (
   h: Html.H<AppMessage>,
@@ -1283,12 +1283,7 @@ export const LastPromptSeen = Mount.makeStream("ChatLastPromptSeen", {}, (node: 
   ),
 )
 
-/**
- * A turn's work: one line saying how long and what, over the work itself,
- * shown. What the agent wrote between its tool calls reads in full, as the
- * terminal shows it; its tool calls fold into one line per run. The line
- * folds the whole of it away for a reader who wants it gone.
- */
+/** A turn's duration and activity, opening on demand to show narration and tool runs. */
 const Work = (
   h: Html.H<AppMessage>,
   model: AppModel,
@@ -1298,7 +1293,7 @@ const Work = (
   partial = false,
 ) => {
   const key = `${id}:work${turn.index}`
-  const open = model.chatOpen[key] !== true
+  const open = model.chatOpen[key] === true
   return h.div
     .key(key)
     .class("chat-work min-w-0", open && "chat-work-open", live && "chat-work-live")
