@@ -5,6 +5,7 @@
 // is going.
 import { Schema } from "effect"
 import { envNameRule } from "../fnox.ts"
+import { shapeOf } from "./shape.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -68,6 +69,10 @@ const packageVersion = /^[A-Za-z0-9^~<>=*.+|\- :/@#]{1,100}$/
 export function checkSpec(spec: JobSpec): JobSpec {
   if (spec.code.trim() === "") throw new SpecError("a job needs its script")
   if (spec.code.length > 512 * 1024) throw new SpecError("a script is at most 512 KB")
+  if (spec.code.includes("workflow"))
+    shapeOf(spec.code, (message) => {
+      throw new SpecError(message)
+    })
   for (const [name, version] of Object.entries(spec.dependencies ?? {})) {
     if (!packageName.test(name) || name === "lasso") {
       throw new SpecError(`${JSON.stringify(name)} is no package lasso installs`)
@@ -102,28 +107,21 @@ export function retryDelaySeconds(settings: JobSettings, attempt: number): numbe
 
 export const secretsOf = (spec: JobSpec): ReadonlyArray<string> => spec.settings?.secrets ?? []
 
-/**
- * The steps a script names, in the order they are written: every `step`,
- * `sleep`, `waitFor`, `bot`, `agent`, `run` and `map` call with a literal
- * first argument. It is the job's shape before it has run; a run's own steps
- * (their times overlapping, for those awaited together) are what happened.
- */
-export function shapeOf(code: string): ReadonlyArray<{ kind: string; name: string }> {
-  const out: Array<{ kind: string; name: string }> = []
-  const call = /\b(step|sleep|waitFor|bot|agent|run|map)\(\s*(["'`])([^"'`\n]{1,120})\2/g
-  // Comments say nothing of the shape.
-  const bare = code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1")
-  for (const found of bare.matchAll(call)) out.push({ kind: found[1]!, name: found[3]! })
-  return out
-}
+const scanner = new Bun.Transpiler({ loader: "ts" })
 
-/** The packages a script imports that are not Bun's or Node's own, nor lasso's. */
+/** Ask Bun which modules the script loads. Diagram labels aren't imports. */
 export function importsOf(code: string): ReadonlyArray<string> {
   const names = new Set<string>()
-  const from =
-    /(?:import|export)[^"'`;]*?from\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)|import\s*["']([^"']+)["']/g
-  for (const found of code.matchAll(from)) {
-    const spec = found[1] ?? found[2] ?? found[3] ?? ""
+  let imports
+  try {
+    imports = scanner.scanImports(code)
+  } catch (error) {
+    // Invalid drafts still open in the editor; build.ts reports the syntax error.
+    if (error instanceof BuildMessage || error instanceof AggregateError) return []
+    throw error
+  }
+  for (const { path: spec, kind } of imports) {
+    if (kind !== "import-statement" && kind !== "dynamic-import") continue
     if (/^(\.|\/|node:|bun(:|$))/.test(spec)) continue
     const parts = spec.split("/")
     const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!
@@ -137,7 +135,7 @@ export const starterScript = `import { job } from "lasso/jobs"
 
 export default job({
   async run({ input, step, log }) {
-    const now = await step("hello", () => new Date().toISOString())
+    const now = await step("hello", { description: "Record the current time" }, () => new Date().toISOString())
     log("hello at", now, "with", input)
   },
 })
