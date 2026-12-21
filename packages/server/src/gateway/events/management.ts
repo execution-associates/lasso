@@ -1,6 +1,7 @@
 import { Schema as S } from "effect"
 import { action, ActionError, type LassoAction } from "../../actions.ts"
 import { BotToolTokens } from "../../bot-tools.ts"
+import { writeSecret } from "../../secrets.ts"
 import { gatewayContext } from "../http.ts"
 import { RpcError } from "../protocol.ts"
 import { type Caller, NeedsAuth, owner } from "../registry.ts"
@@ -8,13 +9,15 @@ import { offers, resolveOffer } from "./catalog.ts"
 import {
   aggregate,
   hash,
+  nonce,
+  secretKey,
   subject,
   type Item,
   type Runtime,
   type Subscription,
   type Target,
 } from "./model.ts"
-import { authorized, catalogAccess, permitted, sourceGeneration } from "./policy.ts"
+import { authorized, catalogAccess, permitted, policy, sourceGeneration } from "./policy.ts"
 import { validateArguments } from "./protocol.ts"
 import { insert, remove } from "./store.ts"
 
@@ -188,10 +191,33 @@ async function subscribe(rt: Runtime, who: Scope, input: typeof registration.Typ
           cursor: null,
           expires: null,
         }))
+      const rebind =
+        !!row?.callback &&
+        row.callback !== `${(await policy(rt)).callbackOrigin}/hooks/mcp-events/${row.route}`
+      if (rebind && row) {
+        // Keep the previous tuple only for unsubscribe. No signing key, route,
+        // receipts or pending work belong to that cleanup task.
+        const cleanup = await insert(rt, { ...row, id: `cleanup_${nonce()}` })
+        await db.run(
+          `UPDATE mcp_event_subscriptions SET state='cleanup',callback=?,upstream_expiry=? WHERE id=?`,
+          row.callback,
+          row.upstream_expiry,
+          cleanup.id,
+        )
+        await writeSecret(db, secretKey(id, "in"), "")
+        await db.run(
+          `UPDATE mcp_event_subscriptions SET route=NULL,callback=NULL,upstream_id=NULL,
+          upstream_expiry=NULL,upstream_status=NULL WHERE id=?`,
+          id,
+        )
+        sub.route = sub.callback = null
+      }
       if (!(await authorized(rt, { ...sub, caller }))) throw forbidden()
       if (
         row &&
-        (row.caller.credential !== caller.credential || !["active", "starting"].includes(row.state))
+        (rebind ||
+          row.caller.credential !== caller.credential ||
+          !["active", "starting"].includes(row.state))
       ) {
         // Explicit reauthorization keeps the checkpoint, receipts and waiting bodies.
         const { signal: _signal, ...identity } = caller

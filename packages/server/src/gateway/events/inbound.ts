@@ -142,8 +142,10 @@ export async function unsubscribe(
   if (sub.state !== "cleanup") throw new Stale()
   if (sub.upstream_expiry === null || sub.upstream_expiry > Date.now()) {
     const server = sub.server!
+    // The old source cannot be contacted safely through a replacement. Drop
+    // the disabled route locally; ordinary authorization failures still retry.
     if (!sub.source_generation || sub.source_generation !== (await sourceGeneration(rt, server)))
-      throw new RpcError(-32024, "Source changed")
+      return remove(rt, sub)
     await rt.gateway
       .eventRequest(sub.caller, server, sub.name, sub.args, async (client, _type, headers) => {
         if (sub.source_generation !== (await sourceGeneration(rt, server)))

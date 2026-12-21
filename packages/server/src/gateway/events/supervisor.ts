@@ -50,9 +50,11 @@ export class Supervisor {
     const now = Date.now()
     const row = await rt.db.get<Subscription>(
       `UPDATE mcp_event_subscriptions SET lease_until=?,generation=generation+1
-      WHERE id=? AND state IN ('active','starting','cleanup') AND lease_until<=? AND due<=? RETURNING *`,
+      WHERE id=? AND (?::int=1 OR state='cleanup' OR target->>'kind'<>'agent')
+        AND state IN ('active','starting','cleanup') AND lease_until<=? AND due<=? RETURNING *`,
       now + 15000,
       id,
+      Number(rt.connected()),
       now,
       now,
     )
@@ -110,7 +112,10 @@ export class Supervisor {
     ))
       await remove(rt, row)
     const due = await rt.db.all<{ id: string }>(
-      `SELECT id FROM mcp_event_subscriptions WHERE state IN ('active','starting','cleanup') AND due<=? AND lease_until<=? ORDER BY due LIMIT 100`,
+      `SELECT id FROM mcp_event_subscriptions WHERE state IN ('active','starting','cleanup')
+        AND (?::int=1 OR state='cleanup' OR target->>'kind'<>'agent')
+        AND due<=? AND lease_until<=? ORDER BY due LIMIT 100`,
+      Number(rt.connected()),
       now,
       now,
     )

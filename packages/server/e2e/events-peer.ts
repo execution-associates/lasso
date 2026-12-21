@@ -3,6 +3,7 @@
 import { appendFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
+import { createHmac } from "node:crypto"
 const dir = process.argv[2]!
 const version = "2026-07-28"
 const extension = "io.modelcontextprotocol/events"
@@ -42,6 +43,51 @@ for await (const line of createInterface({ input: process.stdin })) {
         ? { events: [{ ...incident, name: "other.created" }] }
         : { events: [incident], nextCursor: "second" },
     )
+  } else if (method === "events/stream") {
+    const _meta = { "io.modelcontextprotocol/subscriptionId": id }
+    const send = (kind: string, fields: object) =>
+      console.log(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: `notifications/events/${kind}`,
+          params: { ...fields, _meta },
+        }),
+      )
+    send("active", { cursor: "start", heartbeatMs: 30000, truncated: false })
+    send("event", {
+      name: params.name,
+      eventId: "pushed",
+      timestamp: new Date().toISOString(),
+      data: { detail: "push" },
+      cursor: "end",
+    })
+    send("terminated", { error: { code: -32024, message: "Ended" } })
+  } else if (method === "events/subscribe") {
+    const { url, secret } = params.delivery
+    const challenge = crypto.randomUUID()
+    const body = JSON.stringify({ type: "verification", challenge })
+    const timestamp = String(Math.floor(Date.now() / 1000)),
+      message = `msg_verification_${challenge}`
+    const signature = createHmac("sha256", Buffer.from(secret.slice(6), "base64"))
+      .update(`${message}.${timestamp}.${body}`)
+      .digest("base64")
+    const res = await fetch(process.argv[3] + new URL(url).pathname, {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "webhook-id": message,
+        "webhook-timestamp": timestamp,
+        "webhook-signature": `v1,${signature}`,
+        "X-MCP-Subscription-Id": "journey",
+      },
+    })
+    if (!res.ok || (await res.json()).challenge !== challenge) throw new Error("Challenge failed")
+    appendFileSync(join(dir, "callbacks"), `subscribe ${new URL(url).hostname}\n`)
+    result({ id: "journey", cursor: "ready", truncated: false, refreshBefore: null })
+  } else if (method === "events/unsubscribe") {
+    appendFileSync(join(dir, "callbacks"), `unsubscribe ${new URL(params.delivery.url).hostname}\n`)
+    result({})
   } else if (method === "events/poll") {
     appendFileSync(
       join(dir, "observed-polls"),

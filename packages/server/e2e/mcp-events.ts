@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { setupTargets } from "./event-targets.ts"
 import { wireJourney } from "./event-wire.ts"
 import type { System } from "./system.ts"
+import { mirrors, modernParams } from "../src/gateway/protocol.ts"
 
 interface Subscription {
   id: string
@@ -26,7 +27,7 @@ export async function run(s: System) {
     enabled: true,
     transport: "stdio",
     command: process.execPath,
-    args: [join(import.meta.dir, "events-peer.ts"), s.home],
+    args: [join(import.meta.dir, "events-peer.ts"), s.home, s.base],
     auth: "none",
     mode: "shared",
   })
@@ -38,6 +39,56 @@ export async function run(s: System) {
     { principal: `bot:${bot}`, name, webhook: false },
     { principal: `agent:${address}`, name: status, webhook: false },
   ]
+  const params = modernParams({ name, arguments: { severity: "P1" } })
+  const headers = mirrors("events/stream", params)
+  headers.set("Mcp-Param-Severity", "P1")
+  headers.set("Content-Type", "application/json")
+  headers.set("Accept", "text/event-stream")
+  const response = await fetch(`${s.base}/gw/mcp`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ jsonrpc: "2.0", method: "events/stream", id: "push-test", params }),
+    signal: AbortSignal.timeout(10000),
+  })
+  const frames = (await response.text())
+    .trim()
+    .split("\n\n")
+    .map((frame) => JSON.parse(frame.slice(6)))
+  assert.equal(frames[1].params.name, name)
+  assert.equal(frames[1].params._meta["io.modelcontextprotocol/subscriptionId"], "push-test")
+  assert.equal(frames[3].result.resultType, "complete")
+  // The external peer simulates the reverse proxy, posting the signed bytes
+  // directly to the real listener. No test exceptions in Lasso's DNS policy.
+  const callbacks = async () =>
+    Bun.file(join(s.home, "callbacks"))
+      .text()
+      .catch(() => "")
+  for (const origin of ["first.example", "second.example"]) {
+    await s.tool("set_mcp_event_policy", {
+      allowedUrls: [],
+      grants,
+      callbackOrigin: `https://${origin}`,
+    })
+    const hook = await s.tool<Subscription>("subscribe_mcp_event", {
+      name,
+      arguments: { severity: "P1" },
+      mode: "webhook",
+      target: { agent: address },
+    })
+    await s.until(
+      async () =>
+        (await callbacks()).includes(`subscribe ${origin}`) &&
+        (
+          await s.tool<{ subscriptions: Subscription[] }>("list_mcp_event_subscriptions", {})
+        ).subscriptions.some((r) => r.id === hook.id && r.state === "active"),
+      "verified callback on " + origin,
+    )
+    if (origin === "second.example") await s.tool("unsubscribe_mcp_event", { id: hook.id })
+  }
+  await s.until(
+    async () => (await callbacks()).match(/^unsubscribe /gm)?.length === 2,
+    "both prior callback tuples unsubscribed",
+  )
   await s.tool("set_mcp_event_policy", { allowedUrls: [], grants, pollFloorMs: 200 })
   const subscribe = (target: object) =>
     s.tool<Subscription>("subscribe_mcp_event", {
