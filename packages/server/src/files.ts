@@ -50,7 +50,12 @@ export interface OpenRequest {
   /** The terminal it came from, when lasso knows it: its page's pane shows it. */
   readonly terminal: string | null
   /** An opened page (open_page), shown in its own tab, in place of the Files: a file, or an address (url). */
-  readonly page?: { readonly id: string; readonly title: string; readonly url?: string }
+  readonly page?: {
+    readonly id: string
+    readonly title: string
+    readonly openedAt: number
+    readonly url?: string
+  }
 }
 
 /** A file's version: the hash of its bytes, so a save can tell it changed. */

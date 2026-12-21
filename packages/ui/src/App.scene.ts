@@ -381,7 +381,6 @@ describe("the app on screen", () => {
           page: { id: "8aec1881c53d", title: "Vite app", url: "https://box.example.ts.net:8530/" },
         }),
       )
-      s.resolve(SavePane, Component.noop)
       s.resolve(NoteLibrary, undefined)
       // The address is framed as it is, not through lasso.
       s.expectMount(

@@ -274,6 +274,7 @@ export const AppMessage = UiSchema.TaggedEnum({
       Schema.Struct({
         id: Schema.String,
         title: Schema.String,
+        openedAt: Schema.optionalKey(Schema.Number),
         url: Schema.optionalKey(Schema.String),
       }),
     ),

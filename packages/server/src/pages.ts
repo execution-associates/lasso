@@ -329,7 +329,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("a folder page needs an index.html")
         const source = link ? { url: link } : { path: full }
         let id = base
-        const revoke = await deps.store.tx(async () => {
+        const { revoke, openedAt } = await deps.store.tx(async () => {
           let takeover = false
           if (owner.identity) {
             id = await ownedId(owner, base)
@@ -397,7 +397,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
               : undefined
           const folder = detected ?? !!site?.folder
           const same = site && !!site.folder === folder
-          await keepOpenedPage(
+          const openedAt = await keepOpenedPage(
             deps.store,
             owner.page,
             id,
@@ -416,7 +416,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
             deps.events?.forget.bind(deps.events),
             owner.title,
           )
-          return !same || !folder
+          return { revoke: !same || !folder, openedAt }
         })
         if (revoke) (await pageTokens(deps.store)).revoke(owner.page, id)
         // A share the person made while this agent was gone comes back to it.
@@ -426,7 +426,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
           host,
           line: null,
           terminal: owner.address,
-          page: { id, title: name, ...(link ? { url: link } : {}) },
+          page: { id, title: name, openedAt, ...(link ? { url: link } : {}) },
         })
         return { ...source, page: owner.page, tab: `p:${id}`, shown }
       },

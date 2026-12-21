@@ -118,7 +118,11 @@ test("open_page keeps the page in its agent's pane, shown, and tells every lasso
       },
     },
   })
-  expect(heard.at(-1)?.page).toEqual({ id, title: "report" })
+  expect(heard.at(-1)?.page).toEqual({
+    id,
+    title: "report",
+    openedAt: (await uiState(store)).panes["agent-one"].pages[id].openedAt,
+  })
   // The same file again, from a tab of the agent, titled: the same tab, renamed and shown.
   await open.run({ path: join(dir, "report.html"), terminal: "t2", title: "Weekly report" })
   const pane = (await uiState(store)).panes["agent-one"]
@@ -248,7 +252,12 @@ test("open_page takes an https address: kept as one tab, told to every page, nev
     address: "t1",
     openedAt: expect.any(Number),
   })
-  expect(heard.at(-1)?.page).toEqual({ id, title: "titan.example.ts.net:5173", url })
+  expect(heard.at(-1)?.page).toEqual({
+    id,
+    title: "titan.example.ts.net:5173",
+    url,
+    openedAt: (await uiState(store)).panes["agent-one"].pages[id].openedAt,
+  })
   // The same address again is the same tab.
   expect(((await open.run({ url, terminal: "t1", title: "App" })) as { tab: string }).tab).toBe(
     answer.tab,

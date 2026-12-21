@@ -1145,6 +1145,7 @@ const OpenAskWire = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       title: Schema.String,
+      openedAt: Schema.optionalKey(Schema.Number),
       url: Schema.optionalKey(Schema.String),
     }),
   ),
@@ -1162,8 +1163,18 @@ export const openFileAsks: Stream.Stream<
   Effect.fnUntraced(function* (asks) {
     yield* Effect.acquireRelease(
       Effect.sync(() => {
-        const source = new EventSource("/api/files/opened")
-        source.addEventListener("page-message", (event) => {
+        let source: EventSource
+        let again: ReturnType<typeof setTimeout> | undefined
+        const open = () => {
+          source = new EventSource("/api/files/opened")
+          source.onerror = () => {
+            // EventSource retries dropped connections, but not a refused stream.
+            if (source.readyState === EventSource.CLOSED) again = setTimeout(open, 2000)
+          }
+          source.addEventListener("page-message", onPageMessage)
+          source.onmessage = onOpen
+        }
+        const onPageMessage = (event: MessageEvent) => {
           try {
             const payload = JSON.parse(event.data)
             Queue.offerUnsafe(
@@ -1175,15 +1186,19 @@ export const openFileAsks: Stream.Stream<
           } catch {
             // Ignore an invalid message without interrupting the stream.
           }
-        })
-        source.onmessage = (event) => {
+        }
+        const onOpen = (event: MessageEvent) => {
           try {
             Queue.offerUnsafe(asks, AppMessage.AskedOpenFile(decodeOpenAsk(JSON.parse(event.data))))
           } catch {
             // One that does not decode is skipped.
           }
         }
-        return () => source.close()
+        open()
+        return () => {
+          clearTimeout(again)
+          source.close()
+        }
       }),
       (close) => Effect.sync(close),
     )
