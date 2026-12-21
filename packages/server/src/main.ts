@@ -875,7 +875,7 @@ const jobRunner = new JobRunner({
     return { address: made.address }
   },
   botJobs: {
-    fire: (job, scheduled, key) => botJobs!.fire(job, scheduled, key),
+    fire: (job, at, key) => botJobs!.fire(job, at, key),
     state: (job, run) => botJobs!.state(job, run),
   },
   // herdr-core's word: gone, or anything but working, is done.

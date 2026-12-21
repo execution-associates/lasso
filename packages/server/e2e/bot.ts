@@ -366,6 +366,16 @@ export async function run(s: System) {
   const fired = await endedRun(scheduled.id, "the one-off's run to end")
   expect(fired.run.status).toBe("succeeded")
   expect(fired.output).toEqual({ fired: "prompt" })
+  // The bot was handed the job and reported to its owner, once.
+  const reports = async (text: string) =>
+    (await s.api<{ messages: Message[] }>(path)).messages.filter(
+      (one) => one.role === "bot" && one.text === text,
+    )
+  await s.until(
+    async () => (await reports("Job say-hello: Say hello.")).length > 0,
+    "the bot's report of its job",
+    30_000,
+  )
   // It fired the bot's job: one firing, the job's time used up.
   const helloAfter = await s.tool<{ job: { last_status: string; next_run?: string | null } }>(
     "chat_job_get",
@@ -410,6 +420,12 @@ export async function run(s: System) {
   const watched = await endedRun(byHand.id, "the watch's run to end")
   expect(watched.run).toMatchObject({ status: "succeeded", trigger_kind: "manual" })
   expect(watched.output).toEqual({ fired: "watch", status: "output", exit: 0 })
+  await s.until(
+    async () => (await reports("Job tide-check: The tide changed.")).length > 0,
+    "the bot's report of its watch",
+    30_000,
+  )
+  expect(await reports("Job say-hello: Say hello.")).toHaveLength(1)
 
   // The bot's job removed, its job here goes too.
   await s.tool("chat_job_delete", { job: tideCheck.id })

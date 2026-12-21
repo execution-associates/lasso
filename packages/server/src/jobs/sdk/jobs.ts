@@ -89,10 +89,16 @@ export interface Context<I = unknown> {
 
 /** What firing a bot's job came to. */
 export interface BotJobFired {
-  /** A prompt queued for the bot, or a watch whose command ran (status, exit), or nothing: its time was already fired. */
-  readonly fired: "prompt" | "watch" | "already"
+  /**
+   * prompt: queued for the bot; watch: its command ran (status, exit);
+   * already: that time was fired before; busy: the watch's last run is still
+   * going, so this time is passed over; off: the bot's job is turned off;
+   * not_due: the bot's job's next time (next) is not this one.
+   */
+  readonly fired: "prompt" | "watch" | "already" | "busy" | "off" | "not_due" | "waiting"
   readonly status?: string | null
   readonly exit?: number | null
+  readonly next?: string | null
 }
 
 export interface JobDefinition<I = unknown, O = unknown> {
@@ -280,10 +286,24 @@ export async function __start(definition: JobDefinition): Promise<never> {
       await keyed(key, {}, () => call("bot", { bot: name, text, key }))
     },
     botJob: async (id) => {
-      const fired = await keyed(keyOf(`bot job ${id}`), {}, () =>
-        call<{ fired: BotJobFired["fired"]; watch_run?: string }>("bot-job", { job: id }),
-      )
-      if (fired.watch_run === undefined) return { fired: fired.fired }
+      // A scheduled run's input says which time it fires.
+      const due = (input as { due?: unknown } | null)?.due
+      let fired: { fired: BotJobFired["fired"]; watch_run?: string; next?: string | null }
+      for (;;) {
+        fired = await keyed(keyOf(`bot job ${id}`), {}, () =>
+          call<typeof fired>("bot-job", {
+            job: id,
+            key: `bot job ${id}`,
+            due: typeof due === "string" ? due : null,
+          }),
+        )
+        // A one-off whose bot's channel is away waits for it, as Chat would.
+        if (fired.fired !== "waiting") break
+        await context.sleep("30s")
+      }
+      if (fired.watch_run === undefined) {
+        return { fired: fired.fired, ...(fired.next === undefined ? {} : { next: fired.next }) }
+      }
       const watchRun = fired.watch_run
       return await keyed(keyOf(`bot job ${id} ended`), {}, async () => {
         for (;;) {
