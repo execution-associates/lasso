@@ -1,7 +1,9 @@
 // Jobs as actions (/api/jobs… and the tools of the same names): jobs, their
-// triggers, and their runs with steps and logs. A webhook's key is answered
-// once, when it is made or rotated, and never listed.
+// triggers, and their runs with steps and logs. A webhook's key or secret is
+// answered once, when it is made, rotated or given another auth kind, and
+// never listed.
 import { jobUiHelp, type JobUi } from "@lasso/protocol"
+import { randomBytes } from "node:crypto"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "../actions.ts"
 import { AlertRule, type JobAlerts } from "./alerts.ts"
@@ -16,7 +18,8 @@ import {
   secretsOf,
   starterScript,
 } from "./spec.ts"
-import { JobError, type JobStore, type OwnerKind, type RunStatus } from "./store.ts"
+import { type HookDeps, serveJobHook, signedHeaders } from "./hook.ts"
+import { type HookAuth, JobError, type JobStore, type OwnerKind, type RunStatus } from "./store.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -49,7 +52,7 @@ const scriptHelp =
   'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user. A restart of lasso never fails a run: the part it cut off runs again when lasso starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
 
 const triggerHelp =
-  'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key once); event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask'
+  'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key or secret once; auth says how callers prove themselves); event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask'
 
 export function jobActions(deps: {
   readonly store: JobStore
@@ -57,8 +60,18 @@ export function jobActions(deps: {
   readonly alerts?: JobAlerts
   /** Who is making a job: an agent's terminal, else the person. */
   readonly owner?: () => { kind: OwnerKind; name: string }
+  /** What the webhooks are served with (hook.ts): test_webhook sends through it. */
+  readonly hooks?: HookDeps
 }): ReadonlyArray<LassoAction> {
   const { store, runner } = deps
+  const Auth = S.Literals(["bearer", "standard", "github"]).annotate({
+    description:
+      "A webhook's auth kind. bearer (the default): POST with authorization: Bearer <key>. standard: Standard Webhooks, signed with its whsec_ secret (webhook-id, webhook-timestamp within 5 minutes, webhook-signature v1,<base64 HMAC-SHA256 of id.timestamp.body>); a webhook-id seen before is refused (409). github: GitHub's X-Hub-Signature-256 (sha256=<hex HMAC-SHA256 of the body>) with its secret, set as the GitHub webhook's secret; an X-GitHub-Delivery seen before is refused (409).",
+  })
+  /** A webhook's key or secret as it is answered, this once. */
+  const answered = (id: string, key: string, auth: HookAuth) => ({
+    webhook: { path: `/hooks/jobs/${id}`, key, auth },
+  })
   const owner = deps.owner ?? (() => ({ kind: "person" as const, name: "you" }))
   // The index polls every job. Parse a revision once, retaining no source or AST.
   const shapes = new Map<string, readonly ShapeStep[]>()
@@ -309,21 +322,23 @@ export function jobActions(deps: {
     }),
     action({
       name: "add_trigger",
-      description: `Make something start a job by itself. kind and config: ${triggerHelp}. A webhook answers its url and key once: POST to it with authorization: Bearer <key>, the body as the run's input.`,
+      description: `Make something start a job by itself. kind and config: ${triggerHelp}. A webhook answers its path and its key (bearer) or secret (standard, github) once; a POST to it with the body (up to 1 MiB) as the run's input answers 202 {run_id}. Each webhook takes 60 requests a minute, 20 at once (429 with Retry-After past that).`,
       method: "POST",
       path: "jobs/:job/triggers",
       input: S.Struct({
         job: S.String,
         kind: S.Literals(["schedule", "webhook", "event"]),
         config: optional(S.Union([ScheduleConfig, EventConfig, S.Struct({})])),
+        auth: optional(Auth),
       }),
-      run: guarded(async ({ job, kind, config }) => {
-        const made = await store.addTrigger(job, kind, (config ?? {}) as never)
+      run: guarded(async ({ job, kind, config, auth }) => {
+        if (auth !== undefined && kind !== "webhook") {
+          throw new JobError("only a webhook has an auth kind")
+        }
+        const made = await store.addTrigger(job, kind, (config ?? {}) as never, auth)
         return {
           trigger: made.trigger,
-          ...(made.key === undefined
-            ? {}
-            : { webhook: { path: `/hooks/jobs/${made.trigger.id}`, key: made.key } }),
+          ...(made.key === undefined ? {} : answered(made.trigger.id, made.key, made.trigger.auth)),
         }
       }),
     }),
@@ -340,17 +355,25 @@ export function jobActions(deps: {
     }),
     action({
       name: "update_trigger",
-      description: "Turn a trigger on or off, or change a schedule's or an event's config.",
+      description:
+        "Turn a trigger on or off, change a schedule's or an event's config, or change a webhook's auth kind: a new kind gets a new key or secret, answered this once, and the old one stops working at once.",
       method: "PATCH",
       path: "triggers/:trigger",
       input: S.Struct({
         trigger: S.String,
         enabled: optional(S.Boolean),
         config: optional(S.Union([ScheduleConfig, EventConfig])),
+        auth: optional(Auth),
       }),
-      run: guarded(async ({ trigger, ...patch }) => ({
-        trigger: await store.updateTrigger(trigger, patch),
-      })),
+      run: guarded(async ({ trigger, ...patch }) => {
+        const changed = await store.updateTrigger(trigger, patch)
+        return {
+          trigger: changed.trigger,
+          ...(changed.key === undefined
+            ? {}
+            : answered(changed.trigger.id, changed.key, changed.trigger.auth)),
+        }
+      }),
     }),
     action({
       name: "remove_trigger",
@@ -365,16 +388,68 @@ export function jobActions(deps: {
     }),
     action({
       name: "rotate_webhook",
-      description: "A webhook trigger's new key, answered once; the old one stops working at once.",
+      description:
+        "A webhook trigger's new key (bearer) or secret (standard, github), of the kind it has, answered once; the old one stops working at once.",
       method: "POST",
       path: "triggers/:trigger/rotate",
       input: S.Struct({ trigger: S.String }),
-      run: guarded(async ({ trigger }) => ({
-        webhook: { path: `/hooks/jobs/${trigger}`, key: await store.rotateWebhook(trigger) },
-      })),
+      run: guarded(async ({ trigger }) => {
+        const { key, auth } = await store.rotateWebhook(trigger)
+        return answered(trigger, key, auth)
+      }),
     }),
+    ...(deps.hooks === undefined ? [] : [testWebhook(store, deps.hooks)]),
     ...(deps.alerts === undefined ? [] : alertRuleActions(deps.alerts)),
   ]
+}
+
+/**
+ * `test_webhook`: a POST to a webhook made by lasso as its callers make it,
+ * signed with its secret (standard, github), through the same handler the
+ * listeners serve, so it is checked, limited and started as theirs are. A
+ * bearer webhook's key is kept only as its hash, so lasso vouches for its own.
+ */
+function testWebhook(store: JobStore, hooks: HookDeps): LassoAction {
+  return action({
+    name: "test_webhook",
+    description:
+      "Send a webhook trigger a test POST, keyed or signed as its auth kind says, through the webhook's own handler: it starts a run as a caller's would. body: the JSON to send ({test: true, sent_at} when left out). Answers the status and the answer the webhook gave (202 {run_id} when it started a run).",
+    method: "POST",
+    path: "triggers/:trigger/test",
+    input: S.Struct({ trigger: S.String, body: optional(S.Unknown) }),
+    run: guarded(async ({ trigger, body }) => {
+      const found = await store.trigger(trigger)
+      if (!found || found.kind !== "webhook") throw new JobError(`no webhook ${trigger}`, 404)
+      const bytes = new TextEncoder().encode(
+        JSON.stringify(body ?? { test: true, sent_at: new Date().toISOString() }),
+      )
+      const headers: Record<string, string> = { "content-type": "application/json" }
+      if (found.auth !== "bearer") {
+        const secret = await store.hookSecret(found.id)
+        if (secret === undefined) throw new JobError("this webhook's secret cannot be read", 503)
+        Object.assign(
+          headers,
+          signedHeaders(found.auth, secret, bytes, `msg_test_${randomBytes(12).toString("hex")}`),
+        )
+      }
+      const answer = await serveJobHook(
+        new Request(`http://lasso/hooks/jobs/${found.id}`, {
+          method: "POST",
+          headers,
+          body: bytes,
+        }),
+        found.id,
+        hooks,
+        found.auth === "bearer",
+      )
+      const text = await answer.text()
+      let response: unknown = text
+      try {
+        response = JSON.parse(text)
+      } catch {}
+      return { status: answer.status, response }
+    }),
+  })
 }
 
 function alertRuleActions(alerts: JobAlerts): ReadonlyArray<LassoAction> {

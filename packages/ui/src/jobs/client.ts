@@ -21,6 +21,8 @@ export const RunSummary = Schema.Struct({
   job: Schema.String,
   n: Schema.Number,
   revision: Schema.Number,
+  /** The trigger that started it, if one did. */
+  trigger_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   trigger_kind: Schema.String,
   status: RunStatus,
   step: Schema.NullOr(Schema.String),
@@ -39,11 +41,16 @@ export type RunSummary = typeof RunSummary.Type
 export const TriggerKind = Schema.Literals(["schedule", "webhook", "event"])
 export type TriggerKind = typeof TriggerKind.Type
 
+/** How a webhook's callers prove themselves: its key, or a Standard Webhooks or GitHub signature. */
+export const HookAuth = Schema.Literals(["bearer", "standard", "github"])
+export type HookAuth = typeof HookAuth.Type
+
 export const Trigger = Schema.Struct({
   id: Schema.String,
   job_id: Schema.String,
   kind: TriggerKind,
   config: Schema.Unknown,
+  auth: Schema.optionalKey(HookAuth),
   enabled: Schema.Boolean,
   next_fire: Schema.NullOr(Schema.Number),
   last_fired: Schema.NullOr(Schema.Number),
@@ -143,8 +150,12 @@ export const RunDetail = Schema.Struct({
 })
 export type RunDetail = typeof RunDetail.Type
 
-/** A webhook's key, answered once when it is made or rotated. */
-export const WebhookKey = Schema.Struct({ path: Schema.String, key: Schema.String })
+/** A webhook's key or secret, answered once when it is made, rotated or given another auth kind. */
+export const WebhookKey = Schema.Struct({
+  path: Schema.String,
+  key: Schema.String,
+  auth: Schema.optionalKey(HookAuth),
+})
 export type WebhookKey = typeof WebhookKey.Type
 
 export const AlertRule = Schema.Union([
@@ -200,6 +211,10 @@ const OneRun = Schema.Struct({ run: RunSummary })
 const Log = Schema.Struct({ log: Schema.String })
 const Made = Schema.Struct({ trigger: Trigger, webhook: Schema.optionalKey(WebhookKey) })
 const Rotated = Schema.Struct({ webhook: WebhookKey })
+const Changed = Schema.Struct({ trigger: Trigger, webhook: Schema.optionalKey(WebhookKey) })
+/** What a webhook answered lasso's test send. */
+export const HookTest = Schema.Struct({ status: Schema.Number, response: Schema.Unknown })
+export type HookTest = typeof HookTest.Type
 const Rules = Schema.Struct({ rules: Schema.Array(JobAlertRule) })
 const Channels = Schema.Struct({ channels: Schema.Array(AlertChannel) })
 const Secrets = Schema.Struct({ secrets: Schema.Array(Schema.Struct({ name: Schema.String })) })
@@ -250,10 +265,17 @@ export const retryRun = (id: string, fromStep?: string) =>
 export const sendRunEvent = (id: string, topic: string, value: unknown) =>
   read(Anything)("POST", `${runAt(id)}/events`, { topic, value })
 
-export const addTrigger = (name: string, kind: TriggerKind, config: unknown) =>
-  read(Made)("POST", `${at(name)}/triggers`, { kind, config })
+export const addTrigger = (name: string, kind: TriggerKind, config: unknown, auth?: HookAuth) =>
+  read(Made)("POST", `${at(name)}/triggers`, {
+    kind,
+    config,
+    ...(auth === undefined ? {} : { auth }),
+  })
 export const updateTrigger = (id: string, body: Record<string, unknown>) =>
-  read(Anything)("PATCH", `/api/triggers/${encodeURIComponent(id)}`, body)
+  read(Changed)("PATCH", `/api/triggers/${encodeURIComponent(id)}`, body)
+/** Sends a webhook a test POST through its own handler, keyed or signed as its kind says. */
+export const testWebhook = (id: string) =>
+  read(HookTest)("POST", `/api/triggers/${encodeURIComponent(id)}/test`, {})
 export const removeTrigger = (id: string) =>
   read(Anything)("DELETE", `/api/triggers/${encodeURIComponent(id)}`)
 export const rotateWebhook = (id: string) =>

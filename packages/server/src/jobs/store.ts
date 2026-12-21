@@ -4,7 +4,9 @@
 // script goes; the actions (api.ts) and the UI read them.
 import type { Db } from "@lasso/chat-server/pg"
 import { nextFire, parseCron } from "@lasso/chat-server"
-import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
+import type { Seal } from "../agent-secrets.ts"
+import { readSecret, writeSecret } from "../secrets.ts"
 import type { Build } from "./build.ts"
 import {
   checkSpec,
@@ -19,11 +21,21 @@ export type OwnerKind = "person" | "bot" | "agent"
 export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled"
 export type StepStatus = "running" | "waiting" | "succeeded" | "failed" | "skipped"
 
+/**
+ * How a webhook's caller proves it may start the job: `bearer`, its key in
+ * `authorization: Bearer`; `standard`, a Standard Webhooks signature
+ * (webhook-id, webhook-timestamp, webhook-signature) made with its `whsec_`
+ * secret; `github`, GitHub's X-Hub-Signature-256 made with its secret.
+ */
+export type HookAuth = "bearer" | "standard" | "github"
+
 export interface Trigger {
   readonly id: string
   readonly job_id: string
   readonly kind: TriggerKind
   readonly config: ScheduleConfig | EventConfig | Record<string, never>
+  /** A webhook's: how its callers are checked. Every other trigger's is bearer, and means nothing. */
+  readonly auth: HookAuth
   readonly enabled: boolean
   readonly next_fire: number | null
   readonly last_fired: number | null
@@ -35,6 +47,8 @@ export interface RunSummary {
   readonly job: string
   readonly n: number
   readonly revision: number
+  /** The trigger that started it, if one did. */
+  readonly trigger_id: string | null
   readonly trigger_kind: string
   readonly status: RunStatus
   readonly step: string | null
@@ -104,6 +118,18 @@ const chunkCap = 16 * 1024
 
 const hash = (key: string) => createHash("sha256").update(key).digest("hex")
 
+/** Where an HMAC webhook's secret is kept, sealed, in the `secrets` table. */
+const hookSecretName = (triggerId: string) => `job-webhook:${triggerId}`
+const sealedPrefix = "sealed:"
+
+/** A webhook's new key or secret, in the form its kind's callers expect. */
+const newHookKey = (auth: HookAuth): string =>
+  auth === "bearer"
+    ? `jwh_${randomBytes(24).toString("base64url")}`
+    : auth === "standard"
+      ? `whsec_${randomBytes(32).toString("base64")}`
+      : randomBytes(32).toString("hex")
+
 const num = (value: unknown): number | null =>
   value === null || value === undefined ? null : Number(value)
 
@@ -125,6 +151,7 @@ const triggerOf = (row: Record<string, unknown>): Trigger => ({
   job_id: String(row.job_id),
   kind: row.kind as TriggerKind,
   config: row.config as Trigger["config"],
+  auth: ((row.auth as HookAuth | null) ?? "bearer") as HookAuth,
   enabled: Boolean(row.enabled),
   next_fire: num(row.next_fire),
   last_fired: num(row.last_fired),
@@ -136,6 +163,7 @@ const runOf = (row: Record<string, unknown>): RunSummary => ({
   job: String(row.job ?? ""),
   n: Number(row.n),
   revision: Number(row.revision),
+  trigger_id: (row.trigger_id as string | null) ?? null,
   trigger_kind: String(row.trigger_kind),
   status: row.status as RunStatus,
   step: (row.step as string | null) ?? null,
@@ -172,6 +200,8 @@ export class JobStore {
   constructor(
     readonly db: Db,
     private readonly now: () => number = Date.now,
+    /** Seals an HMAC webhook's secret, which must be read back to check a signature. */
+    private readonly sealer?: Seal,
   ) {}
 
   // ---- jobs ----------------------------------------------------------------
@@ -289,7 +319,13 @@ export class JobStore {
     if ((await this.live()).some((run) => run.job_id === job.id)) {
       throw new JobError(`${job.name} has a run going; cancel it first`, 409)
     }
-    await this.db.run("DELETE FROM jobs WHERE id = ?", job.id)
+    await this.db.tx(async () => {
+      await this.db.run(
+        `DELETE FROM secrets WHERE name IN (SELECT 'job-webhook:' || id FROM job_triggers WHERE job_id = ?)`,
+        job.id,
+      )
+      await this.db.run("DELETE FROM jobs WHERE id = ?", job.id)
+    })
   }
 
   /** The spec a run of `revision` runs. */
@@ -341,31 +377,39 @@ export class JobStore {
   // ---- triggers ------------------------------------------------------------
 
   /**
-   * Adds a trigger to a job. A webhook's key is answered here once and kept
-   * only as its hash.
+   * Adds a trigger to a job. A webhook's key or secret is answered here once:
+   * a bearer key is kept only as its hash, an HMAC kind's secret sealed (it
+   * is read back to check each signature).
    */
   async addTrigger(
     ref: string,
     kind: TriggerKind,
     config: ScheduleConfig | EventConfig | Record<string, never>,
+    auth: HookAuth = "bearer",
   ): Promise<{ trigger: Trigger; key?: string }> {
     const job = await this.must(ref)
     const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
     const next = kind === "schedule" ? nextOf(config as ScheduleConfig, at) : null
     if (kind === "schedule" && next === null) throw new JobError("that time has gone by")
-    const key = kind === "webhook" ? `jwh_${randomBytes(24).toString("base64url")}` : undefined
-    await this.db.run(
-      `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, created_at)
-       VALUES (?, ?, ?, ?::jsonb, true, ?, ?, ?)`,
-      id,
-      job.id,
-      kind,
-      JSON.stringify(kind === "webhook" ? {} : config),
-      next,
-      key === undefined ? null : hash(key),
-      at,
-    )
+    const webhook = kind === "webhook"
+    const key = webhook ? newHookKey(auth) : undefined
+    const sealed = webhook && auth !== "bearer" ? this.sealHook(key!) : undefined
+    await this.db.tx(async () => {
+      await this.db.run(
+        `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, auth, created_at)
+         VALUES (?, ?, ?, ?::jsonb, true, ?, ?, ?, ?)`,
+        id,
+        job.id,
+        kind,
+        JSON.stringify(webhook ? {} : config),
+        next,
+        webhook && auth === "bearer" ? hash(key!) : null,
+        webhook ? auth : "bearer",
+        at,
+      )
+      if (sealed !== undefined) await writeSecret(this.db, hookSecretName(id), sealed)
+    })
     return { trigger: (await this.trigger(id))!, ...(key === undefined ? {} : { key }) }
   }
 
@@ -377,16 +421,27 @@ export class JobStore {
     return row ? triggerOf(row) : undefined
   }
 
+  /**
+   * Changes a trigger. A webhook given another auth kind gets a new key or
+   * secret for it, answered here once; the old one stops working at once.
+   */
   async updateTrigger(
     id: string,
-    patch: { enabled?: boolean; config?: ScheduleConfig | EventConfig },
-  ): Promise<Trigger> {
+    patch: { enabled?: boolean; config?: ScheduleConfig | EventConfig; auth?: HookAuth },
+  ): Promise<{ trigger: Trigger; key?: string }> {
     const trigger = await this.trigger(id)
     if (!trigger) throw new JobError(`no trigger ${id}`, 404)
+    if (patch.auth !== undefined && trigger.kind !== "webhook") {
+      throw new JobError("only a webhook has an auth kind")
+    }
     const config = patch.config ?? trigger.config
     const enabled = patch.enabled ?? trigger.enabled
     const next =
       trigger.kind === "schedule" && enabled ? nextOf(config as ScheduleConfig, this.now()) : null
+    const key =
+      patch.auth !== undefined && patch.auth !== trigger.auth
+        ? await this.rekey(trigger, patch.auth)
+        : undefined
     await this.db.run(
       "UPDATE job_triggers SET config = ?::jsonb, enabled = ?, next_fire = ? WHERE id = ?",
       JSON.stringify(config),
@@ -394,21 +449,48 @@ export class JobStore {
       next,
       id,
     )
-    return (await this.trigger(id))!
+    return { trigger: (await this.trigger(id))!, ...(key === undefined ? {} : { key }) }
   }
 
   async removeTrigger(id: string): Promise<void> {
-    const removed = await this.db.run("DELETE FROM job_triggers WHERE id = ?", id)
+    const removed = await this.db.tx(async () => {
+      await writeSecret(this.db, hookSecretName(id), "")
+      return this.db.run("DELETE FROM job_triggers WHERE id = ?", id)
+    })
     if (removed.changes === 0) throw new JobError(`no trigger ${id}`, 404)
   }
 
-  /** A webhook's new key; the old one stops working at once. */
-  async rotateWebhook(id: string): Promise<string> {
+  /** A webhook's new key or secret, of the kind it has; the old one stops working at once. */
+  async rotateWebhook(id: string): Promise<{ key: string; auth: HookAuth }> {
     const trigger = await this.trigger(id)
     if (!trigger || trigger.kind !== "webhook") throw new JobError(`no webhook ${id}`, 404)
-    const key = `jwh_${randomBytes(24).toString("base64url")}`
-    await this.db.run("UPDATE job_triggers SET key_hash = ? WHERE id = ?", hash(key), id)
+    return { key: await this.rekey(trigger, trigger.auth), auth: trigger.auth }
+  }
+
+  /** Gives a webhook a new key of `auth`'s kind: a bearer key hashed, an HMAC secret sealed. */
+  private async rekey(trigger: Trigger, auth: HookAuth): Promise<string> {
+    if (auth !== "bearer" && "legacy_path" in trigger.config) {
+      throw new JobError("a bot job's old address keeps the bearer key its callers send")
+    }
+    const key = newHookKey(auth)
+    const sealed = auth === "bearer" ? undefined : this.sealHook(key)
+    await this.db.tx(async () => {
+      await this.db.run(
+        "UPDATE job_triggers SET key_hash = ?, auth = ? WHERE id = ?",
+        auth === "bearer" ? hash(key) : null,
+        auth,
+        trigger.id,
+      )
+      await writeSecret(this.db, hookSecretName(trigger.id), sealed ?? "")
+    })
     return key
+  }
+
+  private sealHook(secret: string): string {
+    if (!this.sealer) {
+      throw new JobError("this lasso has no key to seal a signed webhook's secret with", 503)
+    }
+    return `${sealedPrefix}${this.sealer.seal(secret)}`
   }
 
   /**
@@ -460,14 +542,62 @@ export class JobStore {
     return row ? triggerOf(row) : undefined
   }
 
-  /** The webhook trigger `key` opens, if it is the one asked for and turned on. */
-  async webhook(id: string, key: string): Promise<Trigger | undefined> {
+  /** A webhook trigger that is turned on, with its bearer key's hash (none for an HMAC kind). */
+  async hook(id: string): Promise<{ trigger: Trigger; keyHash: string | null } | undefined> {
     const row = await this.db.get<Record<string, unknown>>(
-      "SELECT * FROM job_triggers WHERE id = ? AND kind = 'webhook' AND enabled AND key_hash = ?",
+      "SELECT * FROM job_triggers WHERE id = ? AND kind = 'webhook' AND enabled",
       id,
-      hash(key),
     )
-    return row ? triggerOf(row) : undefined
+    return row
+      ? { trigger: triggerOf(row), keyHash: (row.key_hash as string | null) ?? null }
+      : undefined
+  }
+
+  /** Whether `key` is a bearer webhook's key. */
+  opens(found: { trigger: Trigger; keyHash: string | null }, key: string): boolean {
+    if (found.trigger.auth !== "bearer" || found.keyHash === null || key === "") return false
+    const given = Buffer.from(hash(key))
+    const kept = Buffer.from(found.keyHash)
+    return given.length === kept.length && timingSafeEqual(given, kept)
+  }
+
+  /** An HMAC webhook's secret, opened, to check a signature with; never answered by an API. */
+  async hookSecret(id: string): Promise<string | undefined> {
+    const stored = await readSecret(this.db, hookSecretName(id))
+    if (stored === undefined || !this.sealer || !stored.startsWith(sealedPrefix)) return undefined
+    try {
+      return this.sealer.open(stored.slice(sealedPrefix.length))
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Notes a delivery's id (Standard Webhooks' webhook-id, GitHub's
+   * X-GitHub-Delivery) for a while; false when that trigger has it already:
+   * a replay.
+   */
+  async claimDelivery(triggerId: string, delivery: string, keepMs: number): Promise<boolean> {
+    const now = this.now()
+    const claimed = await this.db.run(
+      `INSERT INTO job_hook_deliveries (trigger_id, delivery, expires_at) VALUES (?, ?, ?)
+       ON CONFLICT (trigger_id, delivery) DO UPDATE SET expires_at = excluded.expires_at
+       WHERE job_hook_deliveries.expires_at < ?`,
+      triggerId,
+      delivery,
+      now + keepMs,
+      now,
+    )
+    return claimed.changes === 1
+  }
+
+  /** Lets a delivery's id go again: its run did not start, so its sender's retry is no replay. */
+  async releaseDelivery(triggerId: string, delivery: string): Promise<void> {
+    await this.db.run(
+      "DELETE FROM job_hook_deliveries WHERE trigger_id = ? AND delivery = ?",
+      triggerId,
+      delivery,
+    )
   }
 
   /** The schedule triggers due by `now`, on enabled jobs. */
@@ -884,6 +1014,7 @@ export class JobStore {
       this.now() - days * 86400_000,
     )
     await this.db.run("DELETE FROM job_events WHERE handled AND at < ?", this.now() - 7 * 86400_000)
+    await this.db.run("DELETE FROM job_hook_deliveries WHERE expires_at < ?", this.now())
     // A job still late after this long is told of again: a reminder.
     await this.db.run("DELETE FROM job_alert_fired WHERE at < ?", this.now() - days * 86400_000)
   }

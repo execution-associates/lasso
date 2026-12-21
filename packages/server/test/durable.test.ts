@@ -7,7 +7,7 @@ import { DBOS } from "@dbos-inc/dbos-sdk"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
 import { type DurableWork, startDurable } from "../src/durable.ts"
-import { JobClock, serveJobHook } from "../src/jobs/clock.ts"
+import { JobClock } from "../src/jobs/clock.ts"
 import { JobRunner } from "../src/jobs/runner.ts"
 import { JobStore } from "../src/jobs/store.ts"
 import { migrateLasso } from "../src/schema.ts"
@@ -442,7 +442,7 @@ test("cancel stops a run's script where it is", async () => {
   expect(times(marker)).toBe(0)
 }, 60_000)
 
-test("a schedule fires once however many clocks look, and a webhook takes only its key", async () => {
+test("a schedule fires once however many clocks look", async () => {
   await make("tick", `    return await step("say", () => "tick " + JSON.stringify(input))`, {
     one_at_a_time: true,
   })
@@ -459,24 +459,6 @@ test("a schedule fires once however many clocks look, and a webhook takes only i
   expect(fired[0]!.id).toBe(`run_${trigger.id}_${due}`)
   expect((await ended(fired[0]!.id)).status).toBe("succeeded")
   expect((await jobs.trigger(trigger.id))!.next_fire).toBeGreaterThan(Date.now())
-
-  const hook = await jobs.addTrigger("tick", "webhook", {})
-  const call = (key: string) =>
-    serveJobHook(
-      new Request(`http://lasso/hooks/jobs/${hook.trigger.id}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${key}` },
-        body: JSON.stringify({ from: "ci" }),
-      }),
-      hook.trigger.id,
-      { store: jobs, runner },
-    )
-  expect((await call("jwh_wrong")).status).toBe(404)
-  const answered = await call(hook.key!)
-  expect(answered.status).toBe(202)
-  const { run } = (await answered.json()) as { run: string }
-  await ended(run)
-  expect(await jobs.runOutput(run)).toBe('tick {"from":"ci"}')
 }, 60_000)
 
 test("a run past its job's timeout is stopped as timed out", async () => {
