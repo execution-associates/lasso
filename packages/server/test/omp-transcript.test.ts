@@ -162,6 +162,40 @@ test("Chat reads omp's qualified model and configured thinking level without pro
   }
 })
 
+test("Chat reads how full omp's context is from the last turn's tokens, without its cost", () => {
+  const message = {
+    ...reply.message,
+    provider: "example",
+    model: "fast",
+    usage: {
+      input: 2,
+      output: 180,
+      cacheRead: 18_192,
+      cacheWrite: 48_461,
+      totalTokens: 66_835,
+      cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
+    },
+  }
+  const [record] = ompToClaude({ ...reply, message }) as Array<{
+    message: { usage?: Record<string, number> }
+  }>
+  expect(record!.message.usage).toEqual({
+    input_tokens: 2,
+    output_tokens: 180,
+    cache_read_input_tokens: 18_192,
+    cache_creation_input_tokens: 48_461,
+  })
+  const empty = {
+    ...reply,
+    message: {
+      ...message,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+    },
+  }
+  const [aborted] = ompToClaude(empty) as Array<{ message: { usage?: unknown } }>
+  expect(aborted!.message.usage).toBeUndefined()
+})
+
 // A background task launch, the agents it started, and their ends.
 const taskCall = {
   type: "message",
