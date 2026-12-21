@@ -1,4 +1,4 @@
-import { gatewayContext } from "./gateway/http.ts"
+import { botCaller, botGeneration, gatewayContext } from "./gateway/http.ts"
 // Lasso's tools for a bot: the MCP server a bot's session reaches at
 // `/bot-mcp`, on this machine's listeners and the bots listener (which a bot
 // on another machine reaches through its ssh forward). A bot proves itself
@@ -59,6 +59,12 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   unarchive_doc: "admin",
   list_doc_history: "admin",
   restore_doc: "admin",
+  set_mcp_event_policy: "admin",
+  list_mcp_events: "open",
+  subscribe_mcp_event: "open",
+  list_mcp_event_subscriptions: "open",
+  unsubscribe_mcp_event: "open",
+  read_mcp_event: "open",
   list_gateway_skills: "admin",
   set_gateway_skill_roots: "admin",
   get_gateway_server: "admin",
@@ -330,6 +336,11 @@ export class BotToolTokens {
     })
   }
 
+  async generation(bot: string): Promise<string | undefined> {
+    const verifier = (await this.all())[bot]
+    return typeof verifier === "string" ? botGeneration(verifier) : undefined
+  }
+
   /** The bot a token is, or undefined. */
   async botOf(token: string): Promise<string | undefined> {
     const given = Buffer.from(hash(token))
@@ -437,13 +448,11 @@ export async function serveBotTools(
   const header = request.headers.get("authorization") ?? ""
   const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1]
   const bot = token ? await tokens.botOf(token) : undefined
-  if (!bot || !exists(bot)) {
+  if (!token || !bot || !exists(bot)) {
     return new Response("unauthorized", {
       status: 401,
       headers: { "www-authenticate": "Bearer" },
     })
   }
-  return gatewayContext.run({ user: "local-owner", principal: `bot:${bot}` }, () =>
-    serveMcp(request, toolsFor(bot)),
-  )
+  return gatewayContext.run(botCaller(bot, token), () => serveMcp(request, toolsFor(bot)))
 }

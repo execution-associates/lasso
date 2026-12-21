@@ -1,10 +1,13 @@
 import { active, codeCall, codeTools } from "./codemode.ts"
+import { offers } from "./events/catalog.ts"
+import { dispatchEvents } from "./events/dispatch.ts"
 import { declaration, skillCaps, skillDispatch } from "./skill-dispatch.ts"
 import { complete, invalid } from "./skills.ts"
 import type { Gateway, Collection } from "./catalog.ts"
 import {
   type Fields,
   type Progress,
+  eventsExtension,
   identity,
   legacy,
   object,
@@ -130,6 +133,13 @@ async function dispatch(
       if (object(info.capabilities)[feature]) capabilities[feature] = {}
   if (info && declaration(info))
     Object.assign(capabilities, skillCaps(declaration(info)?.directoryRead === true))
+  if (
+    method === "server/discover" &&
+    !localOnly &&
+    gateway.eventRuntime &&
+    (await offers(gateway.eventRuntime, caller, direct)).length
+  )
+    capabilities.extensions = { ...object(capabilities.extensions), [eventsExtension]: {} }
   const instructions = info
     ? info.instructions
     : rows
@@ -187,6 +197,8 @@ export async function serveGateway(
       JSON.stringify([
         caller.user,
         caller.principal,
+        caller.email,
+        caller.credential,
         path,
         request.headers.get("Mcp-Session-Id"),
         requestId,
@@ -209,14 +221,43 @@ export async function serveGateway(
     const controller = new AbortController(),
       requestKey = key(id)
     const method = msg.method
+    const session = { ...caller, signal: AbortSignal.any([request.signal, controller.signal]) }
+    const matching = calls.get(requestKey) ?? new Set<AbortController>()
+    calls.set(requestKey, matching)
+    matching.add(controller)
+    const release = () => {
+      matching.delete(controller)
+      if (!matching.size) calls.delete(requestKey)
+    }
+    if (method.startsWith("events/")) {
+      let streaming = false
+      try {
+        if (!modern || localOnly || !gateway.eventRuntime)
+          throw new RpcError(-32601, "Method not found")
+        const result = await dispatchEvents(
+          gateway.eventRuntime,
+          session,
+          method,
+          params,
+          request.headers,
+          msg.id,
+          direct,
+          release,
+        )
+        if (result instanceof Response) {
+          streaming = true
+          return result
+        }
+        return Response.json({ jsonrpc: "2.0", id, result })
+      } finally {
+        if (!streaming) release()
+      }
+    }
     const run = async (progress?: Progress) => {
-      const matching = calls.get(requestKey) ?? new Set<AbortController>()
-      calls.set(requestKey, matching)
-      matching.add(controller)
       try {
         const result = await dispatch(
           gateway,
-          { ...caller, signal: AbortSignal.any([request.signal, controller.signal]) },
+          session,
           method,
           params,
           localOnly,
@@ -233,8 +274,7 @@ export async function serveGateway(
           result: modern ? { resultType: "complete", ...result } : result,
         }
       } finally {
-        matching.delete(controller)
-        if (!matching.size) calls.delete(requestKey)
+        release()
       }
     }
     // Progress is scoped to a single POST. No general notification channel is advertised.

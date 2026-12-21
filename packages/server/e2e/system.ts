@@ -15,7 +15,7 @@ export interface System {
   readonly env: Record<string, string>
   readonly browser: Browser
   readonly page: Page
-  restart(): Promise<void>
+  restart(mode?: "crash"): Promise<void>
   api<T>(path: string, body?: unknown, method?: string): Promise<T>
   tool<T>(name: string, args: Record<string, unknown>): Promise<T>
   until: typeof until
@@ -87,8 +87,9 @@ export const askEvent = (home: string, ask: string, kind: AskEventLine["kind"]) 
 export async function until<T>(
   check: () => Promise<T | undefined | false>,
   description: string,
+  timeoutMs = 15000,
 ): Promise<T> {
-  const end = Date.now() + 15000
+  const end = Date.now() + timeoutMs
   do {
     const result = await check()
     if (result) return result
@@ -246,8 +247,12 @@ const live = Layer.effect(
       browser,
       page,
       until,
-      async restart() {
-        await stop()
+      async restart(mode) {
+        if (mode === "crash" && processHandle) {
+          processHandle.kill("SIGKILL")
+          await processHandle.exited
+          processHandle = undefined
+        } else await stop()
         await start()
       },
       async tool<T>(name: string, args: Record<string, unknown>) {

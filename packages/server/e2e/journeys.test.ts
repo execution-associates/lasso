@@ -9,6 +9,7 @@ import { run as bot } from "./bot.ts"
 import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
+import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
 
 describe("Lasso through Chrome and its public listeners", () => {
@@ -27,6 +28,11 @@ describe("Lasso through Chrome and its public listeners", () => {
     90_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
+  test(
+    "MCP Events resume after a crash and wake an agent and a bot",
+    () => journey("events", mcpEvents),
+    150_000,
+  )
   test(
     "Library search, layout, rename, archive, history and deletion",
     () => journey("library", library),

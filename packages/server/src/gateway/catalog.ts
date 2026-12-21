@@ -1,4 +1,10 @@
 import { Skills } from "./skills.ts"
+import type { Runtime } from "./events/model.ts"
+import { type EventType, validateDescriptor, validateArguments, wire } from "./events/protocol.ts"
+// Vendored under beta/ from modelcontextprotocol/ext-events schema/beta at
+// 537c03d0815f422ce2b347651185164d53abbd32 (see spec.LICENSE).
+import type { ListEventsResult } from "./events/beta/schema.ts"
+import { maxResponseBytes } from "./protocol.ts"
 import type { Db } from "@lasso/chat-server/pg"
 import type { GatewayAccess, GatewayServer, GatewayView } from "@lasso/protocol"
 import { Client, type Upstream } from "./client.ts"
@@ -35,7 +41,52 @@ interface Entry {
   failures: number
   expires: number
   pending: Promise<Catalog> | undefined
+  events?: { until: number; list: Promise<EventType[]> }
 }
+async function eventList(client: Upstream, signal: AbortSignal) {
+  if (!(await client.connect(signal)).events) return []
+  const names = new Set<string>()
+  const seen = new Set<string>()
+  const checked = new Set<string>()
+  const result: EventType[] = []
+  let cursor: string | undefined
+  let remaining = maxResponseBytes
+  do {
+    signal.throwIfAborted()
+    const page = await client.call(
+      "events/list",
+      cursor === undefined ? {} : { cursor },
+      signal,
+      undefined,
+      undefined,
+      remaining,
+    )
+    remaining -= Buffer.byteLength(JSON.stringify(page))
+    if (remaining < 0 || !Array.isArray(page.events)) throw new Error("Invalid event catalog")
+    // Validate the pagination envelope separately so a broken descriptor is isolated.
+    wire<ListEventsResult>("ListEventsResult", { ...page, events: [] })
+    for (const raw of page.events) {
+      const name = object(raw).name
+      if (typeof name !== "string") continue
+      if (names.has(name)) throw new Error("Duplicate event name")
+      names.add(name)
+      signal.throwIfAborted()
+      try {
+        result.push(await validateDescriptor(raw, checked))
+      } catch {
+        // Unsupported contracts do not invalidate their siblings.
+      }
+    }
+    cursor = page.nextCursor as string | undefined
+    if (cursor !== undefined) {
+      if (seen.has(cursor)) throw new Error("Repeated event list cursor")
+      seen.add(cursor)
+    }
+  } while (cursor !== undefined)
+  signal.throwIfAborted()
+  return result
+}
+
 async function sync(client: Upstream, signal: AbortSignal): Promise<Catalog> {
   const { info } = await client.connect(signal)
   const capabilities = object(info.capabilities)
@@ -82,6 +133,7 @@ async function sync(client: Upstream, signal: AbortSignal): Promise<Catalog> {
 }
 
 export class Gateway {
+  eventRuntime?: Runtime
   readonly skills: Skills
   readonly registry: Registry
   readonly credentials: Credentials
@@ -195,7 +247,10 @@ export class Gateway {
     if (!entry) {
       const changed = () => {
         const e = this.cache.get(key)
-        if (e?.client === client && !e.error) e.expires = 0
+        if (e?.client === client && !e.error) {
+          e.expires = 0
+          delete e.events
+        }
       }
       const client: Upstream =
         s.transport === "stdio"
@@ -270,6 +325,7 @@ export class Gateway {
       if (e.pending) return e.pending
       this.credentials.forgetRefs(s.id)
       e.client.rediscover()
+      delete e.events
     }
     const signal = AbortSignal.timeout(this.options.syncMs ?? 20000)
     const timeout = new Promise<never>((_, reject) =>
@@ -342,6 +398,52 @@ export class Gateway {
     )
     return rows.flat()
   }
+  async events(caller: Caller, id: string, force = false) {
+    const server = this.registry.get(id)
+    if (!server.enabled || !this.registry.allowed(caller, id))
+      throw new RpcError(-32024, "Forbidden")
+    const e = this.entry(server, caller.user)
+    if (force || !e.events || this.now() >= e.events.until) {
+      const list = eventList(e.client, AbortSignal.timeout(this.options.syncMs ?? 20000))
+      e.events = { until: this.now() + (this.options.ttlMs ?? 60000), list }
+      void list.catch(() => {
+        if (e.events?.list === list) delete e.events
+      })
+    }
+    const types = await e.events.list
+    if (!this.registry.allowed(caller, id) || this.cache.get(keyOf(server, caller.user)) !== e)
+      throw new RpcError(-32024, "Forbidden")
+    return types
+  }
+
+  async eventRequest<T>(
+    caller: Caller,
+    id: string,
+    name: string,
+    args: unknown,
+    run: (client: Upstream, type: EventType, headers: Headers) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const type = (await this.events(caller, id, attempt > 0)).find((t) => t.name === name)
+      if (!type) throw new RpcError(-32023, "Unknown event", { kind: "event" })
+      const values = await validateArguments(type, args)
+      const client = this.entry(this.registry.get(id), caller.user).client
+      try {
+        return await run(client, type, toolHeaders(type.inputSchema, values))
+      } catch (error) {
+        if (
+          attempt ||
+          !(error instanceof RpcError) ||
+          !(
+            [-32020, -32023].includes(error.code) ||
+            (error.code === -32026 && object(error.data).reason === "schema_changed")
+          )
+        )
+          throw error
+      }
+    }
+  }
+
   async callTool(
     caller: Caller,
     id: string,

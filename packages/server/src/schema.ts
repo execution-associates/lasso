@@ -431,6 +431,69 @@ const steps: readonly string[] = [
   `ALTER TABLE agent_asks ADD COLUMN group_key TEXT;
   ALTER TABLE agent_asks ADD COLUMN group_index INTEGER;
   ALTER TABLE agent_asks ADD COLUMN group_size INTEGER;`,
+  // A recreated server is not the source to which a subscriber consented.
+  `CREATE SEQUENCE mcp_source_generation;
+   ALTER TABLE gateway_servers ADD COLUMN event_generation BIGINT NOT NULL DEFAULT nextval('mcp_source_generation');
+   CREATE FUNCTION change_event_source() RETURNS trigger LANGUAGE plpgsql AS $$
+   BEGIN
+     IF NEW.config IS DISTINCT FROM OLD.config THEN
+       NEW.event_generation := nextval('mcp_source_generation');
+     END IF;
+     RETURN NEW;
+   END $$;
+   CREATE TRIGGER change_event_source BEFORE UPDATE ON gateway_servers
+     FOR EACH ROW EXECUTE FUNCTION change_event_source();
+   CREATE FUNCTION disconnect_event_source() RETURNS trigger LANGUAGE plpgsql AS $$
+   BEGIN
+     UPDATE gateway_servers SET event_generation=nextval('mcp_source_generation')
+       WHERE id=split_part(OLD.name,':',2);
+     RETURN OLD;
+   END $$;
+   CREATE TRIGGER disconnect_event_source AFTER DELETE ON secrets
+     FOR EACH ROW WHEN (OLD.name LIKE 'gateway:%:credential:%') EXECUTE FUNCTION disconnect_event_source();
+   CREATE TABLE mcp_event_policy(id INTEGER PRIMARY KEY CHECK (id=1), policy JSONB NOT NULL, revision BIGINT NOT NULL);
+   INSERT INTO mcp_event_policy VALUES (1,'{"allowedUrls":[],"grants":[],"pollFloorMs":1000}',0);
+   CREATE TABLE mcp_event_subscriptions(
+     id TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, owner TEXT NOT NULL, caller JSONB NOT NULL,
+     server TEXT, source_generation TEXT, name TEXT NOT NULL, args JSONB NOT NULL, mode TEXT NOT NULL,
+     requested TEXT NOT NULL, max_age BIGINT, target JSONB NOT NULL, state TEXT NOT NULL DEFAULT 'starting',
+     generation BIGINT NOT NULL DEFAULT 1, cursor TEXT, due BIGINT NOT NULL DEFAULT 0,
+     failures INTEGER NOT NULL DEFAULT 0, lease_until BIGINT NOT NULL DEFAULT 0, started BIGINT,
+     route TEXT UNIQUE, callback TEXT, upstream_id TEXT, upstream_expiry BIGINT, upstream_status JSONB,
+     ack_cursor TEXT, expires BIGINT, rotation INTEGER NOT NULL DEFAULT 0, previous_until BIGINT,
+     last_gap BIGINT, last_error TEXT, last_delivery BIGINT, failed_since BIGINT, delivery_error TEXT);
+   CREATE INDEX mcp_event_due ON mcp_event_subscriptions(state,due);
+   CREATE INDEX mcp_event_owner ON mcp_event_subscriptions(owner);
+   CREATE TABLE mcp_event_items(
+     seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     subscription TEXT NOT NULL REFERENCES mcp_event_subscriptions ON DELETE CASCADE,
+     kind TEXT NOT NULL, event_id TEXT, occurrence JSONB, checkpoint TEXT,
+     lease_until BIGINT NOT NULL DEFAULT 0, due BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+     message_id TEXT NOT NULL, delivered BIGINT, abandoned BIGINT, read_at BIGINT, batch TEXT);
+   CREATE INDEX mcp_event_pending ON mcp_event_items(subscription,seq) WHERE delivered IS NULL AND abandoned IS NULL;
+   CREATE INDEX mcp_event_unread ON mcp_event_items(subscription,seq) WHERE read_at IS NULL;
+   CREATE TABLE mcp_event_receipts(subscription TEXT REFERENCES mcp_event_subscriptions ON DELETE CASCADE,
+     kind TEXT, id TEXT, PRIMARY KEY(subscription,kind,id));
+   CREATE TABLE mcp_native_position(id INTEGER PRIMARY KEY CHECK (id=1), head BIGINT NOT NULL, floor BIGINT NOT NULL,
+     observed BOOLEAN NOT NULL DEFAULT false);
+   INSERT INTO mcp_native_position(id,head,floor) VALUES(1,0,0);
+   CREATE TABLE mcp_native_events(seq BIGINT PRIMARY KEY, name TEXT NOT NULL, occurred_at BIGINT NOT NULL, data JSONB);
+   CREATE INDEX mcp_native_time ON mcp_native_events(occurred_at);
+   CREATE FUNCTION mcp_emit(event_name TEXT, payload JSONB) RETURNS void LANGUAGE plpgsql AS $$
+   DECLARE position BIGINT;
+   BEGIN
+     UPDATE mcp_native_position SET head=head+1 WHERE id=1 RETURNING head INTO position;
+     INSERT INTO mcp_native_events VALUES(position,event_name,floor(extract(epoch from clock_timestamp())*1000),payload);
+   END $$;
+   CREATE FUNCTION mcp_job_status() RETURNS trigger LANGUAGE plpgsql AS $$
+   BEGIN
+     IF TG_OP='INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+       PERFORM mcp_emit('lasso.job.run_status',jsonb_build_object('jobId',NEW.job_id,'runId',NEW.id,'status',NEW.status));
+     END IF;
+     RETURN NEW;
+   END $$;
+   CREATE TRIGGER mcp_job_status AFTER INSERT OR UPDATE OF status ON job_runs
+     FOR EACH ROW EXECUTE FUNCTION mcp_job_status();`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

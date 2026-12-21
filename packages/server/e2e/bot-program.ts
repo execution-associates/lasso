@@ -16,6 +16,11 @@ const transport = new StdioClientTransport({
 client.fallbackNotificationHandler = async ({ method, params }) => {
   if (method !== "notifications/claude/channel") return
   const { content, meta } = params as unknown as { content: string; meta: Record<string, string> }
+  if (meta.event === "external" && meta.origin === "mcp-events") {
+    status("working")
+    turn(content, "Received external event")
+    return
+  }
   if (meta.event !== "message") return
   status("working")
   assert.equal(meta.is_owner, "true")

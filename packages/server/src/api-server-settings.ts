@@ -37,6 +37,7 @@ export const connectAccessTool = "connect_access"
 const localOnlyTools = new Set([
   accessSettingsTool,
   connectAccessTool,
+  "set_mcp_event_policy",
   setSecretTool,
   removeSecretTool,
   importSecretsTool,
