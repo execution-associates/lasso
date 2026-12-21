@@ -10,7 +10,7 @@
 //   update archive and latest.json entry), and marked Latest once every
 //   download the README links to is attached (github.ts).
 // - Lasso.IosBuild: a processed TestFlight build of lasso <version> (ios.ts).
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { isResolved } from "alchemy/Diff"
 import * as Provider from "alchemy/Provider"
@@ -18,7 +18,8 @@ import { Resource } from "alchemy/Resource"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type { Providers } from "../providers.ts"
-import { buildMac } from "./desktop.ts"
+import { tree } from "../checkout.ts"
+import { buildMac, builtTree } from "./desktop.ts"
 import { attachMac, checkMac, macMissing, markLatest } from "./github.ts"
 import { buildIos, buildNumber, processedBuild, waitFor } from "./ios.ts"
 
@@ -50,10 +51,17 @@ export interface MacAppAttributes {
 export type MacApp = Resource<"Lasso.MacApp", MacAppProps, MacAppAttributes, never, Providers>
 export const MacApp = Resource<MacApp>("Lasso.MacApp")
 
-/** A build of this version already in desktop/dist, with its update archive when the Mac had the updater key. */
+/** A finished build of this version and this very tree already in desktop/dist. */
 const builtAlready = (source: string, version: string) => {
   const dist = join(source, "desktop/dist")
-  return existsSync(join(dist, `Lasso-${version}.dmg`)) ? dist : undefined
+  const marker = join(dist, builtTree)
+  const now = tree(source)
+  return now !== undefined &&
+    existsSync(join(dist, `Lasso-${version}.dmg`)) &&
+    existsSync(marker) &&
+    readFileSync(marker, "utf8") === now
+    ? dist
+    : undefined
 }
 
 export const MacAppProvider = () =>

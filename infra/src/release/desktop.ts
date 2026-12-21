@@ -6,10 +6,13 @@
 // must never reach a logged-in Mac.
 import { mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { must } from "../checkout.ts"
+import { must, tree } from "../checkout.ts"
 import { MAC, macEnv, macLock, macUnlock, quote, remoteDir, ssh, syncMac } from "../mac.ts"
 
 /** Builds Lasso <version> on the Mac into `root`/desktop/dist; that folder. */
+/** The file in desktop/dist that names the tree a finished build came from. */
+export const builtTree = ".built-tree"
+
 export const buildMac = async (root: string, version: string): Promise<string> => {
   const remote = remoteDir("desktop")
   await macLock("desktop")
@@ -27,6 +30,8 @@ export const buildMac = async (root: string, version: string): Promise<string> =
   // The same DMG under a name without the version, so the download link the
   // README uses, releases/latest/download/Lasso.dmg, always reaches the newest.
   await Bun.write(join(dist, "Lasso.dmg"), Bun.file(join(dist, `Lasso-${version}.dmg`)))
+  // Written last: it says which tree this whole build came from (builtAlready).
+  await Bun.write(join(dist, builtTree), tree(root) ?? "")
   console.log(`copied to ${dist}`)
   return dist
 }

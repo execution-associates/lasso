@@ -66,7 +66,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
 // that somehow holds key material is deleted.
 const xb = async (name: string, args: Array<string>) => {
   const log = join(logs, `${name}.log`)
-  const ran = await $`xcodebuild ${args} > ${log} 2>&1`.nothrow()
+  const ran = await $`xcodebuild ${args} &> ${log}`.nothrow()
   const text = await Bun.file(log).text()
   const seen = new Set<string>()
   const lines = text

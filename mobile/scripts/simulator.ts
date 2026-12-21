@@ -79,7 +79,7 @@ const build = async () => {
   await $`bunx cap sync ios`.quiet()
   const log = join(OUT, "build.log")
   const ran =
-    await $`xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination ${"generic/platform=iOS Simulator"} -derivedDataPath ${DERIVED} CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build > ${log} 2>&1`.nothrow()
+    await $`xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination ${"generic/platform=iOS Simulator"} -derivedDataPath ${DERIVED} CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build &> ${log}`.nothrow()
   shown(log, /error:|warning: .*(deprecated|Sendable)|\*\* BUILD/, 40)
   if (ran.exitCode !== 0) {
     console.error(`the build failed; the whole log is on the Mac: ${log}`)
@@ -139,7 +139,7 @@ switch (process.argv[2] ?? "open") {
     const log = join(OUT, "test.log")
     // TEST_RUNNER_<NAME> reaches the test process as <NAME>.
     const ran =
-      await $`xcodebuild test -project ios/UITests/UITests.xcodeproj -scheme LassoUITests -destination ${`id=${udid}`} -derivedDataPath ${join(DERIVED, "tests")} -test-timeouts-enabled YES -default-test-execution-time-allowance 180 > ${log} 2>&1`
+      await $`xcodebuild test -project ios/UITests/UITests.xcodeproj -scheme LassoUITests -destination ${`id=${udid}`} -derivedDataPath ${join(DERIVED, "tests")} -test-timeouts-enabled YES -default-test-execution-time-allowance 180 &> ${log}`
         .env({
           ...process.env,
           TEST_RUNNER_APP_BUNDLE_ID: BUNDLE_ID,

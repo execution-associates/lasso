@@ -9,3 +9,4 @@ dist
 /deploy.env
 /TASKS.md
 .spike/
+__pycache__/
