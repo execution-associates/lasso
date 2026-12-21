@@ -119,7 +119,19 @@ describe("sessionSettingsOf", () => {
       [
         changed("anthropic/claude-opus-5"),
         level("high"),
-        { type: "assistant", message: { role: "assistant", model: "anthropic/claude-opus-5" } },
+        {
+          type: "assistant",
+          message: {
+            role: "assistant",
+            model: "anthropic/claude-opus-5",
+            usage: {
+              input_tokens: 2,
+              output_tokens: 180,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 48_461,
+            },
+          },
+        },
         changed("openai-codex/gpt-5.6-sol"),
         level("high", "auto"),
       ],
@@ -129,7 +141,27 @@ describe("sessionSettingsOf", () => {
     expect(settings.model).toBe("openai-codex/gpt-5.6-sol")
     // What was picked (auto) is the setting; high is only what it resolved to.
     expect(settings.effort).toBe("auto")
-    expect(settings.used).toBeUndefined()
+    expect(settings.used).toBe(48_643)
+  })
+
+  it("keeps omp's last reported context fill through an empty reply and uses its own window", () => {
+    const settings = sessionSettingsOf(
+      [
+        reply("anthropic/claude-opus-5", {
+          input_tokens: 2,
+          output_tokens: 180,
+          cache_creation_input_tokens: 48_461,
+        }),
+        reply("anthropic/claude-opus-5", {}),
+      ],
+      { model: "anthropic/claude-opus-5", effort: "high", window: 200_000 },
+      {},
+      null,
+      [],
+      null,
+    )
+    expect(settings.used).toBe(48_643)
+    expect(settings.window).toBe(200_000)
   })
 
   it("takes an omp change record over the live meta, and the meta when no record is on the page", () => {

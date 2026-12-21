@@ -361,7 +361,10 @@ export default function lasso(pi) {
                 meta: {
                   model: `${model.provider}/${model.id}`,
                   effort: pi.getThinkingLevel() ?? null,
-                  window: model.contextWindow ?? null,
+                  window:
+                    typeof model.contextWindow === "number" && model.contextWindow > 0
+                      ? model.contextWindow
+                      : null,
                 },
               }
             : {}),
