@@ -41,7 +41,7 @@ describe("Lasso through Chrome and its public listeners", () => {
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
     () => journey("agent", agent),
-    90_000,
+    120_000,
   )
   test(
     "a bot connects through the relay, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",

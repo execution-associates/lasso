@@ -502,6 +502,10 @@ granted to each caller.
   installs apply everywhere. Project and local installs apply to the directory
   in `projectPath` and its descendants. `ModPlugin` caches the local check for
   one minute per config and working directory.
+  The shell an agent leaves when it exits has a `claude` function
+  (`claudeAgain`, `launch.ts`), so a session started there by hand
+  (`claude -c`) gets the mod, the gateway servers, the browsers and the theme
+  too.
   On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
   check plugin settings and `~/.lasso/mod/<digest>` in one call. The login
   shell can override the terminal's `CLAUDE_CONFIG_DIR`. A bot's fnox entry
