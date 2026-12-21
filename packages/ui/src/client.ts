@@ -477,6 +477,11 @@ const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
 // away as the answer is sent, and the answer must still arrive.
 export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>
   read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer`, answer, true)
+const groupAsksOf = Schema.decodeUnknownSync(Schema.Struct({ asks: Schema.Array(Ask) }))
+/** Every question of an agent's dialog of several at once: lasso answers all of them or none. */
+export const answerAsks = (
+  answers: ReadonlyArray<{ ask: string; choice: string } | { ask: string; other: string }>,
+) => read((body) => groupAsksOf(body).asks)("POST", "/api/agent-asks/answers", { answers }, true)
 export const dropAsk = (id: string) =>
   read((body) => askOf(body).ask)("POST", `${askPath(id)}/drop`)
 export const reopenAsk = (id: string) =>

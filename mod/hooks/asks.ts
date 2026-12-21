@@ -196,8 +196,15 @@ export interface DialogQuestion {
   readonly kind?: string
 }
 
-/** The asks a dialog's questions become, or null when it stays in the terminal alone. */
-export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unknown>> | null {
+/**
+ * The asks a dialog's questions become, or null when it stays in the terminal
+ * alone. Several share `key` as their group, so lasso shows them as one card
+ * and sends every answer at once: never a part of them.
+ */
+export function dialogAsks(
+  questions: unknown,
+  key: string,
+): ReadonlyArray<Record<string, unknown>> | null {
   if (!Array.isArray(questions) || questions.length === 0 || questions.length > 4) return null
   const all = questions as ReadonlyArray<DialogQuestion>
   if (
@@ -207,7 +214,7 @@ export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unk
   ) {
     return null
   }
-  return all.map((q) => {
+  return all.map((q, index) => {
     const listed = (q.options ?? []).filter((one) => typeof one?.label === "string")
     const described = listed
       .filter((one) => one.description)
@@ -217,6 +224,7 @@ export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unk
       ...(described.length > 0 ? { why: described.join("\n") } : {}),
       options: listed.map((one, at) => ({ id: `o${at + 1}`, label: one.label })),
       allow_other: true,
+      ...(all.length > 1 ? { group: { key, index, size: all.length } } : {}),
     }
   })
 }

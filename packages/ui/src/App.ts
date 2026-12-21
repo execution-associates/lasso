@@ -6,6 +6,8 @@ import { pageMotion } from "./shell/navigation.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
+  askGroupId,
+  groupMembers,
   inboxTag,
   isOmpAgent,
   lassoThemeFonts,
@@ -31,6 +33,7 @@ import { Screen } from "./agent/Screen.ts"
 import { BotChat, BotPage } from "./bot/Bot.ts"
 import {
   AnswerAsk,
+  AnswerAsks,
   OpenOptionLink,
   DropAskNow,
   ReopenAskNow,
@@ -1792,14 +1795,67 @@ export const App = Html.component({
     const dropAsk = (askId: string) => {
       const ask = world.asks.find((one) => one.id === askId)
       if (!ask || ask.state !== "open") return $.set(model)
+      // A dialog's questions go together: lasso dismisses the rest with this one.
+      const gone = Object.fromEntries(groupMembers(world.asks, ask).map((one) => [one.id, true]))
       return $.set(
         notice(
-          { ...model, answeredAsks: { ...model.answeredAsks, [askId]: true } },
+          { ...model, answeredAsks: { ...model.answeredAsks, ...gone } },
           `Dismissed ${askerOf(ask)}'s question.`,
           // A relayed approval has nothing to undo: chat tells nobody of it.
           ask.category === "permission" ? {} : { reopen: askId },
         ),
       ).run(DropAskNow.make({ id: askId }))
+    }
+
+    /** The ids of every ask of the dialog `ask` is part of, whatever their state; just its own alone. */
+    const dialogIds = (ask: Ask): ReadonlySet<string> => {
+      const group = askGroupId(ask)
+      return new Set(
+        group === undefined
+          ? [ask.id]
+          : [...world.asks, ...world.closedAsks]
+              .filter((one) => askGroupId(one) === group)
+              .map((one) => one.id),
+      )
+    }
+
+    /**
+     * Submit on a dialog of several questions: every question's answer, its
+     * words where the person typed some, else the choice they picked. Nothing
+     * goes until each has one, and then all go at once.
+     */
+    const answerGroup = (leadId: string) => {
+      const lead = world.asks.find((one) => one.id === leadId)
+      if (!lead) return $.set(model)
+      const members = groupMembers(world.asks, lead)
+      const answers: Array<{ ask: string; choice: string | null; other: string | null }> = []
+      for (const one of members) {
+        const key = `ask:${one.id}`
+        const draft = resolveFiles(draftOf(model, key).trim(), draftFilesOf(model, key))
+        if (draft.waiting) return $.set(stillSending(model))
+        const pick = model.picks[key]?.[0]
+        if (draft.text !== "") answers.push({ ask: one.id, choice: null, other: draft.text })
+        else if (pick !== undefined && one.options.some((option) => option.id === pick))
+          answers.push({ ask: one.id, choice: pick, other: null })
+        else return $.set(model)
+      }
+      const keys = members.map((one) => `ask:${one.id}`)
+      const none = Object.fromEntries(keys.map((key) => [key, [] as ReadonlyArray<never>]))
+      return $.set(
+        notice(
+          {
+            ...model,
+            answeredAsks: {
+              ...model.answeredAsks,
+              ...Object.fromEntries(members.map((one) => [one.id, true])),
+            },
+            drafts: { ...model.drafts, ...Object.fromEntries(keys.map((key) => [key, ""])) },
+            draftFiles: { ...model.draftFiles, ...none },
+            picks: { ...model.picks, ...none },
+          },
+          `Answered ${askerOf(lead)}'s ${members.length} questions.`,
+        ),
+      ).run(AnswerAsks.make({ answers }))
     }
 
     /** Brings back a dropped ask; chat refuses once the bot has been told. */
@@ -3151,6 +3207,24 @@ export const App = Html.component({
         // A bot that is down: y restarts it.
         if (one.kind === "bot") {
           return message._tag === "PressedYes" ? bot(one.bot.name, "restart") : model
+        }
+        if (one.kind === "ask" && one.ask.group !== undefined) {
+          // A dialog of several: a number picks for its first question still without an answer.
+          if (message._tag !== "PickedFocused") return model
+          const members = groupMembers(world.asks, one.ask)
+          const next =
+            members.find(
+              (ask) =>
+                (model.picks[`ask:${ask.id}`]?.length ?? 0) === 0 &&
+                draftOf(model, `ask:${ask.id}`).trim() === "",
+            ) ?? members.at(-1)
+          const option = next?.options[message.n - 1]
+          if (!next || !option) return model
+          return $.set({
+            ...model,
+            picks: { ...model.picks, [`ask:${next.id}`]: [option.id] },
+            drafts: { ...model.drafts, [`ask:${next.id}`]: "" },
+          })
         }
         if (one.kind === "ask") {
           const ask = one.ask
@@ -4513,11 +4587,52 @@ export const App = Html.component({
           notice({ ...model, answeredAsks }, `Not sent: ${message.reason}`, { error: true }),
         )
       }
+      case "PickedAskOption": {
+        const key = `ask:${message.ask}`
+        const held = model.picks[key] ?? []
+        // The card sends what it shows: a pick takes the place of words typed for that question.
+        return $.set({
+          ...model,
+          picks: { ...model.picks, [key]: held[0] === message.option ? [] : [message.option] },
+          drafts: { ...model.drafts, [key]: "" },
+          draftFiles: { ...model.draftFiles, [key]: [] },
+        })
+      }
+      case "SubmittedAskGroup":
+        return answerGroup(message.lead)
+      case "SettledAsks": {
+        const settled = new Set(message.asks.map((one) => one.id))
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => !settled.has(id)),
+        )
+        let next = world
+        for (const ask of message.asks) {
+          next = {
+            ...next,
+            asks: withAsk(next.asks, ask, 0),
+            closedAsks: withClosedAsk(next.closedAsks, ask),
+          }
+        }
+        return $.set({ ...model, world: next, answeredAsks })
+      }
+      case "FailedAsks": {
+        const failed = new Set(message.asks)
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => !failed.has(id)),
+        )
+        return $.set(
+          notice({ ...model, answeredAsks }, `Not sent: ${message.reason}`, { error: true }),
+        )
+      }
       case "DroppedAsk":
         return dropAsk(message.ask)
       case "SettledDrop": {
+        // The rest of a dialog went with it: its questions are dropped too, or come back on Undo.
+        const dialog = dialogIds(message.ask)
         const answeredAsks = Object.fromEntries(
-          Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask.id),
+          Object.entries(model.answeredAsks).filter(
+            ([id]) => id !== message.ask.id && !dialog.has(id),
+          ),
         )
         const until =
           message.ask.reopen_until === undefined ? Number.NaN : Date.parse(message.ask.reopen_until)

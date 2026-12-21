@@ -1,4 +1,5 @@
-// Loaded inside omp. Mirror a whole supported form as one hook ask per field.
+// Loaded inside omp. Mirror a whole supported form as one hook ask per field,
+// grouped so the Inbox shows the form as one card with one Submit.
 // Hook answers return through the tool, never as another terminal message.
 const decode = (text) =>
   text.replace(
@@ -301,6 +302,10 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
             blocking: true,
             source: "hook",
             dedupe_key: `omp:${i}:${callId}`,
+            // Several fields are one card in the Inbox, answered with one Submit.
+            ...(fields.length > 1
+              ? { group: { key: `omp:${callId}`, index: i, size: fields.length } }
+              : {}),
           })
           filed.push(encodeURIComponent(ask_id))
         }

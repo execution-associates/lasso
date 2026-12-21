@@ -2,7 +2,7 @@
 // cards Now shows) and those settled lately. An address is reused once its
 // terminal goes, so an ask is the agent's only when it was asked after the
 // terminal started.
-import type { Terminal } from "@lasso/protocol"
+import { groupLeads, type Terminal } from "@lasso/protocol"
 import { type Ask, closedMs, doneAsk } from "./chat.ts"
 
 /** Clock skew between the terminal's machine and lasso's that an ask's time may show. */
@@ -43,12 +43,18 @@ export const withWholePlan = (ask: Ask, plan: string | undefined): Ask => {
 export const askOrder = (a: Ask, b: Ask): number =>
   Number(isPlanAsk(b)) - Number(isPlanAsk(a)) || Date.parse(a.created_at) - Date.parse(b.created_at)
 
-/** A terminal's open asks, a plan first, then oldest first: `agentAsks(...).open` without the settled ones. */
+/**
+ * A terminal's open asks, a plan first, then oldest first: `agentAsks(...).open`
+ * without the settled ones. A dialog of several questions is one of them, its
+ * first question standing for the rest (its card draws them all).
+ */
 export const openAsksOf = (
   asks: ReadonlyArray<Ask>,
   terminal: Pick<Terminal, "address" | "createdMs">,
 ): ReadonlyArray<Ask> =>
-  asks.filter((ask) => ask.state === "open" && askedBy(ask, terminal)).toSorted(askOrder)
+  groupLeads(asks.filter((ask) => ask.state === "open" && askedBy(ask, terminal))).toSorted(
+    askOrder,
+  )
 
 export const agentAsks = (
   world: { readonly asks: ReadonlyArray<Ask>; readonly closedAsks: ReadonlyArray<Ask> },

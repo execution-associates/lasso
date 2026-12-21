@@ -72,6 +72,18 @@ export interface NewAsk {
   readonly source?: "tool" | "hook" | undefined
   /** On a hook's ask: the person answers in the terminal; lasso only shows it. */
   readonly terminal_only?: boolean | undefined
+  /** One question of a dialog of several: the Inbox shows them as one card, answered at once. */
+  readonly group?: AskGroup | undefined
+}
+
+/**
+ * Where an ask sits in a dialog of several questions: the dialog's key (unique
+ * for the terminal that asked), this question's place in it, and how many it has.
+ */
+export interface AskGroup {
+  readonly key: string
+  readonly index: number
+  readonly size: number
 }
 
 type State = "open" | "answered" | "dropped" | "withdrawn" | "expired"
@@ -104,6 +116,9 @@ interface Row {
   delivered_ms: number | null
   delivered_via: string | null
   held_until_ms: number | null
+  group_key: string | null
+  group_index: number | null
+  group_size: number | null
 }
 
 /** How a settlement reached its agent. `self`: the agent's own withdrawal. `before`: settled before lasso kept this. */
@@ -170,6 +185,15 @@ export interface AgentAskView {
   }
   readonly blocking?: boolean
   readonly answer?: { readonly choice?: string; readonly label?: string; readonly other?: string }
+  /** One question of a dialog of several, answered together. */
+  readonly group?: AskGroup
+}
+
+/** One answer of a dialog's: an option, or the person's own words. */
+export interface GroupAnswer {
+  readonly ask: string
+  readonly choice?: string | undefined
+  readonly other?: string | undefined
 }
 
 export class AskError extends Error {
@@ -195,6 +219,50 @@ const optionId = (label: string, index: number, taken: Set<string>): string => {
   while (taken.has(id)) id = `${id}-${index + 1}`
   taken.add(id)
   return id
+}
+
+const stateWord = (state: State): string => (state === "dropped" ? "dismissed" : state)
+
+/** The answer the person gave an open ask, checked against it. */
+function answerFor(
+  row: Row,
+  req: { choice?: string | undefined; other?: string | undefined },
+  now: number,
+): Answer {
+  if (row.terminal_only === 1) {
+    throw new AskError("this one is answered in the agent's terminal", 409)
+  }
+  const options = JSON.parse(row.options) as AskOption[]
+  const picked = req.choice === undefined ? undefined : options.find((o) => o.id === req.choice)
+  if (req.choice !== undefined && !picked) throw new AskError("unknown choice")
+  const text = req.other === undefined ? "" : clean(req.other, LIMITS.why)
+  if (req.other !== undefined && (row.allow_other !== 1 || text === "")) {
+    throw new AskError(
+      row.allow_other === 1 ? "the answer is empty" : "this ask takes one of its options",
+    )
+  }
+  return picked
+    ? {
+        choice: picked.id,
+        label: picked.label,
+        ...(picked.url ? { url: picked.url } : {}),
+        at: now,
+      }
+    : { text, at: now }
+}
+
+/** A group as given, checked: null when none was. */
+const groupOf = (given: AskGroup | undefined): AskGroup | null => {
+  if (given === undefined) return null
+  const key = clean(String(given.key ?? ""), 200)
+  const { index, size } = given
+  if (key === "") throw new AskError("group.key is empty")
+  if (!(Number.isInteger(size) && size >= 1 && size <= 9))
+    throw new AskError("group.size is 1 to 9")
+  if (!(Number.isInteger(index) && index >= 0 && index < size)) {
+    throw new AskError("group.index is from 0 to group.size - 1")
+  }
+  return { key, index, size }
 }
 
 const iso = (ms: number | null | undefined): string | null =>
@@ -283,6 +351,15 @@ export class AgentAsks {
         ...(row.terminal_only === 1 ? { terminal_only: true } : {}),
       },
       ...(row.blocking === 1 ? { blocking: true } : {}),
+      ...(row.group_key !== null
+        ? {
+            group: {
+              key: row.group_key,
+              index: Number(row.group_index ?? 0),
+              size: Number(row.group_size ?? 1),
+            },
+          }
+        : {}),
       ...(answer
         ? {
             answer: {
@@ -538,6 +615,7 @@ export class AgentAsks {
     if (minutes !== undefined && !(minutes > 0 && minutes <= 60 * 24 * 30)) {
       throw new AskError("expires_in_minutes is from 1 to 43200")
     }
+    const group = groupOf(input.group)
     const now = this.now()
     const id = `aask_${randomBytes(9).toString("base64url")}`
     // The check for an open ask under the key and the insert are one step:
@@ -558,8 +636,9 @@ export class AgentAsks {
       }
       await this.db.run(
         `INSERT INTO agent_asks (id, terminal, session, title, page, question, why, options, allow_other,
-          dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms, task_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+          dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms, task_id,
+          group_key, group_index, group_size)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
         id,
         asker.address,
         asker.session ?? null,
@@ -578,6 +657,9 @@ export class AgentAsks {
         now,
         minutes === undefined ? null : now + Math.round(minutes * 60_000),
         input.task ?? null,
+        group?.key ?? null,
+        group?.index ?? null,
+        group?.size ?? null,
       )
       return undefined
     })
@@ -784,27 +866,8 @@ export class AgentAsks {
       if (row.state === "answered") return this.view(row)
       throw new AskError(`that ask is ${row.state === "dropped" ? "dismissed" : row.state}`, 409)
     }
-    if (row.terminal_only === 1) {
-      throw new AskError("this one is answered in the agent's terminal", 409)
-    }
-    const options = JSON.parse(row.options) as AskOption[]
-    const picked = req.choice === undefined ? undefined : options.find((o) => o.id === req.choice)
-    if (req.choice !== undefined && !picked) throw new AskError("unknown choice")
-    const text = req.other === undefined ? "" : clean(req.other, LIMITS.why)
-    if (req.other !== undefined && (row.allow_other !== 1 || text === "")) {
-      throw new AskError(
-        row.allow_other === 1 ? "the answer is empty" : "this ask takes one of its options",
-      )
-    }
     const now = this.now()
-    const answer: Answer = picked
-      ? {
-          choice: picked.id,
-          label: picked.label,
-          ...(picked.url ? { url: picked.url } : {}),
-          at: now,
-        }
-      : { text, at: now }
+    const answer = answerFor(row, req, now)
     // Only an ask still open is answered: the first answer stands.
     const changed = (
       await this.db.run(
@@ -818,6 +881,82 @@ export class AgentAsks {
     ).changes
     if (changed > 0) await this.announce(id)
     return this.view((await this.row(id)) as Row)
+  }
+
+  /**
+   * Answers every question of a dialog of several at once: each still open
+   * needs its answer here, so the agent never gets a part of them. One step:
+   * all are answered, or none is.
+   */
+  async answerGroup(answers: ReadonlyArray<GroupAnswer>): Promise<AgentAskView[]> {
+    if (answers.length === 0) throw new AskError("give the dialog's answers")
+    if (new Set(answers.map((one) => one.ask)).size !== answers.length) {
+      throw new AskError("one answer for each question")
+    }
+    for (const one of answers) {
+      if ((one.choice === undefined) === (one.other === undefined)) {
+        throw new AskError("give exactly one of choice and other for each question")
+      }
+    }
+    await this.sweep()
+    const now = this.now()
+    const { members, changed } = await this.db.tx(async () => {
+      const first = await this.row(answers[0]!.ask)
+      if (!first) throw new AskError("no ask has that id", 404)
+      if (first.group_key === null) throw new AskError("that ask is not one of a dialog's")
+      const members = await this.groupRows(first)
+      const byId = new Map(members.map((row) => [row.id, row]))
+      for (const one of answers) {
+        if (!byId.has(one.ask)) throw new AskError("every answer is for one dialog")
+      }
+      // Filed one question at a time: wait for the rest before any is answered.
+      if (members.length < Number(first.group_size ?? 1)) {
+        throw new AskError("the dialog's questions are still arriving", 409)
+      }
+      const open = members.filter((row) => row.state === "open")
+      if (open.length === 0) {
+        const settled = members.find((row) => row.state !== "answered")
+        if (settled) throw new AskError(`that dialog is ${stateWord(settled.state)}`, 409)
+        return { members, changed: [] as string[] }
+      }
+      const missing = open.filter((row) => !answers.some((one) => one.ask === row.id))
+      if (missing.length > 0) throw new AskError("answer every question of the dialog", 409)
+      const settled = members.find((row) => row.state !== "open" && row.state !== "answered")
+      if (settled) throw new AskError(`that dialog is ${stateWord(settled.state)}`, 409)
+      const answered: Array<{ id: string; answer: Answer }> = []
+      for (const one of answers) {
+        const row = byId.get(one.ask) as Row
+        if (row.state !== "open") continue
+        answered.push({ id: row.id, answer: answerFor(row, one, now) })
+      }
+      const changed: string[] = []
+      for (const one of answered) {
+        const done = await this.db.run(
+          `UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1,
+             settle_seq = ${NEXT_SEQ} WHERE id = ? AND state = 'open'`,
+          JSON.stringify(one.answer),
+          now,
+          now,
+          one.id,
+        )
+        if (done.changes > 0) changed.push(one.id)
+      }
+      return { members, changed }
+    })
+    for (const id of changed) await this.announce(id)
+    const views: AgentAskView[] = []
+    for (const row of members) views.push(this.view((await this.row(row.id)) as Row))
+    return views
+  }
+
+  /** Every ask of the dialog this one is part of, in its order; just this one when it is alone. */
+  private async groupRows(row: Row): Promise<Row[]> {
+    if (row.group_key === null) return [row]
+    return this.db.all<Row>(
+      "SELECT * FROM agent_asks WHERE terminal = ? AND group_key = ? ORDER BY group_index, created_ms, id",
+      row.terminal,
+      row.group_key,
+    )
   }
 
   /** A decision can be accepted even when the proposed operation subsequently fails. */
@@ -842,14 +981,17 @@ export class AgentAsks {
     if (row.state === "dropped") return this.view(row)
     if (row.state !== "open") throw new AskError(`that ask is ${row.state}`, 409)
     const now = this.now()
-    const changed = await this.db.run(
-      "UPDATE agent_asks SET state = 'dropped', closed_ms = ?, updated_ms = ?, tell_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'open'",
-      now,
-      now,
-      now + this.undoMs,
-      id,
-    )
-    if (changed.changes > 0) await this.announce(id)
+    // A dialog's questions go together: dismissing one dismisses the dialog.
+    for (const one of await this.groupRows(row)) {
+      const changed = await this.db.run(
+        "UPDATE agent_asks SET state = 'dropped', closed_ms = ?, updated_ms = ?, tell_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'open'",
+        now,
+        now,
+        now + this.undoMs,
+        one.id,
+      )
+      if (changed.changes > 0) await this.announce(one.id)
+    }
     return this.view((await this.row(id)) as Row)
   }
 
@@ -864,13 +1006,20 @@ export class AgentAsks {
     }
     const now = this.now()
     // Only while the agent has not heard of the dismissal (the sweep clears tell_ms as it tells).
-    const changed = await this.db.run(
-      "UPDATE agent_asks SET state = 'open', closed_ms = NULL, tell_ms = NULL, updated_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'dropped' AND tell_ms IS NOT NULL",
-      now,
-      id,
-    )
-    if (changed.changes === 0) throw new AskError("that ask can no longer be reopened", 409)
+    const reopen = (one: string) =>
+      this.db.run(
+        "UPDATE agent_asks SET state = 'open', closed_ms = NULL, tell_ms = NULL, updated_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'dropped' AND tell_ms IS NOT NULL",
+        now,
+        one,
+      )
+    if ((await reopen(id)).changes === 0) {
+      throw new AskError("that ask can no longer be reopened", 409)
+    }
     await this.announce(id)
+    // The rest of its dialog, dismissed with it, comes back with it.
+    for (const one of await this.groupRows(row)) {
+      if (one.id !== id && (await reopen(one.id)).changes > 0) await this.announce(one.id)
+    }
     return this.view((await this.row(id)) as Row)
   }
 
