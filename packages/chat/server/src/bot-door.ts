@@ -306,10 +306,16 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     if (!ready) {
       const files = await saveAttachments(bot, place, event)
       let body = event.content
-      if (needsFile(body)) {
+      // What a webhook brought is always a file: it is a stranger's data, never part of a line.
+      const fromWebhook = event.meta.trigger === "webhook"
+      if (fromWebhook || needsFile(body)) {
         const dir = inboxDir(event)
         const name =
-          event.meta.event === "message" ? "message.md" : `${event.meta.event ?? "event"}.md`
+          event.meta.event === "message"
+            ? "message.md"
+            : fromWebhook
+              ? "webhook.md"
+              : `${event.meta.event ?? "event"}.md`
         const path = await place.saveInbox(dir, name, new TextEncoder().encode(`${body}\n`))
         body = `(the whole text is in ${path}: read it)`
       }
@@ -558,6 +564,8 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
       const h = req.headers.get("authorization") ?? ""
       const auth = await store.authBot(h.startsWith("Bearer ") ? h.slice(7).trim() : "")
       if (!auth) throw unauthorized()
+      // A session calling its tools is there, whether or not chat has reached its terminal yet.
+      await store.touchChannel(auth.botId)
       if (path[0] === "mcp" && path.length === 1) return mcp(req, auth)
       throw notFound()
     },

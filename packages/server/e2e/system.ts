@@ -7,13 +7,14 @@ import { dirname, join, resolve } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import type { AskEventLine } from "../src/ask-event-log.ts"
 import { migrateAll } from "../src/store.ts"
-import { relayBinary } from "../../chat/e2e/test/spawn.ts"
 
 export interface System {
   readonly base: string
   readonly bots: string
   readonly home: string
   readonly env: Record<string, string>
+  /** The journey's database, for the administrator's `chat` CLI. */
+  readonly database: string
   readonly browser: Browser
   readonly page: Page
   restart(mode?: "crash"): Promise<void>
@@ -137,7 +138,6 @@ const live = Layer.effect(
         "/bin",
       ].join(":"),
       LASSO_HC_SOCKET: join(home, "herdr-core/default.sock"),
-      LASSO_RELAY: relayBinary(),
       LASSO_STATE_DIR: join(home, "state"),
       LASSO_CHECKOUTS_DIR: join(home, "checkouts"),
       LASSO_PROJECT_ROOTS: join(home, "projects"),
@@ -243,6 +243,7 @@ const live = Layer.effect(
     return App.of({
       home,
       env,
+      database: address,
       base,
       bots,
       browser,
@@ -309,6 +310,32 @@ export function journey(name: string, run: (system: System) => Promise<void>) {
           } catch (error) {
             // A renderer that stopped answering must not hide the first failure.
             console.error(`${name} failed at ${system.page.url()}`)
+            // What the server said last is often why.
+            const said = await readFile(join(system.home, "server.log"), "utf8").catch(() => "")
+            console.error(said.split("\n").slice(-40).join("\n"))
+            const lines = await readFile(join(system.home, "bot-events.jsonl"), "utf8").catch(
+              () => "",
+            )
+            console.error(
+              lines
+                .split("\n")
+                .slice(-6)
+                .map((one) => one.slice(0, 300))
+                .join("\n"),
+            )
+            // And what each terminal shows.
+            const fleet = await fetch(`${system.base}/api/fleet`)
+              .then(
+                (r) =>
+                  r.json() as Promise<{ terminals?: Array<{ address: string; status?: unknown }> }>,
+              )
+              .catch(() => ({ terminals: [] }))
+            for (const one of fleet.terminals ?? []) {
+              const screen = await Bun.$`hc read ${one.address}`.env(system.env).nothrow().quiet()
+              console.error(
+                `--- ${one.address} ${JSON.stringify(one.status)}\n${screen.stdout.toString().slice(-3000)}`,
+              )
+            }
             await Promise.race([
               system.page
                 .screenshot({ path: `${root}/.dev/e2e/${name}-failed.png` })
