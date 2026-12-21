@@ -4,6 +4,7 @@
   "ignorePatterns": [
     "**/dist/**",
     "mod/skills/*/vendor/**",
+    "packages/server/src/gateway/events/beta/**",
     "packages/ui/src/glass/vendor/**",
     "packages/ui/src/ui/chart/vendor/**"
   ]

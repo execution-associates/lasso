@@ -58,7 +58,7 @@ import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } f
 import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
-import { jobHookPath, listenerEntry } from "./listener-entry.ts"
+import { eventHookPath, jobHookPath, listenerEntry } from "./listener-entry.ts"
 import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
@@ -106,6 +106,15 @@ import {
   startRuntime,
 } from "./runtime.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
+import type { Runtime as EventRuntime } from "./gateway/events/model.ts"
+import { policyActions } from "./gateway/events/policy.ts"
+import { AgentHistory, pruneNative } from "./gateway/events/native.ts"
+import { Supervisor } from "./gateway/events/supervisor.ts"
+import { consume } from "./gateway/events/source.ts"
+import { receive } from "./gateway/events/inbound.ts"
+import { abortOutbound, deliver } from "./gateway/events/outbound.ts"
+import { managedActions } from "./gateway/events/management.ts"
+import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
@@ -358,6 +367,8 @@ const assetTokens = await pageTokens(store)
 const humanInput = new HumanInput()
 const drafts = new Drafts((address, typing) => humanInput.composer(address, typing))
 let eventDelivery: EventDelivery | undefined
+let subscriptions: Supervisor | undefined
+let outbound: AbortController | undefined
 fleet.queued = () => chatQueue.known()
 // Lasso's own settings live in its database (server-settings.ts): what the environment
 // holds anew comes in first, then the environment is made the database's, so
@@ -945,10 +956,12 @@ function syncBriefSchedules(work: DurableWork) {
 await buildLayer(
   runtime,
   shutdownLive(async () => {
+    outbound?.abort()
     await Promise.allSettled([
       commands.stop(),
       browserManager.stopAll(),
       eventDelivery?.stop(),
+      subscriptions?.stop(),
       docs.close().catch(() => console.error("Doc shutdown failed")),
     ])
   }),
@@ -1163,44 +1176,51 @@ const pageEvents = new PageEvents({
       ?.title,
   changed: () => eventDelivery?.poke(),
 })
-if (pagePush && runsLoops) {
-  const delivery = new EventDelivery({
-    provider: pageEventProvider(pageEvents, async () => {
-      const { panes } = await readUiState(store)
-      const refs = new Map(
-        (
-          await store.all<{ page: string; page_id: string; owner_ref: string }>(
-            "SELECT * FROM page_owners",
-          )
-        ).map((r) => [JSON.stringify([r.page, r.page_id]), r.owner_ref]),
-      )
-      const shared = new Map<string, { opened: PaneKeptPage; ref: string }>()
-      for (const r of await store.all<{
-        page: string
-        page_id: string
-        source: string
-        owner_ref: string
-      }>(
-        "SELECT page,page_id,source,owner_ref FROM shares WHERE page<>'@docs' AND source IS NOT NULL AND status<>'deleting'",
-      ))
-        shared.set(JSON.stringify([r.page, r.page_id]), {
-          opened: JSON.parse(r.source),
-          ref: r.owner_ref,
-        })
-      const { terminals } = fleet.snapshot()
-      return (page, id) => {
-        const live = shared.get(JSON.stringify([page, id]))
-        const ref = live?.ref ?? refs.get(JSON.stringify([page, id]))
-        const opened = panes?.[page]?.pages?.[id] ?? live?.opened
-        const address = opened && pageAddress(terminals, page, opened.address)
-        const owner = address ? pageOwnerAt(terminals, address) : undefined
-        return {
-          title: opened?.title,
-          address: ref && ref !== owner?.identity ? undefined : address,
-          createdMs: terminals.find((t) => t.address === address)?.createdMs,
+function startEventDelivery(rt: EventRuntime) {
+  const pages = pagePush
+    ? pageEventProvider(pageEvents, async () => {
+        const { panes } = await readUiState(store)
+        const refs = new Map(
+          (
+            await store.all<{ page: string; page_id: string; owner_ref: string }>(
+              "SELECT * FROM page_owners",
+            )
+          ).map((r) => [JSON.stringify([r.page, r.page_id]), r.owner_ref]),
+        )
+        const shared = new Map<string, { opened: PaneKeptPage; ref: string }>()
+        for (const r of await store.all<{
+          page: string
+          page_id: string
+          source: string
+          owner_ref: string
+        }>(
+          "SELECT page,page_id,source,owner_ref FROM shares WHERE page<>'@docs' AND source IS NOT NULL AND status<>'deleting'",
+        ))
+          shared.set(JSON.stringify([r.page, r.page_id]), {
+            opened: JSON.parse(r.source),
+            ref: r.owner_ref,
+          })
+        const { terminals } = fleet.snapshot()
+        return (page, id) => {
+          const live = shared.get(JSON.stringify([page, id]))
+          const ref = live?.ref ?? refs.get(JSON.stringify([page, id]))
+          const opened = panes?.[page]?.pages?.[id] ?? live?.opened
+          const address = opened && pageAddress(terminals, page, opened.address)
+          const owner = address ? pageOwnerAt(terminals, address) : undefined
+          return {
+            title: opened?.title,
+            address: ref && ref !== owner?.identity ? undefined : address,
+            createdMs: terminals.find((t) => t.address === address)?.createdMs,
+          }
         }
-      }
-    }),
+      })
+    : undefined
+  const delivery = new EventDelivery({
+    provider: wakeProvider(
+      rt,
+      pages,
+      (address) => pageOwnerAt(fleet.snapshot().terminals, address)?.page,
+    ),
     terminal: (address) => {
       const { terminals } = fleet.snapshot()
       const one = terminals.find((t) => t.address === address)
@@ -1468,7 +1488,88 @@ function refreshPlan() {
 }
 publishPlan(await planStore.revision().catch(() => 0))
 setInterval(refreshPlan, 30_000).unref()
+const eventRuntime: EventRuntime = {
+  db: store,
+  gateway,
+  admins: () => frontDoor.admins(),
+  held: () => runsLoops && !shuttingDown && runner.held(),
+  connected: () => fleet.snapshot().connected,
+  poke: () => eventDelivery?.poke(),
+  abort(id) {
+    subscriptions?.abort(id)
+    abortOutbound(id)
+  },
+  async target(principal) {
+    if (principal.startsWith("bot:")) {
+      const name = principal.slice(4)
+      if (!bots.names().includes(name)) return
+      const bot = await chat.store.botByName(name)
+      return { kind: "bot", name, id: bot.id }
+    }
+    if (!principal.startsWith("agent:")) return
+    const address = principal.slice(6)
+    const { terminals } = fleet.snapshot()
+    const one = terminals.find((t) => t.address === address)
+    if (!one?.live || !one.program || terminalKind(one) !== "agent") return
+    const owner = pageOwnerAt(terminals, address)
+    if (!owner?.identity) return
+    return {
+      kind: "agent",
+      address,
+      createdMs: one.createdMs,
+      program: one.program,
+      owner: owner.identity,
+    }
+  },
+}
+gateway.eventRuntime = eventRuntime
+if (runsLoops) {
+  startEventDelivery(eventRuntime)
+  let handingOff = false
+  setInterval(() => {
+    if (!eventRuntime.held()) return
+    eventDelivery?.poke()
+    if (handingOff) return
+    handingOff = true
+    void deliverBots(eventRuntime, (botId, event) => chat.store.pushExternal(botId, event))
+      .catch(() => console.warn("MCP bot wake unavailable"))
+      .finally(() => {
+        handingOff = false
+      })
+  }, 1000).unref()
+  subscriptions = new Supervisor(eventRuntime, consume)
+  subscriptions.start()
+  setInterval(() => {
+    if (!eventRuntime.held()) {
+      outbound?.abort()
+      return
+    }
+    if (outbound) return
+    outbound = new AbortController()
+    void deliver(eventRuntime, outbound.signal)
+      .catch(() => console.warn("MCP webhook delivery unavailable"))
+      .finally(() => {
+        outbound = undefined
+      })
+  }, 1000).unref()
+  const history = new AgentHistory(store, eventRuntime.held)
+  fleet.watch((snapshot) => void history.observe(snapshot))
+  let held = false,
+    pruneAt = 0
+  setInterval(() => {
+    if (held !== eventRuntime.held()) {
+      held = !held
+      void history.observe(fleet.snapshot())
+    }
+    if (held && Date.now() >= pruneAt) {
+      pruneAt = Date.now() + 3600000
+      void pruneNative(store).catch(() => console.warn("MCP event history cleanup failed"))
+    }
+  }, 1000).unref()
+}
 const actions: ReadonlyArray<LassoAction> = [
+  ...policyActions(eventRuntime),
+  ...managedActions(eventRuntime),
   ...planActions(
     planStore,
     (address) => {
@@ -1955,6 +2056,14 @@ function routesFor(role: Role) {
     )
   }
   if (role === "bots") return httpHandler(routes)
+  routes.push(
+    route("/hooks/mcp-events/*", ({ request, url }) => {
+      const match = eventHookPath.exec(url.pathname)
+      return request.method === "POST" && match
+        ? receive(eventRuntime, request, match[1]!)
+        : notFound()
+    }),
+  )
 
   const { routes: endpoints, alternate: api } = actionRoutes(role, actions, withCaller)
   routes.push(
@@ -2109,7 +2218,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           early: [],
         })
       }
-      return handlers[role]({ request, url, caller: entry.caller })
+      const response = await handlers[role]({ request, url, caller: entry.caller })
+      if (
+        url.pathname.startsWith("/gw/") &&
+        response.headers.get("content-type")?.includes("text/event-stream")
+      )
+        bunServer.timeout(request, 0)
+      return response
     },
     websocket: {
       async open(ws) {
