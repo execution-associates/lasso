@@ -3,6 +3,15 @@ import { Resource } from "alchemy/Resource"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { IsbDatabase, IsbDatabaseProvider } from "./IsbDatabase.ts"
+import { IsbSandbox, IsbSandboxProvider } from "./IsbSandbox.ts"
+import {
+  GitHubRelease,
+  GitHubReleaseProvider,
+  IosBuild,
+  IosBuildProvider,
+  MacApp,
+  MacAppProvider,
+} from "./release/resources.ts"
 
 /** The collection Lasso's own resources register in. */
 export class Providers extends Provider.ProviderCollection<Providers>()("Lasso") {}
@@ -30,6 +39,18 @@ const RetiredReleaseProvider = () =>
   )
 
 export const providers = () =>
-  Layer.effect(Providers, Provider.collection([IsbDatabase, RetiredRelease])).pipe(
-    Layer.provide(Layer.mergeAll(IsbDatabaseProvider(), RetiredReleaseProvider())),
+  Layer.effect(
+    Providers,
+    Provider.collection([IsbDatabase, RetiredRelease, IsbSandbox, MacApp, GitHubRelease, IosBuild]),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        IsbDatabaseProvider(),
+        RetiredReleaseProvider(),
+        IsbSandboxProvider(),
+        MacAppProvider(),
+        GitHubReleaseProvider(),
+        IosBuildProvider(),
+      ),
+    ),
   )

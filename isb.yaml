@@ -1,27 +1,27 @@
 # The dev sandbox for lasso. Only this directory is
 # mounted: installs, builds and tests run in here, never on the host.
 #
-# Each checkout has a sandbox of its own, named by scripts/lib/sandbox.sh.
+# Each checkout has a sandbox of its own, named by infra/src/checkout.ts.
 # The mise tasks and the scripts set its name; a bare isb command is
-# `scripts/isb.sh …`.
+# `scripts/isb.ts …`.
 name: lasso
 
 services:
   dev:
-    container_name: "${LASSO_SANDBOX:?not set. Use the mise tasks, or scripts/isb.sh in place of isb}"
+    container_name: "${LASSO_SANDBOX:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
     image: dev-base
     cpus: 8
     mem_limit: 8g
     idmap: auto
     labels:
       owner: lasso
-      lasso.checkout: "${LASSO_CHECKOUT:?not set. Use the mise tasks, or scripts/isb.sh in place of isb}"
+      lasso.checkout: "${LASSO_CHECKOUT:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
     volumes:
       - ".:/home/dev/lasso"
       # One sccache store for every checkout's sandbox, so a new checkout's
       # first desktop build reuses the crates another one compiled instead of
       # compiling ~5G of target/ from nothing. Written tmp-then-rename, so
-      # sharing is safe; scripts/sandbox-desktop.sh turns it on in cargo.
+      # sharing is safe; the sandbox (infra/src/IsbSandbox.ts) turns it on in cargo.
       # owner=dev: a fresh volume's root is container-root owned.
       - "sccache:/home/dev/.cache/sccache:device=sccache,owner=dev"
     user: dev

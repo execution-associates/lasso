@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "../scripts/*.ts",
+    "../desktop/scripts/*.ts",
+    "../mobile/scripts/*.ts",
+    "../packages/ui/scripts/layout-check.ts"
+  ]
+}

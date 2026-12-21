@@ -292,7 +292,7 @@ granted to each caller.
     where the mod sends a routed subagent's model (an Astra reviewer),
     and sends it to lasso's own `/llm` when its `/healthz` does not answer
     just before; a request is sent once, never again after a failure. Without the
-    unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
+    unit, sessions use lasso's own `/llm` as before. A deploy
     restarts it only when the sum of its bundle (`dist/llm-service.js`) or
     of `/etc/lasso.env` changed (the stack's `restartOn`, Deploying).
   - Every gateway provider but the Claude subscription offers automatic
@@ -332,7 +332,7 @@ granted to each caller.
     latest turn asked for, which the Chat shows under its composer beside how
     full the context is (`domain/session.ts`; picking another sends Claude
     Code's own `/model` or `/effort`); nothing else of a request is kept. Every
-    process the agent runs goes out through it, so `scripts/deploy.sh`
+    process the agent runs goes out through it, so a deploy
     restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
     environment starts agents without it.
   - `store.ts`, `schema.ts`, chat's `pg.ts` and `db.ts`: lasso's database,
@@ -359,7 +359,7 @@ granted to each caller.
     `schema.ts` (lasso's tables) and `db.ts` (chat's, `chat_…`) are ordered
     steps, each applied once at the owner's start; a new step is appended.
     The tests run on the Postgres `LASSO_TEST_DATABASE_URL` names
-    (`scripts/sandbox-postgres.sh` starts one in the sandbox), each on a
+    (`infra/verify/postgres.ts` starts one in the sandbox), each on a
     database of its own copied from one template.
   - `sqlite-import.ts`: a `lasso.db` (SQLite, lasso 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one
@@ -381,7 +381,7 @@ granted to each caller.
     (`fireDue`, in SQL). DBOS's application version is fixed, not lasso's
     release, so a deploy recovers the runs the last one left. Should DBOS
     not start, jobs fire as chat fires them by itself and the updates run
-    on a minute timer. `scripts/compile-server.sh` builds the binary without
+    on a minute timer. `scripts/compile-server.ts` builds the binary without
     the logging and tracing packages DBOS loads only when they are on.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
     lasso's database, Settings › Server, and how they come in from the environment
@@ -519,8 +519,13 @@ granted to each caller.
   directory into place. Other sessions may still use earlier digests. If the
   check or transfer fails, sessions on that machine start without the flag
   for three minutes before lasso retries.
-- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run on the host
-  (`alchemy.run.ts`; Deploying).
+- `infra`: what creates or changes something, as one [Alchemy](https://alchemy.run)
+  program run on the host (`alchemy.run.ts`) with a target per stage: lasso's
+  machine (Deploying), each checkout's sandbox (Working on it) and the app
+  releases (The desktop app, The iPhone app); and the checks' one job list
+  (`verify/jobs.ts`). Everything else that runs a step is TypeScript run with
+  bun from mise; `install.sh` alone is shell, since it is what `curl | sh` runs
+  on a bare machine.
 - `deploy/host`: lasso's systemd units, which the stack renders and installs.
 - `docs/spikes`: measurements behind decisions.
 
@@ -1201,12 +1206,17 @@ Installs, checks, tests and builds run in this directory's isb sandbox
 (`isb.yaml`), never on the host. The server runs on the host.
 
 Every checkout has a sandbox of its own, so agents in different worktrees
-never build, test or deploy each other's tree. `scripts/lib/sandbox.sh` names
+never build, test or deploy each other's tree. `infra/src/checkout.ts` names
 it from the checkout's path (`LASSO_SANDBOX`, `lasso-<tail>-<hash>`); the mise
-tasks and the scripts set that name, and `isb.yaml` refuses to run without it.
-A bare isb command is `scripts/isb.sh` in place of `isb`: `scripts/isb.sh ps`,
-`scripts/isb.sh exec dev -- …`. A new checkout needs `mise run install` once; it also puts what the
-layout check needs in the sandbox, this machine's `hc` and a headless Chrome (`scripts/sandbox-layout.sh`). The sandboxes of
+tasks and the tools set that name, and `isb.yaml` refuses to run without it.
+A bare isb command is `scripts/isb.ts` in place of `isb`: `scripts/isb.ts ps`,
+`scripts/isb.ts exec dev -- …`. A new checkout needs `mise run install` once:
+Alchemy's `sandbox` target (`infra/sandbox.ts`, the `Lasso.IsbSandbox`
+resource) makes the sandbox, or reuses the one there, and readies it: its
+packages, the test Postgres, what the layout check needs (this machine's `hc`
+and a headless Chrome) and what the desktop app's checks need (Rust,
+sccache, WebKitGTK). Its state is in the checkout's git directory, and
+`bun infra/sandbox.ts destroy` removes the sandbox by its name. The sandboxes of
 checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
 --missing-path -y` removes them now.
 
@@ -1215,11 +1225,12 @@ mise run install
 mise run check      # tsc, oxlint, oxfmt --check
 mise run test       # includes the Chrome journeys, server, chat, mod, desktop and UI tests
 mise run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
-mise run build      # the UI, then one binary with the UI inside: dist/lasso
+mise run build      # the UI, then one binary with the UI inside: dist/lasso, and the model gateway's bundle
 mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
 mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
 mise run plan       # what a deploy would change
-mise run deploy     # build a release; the host installs it and restarts lasso.service
+mise run deploy     # install what dist/ holds; the host restarts what changed
+mise run deploy:script  # build in the sandbox (checks first unless verified), then deploy
 mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
 
@@ -1238,10 +1249,10 @@ listeners as a normal session. `mise run install` supplies Chrome and copies
 
 `mise run test` (also `bun run test` at the root) is the full suite.
 `mise run verify` adds the static checks. CI and an unstamped deploy call the
-same job list, `scripts/verify-jobs.sh`. Wrap runs `mise run verify` once for
+same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). Wrap runs `mise run verify` once for
 the tree it lands. A focused run during development is not a release gate.
 
-`mise run dev` (`scripts/dev.sh`) runs Vite in a sandbox of its own
+`mise run dev` (`scripts/dev.ts`) runs Vite in a sandbox of its own
 (`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
 on the first free loopback port from 5173 and put on the tailnet over HTTPS
 by `tailscale serve` on the same port; it prints the URL. Vite passes `/api`
@@ -1325,27 +1336,33 @@ mise run desktop:dev           # build a debug app on minime and open it there
 mise run desktop:release -- <version> --no-upload   # a signed, notarized build, kept in desktop/dist
 ```
 
-The sandbox builds the Linux side for the checks (`scripts/sandbox-desktop.sh`:
-Rust, WebKitGTK). Releases:
+The sandbox builds the Linux side for the checks (`mise run install` puts
+Rust and WebKitGTK in it). Releases:
 
 - **Windows and Linux**: the release workflow's `desktop` job
   (`tauri-action`) attaches the NSIS installer, MSI, AppImage and .deb and
   their update signatures, plus copies under names without the version for
   the README's links; then the `updater-json` job writes `latest.json` from
   those signatures, once. Windows builds are not code-signed.
-- **macOS**: `desktop/scripts/publish-mac.sh <version>` from titan syncs
+- **macOS**: `mise run desktop:release -- <version>` from titan (Alchemy's
+  `mac` target, `infra/release.ts`: the `Lasso.MacApp` and
+  `Lasso.GitHubRelease` resources) syncs
   `desktop/` and `package.json` to minime
   (`/Volumes/External/minime/src/lasso-tauri`) and runs
-  `desktop/scripts/release-mac.sh` there: a universal build, signed with the
+  `desktop/scripts/release-mac.ts` there with bun: a universal build, signed with the
   Developer ID (Recap's certificate, team JF4UNR89NW, imported from fnox into
   a keychain made for the run), notarized with the App Store Connect key and
   stapled; then the DMG, signed, notarized and stapled too. It attaches
   `Lasso-<version>.dmg`, `Lasso.dmg` and the update archive, and adds the
-  Mac to the release's `latest.json` once it names Windows and Linux. The wrap skill runs it. The release
-  workflow creates each release without marking it Latest; `desktop/scripts/mark-latest.sh` (which
-  publish-mac.sh ends with) marks it once the DMG, the Windows and Linux installers and a `latest.json`
-  naming every platform are attached, so `releases/latest/download/` links never 404. No GitHub
-  runner reaches the Mac: the repository is public.
+  Mac to the release's `latest.json` once it names Windows and Linux. The release
+  workflow creates each release without marking it Latest; the same run marks it once the DMG,
+  the Windows and Linux installers and a `latest.json` naming every platform are attached, so
+  `releases/latest/download/` links never 404, and leaves a newer Latest alone. Each run asks
+  the release first: a version that already carries the Mac app is not built again, so running
+  it again changes nothing, and finishes one a run left half done (a `latest.json` the workflow
+  wrote over gets the Mac back). `-- <version> --plan` shows what it would do;
+  `bun infra/release.ts check-mac <version>` fails unless the release carries the Mac app.
+  The wrap skill runs it. No GitHub runner reaches the Mac: the repository is public.
 
 ## The iPhone app
 
@@ -1396,16 +1413,21 @@ taken), and its home-screen name is Lasso.
   item the signing secrets are in. A Debug build's token is APNs's sandbox
   environment (`APS_ENVIRONMENT`, read in `App.entitlements`), a TestFlight
   build's production.
-- **Version.** `release-ios.sh` sets `MARKETING_VERSION` from `package.json`
+- **Version.** `release-ios.ts` sets `MARKETING_VERSION` from `package.json`
   and the build number from the UTC time (`YYYYMMDDHHMM`), on the command line.
+  A release is one TestFlight build per version: `mise run mobile:release`
+  (Alchemy's `ios` target, `infra/release.ts`, the `Lasso.IosBuild` resource)
+  asks App Store Connect first and uploads nothing when it has processed a
+  build of that version.
 
 ```sh
 mise run mobile:dev        # a Debug build in minime's simulator, opened there
 mise run mobile:test       # the UI tests (mobile/ios/UITests) on that simulator
 LASSO_TEST_SERVER=<tailnet address> mise run mobile:test   # also opens a real lasso (mise run dev serves one)
 mise run mobile:release    # build, sign, upload to TestFlight, wait until Apple has processed it
-mobile/scripts/publish-ios.sh --no-upload   # a signed archive only
-mobile/scripts/publish-ios.sh builds        # recent builds, their state, and which TestFlight groups have the newest
+mise run mobile:release -- --plan        # what that would do
+mise run mobile:release -- --no-upload   # a signed archive only
+mise run mobile:release -- builds        # recent builds, their state, and which TestFlight groups have the newest
 ```
 
 Capacitor's packages and `cap sync` run on the Mac, which builds: the sync
@@ -1433,9 +1455,9 @@ search list), and the App Store profile `Lasso iOS App Store` (UUID
 `~/Library/Developer/Xcode/UserData/Provisioning Profiles`. The App target's
 Release configuration names them in `App.xcodeproj`; they are not given on the
 `xcodebuild` command line, which would reach Capacitor's Swift packages too.
-`publish-ios.sh` streams the keychain's password (1Password
+`infra/src/release/ios.ts` streams the keychain's password (1Password
 `op://titan/a6a2t5ez6pao5zzwmvbea4tbyu/LASSO_IOS_SIGNING_KEYCHAIN`) over ssh
-stdin to `release-ios.sh`, which unlocks the keychain, checks the profile
+stdin to `mobile/scripts/release-ios.ts` (run with bun there), which unlocks the keychain, checks the profile
 (App Store, this bundle, this certificate, days left), archives and uploads.
 The upload uses the App Store Connect API key from minime's fnox
 (`RECAP_ASC_KEY_ID`, `RECAP_ASC_ISSUER_ID`, `RECAP_ASC_KEY_P8`, the key the
@@ -1444,7 +1466,7 @@ read-only checks (`asc.py`) read the same key from that 1Password item. The
 key's role can upload and read, not create certificates or profiles.
 
 **Renewal.** The certificate (to 2027-11-09) and profile (to 2027-11-10) last
-a year; `release-ios.sh` warns under 30 days. Renew on
+a year; `release-ios.ts` warns under 30 days. Renew on
 https://developer.apple.com/account/resources: a CSR from the existing private
 key in `~/.lasso-ios-signing/` on minime (`openssl req -new -key <key> -subj
 "/CN=Stephan Fitzpatrick"`), a new Apple Distribution certificate from it
@@ -1459,27 +1481,31 @@ TestFlight app on the iPhone and Lasso from it.
 
 ## Deploying
 
-lasso's deployment is one Alchemy stack, `infra/alchemy.run.ts`: the machine
-lasso runs on and what is in front of it. Each install's settings live in
+lasso's deployment is the `host` target of the one Alchemy program,
+`infra/alchemy.run.ts` (stage `ALCHEMY_STAGE`, `prod`): the machine lasso runs
+on and what is in front of it. Each install's settings live in
 `deploy.env` (git-ignored), beside `mise.toml`, else the host's
 `~/.config/lasso/deploy.env`, which every checkout deploys with: copy
 `deploy.env.example` and fill it in. A secret there is an `op://` reference,
-which the scripts resolve with `op run`, so no secret sits in the file.
+which the tools resolve with `op run`, so no secret sits in the file.
 
-`scripts/deploy.sh` (`mise run deploy:script`) builds lasso in the sandbox (the
-typechecks and tests first, unless `mise run verify` passed on this tree), then
-deploys it with `scripts/alchemy.sh deploy`, holding the host's deploy lock
-throughout. It installs nothing older than what is installed (`NOT
+`infra/deploy.ts` (`mise run deploy:script`; `-- --plan`, `-- --hotfix`) builds lasso in the sandbox (the
+typechecks and tests first, unless `mise run verify` passed on this tree: its
+stamp in the checkout's git directory names that tree), then deploys it with
+`infra/host.ts`, holding the host's deploy lock throughout (a flock on
+`~/.local/state/lasso-deploy.lock`: a second deploy waits for the first, a
+hotfix takes the next turn, and the kernel drops it when its holder dies). It installs nothing older than what is installed (`NOT
 INSTALLED`; `LASSO_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `mise run plan` shows
 what a deploy would change; `mise run deploy` applies the stack with whatever
 `dist/` holds.
 
-`scripts/alchemy.sh` runs Alchemy on the host, never in a sandbox, since it
+`infra/host.ts` (`mise run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
 reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
 sandbox can write runs with that power: the checkout is mounted into its
 sandbox, so the stack and the unit templates are taken from git (`git archive
 HEAD infra deploy/host`; the object store is not mounted) into
-`~/.local/share/lasso-infra/stack`, this user's only, and an edit to `infra/`
+`~/.local/share/lasso-infra/stack`, this user's only (`infra/src/stage.ts`,
+which stages every target the same way, each into a folder of its own), and an edit to `infra/`
 deploys once it is committed. Its packages are installed there from
 `infra/bun.lock`, frozen and with no install scripts, by a pinned bun. The
 stack's state is there too, its secrets (the env file's content) encrypted with
