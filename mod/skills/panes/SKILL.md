@@ -12,9 +12,10 @@ An HTML page can keep data, tell you what someone did and take messages from you
 go-ahead), use lasso's `ask_user`, never a pane.** The ask reaches their Inbox and can push to
 their phone. A page reaches only whoever happens to be looking at that tab.
 
-The canvas runs through `pane`, in this skill's folder (the base directory given above). It needs
-nothing installed: it runs on bun, lasso's own binary, or Node 22.18 and newer, whichever the
-machine has.
+The canvas is `lasso pane`, built into lasso. On a machine where `lasso` is not on the PATH (another
+machine lasso reaches), run the same command from this skill's folder (the base directory given
+above) with bun or Node 22.18 and newer: `bun <skill dir>/src/main.ts …` or
+`node <skill dir>/src/main.ts …` takes the same arguments as `lasso pane …`.
 
 ## When to use one
 
@@ -36,21 +37,22 @@ Call lasso's `start_terminal` with your own terminal as the parent, so the pane 
 you on your lasso page and ends with you:
 
 ```
-start_terminal(parent: "$HC_TERMINAL_ID", title: "build", command: "<skill dir>/pane canvas build")
+start_terminal(parent: "$HC_TERMINAL_ID", title: "build", command: "lasso pane canvas build")
 ```
 
-Use the value of `$HC_TERMINAL_ID` (read it with `echo $HC_TERMINAL_ID`), and the absolute path of
-`pane`. Every child of one parent is a tab in the same side area, beside or below you as the person
+Use the value of `$HC_TERMINAL_ID` (read it with `echo $HC_TERMINAL_ID`). Without `lasso` on the
+PATH, the command is `bun <skill dir>/src/main.ts canvas build`, with the skill folder's absolute
+path. Every child of one parent is a tab in the same side area, beside or below you as the person
 turned it, with your Files (which also show what changed in your folder) and the pages you opened
 among them; a tab you open is shown as it arrives. A child
 always runs on its parent's machine, so the pane, its folder and you share one filesystem.
 
-- `pane canvas <pane>` draws `spec.json`.
-- `pane demo` draws a live demo of most widgets: a quick look at what a canvas does.
-- `pane dir <pane>` prints the pane's folder, and makes it.
+- `lasso pane canvas <pane>` draws `spec.json`.
+- `lasso pane demo` draws a live demo of most widgets: a quick look at what a canvas does.
+- `lasso pane dir <pane>` prints the pane's folder, and makes it.
 
 `<pane>` is a name (its folder is `~/.cache/lasso/panes/<name>`, or under `$LASSO_PANES_DIR`) or a
-path with a slash in it. Get the folder once with `pane dir <name>` and write there.
+path with a slash in it. Get the folder once with `lasso pane dir <name>` and write there.
 
 The command is typed into a shell that stays when it ends, so the person's Ctrl+C leaves a prompt in
 the tab. To start the pane again, `send_terminal` the same command once that prompt is back; a line
@@ -63,7 +65,7 @@ over `spec.json`. A half-written file is never read, and a broken one keeps the 
 screen with `spec error: …` along the bottom.
 
 ```sh
-d=$(<skill dir>/pane dir build)
+d=$(lasso pane dir build)
 cat > "$d/spec.json.tmp" <<'EOF'
 {"title": "deploy", "widgets": [
   {"type": "heading", "text": "deploy storefront → production"},
@@ -406,5 +408,5 @@ can't click a page or read its screen for you.
   tab clears them. Queued events expire after 24 hours. A send fits 20 lines and 6144 bytes.
   Titles and JSON escape `@` as `\u0040`. For `{"truncated":true,"seq":42}`, read the stored
   event with `page_events(id: "p:9c21a7d04b63", since: 41, limit: 1)`.
-- On a machine with neither bun, lasso, nor Node 22.18+, `pane` says so and stops.
+- On a machine with neither lasso, bun, nor Node 22.18+, there is no canvas.
 - A canvas stays in its terminal. Guests open a shared Page at the edge.

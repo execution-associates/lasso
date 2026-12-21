@@ -163,9 +163,6 @@ const machine = (runtime?: {
         ...user,
       }).pipe(adopt(true))
     const lasso = yield* bin("lasso", "dist/lasso")
-    yield* bin("lasso-chat-relay", "dist/lasso-chat-relay")
-    yield* bin("lasso-ask", "scripts/lasso-ask")
-    yield* bin("lasso-ask-wait", "scripts/lasso-ask-wait")
     // The mod lasso hands Claude Code (LASSO_MOD_DIR names it).
     const mod = yield* Host.Directory("Mod", {
       host,
@@ -174,13 +171,14 @@ const machine = (runtime?: {
       exclude: [".claude-plugin/types"],
       ...user,
     }).pipe(adopt(true))
-    // On the PATH, as install.sh links them.
+    // On the PATH, as install.sh links them: lasso-ask and lasso-ask-wait are
+    // lasso, which runs as the command a link is named for.
     yield* Host.Command("PathLinks", {
       host,
       run: ["lasso", "lasso-ask", "lasso-ask-wait"]
         .map(
           (name) =>
-            `ln -sf ${Host.quote(`${installDir}/${name}`)} ${Host.quote(`${account.home}/.local/bin/${name}`)}`,
+            `ln -sf ${Host.quote(`${installDir}/lasso`)} ${Host.quote(`${account.home}/.local/bin/${name}`)}`,
         )
         .join(" && ")
         .replace(/^/, `mkdir -p ${Host.quote(`${account.home}/.local/bin`)} && `),

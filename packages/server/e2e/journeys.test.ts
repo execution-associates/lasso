@@ -1,6 +1,6 @@
 import { beforeAll, describe, test } from "bun:test"
 import { resolve } from "node:path"
-import { journey } from "./system.ts"
+import { buildLasso, journey } from "./system.ts"
 import { run as restart } from "./restart.ts"
 import { run as docs } from "./docs.ts"
 import { run as agent } from "./agent.ts"
@@ -15,6 +15,7 @@ describe("Lasso through Chrome and its public listeners", () => {
   beforeAll(async () => {
     // Build once, outside the individual journey deadlines. Never serve a
     // developer's existing dist or depend on a running dev server.
+    await buildLasso()
     await Bun.$`bunx vite build --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
       resolve(import.meta.dir, "../../ui"),
     )
