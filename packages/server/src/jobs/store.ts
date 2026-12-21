@@ -204,6 +204,18 @@ export class JobStore {
     private readonly sealer?: Seal,
   ) {}
 
+  /**
+   * One write to job_runs at a time: each moves the one row that numbers MCP
+   * events (schema.ts, mcp_emit), so a burst of webhooks writing side by side
+   * would use up its transactions' retries and refuse or fail runs.
+   */
+  private writing: Promise<unknown> = Promise.resolve()
+  private inTurn<T>(write: () => Promise<T>): Promise<T> {
+    const turn = this.writing.then(write, write)
+    this.writing = turn.catch(() => undefined)
+    return turn
+  }
+
   // ---- jobs ----------------------------------------------------------------
 
   async create(input: {
@@ -324,6 +336,17 @@ export class JobStore {
         `DELETE FROM secrets WHERE name IN (SELECT 'job-webhook:' || id FROM job_triggers WHERE job_id = ?)`,
         job.id,
       )
+      // A bot job moved from chat takes its chat row along, or a release from
+      // before the move would bring it back.
+      const chat = await this.db.get<{ t: string | null }>(
+        "SELECT to_regclass('chat_jobs')::text AS t",
+      )
+      if (chat?.t) {
+        await this.db.run(
+          "DELETE FROM chat_jobs WHERE id IN (SELECT chat_job FROM job_bot_moves WHERE job_id = ?)",
+          job.id,
+        )
+      }
       await this.db.run("DELETE FROM jobs WHERE id = ?", job.id)
     })
   }
@@ -650,38 +673,40 @@ export class JobStore {
   }): Promise<RunSummary> {
     // One start of a job at a time: its run number, and one_at_a_time's check,
     // would otherwise race between two starts in the same moment.
-    await this.db.tx(async () => {
-      await this.db.get(
-        "SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
-        `job:${input.job.id}`,
-      )
-      if (input.oneAtATime) {
-        const going = await this.db.get<{ n: number }>(
-          "SELECT n FROM job_runs WHERE job_id = ? AND ended_at IS NULL AND id <> ? LIMIT 1",
-          input.job.id,
-          input.id,
+    const begin = () =>
+      this.db.tx(async () => {
+        await this.db.get(
+          "SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
+          `job:${input.job.id}`,
         )
-        if (going) {
-          throw new JobError(`${input.job.name} runs one at a time: run ${going.n} is going`, 409)
+        if (input.oneAtATime) {
+          const going = await this.db.get<{ n: number }>(
+            "SELECT n FROM job_runs WHERE job_id = ? AND ended_at IS NULL AND id <> ? LIMIT 1",
+            input.job.id,
+            input.id,
+          )
+          if (going) {
+            throw new JobError(`${input.job.name} runs one at a time: run ${going.n} is going`, 409)
+          }
         }
-      }
-      await this.db.run(
-        `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from, parent_id, attempt)
+        await this.db.run(
+          `INSERT INTO job_runs (id, job_id, revision, n, trigger_id, trigger_kind, input, status, started_at, forked_from, parent_id, attempt)
          VALUES (?, ?, ?, (SELECT coalesce(max(n), 0) + 1 FROM job_runs WHERE job_id = ?), ?, ?, ?::jsonb, 'queued', ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
-        input.id,
-        input.job.id,
-        input.revision,
-        input.job.id,
-        input.trigger_id ?? null,
-        input.trigger_kind,
-        JSON.stringify(input.input ?? null),
-        this.now(),
-        input.forked_from ?? null,
-        input.parent_id ?? null,
-        input.attempt ?? 1,
-      )
-    })
+          input.id,
+          input.job.id,
+          input.revision,
+          input.job.id,
+          input.trigger_id ?? null,
+          input.trigger_kind,
+          JSON.stringify(input.input ?? null),
+          this.now(),
+          input.forked_from ?? null,
+          input.parent_id ?? null,
+          input.attempt ?? 1,
+        )
+      })
+    await this.inTurn(begin)
     return (await this.run(input.id))!
   }
 
@@ -711,19 +736,21 @@ export class JobStore {
     detail: { step?: string | null; error?: string | null; output?: unknown } = {},
   ): Promise<void> {
     const ends = status === "succeeded" || status === "failed" || status === "cancelled"
-    await this.db.run(
-      `UPDATE job_runs SET status = ?, step = coalesce(?, step), error = ?,
+    const mark = () =>
+      this.db.run(
+        `UPDATE job_runs SET status = ?, step = coalesce(?, step), error = ?,
          output = coalesce(?::jsonb, output),
          ended_at = CASE WHEN ? THEN coalesce(ended_at, ?) ELSE NULL END
        WHERE id = ? AND ended_at IS NULL`,
-      status,
-      detail.step ?? null,
-      detail.error ?? null,
-      detail.output === undefined ? null : JSON.stringify(detail.output),
-      ends,
-      this.now(),
-      id,
-    )
+        status,
+        detail.step ?? null,
+        detail.error ?? null,
+        detail.output === undefined ? null : JSON.stringify(detail.output),
+        ends,
+        this.now(),
+        id,
+      )
+    await this.inTurn(mark)
   }
 
   async runs(

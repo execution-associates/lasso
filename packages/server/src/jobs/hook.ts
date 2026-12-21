@@ -264,10 +264,7 @@ export async function serveBotJobHook(
   if (key === "") return undefined
   const trigger = await deps.store.botWebhook(url.pathname, key)
   if (!trigger) return undefined
-  const wait = deps.limiter.take(trigger.id)
-  if (wait > 0) {
-    return refuse(429, "too many requests to this webhook", { "retry-after": String(wait) })
-  }
+  // No rate limit: chat set none on these addresses.
   const bytes = await readCapped(request)
   if (bytes === "too big") return refuse(413, `a body is at most ${hookBodyCap} bytes`)
   return startFromHook(bytes, trigger, deps, undefined)

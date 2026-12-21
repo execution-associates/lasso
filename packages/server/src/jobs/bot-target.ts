@@ -9,7 +9,11 @@
 // job_* tools see its own jobs here, as do its owners' bot-jobs actions
 // (bot-api.ts), owned by the bot (owner_kind "bot", owner its name), in chat's Job shape.
 //
-// `migrateBotJobs` moves each bot's chat job (chat_jobs) here once.
+// `migrateBotJobs` moves each bot's chat job (chat_jobs) here, and again any
+// an older release took back since.
+//
+// A bot job turned off, as the bot sees it, has its schedule off. The Job
+// itself is turned off too unless it has a webhook, which keeps firing.
 import {
   ApiError,
   type BotJob as ChatJob,
@@ -54,10 +58,12 @@ export function botJobOf(job: { readonly spec: JobSpec }): string | undefined {
   return /ctx\.botJob\("(j_[A-Za-z0-9_-]+)"\)/.exec(job.spec.code)?.[1]
 }
 
-/** A bot job's settings: one run at a time, long enough for its command and, for a one-off, its wait for the bot. */
+/**
+ * A bot job's settings: a watch runs one at a time (a prompt job's firings
+ * join one event, so none is refused), long enough for its command and, for a one-off, its wait for the bot. */
 export function botSettings(target: BotTarget, once: boolean): NonNullable<JobSpec["settings"]> {
   return {
-    one_at_a_time: true,
+    one_at_a_time: target.command !== undefined,
     timeout_seconds:
       (once ? Math.ceil(onceGraceMs / 1000) : 0) +
       (target.command === undefined ? 300 : (target.timeout_seconds ?? 120) + 300),
@@ -134,6 +140,11 @@ export class BotTargets implements BotJobsBackend {
     )
   }
 
+  /** Whether the bot's channel is there to take a firing. */
+  async online(bot: string): Promise<boolean> {
+    return (await this.deps.chat.connected(bot).catch(() => undefined)) !== undefined
+  }
+
   /** A job here in chat's Job shape. */
   private async shown(view: JobView): Promise<ChatJob> {
     const target = view.spec.bot as BotTarget
@@ -145,7 +156,8 @@ export class BotTargets implements BotJobsBackend {
     const last = view.recent[0]
     const state = last ? ((await this.store.runOutput(last.id)) as BotRunState | null) : null
     const running = last !== undefined && last.ended_at === null
-    const next = view.enabled && schedule?.enabled ? iso(schedule.next_fire) : undefined
+    const enabled = view.enabled && (schedule?.enabled ?? true)
+    const next = enabled ? iso(schedule?.next_fire) : undefined
     const status = running
       ? "running"
       : (state?.status ?? (last?.status === "failed" ? "failed" : undefined))
@@ -157,9 +169,13 @@ export class BotTargets implements BotJobsBackend {
       cron: typeof config?.cron === "string" ? config.cron : "",
       ...(once === undefined
         ? {}
-        : { once_at: new Date(once).toISOString(), done: (schedule?.next_fire ?? null) === null }),
+        : {
+            once_at: new Date(once).toISOString(),
+            // A schedule that is off keeps no next time: its own time says.
+            done: schedule?.enabled ? schedule.next_fire === null : Date.parse(once) <= this.now(),
+          }),
       time_zone: target.time_zone,
-      enabled: view.enabled,
+      enabled,
       ...(next ? { next_run: next } : {}),
       ...(last ? { last_run: new Date(last.started_at).toISOString(), last_run_id: last.id } : {}),
       ...(status ? { last_status: status } : {}),
@@ -188,7 +204,15 @@ export class BotTargets implements BotJobsBackend {
 
   private async view(bot: string, ref: string): Promise<JobView | undefined> {
     const views = await this.views(bot)
-    return views.find((one) => one.id === ref) ?? views.find((one) => one.spec.bot?.name === ref)
+    const found =
+      views.find((one) => one.id === ref) ?? views.find((one) => one.spec.bot?.name === ref)
+    if (found || !ref.startsWith("j_")) return found
+    // A chat job's id, as a bot noted it down before the job moved here.
+    const moved = await this.store.db.get<{ job_id: string }>(
+      "SELECT job_id FROM job_bot_moves WHERE chat_job = ?",
+      ref,
+    )
+    return views.find((one) => one.id === moved?.job_id)
   }
 
   private async mustView(bot: string, ref: string): Promise<JobView> {
@@ -253,16 +277,20 @@ export class BotTargets implements BotJobsBackend {
   async update(bot: string, id: string, draft: BotJobDraft): Promise<ChatJob> {
     const view = await this.mustView(bot, id)
     const created = view.spec.bot?.created_by ?? "owner"
-    const spec = {
-      ...this.specOf(bot, draft, created),
+    const made = this.specOf(bot, draft, created)
+    // What the person set in Jobs (its UI, retries, secrets) stays.
+    const spec: JobSpec = {
+      ...made,
+      settings: { ...view.spec.settings, ...made.settings },
       ...(view.spec.ui ? { ui: view.spec.ui } : {}),
     }
     const changed = JSON.stringify(spec) !== JSON.stringify(view.spec)
+    const hooked = view.triggers.some((one) => one.kind === "webhook")
     const job = await this.store
       .update(view.id, {
         name: await this.freeName(bot, draft.name, view.id),
         description: describe(spec.bot as BotTarget),
-        enabled: draft.enabled,
+        enabled: draft.enabled || (hooked && view.enabled),
         ...(changed ? { spec } : {}),
       })
       .catch(asChat)
@@ -271,10 +299,15 @@ export class BotTargets implements BotJobsBackend {
     const kept = own.find((one) => sameSchedule(one.config, want))
     try {
       for (const one of own) if (one !== kept) await this.store.removeTrigger(one.id)
-      if (!kept) await this.store.addTrigger(view.id, "schedule", want)
-      else if (draft.enabled && !view.enabled && "cron" in want) {
+      const off = !draft.enabled && hooked
+      if (!kept) {
+        const { trigger } = await this.store.addTrigger(view.id, "schedule", want)
+        if (off) await this.store.updateTrigger(trigger.id, { enabled: false })
+      } else if (draft.enabled && !(view.enabled && kept.enabled)) {
         // Turned on again: its next time is from now, not from when it was turned off.
         await this.store.updateTrigger(kept.id, { enabled: true })
+      } else if (off && kept.enabled) {
+        await this.store.updateTrigger(kept.id, { enabled: false })
       }
     } catch (error) {
       asChat(error)
@@ -285,11 +318,23 @@ export class BotTargets implements BotJobsBackend {
 
   async remove(bot: string, id: string): Promise<void> {
     const view = await this.mustView(bot, id)
-    for (const run of await this.store.live()) {
-      if (run.job_id === view.id)
-        await this.deps.runner.cancel(run.id, "its job was deleted").catch(() => undefined)
+    await this.delete(view.id, "its job was deleted")
+  }
+
+  /** Every job of a bot that is being deleted, so none fails on, or passes to a bot of its name. */
+  async removeBot(bot: string): Promise<void> {
+    for (const job of await this.store.list()) {
+      if (job.spec.bot?.bot === bot || (job.owner_kind === "bot" && job.owner === bot)) {
+        await this.delete(job.id, "its bot was deleted")
+      }
     }
-    await this.store.remove(view.id).catch(asChat)
+  }
+
+  private async delete(job: string, why: string): Promise<void> {
+    for (const run of await this.store.live()) {
+      if (run.job_id === job) await this.deps.runner.cancel(run.id, why).catch(() => undefined)
+    }
+    await this.store.remove(job).catch(asChat)
   }
 
   async runNow(bot: string, id: string): Promise<{ run_id: string }> {
@@ -305,7 +350,8 @@ export class BotTargets implements BotJobsBackend {
     const run = await this.store.run(runId)
     if (!run) throw new JobError(`no run ${runId}`, 404)
     const spec = await this.store.specAt(run.job_id, run.revision)
-    const target = spec.bot
+    // A run begun on a revision that mirrored a chat job fires the bot job it is now.
+    const target = spec.bot ?? (await this.store.get(run.job_id))?.spec.bot
     if (!target) throw new JobError(`${run.job} fires no bot: its spec has no bot`, 422)
     const trigger: ChatTrigger =
       run.trigger_kind === "webhook"
@@ -476,151 +522,210 @@ interface ChatJobRow {
   legacy_hook: string | null
   command: string | null
   timeout_seconds: number
+  run_state: string | null
   created_by: "owner" | "bot"
   lasso_job: string | null
+  updated_at: string
+}
+
+/** A chat job that could not be moved: lasso tries again at its next start. */
+export interface Unmoved {
+  readonly chat_job: string
+  readonly bot: string
+  readonly name: string
+  readonly error: string
 }
 
 /**
- * Makes each bot's chat job (chat_jobs) a bot job here, once, in one
- * transaction: the Job that mirrored it (`<bot>.<job>`, its runs and history
+ * Makes each bot's chat job (chat_jobs) a bot job here, each in a transaction
+ * of its own: the Job that mirrored it (`<bot>.<job>`, its runs and history
  * kept) becomes it, else a new one does. Its schedule keeps its next time, so
  * no due firing is lost or fired twice; a spent one-off stays, done. Its
  * webhook answers its old address, `/hooks/jobs/<j_id>` or
- * `/hooks/bots/<bot>/<job>`, with the key its callers send (its hash moves).
- * What it had queued for its bot is the new job's. chat_jobs is left as it was.
+ * `/hooks/bots/<bot>/<job>`, with the key its callers send (its hash moves),
+ * even when the chat job is off, as chat answered it. What it had queued for
+ * its bot is the new job's.
+ *
+ * A job moved once is moved again only when a Job mirrors it once more: a
+ * release from before the move ran since, from chat_jobs, which this leaves
+ * in place (each naming its Job in lasso_job, so such a release mirrors onto
+ * that Job).
  */
 export async function migrateBotJobs(
   db: Db,
   store: JobStore,
   log: (line: string) => void = console.log,
   now: () => number = Date.now,
+  failed: (unmoved: Unmoved) => Promise<void> = async () => {},
 ): Promise<number> {
   const exists = await db.get<{ t: string | null }>("SELECT to_regclass('chat_jobs')::text AS t")
   if (!exists?.t) return 0
-  return await db.tx(async () => {
-    const rows = await db.all<ChatJobRow>(
-      `SELECT j.id, b.name AS bot, j.name, j.message, j.cron, j.once_at, j.time_zone, j.enabled, j.next_run,
-              j.webhook_key_hash, j.legacy_hook, j.command, j.timeout_seconds, j.created_by, j.lasso_job
-         FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
-         WHERE NOT EXISTS (SELECT 1 FROM job_bot_moves m WHERE m.chat_job = j.id)
-         ORDER BY j.created_at`,
-    )
-    if (rows.length === 0) return 0
-    const all = await store.list()
-    for (const row of rows) {
-      const mirror =
-        (row.lasso_job === null ? undefined : all.find((one) => one.id === row.lasso_job)) ??
-        all.find((one) => botJobOf(one) === row.id)
-      const target: BotTarget = {
-        bot: row.bot,
-        name: row.name,
-        message: row.message,
-        time_zone: row.time_zone,
-        ...(row.command === null
-          ? {}
-          : {
-              command: row.command,
-              timeout_seconds: Math.min(Math.max(row.timeout_seconds, 1), 900),
-            }),
-        created_by: row.created_by,
-      }
-      const spec: JobSpec = {
-        code: botTargetCode,
-        bot: target,
-        settings: botSettings(target, row.once_at !== null),
-        ...(mirror?.spec.ui === undefined ? {} : { ui: mirror.spec.ui }),
-      }
-      const spent = row.once_at !== null && row.next_run === null
-      const enabled = row.enabled === 1 && !spent
-      let id: string
-      if (mirror) {
-        id = mirror.id
-        await store.update(id, { spec, enabled, description: describe(target) })
-        await db.run("UPDATE jobs SET owner_kind = 'bot', owner = ? WHERE id = ?", row.bot, id)
-        await db.run("DELETE FROM job_triggers WHERE job_id = ? AND kind = 'schedule'", id)
-      } else {
-        const wanted = botJobName(row.bot, row.name)
-        const name = (await store.get(wanted))
-          ? `${wanted.slice(0, 58)}-${row.id.slice(-5)}`
-          : wanted
-        id = (
-          await store.create({
-            name,
-            description: describe(target),
-            spec,
-            enabled,
-            owner_kind: "bot",
-            owner: row.bot,
-          })
-        ).id
-      }
-      // Its schedule, at the time it was next to fire.
-      const config: ScheduleConfig =
-        row.once_at !== null
-          ? { once_at: new Date(row.once_at).toISOString() }
-          : { cron: row.cron, time_zone: row.time_zone }
-      let next = row.next_run
-      if (next === null && row.once_at === null) {
-        try {
-          next = nextOf(config, now())
-        } catch {
-          next = null
-        }
-      }
-      await db.run(
-        `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, auth, created_at)
-         VALUES (?, ?, 'schedule', ?::jsonb, true, ?, NULL, 'bearer', ?)`,
-        `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
-        id,
-        JSON.stringify(config),
-        next,
-        now(),
+  const rows = await db.all<ChatJobRow>(
+    `SELECT j.id, b.name AS bot, j.name, j.message, j.cron, j.once_at, j.time_zone, j.enabled, j.next_run,
+            j.webhook_key_hash, j.legacy_hook, j.command, j.timeout_seconds, j.run_state, j.created_by,
+            j.lasso_job, j.updated_at
+       FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id ORDER BY j.created_at`,
+  )
+  if (rows.length === 0) return 0
+  const movedAt = new Map(
+    (await db.all<{ chat_job: string; at: number }>("SELECT chat_job, at FROM job_bot_moves")).map(
+      (one) => [one.chat_job, Number(one.at)],
+    ),
+  )
+  let moved = 0
+  for (const row of rows) {
+    try {
+      const all = await store.list()
+      const mirrors = all.filter((one) => botJobOf(one) === row.id)
+      const before = movedAt.get(row.id)
+      if (before !== undefined && mirrors.length === 0) continue
+      const linked = (before === undefined ? all : mirrors).find((one) => one.id === row.lasso_job)
+      await db.tx(() => moveBotJob(db, store, row, linked ?? mirrors[0], before, now()))
+      moved++
+      log(`jobs: ${row.bot}'s chat job ${row.name} is a bot job now`)
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      log(`jobs: ${row.bot}'s chat job ${row.name} (${row.id}) was not moved: ${why}`)
+      await failed({ chat_job: row.id, bot: row.bot, name: row.name, error: why }).catch(
+        (failure: unknown) => log(`jobs: that was not told: ${failure}`),
       )
-      // Its webhook, at its old address with its old key.
-      if (row.webhook_key_hash !== null && row.command === null) {
-        const path =
-          row.legacy_hook !== null ? `/hooks/bots/${row.legacy_hook}` : `/hooks/jobs/${row.id}`
-        const taken = await db.get(
-          "SELECT 1 FROM job_triggers WHERE kind = 'webhook' AND config->>'legacy_path' = ?",
-          path,
-        )
-        if (!taken) await store.legacyWebhook(id, path, row.webhook_key_hash)
-      }
-      // What it had queued, and its open reply keys, are the new job's.
-      const queued = await db.all<{ id: number; body: string }>(
-        "SELECT id, body FROM chat_bot_events WHERE job_id = ? AND state IN ('queued', 'claimed')",
-        row.id,
-      )
-      for (const one of queued) {
-        let body = one.body
-        try {
-          const gathered = JSON.parse(one.body) as Record<string, unknown>
-          gathered.job = {
-            name: target.name,
-            message: target.message,
-            time_zone: target.time_zone,
-            timeout_seconds: target.timeout_seconds ?? 120,
-          }
-          body = JSON.stringify(gathered)
-        } catch {
-          // An empty body is a dropped event's: it stays as it is.
-        }
-        await db.run(
-          "UPDATE chat_bot_events SET job_id = ?, body = ? WHERE id = ?",
-          id,
-          body,
-          one.id,
-        )
-      }
-      await db.run("UPDATE chat_event_tokens SET job_id = ? WHERE job_id = ?", id, row.id)
-      await db.run(
-        "INSERT INTO job_bot_moves (chat_job, job_id, at) VALUES (?, ?, ?)",
-        row.id,
-        id,
-        now(),
-      )
-      log(`jobs: ${row.bot}'s chat job ${row.name} is the job ${id} now`)
     }
-    return rows.length
-  })
+  }
+  return moved
+}
+
+/** One chat job's move, inside its transaction. `before`: when it was last moved. */
+async function moveBotJob(
+  db: Db,
+  store: JobStore,
+  row: ChatJobRow,
+  mirror: JobView | undefined,
+  before: number | undefined,
+  at: number,
+): Promise<void> {
+  const target: BotTarget = {
+    bot: row.bot,
+    name: row.name,
+    message: row.message,
+    time_zone: row.time_zone,
+    ...(row.command === null
+      ? {}
+      : {
+          command: row.command,
+          timeout_seconds: Math.min(Math.max(row.timeout_seconds, 1), 900),
+        }),
+    created_by: row.created_by,
+  }
+  const spec: JobSpec = {
+    code: botTargetCode,
+    bot: target,
+    settings: botSettings(target, row.once_at !== null),
+    ...(mirror?.spec.ui === undefined ? {} : { ui: mirror.spec.ui }),
+  }
+  // Chat answered a job's webhook whether or not the job was on.
+  const hooked = row.webhook_key_hash !== null && row.command === null
+  const on = row.enabled === 1
+  const enabled = on || hooked
+  let id: string
+  if (mirror) {
+    id = mirror.id
+    await store.update(id, { spec, enabled, description: describe(target) })
+    await db.run("UPDATE jobs SET owner_kind = 'bot', owner = ? WHERE id = ?", row.bot, id)
+    await db.run("DELETE FROM job_triggers WHERE job_id = ? AND kind = 'schedule'", id)
+    // A scheduled run still going is the mirror's: what it had not fired yet,
+    // chat's next time still holds, so the schedule below fires it.
+    for (const run of await store.live()) {
+      if (run.job_id === id && (run.trigger_kind === "schedule" || run.trigger_kind === "retry")) {
+        await store.markRun(run.id, "cancelled", { error: "its job moved: its schedule fires it" })
+      }
+    }
+  } else {
+    const wanted = botJobName(row.bot, row.name)
+    const name = (await store.get(wanted)) ? `${wanted.slice(0, 58)}-${row.id.slice(-5)}` : wanted
+    id = (
+      await store.create({
+        name,
+        description: describe(target),
+        spec,
+        enabled,
+        owner_kind: "bot",
+        owner: row.bot,
+      })
+    ).id
+  }
+  // Its schedule, at the time it was next to fire.
+  const config: ScheduleConfig =
+    row.once_at !== null
+      ? { once_at: new Date(row.once_at).toISOString() }
+      : { cron: row.cron, time_zone: row.time_zone }
+  let next = row.next_run
+  // A watch's run no channel had taken up yet runs now.
+  if (row.command !== null && row.run_state === "queued") next = at
+  else if (next === null && row.once_at === null) {
+    try {
+      next = nextOf(config, at)
+    } catch {
+      next = null
+    }
+  }
+  const scheduled = on || !hooked
+  await db.run(
+    `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, auth, created_at)
+     VALUES (?, ?, 'schedule', ?::jsonb, ?, ?, NULL, 'bearer', ?)`,
+    `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+    id,
+    JSON.stringify(config),
+    scheduled,
+    scheduled ? next : null,
+    at,
+  )
+  // Its webhook, at its old address with its old key. One moved before and not
+  // changed in chat since stays as it is here (a key rotated in Jobs holds).
+  const path = !hooked
+    ? undefined
+    : row.legacy_hook !== null
+      ? `/hooks/bots/${row.legacy_hook}`
+      : `/hooks/jobs/${row.id}`
+  const old = await db.all<{ id: string; path: string }>(
+    `SELECT id, config->>'legacy_path' AS path FROM job_triggers
+       WHERE kind = 'webhook' AND config->>'legacy_path' IS NOT NULL AND (job_id = ? OR config->>'legacy_path' = ?)`,
+    id,
+    path ?? "",
+  )
+  const kept =
+    before !== undefined && Date.parse(row.updated_at) <= before
+      ? old.find((one) => one.path === path)
+      : undefined
+  for (const one of old) if (one !== kept) await store.removeTrigger(one.id)
+  if (path !== undefined && !kept) await store.legacyWebhook(id, path, row.webhook_key_hash!)
+  // What it had queued, and its open reply keys, are the new job's.
+  const queued = await db.all<{ id: number; body: string }>(
+    "SELECT id, body FROM chat_bot_events WHERE job_id = ? AND state IN ('queued', 'claimed')",
+    row.id,
+  )
+  for (const one of queued) {
+    let body = one.body
+    try {
+      const gathered = JSON.parse(one.body) as Record<string, unknown>
+      gathered.job = {
+        name: target.name,
+        message: target.message,
+        time_zone: target.time_zone,
+        timeout_seconds: target.timeout_seconds ?? 120,
+      }
+      body = JSON.stringify(gathered)
+    } catch {
+      // An empty body is a dropped event's: it stays as it is.
+    }
+    await db.run("UPDATE chat_bot_events SET job_id = ?, body = ? WHERE id = ?", id, body, one.id)
+  }
+  await db.run("UPDATE chat_event_tokens SET job_id = ? WHERE job_id = ?", id, row.id)
+  await db.run("UPDATE chat_jobs SET lasso_job = ?, lasso_synced = NULL WHERE id = ?", id, row.id)
+  await db.run(
+    `INSERT INTO job_bot_moves (chat_job, job_id, at) VALUES (?, ?, ?)
+     ON CONFLICT (chat_job) DO UPDATE SET job_id = excluded.job_id, at = excluded.at`,
+    row.id,
+    id,
+    at,
+  )
 }

@@ -43,6 +43,8 @@ export interface BotJobsBackend {
   create(bot: string, draft: BotJobDraft, by: "owner" | "bot"): Promise<Job>
   update(bot: string, id: string, draft: BotJobDraft): Promise<Job>
   remove(bot: string, id: string): Promise<void>
+  /** Removes every job of a bot that is being deleted. */
+  removeBot(bot: string): Promise<void>
   /** Starts a run now, whatever its schedule. */
   runNow(bot: string, id: string): Promise<{ run_id: string }>
 }

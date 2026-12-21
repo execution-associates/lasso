@@ -836,6 +836,7 @@ const jobRunner = new JobRunner({
   botJobs: {
     fire: (run, due) => botJobs!.fire(run, due),
     state: (run) => botJobs!.state(run),
+    online: (bot) => botJobs!.online(bot),
   },
   // herdr-core's word: gone, or anything but working, is done.
   agentIdle: (address) => {
@@ -873,9 +874,18 @@ botJobs = new BotTargets({
 chat.store.jobs.backend = botJobs
 // Each bot's chat job, kept by chat before, is one of them: moved once.
 if (runsLoops) {
-  await migrateBotJobs(store, jobStore).catch((error: unknown) =>
-    console.error(`jobs: bots' chat jobs were not moved: ${error}`),
-  )
+  await migrateBotJobs(store, jobStore, console.log, Date.now, async (one) => {
+    // In the person's Inbox; it is tried again at the next start.
+    await agentAsks.create(
+      { address: "", title: "Lasso" },
+      {
+        question: `${one.bot}'s job ${one.name} was not moved to Jobs, so it does not fire`,
+        why: `${one.error}\n\nChat job ${one.chat_job}. Lasso tries again each time it starts.`,
+        options: [{ label: "OK" }],
+        dedupe_key: `job-move:${one.chat_job}`,
+      },
+    )
+  }).catch((error: unknown) => console.error(`jobs: bots' chat jobs were not moved: ${error}`))
 }
 // Durable work (durable.ts) in the lasso that owns the database: job firings
 // and watch runs as workflows, and the updates' daily schedule. Started

@@ -183,6 +183,10 @@ export function jobActions(deps: {
       }),
       run: guarded(async ({ job, code, dependencies, settings, ui, ...patch }) => {
         const current = await store.must(job)
+        const bot = current.spec.bot
+        if (bot && code !== undefined && code !== current.spec.code) {
+          throw new JobError("a bot job's script is lasso's: it fires its bot", 422)
+        }
         const changes =
           code !== undefined ||
           dependencies !== undefined ||
@@ -192,6 +196,7 @@ export function jobActions(deps: {
         const spec: JobSpec | undefined = changes
           ? {
               code: code ?? current.spec.code,
+              ...(bot === undefined ? {} : { bot }),
               ...((dependencies ?? current.spec.dependencies) === undefined
                 ? {}
                 : { dependencies: dependencies ?? current.spec.dependencies! }),
