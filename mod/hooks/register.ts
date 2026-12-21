@@ -1515,6 +1515,84 @@ async function onOpenPage($: EngineInterface, e: any) {
   }
 }
 
+// ---- one set of lasso's tools: the connector's copies of the mod's own
+
+/** The page tools: onOpenPage answers them all. */
+const PAGE_TOOLS = [OPEN_PAGE, ...SHARE_TOOLS, SEND_PAGE, PAGE_EVENTS, PAGE_STATE]
+const OWN_NAMES = [OPEN_FILE, ...DOC_TOOLS, ...PAGE_TOOLS].map((tool) => tool.name).join("|")
+const ASK_NAMES = ASK_TOOLS.map((tool) => tool.name).join("|")
+/**
+ * A tool of the person's lasso connector that the mod has too. The asks' tools
+ * also match on a plain `lasso` server (the connector in a cloud session); the
+ * others do not, for there `mcp__lasso__*` is the mod's own.
+ */
+const CONNECTOR_COPY = new RegExp(
+  `^mcp__(?:claude_ai_lasso__(${OWN_NAMES}|${ASK_NAMES})|lasso__(${ASK_NAMES}))$`,
+)
+const copied = (tool: unknown): string => {
+  const found = CONNECTOR_COPY.exec(String(tool))
+  return found?.[1] ?? found?.[2] ?? ""
+}
+
+/**
+ * With no lasso on this machine (a terminal on another machine, the cloud) the
+ * connector's ask tools are the only ones. A new ask then names this session,
+ * and lasso finds the terminal running it. An ask is read and taken back by
+ * its id there, whoever filed it, so those calls go as they are.
+ */
+async function onConnectorAsk($: EngineInterface, e: any, next: any) {
+  const name = copied(e.tool)
+  if (local || (name !== "ask_user" && name !== "list_my_asks")) return next(e)
+  if ("session" in e || "dialog" in e) return next(e)
+  const id = await $.session.id().catch(() => "")
+  return next(id ? { ...e, session: { id, title: await ownTitle($) } } : e)
+}
+
+/** What a call carries beside its tool's own arguments. */
+const ENVELOPE = ["tool", "tool_use_id", "agentId", "requestMeta", "consent"]
+
+/**
+ * The model picked the connector's copy of a tool the mod has. The connector
+ * carries no terminal: an ask would be claude.ai's, in no agent's Asks tab and
+ * its answer typed nowhere, and a page would have no agent to open beside. So
+ * with a lasso here the mod's own tool answers in its place. This is at
+ * tool.run, after the permission check: answered at tool.call, a delete_doc
+ * would run with nobody asked. A call aimed at another agent or machine is
+ * still the connector's.
+ */
+async function onConnectorCopy($: EngineInterface, e: any, next: any) {
+  const name = copied(e.tool)
+  if (!local || !name || (e.dialog ?? null) !== null) return next(e)
+  if (name === OPEN_FILE.name && (e.host ?? null) !== null) return next(e)
+  const { session, terminal, ...own } = e
+  if ((terminal ?? null) !== null && terminal !== (await ownTerminal($))) return next(e)
+  if ((session ?? null) !== null) {
+    const id = await $.session.id().catch(() => "")
+    if ((typeof session === "object" ? session.id : session) !== id) return next(e)
+  }
+  const doc = DOC_TOOLS.find((tool) => tool.name === name)
+  if (doc) {
+    // lasso takes other names for some of a Doc tool's arguments; the mod would drop them.
+    const known = [...ENVELOPE, ...Object.keys(doc.inputSchema.properties)]
+    if (Object.keys(own).some((key) => !known.includes(key))) return next(e)
+  }
+  const call = { ...own, tool: `mcp__lasso__${name}` }
+  if (doc) return onDocTool($, call)
+  if (name === OPEN_FILE.name) return onOpenFile($, call)
+  if (PAGE_TOOLS.some((tool) => tool.name === name)) return onOpenPage($, call)
+  const asked = { ...own, tool: name }
+  const answered = await onAskTool($, asked)
+  if (name === "ask_user" || name === "list_my_asks") return answered
+  // Not this session's here: another caller's ask, or another lasso's.
+  if ("deny" in answered) return next(e)
+  const id = askId(e.ask_id)
+  const wait = Math.min(Math.trunc(Number(e.wait_seconds) || 0), 50)
+  if (name !== "get_ask" || !id || wait <= 0) return answered
+  // An ask settled already answers the wait at once.
+  await askCall($, "GET", `/api/agent-asks/${id}/wait?timeout=${wait}`).catch(() => undefined)
+  return onAskTool($, asked)
+}
+
 const CHAT_TOOLS = "mcp__lasso-chat__"
 
 /** A deferred channel tool is not called: lasso's (`mcp__lasso-chat__*`) stay in the prompt's own list. */
@@ -1693,6 +1771,8 @@ export const register: Register = (on) => {
   on("tool.run", { tool: /^archive_self$/ }, onArchiveSelf)
   on("tool.run", { tool: /^delete_self$/ }, onDeleteSelf)
   on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
+  on("tool.call", { tool: CONNECTOR_COPY }, onConnectorAsk)
+  on("tool.run", { tool: CONNECTOR_COPY }, onConnectorCopy)
   // A guard that fails is skipped and the dialog goes on in the terminal alone.
   on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)
   on("tool.call", { tool: "ExitPlanMode" }, onExitPlanMode)
