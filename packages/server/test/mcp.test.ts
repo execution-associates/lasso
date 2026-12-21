@@ -44,7 +44,7 @@ test("a call answers text, a thrown error is a tool error, an unknown tool a pro
   expect(await call("nope", "")).toMatchObject({ error: { code: -32602 } })
 })
 
-test("rejects legacy initialization, mismatched mirrors, bad JSON and GET", async () => {
+test("legacy handshake and headerless calls coexist with strict modern requests", async () => {
   const url = "http://localhost/mcp"
   const call = mcpRequest(url, { id: 1, method: "tools/call", params: { name: "echo" } })
   call.headers.set("Mcp-Name", "other")
@@ -63,7 +63,25 @@ test("rejects legacy initialization, mismatched mirrors, bad JSON and GET", asyn
       params: { protocolVersion: "2025-11-25" },
     }),
   )
-  expect((await legacy.json()).error).toBeDefined()
+  expect(await legacy.json()).toMatchObject({ result: { protocolVersion: "2025-11-25" } })
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: { name: "echo", arguments: { text: "ok" } },
+  })
+  expect(await (await post(body)).json()).toMatchObject({ result: { content: [{ text: "ok" }] } })
+  const modern = new Request(url, {
+    method: "POST",
+    headers: {
+      ...headers,
+      "MCP-Protocol-Version": "2026-07-28",
+      "Mcp-Method": "tools/call",
+      "Mcp-Name": "echo",
+    },
+    body,
+  })
+  expect((await serveMcp(modern, tools)).status).toBe(400)
   expect(await (await post("{nope")).json()).toMatchObject({ error: { code: -32700 } })
   expect((await serveMcp(new Request(url), tools)).status).toBe(405)
 })

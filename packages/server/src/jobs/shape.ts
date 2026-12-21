@@ -84,15 +84,23 @@ const optionsIndex: Record<string, number> = {
 
 // Follow only the default export. A bundled script can contain other complete jobs,
 // and a database's run(sql) is not the job context's run(child).
-export function shapeOf(code: string, invalid?: (message: string) => never): readonly ShapeStep[] {
+export function shapeOf(
+  code: string,
+  invalid?: (message: string) => never,
+  bundled = false,
+): readonly ShapeStep[] {
   let body
   try {
-    body = parse(code, { sourceType: "module", plugins: ["typescript"], attachComment: false })
-      .program.body
+    body = parse(code, {
+      sourceType: "module",
+      plugins: bundled ? [] : ["typescript"],
+      attachComment: false,
+    }).program.body
   } catch (error) {
-    // A broken draft still needs to open in the editor.
-    if (error instanceof SyntaxError) return []
-    throw error
+    if (!(error instanceof SyntaxError)) throw error
+    // A broken revision still needs to open in the editor.
+    if (bundled) invalid?.(`main.ts: // @bun requires plain JavaScript. ${error.message}`)
+    return []
   }
   const bindings = new Map<string, Node>()
   const constructors = new Set<string>()

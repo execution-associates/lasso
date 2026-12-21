@@ -617,8 +617,10 @@ and limits links to external HTTPS destinations. It shares `rich-core.ts` and
 ### HTTP and agent actions
 
 The owner's `/mcp`, the mod and the omp extension expose the same actions.
-`/mcp` and `/bot-mcp` accept MCP `2026-07-28` only. Each POST carries its
-own credentials, protocol metadata and mirrored headers. Send `Content-Type:
+`/mcp` and `/bot-mcp` also accept legacy clients using `initialize` (2024-11-05
+through 2025-11-25), without storing a session. Each POST needs its own
+credentials. For `2026-07-28`, include protocol metadata and mirrored headers.
+Send `Content-Type:
 application/json` and accept both `application/json` and `text/event-stream`.
 Use `server/discover` instead of `initialize`; no session id is needed.
 Routes below are relative to `/api/docs`. In tool arguments `id` names the
@@ -736,6 +738,7 @@ A job is a Bun script that lasso runs by hand, on a schedule, from a webhook or 
 - Shape reads literal SDK calls from the exported job without running it. Give each node a short verb phrase: `step("window", { description: "Record delivery totals" }, fn)`. Put `description` in the second argument for `step`, `sleep`, `waitFor`, the third for `bot`, `run`, `map`, or in `agent`'s options. Use an inline object and literal text. Descriptions change only what people see, never replay or retry keys. Computed names appear after a run under their recorded keys.
 - `sdk/jobs.ts`: `lasso/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `botJob`, `agent`, `run`, `map`, `secrets` and `log`. Bun's own `$` runs shell commands. The file is lasso's, copied into each job's folder; it is also the starter of each part (`__start`).
 - To show work outside checkpoints, add a named `workflow` export alongside the default job. This diagram replaces the inferred Shape without changing execution, retries, or the run timeline. Write stages in display order with unique IDs. Omit `next` to continue to the following stage, use an ID to jump, `{}` to stop, or short labels mapped to IDs to branch or loop. Only `step` links a stage to a recorded key. A loop does not imply the branch was taken, and its timing is not inferred.
+- For a bundle starting with `// @bun`, add the workflow **before bundling** or append plain JavaScript (`export const workflow = [...];`). Bun skips transpilation for these files even when named `main.ts`. Lasso rejects TypeScript syntax such as `as const`, `import type` or `satisfies Workflow` in a bundle before replacing the working revision.
 
 ```ts
 import type { Workflow } from "lasso/jobs"
