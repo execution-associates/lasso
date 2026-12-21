@@ -24,9 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: relay/go.mod
       - run: bun install --frozen-lockfile
       - uses: actions/setup-node@v4
         with:
@@ -50,7 +47,7 @@ jobs:
       - name: Verify
         env:
           LASSO_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
-        run: scripts/verify-jobs.sh all
+        run: bun infra/verify/jobs.ts all
       # The browser journeys' screenshots, the failed ones above all
       # (packages/server/e2e/system.ts): a CI-only failure is otherwise blind.
       - name: Upload journey screenshots

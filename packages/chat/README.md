@@ -48,7 +48,7 @@ relay; `mise run build` writes `dist/lasso-chat-relay-<os>-<arch>` and
 `dist/lasso-chat-relay` (linux/amd64). `bun packages/chat/cli/src/main.ts` is the
 admin CLI against lasso's database (`LASSO_DATABASE_URL`, else the one
 `/etc/lasso.env` names). The tests need a Postgres server:
-`LASSO_TEST_DATABASE_URL` (`scripts/sandbox-postgres.sh` starts one in the sandbox).
+`LASSO_TEST_DATABASE_URL` (`infra/verify/postgres.ts` starts one in the sandbox).
 
 TypeScript is strict with `exactOptionalPropertyTypes`: an optional field with
 no value is omitted, never `undefined` or `""`, in types and on the wire.

@@ -3,7 +3,7 @@ import XCTest
 // The app on a phone with the software keyboard: the connect page's field stays
 // above the keyboard, an address it refuses says why, and (with
 // LASSO_TEST_SERVER) a real lasso opens below the status bar with its fields
-// above the keyboard. scripts/simulator.sh test installs the app fresh first,
+// above the keyboard. scripts/simulator.ts test installs the app fresh first,
 // so it starts on the connect page.
 //
 // Waits are bounded: a failed assertion snapshots the accessibility tree, which

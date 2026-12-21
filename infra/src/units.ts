@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { account, installDir } from "./settings.ts"
 
-/** `units` is the folder of templates scripts/alchemy.sh exported from git, not the checkout's. */
+/** `units` is the folder of templates infra/src/stage.ts exported from git, not the checkout's. */
 export const unit = (units: string, name: "lasso" | "lasso-tap" | "lasso-llm"): string =>
   readFileSync(join(units, `${name}.service.in`), "utf8")
     .replaceAll("@HOME@/.local/share/lasso/", `${installDir}/`)

@@ -52,7 +52,7 @@ jobs:
             name="${target%%:*}" go="${target#*:}"
             stage="build/lasso-${version}-${name}"
             mkdir -p "$stage"
-            scripts/compile-server.sh "$stage/lasso" --target="bun-${name}"
+            bun scripts/compile-server.ts "$stage/lasso" --target="bun-${name}"
             (cd relay && CGO_ENABLED=0 GOOS="${go%/*}" GOARCH="${go#*/}" \
               go build -trimpath -ldflags "-s -w" -o "../$stage/lasso-chat-relay" .)
             install -m 755 scripts/lasso-ask-wait "$stage/lasso-ask-wait"
@@ -71,14 +71,14 @@ jobs:
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
           # Not Latest yet: the README links to releases/latest/download/<name>,
-          # and the desktop apps attach later. desktop/scripts/mark-latest.sh
+          # and the desktop apps attach later. `mise run desktop:release` (infra/release.ts)
           # marks it once every one of them is there.
           gh release create "$GITHUB_REF_NAME" out/* --title "lasso ${GITHUB_REF_NAME}" --latest=false "$@"
 
   # The desktop app (desktop/) for Windows and Linux, attached to the same
   # release with their update signatures and a latest.json naming them. The
   # Mac build is not here: it is signed and notarized on a Mac
-  # (desktop/scripts/publish-mac.sh, which adds the Mac to latest.json).
+  # (`mise run desktop:release`, infra/release.ts, which adds the Mac to latest.json).
   desktop:
     needs: release
     strategy:
@@ -146,7 +146,7 @@ jobs:
 
   # latest.json for the updater: Windows (the NSIS installer) and Linux (the
   # AppImage), from the signatures the desktop job attached. Written once,
-  # here; desktop/scripts/publish-mac.sh adds the Mac after it.
+  # here; `mise run desktop:release` adds the Mac after it.
   updater-json:
     needs: desktop
     runs-on: ubuntu-latest

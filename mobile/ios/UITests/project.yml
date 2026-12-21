@@ -1,4 +1,4 @@
-# The UI tests for Lasso for iPhone (scripts/simulator.sh test). They drive the
+# The UI tests for Lasso for iPhone (scripts/simulator.ts test). They drive the
 # installed app by bundle ID, so the app's own project stays as Capacitor made
 # it. Runner exists only because a UI-test bundle needs a host.
 name: UITests

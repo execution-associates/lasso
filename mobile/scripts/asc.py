@@ -3,9 +3,9 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyjwt[crypto]", "httpx"]
 # ///
-"""Read-only App Store Connect checks for mobile/scripts/publish-ios.sh.
+"""Read-only App Store Connect checks for the iPhone app's release (infra/src/release/ios.ts).
 
-Credentials come from the environment only (publish-ios.sh fills them with
+Credentials come from the environment only (ios.ts fills them with
 `op run`): ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8. Nothing here prints the key
 or the token, and every request is a GET.
 
@@ -16,10 +16,12 @@ or the token, and every request is a GET.
   asc.py app BUNDLE_ID             is there an app record for this bundle id?
   asc.py builds BUNDLE_ID          recent builds of that app and their processing state
   asc.py groups BUNDLE_ID          its TestFlight groups, and whether the newest build is in each
+  asc.py version BUNDLE_ID VERSION the newest processed (VALID) build of that marketing version
 
 Prints one line: "OK <detail>" or "FAIL <kind> <detail>". Exit status: 0 ok,
 10 key rejected or not set, 11 Program License Agreement not accepted,
-12 other HTTP error, 13 network error, 20 (app only) no app record.
+12 other HTTP error, 13 network error, 20 (app, builds, version) no app record,
+22 (version only) no processed build of that version.
 """
 
 import os
@@ -121,6 +123,25 @@ def main() -> None:
                 f"{', automatic' if a.get('hasAccessToAllBuilds') else ''}, {testers} tester(s){has})"
             )
         done(0, "OK", "; ".join(rows) or "no TestFlight groups")
+    elif cmd == "version" and arg and len(sys.argv) > 3:
+        version = sys.argv[3]
+        d = get("/v1/apps", {"filter[bundleId]": arg})
+        if not d["data"]:
+            done(20, "FAIL no-app", f"no app record for {arg}")
+        b = get(
+            "/v1/builds",
+            {
+                "filter[app]": d["data"][0]["id"],
+                "filter[preReleaseVersion.version]": version,
+                "filter[processingState]": "VALID",
+                "sort": "-uploadedDate",
+                "limit": 1,
+                "fields[builds]": "version,processingState",
+            },
+        )["data"]
+        if not b:
+            done(22, "FAIL no-build", f"no processed build of {version}")
+        done(0, "OK", f"{b[0]['attributes']['version']} VALID")
     elif cmd in ("app", "builds") and arg:
         d = get("/v1/apps", {"filter[bundleId]": arg, "fields[apps]": "name,bundleId,sku"})
         if not d["data"]:
