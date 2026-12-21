@@ -28,7 +28,8 @@ import { actionTools, chatTools, runAction, type LassoAction } from "./actions.t
 import { inboxEntry, inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
-import { JobClock, serveBotJobHook, serveJobHook } from "./jobs/clock.ts"
+import { JobClock } from "./jobs/clock.ts"
+import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./jobs/hook.ts"
 import { BotJobs } from "./jobs/bot-jobs.ts"
 import { JobRunner } from "./jobs/runner.ts"
 import { JobStore } from "./jobs/store.ts"
@@ -882,7 +883,8 @@ const claudeUpdates = new ClaudeUpdates({
 // Jobs (jobs/): their runs are DBOS workflows, so they start once DBOS is up.
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
-const jobStore = new JobStore(store)
+// A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
+const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
 // A recovered run can start its script before the local listener is up; its SDK calls wait for it.
 const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)
@@ -932,6 +934,9 @@ const jobRunner = new JobRunner({
   log: (line) => console.log(line),
 })
 const jobClock = new JobClock(jobStore, jobRunner)
+// Every listener's job webhooks (jobs/hook.ts) share one rate limit a trigger.
+// Its `started` is told of each run a webhook starts, with the run's id and body.
+const hookDeps: HookDeps = { store: jobStore, runner: jobRunner, limiter: new HookLimiter() }
 // Each bot's chat job has a job here that fires it (jobs/bot-jobs.ts).
 botJobs = new BotJobs(jobStore, jobRunner, chat.store.jobs)
 // Durable work (durable.ts) in the lasso that owns the database: job firings
@@ -1625,7 +1630,7 @@ const actions: ReadonlyArray<LassoAction> = [
     async () => (await inboxNow()).map(inboxEntry),
   ),
   ...lassoActions(deps),
-  ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts }),
+  ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts, hooks: hookDeps }),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({
@@ -2076,13 +2081,9 @@ function routesFor(role: Role) {
         route(`${prefix}/*`, async (entry) => {
           // A job's webhook (jobs/), beside chat's own: its triggers' ids say which.
           const hook = jobHookPath.exec(entry.url.pathname)
-          if (hook)
-            return serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          if (hook) return serveJobHook(entry.request, hook[1]!, hookDeps)
           // A bot job's old address one of lasso's jobs took over answers there; any other, chat.
-          const taken = await serveBotJobHook(entry.request, entry.url, {
-            store: jobStore,
-            runner: jobRunner,
-          })
+          const taken = await serveBotJobHook(entry.request, entry.url, hookDeps)
           if (taken) return taken
           return chat.serveBot(entry.request, entry.url) ?? fallback(entry)
         }),
@@ -2095,7 +2096,7 @@ function routesFor(role: Role) {
       route("/hooks/jobs/*", (entry) => {
         const hook = jobHookPath.exec(entry.url.pathname)
         return hook
-          ? serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          ? serveJobHook(entry.request, hook[1]!, hookDeps)
           : new Response("not found", { status: 404 })
       }),
     )

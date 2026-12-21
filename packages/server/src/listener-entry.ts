@@ -7,7 +7,7 @@ import type { PageTokens } from "./page-assets.ts"
 import type { DocSocketData } from "./docs-socket.ts"
 
 // These POST paths need matching Cloudflare Access exceptions. Jobs verify
-// their hashed bearer key; MCP Events verify the signature over the raw body.
+// their key or signature (jobs/hook.ts); MCP Events verify the signature over the raw body.
 export const jobHookPath = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/
 export const eventHookPath = /^\/hooks\/mcp-events\/([A-Za-z0-9_-]{43})$/
 
