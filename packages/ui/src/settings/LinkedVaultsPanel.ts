@@ -266,7 +266,10 @@ export const LinkedVaultsPanel = Html.component({
                 standing(h, link),
                 model.confirming === link.id
                   ? Confirm(h, {
-                      question: `Unlink ${where(link)}? Lasso stops serving it; the vault is untouched.`,
+                      question:
+                        link.mode === "keys"
+                          ? `Unlink ${where(link)}? Its secrets stay served, as references read from 1Password; the vault is untouched.`
+                          : `Unlink ${where(link)}? Agents stop getting its logins; the vault is untouched.`,
                       yes: "Unlink",
                       confirm: M.ConfirmedUnlink({ id: link.id }),
                       no: "Keep",

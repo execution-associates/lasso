@@ -2,7 +2,7 @@
 // A 1Password CLI for tests: the vaults are a JSON file (FAKE_OP_FILE), and
 // every call is counted there, so a test can say how much of the quota a
 // round spent. It answers what lasso asks of `op`: vault list, item list,
-// item get and item edit --template, as `op` 2.x prints them.
+// item get, item edit --template and read, as `op` 2.x prints them.
 import { readFileSync, writeFileSync } from "node:fs"
 
 export interface FakeField {
@@ -36,10 +36,20 @@ const flag = (argv: ReadonlyArray<string>, name: string) =>
 /** One call: what `op` prints, or undefined for a failing exit. */
 export function fakeOp(state: FakeVaults, argv: ReadonlyArray<string>): string | undefined {
   const [noun, verb] = argv
-  const key = `${noun} ${verb}`
+  const key = noun === "read" ? "read" : `${noun} ${verb}`
   state.calls[key] = (state.calls[key] ?? 0) + 1
   const vaultOf = (given: string | undefined) =>
     state.vaults.find((one) => one.id === given || one.name === given)
+  if (noun === "read") {
+    const parts = /^op:\/\/([^/]+)\/([^/]+)\/([^/?]+)$/.exec(argv[argv.length - 1] ?? "")
+    if (!parts) return undefined
+    const vault = vaultOf(parts[1])
+    const item = state.items.find(
+      (one) => one.vault.id === vault?.id && (one.id === parts[2] || one.title === parts[2]),
+    )
+    const field = item?.fields.find((one) => one.id === parts[3] || one.label === parts[3])
+    return field?.value
+  }
   if (key === "vault list") return JSON.stringify(state.vaults)
   if (key === "item list") {
     const vault = vaultOf(flag(argv, "vault"))

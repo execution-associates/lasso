@@ -81,6 +81,11 @@ export class OnePassword implements SecretProvider {
     private readonly op: OpRunner = runOp,
   ) {}
 
+  /** Templates left by a lasso that stopped mid-write: each holds a whole item's values. */
+  async clean(): Promise<void> {
+    await rm(this.scratch, { recursive: true, force: true })
+  }
+
   async listVaults(): Promise<ReadonlyArray<ProviderVault>> {
     const vaults = json<Array<{ id: string; name: string }>>(
       await this.op(["vault", "list", "--format=json"]),
@@ -159,6 +164,24 @@ export class OnePassword implements SecretProvider {
       ])
       if (done === undefined)
         throw new ProviderError(`1Password refused to change op://${vault}/${item}`)
+      // An edit is one version on from what it was made from; more means someone else
+      // edited the item in between, and this write, the whole item, may have undone theirs.
+      const after = (() => {
+        try {
+          return (JSON.parse(done) as { version?: unknown }).version
+        } catch {
+          return undefined
+        }
+      })()
+      if (
+        typeof after === "number" &&
+        typeof raw.version === "number" &&
+        after !== raw.version + 1
+      ) {
+        throw new ProviderError(
+          `op://${vault}/${item} was changed by someone else at the same time; check its fields in 1Password`,
+        )
+      }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

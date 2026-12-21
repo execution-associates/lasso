@@ -232,7 +232,7 @@ export class NetworkSecretsSync {
       this.masks = [
         ...Object.entries(got.values).map(([name, value]) => ({ name, value })),
         // The login passwords served (agent-secrets.ts `login`).
-        ...this.secrets.extraMasks(),
+        ...(await this.secrets.extraMasks()),
       ].filter(({ value }) => value.length >= maskMin)
       this.rules = rules
       this.problems = problems

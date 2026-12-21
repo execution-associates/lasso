@@ -156,8 +156,6 @@ const lockKept = (db: Db) =>
 export class AgentSecrets {
   /** Linked vaults, when lasso has any provider (`useLinks`). */
   private links: SecretLinks | undefined
-  /** Login passwords served, for the tap to mask: `login:<title>` → value. */
-  private readonly servedLogins = new Map<string, string>()
   /** 1Password's answers, by reference. */
   private readonly cache = new Map<string, { readonly value: string; readonly at: number }>()
   private readonly reading = new Map<string, Promise<Read>>()
@@ -282,7 +280,11 @@ export class AgentSecrets {
    * value given is kept in lasso, unless it is an op:// reference, which is
    * read from 1Password from then on (and the value lasso kept is dropped).
    */
-  set(change: SecretChange): Promise<AgentSecretEntry> {
+  async set(change: SecretChange): Promise<AgentSecretEntry> {
+    // A linked one is written in its vault, outside any transaction: a retried
+    // transaction must never write to 1Password twice, nor hold a lock across `op`.
+    const linked = await this.linkedOne(change.name.trim())
+    if (linked) return this.setLinked(linked, change, (await readKept(this.db)).entries)
     return this.db.tx(async () => {
       await lockKept(this.db)
       const name = change.name.trim()
@@ -293,8 +295,6 @@ export class AgentSecrets {
       }
       const { entries } = await readKept(this.db)
       const current = entries.find((one) => one.name === name)
-      const linked = current ? undefined : await this.linkedOne(name)
-      if (linked) return this.setLinked(linked, change, entries)
       // Kept as typed but for the ends: a pasted newline is not the key's own.
       const given = (change.value ?? "").replace(/^\s+|\s+$/g, "")
       const isReference = given.startsWith("op://")
@@ -419,12 +419,44 @@ export class AgentSecrets {
   async revision(): Promise<string> {
     const kept = (await readKept(this.db)).revision
     const linked = this.links ? await this.links.revision() : ""
-    return `${kept}:${linked}:${this.servedLogins.size}`
+    return `${kept}:${linked}`
   }
 
-  /** Values the tap masks beyond the secrets: the login passwords served. */
-  extraMasks(): ReadonlyArray<{ name: string; value: string }> {
-    return [...this.servedLogins].map(([name, value]) => ({ name, value }))
+  /**
+   * Values the tap masks beyond the secrets: the passwords of the logins
+   * revealed, kept in the database (as `link:item`, never a value), so every
+   * lasso and every restart masks them.
+   */
+  async extraMasks(): Promise<ReadonlyArray<{ name: string; value: string }>> {
+    return this.links ? this.links.servedPasswords() : []
+  }
+
+  /**
+   * Unlinks a vault. The secrets it served stay served, as references lasso
+   * keeps (op://vault/item/field, by ids), with their notes and send rules:
+   * unlinking never silently takes a key away from what reads it.
+   */
+  async unlink(id: string): Promise<ReadonlyArray<string>> {
+    if (!this.links) throw new AgentSecretError("lasso links no vault", 404)
+    const served = await this.links.unlink(id)
+    if (served.length === 0) return []
+    return this.db.tx(async () => {
+      await lockKept(this.db)
+      const { entries } = await readKept(this.db)
+      const taken = new Set(entries.map((one) => one.name))
+      const at = new Date(this.now()).toISOString()
+      const kept = served
+        .filter((one) => !taken.has(one.name))
+        .map((one) => ({
+          name: one.name,
+          note: one.note ?? `from 1Password: ${one.itemTitle}`,
+          onePassword: one.reference,
+          ...(one.send === undefined ? {} : { send: one.send }),
+          updatedAt: at,
+        }))
+      if (kept.length > 0) await writeKept(this.db, [...entries, ...kept])
+      return kept.map((one) => one.name)
+    })
   }
 
   /**
@@ -458,9 +490,8 @@ export class AgentSecrets {
         this.now(),
       )
     }
-    if (options.reveal && got.password !== undefined && !this.servedLogins.has(name)) {
-      this.servedLogins.set(name, got.password)
-    }
+    // Masked from now on: the tap is handed it before this answers (the action's `changed`).
+    if (options.reveal && got.password !== undefined) await this.links.markServed(link, item)
     return {
       ...(got.username === undefined ? {} : { username: got.username }),
       ...(got.password === undefined

@@ -442,9 +442,11 @@ const agentSecrets = new AgentSecrets(
   new Sealer(join(stateDir(), "alert-secrets.key")),
 )
 // Vaults lasso links to and serves, kept in step both ways (secret-links.ts).
+const onePassword = new OnePassword(join(stateDir(), "secret-scratch"))
+await onePassword.clean().catch(() => undefined)
 const secretLinks = new SecretLinks(
   store,
-  [new OnePassword(join(stateDir(), "secret-scratch"))],
+  [onePassword],
   new Sealer(join(stateDir(), "alert-secrets.key")),
 )
 agentSecrets.useLinks(secretLinks)

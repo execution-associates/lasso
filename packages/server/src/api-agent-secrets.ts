@@ -276,6 +276,8 @@ export function agentSecretActions(
             ...(otp === undefined ? {} : { otp }),
             by,
           })
+          // Before answering: the tap masks the password from the very next request.
+          if (reveal) await changed?.()
           if (reveal && terminal) await unmasked(terminal, `login:${pick.title}`)
           return { id: pick.id, title: pick.title, vault: pick.vault, urls: pick.urls, ...got }
         } catch (error) {
@@ -341,18 +343,19 @@ export function agentSecretActions(
     action({
       name: unlinkVaultTool,
       description:
-        "Unlink a vault: lasso stops serving its secrets and logins and forgets what it read of them. The vault is untouched. Only on this machine's local listener; refused through Access.",
+        "Unlink a vault: lasso stops serving its logins and forgets what it read. Its secrets (keys) stay served, as op:// references lasso keeps, read from 1Password as any reference is (keptAsReferences: how many). The vault is untouched. Only on this machine's local listener; refused through Access.",
       method: "DELETE",
       path: "secrets/links/:id",
       input: S.Struct({ id: S.String }),
       run: async ({ id }) => {
+        let kept: ReadonlyArray<string> = []
         try {
-          await linksOrRefuse().unlink(id)
+          kept = await secrets.unlink(id)
         } catch (error) {
           refused(error)
         }
         await changed?.()
-        return { links: await linksOrRefuse().list() }
+        return { links: await linksOrRefuse().list(), keptAsReferences: kept.length }
       },
     }),
     action({

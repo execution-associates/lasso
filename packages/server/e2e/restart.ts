@@ -25,6 +25,7 @@ async function fakeOnePassword(home: string) {
         vault: { id: "v-titan", name: "titan" },
         fields: [
           { id: "f-stripe", label: "STRIPE_KEY", type: "CONCEALED", value: "sk-journey-0001" },
+          { id: "f-old", label: "OLD_KEY", type: "CONCEALED", value: "old-journey-key" },
         ],
       },
       {
@@ -171,6 +172,8 @@ export async function run(s: System) {
   await assertAdmission()
   // A 1Password vault linked from Settings › Secrets: its key served, changed there from lasso.
   const vaults = await fakeOnePassword(s.home)
+  // A reference an earlier import made: linking its item adopts it, same name.
+  await s.api("secrets", { name: "STRIPE_KEY", value: "op://v-titan/i-global/STRIPE_KEY" }, "PUT")
   await page.goto(`${base}/settings/secrets`)
   await page.type(await field("Vault"), "titan")
   await page.type(await field("Item"), "titan/global")
@@ -184,6 +187,13 @@ export async function run(s: System) {
       name
     ]
   assert.equal(await served("STRIPE_KEY"), "sk-journey-0001")
+  const listed = await s.api<{ secrets: Array<{ name: string; linked?: unknown }> }>("secrets")
+  assert.deepEqual(
+    listed.secrets
+      .filter((one) => one.name === "STRIPE_KEY")
+      .map((one) => one.linked !== undefined),
+    [true],
+  )
   await s.api("secrets", { name: "STRIPE_KEY", value: "sk-journey-0002" }, "PUT")
   const written = await vaults.read()
   assert.equal(written.items[0]!.fields[0]!.value, "sk-journey-0002")
@@ -245,6 +255,22 @@ export async function run(s: System) {
   // The linked key is served from what was read and sealed before: listed again, never read.
   assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
   assert.equal((await vaults.read()).calls["item get"], undefined)
+  // Removing a linked secret deletes its field in the vault.
+  const removed = await fetch(`${base}/api/secrets/OLD_KEY`, { method: "DELETE" })
+  assert.equal(removed.status, 200)
+  assert.equal(
+    (await vaults.read()).items[0]!.fields.some((one) => one.label === "OLD_KEY"),
+    false,
+  )
+  // Unlinking keeps the key served, as a reference read from 1Password.
+  const links = await s.tool<{ links: Array<{ id: string; mode: string }> }>(
+    "list_secret_links",
+    {},
+  )
+  const keys = links.links.find((one) => one.mode === "keys")!
+  const unlinked = await s.tool<{ keptAsReferences: number }>("unlink_vault", { id: keys.id })
+  assert.equal(unlinked.keptAsReferences, 1)
+  assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
   // The new lasso starts the stdio server again on the first call.
   assert.equal(await gatewayTool("stdio_env", { name: "STDIO_TOKEN" }), "journey-secret-42")
   assert.notEqual(Number((await gatewayTool("stdio_pid")).split(" ")[0]), firstPid)

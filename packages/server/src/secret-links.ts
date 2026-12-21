@@ -74,6 +74,8 @@ interface Kept {
   readonly revision: string
   readonly links: ReadonlyArray<LinkState>
   readonly meta: Readonly<Record<string, LinkedMeta>>
+  /** Logins whose password was revealed (`link:item`), for the tap to mask: never a value. */
+  readonly served: ReadonlyArray<string>
 }
 
 /** A secret a keys link serves. */
@@ -139,17 +141,18 @@ const loadKept = async (db: Db): Promise<Kept> => {
       revision: typeof parsed.revision === "string" ? parsed.revision : "",
       links: Array.isArray(parsed.links) ? parsed.links : [],
       meta: parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {},
+      served: Array.isArray(parsed.served) ? parsed.served : [],
     }
   } catch {
-    return { revision: "", links: [], meta: {} }
+    return { revision: "", links: [], meta: {}, served: [] }
   }
 }
 
-const storeKept = (db: Db, links: ReadonlyArray<LinkState>, meta: Kept["meta"]) =>
+const storeKept = (db: Db, next: Omit<Kept, "revision">) =>
   db.run(
     "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     kvKey,
-    JSON.stringify({ revision: randomUUID(), links, meta } satisfies Kept),
+    JSON.stringify({ ...next, revision: randomUUID() } satisfies Kept),
   )
 
 const isLogin = (item: ItemMeta) => item.category === "LOGIN"
@@ -181,6 +184,8 @@ export class SecretLinks {
   /** Item values by link and item, at the version read. */
   private readonly memo = new Map<string, { version: number; values: Record<string, string> }>()
   private syncing: Promise<ReadonlyArray<SyncReport>> | undefined
+  /** The write to each item in flight (`serial`). */
+  private readonly writing = new Map<string, Promise<unknown>>()
   /** The state as last read, for a moment: a read of many secrets parses it once. */
   private snapshot: { at: number; kept: Kept } | undefined
 
@@ -205,9 +210,14 @@ export class SecretLinks {
     return this.read()
   }
 
-  private async write(links: ReadonlyArray<LinkState>, meta: Kept["meta"]): Promise<void> {
+  /** Inside a locked transaction, after `fresh()`: what is not given stays as `kept` has it. */
+  private async write(kept: Kept, next: Partial<Omit<Kept, "revision">>): Promise<void> {
     this.snapshot = undefined
-    await storeKept(this.db, links, meta)
+    await storeKept(this.db, {
+      links: next.links ?? kept.links,
+      meta: next.meta ?? kept.meta,
+      served: next.served ?? kept.served,
+    })
   }
 
   /** The providers lasso can link to. */
@@ -292,7 +302,7 @@ export class SecretLinks {
           one.link.mode === link.mode,
       )
       if (same) throw new SecretLinkError(`${vault.name} is linked already`, 409)
-      await this.write([...kept.links, { link, items: [] }], kept.meta)
+      await this.write(kept, { links: [...kept.links, { link, items: [] }] })
     })
     if (item) await this.keepItem(link.id, item)
     await this.sync(link.id)
@@ -301,20 +311,27 @@ export class SecretLinks {
     return view
   }
 
-  async unlink(id: string): Promise<void> {
-    await this.db.tx(async () => {
+  /** Answers the secrets it served (keys), for lasso to keep serving as references. */
+  async unlink(id: string): Promise<ReadonlyArray<LinkedEntry>> {
+    const served = await this.db.tx(async () => {
       await lock(this.db)
       const kept = await this.fresh()
       const state = kept.links.find((one) => one.link.id === id)
       if (!state) throw new SecretLinkError(`no link ${id}`, 404)
+      const entries = this.entriesOf(state, kept.meta).filter((one) => one.problem === undefined)
       for (const item of state.items) await writeSecret(this.db, contentKey(id, item.id), "")
-      await this.write(
-        kept.links.filter((one) => one.link.id !== id),
-        kept.meta,
-      )
+      const meta = { ...kept.meta }
+      for (const entry of entries) delete meta[entry.name]
+      await this.write(kept, {
+        links: kept.links.filter((one) => one.link.id !== id),
+        meta,
+        served: kept.served.filter((one) => !one.startsWith(`${id}:`)),
+      })
+      return entries
     })
     // Deleting while iterating a Map is safe: the iterator skips what is gone.
     for (const key of this.memo.keys()) if (key.startsWith(`${id}:`)) this.memo.delete(key)
+    return served
   }
 
   /** Brings links in step with their vaults; one round at a time. */
@@ -377,7 +394,8 @@ export class SecretLinks {
         try {
           const item = await provider.readItem(link.vault, summary.id)
           read++
-          await this.keepValues(link.id, item)
+          // A write lasso made meanwhile may have kept a newer version: that one stays.
+          await this.keepValues(link.id, item, true)
           items.push({
             ...base,
             version: item.version,
@@ -412,16 +430,26 @@ export class SecretLinks {
         const was = before.get(one.id)
         return !was || was.version !== one.version || was.title !== one.title
       })
-    await this.update(
+    const still = await this.update(
       link.id,
       (state) => ({
         link: state.link,
-        items,
+        // An item read again meanwhile (a write from lasso) at a newer version keeps that state.
+        items: items.map((one) => {
+          const now = state.items.find((other) => other.id === one.id)
+          return now?.readVersion !== undefined && now.readVersion > (one.readVersion ?? -1)
+            ? now
+            : one
+        }),
         syncedAt: this.now(),
         ...(problem === undefined ? {} : { problem }),
       }),
       changed || problem !== old?.problem,
     )
+    if (!still) {
+      // Unlinked while this ran: what it kept goes with the link.
+      for (const one of items) await writeSecret(this.db, contentKey(link.id, one.id), "")
+    }
     return {
       link: link.id,
       listed: wanted.length,
@@ -432,26 +460,28 @@ export class SecretLinks {
   }
 
   /** Changes one link's state; `bump` false keeps the revision (nothing anyone serves changed). */
+  /** Answers false when the link is gone. */
   private async update(
     id: string,
     change: (state: LinkState) => LinkState,
     bump = true,
-  ): Promise<void> {
-    await this.db.tx(async () => {
+  ): Promise<boolean> {
+    return this.db.tx(async () => {
       await lock(this.db)
       const kept = await this.fresh()
-      if (!kept.links.some((one) => one.link.id === id)) return
+      if (!kept.links.some((one) => one.link.id === id)) return false
       const links = kept.links.map((one) => (one.link.id === id ? change(one) : one))
       if (bump) {
-        await this.write(links, kept.meta)
-        return
+        await this.write(kept, { links })
+        return true
       }
       this.snapshot = undefined
       await this.db.run(
         "UPDATE kv SET value = ? WHERE key = ?",
-        JSON.stringify({ revision: kept.revision, links, meta: kept.meta } satisfies Kept),
+        JSON.stringify({ ...kept, links } satisfies Kept),
         kvKey,
       )
+      return true
     })
   }
 
@@ -544,11 +574,28 @@ export class SecretLinks {
     return undefined
   }
 
+  /**
+   * One write to an item at a time, in this lasso: each writes the item whole,
+   * so two at once would put back what the other changed.
+   */
+  private serial<T>(item: string, work: () => Promise<T>): Promise<T> {
+    const before = this.writing.get(item) ?? Promise.resolve()
+    const next = before.catch(() => undefined).then(work)
+    const tail = next.catch(() => undefined)
+    this.writing.set(item, tail)
+    void tail.then(() => {
+      if (this.writing.get(item) === tail) this.writing.delete(item)
+    })
+    return next
+  }
+
   /** Writes a linked secret's value in its vault, then reads that item again. */
   async setValue(entry: LinkedEntry, value: string): Promise<void> {
     const provider = await this.providerOf(entry.link)
-    await provider.setField(entry.vault, entry.item, entry.field, value)
-    await this.refresh(entry.link, entry.vault, entry.item)
+    await this.serial(entry.item, async () => {
+      await provider.setField(entry.vault, entry.item, entry.field, value)
+      await this.refresh(entry.link, entry.vault, entry.item)
+    })
     const now = await this.value(entry)
     if (now !== value)
       throw new SecretLinkError(
@@ -560,8 +607,10 @@ export class SecretLinks {
   /** Deletes a linked secret's field in its vault. */
   async deleteField(entry: LinkedEntry): Promise<void> {
     const provider = await this.providerOf(entry.link)
-    await provider.deleteField(entry.vault, entry.item, entry.field)
-    await this.refresh(entry.link, entry.vault, entry.item)
+    await this.serial(entry.item, async () => {
+      await provider.deleteField(entry.vault, entry.item, entry.field)
+      await this.refresh(entry.link, entry.vault, entry.item)
+    })
     await this.setMeta(entry.name, undefined)
   }
 
@@ -574,7 +623,7 @@ export class SecretLinks {
       if (meta === undefined || (meta.note === undefined && meta.send === undefined))
         delete next[name]
       else next[name] = meta
-      await this.write(kept.links, next)
+      await this.write(kept, { meta: next })
     })
   }
 
@@ -666,7 +715,9 @@ export class SecretLinks {
         fields: fieldsOf(item),
         readVersion: item.version,
       }
-      const found = state.items.some((one) => one.id === item.id)
+      const found = state.items.find((one) => one.id === item.id)
+      // A newer read of it is kept already (a sync and a write crossing): that one stays.
+      if (found?.readVersion !== undefined && found.readVersion > item.version) return state
       return {
         ...state,
         items: found
@@ -676,7 +727,12 @@ export class SecretLinks {
     })
   }
 
-  private async keepValues(link: string, item: ProviderItem): Promise<void> {
+  /** `onlyNewer`: kept only when what is kept already is no newer. */
+  private async keepValues(link: string, item: ProviderItem, onlyNewer = false): Promise<void> {
+    if (onlyNewer) {
+      const kept = await this.stored(link, item.id)
+      if (kept && kept.version > item.version) return
+    }
     const values = valuesOf(item)
     this.memo.set(`${link}:${item.id}`, { version: item.version, values })
     const text = JSON.stringify({ version: item.version, values })
@@ -695,6 +751,19 @@ export class SecretLinks {
   ): Promise<Record<string, string> | undefined> {
     const hit = this.memo.get(`${link}:${item}`)
     if (hit && hit.version === version) return hit.values
+    const parsed = await this.stored(link, item)
+    if (!parsed || parsed.version !== version) return undefined
+    this.memo.set(`${link}:${item}`, parsed)
+    return parsed.values
+  }
+
+  /** The sealed copy of an item, at whatever version it was read. */
+  private async stored(
+    link: string,
+    item: string,
+  ): Promise<{ version: number; values: Record<string, string> } | undefined> {
+    const hit = this.memo.get(`${link}:${item}`)
+    if (hit) return hit
     const stored = await readSecret(this.db, contentKey(link, item))
     if (!stored) return undefined
     try {
@@ -702,13 +771,41 @@ export class SecretLinks {
         ? this.sealer?.open(stored.slice(sealedPrefix.length))
         : stored
       if (text === undefined) return undefined
-      const parsed = JSON.parse(text) as { version: number; values: Record<string, string> }
-      if (parsed.version !== version) return undefined
-      this.memo.set(`${link}:${item}`, parsed)
-      return parsed.values
+      return JSON.parse(text) as { version: number; values: Record<string, string> }
     } catch {
       return undefined
     }
+  }
+
+  /** Marks a login's password as revealed: from now on the tap masks it, in every lasso. */
+  async markServed(link: string, item: string): Promise<void> {
+    const key = `${link}:${item}`
+    if ((await this.read()).served.includes(key)) return
+    await this.db.tx(async () => {
+      await lock(this.db)
+      const kept = await this.fresh()
+      if (kept.served.includes(key)) return
+      await this.write(kept, { served: [...kept.served, key] })
+    })
+  }
+
+  /** The passwords of the logins revealed, as last read, for the tap to mask. */
+  async servedPasswords(): Promise<ReadonlyArray<{ name: string; value: string }>> {
+    const kept = await this.read()
+    const out: Array<{ name: string; value: string }> = []
+    for (const key of kept.served) {
+      const at = key.indexOf(":")
+      const state = kept.links.find((one) => one.link.id === key.slice(0, at))
+      const meta = state?.items.find((one) => one.id === key.slice(at + 1))
+      if (!state || !meta) continue
+      const password = meta.fields?.find((one) => one.purpose === "PASSWORD")
+      const values = (await this.stored(state.link.id, meta.id))?.values
+      // Fields as last read: a login read again after a change keeps its password field's id.
+      const id = password?.id ?? "password"
+      const value = values?.[id]
+      if (value !== undefined) out.push({ name: `login:${meta.title}`, value })
+    }
+    return out
   }
 
   private async itemValues(

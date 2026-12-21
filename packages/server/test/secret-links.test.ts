@@ -188,7 +188,7 @@ test("a name lasso keeps wins, and an imported reference becomes the link's", as
 })
 
 test("logins are read when asked for, their codes computed by lasso", async () => {
-  const { state, links, secrets } = await setup()
+  const { db, state, links, secrets } = await setup()
   await links.link({ provider: "1password", vault: "Agents", mode: "logins" })
   // Linking lists the vault; no login is read until asked for.
   expect(state.calls["item get"]).toBeUndefined()
@@ -216,10 +216,74 @@ test("logins are read when asked for, their codes computed by lasso", async () =
   expect(shown.otp).toEqual({ code: "287082", secondsLeft: 1 })
   expect(state.calls["item get"]).toBe(1)
   // The password served is masked by the tap from now on.
-  expect(secrets.extraMasks()).toEqual([{ name: "login:GitHub", value: "hunter2-hunter2" }])
+  expect(await secrets.extraMasks()).toEqual([{ name: "login:GitHub", value: "hunter2-hunter2" }])
+  // Kept in the database, not this process: another lasso (or this one restarted) masks it too.
+  const other = new AgentSecrets(db)
+  other.useLinks(new SecretLinks(db, []))
+  expect(await other.extraMasks()).toEqual([{ name: "login:GitHub", value: "hunter2-hunter2" }])
   const search = actions.find((one) => one.name === "search_secrets")!
   expect(await runAction(search, { query: "github.com" })).toMatchObject({
     logins: [{ title: "GitHub" }],
     loginsTotal: 1,
   })
+})
+
+test("unlinking keeps the secrets served, as references read from 1Password", async () => {
+  const { state, links, secrets } = await setup()
+  await secrets.set({
+    name: "STRIPE_KEY",
+    value: "op://v-titan/i-global/STRIPE_KEY",
+    note: "imported",
+  })
+  const link = await links.link({
+    provider: "1password",
+    vault: "titan",
+    item: "i-global",
+    mode: "keys",
+  })
+  await secrets.adoptLinked()
+  expect(await secrets.unlink(link.id)).toEqual(["STRIPE_KEY", "FAL_KEY"])
+  const listed = await secrets.list()
+  expect(listed.map((one) => [one.name, one.onePassword, one.note, one.linked])).toEqual([
+    ["STRIPE_KEY", "op://v-titan/i-global/f-stripe", "imported", undefined],
+    ["FAL_KEY", "op://v-titan/i-global/f-fal", "from 1Password: titan/global", undefined],
+  ])
+  // Read as any reference is (the setup's resolver stands in for `op read`).
+  expect((await secrets.values(["FAL_KEY"])).values.FAL_KEY).toBe(
+    "read-op://v-titan/i-global/f-fal",
+  )
+  expect(state.calls["item get"]).toBe(1)
+})
+
+test("an edit someone else made meanwhile is named, and a sync never puts back an older value", async () => {
+  const { state, links, secrets } = await setup()
+  await links.link({ provider: "1password", vault: "titan", item: "i-global", mode: "keys" })
+  // Someone edits the item in 1Password while lasso writes it: the version jumps by two.
+  const before = state.items[0]!.version
+  const op = new OnePassword(mkdtempSync(join(tmpdir(), "lasso-op-")), async (argv) => {
+    const out = fakeOp(state, argv)
+    if (argv[0] === "item" && argv[1] === "edit") {
+      // fakeOp replaced the item; the other edit lands on top of it.
+      state.items[0]!.version++
+      return JSON.stringify(state.items[0])
+    }
+    return out
+  })
+  await expect(op.setField("v-titan", "i-global", "f-stripe", "x-value-123")).rejects.toThrow(
+    "changed by someone else at the same time",
+  )
+  expect(state.items[0]!.version).toBe(before + 2)
+
+  // A sync that read the item before lasso's own write lands after it: the write's version stays.
+  await links.sync()
+  const slow = new OnePassword(mkdtempSync(join(tmpdir(), "lasso-op-")), async (argv) => {
+    const out = fakeOp(state, argv)
+    if (argv[0] === "item" && argv[1] === "get")
+      await secrets.set({ name: "STRIPE_KEY", value: "sk-written-later" })
+    return out
+  })
+  const racing = new SecretLinks((links as unknown as { db: Db }).db, [slow])
+  state.items[0]!.version++
+  await racing.sync()
+  expect((await secrets.values(["STRIPE_KEY"])).values.STRIPE_KEY).toBe("sk-written-later")
 })
