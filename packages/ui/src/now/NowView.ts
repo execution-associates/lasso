@@ -538,7 +538,10 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
                 .children("yours, from your life and your work, in one list"),
             ),
           h.ul
-            .class("flex max-h-only-you flex-col overflow-y-auto overscroll-contain py-1")
+            .class(
+              "flex flex-col py-1",
+              onlyYou.length > 8 && "max-h-only-you overflow-y-auto overscroll-contain",
+            )
             .children(...onlyYou.map((task) => MeLine(h, model, task))),
         ),
     rhythmsToday.length > 0 && RhythmsToday(h, rhythmsToday),

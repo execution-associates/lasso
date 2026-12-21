@@ -356,9 +356,9 @@
   max-height: min(50dvh, 420px);
 }
 
-/* Now's Only you list: eight 30px rows, then it scrolls under its head. */
+/* Now's Only you list: eight rows and its padding, then it scrolls under its head. */
 @utility max-h-only-you {
-  max-height: 240px;
+  max-height: calc(8 * var(--row-h, 30px) + 8px);
 }
 
 /* A job step's log or output on its run's page: most of a screen, then it scrolls. */
