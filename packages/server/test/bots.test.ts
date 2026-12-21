@@ -2,7 +2,15 @@ import { makeSessionMod } from "../src/session-mod.ts"
 import { afterEach, expect, test } from "bun:test"
 import type { Db } from "@lasso/chat-server/pg"
 import type { Fleet, Terminal } from "@lasso/protocol"
-import { BotError, Bots, botArgv, type Core, type Environment, ompBotArgs } from "../src/bots.ts"
+import {
+  BotError,
+  Bots,
+  botArgv,
+  botTrustNote,
+  type Core,
+  type Environment,
+  ompBotArgs,
+} from "../src/bots.ts"
 import { InvalidMcpFile } from "../src/provision.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -162,8 +170,10 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
 }
 
 const spec = { name: "jess", folder: "/bots/jess" }
+// Every bot is told what lasso's lines are.
+const note = ["--append-system-prompt", botTrustNote]
 // A bot loads only its own folder's MCP servers unless told otherwise.
-const mine = ["claude", "--strict-mcp-config", "--mcp-config", ".mcp.json"]
+const mine = ["claude", "--strict-mcp-config", "--mcp-config", ".mcp.json", ...note]
 
 test("the launch resumes only a bot that has run, and carries model, channel and args", async () => {
   const full = {
@@ -181,8 +191,8 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     "claude",
     "--model",
     "opus",
-    "--dangerously-load-development-channels=server:lasso-chat",
     "--verbose",
+    ...note,
   ])
   expect(botArgv(full, true)[1]).toBe("--continue")
 })
@@ -288,11 +298,11 @@ test("a bot on another machine runs in its folder there, under fnox driven there
   await bots.tick()
   expect(runs[0]).toMatchObject({ on: "eba-box", cwd: "/home/dev/bot", argv: mine })
   expect(runs[0]?.env).toEqual(claudeEnv)
-  await (await bots.environment("boxed")).set("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+  await (await bots.environment("boxed")).set("CLAUDE_CODE_OAUTH_TOKEN", "sk-oat-9f2c")
   await bots.restart("boxed")
   expect(runs[1]?.argv).toEqual(["fnox", "exec", "--", "claude", "--continue", ...mine.slice(1)])
-  expect(JSON.stringify(runs)).not.toContain("tok")
-  expect(stores.get("boxed")?.get("CLAUDE_CODE_OAUTH_TOKEN")?.value).toBe("tok")
+  expect(JSON.stringify(runs)).not.toContain("sk-oat-9f2c")
+  expect(stores.get("boxed")?.get("CLAUDE_CODE_OAUTH_TOKEN")?.value).toBe("sk-oat-9f2c")
 })
 
 test("references a bot had are moved into its store at its first launch, and dropped", async () => {
@@ -370,6 +380,7 @@ test("a bot inherits the person's connectors only when that is turned off on pur
   expect(botArgv(await bots.save({ name: "a", folder: "/b" }), false)).toEqual(mine)
   expect(botArgv(await bots.save({ name: "a", folder: "/b", ownMcpOnly: false }), false)).toEqual([
     "claude",
+    ...note,
   ])
 })
 
@@ -427,7 +438,7 @@ test("a store naming a variable its profile sets fails the launch, since fnox ex
   expect(runs[0]?.env).toMatchObject({ ANTHROPIC_MODEL: "deepseek/v4-flash" })
 })
 
-test("a bot with several channels loads them all, its main one first, each once", async () => {
+test("a bot's channels load once each, and lasso-chat, which lasso types into the session, is none", async () => {
   const { bots } = await world()
   const saved = await bots.save({
     name: "many",
@@ -438,9 +449,9 @@ test("a bot with several channels loads them all, its main one first, each once"
   })
   expect(botArgv(saved, false)).toEqual([
     "claude",
-    "--dangerously-load-development-channels=server:lasso-chat",
     "--dangerously-load-development-channels=server:gmail-channel",
     "--dangerously-load-development-channels=server:hotline",
+    ...note,
   ])
   await expect(bots.save({ name: "x", folder: "/b", channels: ["bad name"] })).rejects.toThrow()
 })
