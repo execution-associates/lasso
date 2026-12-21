@@ -76,6 +76,8 @@ import type { DurableWork } from "./durable.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { agentSecretActions } from "./api-agent-secrets.ts"
+import { SecretLinks } from "./secret-links.ts"
+import { OnePassword } from "./secret-providers/onepassword.ts"
 import { AgentSecrets, serveSecretValues } from "./agent-secrets.ts"
 import { serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import {
@@ -439,6 +441,15 @@ const agentSecrets = new AgentSecrets(
   undefined,
   new Sealer(join(stateDir(), "alert-secrets.key")),
 )
+// Vaults lasso links to and serves, kept in step both ways (secret-links.ts).
+const onePassword = new OnePassword(join(stateDir(), "secret-scratch"))
+await onePassword.clean().catch(() => undefined)
+const secretLinks = new SecretLinks(
+  store,
+  [onePassword],
+  new Sealer(join(stateDir(), "alert-secrets.key")),
+)
+agentSecrets.useLinks(secretLinks)
 await agentSecrets
   .reseal()
   .then((count) => count > 0 && console.log(`secrets: sealed ${count} kept in the clear`))
@@ -464,6 +475,19 @@ if (runsLoops) {
     })
   syncSecrets()
   setInterval(syncSecrets, 5000)
+  // The linked vaults: one list of each every few minutes, reading only what changed.
+  const syncLinks = () =>
+    void secretLinks
+      .sync()
+      .then((reports) => {
+        for (const one of reports)
+          if (one.problem) console.log(`secret links: ${one.link}: ${one.problem}`)
+      })
+      .catch((error: unknown) =>
+        console.log(`secret links: not synced: ${error instanceof Error ? error.message : error}`),
+      )
+  syncLinks()
+  setInterval(syncLinks, 5 * 60_000)
 }
 // Browsers for agents and bots (browsers.ts), reached at /cdp/b/<id>/<token>/.
 const browserStore = new BrowserStore(store)

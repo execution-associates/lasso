@@ -229,9 +229,11 @@ export class NetworkSecretsSync {
           value: entry.send.template.replaceAll(placeholder, () => value),
         })
       }
-      this.masks = Object.entries(got.values)
-        .filter(([, value]) => value.length >= maskMin)
-        .map(([name, value]) => ({ name, value }))
+      this.masks = [
+        ...Object.entries(got.values).map(([name, value]) => ({ name, value })),
+        // The login passwords served (agent-secrets.ts `login`).
+        ...(await this.secrets.extraMasks()),
+      ].filter(({ value }) => value.length >= maskMin)
       this.rules = rules
       this.problems = problems
       this.revision = kept
