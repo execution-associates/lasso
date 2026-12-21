@@ -5,6 +5,7 @@ import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "../actions.ts"
 import { AlertRule, type JobAlerts } from "./alerts.ts"
 import { type JobRunner, runLog } from "./runner.ts"
+import { shapeOf, type ShapeStep } from "./shape.ts"
 import {
   EventConfig,
   importsOf,
@@ -12,7 +13,6 @@ import {
   type JobSpec,
   ScheduleConfig,
   secretsOf,
-  shapeOf,
   starterScript,
 } from "./spec.ts"
 import { JobError, type JobStore, type OwnerKind, type RunStatus } from "./store.ts"
@@ -43,6 +43,8 @@ const guarded =
   }
 
 const scriptHelp =
+  'For Shape, import type { Workflow } from "lasso/jobs" and export const workflow = [{id:"read", description:"Read notes"}, {id:"save", description:"Record totals", step:"window"}] satisfies Workflow. This literal array is display only. Link step to a real replay key for timing. Omit next to continue, set next:{} to stop, or next:{"More":"read","Done":"save"} to branch or loop. ' +
+  'Use a short, literal description on each SDK call, e.g. step("window", {description: "Record delivery totals"}, fn). Shape shows this instead of the replay key. For sleep and waitFor use the second argument, bot, run and map the third, and agent its options. ' +
   'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user. A restart of lasso never fails a run: the part it cut off runs again when lasso starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
 
 const triggerHelp =
@@ -57,6 +59,17 @@ export function jobActions(deps: {
 }): ReadonlyArray<LassoAction> {
   const { store, runner } = deps
   const owner = deps.owner ?? (() => ({ kind: "person" as const, name: "you" }))
+  // The index polls every job. Parse a revision once, retaining no source or AST.
+  const shapes = new Map<string, readonly ShapeStep[]>()
+  const shape = (id: string, revision: number, code: string) => {
+    const key = `${id}:${revision}`
+    const cached = shapes.get(key)
+    if (cached) return cached
+    const steps = shapeOf(code)
+    if (shapes.size >= 256) shapes.delete(shapes.keys().next().value!)
+    shapes.set(key, steps)
+    return steps
+  }
   const jobView = async (ref: string) => {
     const job = await store.must(ref)
     const view = (await store.list()).find((one) => one.id === job.id)!
@@ -64,7 +77,7 @@ export function jobActions(deps: {
       job: {
         ...view,
         secrets: secretsOf(view.spec),
-        shape: shapeOf(view.spec.code),
+        shape: shape(view.id, view.revision, view.spec.code),
         imports: importsOf(view.spec.code),
         build: (await store.buildOf(job.id, job.revision)) ?? null,
       },
@@ -88,7 +101,10 @@ export function jobActions(deps: {
       method: "GET",
       path: "jobs",
       run: async () => ({
-        jobs: (await store.list()).map((job) => ({ ...job, shape: shapeOf(job.spec.code) })),
+        jobs: (await store.list()).map((job) => ({
+          ...job,
+          shape: shape(job.id, job.revision, job.spec.code),
+        })),
       }),
     }),
     action({
@@ -231,7 +247,7 @@ export function jobActions(deps: {
           steps: await store.steps(run),
           children: await store.children(run),
           code: spec.code,
-          shape: shapeOf(spec.code),
+          shape: shape(found.job_id, found.revision, spec.code),
         }
       }),
     }),

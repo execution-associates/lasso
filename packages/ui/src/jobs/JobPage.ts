@@ -2,21 +2,19 @@
 // secrets and packages it uses, its alerts and limits, its last log), its
 // Code (the script in an editor, its packages, secrets and default input),
 // its Runs, its Triggers and its Settings.
-import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
+import { Command, Component, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { browserZone } from "../domain/schedule.ts"
 import { describeCron, elapsed, when } from "../domain/time.ts"
 import { AppRoute, href, JobTab, jobRoute, jobsRoute, runRoute, settingsRoute } from "../routes.ts"
-import { Bar, Mark } from "../ui.ts"
-import { Tag } from "../ui/Badge.ts"
+import { Bar } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { SwitchBare } from "../ui/Switch.ts"
-import { cx } from "../ui/cx.ts"
 import {
   addAlertRule,
   addTrigger,
@@ -38,6 +36,8 @@ import {
   retryRun,
   rotateWebhook,
   RunDetail,
+  ShapeStep,
+  StepRow,
   runJob,
   type Trigger,
   updateJob,
@@ -47,15 +47,7 @@ import {
 import { CodeEditor, type CodeEvent } from "./editor.ts"
 import { bodyClass, pageClass, pretty, Problem, RunLine } from "./parts.ts"
 import { RunsList } from "./RunsList.ts"
-import {
-  dependenciesOf,
-  inputOf,
-  kindWord,
-  markOfStatus,
-  shapeColumns,
-  took,
-  triggerLine,
-} from "./spec.ts"
+import { dependenciesOf, inputOf, triggerLine } from "./spec.ts"
 
 const Tab = Schema.Literals(["overview", ...JobTab.literals])
 type Tab = typeof Tab.Type
@@ -434,14 +426,24 @@ const ruleWords = (rule: AlertRule) =>
       ? `no success in ${rule.hours}h`
       : `a run goes past ${rule.minutes}m`
 
-const statusTone = (status: string | null) =>
-  status === "failed"
-    ? "border-bad"
-    : status === "waiting" || status === "running"
-      ? "border-warn"
-      : status === "succeeded"
-        ? "border-good"
-        : "border-line"
+const JobShape = Mount.make(
+  "JobShape",
+  { args: { shape: Schema.Array(ShapeStep), steps: Schema.Array(StepRow) } },
+  (node: HTMLElement, _args, changes) =>
+    Effect.gen(function* () {
+      const graph = yield* Effect.tryPromise(() => import("./flow.ts")).pipe(
+        Effect.catch(() => Effect.succeed(null)),
+      )
+      if (!graph) {
+        node.textContent = "Could not load the graph. Reload to try again."
+        return Component.noop
+      }
+      const root = graph.openFlow(node)
+      yield* Effect.addFinalizer(() => Effect.sync(() => root.unmount()))
+      yield* Stream.runForEach(changes, (args) => Effect.sync(() => root.render(args)))
+      return Component.noop
+    }).pipe(Effect.scoped),
+)
 
 const editorMessage = (event: CodeEvent): JobPageMessage =>
   event._tag === "Changed"
@@ -845,73 +847,22 @@ export const JobPage = Html.component({
 
     const shape = () => {
       const steps = model.last?.detail.run.id === last?.id ? (model.last?.detail.steps ?? []) : []
-      const columns = shapeColumns(job.shape ?? [], steps)
-      if (columns.length === 0)
+      const script = job.shape ?? []
+      if (!script.length && !steps.length)
         return h.p
           .class("text-13 text-muted")
           .children(
             'Its script names no steps yet. A step("name", fn) shows here, and runs once a run however often the script replays.',
           )
       return h.div
-        .class("job-shape flex flex-wrap items-center gap-y-3")
-        .attr("aria-label", "Its steps, in order; those side by side ran at once")
-        .children(
-          ...columns.flatMap((column, index) => [
-            index > 0 &&
-              h.span
-                .key(`arrow-${index}`)
-                .class("px-2 text-13 text-muted")
-                .attr("aria-hidden", "true")
-                .children("→"),
-            h.div
-              .key(column.map((one) => one.key).join("|"))
-              .class(
-                cx(
-                  "flex min-w-0 max-w-full flex-col gap-2",
-                  column.length > 1 && "rounded-surface border border-dashed border-faint p-2",
-                ),
-              )
-              .children(
-                ...column.map((node) =>
-                  h.div
-                    .key(node.key)
-                    .class(
-                      cx(
-                        "job-node flex min-w-0 flex-col gap-1 rounded-surface border bg-fill px-3 py-2",
-                        statusTone(node.status),
-                      ),
-                    )
-                    .attr("data-status", node.status ?? "none")
-                    .children(
-                      h.span
-                        .class("flex items-center gap-2")
-                        .children(
-                          node.status !== null && Mark(h, markOfStatus(node.status), false),
-                          h.span
-                            .class("min-w-0 wrap-anywhere text-13 font-medium text-strong")
-                            .children(node.name),
-                          kindWord(node.kind) !== "" && Tag(h, kindWord(node.kind)),
-                        ),
-                      (node.took !== null || node.tries > 1) &&
-                        h.span
-                          .class("font-mono text-11 tabular text-muted")
-                          .children(
-                            [
-                              node.took === null ? "" : took(node.took),
-                              node.tries > 1 ? `${node.tries} tries` : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                          ),
-                    ),
-                ),
-                column.length > 1 &&
-                  h.span
-                    .class("font-label text-11 font-bold uppercase tracking-label text-muted")
-                    .children("side by side"),
-              ),
-          ]),
+        .class("job-shape min-w-0 text-13 text-muted")
+        .attr(
+          "aria-label",
+          script[0]?.kind === "stage"
+            ? "Workflow stages and possible paths"
+            : "Steps run from top to bottom. Steps on the same row ran together.",
         )
+        .onMount(JobShape({ shape: script, steps }))
     }
 
     const triggerSummary = () =>
@@ -1120,10 +1071,15 @@ export const JobPage = Html.component({
             {
               title: "Shape",
               description:
-                last === undefined
-                  ? "From its script"
-                  : "From its script; colours and times from its last run",
+                job.shape?.[0]?.kind === "stage"
+                  ? job.shape.some((stage) => stage.step)
+                    ? "Possible paths · only checkpoints show run results"
+                    : "Possible paths · no recorded checkpoints"
+                  : last === undefined
+                    ? "From its script"
+                    : "From its script; colours and times from its last run",
               hook: "job-shape-panel",
+              flush: Boolean(job.shape?.length || model.last?.detail.steps.length),
             },
             shape(),
           ),

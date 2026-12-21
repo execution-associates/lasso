@@ -26,7 +26,16 @@ import {
 } from "./client.ts"
 import { highlightLog } from "./logHighlight.ts"
 import { bodyClass, pageClass, pretty, Problem, RunLine, RunState } from "./parts.ts"
-import { inputOf, kindWord, markOfStatus, took, topicOf, tookOf, triggerWord } from "./spec.ts"
+import {
+  inputOf,
+  keyOfShape,
+  kindWord,
+  markOfStatus,
+  took,
+  topicOf,
+  tookOf,
+  triggerWord,
+} from "./spec.ts"
 
 const Pane = Schema.Literals(["output", "input", "script"])
 type Pane = typeof Pane.Type
@@ -256,6 +265,12 @@ export const RunPage = Html.component({
     const run = detail.run
     const ended = run.ended_at !== null
     const steps = stepsOf(detail.steps)
+    const descriptions = new Map<string, string>()
+    for (const node of detail.shape) {
+      if (node.description && (node.kind !== "stage" || node.step))
+        descriptions.set(keyOfShape(node), node.description)
+    }
+    const label = (key: string) => descriptions.get(key.replace(/#\d+$/, "")) ?? key
     const chosen = steps.find((one) => one.key === model.step) ?? null
     const start = run.started_at
     const span = Math.max(1, (run.ended_at ?? now) - start)
@@ -287,7 +302,10 @@ export const RunPage = Html.component({
                     .class("flex min-w-0 items-center gap-2")
                     .children(
                       Mark(h, markOfStatus(last.status), false),
-                      h.span.class("truncate-1 text-13 text-strong").children(one.key),
+                      h.span
+                        .class("truncate-1 text-13 text-strong")
+                        .attr("title", one.key)
+                        .children(label(one.key)),
                       kindWord(last.kind) !== "" && Tag(h, kindWord(last.kind)),
                       one.tries.length > 1 &&
                         h.span
@@ -346,8 +364,9 @@ export const RunPage = Html.component({
       return Panel(
         h,
         {
-          title: chosen.key,
+          title: label(chosen.key),
           description: [
+            label(chosen.key) !== chosen.key ? chosen.key : "",
             kindWord(last.kind) || "step",
             chosen.tries.length > 1 ? `try ${last.attempt} of ${chosen.tries.length}` : "",
             last.status,

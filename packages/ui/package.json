@@ -31,11 +31,14 @@
     "@xterm/addon-unicode-graphemes": "0.5.0-beta.330",
     "@xterm/addon-web-links": "0.13.0-beta.330",
     "@xterm/xterm": "6.1.0-beta.336",
+    "@xyflow/react": "13.1.0",
     "effect": "^4.2.1",
     "embla-carousel": "8.6.0",
     "embla-carousel-wheel-gestures": "8.1.0",
     "lowlight": "3.3.0",
     "lucide": "^1.83.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "thinking-orbs": "0.3.2",
     "y-protocols": "1.0.7",
     "yjs": "13.6.33"
@@ -43,6 +46,8 @@
   "devDependencies": {
     "@effect/vitest": "^4.1.7",
     "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "happy-dom": "^21.0.4",
     "tailwindcss": "4.3.5",
     "vite": "latest",
