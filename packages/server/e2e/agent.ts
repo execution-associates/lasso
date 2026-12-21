@@ -287,8 +287,8 @@ export async function run(s: System) {
   // session the mod adds: the ask still opens beside the agent running it, and
   // an answer given there is typed into its terminal.
   const sessions = `${s.home}/.claude/sessions`
-  const [record, ...others] = await readdir(sessions)
-  assert.deepEqual(others, [])
+  const [record, ...extra] = await readdir(sessions)
+  assert.deepEqual(extra, [])
   const { sessionId } = JSON.parse(await readFile(`${sessions}/${record}`, "utf8"))
   const connected = await s.tool<{ ask_id: string; delivery: string }>("ask_user", {
     question: "Which pier should I build?",
