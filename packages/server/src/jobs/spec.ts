@@ -69,10 +69,17 @@ const packageVersion = /^[A-Za-z0-9^~<>=*.+|\- :/@#]{1,100}$/
 export function checkSpec(spec: JobSpec): JobSpec {
   if (spec.code.trim() === "") throw new SpecError("a job needs its script")
   if (spec.code.length > 512 * 1024) throw new SpecError("a script is at most 512 KB")
-  if (spec.code.includes("workflow"))
-    shapeOf(spec.code, (message) => {
-      throw new SpecError(message)
-    })
+  // Bun runs prebuilt bundles as JavaScript even when the file is main.ts.
+  // Check before advancing the live revision, not just during installation.
+  const bundled = /^(?:\uFEFF)?(?:#![^\n]*\n)?\s*\/\/[ \t]*@bun\b/.test(spec.code)
+  if (bundled || spec.code.includes("workflow"))
+    shapeOf(
+      spec.code,
+      (message) => {
+        throw new SpecError(message)
+      },
+      bundled,
+    )
   for (const [name, version] of Object.entries(spec.dependencies ?? {})) {
     if (!packageName.test(name) || name === "lasso") {
       throw new SpecError(`${JSON.stringify(name)} is no package lasso installs`)

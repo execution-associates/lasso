@@ -3,6 +3,7 @@
 // listener, and on the Access listener to the admin's verified identity only
 // (`mcpAdmitted`). A bot reaches its own scoped tools at `/bot-mcp`
 // (`bot-tools.ts`); a bot's token is never an admin here.
+import { mcpHeaders, modernParams, prefix } from "@lasso/protocol"
 import { Cause, Context, Effect, Schema } from "effect"
 import { McpProtocol, McpSchema, McpServer } from "effect/ai"
 import { HttpRouter } from "effect/http"
@@ -82,11 +83,74 @@ const app = HttpRouter.toWebHandler(
   { disableLogger: true },
 )
 
+const legacyVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+// Older connectors negotiate once, then send independent POSTs, sometimes
+// without a version header. Adapt the envelope, never dispatch a tool twice
+// or retry an invalid modern request as legacy.
+async function legacyPost(request: Request, more?: Instructions): Promise<Request | Response> {
+  const error = (code: number, message: string) =>
+    Response.json({ jsonrpc: "2.0", id: null, error: { code, message } }, { status: 400 })
+  let rpc
+  try {
+    rpc = await request.json()
+  } catch {
+    return error(-32700, "Parse error")
+  }
+  if (rpc?.jsonrpc !== "2.0" || typeof rpc.method !== "string")
+    return error(-32600, "Invalid request")
+  const { id, method, params = {} } = rpc
+  if (!params || typeof params !== "object" || Array.isArray(params))
+    return error(-32602, "Invalid params")
+  if (params._meta?.[prefix + "protocolVersion"] !== undefined)
+    return error(-32020, "Missing protocol headers")
+  if (id === undefined) return new Response(null, { status: 202 })
+  if (typeof id !== "string" && typeof id !== "number") return error(-32600, "Invalid id")
+  if (method === "initialize") {
+    const offered = params.protocolVersion
+    if (typeof offered !== "string") return error(-32602, "Missing protocolVersion")
+    return Response.json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: legacyVersions.includes(offered) ? offered : legacyVersions[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "lasso", version: lassoVersion },
+        instructions: base + (more ? await more() : ""),
+      },
+    })
+  }
+  return new Request(request.url, {
+    method: "POST",
+    headers: mcpHeaders(method, params),
+    body: JSON.stringify({
+      ...rpc,
+      params: modernParams(params, {
+        name: "legacy-mcp",
+        version: request.headers.get("MCP-Protocol-Version") ?? "unknown",
+      }),
+    }),
+    signal: request.signal,
+  })
+}
+
 export async function serveMcp(
   request: Request,
   tools: Tools,
   more?: Instructions,
 ): Promise<Response> {
+  const version = request.headers.get("MCP-Protocol-Version")
+  if (
+    request.method === "POST" &&
+    (version === null || legacyVersions.includes(version)) &&
+    !request.headers.has("Mcp-Method") &&
+    !request.headers.has("Mcp-Name") &&
+    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json"
+  ) {
+    const adapted = await legacyPost(request, more)
+    if (adapted instanceof Response) return adapted
+    request = adapted
+  }
   const response = await app.handler(request, Context.make(RequestTools, tools))
   // Effect's server instructions are static. Only enrich an admitted discovery,
   // never a failed request or another caller's shared registration.

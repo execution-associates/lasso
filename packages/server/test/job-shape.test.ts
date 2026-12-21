@@ -13,6 +13,19 @@ test("workflow text cannot make the build install packages", () => {
   expect(importsOf("export default job({")).toEqual([])
 })
 
+test("bundles must be JavaScript even without a diagram; ordinary jobs retain TypeScript", () => {
+  for (const code of [
+    "const x: number = 1",
+    "import type { Workflow } from 'lasso/jobs'",
+    "const x = [] satisfies string[]",
+  ]) {
+    expect(() => checkSpec({ code: `// @bun\n${code}` })).toThrow(/plain JavaScript/)
+    expect(checkSpec({ code }).code).toBe(code)
+  }
+  const code = `// @bun\nexport const workflow = [{id:"read",description:"Read as const"}];`
+  expect(shapeOf(checkSpec({ code }).code)[0]?.description).toBe("Read as const")
+})
+
 test("invalid diagram metadata cannot silently redirect a job's graph", () => {
   const stage = `{id:"read", description:"Read notes"}`
   for (const invalid of [
