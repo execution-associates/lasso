@@ -47,6 +47,7 @@ export interface RunnerDeps {
       due: number | null,
     ) => Promise<{ fired: string; watch_run?: string }>
     readonly state: (run: string) => Promise<{ running: boolean }>
+    readonly online: (bot: string) => Promise<boolean>
   }
 
   /** After a run ends: events and alerts. */
@@ -220,6 +221,14 @@ export class JobRunner implements JobWorkService {
     const job = await this.deps.store.must(ref)
     if (!job.enabled && how.trigger_kind !== "manual") {
       throw new JobError(`${job.name} is turned off`, 409)
+    }
+    // A prompt's webhook whose bot is away is refused, so its sender tries
+    // again: a run would take the body and drop it.
+    const bot = job.spec.bot
+    if (how.trigger_kind === "webhook" && bot && bot.command === undefined) {
+      if (this.deps.botJobs && !(await this.deps.botJobs.online(bot.bot))) {
+        throw new JobError(`${bot.bot}'s channel is not connected, so the job was not queued`, 409)
+      }
     }
     const settings = job.spec.settings ?? {}
     // A start with its own id (a schedule's firing, an event's, a child) is

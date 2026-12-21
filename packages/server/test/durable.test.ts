@@ -7,7 +7,9 @@ import { join } from "node:path"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
 import { type DurableWork, startDurable } from "../src/durable.ts"
-import { BotTargets, botJobName, migrateBotJobs } from "../src/jobs/bot-target.ts"
+import { jobActions } from "../src/jobs/api.ts"
+import { BotTargets, botJobName, migrateBotJobs, type Unmoved } from "../src/jobs/bot-target.ts"
+import { HookLimiter, type HookDeps, serveBotJobHook } from "../src/jobs/hook.ts"
 import { JobClock } from "../src/jobs/clock.ts"
 import { JobRunner } from "../src/jobs/runner.ts"
 import { JobStore } from "../src/jobs/store.ts"
@@ -69,6 +71,7 @@ beforeAll(async () => {
     botJobs: {
       fire: (run, due) => targets.fire(run, due),
       state: (run) => targets.state(run),
+      online: (bot) => targets.online(bot),
     },
     ended: (run) =>
       jobs.emit("run_ended", { job: run.job, job_id: run.job_id, status: run.status, run: run.id }),
@@ -352,7 +355,7 @@ test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhoo
     done: false,
     next_run: new Date(once).toISOString(),
   })
-  expect(by("spent")).toMatchObject({ done: true, enabled: false })
+  expect(by("spent")).toMatchObject({ done: true, enabled: true })
   expect(by("spent").next_run).toBeUndefined()
   expect(by("watch")).toMatchObject({
     command: "df -h",
@@ -382,6 +385,291 @@ test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhoo
   expect(waiting?.content).toContain("old body")
   await h.ack(w.jess.token, [waiting!.id])
   for (const one of moved) await targets.remove("jess", one.id)
+}, 60_000)
+
+/** A chat_jobs row as production has them, with what a test changes of it. */
+const chatRow = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  bot_id: w.jess.id,
+  name,
+  message: `${name} message`,
+  cron: "0 3 * * *",
+  once_at: null,
+  time_zone: "UTC",
+  enabled: 1,
+  next_run: Date.now() + 3600_000,
+  webhook_key_hash: null,
+  legacy_hook: null,
+  command: null,
+  timeout_seconds: 120,
+  created_by: "owner",
+  lasso_job: null,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  ...extra,
+})
+const insertChat = (row: Record<string, unknown>) =>
+  h.store.db.run(
+    `INSERT INTO chat_jobs (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row)
+      .map(() => "?")
+      .join(", ")})`,
+    ...(Object.values(row) as string[]),
+  )
+const keyHash = (key: string) => new Bun.CryptoHasher("sha256").update(key).digest("hex")
+
+/** What the release before the move does to a chat job's Job (its bot-jobs.ts). */
+const mirrorCode = (id: string) =>
+  `import { job } from "lasso/jobs"\n\nexport default job({ run: (ctx) => ctx.botJob("${id}") })\n`
+const mirrorOf = async (id: string, name: string, enabled: boolean) => {
+  const job = await jobs.create({
+    name: `jess.${name}`,
+    spec: { code: mirrorCode(id), settings: { one_at_a_time: true, timeout_seconds: 300 } },
+    enabled,
+    owner_kind: "bot",
+    owner: "jess",
+  })
+  await h.store.db.run("UPDATE chat_jobs SET lasso_job = ? WHERE id = ?", job.id, id)
+  return job
+}
+
+const hookDeps = (): HookDeps => ({ store: jobs, runner, limiter: new HookLimiter() })
+const post = async (path: string, key: string, body: string) => {
+  const url = new URL(`http://lasso${path}`)
+  const answer = await serveBotJobHook(
+    new Request(url, { method: "POST", headers: { authorization: `Bearer ${key}` }, body }),
+    url,
+    hookDeps(),
+  )
+  return { status: answer?.status, json: (await answer?.json()) as any }
+}
+
+/** Claims and acks every event waiting, and answers them. */
+const drain = async () => {
+  const taken = []
+  for (;;) {
+    const one = await h.claim(w.jess.token)
+    if (!one) return taken
+    taken.push(one)
+    await h.ack(w.jess.token, [one.id])
+  }
+}
+
+const clearJobs = async () => {
+  await targets.removeBot("jess")
+  await h.store.db.run("DELETE FROM chat_jobs")
+  await h.store.db.run("DELETE FROM job_bot_moves")
+  await drain()
+}
+
+const tool = (name: string, args: Record<string, unknown>) =>
+  h.call(w.jess.token, "POST", `/bot/v1/${name}`, args)
+
+test("a webhook job turned off in chat keeps firing after the move, bursts and all, its schedule off", async () => {
+  await insertChat(
+    chatRow("j_mail", "mail", {
+      cron: "0 0 1 1 *",
+      enabled: 0,
+      next_run: Date.now() + 86400_000,
+      webhook_key_hash: keyHash("pwh_mail_key"),
+      legacy_hook: "jess/mail",
+    }),
+  )
+  await mirrorOf("j_mail", "mail", false)
+  expect(await migrateBotJobs(h.store.db, jobs, () => {})).toBe(1)
+  const [job] = await targets.list("jess")
+  expect(job).toMatchObject({ enabled: false, webhook: true })
+  expect(job!.next_run).toBeUndefined()
+  expect(await jobs.due(Date.now() + 400 * 86400_000)).toEqual([])
+  // Away: the sender is told to try again, as chat told it.
+  await h.store.db.run("UPDATE chat_bots SET channel_seen_at = NULL WHERE id = ?", w.jess.id)
+  expect((await post("/hooks/bots/jess/mail", "pwh_mail_key", "{}")).status).toBe(409)
+  await seen()
+  // A burst past the one-at-a-time and the rate limit: none refused, none lost.
+  const burst = await Promise.all(
+    Array.from({ length: 20 }, (_, n) =>
+      post("/hooks/bots/jess/mail", "pwh_mail_key", `mail ${n}`),
+    ),
+  )
+  expect(burst.map((one) => one.status)).toEqual(Array.from({ length: 20 }, () => 202))
+  for (const one of burst) await settled(one.json.run_id)
+  const events = await drain()
+  expect(events).toHaveLength(1)
+  expect(events[0]!.meta.webhook_payloads).toBe("20")
+  for (let n = 0; n < 25; n++) {
+    const more = await post("/hooks/bots/jess/mail", "pwh_mail_key", "again")
+    expect(more.status).toBe(202)
+    await settled(more.json.run_id)
+  }
+  await drain()
+  // Editing it leaves the webhook on, and turning it on starts its schedule.
+  expect((await tool("job_update", { job: "j_mail", message: "Read the mail." })).status).toBe(200)
+  expect((await post("/hooks/bots/jess/mail", "pwh_mail_key", "x")).status).toBe(202)
+  const on = await tool("job_update", { job: "mail", enabled: true })
+  expect(on.json.job).toMatchObject({ enabled: true })
+  expect(on.json.job.next_run).toBeDefined()
+  const off = await tool("job_update", { job: "mail", enabled: false })
+  expect(off.json.job).toMatchObject({ enabled: false, webhook: true })
+  const run = await post("/hooks/bots/jess/mail", "pwh_mail_key", "x")
+  expect(run.status).toBe(202)
+  await settled(run.json.run_id)
+  await clearJobs()
+}, 120_000)
+
+test("a fired one-off is armed again by a new time, and an old chat id still names its job", async () => {
+  await insertChat(
+    chatRow("j_fired", "fired", { cron: "", once_at: Date.now() - 86400_000, next_run: null }),
+  )
+  await mirrorOf("j_fired", "fired", false)
+  await migrateBotJobs(h.store.db, jobs, () => {})
+  expect((await targets.list("jess"))[0]).toMatchObject({ done: true, enabled: true })
+  const at = new Date(Date.now() + 3600_000).toISOString()
+  const armed = await tool("job_update", { job: "j_fired", once_at: at })
+  expect(armed.json.job).toMatchObject({ done: false, enabled: true, next_run: at })
+  expect(await jobs.due(Date.parse(at) + 1000)).toHaveLength(1)
+  expect((await tool("job_delete", { job: "j_fired" })).status).toBe(200)
+  expect(await targets.list("jess")).toEqual([])
+  await clearJobs()
+}, 60_000)
+
+test("saving a bot job in Jobs keeps its bot", async () => {
+  const made = await tool("job_create", {
+    name: "gauge",
+    message: "Read it.",
+    cron: "0 0 1 1 *",
+    time_zone: "UTC",
+    command: "df -h",
+  })
+  const id = made.json.job.id as string
+  const bot = (await jobs.must(id)).spec.bot
+  const update = jobActions({ store: jobs, runner }).find((one) => one.name === "update_job")!
+  const save = (args: Record<string, unknown>) =>
+    (update.run as (args: unknown) => Promise<unknown>)({ job: id, ...args })
+  const code = (await jobs.must(id)).spec.code
+  await save({ code, settings: { retries: 2 } })
+  await save({ ui: { html: "<p>gauge</p>" } })
+  await save({ code, dependencies: {} })
+  expect((await jobs.must(id)).spec).toMatchObject({ bot, settings: { retries: 2 } })
+  await expect(save({ code: "export default 1" })).rejects.toThrow("fires its bot")
+  // And the bot's own change keeps what was set here.
+  await tool("job_update", { job: id, message: "Read it again." })
+  expect((await jobs.must(id)).spec).toMatchObject({
+    settings: { retries: 2 },
+    ui: { html: "<p>gauge</p>" },
+  })
+  await clearJobs()
+}, 60_000)
+
+test("jobs an older release took back are moved again, firing once", async () => {
+  const later = Date.now() + 3600_000
+  await insertChat(
+    chatRow("j_back", "back", { next_run: later, webhook_key_hash: keyHash("pwh_back") }),
+  )
+  await insertChat(chatRow("j_new", "new", { next_run: later }))
+  await mirrorOf("j_back", "back", true)
+  await migrateBotJobs(h.store.db, jobs, () => {})
+  const moved = await targets.list("jess")
+  // The older release: it mirrors onto the Job each chat row names, over its spec and schedule.
+  const linked = await h.store.db.all<{ id: string; lasso_job: string }>(
+    "SELECT id, lasso_job FROM chat_jobs",
+  )
+  expect(linked.map((one) => one.lasso_job).toSorted()).toEqual(
+    moved.map((one) => one.id).toSorted(),
+  )
+  for (const row of linked) {
+    await jobs.update(row.lasso_job, { spec: { code: mirrorCode(row.id) }, enabled: true })
+    await h.store.db.run(
+      "DELETE FROM job_triggers WHERE job_id = ? AND kind = 'schedule'",
+      row.lasso_job,
+    )
+    await jobs.addTrigger(row.lasso_job, "schedule", { cron: "0 3 * * *", time_zone: "UTC" })
+  }
+  await h.store.db.run(
+    "UPDATE chat_jobs SET message = 'changed there', next_run = ? WHERE id = 'j_new'",
+    later + 60_000,
+  )
+  expect(await migrateBotJobs(h.store.db, jobs, () => {})).toBe(2)
+  expect(await migrateBotJobs(h.store.db, jobs, () => {})).toBe(0)
+  const again = await targets.list("jess")
+  expect(again.map((one) => one.id)).toEqual(moved.map((one) => one.id))
+  expect(again.find((one) => one.name === "new")).toMatchObject({
+    message: "changed there",
+    next_run: new Date(later + 60_000).toISOString(),
+  })
+  for (const one of await jobs.list()) {
+    const kinds = one.triggers.map((t) => t.kind).toSorted()
+    expect(kinds.filter((k) => k === "schedule")).toHaveLength(1)
+    expect(kinds.filter((k) => k === "webhook").length).toBeLessThanOrEqual(1)
+  }
+  expect((await jobs.botWebhook("/hooks/jobs/j_back", "pwh_back"))?.job_id).toBe(
+    again.find((one) => one.name === "back")!.id,
+  )
+  // Deleted here, it does not come back with that release.
+  await targets.remove("jess", "new")
+  expect(await h.store.db.all("SELECT id FROM chat_jobs")).toEqual([{ id: "j_back" }])
+  await clearJobs()
+}, 60_000)
+
+test("a chat job that cannot be moved is told and tried again, and the rest move", async () => {
+  await insertChat(chatRow("j_bad", "bad", { message: "", created_at: "2000-01-01" }))
+  await insertChat(chatRow("j_good", "good"))
+  const told: Unmoved[] = []
+  const tell = async (one: Unmoved) => void told.push(one)
+  expect(await migrateBotJobs(h.store.db, jobs, () => {}, Date.now, tell)).toBe(1)
+  expect(told).toMatchObject([{ chat_job: "j_bad", bot: "jess", name: "bad" }])
+  expect((await targets.list("jess")).map((one) => one.name)).toEqual(["good"])
+  await h.store.db.run("UPDATE chat_jobs SET message = 'fixed' WHERE id = 'j_bad'")
+  expect(await migrateBotJobs(h.store.db, jobs, () => {}, Date.now, tell)).toBe(1)
+  await clearJobs()
+}, 60_000)
+
+test("a one-off waiting for its bot at the move still fires, from its new schedule", async () => {
+  const at = Date.now() - 60_000
+  await insertChat(chatRow("j_wait", "wait", { cron: "", once_at: at, next_run: at }))
+  const mirror = await mirrorOf("j_wait", "wait", true)
+  await jobs.beginRun({
+    id: "run_waiting",
+    job: mirror,
+    revision: 1,
+    trigger_kind: "schedule",
+    input: null,
+  })
+  await migrateBotJobs(h.store.db, jobs, () => {})
+  expect((await jobs.run("run_waiting"))?.status).toBe("cancelled")
+  await seen()
+  await new JobClock(jobs, runner, () => {}).tick()
+  await eventually(async () => (await jobs.runs({ job: mirror.id }))[0]?.status === "succeeded")
+  expect((await drain()).map((one) => one.meta.job)).toEqual(["wait"])
+  await clearJobs()
+}, 60_000)
+
+test("a run by hand begun on a mirror's revision fires the bot job it is now", async () => {
+  await insertChat(chatRow("j_hand", "hand"))
+  const mirror = await mirrorOf("j_hand", "hand", true)
+  await jobs.beginRun({
+    id: "run_byhand",
+    job: mirror,
+    revision: 1,
+    trigger_kind: "manual",
+    input: null,
+  })
+  await migrateBotJobs(h.store.db, jobs, () => {})
+  await seen()
+  expect(await targets.fire("run_byhand", null)).toMatchObject({ fired: "prompt" })
+  await jobs.markRun("run_byhand", "succeeded")
+  await clearJobs()
+}, 60_000)
+
+test("a deleted chat bot takes its jobs with it", async () => {
+  await h.store.addBot("gone")
+  const id = (await h.store.botByName("gone")).id
+  await h.store.jobs.create(
+    id,
+    { name: "n", message: "m", cron: "0 3 * * *", time_zone: "UTC" },
+    "bot",
+  )
+  expect(await jobs.list()).toHaveLength(1)
+  await h.store.deleteBot("gone")
+  expect(await jobs.list()).toEqual([])
 }, 60_000)
 
 test("the updates' schedule follows the setting", async () => {

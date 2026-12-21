@@ -583,7 +583,7 @@ export async function run(s: System) {
     const hashOf = (key: string) => new Bun.CryptoHasher("sha256").update(key).digest("hex")
     await db`INSERT INTO chat_jobs (id, bot_id, name, message, cron, time_zone, enabled, next_run,
         webhook_key_hash, legacy_hook, created_by, created_at, updated_at) VALUES
-      ('j_oldtide', ${echoId}, 'old-tide', 'An old tide alert.', '0 0 1 1 *', 'UTC', 1, NULL,
+      ('j_oldtide', ${echoId}, 'old-tide', 'An old tide alert.', '0 0 1 1 *', 'UTC', 0, NULL,
         ${hashOf("lasso8-tide-key-0001")}, 'echo/old-tide', 'owner', ${at}, ${at}),
       ('j_chathook', ${echoId}, 'chat-hook', 'A chat hook alert.', '0 0 1 1 *', 'UTC', 1, NULL,
         ${hashOf("pwh_chat_hook_key_0001")}, NULL, 'bot', ${at}, ${at})`

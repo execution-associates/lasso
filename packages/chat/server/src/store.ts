@@ -585,6 +585,7 @@ export class Store {
       "SELECT person_id FROM chat_grants WHERE bot_id = ?",
       bot.id,
     )
+    await this.jobs.backend?.removeBot(bot.name)
     await this.files.deleteOfBot(bot.id)
     await this.tx(async () => {
       await this.db.run("DELETE FROM chat_notifications WHERE bot_id = ?", bot.id)
