@@ -4,11 +4,64 @@
 // status line command. So lasso starts programs the way a person would, from
 // their interactive login shell, which then becomes the program.
 
+const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
+
+/** What lasso gives a session that belongs to its terminal, not to one conversation in it. */
+const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--append-system-prompt"])
+
+/**
+ * The shell that stays after a Claude Code agent, with a `claude` function: a
+ * session started there by hand (`claude -c`, or an alias of it) gets lasso's
+ * mod, gateway servers, browsers and theme again. Its model, session,
+ * permission mode, channels (they open a warning to answer) and prompt are the
+ * person's to choose. A subcommand (`claude update`) runs as typed. Empty for
+ * another program.
+ */
+function claudeAgain(argv: ReadonlyArray<string>): string {
+  if (argv[0] !== "claude") return ""
+  const given: string[] = []
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i]!
+    const equals = word.startsWith("--") ? word.indexOf("=") : -1
+    const flag = equals < 0 ? word : word.slice(0, equals)
+    if (!claudeKept.has(flag)) continue
+    const value = equals < 0 ? argv[++i] : word.slice(equals + 1)
+    if (value === undefined) break
+    // `=`: --mcp-config is variadic, and spaced it would swallow a prompt after it.
+    const add = `set -- ${quote(`${flag}=${value}`)} "$@"`
+    // Lasso deletes an old MCP config, and Claude Code will not start without a file it is given.
+    const tests = flag === "--mcp-config" || flag === "--plugin-dir" ? [`-e ${quote(value)}`] : []
+    // Asked for only the servers it names, a session gets no others.
+    if (flag === "--mcp-config") tests.push('-z "$strict"')
+    given.unshift(
+      tests.length ? `if ${tests.map((one) => `[ ${one} ]`).join(" && ")}; then ${add}; fi` : add,
+    )
+  }
+  if (given.length === 0) return ""
+  // The session itself does not inherit the function: a `claude` its own
+  // commands run is not this terminal's agent.
+  const body = [
+    "() {",
+    'case "${1--}" in -* | /* | *[[:space:]]*) ;; *) command claude "$@"; return ;; esac',
+    'local strict= word; for word in "$@"; do [ "$word" != --strict-mcp-config ] || strict=1; done',
+    ...given,
+    `env -u ${names.map(quote).join(" -u ")} claude "$@"`,
+    "}",
+  ].join("\n")
+  return `exec env ${names.map((name) => quote(`${name}=${body}`)).join(" ")} bash -li`
+}
+
+/**
+ * The names bash takes an exported function from its environment under: its
+ * own, and the one macOS's does. The shell that stays can be either there.
+ */
+const names = ["BASH_FUNC_claude%%", "__BASH_FUNC<claude>()"]
+
 /**
  * The argv that runs `argv` from an interactive login shell. With `stay`, the
  * terminal outlives the program: when it exits, the shell takes its place in
  * the same folder, so an agent closed with ctrl+c leaves a prompt where
- * `claude -c` brings it back.
+ * `claude -c` brings it back, with what lasso gave it (`claudeAgain`).
  */
 export function fromLoginShell(
   argv: ReadonlyArray<string>,
@@ -25,7 +78,10 @@ export function fromLoginShell(
     ? [
         "bash",
         "-lic",
-        '"$@"; if [ -n "$LASSO_OMP_CONFIG" ] && [ -f "$HOME/.lasso/omp/bashrc" ]; then exec bash --rcfile "$HOME/.lasso/omp/bashrc" -i; fi; exec bash -li',
+        `"$@"; ${
+          claudeAgain(argv) ||
+          'if [ -n "$LASSO_OMP_CONFIG" ] && [ -f "$HOME/.lasso/omp/bashrc" ]; then exec bash --rcfile "$HOME/.lasso/omp/bashrc" -i; fi; exec bash -li'
+        }`,
         "lasso",
         ...argv,
       ]

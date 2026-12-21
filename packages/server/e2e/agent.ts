@@ -354,6 +354,23 @@ export async function run(s: System) {
   expect(change(pushed.id, "answered")?.ask.answer).toEqual({ choice: "alpha", label: "Alpha" })
   expect(change(dropped.id, "dismissed")).toMatchObject({ source: "agent" })
 
+  // Closed with ctrl+c and started again by hand in the shell it leaves, the
+  // session has lasso's mod (and so ask_user) again.
+  await Bun.$`hc keys ${address} ctrl+c`.env(s.env).quiet()
+  const running = (program: string) =>
+    s.until(async () => {
+      const { terminals } = await s.api<{
+        terminals: Array<{ address: string; program: string; status: unknown }>
+      }>("fleet")
+      const one = terminals.find((each) => each.address === address)
+      return one?.program === program && (program === "bash") === (one.status === null)
+    }, `${program} in the agent's terminal`)
+  await running("bash")
+  await Bun.$`hc send ${address} ${"claude -c --model sonnet"}`.env(s.env).quiet()
+  await running("claude")
+  await send("Which mod?")
+  await shown("Mod --plugin-dir=")
+
   await chooseMenu(page, ".header-menu", "Archive")
   const parked = await s.until(async () => {
     const archived = await s.api<{ parked: Parked[] }>("parked")

@@ -28,6 +28,74 @@ test("with stay, a shell takes the program's place when it exits", async () => {
   expect(await child.exited).toBe(0)
 })
 
+test("a claude typed in the shell that stays gets lasso's mod and servers again", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lasso-claude-again-"))
+  const bin = join(home, "bin")
+  const mod = join(home, "it's a mod")
+  const servers = join(home, "servers.json")
+  mkdirSync(bin)
+  mkdirSync(mod)
+  writeFileSync(servers, "{}")
+  // Each run prints its arguments, then whether a claude of its own would get lasso's flags.
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh\nprintf '<%s>' "$@"\nenv | grep -q BASH_FUNC_claude && printf leaked\necho\n`,
+  )
+  chmodSync(join(bin, "claude"), 0o755)
+  writeFileSync(
+    join(home, ".bash_profile"),
+    `PATH="${bin}:/usr/bin:/bin"\nshopt -s expand_aliases\nalias sonnet='claude --model sonnet'\nalias claude='claude --verbose'\n`,
+  )
+  const argv = fromLoginShell(
+    [
+      "claude",
+      "--plugin-dir",
+      mod,
+      "--model",
+      "opus",
+      "--session-id",
+      "s1",
+      "--permission-mode",
+      "plan",
+      "--settings",
+      '{"theme":"x"}',
+      "--mcp-config",
+      servers,
+      "--append-system-prompt",
+      "Two\nlines",
+      "the first prompt",
+    ],
+    { stay: true },
+  )
+  const child = Bun.spawn([...argv], {
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  child.stdin.write(
+    `echo ==; sonnet -c\necho ==; \\claude 'a new prompt'\necho ==; \\claude update\necho ==; \\claude /wrap\necho ==; \\claude --strict-mcp-config\nrm '${servers}'\necho ==; \\claude\n`,
+  )
+  child.stdin.end()
+  const [first, aliased, prompted, update, slash, strict, bare] = (
+    await new Response(child.stdout).text()
+  )
+    .split("==\n")
+    .map((one) => one.trimEnd())
+  const plugin = `<--plugin-dir=${mod}>`
+  const settings = '<--settings={"theme":"x"}>'
+  const config = `<--mcp-config=${servers}>`
+  const note = "<--append-system-prompt=Two\nlines>"
+  expect(first).toContain("<the first prompt>")
+  expect(aliased).toBe(`${plugin}${settings}${config}${note}<--verbose><--model><sonnet><-c>`)
+  expect(prompted).toBe(`${plugin}${settings}${config}${note}<a new prompt>`)
+  expect(update).toStartWith("<update>")
+  expect(slash).toBe(`${plugin}${settings}${config}${note}</wrap>`)
+  expect(strict).toBe(`${plugin}${settings}${note}<--strict-mcp-config>`)
+  // Lasso deletes an old MCP config: the session still starts, without it.
+  expect(bare).toBe(`${plugin}${settings}${note}`)
+})
+
 test("programs are told to draw pictures without kitty's Unicode placeholders", () => {
   expect(programEnv(undefined)).toEqual({ PI_NO_KITTY_PLACEHOLDERS: "1" })
   expect(programEnv({ A: "b" })).toEqual({ PI_NO_KITTY_PLACEHOLDERS: "1", A: "b" })

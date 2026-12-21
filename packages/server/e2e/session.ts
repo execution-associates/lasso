@@ -23,7 +23,7 @@ const resume = args.indexOf("--resume")
 const previous =
   resume >= 0
     ? args[resume + 1]
-    : args.includes("--continue")
+    : args.includes("--continue") || args.includes("-c")
       ? readdirSync(project)
           .find((file) => file.endsWith(".jsonl"))
           ?.slice(0, -6)

@@ -182,7 +182,6 @@ const live = Layer.effect(
       LASSO_STATE_DIR: join(home, "state"),
       LASSO_CHECKOUTS_DIR: join(home, "checkouts"),
       LASSO_PROJECT_ROOTS: join(home, "projects"),
-      LASSO_LAUNCH_SHELL: "0",
       LASSO_TAP: "0",
       LASSO_UI_DIR: resolve(root, ".dev/e2e/ui"),
       LASSO_DEV_MOD_DIR: join(root, "mod"),
@@ -190,6 +189,10 @@ const live = Layer.effect(
       LASSO_PORT: "0",
       LASSO_LISTEN_BOTS: `${host}:0`,
     }
+    // Agents start from a login shell, whose profile resets PATH.
+    yield* Effect.promise(() =>
+      writeFile(join(home, ".bash_profile"), `export PATH='${env.PATH}'\nPS1='$ '\n`),
+    )
     command(env, "git", "init", "-q", project)
     command(
       env,
