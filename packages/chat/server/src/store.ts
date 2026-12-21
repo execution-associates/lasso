@@ -1284,8 +1284,15 @@ export class Store {
    * the lease. Access is read now, not when the event was queued: an event of
    * a person who lost access is dropped, and the facts in `meta` are the
    * current ones. Every claim also marks the bot's channel as seen.
+   *
+   * A permission verdict comes before everything queued: the dialog it answers
+   * is what keeps the rest from being taken. Events in `skip` are passed over.
    */
-  async claim(botId: string, session: string): Promise<BotEvent | null> {
+  async claim(
+    botId: string,
+    session: string,
+    skip: readonly number[] = [],
+  ): Promise<BotEvent | null> {
     const dropped: string[] = []
     const event = await this.tx(async () => {
       // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
@@ -1300,8 +1307,11 @@ export class Store {
       )
       for (;;) {
         const e = await this.db.get<BotEventRow>(
-          "SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+          `SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued'
+             ${skip.length > 0 ? `AND id NOT IN (${skip.map(() => "?").join(", ")})` : ""}
+             ORDER BY (kind = 'permission') DESC, id LIMIT 1`,
           botId,
+          ...skip,
         )
         if (!e) return null
         let built: BotEvent | null

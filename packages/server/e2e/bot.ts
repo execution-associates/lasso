@@ -68,7 +68,19 @@ export async function run(s: System) {
     await page.waitForFunction((answer) => document.body.innerText.includes(answer), {}, expected)
   }
 
+  // The bot as one connected before lasso typed its lines: its entry runs the
+  // relay. Its start points it at lasso over HTTP, with the token it holds.
+  const entries = async () => JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
+  const connectedFile = await entries()
+  const chatEntry = connectedFile.mcpServers["lasso-chat"]
+  connectedFile.mcpServers["lasso-chat"] = {
+    command: "/opt/lasso/lasso-chat-relay",
+    env: { LASSO_CHAT_TOKEN: chatEntry.headers.Authorization.replace("Bearer ", "") },
+  }
+  await writeFile(join(folder, ".mcp.json"), JSON.stringify(connectedFile, null, 2))
+
   const terminal = await launch("Start")
+  expect((await entries()).mcpServers["lasso-chat"]).toEqual(chatEntry)
   await exchange("first message", "Received: first message")
   await launch("Restart", terminal)
   await page.reload()

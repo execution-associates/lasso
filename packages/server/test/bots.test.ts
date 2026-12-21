@@ -40,7 +40,11 @@ const terminal = (address: string, bot: string): Terminal => ({
   createdMs: 0,
 })
 
-async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] = async () => null) {
+async function world(
+  gatewayServers?: Core["gatewayServers"],
+  mod: Core["mod"] = async () => null,
+  chat?: Core["chat"],
+) {
   let clock = 1_000_000
   let connected = true
   let fail = false
@@ -92,6 +96,7 @@ async function world(gatewayServers?: Core["gatewayServers"], mod: Core["mod"] =
   }
   const core: Core = {
     ...(gatewayServers ? { gatewayServers } : {}),
+    ...(chat ? { chat } : {}),
     connected: () => connected,
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
     run: async (params) => {
@@ -884,4 +889,36 @@ test("an omp bot runs on this machine only, and a harness is claude or omp", asy
   )
   await bots.save({ name: "plain", folder: "/b" })
   expect((await bots.spec("plain")).harness).toBe("claude")
+})
+
+test("a launch whose lasso-chat entry was written is labelled as hearing typed lines", async () => {
+  const answers = new Map([
+    ["hears", async () => true],
+    ["unconnected", async () => false],
+    [
+      "broken",
+      async (): Promise<boolean> => {
+        throw new Error("not JSON")
+      },
+    ],
+  ])
+  const written: string[] = []
+  const { bots, runs, advance, crash } = await world(undefined, undefined, async (spec) => {
+    written.push(spec.name)
+    return answers.get(spec.name)!()
+  })
+  for (const name of answers.keys()) await bots.save({ name, folder: `/bots/${name}` })
+  await bots.tick()
+  const labels = (name: string) =>
+    runs.findLast((one) => (one.labels as Record<string, string>)["lasso.bot"] === name)?.labels
+  expect(labels("hears")).toMatchObject({ "lasso.chat": "lines" })
+  expect(labels("unconnected")).not.toHaveProperty("lasso.chat")
+  // It starts all the same.
+  expect(labels("broken")).toBeDefined()
+  expect(labels("broken")).not.toHaveProperty("lasso.chat")
+  // Every start writes it again, a restart included.
+  advance(120_000)
+  crash()
+  await bots.tick()
+  expect(written).toHaveLength(6)
 })

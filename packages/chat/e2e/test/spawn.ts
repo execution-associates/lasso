@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs"
 import { mcpHeaders, modernParams } from "@lasso/protocol"
 import type { BotPlace } from "@lasso/chat-server"
 import type { Terminal } from "@lasso/protocol"
-import { botPlace } from "../../../server/src/bot-place.ts"
+import { botPlace, chatByLines, chatLabel } from "../../../server/src/bot-place.ts"
 
 export interface ChannelEvent {
   content: string
@@ -118,7 +118,7 @@ export async function spawnChannel(
     address: "t1",
     live: true,
     createdMs: 0,
-    labels: {},
+    labels: { [chatLabel]: chatByLines },
     status: { state: start.ready === false ? undefined : "idle" },
   } as unknown as Terminal
   const read = (path: string) => readFileSync(`${botDir}/${path}`, "utf8")

@@ -25,6 +25,17 @@ export const OUTPUT_CAP = 64 * 1024
 export const TRUNCATED_TAG = "\n[output cut off at 64 KiB]"
 /** What a command inherits when its machine's shell has no PATH. */
 export const DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+/**
+ * The label on a bot's terminal whose session was started with lasso-chat's
+ * HTTP entry, so it can answer a line typed to it. One without it (started
+ * before, or never connected) is typed nothing: its events wait.
+ */
+export const chatLabel = "lasso.chat"
+export const chatByLines = "lines"
+export const hearsLines = (terminal: Terminal): boolean =>
+  terminal.labels[chatLabel] === chatByLines
+/** The most of a file one `machine.exec` carries: herdr-core takes and gives 8 MiB. */
+export const CHUNK_BYTES = 6 * 1024 * 1024
 /** herdr-core's longest `machine.exec`: a watch's timeout is held to it. */
 export const EXEC_MAX_SECONDS = 600
 /** How long after a terminal appears before anything is typed into it. */
@@ -77,7 +88,7 @@ const text = (base64: string | undefined): string =>
 // Each script takes its paths as arguments, never in its text, and says what
 // went wrong on stderr in the words a PlaceError carries (exit 3).
 
-/** $1 the bot's folder, $2 the inbox folder's name, $3 the file's name, $4 its size; the bytes on stdin. */
+/** $1 the bot's folder, $2 the inbox folder's name, $3 the file's name, $4 the size on stdin; the first bytes there. */
 export const inboxScript = `set -u
 fail() { printf '%s' "$1" >&2; exit 3; }
 real_root=$(cd "$1" 2>/dev/null && pwd -P) || fail "the bot's folder could not be read"
@@ -107,8 +118,23 @@ done
 fail "too many files of that name"`
 
 /**
+ * $1 the bot's folder, $2 the file's path in it as `inboxScript` printed it,
+ * $3 its size so far, $4 the size on stdin; the next bytes of a large file there.
+ */
+export const appendScript = `set -u
+fail() { printf '%s' "$1" >&2; exit 3; }
+real_root=$(cd "$1" 2>/dev/null && pwd -P) || fail "the bot's folder could not be read"
+file="$real_root/$2"
+dir=$(dirname "$file")
+[ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$dir" ] || fail ".lasso-chat/inbox does not lead where it should"
+[ -f "$file" ] && [ ! -L "$file" ] && [ "$(wc -c <"$file" | tr -d ' ')" = "$3" ] || fail "the file changed while it was written"
+cat >>"$file" || { rm -f "$file"; fail "the file did not arrive whole"; }
+if [ "$(wc -c <"$file" | tr -d ' ')" != "$(($3 + $4))" ]; then rm -f "$file"; fail "the file did not arrive whole"; fi`
+
+/**
  * $1 the bot's folder, $2 the file as it would be in the outbox, $3 the most
- * bytes; prints the file. Every link along the way is followed (at most 40)
+ * bytes, $4 the words for a missing one, $5 where to start and $6 how much;
+ * prints that of the file, and its whole size on stderr. Every link along the way is followed (at most 40)
  * before the file is judged, and what is read is what was judged.
  */
 export const outboxScript = `set -u
@@ -132,7 +158,8 @@ case $real in "$base"/*) ;; *) fail "only files inside .lasso-chat/outbox/ can b
 [ -f "$real" ] || fail "that is not a file"
 size=$(wc -c <"$real" | tr -d ' ') || fail "that file could not be read"
 [ "$size" -le "$3" ] || fail "that file is over the size limit"
-exec cat "$real"`
+printf '%s' "$size" >&2
+tail -c "+$(($5 + 1))" "$real" | head -c "$6"`
 
 /**
  * $1 the command, $2 the job, $3 the bot: runs it with sh -c and nothing of
@@ -189,7 +216,10 @@ export function botPlace(deps: BotPlaceDeps): BotPlace {
     new PlaceError(ran.code === 3 ? text(ran.stderr).trim().slice(0, 300) || fallback : fallback)
 
   return {
+    hears: hearsLines(terminal),
+
     async send(line, event) {
+      if (!hearsLines(terminal)) return false
       if (!canType(terminal, (deps.now ?? Date.now)())) return false
       if (deps.inject) return deps.inject(line, event.id)
       try {
@@ -203,13 +233,12 @@ export function botPlace(deps: BotPlaceDeps): BotPlace {
 
     async saveInbox(dir, name, bytes) {
       if (!INBOX_DIR.test(dir)) throw new PlaceError("that id is not one a folder is made for")
-      if (bytes.byteLength > 8 * 1024 * 1024)
-        throw new PlaceError("that file is over the size limit")
       const file = localName(name)
+      const first = bytes.subarray(0, CHUNK_BYTES)
       const ran = await exec(
-        ["sh", "-c", inboxScript, "sh", folder, dir, file, String(bytes.byteLength)],
+        ["sh", "-c", inboxScript, "sh", folder, dir, file, String(first.byteLength)],
         60,
-        bytes,
+        first,
       )
       if (ran.code !== 0) throw refusal(ran, "the file could not be made")
       const path = text(ran.stdout)
@@ -219,19 +248,47 @@ export function botPlace(deps: BotPlaceDeps): BotPlace {
       if (!path.startsWith(expected) || rest.includes("/") || localName(rest) !== rest) {
         throw new PlaceError("the file landed outside the inbox")
       }
+      for (let at = first.byteLength; at < bytes.byteLength; at += CHUNK_BYTES) {
+        const chunk = bytes.subarray(at, at + CHUNK_BYTES)
+        const more = await exec(
+          ["sh", "-c", appendScript, "sh", folder, path, String(at), String(chunk.byteLength)],
+          60,
+          chunk,
+        )
+        if (more.code !== 0) throw refusal(more, "the file did not arrive whole")
+      }
       return path
     },
 
     async readOutbox(path, maxBytes) {
       const candidate = outboxCandidate(folder, path)
       const missing = `no such file in .lasso-chat/outbox/: ${localName(path)}`
-      const ran = await exec(
-        ["sh", "-c", outboxScript, "sh", folder, candidate, String(maxBytes), missing],
-        60,
-      )
-      if (ran.code !== 0) throw refusal(ran, "that file could not be read")
-      if (ran.truncated) throw new PlaceError("that file is over the size limit")
-      return { bytes: decode(ran.stdout), name: localName(path) }
+      const chunks: Uint8Array[] = []
+      let at = 0
+      let size = 0
+      do {
+        const ran = await exec(
+          ["sh", "-c", outboxScript, "sh"].concat(
+            folder,
+            candidate,
+            String(maxBytes),
+            missing,
+            String(at),
+            String(CHUNK_BYTES),
+          ),
+          60,
+        )
+        if (ran.code !== 0) throw refusal(ran, "that file could not be read")
+        const now = Number(text(ran.stderr))
+        const chunk = decode(ran.stdout)
+        if (ran.truncated || (at > 0 && now !== size) || (chunk.byteLength === 0 && now > at)) {
+          throw new PlaceError("that file changed while it was read")
+        }
+        size = now
+        chunks.push(chunk)
+        at += chunk.byteLength
+      } while (at < size)
+      return { bytes: new Uint8Array(Buffer.concat(chunks)), name: localName(path) }
     },
 
     async runWatch(run: WatchRun): Promise<WatchResult> {

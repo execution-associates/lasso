@@ -133,6 +133,7 @@ import {
   chatServer,
   heldChatToken,
   readMcpFile,
+  refreshChat,
   startBotGateway,
   type ProvisionSettings,
   toolsPath,
@@ -697,6 +698,7 @@ const bots = new Bots(store, {
       db: store,
     })
   },
+  chat: async (bot) => refreshChat(bot, (await provisionSettings()).chat, folderOf(bot)),
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
   omp: async () => ({
     extension: await prepareOmpExtension(),

@@ -7,6 +7,7 @@ import {
   HookLimiter,
   type HookDeps,
   serveBotJobHook,
+  serveJobHook,
   signedHeaders,
   verifyGithub,
   verifyStandard,
@@ -119,4 +120,40 @@ test("a webhook on a lasso still starting waits for its runs to start, and past 
   )
   expect(answer?.status).toBe(503)
   expect(answer?.headers.get("retry-after")).toBe("30")
+})
+
+test("requests that prove nothing are limited apart from the webhook's senders", async () => {
+  let started = 0
+  const trigger = { id: "trg_x", job_id: "job_x", auth: "bearer" }
+  const deps = {
+    store: {
+      hook: async () => ({ trigger }),
+      opens: (_: unknown, key: string) => key === "right",
+      fired: async () => {},
+    },
+    runner: {
+      ready: async () => true,
+      startRun: async () => ({ id: `run_${++started}`, n: started }),
+    },
+    limiter: new HookLimiter({ perMinute: 60, burst: 3 }, () => 0),
+  } as unknown as HookDeps
+  const call = async (key?: string) =>
+    (
+      await serveJobHook(
+        new Request("http://lasso/hooks/jobs/trg_x", {
+          method: "POST",
+          headers: key ? { authorization: `Bearer ${key}` } : {},
+          body: "{}",
+        }),
+        "trg_x",
+        deps,
+      )
+    ).status
+  const flood = []
+  for (let i = 0; i < 10; i += 1) flood.push(await call(i % 2 ? "wrong" : undefined))
+  expect(flood).toEqual([401, 401, 401, 429, 429, 429, 429, 429, 429, 429])
+  expect([await call("right"), await call("right"), await call("right")]).toEqual([202, 202, 202])
+  // Its senders have a limit of their own.
+  expect(await call("right")).toBe(429)
+  expect(started).toBe(3)
 })

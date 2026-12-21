@@ -19,6 +19,9 @@ import type { Terminal } from "@lasso/protocol"
 import {
   botPlace,
   canType,
+  chatByLines,
+  chatLabel,
+  CHUNK_BYTES,
   cappedOutput,
   localName,
   OUTPUT_CAP,
@@ -41,6 +44,10 @@ const mustWrite = (path: string, text: string) => {
 
 /** herdr-core's machine.exec, here: argv in cwd, stdin from input, everything it started ended at its timeout. */
 async function exec(params: Record<string, unknown>) {
+  const cap = 8 * 1024 * 1024
+  if (Buffer.from(String(params.input ?? ""), "base64").byteLength > cap) {
+    throw new Error("input is more than 8 MiB")
+  }
   const child = Bun.spawn(params.argv as string[], {
     cwd: params.cwd as string,
     stdin: typeof params.input === "string" ? Buffer.from(params.input, "base64") : "ignore",
@@ -65,10 +72,10 @@ async function exec(params: Record<string, unknown>) {
   return {
     code: timedOut ? null : code,
     signal: timedOut ? 15 : null,
-    stdout: Buffer.from(stdout).toString("base64"),
+    stdout: Buffer.from(stdout).subarray(0, cap).toString("base64"),
     stderr: Buffer.from(stderr).toString("base64"),
     timed_out: timedOut,
-    truncated: false,
+    truncated: stdout.byteLength > cap,
   }
 }
 
@@ -76,7 +83,7 @@ const terminal = {
   address: "t1",
   live: true,
   createdMs: 0,
-  labels: {},
+  labels: { [chatLabel]: chatByLines },
   status: { state: "idle" },
 } as unknown as Terminal
 
@@ -227,6 +234,44 @@ describe("the outbox", () => {
     symlinkSync(outside, join(root, ".lasso-chat", "outbox"))
     await expect(read(root, "theirs.txt")).rejects.toThrow()
   })
+})
+
+test("a file of 10 MiB goes in and comes out whole, past herdr-core's 8 MiB an exec", async () => {
+  const root = tempRoot()
+  const bytes = new Uint8Array(10 * 1024 * 1024)
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] = (i * 7 + (i >> 16)) & 255
+  expect(bytes.length).toBeGreaterThan(CHUNK_BYTES)
+  const path = await placeIn(root).saveInbox("m_big", "big.bin", bytes)
+  expect(Buffer.compare(readFileSync(join(root, path)), bytes)).toBe(0)
+  mustWrite(join(root, ".lasso-chat", "outbox", "keep"), "")
+  writeFileSync(join(root, ".lasso-chat", "outbox", "big.bin"), bytes)
+  const back = await placeIn(root).readOutbox("big.bin", bytes.length)
+  expect(Buffer.compare(back.bytes, bytes)).toBe(0)
+})
+
+test("a session started without lasso-chat's HTTP entry is typed nothing", async () => {
+  const calls: string[] = []
+  const at = (labels: Record<string, string>) =>
+    botPlace({
+      call: async <T>(method: string) => {
+        calls.push(method)
+        return {} as T
+      },
+      terminal: { ...terminal, labels },
+      folder: "/bots/x",
+      machine: null,
+      inject: async () => {
+        calls.push("inject")
+        return true
+      },
+    })
+  const old = at({ "lasso.kind": "bot" })
+  expect(old.hears).toBe(false)
+  expect(await old.send("[chat x] hi", { id: 1 })).toBe(false)
+  expect(calls).toEqual([])
+  const now = at({ [chatLabel]: chatByLines })
+  expect(now.hears).toBe(true)
+  expect(await now.send("[chat x] hi", { id: 1 })).toBe(true)
 })
 
 describe("a watch's command", () => {
