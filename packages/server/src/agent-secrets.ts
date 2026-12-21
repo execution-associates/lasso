@@ -17,6 +17,11 @@
 // tap replaces every value with ⟨secret NAME⟩ in what a session sends its
 // model, and read_secret answers ⟨secret NAME⟩ unless asked to reveal it.
 // Every value served is written to `secret_reads` with who asked.
+//
+// Linked vaults (secret-links.ts) add the secrets a vault holds, served as
+// these are: a linked one is changed and removed in its vault, and a name
+// lasso keeps itself wins over a linked one. Their logins are read with
+// `login`, a password masked by the tap once it was served.
 import type { Db } from "@lasso/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import { envNameRule } from "./fnox.ts"
@@ -30,6 +35,7 @@ import {
   writeSecret,
   type OnePasswordItem,
 } from "./secrets.ts"
+import type { LinkedEntry, SecretLinks } from "./secret-links.ts"
 
 export class AgentSecretError extends Error {
   constructor(
@@ -49,6 +55,8 @@ export interface AgentSecretEntry {
   /** A host the tap sends it to, as a header, on every request a session makes there. */
   readonly send?: SendRule
   readonly updatedAt: string
+  /** Served from a linked vault (secret-links.ts): changed and removed there. */
+  readonly linked?: { readonly link: string; readonly vault: string; readonly item: string }
 }
 
 /** Where the tap sends a secret: one host, one header, `{secret}` where it goes. */
@@ -146,6 +154,10 @@ const lockKept = (db: Db) =>
   db.get("SELECT pg_advisory_xact_lock(hashtextextended('agent_secrets', 0))")
 
 export class AgentSecrets {
+  /** Linked vaults, when lasso has any provider (`useLinks`). */
+  private links: SecretLinks | undefined
+  /** Login passwords served, for the tap to mask: `login:<title>` → value. */
+  private readonly servedLogins = new Map<string, string>()
   /** 1Password's answers, by reference. */
   private readonly cache = new Map<string, { readonly value: string; readonly at: number }>()
   private readonly reading = new Map<string, Promise<Read>>()
@@ -166,8 +178,61 @@ export class AgentSecrets {
     ) => Promise<OnePasswordItem> = readOnePasswordItem,
   ) {}
 
-  async list(): Promise<ReadonlyArray<AgentSecretView>> {
+  /** Serve linked vaults' secrets too. */
+  useLinks(links: SecretLinks): void {
+    this.links = links
+  }
+
+  linked(): SecretLinks | undefined {
+    return this.links
+  }
+
+  /** The linked secrets lasso serves: not those a name lasso keeps itself hides. */
+  private async linkedEntries(
+    kept: ReadonlyArray<AgentSecretEntry>,
+  ): Promise<ReadonlyArray<LinkedEntry>> {
+    if (!this.links) return []
+    const own = new Set(kept.map((one) => one.name))
+    return (await this.links.entries()).map((entry) =>
+      entry.problem === undefined && own.has(entry.name)
+        ? { ...entry, problem: `lasso keeps its own ${entry.name}, which is served instead` }
+        : entry,
+    )
+  }
+
+  private async linkedOne(name: string): Promise<LinkedEntry | undefined> {
     const { entries } = await readKept(this.db)
+    if (entries.some((one) => one.name === name)) return undefined
+    return (await this.linkedEntries(entries)).find(
+      (one) => one.name === name && one.problem === undefined,
+    )
+  }
+
+  private async linkedAsEntries(
+    kept: ReadonlyArray<AgentSecretEntry>,
+    withProblems: boolean,
+  ): Promise<Array<AgentSecretEntry & { problem?: string }>> {
+    if (!this.links) return []
+    const synced = new Map((await this.links.list()).map((one) => [one.id, one]))
+    return (await this.linkedEntries(kept))
+      .filter((one) => withProblems || one.problem === undefined)
+      .map((one) => {
+        const link = synced.get(one.link)
+        return {
+          name: one.name,
+          ...(one.note === undefined ? {} : { note: one.note }),
+          onePassword: one.reference,
+          ...(one.send === undefined ? {} : { send: one.send }),
+          updatedAt: link?.syncedAt ?? new Date(0).toISOString(),
+          linked: { link: one.link, vault: link?.vaultName ?? one.vault, item: one.itemTitle },
+          ...(one.problem === undefined ? {} : { problem: one.problem }),
+        }
+      })
+  }
+
+  async list(): Promise<ReadonlyArray<AgentSecretView>> {
+    const { entries: own } = await readKept(this.db)
+    const entries = [...own, ...(await this.linkedAsEntries(own, true))]
     const reads = await this.db.all<{ name: string; served: number; at: number; reader: string }>(
       `SELECT name, count(*)::int AS served, max(at) AS at,
          (array_agg(reader ORDER BY at DESC, seq DESC))[1] AS reader
@@ -176,7 +241,12 @@ export class AgentSecrets {
     const byName = new Map(reads.map((one) => [one.name, one]))
     return entries.map((entry) => {
       const read = byName.get(entry.name)
-      const problem = entry.onePassword ? this.problems.get(entry.onePassword) : undefined
+      const problem =
+        "problem" in entry && typeof entry.problem === "string"
+          ? entry.problem
+          : entry.onePassword
+            ? this.problems.get(entry.onePassword)
+            : undefined
       return {
         ...entry,
         served: read?.served ?? 0,
@@ -223,6 +293,8 @@ export class AgentSecrets {
       }
       const { entries } = await readKept(this.db)
       const current = entries.find((one) => one.name === name)
+      const linked = current ? undefined : await this.linkedOne(name)
+      if (linked) return this.setLinked(linked, change, entries)
       // Kept as typed but for the ends: a pasted newline is not the key's own.
       const given = (change.value ?? "").replace(/^\s+|\s+$/g, "")
       const isReference = given.startsWith("op://")
@@ -235,19 +307,7 @@ export class AgentSecrets {
       const keptBefore = current !== undefined && current.onePassword === undefined
       const note = change.note === undefined ? current?.note : change.note.trim() || undefined
       const send = change.send === undefined ? current?.send : sendRule(change.send)
-      if (send) {
-        const clash = entries.find(
-          (one) =>
-            one.name !== name &&
-            one.send?.host === send.host &&
-            one.send.header.toLowerCase() === send.header.toLowerCase(),
-        )
-        if (clash) {
-          throw new AgentSecretError(
-            `${clash.name} is already sent to ${send.host} as ${send.header}`,
-          )
-        }
-      }
+      if (send) await this.refuseClash(name, send, entries)
       const entry: AgentSecretEntry = {
         name,
         ...(note === undefined ? {} : { note }),
@@ -267,7 +327,73 @@ export class AgentSecrets {
     })
   }
 
-  remove(name: string): Promise<void> {
+  /** No two secrets are sent to one host as one header. */
+  private async refuseClash(
+    name: string,
+    send: SendRule,
+    kept: ReadonlyArray<AgentSecretEntry>,
+  ): Promise<void> {
+    const every = [...kept, ...(await this.linkedAsEntries(kept, false))]
+    const clash = every.find(
+      (one) =>
+        one.name !== name &&
+        one.send?.host === send.host &&
+        one.send.header.toLowerCase() === send.header.toLowerCase(),
+    )
+    if (clash) {
+      throw new AgentSecretError(`${clash.name} is already sent to ${send.host} as ${send.header}`)
+    }
+  }
+
+  /** A linked secret changed: its value in its vault, its note and send rule in lasso. */
+  private async setLinked(
+    linked: LinkedEntry,
+    change: SecretChange,
+    kept: ReadonlyArray<AgentSecretEntry>,
+  ): Promise<AgentSecretEntry> {
+    const given = (change.value ?? "").replace(/^\s+|\s+$/g, "")
+    if (given.startsWith("op://")) {
+      throw new AgentSecretError(
+        `${linked.name} is served from ${linked.itemTitle}; it cannot be pointed at another reference`,
+      )
+    }
+    const note = change.note === undefined ? linked.note : change.note.trim() || undefined
+    const send = change.send === undefined ? linked.send : sendRule(change.send)
+    if (send) await this.refuseClash(linked.name, send, kept)
+    const links = this.links!
+    if (given !== "") {
+      try {
+        await links.setValue(linked, given)
+      } catch (error) {
+        throw new AgentSecretError(error instanceof Error ? error.message : String(error), 502)
+      }
+    }
+    await links.setMeta(linked.name, {
+      ...(note === undefined ? {} : { note }),
+      ...(send ? { send } : {}),
+    })
+    return {
+      name: linked.name,
+      ...(note === undefined ? {} : { note }),
+      onePassword: linked.reference,
+      ...(send ? { send } : {}),
+      updatedAt: new Date(this.now()).toISOString(),
+      linked: { link: linked.link, vault: linked.vault, item: linked.itemTitle },
+    }
+  }
+
+  async remove(name: string): Promise<void> {
+    const linked = await this.linkedOne(name)
+    if (linked) {
+      // Deleted in its vault: removing a linked secret in lasso is removing it there.
+      try {
+        await this.links!.deleteField(linked)
+      } catch (error) {
+        throw new AgentSecretError(error instanceof Error ? error.message : String(error), 502)
+      }
+      await this.db.run("DELETE FROM secret_reads WHERE name = ?", name)
+      return
+    }
     return this.db.tx(async () => {
       await lockKept(this.db)
       const { entries } = await readKept(this.db)
@@ -283,14 +409,109 @@ export class AgentSecrets {
     })
   }
 
-  /** Every secret as kept, send rules included: never a value. */
+  /** Every secret served, linked ones included, send rules included: never a value. */
   async entries(): Promise<ReadonlyArray<AgentSecretEntry>> {
-    return (await readKept(this.db)).entries
+    const { entries } = await readKept(this.db)
+    return [...entries, ...(await this.linkedAsEntries(entries, false))]
   }
 
-  /** Changes with every save, here or in another lasso on this database. */
+  /** Changes with every save, here or in another lasso on this database, and every sync that changed a vault. */
   async revision(): Promise<string> {
-    return (await readKept(this.db)).revision
+    const kept = (await readKept(this.db)).revision
+    const linked = this.links ? await this.links.revision() : ""
+    return `${kept}:${linked}:${this.servedLogins.size}`
+  }
+
+  /** Values the tap masks beyond the secrets: the login passwords served. */
+  extraMasks(): ReadonlyArray<{ name: string; value: string }> {
+    return [...this.servedLogins].map(([name, value]) => ({ name, value }))
+  }
+
+  /**
+   * One login a linked vault serves, for `by`. The password only when
+   * `reveal`; the one-time code when `otp` (computed by lasso, never read).
+   */
+  async login(
+    link: string,
+    item: string,
+    options: { reveal?: boolean; otp?: boolean; by?: string },
+  ): Promise<{
+    username?: string
+    password?: string
+    otp?: { code: string; secondsLeft: number }
+  }> {
+    if (!this.links) throw new AgentSecretError("lasso links no vault", 404)
+    const login = (await this.links.logins()).find((one) => one.link === link && one.id === item)
+    if (!login) throw new AgentSecretError(`no login ${item}`, 404)
+    let got
+    try {
+      got = await this.links.login(link, item)
+    } catch (error) {
+      throw new AgentSecretError(error instanceof Error ? error.message : String(error), 502)
+    }
+    const name = `login:${login.title}`
+    if (options.reveal || options.otp) {
+      await this.db.run(
+        "INSERT INTO secret_reads (name, reader, at) VALUES (?, ?, ?)",
+        name,
+        (options.by ?? "lasso").slice(0, 200),
+        this.now(),
+      )
+    }
+    if (options.reveal && got.password !== undefined && !this.servedLogins.has(name)) {
+      this.servedLogins.set(name, got.password)
+    }
+    return {
+      ...(got.username === undefined ? {} : { username: got.username }),
+      ...(got.password === undefined
+        ? {}
+        : { password: options.reveal ? got.password : `⟨secret ${name}⟩` }),
+      ...(options.otp && got.otp ? { otp: got.otp } : {}),
+    }
+  }
+
+  /**
+   * Drops the references lasso keeps that a keys link now serves under the
+   * same name (a one-time import becoming a link): what reads them reads the
+   * same value, from the link. Answers the names it dropped.
+   */
+  async adoptLinked(): Promise<ReadonlyArray<string>> {
+    if (!this.links) return []
+    const linked = (await this.links.entries()).filter((one) => one.problem === undefined)
+    if (linked.length === 0) return []
+    return this.db.tx(async () => {
+      await lockKept(this.db)
+      const { entries } = await readKept(this.db)
+      const views = await this.links!.list()
+      const byName = new Map(linked.map((one) => [one.name, one]))
+      const dropped: string[] = []
+      const keep = entries.filter((entry) => {
+        const link = byName.get(entry.name)
+        if (!link || !entry.onePassword) return true
+        const parts = /^op:\/\/([^/]+)\/([^/]+)\/([^?]+)$/.exec(entry.onePassword)
+        const view = views.find((one) => one.id === link.link)
+        if (!parts || !view) return true
+        const [, vault, item, field] = parts as unknown as [string, string, string, string]
+        const sameVault = vault === view.vault || vault === view.vaultName
+        const sameField =
+          field === link.field || field === entry.name.slice((view.prefix ?? "").length)
+        if (!sameVault || item !== link.item || !sameField) return true
+        dropped.push(entry.name)
+        return false
+      })
+      if (dropped.length === 0) return []
+      for (const name of dropped) {
+        const entry = entries.find((one) => one.name === name)!
+        if (entry.note !== undefined || entry.send !== undefined) {
+          await this.links!.setMeta(name, {
+            ...(entry.note === undefined ? {} : { note: entry.note }),
+            ...(entry.send === undefined ? {} : { send: entry.send }),
+          })
+        }
+      }
+      await writeKept(this.db, keep)
+      return dropped
+    })
   }
 
   /**
@@ -307,6 +528,7 @@ export class AgentSecrets {
     const values: Record<string, string> = {}
     const missing: Record<string, string> = {}
     const { entries } = await readKept(this.db)
+    const linked = await this.linkedEntries(entries)
     const wanted = new Set(names)
     // A fresh read asks for each reference itself, past every cache.
     if (!fresh) {
@@ -319,11 +541,16 @@ export class AgentSecrets {
     await Promise.all(
       [...new Set(names)].map(async (name) => {
         const entry = entries.find((one) => one.name === name)
-        const got: Read = !entry
-          ? { problem: `no secret ${name}` }
-          : entry.onePassword
-            ? await this.fromOnePassword(entry.onePassword, fresh)
-            : await this.kept(name)
+        const link = entry
+          ? undefined
+          : linked.find((one) => one.name === name && one.problem === undefined)
+        const got: Read = link
+          ? await this.fromLink(link, fresh)
+          : !entry
+            ? { problem: `no secret ${name}` }
+            : entry.onePassword
+              ? await this.fromOnePassword(entry.onePassword, fresh)
+              : await this.kept(name)
         if ("problem" in got) {
           missing[name] = got.problem
           return
@@ -343,6 +570,20 @@ export class AgentSecrets {
     }
     await this.db.run("DELETE FROM secret_reads WHERE at < ?", at - readsKeptMs)
     return { values, missing }
+  }
+
+  private async fromLink(entry: LinkedEntry, fresh: boolean): Promise<Read> {
+    try {
+      return { value: await this.links!.value(entry, fresh) }
+    } catch (error) {
+      if (fresh) {
+        // As for a reference: the value read before, when the vault cannot answer now.
+        try {
+          return { value: await this.links!.value(entry, false) }
+        } catch {}
+      }
+      return { problem: error instanceof Error ? error.message : "the vault could not give it" }
+    }
   }
 
   private async kept(name: string): Promise<Read> {
@@ -371,6 +612,12 @@ export class AgentSecrets {
     for (const reference of new Set(references)) {
       const hit = this.cache.get(reference)
       if (hit && this.now() - hit.at < this.ttlMs) continue
+      // A linked vault read it already: fromOnePassword serves it from there.
+      if (
+        this.links &&
+        (await this.links.referenceValue(reference).catch(() => undefined)) !== undefined
+      )
+        continue
       const parts = /^op:\/\/([^/]+)\/([^/]+)\/([^?]+)$/.exec(reference)
       if (!parts) continue
       const [, vault, item, path] = parts as unknown as [string, string, string, string]
@@ -468,6 +715,11 @@ export class AgentSecrets {
   private async fromOnePassword(reference: string, fresh: boolean): Promise<Read> {
     const hit = this.cache.get(reference)
     if (!fresh && hit && this.now() - hit.at < this.ttlMs) return { value: hit.value }
+    // A linked vault already read it: no call to 1Password at all.
+    if (!fresh && this.links) {
+      const linked = await this.links.referenceValue(reference).catch(() => undefined)
+      if (linked !== undefined) return { value: linked }
+    }
     let pending = this.reading.get(reference)
     if (!pending) {
       pending = this.resolve(reference)
