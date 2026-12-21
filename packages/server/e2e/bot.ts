@@ -427,6 +427,24 @@ export async function run(s: System) {
   )
   expect(await reports("Job say-hello: Say hello.")).toHaveLength(1)
 
+  // An edit here to what it fires is put back, on the same job, with no second one made.
+  await s.tool("update_job", {
+    job: "echo.tide-check",
+    code: 'import { job } from "lasso/jobs"\nexport default job({ run: (ctx) => ctx.botJob("j_someone_else") })\n',
+  })
+  await s.until(
+    async () => {
+      const { job } = await s.tool<{ job: { spec: { code: string } } }>("get_job", {
+        job: "echo.tide-check",
+      })
+      return job.spec.code.includes(`ctx.botJob("${tideCheck.id}")`)
+    },
+    "the edited job's script put back",
+    30_000,
+  )
+  const { jobs: echoJobs } = await s.tool<{ jobs: Array<{ name: string }> }>("list_jobs", {})
+  expect(echoJobs.filter((one) => one.name.startsWith("echo.tide-check"))).toHaveLength(1)
+
   // The bot's job removed, its job here goes too.
   await s.tool("chat_job_delete", { job: tideCheck.id })
   await s.until(

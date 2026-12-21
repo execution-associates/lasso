@@ -309,7 +309,8 @@ export class Jobs {
   runEnded: RunWatcher | undefined
   private readonly offlineMs: number
   private readonly graceMs: number
-  private readonly onceGraceMs: number
+  /** How long a one-off waits for its bot's channel, or its watch's last run. */
+  readonly onceGraceMs: number
 
   constructor(
     private readonly store: Store,

@@ -72,19 +72,21 @@ const versionOf = (row: LassoJobRow) => `${row.updated_at}${spent(row) ? " spent
 const sameSchedule = (a: unknown, b: ScheduleConfig) => JSON.stringify(a) === JSON.stringify(b)
 
 /** What the job here of `row` is to be. */
-function wanted(row: LassoJobRow, now: number) {
+function wanted(row: LassoJobRow, now: number, onceGraceMs: number) {
   const done = spent(row)
   return {
     enabled: row.enabled === 1 && !done,
-    // A one-off whose time has gone by has nothing left to schedule: Chat fires it within its grace.
-    schedule: done || (row.once_at !== null && row.once_at <= now) ? undefined : scheduleOf(row),
+    // A one-off whose time went by a minute ago, unfired, has nothing left to
+    // schedule (a trigger can't be set in the past): Chat fires it within its grace.
+    schedule:
+      done || (row.once_at !== null && row.once_at <= now - 60_000) ? undefined : scheduleOf(row),
     spec: {
       code: botJobCode(row),
       settings: {
         one_at_a_time: true,
         // A one-off may wait an hour for its bot's channel.
         timeout_seconds:
-          (row.once_at !== null ? 3600 : 0) +
+          (row.once_at !== null ? Math.ceil(onceGraceMs / 1000) : 0) +
           (row.command === null ? 300 : row.timeout_seconds + 300),
       },
     },
@@ -100,7 +102,7 @@ export class BotJobs {
     private readonly runner: Pick<JobRunner, "build">,
     private readonly chat: Pick<
       ChatJobs,
-      "forLasso" | "linkLasso" | "fireForLasso" | "lassoRunState" | "update"
+      "forLasso" | "linkLasso" | "fireForLasso" | "lassoRunState" | "update" | "onceGraceMs"
     >,
     private readonly log: (line: string) => void = console.log,
     private readonly now: () => number = Date.now,
@@ -150,8 +152,7 @@ export class BotJobs {
             // Its job here was deleted: the bot's job is Chat's own until a new one is made.
             await this.chat.linkLasso(row.id, null, null)
           }
-          if (job && botJobOf(job) !== row.id) job = undefined
-          const want = wanted(row, now)
+          const want = wanted(row, now, this.chat.onceGraceMs)
           if (job) {
             kept.add(job.id)
             const same = row.lasso_synced === versionOf(row)
@@ -163,8 +164,14 @@ export class BotJobs {
             if (same && fits && job.enabled === want.enabled) continue
             if (same && fits && !spent(row)) {
               // Turned on or off here: the bot's job follows, and its change comes back here.
-              await this.chat.update(row.bot_id, row.id, { enabled: job.enabled })
-              continue
+              // One the bot's job won't take is put back to the bot's job's.
+              const took = await this.chat
+                .update(row.bot_id, row.id, { enabled: job.enabled })
+                .then(
+                  () => true,
+                  () => false,
+                )
+              if (took) continue
             }
           }
           kept.add(await this.copy(row, job, want))
