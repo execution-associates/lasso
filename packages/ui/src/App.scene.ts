@@ -111,7 +111,7 @@ const scene = (
         LoadAsks,
         asks === undefined
           ? AppMessage.LostAsks({ absent: true })
-          : AppMessage.LoadedAsks({ asks, now: 0 }),
+          : AppMessage.LoadedAsks({ rev: 0, asks, now: 0 }),
       )
       .resolve(LoadBots, AppMessage.LoadedBots({ bots }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))

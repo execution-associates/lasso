@@ -14,6 +14,7 @@ import {
   botParentKey,
   botOwnerOf,
   botParentOf,
+  isNestingAgent,
   nestDepth,
   nestHostOf,
   nestLimit,
@@ -356,7 +357,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }
     // A split's agent is the one it hangs from.
     const agent = parentOf(found) !== undefined && !workingFor(found) ? splitAgent(found) : found
-    if (!agent?.live || terminalKind(agent) !== "agent") return undefined
+    if (!agent?.live || !isNestingAgent(agent)) return undefined
     if (nestDepth(fleet().terminals, agent) < nestLimit) return agent.address
     const bot = botParentOf(agent)
     if (bot !== undefined) return bots.names().includes(bot) ? botParentKey(bot) : undefined
@@ -446,12 +447,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   let moving: Promise<unknown> = Promise.resolve()
   /** move_agent: an agent's parent changed, once its checks pass on the fleet as it is. */
   const moveAgent = async (agent: string, parent: string | null) => {
-    // One lasso started is an agent from the first moment, before its program shows.
-    const isAgent = (one: Terminal) =>
-      one.labels["lasso.kind"] === "agent" || terminalKind(one) === "agent"
     const found = find(agent)
     if (!found?.live) throw new ActionError("no such agent", 404)
-    if (!isAgent(found)) {
+    if (!isNestingAgent(found)) {
       throw new ActionError(
         "only an agent moves: a bot is always at the top, a shell with its agent",
       )
@@ -495,7 +493,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       return put(botParentKey(bot), "")
     }
     if (!host?.live) throw new ActionError("no such agent or bot to move it under", 404)
-    if (!isAgent(host) || (host.parent && !workingFor(host))) {
+    if (!isNestingAgent(host) || (host.parent && !workingFor(host))) {
       throw new ActionError("an agent nests only under an agent or a bot")
     }
     // Never under itself or under one of its own.
@@ -530,7 +528,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ? String(host?.createdMs) === started
         : (host?.createdMs ?? Infinity) <= since
     const { "lasso.parent": _gone, [parentMsLabel]: _since, ...rest } = labels
-    if (!host?.live || terminalKind(host) !== "agent" || !same) return rest
+    if (!host?.live || !isNestingAgent(host) || !same) return rest
     if (nestDepth(fleet().terminals, host) < nestLimit) return labels
     // Its parent moved to the deepest level while it was away: it goes under that one's parent.
     const key = nestUnder(host)

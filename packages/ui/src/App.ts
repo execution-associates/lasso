@@ -1461,7 +1461,7 @@ export const App = Html.component({
     const initial = onChanges?.next ?? plain
     const start = $.set(initial)
       .run(LoadSeen.make({ marks: 0 }))
-      .run(LoadAsks.make())
+      .run(LoadAsks.make({ rev: initial.world.askRev }))
       .run(LoadBots.make())
       .run(LoadParked.make())
       .run(LoadProjects.make())
@@ -1569,6 +1569,7 @@ export const App = Html.component({
     })
     /** The world's asks once lasso learns of `ask`: held while open, kept for Done once settled. */
     const asksWith = (ask: Ask, now: number): Partial<World> => ({
+      askRev: world.askRev + 1,
       asks: withAsk(world.asks, ask, now),
       closedAsks: withClosedAsk(world.closedAsks, ask),
     })
@@ -2228,11 +2229,12 @@ export const App = Html.component({
         )
       case "ChangedVisibility": {
         if (!message.visible || model.visible) return $.set({ ...model, visible: message.visible })
-        const back = $.set({ ...model, visible: true })
+        const rev = world.askRev + 1
+        const back = $.set({ ...withWorld({ askRev: rev }), visible: true })
           .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
           .run(LoadBots.make())
           .run(LoadParked.make())
-        return world.chat === "absent" ? back : back.run(LoadAsks.make())
+        return world.chat === "absent" ? back : back.run(LoadAsks.make({ rev }))
       }
       case "ToggledRail": {
         const step = $.set({ ...model, railOpen: !model.railOpen })
@@ -3049,11 +3051,12 @@ export const App = Html.component({
       case "LostFleet":
         return $.set(withWorld({ connected: false }))
       case "TickedReads": {
-        const reads = $.set(model)
+        const rev = world.askRev + 1
+        const reads = $.set(withWorld({ askRev: rev }))
           .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
           .run(LoadBots.make())
           .run(LoadParked.make())
-        const asks = world.chat === "absent" ? reads : reads.run(LoadAsks.make())
+        const asks = world.chat === "absent" ? reads : reads.run(LoadAsks.make({ rev }))
         const usage = world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
         // Asked even with none set up, so one set up on another device shows here too; the
         // server reads the calendar at most once a minute, and answers none at once.
@@ -3135,6 +3138,7 @@ export const App = Html.component({
       case "LostUsage":
         return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
       case "LoadedAsks": {
+        if (message.rev !== world.askRev) return model
         const read = openedAsk(
           withWorld({
             chat: "present",
@@ -3159,8 +3163,10 @@ export const App = Html.component({
           ? $.set(openedAsk(withWorld({ chat: "absent", asks: [] })))
           : model
       // A stream that opened again may have missed an ask.
-      case "OpenedChatStream":
-        return $.run(LoadAsks.make())
+      case "OpenedChatStream": {
+        const rev = world.askRev + 1
+        return $.set(withWorld({ askRev: rev })).run(LoadAsks.make({ rev }))
+      }
       case "ChangedAsk": {
         const next = withWorld(asksWith(message.ask, message.now))
         return arrive(next, freshAsks(world.asks, next.world.asks))
@@ -4607,7 +4613,7 @@ export const App = Html.component({
         )
         const keys = message.asks.map((one) => `ask:${one.id}`)
         const none = Object.fromEntries(keys.map((key) => [key, [] as ReadonlyArray<never>]))
-        let next = world
+        let next = { ...world, askRev: world.askRev + 1 }
         for (const ask of message.asks) {
           next = {
             ...next,

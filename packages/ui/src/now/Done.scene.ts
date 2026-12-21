@@ -75,7 +75,7 @@ const scene = () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route: nowRoute, now })
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
-      .resolve(LoadAsks, AppMessage.LoadedAsks({ asks: [], closed, now }))
+      .resolve(LoadAsks, AppMessage.LoadedAsks({ rev: 0, asks: [], closed, now }))
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(
         LoadParked,

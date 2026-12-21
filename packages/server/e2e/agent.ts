@@ -8,12 +8,8 @@ import { askEvent, askEvents, chooseMenu, installCli, type System } from "./syst
 export async function run(s: System) {
   await installCli(s.home, "agent")
   const { page, base } = s
-  const shown = (text: string, timeout?: number) =>
-    page.waitForFunction(
-      (needle) => document.body.innerText.includes(needle),
-      timeout ? { timeout } : {},
-      text,
-    )
+  const shown = (text: string) =>
+    page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
   async function press(selector: string) {
     await page.waitForSelector(selector, { visible: true })
     await page.focus(selector)
@@ -52,12 +48,18 @@ export async function run(s: System) {
 
   await page.goto(`${base}/agents`)
   await press('button[aria-label="New agent"]')
-  await press('xpath///button[contains(@class,"creator-kind") and contains(.,"Scratch")]')
+  // The dialog focuses the prompt as its defaults arrive. A separate focus
+  // and Enter can send Enter to the prompt instead of selecting Scratch.
+  const create = 'form[aria-label="New agent"] button[type="submit"]:not([disabled])'
+  await page.waitForSelector(create, { visible: true })
+  await page.click('xpath///button[contains(@class,"creator-kind") and contains(.,"Scratch")]')
+  await page.waitForSelector(
+    'xpath///button[contains(@class,"creator-kind-on") and contains(.,"Scratch")]',
+  )
   await page.type('textarea[aria-label="Prompt (optional)"]', "Survey the harbor")
-  await press('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
-  // The agent's first answer waits on a cold program start in a new terminal,
-  // a second alone but far longer when verify runs every job at once.
-  await shown("Echo Survey the harbor", 60_000)
+  await page.click(create)
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  await shown("Echo Survey the harbor")
   const address = new URL(page.url()).pathname.split("/")[2]!
   assert.match(address, /^t[0-9a-z]+$/)
   await send("Report the weather")

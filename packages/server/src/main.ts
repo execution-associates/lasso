@@ -19,6 +19,7 @@ import {
   botParentOf,
   parentMsLabel,
   inboxItems,
+  isNestingAgent,
   kindLabel,
   lassoAnswersTrust,
   terminalKind,
@@ -1902,7 +1903,7 @@ fleet.watch((current) => {
       since !== undefined && since !== ""
         ? String(host?.createdMs) === since
         : !sameClock || (host?.createdMs ?? Infinity) <= terminal.createdMs
-    if (host && terminalKind(host) === "agent" && same) continue
+    if (host && isNestingAgent(host) && same) continue
     const key = `${terminal.address} ${parent}`
     const tries = unparentTries.get(key) ?? 0
     if (tries >= 3) continue

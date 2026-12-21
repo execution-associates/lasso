@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
-import { mkdir } from "node:fs/promises"
+import { mkdir, rename, writeFile } from "node:fs/promises"
 import { chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
@@ -65,12 +65,28 @@ export async function run(s: System) {
   // two levels deep in the sidebar, and back to the top.
   await installCli(s.home, "agent")
   type Started = { address: string }
-  type Listed = { address: string; parent: string | null; parent_bot: string | null }
+  type Listed = {
+    address: string
+    parent: string | null
+    parent_bot: string | null
+    program: string
+  }
+  const listed = async (address: string) =>
+    (await s.tool<Listed[]>("list_agents", {})).find((one) => one.address === address)
+  // Hold the first launch in dash until the move has reached the fleet. The
+  // watcher must not detach its children before Claude reaches the foreground.
+  const cli = `${s.home}/bin/claude`
+  await rename(cli, `${cli}-real`)
+  await writeFile(cli, `#!/bin/sh\nexec dash -c 'read -r line; exec "$0" "$@"' "$0" "$@"\n`, {
+    mode: 0o755,
+  })
   const survey = await s.tool<Started>("create_agent", {
     scratch: true,
     title: "Reef survey",
     prompt: "Chart the reef",
   })
+  await s.until(async () => (await listed(survey.address))?.program === "dash", "survey launcher")
+  await rename(`${cli}-real`, cli)
   const samples = await s.tool<Started>("create_agent", {
     scratch: true,
     title: "Reef samples",
@@ -85,8 +101,8 @@ export async function run(s: System) {
   })
   await s.tool("move_agent", { agent: survey.address, parent: "ada" })
   await s.tool("move_agent", { agent: samples.address, parent: survey.address })
-  const listed = async (address: string) =>
-    (await s.tool<Listed[]>("list_agents", {})).find((one) => one.address === address)
+  await Bun.$`hc keys ${survey.address} Enter`.env(s.env).quiet()
+  await s.until(async () => (await listed(survey.address))?.program === "claude", "survey started")
   expect(await listed(survey.address)).toMatchObject({ parent: "bot:ada", parent_bot: "ada" })
   expect(await listed(samples.address)).toMatchObject({ parent: survey.address })
   await page.reload()
@@ -107,7 +123,9 @@ export async function run(s: System) {
   // under a top-level agent. Lasso's watcher, which takes a parent started after
   // its child for a reused address, keeps this one (lasso.parentMs).
   await s.tool("move_agent", { agent: survey.address, parent: tide.address })
-  await page.waitForSelector('.row-grandchild a[title="Reef samples"]')
+  await page.waitForSelector(
+    'li.row:has(a[title="Tide log"]) + .row-child:has(a[title="Reef survey"]) + .row-grandchild a[title="Reef samples"]',
+  )
   const nested = await page.$$eval("li.row", (items) =>
     items
       .map((item) => item.querySelector("a[title]")?.getAttribute("title"))
@@ -115,7 +133,6 @@ export async function run(s: System) {
       .slice(0, 3),
   )
   assert.deepEqual(nested, ["Tide log", "Reef survey", "Reef samples"])
-  await Bun.sleep(1500)
   expect(await listed(survey.address)).toMatchObject({ parent: tide.address })
   expect(await listed(samples.address)).toMatchObject({ parent: survey.address })
   await s.tool("move_agent", { agent: samples.address, parent: null })

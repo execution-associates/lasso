@@ -63,7 +63,7 @@ const scene = (asks = examples, route = nowRoute) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route, now: 0 })
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
-      .resolve(LoadAsks, AppMessage.LoadedAsks({ asks, now: 0 }))
+      .resolve(LoadAsks, AppMessage.LoadedAsks({ rev: 0, asks, now: 0 }))
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
