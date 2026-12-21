@@ -67,7 +67,7 @@ export const lassoBinary = resolve(root, ".dev/e2e/bin/lasso")
 
 /** Builds lasso's binary as a release does: one program, every command in it. */
 export const buildLasso = () =>
-  Bun.$`scripts/compile-server.sh ${lassoBinary}`
+  Bun.$`bun scripts/compile-server.ts ${lassoBinary}`
     .cwd(root)
     .quiet()
     .then(() => undefined)
