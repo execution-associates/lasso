@@ -1,11 +1,12 @@
 import type { GatewayServer } from "@lasso/protocol"
-import type { Upstream } from "./client.ts"
+import { discovery, eventError, eventParams, type EventFrame, type Upstream } from "./client.ts"
 import {
   type Fields,
   type Progress,
   identity,
   legacy,
   maxResponseBytes,
+  modernParams,
   object,
   prefix,
   RpcError,
@@ -88,6 +89,8 @@ export function remoteLaunch(
 }
 
 interface Pending {
+  readonly events: boolean
+  readonly frame?: ((method: string, params: Fields, bytes: number) => void) | undefined
   readonly resolve: (value: Fields) => void
   readonly reject: (error: unknown) => void
   readonly progress?: Progress | undefined
@@ -98,6 +101,8 @@ interface Pending {
 /** One running server process and its JSON-RPC session. */
 class Running {
   info: Fields = {}
+  modern = false
+  events = false
   dead = false
   private nextId = 1
   private pending = new Map<number, Pending>()
@@ -123,7 +128,7 @@ class Running {
   redact(text: string) {
     for (const [name, value] of this.secrets)
       if (value.length >= 4) text = text.replaceAll(value, `⟨secret ${name}⟩`)
-    return text.slice(0, 300)
+    return text.replaceAll(/whsec_[A-Za-z0-9+/=]+/g, "⟨secret⟩").slice(0, 300)
   }
   write(message: Fields) {
     if (this.dead) return
@@ -146,21 +151,27 @@ class Running {
   private async read() {
     const decoder = new TextDecoder()
     let buffer = ""
+    let bytes = 0
     try {
       for await (const chunk of this.proc.stdout) {
-        buffer += decoder.decode(chunk, { stream: true })
-        for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
-          const line = buffer.slice(0, end).trim()
-          buffer = buffer.slice(end + 1)
-          if (line) this.handle(line)
+        for (let start = 0; start < chunk.length;) {
+          const end = chunk.indexOf(10, start)
+          const next = end < 0 ? chunk.length : end
+          bytes += next - start
+          if (bytes > maxResponseBytes) throw new Error("Upstream response too large")
+          buffer += decoder.decode(chunk.subarray(start, next), { stream: end < 0 })
+          if (end < 0) break
+          if (buffer.trim()) this.handle(buffer, bytes)
+          start = end + 1
+          buffer = ""
+          bytes = 0
         }
-        if (buffer.length > maxResponseBytes) throw new Error("Upstream response too large")
       }
     } catch {}
     // Nothing more can be answered: a process that closed stdout but lives on would hang every call.
     this.stop()
   }
-  private handle(line: string) {
+  private handle(line: string, bytes: number) {
     let msg: Fields
     try {
       msg = object(JSON.parse(line))
@@ -179,7 +190,12 @@ class Running {
                 error: { code: -32601, message: "Unsupported request" },
               },
         )
-      else if (msg.method.endsWith("/list_changed")) this.changed()
+      else if (msg.method.startsWith("notifications/events/")) {
+        const params = object(msg.params)
+        const id = object(params._meta)[prefix + "subscriptionId"]
+        if (typeof id === "number" && msg.jsonrpc === "2.0")
+          this.pending.get(id)?.frame?.(msg.method, params, bytes)
+      } else if (msg.method.endsWith("/list_changed")) this.changed()
       else if (msg.method === "notifications/progress") {
         // Each request has a token of its own here, as callers' tokens can collide.
         const token = object(msg.params).progressToken
@@ -193,8 +209,9 @@ class Running {
     const p = this.pending.get(msg.id)
     if (!p) return
     this.settle(msg.id)
-    if (line.length > p.limit) p.reject(new Error("Upstream response too large"))
-    else if (msg.error) p.reject(this.upstreamError(msg.error))
+    if (bytes > p.limit) p.reject(new Error("Upstream response too large"))
+    else if (msg.error) p.reject(p.events ? eventError(msg.error) : this.upstreamError(msg.error))
+    else if (p.frame) p.reject(new Error("Stream ended without termination"))
     else if (!msg.result || typeof msg.result !== "object") p.reject(new Error())
     else p.resolve(object(msg.result))
   }
@@ -211,9 +228,14 @@ class Running {
     signal: AbortSignal,
     progress?: Progress,
     limit = maxResponseBytes,
+    onFrame?: EventFrame,
   ): Promise<Fields> {
     if (this.dead) return Promise.reject(new Error("the server has exited"))
-    if (params._meta) {
+    if (signal.aborted) return Promise.reject(signal.reason)
+    const events = method.startsWith("events/")
+    if (events) params = eventParams(this.events, params)
+    if (this.modern || method === "server/discover") params = modernParams(params)
+    else if (params._meta) {
       // This session speaks a dated version: the stateless version's fields are not its own.
       const meta = { ...object(params._meta) }
       for (const key of ["protocolVersion", "clientInfo", "clientCapabilities"])
@@ -225,26 +247,65 @@ class Running {
     if (token !== undefined)
       params = { ...params, _meta: { ...object(params._meta), progressToken: `lasso-${id}` } }
     return new Promise<Fields>((resolve, reject) => {
-      const abort = () => {
-        if (!this.settle(id)) return
-        this.write({
-          jsonrpc: "2.0",
-          method: "notifications/cancelled",
-          params: { requestId: id, reason: "cancelled" },
-        })
-        reject(signal.reason ?? new Error("cancelled"))
+      // A slow consumer must not stall the shared stdout reader or buffer without bound.
+      let tail: Promise<void> | undefined
+      let queued = 0
+      let count = 0
+      let stopped = false
+      const cancel = (error: unknown) => {
+        if (stopped) return
+        stopped = true
+        done()
+        if (this.pending.has(id)) {
+          this.write({
+            jsonrpc: "2.0",
+            method: "notifications/cancelled",
+            params: { requestId: id, reason: "cancelled" },
+          })
+          this.settle(id)
+        }
+        if (tail) void tail.then(() => reject(error))
+        else reject(error)
       }
-      if (signal.aborted) return abort()
+      const abort = () => cancel(signal.reason)
       signal.addEventListener("abort", abort, { once: true })
       const done = () => signal.removeEventListener("abort", abort)
       this.pending.set(id, {
+        events,
+        frame: onFrame
+          ? (name, params, bytes) => {
+              queued += bytes
+              if (queued > limit || ++count > 1000) {
+                cancel(new Error("Upstream stream backlog exceeded"))
+                return
+              }
+              tail = (tail ?? Promise.resolve())
+                .then(async () => {
+                  if (stopped) return
+                  await onFrame(name, params)
+                  queued -= bytes
+                  count--
+                  if (!stopped && name === "notifications/events/terminated") {
+                    stopped = true
+                    done()
+                    this.settle(id)
+                    resolve({})
+                  }
+                })
+                .catch(cancel)
+            }
+          : undefined,
         resolve: (value) => {
           done()
           resolve(value)
         },
         reject: (error) => {
-          done()
-          reject(error)
+          const fail = () => {
+            done()
+            reject(error)
+          }
+          if (tail) void tail.then(fail)
+          else fail()
         },
         progress,
         token,
@@ -289,6 +350,7 @@ class Running {
 export class StdioClient implements Upstream {
   private session: Promise<Running> | undefined
   private closed = false
+  private processes = new Set<Running>()
   private failure: string | undefined
   constructor(
     private server: GatewayServer,
@@ -302,16 +364,17 @@ export class StdioClient implements Upstream {
   /** Ends the process now: its config changed or lasso is stopping. */
   close() {
     this.closed = true
-    this.drop((r) => r.stop())
+    this.session = undefined
+    for (const running of this.processes) running.stop()
   }
   /** The next call starts a new process; this one finishes what it was asked first. */
   rediscover() {
-    this.drop((r) => r.retire())
-  }
-  private drop(end: (r: Running) => void) {
     const previous = this.session
     this.session = undefined
-    void previous?.then(end, () => {})
+    void previous?.then(
+      (r) => r.retire(),
+      () => {},
+    )
   }
   connect(signal?: AbortSignal) {
     if (!this.session) {
@@ -352,6 +415,10 @@ export class StdioClient implements Upstream {
     const running = await this.connect(signal)
     return running.request(method, params, signal, progress, limit)
   }
+  async stream(params: Fields, signal: AbortSignal, _headers: Headers, onFrame: EventFrame) {
+    const running = await this.connect(signal)
+    await running.request("events/stream", params, signal, undefined, maxResponseBytes, onFrame)
+  }
   private async environment() {
     const s = this.server
     const names = s.secrets ?? []
@@ -371,41 +438,63 @@ export class StdioClient implements Upstream {
     if (!s.command) throw new Error("no command")
     const { plain, secret } = await this.environment()
     const secrets = Object.entries(secret)
-    let proc: Bun.Subprocess<"pipe", "pipe", "pipe">
-    let preamble = ""
-    try {
-      if (s.host) {
-        const machine = await this.options.machine?.(s.host)
-        if (!machine) throw new Error(`herdr-core does not reach ${s.host}`)
-        const launch = remoteLaunch(s, machine, { ...plain, ...secret })
-        preamble = launch.preamble
-        proc = Bun.spawn(launch.argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe" })
-      } else {
-        const env: Record<string, string> = {}
-        for (const name of inherited) {
-          const value = process.env[name]
-          if (value !== undefined) env[name] = value
-        }
-        proc = Bun.spawn([s.command, ...(s.args ?? [])], {
-          cwd: s.cwd || process.env.HOME || "/",
-          env: { ...env, ...plain, ...secret },
+    const machine = s.host ? await this.options.machine?.(s.host) : undefined
+    if (s.host && !machine) throw new Error("could not start the command")
+    const launch = machine ? remoteLaunch(s, machine, { ...plain, ...secret }) : undefined
+    const env: Record<string, string> = {}
+    if (!launch)
+      for (const name of inherited) {
+        const value = process.env[name]
+        if (value !== undefined) env[name] = value
+      }
+    const argv = launch?.argv ?? [s.command, ...(s.args ?? [])]
+    const spawn = () => {
+      if (this.closed) throw new Error("closed")
+      let proc: Bun.Subprocess<"pipe", "pipe", "pipe">
+      try {
+        proc = Bun.spawn(argv, {
+          ...(launch
+            ? {}
+            : { cwd: s.cwd || process.env.HOME || "/", env: { ...env, ...plain, ...secret } }),
           stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",
         })
+      } catch (error) {
+        throw new Error(
+          error instanceof Error && /ENOENT|not found/i.test(error.message)
+            ? `${s.command}: command not found`
+            : "could not start the command",
+        )
       }
-    } catch (error) {
-      throw new Error(
-        error instanceof Error && /ENOENT|not found/i.test(error.message)
-          ? `${s.command}: command not found`
-          : "could not start the command",
+      const running = new Running(proc, secrets, this.changed, this.options.stopMs ?? 3000)
+      this.processes.add(running)
+      void running.exited.then(() => this.processes.delete(running))
+      if (launch) {
+        proc.stdin.write(launch.preamble)
+        void proc.stdin.flush()
+      }
+      return running
+    }
+    const probe = spawn()
+    try {
+      const info = await probe.request(
+        "server/discover",
+        {},
+        AbortSignal.timeout(Math.min(5000, this.options.startMs ?? 5000)),
       )
+      const found = discovery(info)
+      probe.info = found.info
+      probe.events = found.events
+      probe.modern = true
+      this.failure = undefined
+      return probe
+    } catch {
+      // A legacy server may reject, ignore, or exit on a request before initialize.
+      probe.stop()
+      await probe.exited
     }
-    const running = new Running(proc, secrets, this.changed, this.options.stopMs ?? 3000)
-    if (preamble) {
-      proc.stdin.write(preamble)
-      void proc.stdin.flush()
-    }
+    const running = spawn()
     const startup = AbortSignal.timeout(this.options.startMs ?? 20000)
     try {
       const init = await Promise.race([

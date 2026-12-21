@@ -547,7 +547,14 @@ export class Credentials {
     }
     if (signal.aborted || this.cancelled(p)) return changed
     try {
-      await this.store(p.key, p, tokens)
+      await this.registry.db.tx(async () => {
+        await this.store(p.key, p, tokens)
+        // An interactive sign-in can select a different account. A token refresh cannot.
+        await this.registry.db.run(
+          "UPDATE gateway_servers SET event_generation=nextval('mcp_source_generation') WHERE id=?",
+          p.id,
+        )
+      })
     } catch (error) {
       console.warn(`gateway: ${id}: could not save the sign-in: ${(error as Error)?.message}`)
       return { ok: false, id, reason: `Lasso could not save the sign-in. ${again}` }

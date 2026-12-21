@@ -2,12 +2,13 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { GatewayInput } from "@lasso/protocol"
+import type { GatewayInput, GatewayServer } from "@lasso/protocol"
 import { Gateway } from "../src/gateway/catalog.ts"
+import { Client } from "../src/gateway/client.ts"
 import { gatewayRoute } from "../src/gateway/http.ts"
-import type { Fields } from "../src/gateway/protocol.ts"
+import { eventsExtension, type Fields, modern, object, prefix } from "../src/gateway/protocol.ts"
 import { owner } from "../src/gateway/registry.ts"
-import type { StdioOptions } from "../src/gateway/stdio.ts"
+import { StdioClient, type StdioOptions } from "../src/gateway/stdio.ts"
 import { memoryStore } from "../src/store.ts"
 
 const fixture = join(import.meta.dir, "stdio-server.ts")
@@ -21,6 +22,7 @@ async function world(stdio: StdioOptions = {}) {
   const reads: Array<{ names: ReadonlyArray<string>; by: string }> = []
   const gateway = await Gateway.open(db, {
     origins: () => ["http://127.0.0.1:8290"],
+    allowLocalHttp: true,
     syncMs: 5000,
     stdio: {
       stopMs: 500,
@@ -212,6 +214,213 @@ test("on another machine it runs through herdr-core's target, its environment se
   expect(await text("remote_env", { name: "FIXTURE_TOKEN" })).toBe("sekrit-value-123")
   expect((await text("remote_pid")).split(" ")[1]).toBe(cwd)
   expect(machines).toEqual(["far"])
+})
+
+const eventServer: GatewayServer = {
+  id: "events",
+  name: "events",
+  description: "",
+  url: "",
+  auth: "none",
+  mode: "shared",
+  enabled: true,
+  createdAt: 0,
+  updatedAt: 0,
+}
+
+function eventProcess(script: string, options: StdioOptions = {}) {
+  const client = new StdioClient(
+    {
+      ...eventServer,
+      transport: "stdio",
+      command: process.execPath,
+      args: [
+        "-e",
+        `
+        const prefix = "io.modelcontextprotocol/"
+        const send = msg => console.log(JSON.stringify({ jsonrpc: "2.0", ...msg }))
+        const lines = require("node:readline").createInterface({ input: process.stdin })
+        ${script}
+        `,
+      ],
+    },
+    options,
+    () => {},
+  )
+  clean.push(() => client.close())
+  return client
+}
+
+test("a silent discovery probe is replaced; even a legacy Events claim cannot enable RPCs", async () => {
+  const client = eventProcess(
+    `
+    let probed = false
+    let requests = 0
+    lines.on("line", line => {
+      const { id, method, params } = JSON.parse(line)
+      if (method === "server/discover") probed = true
+      else if (method === "initialize") {
+        if (probed || params.capabilities.extensions || params._meta) process.exit(2)
+        send({ id, result: {
+          protocolVersion: "2025-06-18",
+          capabilities: { extensions: { [prefix + "events"]: {} } }
+        } })
+      } else if (method.startsWith("events/")) requests++
+      else if (method === "tools/list") send({ id, result: { requests } })
+    })
+    `,
+    { startMs: 500 },
+  )
+  const signal = AbortSignal.timeout(3000)
+  expect((await client.connect(signal)).events).toBe(false)
+  await expect(client.call("events/list", {}, signal)).rejects.toMatchObject({ code: -32601 })
+  expect(await client.call("tools/list", {}, signal)).toEqual({ requests: 0 })
+})
+
+test("stdio streams demultiplex while busy, cancel independently and finish without a final result", async () => {
+  const client = eventProcess(`
+    const streams = new Map()
+    const notify = (id, kind, fields) => send({
+      method: "notifications/events/" + kind,
+      params: { ...fields, _meta: { [prefix + "subscriptionId"]: id } }
+    })
+    lines.on("line", line => {
+      const { id, method, params } = JSON.parse(line)
+      if (method === "notifications/cancelled") {
+        if (streams.get(params.requestId) !== "first") process.exit(3)
+        streams.delete(params.requestId)
+        for (const key of streams.keys()) {
+          notify(key, "heartbeat", { cursor: "after-cancel" })
+          notify(key, "terminated", { error: { code: -32024, message: "Forbidden" } })
+        }
+        return
+      }
+      const meta = params._meta
+      if (meta[prefix + "protocolVersion"] !== "${modern}" ||
+          !meta[prefix + "clientCapabilities"].extensions[prefix + "events"] ||
+          meta.untrusted) process.exit(4)
+      if (method === "server/discover") send({ id, result: {
+        supportedVersions: ["${modern}"],
+        capabilities: { extensions: { [prefix + "events"]: {} } }
+      } })
+      else if (method === "events/stream") {
+        streams.set(id, params.name)
+        notify(-1, "heartbeat", { cursor: "wrong" })
+        notify(id, "active", { cursor: params.name, heartbeatMs: 30000, truncated: false })
+      } else if (method === "tools/list") send({ id, result: { open: streams.size } })
+    })
+  `)
+  const first = new AbortController()
+  const signal = AbortSignal.timeout(3000)
+  const frames: string[] = []
+  const release = Promise.withResolvers<void>()
+  const stream = (name: string, signal: AbortSignal) =>
+    client.stream(
+      { name, arguments: {}, cursor: null, _meta: { untrusted: true } },
+      signal,
+      new Headers(),
+      async (method, params) => {
+        frames.push(`${name}:${method}:${params.cursor}`)
+        if (params.cursor === "second") await release.promise
+      },
+    )
+  const cancelled = stream("first", AbortSignal.any([first.signal, signal])).catch((e) => e)
+  const other = stream("second", signal)
+  await until(() => frames.length >= 2, "both active notifications")
+  expect(await client.call("tools/list", {}, signal)).toEqual({ open: 2 })
+  first.abort(new Error("stop first"))
+  expect((await cancelled).message).toBe("stop first")
+  expect(await client.call("tools/list", {}, signal)).toEqual({ open: 1 })
+  expect(frames).toEqual([
+    "first:notifications/events/active:first",
+    "second:notifications/events/active:second",
+  ])
+  release.resolve()
+  await other
+  expect(frames.slice(2)).toEqual([
+    "second:notifications/events/heartbeat:after-cancel",
+    "second:notifications/events/terminated:undefined",
+  ])
+})
+
+test("HTTP streams mirror the translated name, reject foreign frames and close on abort", async () => {
+  const { gateway } = await world()
+  let closed = false
+  let offered: unknown = {}
+  const received: Headers[] = []
+  const peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const { id, method, params } = object(await req.json())
+      if (method === "server/discover")
+        return Response.json({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            supportedVersions: [modern],
+            capabilities: { extensions: { [eventsExtension]: offered } },
+          },
+        })
+      received.push(req.headers)
+      const wrong = object(params).name === "wrong"
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            const msg = {
+              jsonrpc: "2.0",
+              method: "notifications/events/active",
+              params: {
+                cursor: "live",
+                heartbeatMs: 30000,
+                truncated: false,
+                _meta: { [prefix + "subscriptionId"]: wrong ? "foreign" : id },
+              },
+            }
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(msg)}\r\n\r\n`))
+          },
+          cancel() {
+            if (!wrong) closed = true
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      )
+    },
+  })
+  clean.push(() => peer.stop(true))
+  const client = new Client(
+    { ...eventServer, url: peer.url.href },
+    owner.user,
+    gateway.credentials,
+    () => {},
+  )
+  clean.push(() => client.close())
+  const deadline = AbortSignal.timeout(3000)
+  const stop = new AbortController()
+  const frames: unknown[] = []
+  const headers = new Headers({ "Mcp-Param-Region": "eu", "X-Private": "no" })
+  const stream = (name: string) =>
+    client.stream(
+      { name, arguments: { region: "eu" }, cursor: null },
+      AbortSignal.any([deadline, stop.signal]),
+      headers,
+      async (_, params) => {
+        frames.push(params.cursor)
+        stop.abort()
+      },
+    )
+  await expect(stream("wrong")).rejects.toThrow("Unexpected stream message")
+  expect(frames).toEqual([])
+  await expect(stream("incident.created")).rejects.toThrow()
+  await until(() => closed, "SSE cancellation")
+  expect(frames).toEqual(["live"])
+  expect(received[1]!.get("Mcp-Name")).toBe("incident.created")
+  expect(received[1]!.get("Mcp-Param-Region")).toBe("eu")
+  expect(received[1]!.has("X-Private")).toBe(false)
+  offered = []
+  client.rediscover()
+  await expect(client.call("events/list", {}, deadline)).rejects.toMatchObject({ code: -32601 })
+  expect(received).toHaveLength(2)
 })
 
 test("registration keeps stdio and HTTP apart and secrets out of env", async () => {

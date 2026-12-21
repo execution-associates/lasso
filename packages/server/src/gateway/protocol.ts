@@ -17,14 +17,20 @@ export class RpcError extends Error {
     super(message)
   }
 }
+export const eventsExtension = prefix + "events"
 export function modernParams(params: Fields) {
+  const meta = object(params._meta)
+  const capabilities = object(meta[prefix + "clientCapabilities"])
   return {
     ...params,
     _meta: {
-      ...object(params._meta),
+      ...meta,
       [prefix + "protocolVersion"]: modern,
       [prefix + "clientInfo"]: identity,
-      [prefix + "clientCapabilities"]: {},
+      [prefix + "clientCapabilities"]: {
+        ...capabilities,
+        extensions: { ...object(capabilities.extensions), [eventsExtension]: {} },
+      },
     },
   }
 }
@@ -37,7 +43,9 @@ export function mirrors(method: string, params: Fields) {
   const name =
     method === "resources/read"
       ? params.uri
-      : method === "tools/call" || method === "prompts/get"
+      : method === "tools/call" ||
+          method === "prompts/get" ||
+          /^events\/(?:poll|stream|subscribe|unsubscribe)$/.test(method)
         ? params.name
         : undefined
   if (typeof name === "string") headers.set("Mcp-Name", mirror(name))

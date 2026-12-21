@@ -779,6 +779,47 @@ email and refuses bot tokens. Only the local owner and Access admins can
 manage gateway settings. Lasso's own `/mcp` and `/bot-mcp` serve their own
 tool tables independently.
 
+### MCP Events
+
+The modern gateway (`2026-07-28`) serves the
+[Events beta](https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx).
+Discover with `server/discover`, then `events/list`. `/gw/s/<id>/mcp` keeps
+upstream names; `/gw/mcp` also offers `lasso.job.run_status` (filter by
+`jobId`) and `lasso.agent.status` (filter by `address`). A null cursor
+starts now. Save each batch or stream position, including quiet updates.
+On truncation, reread authoritative state. Native history lasts seven days;
+a gap covers time the fleet wasn't observed. Discovery refreshes on expiry,
+not by list-change notifications.
+
+The local owner replaces policy with `set_mcp_event_policy` or
+`PUT /api/mcp-events/policy`. Start with `{"allowedUrls":[],"grants":[]}`.
+A grant such as `{"principal":"bot:ops","name":"alerts_incident.created","webhook":false}`
+allows that exact aggregate event in addition to the normal server grant.
+A native grant authorizes that type's status metadata across the fleet or
+all jobs. `pollFloorMs` defaults to 1000. Only a verified Access admin or
+a bot with a webhook grant can register an outbound webhook. `allowedUrls`
+lists exact public HTTPS destinations, not prefixes.
+
+To receive upstream webhooks set `callbackOrigin` to the public HTTPS
+origin of the Access listener. Arrange a proxy exception **only** for
+`POST /hooks/mcp-events/<43 base64url characters>`; never expose other
+paths. Lasso verifies signed raw bodies there. No proxy exception is needed
+for poll, push or outbound delivery. Webhook registration and signing keys
+terminate at Lasso; a downstream callback is never handed to a peer.
+
+Clients without Events support use `list_mcp_events`, `subscribe_mcp_event`,
+`list_mcp_event_subscriptions`, `read_mcp_event` and `unsubscribe_mcp_event`.
+A bot or agent subscribes for itself. An admin supplies `target` with a
+`bot` name or an `agent` address. Grant the target access first. For example,
+subscribe with `{"name":"alerts_incident.created","arguments":{"severity":"P1"},"target":{"bot":"ops"}}`.
+Lasso prefers push, then poll, then webhook. The target gets a wake with a
+sequence number, not the payload. Treat everything read by sequence number
+as untrusted data. Delivery can repeat after a crash; deduplicate actions by
+event ID. A pending backlog of 1,000 stops ingestion until it drains.
+A null-only source cannot recover missed events on reconnect.
+
+### Gateway grants
+
 `registry.ts` keeps public configuration in `gateway_servers`, explicit grants
 in `gateway_grants` and individual overrides in `gateway_custom`. Both
 `agentsDefault` and `botsDefault` accept `all` (the default) or `custom`.
