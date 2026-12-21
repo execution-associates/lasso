@@ -187,13 +187,7 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     autostart: true,
     ownMcpOnly: false,
   }
-  expect(botArgv(full, false)).toEqual([
-    "claude",
-    "--model",
-    "opus",
-    "--verbose",
-    ...note,
-  ])
+  expect(botArgv(full, false)).toEqual(["claude", "--model", "opus", "--verbose", ...note])
   expect(botArgv(full, true)[1]).toBe("--continue")
 })
 
