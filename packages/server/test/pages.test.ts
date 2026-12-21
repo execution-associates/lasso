@@ -224,13 +224,16 @@ test("the Library keeps every opened page, newest first, past its tab, until it 
   await store.run("UPDATE kv SET value = ? WHERE key = ?", JSON.stringify(state), "ui_state")
   expect((await listed()).length).toBe(3)
   const idA = pageIdOf(null, a)
+  const firstOpened = state.panes["agent-one"].pages[idA].openedAt
   await reopen!.run({ page: "agent-one", id: idA })
   const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.tabs).toEqual([`p:${idA}`])
   // As open_page left it: its events still go to the terminal that opened it.
   expect(pane.pages[idA]).toMatchObject({ path: a, title: "First", address: "t1" })
-  // Reopened, it is the newest, and keeps who opened it.
-  expect((await listed())[0]).toMatchObject({ id: idA, owner: "Agent one" })
+  // Not a new open: it keeps its time, so another lasso does not catch it up as one.
+  expect(pane.pages[idA].openedAt).toBe(firstOpened)
+  // Reopened, it keeps its place and who opened it.
+  expect((await listed())[1]).toMatchObject({ id: idA, owner: "Agent one" })
 
   await remove!.run({ page: "bot:jess", id: "0123456789ab" })
   expect((await listed()).map((one) => one.title)).toEqual(["First", "Second"])

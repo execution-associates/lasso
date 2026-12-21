@@ -4358,18 +4358,18 @@ export const App = Html.component({
           return $.set(next).run(savePane(stored.page, kept)).run(go(owner))
         }
         // Its tab had closed: lasso puts it back in the pane as it kept it, and
-        // this page shows it now, as open_page's tab.
+        // this page shows it now, as open_page's tab, at the time lasso keeps.
         const { next } = showTab(model, stored.page, tab, {
           pages: {
             ...model.panes[stored.page]?.pages,
             [stored.id]:
               stored.url !== undefined
-                ? { url: stored.url, title: stored.title, openedAt: model.now }
+                ? { url: stored.url, title: stored.title, openedAt: stored.openedAt }
                 : {
                     path: stored.path ?? "",
                     ...(stored.host === undefined ? {} : { host: stored.host }),
                     title: stored.title,
-                    openedAt: model.now,
+                    openedAt: stored.openedAt,
                   },
           },
         })
