@@ -980,7 +980,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           projects.launch(params.cwd as string, access.servers, () => deps.runProgram(params)),
       }
     const servers = entries(access, agentBase())
-    if (!Object.keys(servers).length && (!handed.length || !browsers?.agentConfigDir)) return launch
+    // Claude can otherwise select the legacy handshake before trying discovery.
+    if (Object.keys(servers).length) launch.env.MCP_PROTOCOL_NEGOTIATION = "auto"
+    else if (!handed.length || !browsers?.agentConfigDir) return launch
     const dir = browsers?.agentConfigDir ?? join(stateDir(), "agent-browsers")
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     // A launch's file outlives its start only as long as a resume may want it: a week.

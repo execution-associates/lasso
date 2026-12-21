@@ -3,7 +3,8 @@ import { join } from "node:path"
 import { setupTargets } from "./event-targets.ts"
 import { wireJourney } from "./event-wire.ts"
 import type { System } from "./system.ts"
-import { mirrors, modernParams } from "../src/gateway/protocol.ts"
+import { mcpHeaders } from "@lasso/protocol"
+import { modernParams } from "../src/gateway/protocol.ts"
 
 interface Subscription {
   id: string
@@ -40,10 +41,8 @@ export async function run(s: System) {
     { principal: `agent:${address}`, name: status, webhook: false },
   ]
   const params = modernParams({ name, arguments: { severity: "P1" } })
-  const headers = mirrors("events/stream", params)
+  const headers = mcpHeaders("events/stream", params)
   headers.set("Mcp-Param-Severity", "P1")
-  headers.set("Content-Type", "application/json")
-  headers.set("Accept", "text/event-stream")
   const response = await fetch(`${s.base}/gw/mcp`, {
     method: "POST",
     headers,

@@ -617,6 +617,10 @@ and limits links to external HTTPS destinations. It shares `rich-core.ts` and
 ### HTTP and agent actions
 
 The owner's `/mcp`, the mod and the omp extension expose the same actions.
+`/mcp` and `/bot-mcp` accept MCP `2026-07-28` only. Each POST carries its
+own credentials, protocol metadata and mirrored headers. Send `Content-Type:
+application/json` and accept both `application/json` and `text/event-stream`.
+Use `server/discover` instead of `initialize`; no session id is needed.
 Routes below are relative to `/api/docs`. In tool arguments `id` names the
 Doc and `at` is a snapshot number. `revision` identifies a body revision.
 
@@ -796,7 +800,7 @@ tool tables independently.
 
 ### MCP Events
 
-The modern gateway (`2026-07-28`) serves the
+The gateway serves the
 [Events beta](https://github.com/modelcontextprotocol/ext-events/blob/537c03d0815f422ce2b347651185164d53abbd32/specification/beta/events/events.mdx).
 Discover with `server/discover`, then `events/list`. `/gw/s/<id>/mcp` keeps
 upstream names; `/gw/mcp` also offers `lasso.job.run_status` (filter by
@@ -868,11 +872,20 @@ An ungranted or disabled server's individual endpoint returns 404.
   `lasso-gw://<id>/<original>` with the complete original URI or template
   appended verbatim. Treat the suffix as opaque, including escapes, query
   and fragment. `resources/read` removes the prefix and wraps returned
-  content URIs. Tool results pass through unchanged.
+  content URIs. Lasso adds `resultType: "complete"` when an upstream
+  tool result lacks a result type.
 
-`protocol.ts` and `client.ts` handle Streamable HTTP JSON and SSE. A
-`2026-07-28` request uses per-request metadata and mirrored HTTP headers,
-with `server/discover` for discovery. Legacy connections use `initialize`,
+All gateway MCP endpoints accept only `2026-07-28`. Send each POST with
+`Content-Type: application/json`, `Accept: application/json, text/event-stream`,
+`MCP-Protocol-Version: 2026-07-28` and `Mcp-Method` matching the JSON-RPC
+method. Mirror the name or URI in `Mcp-Name` where required. Set
+`io.modelcontextprotocol/protocolVersion` and
+`io.modelcontextprotocol/clientCapabilities` in `params._meta` on each request.
+Use `server/discover` for capabilities and instructions. There is no
+`initialize` handshake or gateway session.
+
+Upstream, `protocol.ts` and `client.ts` handle Streamable HTTP JSON and SSE.
+Legacy upstream connections use `initialize`,
 `notifications/initialized`, negotiated version and session headers, and
 one reconnect on session loss or version error. Any failed discovery probe
 except authentication failures, HTTP 429 and errors with `Retry-After` falls
@@ -916,9 +929,9 @@ repeats discovery. Background sync skips `needs_auth` until an edit, sign-in
 or manual refresh. Calls have a 120-second timeout.
 A disconnected client or unambiguous `notifications/cancelled` aborts the
 matching upstream call. JSON responses and SSE streams have a 32 MiB limit.
-Legacy JSON-RPC errors use HTTP 200 and preserve upstream codes and safe
-messages. Malformed JSON and modern metadata or header errors use HTTP 400.
-A legacy tool POST with a progress token accepting SSE gets matching progress
+JSON-RPC operation errors use HTTP 200 and preserve upstream codes and safe
+messages. Malformed JSON and metadata or mirror errors use HTTP 400.
+A tool POST with a progress token gets matching progress over SSE
 and the final response or error. There is no GET subscription stream.
 `dispatch.ts` accepts extra aggregate methods and capabilities. `Gateway.callTool`
 enforces the same grants for callers inside the process.
@@ -996,7 +1009,7 @@ remain visible over MCP. `gateway.skills.granted(principal)` returns only
 problem-free local skills for provisioning.
 
 Use `POST /gw/skills/mcp` as the `skills` server for granted local skills.
-Both `initialize` and `server/discover` advertise the
+`server/discover` advertises the
 [Skills extension](https://github.com/modelcontextprotocol/ext-skills)
 under `capabilities.extensions["io.modelcontextprotocol/skills"]` alongside
 `resources`. `skills/list` pages 25 complete entries at a time. `skills/get`

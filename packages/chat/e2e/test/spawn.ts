@@ -35,6 +35,27 @@ export interface ChannelEvent {
   meta: Record<string, string>
 }
 
+export function relayTransport(
+  url: string,
+  botToken: string,
+  botDir: string,
+  env?: Record<string, string>,
+) {
+  return new StdioClientTransport({
+    command: relayBinary(),
+    args: [],
+    cwd: botDir,
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: process.env.HOME ?? "",
+      LASSO_CHAT_URL: url,
+      LASSO_CHAT_TOKEN: botToken,
+      ...env,
+    },
+    stderr: "pipe",
+  })
+}
+
 /**
  * Spawns `lasso-chat-relay` in a bot's folder and connects to it as Claude Code
  * would. `list: false` holds back the first tools/list, which is what the
@@ -47,19 +68,7 @@ export async function spawnChannel(
   botDir: string,
   start: { list?: boolean; env?: Record<string, string> } = {},
 ) {
-  const transport = new StdioClientTransport({
-    command: relayBinary(),
-    args: [],
-    cwd: botDir,
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: process.env.HOME ?? "",
-      LASSO_CHAT_URL: url,
-      LASSO_CHAT_TOKEN: botToken,
-      ...start.env,
-    },
-    stderr: "pipe",
-  })
+  const transport = relayTransport(url, botToken, botDir, start.env)
   let stderr = ""
   transport.stderr?.on("data", (chunk: Buffer) => {
     stderr += chunk.toString()

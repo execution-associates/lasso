@@ -292,8 +292,9 @@ func TestServerAwayKeepsTheStdioSideAlive(t *testing.T) {
 	var out lines
 	r := testRelay(server.URL, t.TempDir(), &out)
 	ctx := context.Background()
-	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
-	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{`+meta+`}}`))
+	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{`+meta+`}}`))
 	if r.listedAt.IsZero() {
 		t.Fatal("the first tools/list was not noted")
 	}
@@ -301,21 +302,23 @@ func TestServerAwayKeepsTheStdioSideAlive(t *testing.T) {
 	up = false
 	mu.Unlock()
 
-	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":3,"method":"initialize"}`))
-	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":"four","method":"tools/list"}`))
-	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"reply"}}`))
+	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":3,"method":"server/discover","params":{`+meta+`}}`))
+	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":"four","method":"tools/list","params":{`+meta+`}}`))
+	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"reply",`+meta+`}}`))
 	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":6,"method":"resources/list"}`))
 	r.handle(ctx, []byte(`{"jsonrpc":"2.0","method":"notifications/cancelled"}`))
+	r.handle(ctx, []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`))
 
 	got := out.all()
-	if len(got) != 6 {
+	if len(got) != 7 {
 		t.Fatalf("stdout has %d lines: %v", len(got), got)
 	}
 	for i, want := range []string{
-		`{"jsonrpc":"2.0","id":3,"result":{"from":"server","method":"initialize"}}`,
+		`{"jsonrpc":"2.0","id":3,"result":{"from":"server","method":"server/discover"}}`,
 		`{"jsonrpc":"2.0","id":"four","result":{"from":"server","method":"tools/list"}}`,
-		`"id":5,"result":{"content":[{"type":"text","text":"Lasso is not reachable`,
+		`"id":5,"result":{"resultType":"complete","content":[{"type":"text","text":"Lasso is not reachable`,
 		`{"jsonrpc":"2.0","id":6,"error":{"code":-32000,"message":"Lasso is not reachable"}}`,
+		`"id":7,"error":`,
 	} {
 		if !strings.Contains(got[i+2], want) {
 			t.Fatalf("line %d is %s, want %s", i+2, got[i+2], want)

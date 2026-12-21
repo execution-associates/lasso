@@ -679,6 +679,7 @@ export const Meeting = Schema.Struct({
 export type Meeting = typeof Meeting.Type
 
 export * from "./gateway.ts"
+export * from "./mcp.ts"
 
 export { shareErrors, shareErrorText } from "./share-errors.ts"
 export * from "./plan.ts"

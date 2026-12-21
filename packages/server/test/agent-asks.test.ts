@@ -9,7 +9,7 @@ import {
   serveAgentAsks,
   type AgentAskDeps,
 } from "../src/agent-asks-http.ts"
-import { handleRpc } from "../src/mcp.ts"
+import { handleRpc } from "./mcp-client.ts"
 import { memoryStore } from "../src/store.ts"
 
 const dbs: Db[] = []

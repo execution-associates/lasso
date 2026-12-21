@@ -808,6 +808,7 @@ export class Bots {
     // LASSO_SESSION: the lasso mod acts only in a session lasso started (or on lasso's host).
     const env: Record<string, string> = {
       LASSO_SESSION: "1",
+      ...(harness === "claude" ? { MCP_PROTOCOL_NEGOTIATION: "auto" } : {}),
       ...store?.env,
       ...browserEnv,
       ...pushEnv,

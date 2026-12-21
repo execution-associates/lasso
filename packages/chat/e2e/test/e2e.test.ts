@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:te
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { modernParams } from "@lasso/protocol"
 import { type Harness, harness, openStream, world } from "../../server/test/helpers.ts"
 import { relayBinary, spawnChannel } from "./spawn.ts"
 
@@ -373,12 +374,12 @@ describe("the channel, end to end", () => {
       stderr: "pipe",
     })
     relay.stdin.write(
-      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } })}\n`,
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: modernParams({}, { name: "t", version: "0" }) })}\n`,
     )
     await relay.stdin.flush()
     const reader = relay.stdout.getReader()
     const first = JSON.parse(new TextDecoder().decode((await reader.read()).value))
-    // The handshake fails at once, with an error and not a hang.
+    // Discovery fails at once, with an error and not a hang.
     expect(first).toMatchObject({ jsonrpc: "2.0", id: 1, error: { code: -32000 } })
     await relay.stdin.end()
     expect(await relay.exited).toBe(0)

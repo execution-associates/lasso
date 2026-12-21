@@ -7,7 +7,7 @@
 import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { ompClient } from "../../chat/e2e/test/omp-client.ts"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const args = process.argv.slice(2)
@@ -91,14 +91,15 @@ writeFileSync(join(process.env.HOME!, "omp-launches.log"), `${JSON.stringify(arg
 
 // omp starts the bot's servers from its .mcp.json, with the session's environment.
 const relay = (await Bun.file(".mcp.json").json()).mcpServers["lasso-chat"]
-const client = new Client({ name: "omp", version: "1" })
-await client.connect(
+const client = await ompClient(
   new StdioClientTransport({
     command: relay.command,
     args: relay.args ?? [],
     env: { ...relay.env, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID! },
   }),
+  (method) => assert.notEqual(method, "notifications/claude/channel"),
 )
+await client.call("server/discover")
 // And its other servers by name, the first entry of a name winning, from
 // .omp/mcp.json, .omp/.mcp.json, then .mcp.json, each with the session's
 // environment under its entry's own.
@@ -122,11 +123,7 @@ for (const id of only) {
     stdio: ["ignore", "ignore", "inherit"],
   })
 }
-client.fallbackNotificationHandler = async ({ method }) => {
-  // omp shows a session nothing a channel notifies: one arriving is a bug in lasso.
-  if (method === "notifications/claude/channel") throw new Error("a channel notified omp")
-}
-await client.listTools()
+await client.call("tools/list")
 
 /** One turn: the event as the extension hands it, answered with the relay's reply tool. */
 async function turn(text: string) {
@@ -138,7 +135,7 @@ async function turn(text: string) {
   const content = tag[2]!
   if (attrs.event !== "message") return
   const answer = history.length ? `After ${history[0]}: ${content}` : `Received: ${content}`
-  const result = await client.callTool({
+  const result = await client.call("tools/call", {
     name: "reply",
     arguments: { reply_token: attrs.reply_token, text: answer },
   })

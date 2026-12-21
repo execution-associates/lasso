@@ -8,13 +8,13 @@ import { boundedBody } from "../src/gateway/protocol.ts"
 import { handoff } from "../src/gateway-handoff.ts"
 import { sandbox } from "../src/gateway/codemode.ts"
 import { afterEach, expect, spyOn, test } from "bun:test"
-import type { GatewayInput } from "@lasso/protocol"
+import { type GatewayInput, mcpHeaders } from "@lasso/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
 import { BotToolTokens } from "../src/bot-tools.ts"
 import { gatewayActions, gatewayInstructions } from "../src/gateway/actions.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "../src/gateway/http.ts"
-import { type Fields, modern, modernParams, mirrors, prefix } from "../src/gateway/protocol.ts"
+import { type Fields, modern, modernParams, prefix } from "../src/gateway/protocol.ts"
 import { keyOf, owner, type Caller } from "../src/gateway/registry.ts"
 import { readSecret, writeSecret } from "../src/secrets.ts"
 import { serveMcp } from "../src/mcp.ts"
@@ -26,6 +26,7 @@ afterEach(async () => {
   for (const fn of clean.splice(0)) await fn()
 })
 const local = "http://127.0.0.1:8290"
+const completeOutput = { resultType: "complete", ...output }
 async function world(codeTimeoutMs = 60000) {
   const db = await memoryStore(),
     fake = upstream()
@@ -56,24 +57,18 @@ async function world(codeTimeoutMs = 60000) {
   })
   const save = (id: string, extra: Partial<GatewayInput> = {}, user = owner.user) =>
     registry.save(config(id, extra), user)
-  const request = (
-    method: string,
-    params: Fields = {},
-    path = "/gw/mcp",
-    headers: HeadersInit = {},
-  ) =>
+  const request = (method: string, params: Fields = {}, path = "/gw/mcp") =>
     new Request(local + path, {
       method: "POST",
-      headers,
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      headers: mcpHeaders(method, params),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: modernParams(params) }),
     })
   const rpc = async (
     method: string,
     params: Fields = {},
     path = "/gw/mcp",
     caller: Caller = owner,
-    headers: HeadersInit = {},
-  ) => (await gatewayRoute(request(method, params, path, headers), gateway, caller)).json()
+  ) => (await gatewayRoute(request(method, params, path), gateway, caller)).json()
   return {
     db,
     fake,
@@ -90,19 +85,17 @@ test("transparent JSON and SSE preserve the catalog and tool output, including p
   for (const id of ["json", "sse"]) {
     await save(id)
     const path = `/gw/s/${id}/mcp`
-    expect((await rpc("initialize", { protocolVersion: "2025-03-26" }, path)).result).toMatchObject(
-      {
-        protocolVersion: "2025-03-26",
-        serverInfo: { name: "original" },
-        instructions: "Keep the original names",
-      },
-    )
+    expect((await rpc("server/discover", {}, path)).result).toMatchObject({
+      supportedVersions: [modern],
+      _meta: { [prefix + "serverInfo"]: { name: "original" } },
+      instructions: "Keep the original names",
+    })
     expect((await rpc("tools/list", {}, path)).result.tools).toEqual([
       tool,
       { ...tool, name: "write" },
     ])
     fake.state.lost = true
-    expect((await rpc("tools/call", { name: tool.name }, path)).result).toEqual(output)
+    expect((await rpc("tools/call", { name: tool.name }, path)).result).toEqual(completeOutput)
     expect((await rpc("resources/list", {}, path)).result.resources[0].uri).toBe(fixtureUri)
     expect((await rpc("prompts/list", {}, path)).result.prompts[0].name).toBe("draft_it")
   }
@@ -121,10 +114,10 @@ test("aggregate namespaces tools and prompts and round trips opaque URIs and tem
     "ok_look_up",
     "ok_write",
   ])
-  expect((await rpc("initialize")).result.instructions).toContain(
+  expect((await rpc("server/discover")).result.instructions).toContain(
     "modern (modern)\nKeep the original names",
   )
-  expect((await rpc("tools/call", { name: "modern_look_up" })).result).toEqual(output)
+  expect((await rpc("tools/call", { name: "modern_look_up" })).result).toEqual(completeOutput)
   expect((await rpc("prompts/list")).result.prompts[0].name).toBe("modern_draft_it")
   expect((await rpc("prompts/get", { name: "modern_draft_it" })).result.description).toBe(
     "draft_it",
@@ -136,24 +129,56 @@ test("aggregate namespaces tools and prompts and round trips opaque URIs and tem
   expect(wrapped).toBe(`lasso-gw://modern/${fixtureUri}`)
   expect((await rpc("resources/read", { uri: wrapped })).result.contents[0].uri).toBe(wrapped)
 })
-test("modern discovery and header validation", async () => {
-  const { rpc, save } = await world()
+test("only modern requests reach discovery and dispatch", async () => {
+  const { rpc, request, save, gateway, fake } = await world()
   await save("modern")
-  const result = await rpc(
-    "server/discover",
-    modernParams({}),
-    "/gw/mcp",
-    owner,
-    mirrors("server/discover", {}),
-  )
-  expect(result.result.resultType).toBe("complete")
-  expect(result.result.supportedVersions).toContain(modern)
-  expect(
-    (await rpc("tools/list", modernParams({}), "/gw/mcp", owner, mirrors("ping", {}))).error.code,
-  ).toBe(-32020)
-  expect(
-    (await rpc("tools/list", { _meta: { [prefix + "protocolVersion"]: "2099" } })).error.code,
-  ).toBe(-32022)
+  for (const method of ["initialize", "tools/list", "notifications/initialized"]) {
+    const response = await gatewayRoute(
+      new Request(local + "/gw/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: method === "notifications/initialized" ? undefined : 1,
+          method,
+          params: { protocolVersion: "2025-11-25" },
+        }),
+      }),
+      gateway,
+      owner,
+    )
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toMatchObject({
+      code: -32022,
+      data: { supported: [modern], requested: "2025-11-25" },
+    })
+  }
+  expect((await rpc("initialize")).error.code).toBe(-32601)
+  const bare = new Request(local + "/gw/mcp", {
+    method: "POST",
+    headers: mcpHeaders("tools/list", {}),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+  })
+  expect((await gatewayRoute(bare, gateway, owner)).status).toBe(400)
+  const jsonOnly = request("tools/list")
+  jsonOnly.headers.set("Accept", "application/json")
+  expect((await gatewayRoute(jsonOnly, gateway, owner)).status).toBe(406)
+  const plain = request("tools/list")
+  plain.headers.set("Content-Type", "text/plain")
+  expect((await gatewayRoute(plain, gateway, owner)).status).toBe(415)
+  const mismatch = request("tools/list")
+  mismatch.headers.set("Mcp-Method", "tools/call")
+  const response = await gatewayRoute(mismatch, gateway, owner)
+  expect(response.status).toBe(400)
+  expect((await response.json()).error.code).toBe(-32020)
+  expect(fake.state.requests).toBe(0)
+  const { result } = await rpc("server/discover")
+  expect(result.resultType).toBe("complete")
+  expect(result.supportedVersions).toEqual([modern])
 })
 test("bot and agent grants filter discovery and calls, with explicit grants overriding agent defaults", async () => {
   const { rpc, save, gateway, registry, request, fake } = await world()
@@ -313,7 +338,12 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
       (
         await serveMcp(request(method, params, "/mcp"), [
           ...actionTools(actions),
-          { name: "own", description: "other", inputSchema: {}, run: async () => "original" },
+          {
+            name: "own",
+            description: "other",
+            inputSchema: { type: "object" },
+            run: async () => "original",
+          },
         ])
       ).json(),
     )
@@ -349,19 +379,19 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
   }
   // The model learns each enabled server's name from /mcp's instructions, so it never needs telling.
   await save("keyed", { auth: "bearer" })
-  const initialize = (caller: Caller) =>
+  const discover = (caller: Caller) =>
     gatewayContext.run(caller, async () => {
       const body = await (
-        await serveMcp(request("initialize", {}, "/mcp"), actionTools(actions), () =>
+        await serveMcp(request("server/discover", {}, "/mcp"), actionTools(actions), () =>
           gatewayInstructions(gateway),
         )
       ).json()
       return body.result.instructions as string
     })
-  const instructions = await initialize(owner)
+  const instructions = await discover(owner)
   expect(instructions).toContain("\n- keyed (demo) [needs its credential in lasso's Settings]")
   // An agent on the local /mcp is told none of them.
-  expect(await initialize({ ...owner, principal: "agent:t7" })).not.toContain("docs")
+  expect(await discover({ ...owner, principal: "agent:t7" })).not.toContain("docs")
   expect(instructions).toStartWith("Lasso runs coding agents")
   expect(instructions).toContain("call_gateway_tool")
   expect(instructions).toContain("\n- docs (demo)")
@@ -374,9 +404,9 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
   // The upstream's answer is passed on whole over MCP, and its own error stays one.
   expect(
     await answer("call_gateway_tool", { id: "docs", tool: tool.name, arguments: { query: "x" } }),
-  ).toEqual(output)
+  ).toMatchObject({ ...output, resultType: "complete" })
   fake.state.toolError = true
-  expect(await answer("call_gateway_tool", { id: "docs", tool: tool.name })).toEqual({
+  expect(await answer("call_gateway_tool", { id: "docs", tool: tool.name })).toMatchObject({
     isError: true,
     content: [{ type: "text", text: "Record not found" }],
   })
@@ -510,13 +540,27 @@ for (const manual of [false, true])
     expect((await callback(cancelled)).status).toBe(400)
   })
 
-test("a legacy SSE tool call forwards matching progress before the final result", async () => {
+test("parameter mirror errors precede progress stream admission", async () => {
+  const { request, gateway, fake, save } = await world()
+  const query = { type: "string", "x-mcp-header": "Query" }
+  fake.state.tool = { ...tool, inputSchema: { type: "object", properties: { query } } }
+  await save("sse")
+  const call = request("tools/call", {
+    name: "sse_look_up",
+    arguments: { query: "hello" },
+    _meta: { progressToken: 7 },
+  })
+  const response = await gatewayRoute(call, gateway, owner)
+  expect(response.status).toBe(400)
+  expect((await response.json()).error.code).toBe(-32020)
+  expect(fake.state.calls).toBe(0)
+})
+
+test("a modern tool call streams matching legacy upstream progress before its result", async () => {
   const { request, gateway, save } = await world()
   await save("sse")
   const response = await gatewayRoute(
-    request("tools/call", { name: tool.name, _meta: { progressToken: 7 } }, "/gw/s/sse/mcp", {
-      accept: "application/json, text/event-stream",
-    }),
+    request("tools/call", { name: tool.name, _meta: { progressToken: 7 } }, "/gw/s/sse/mcp"),
     gateway,
     owner,
   )
@@ -526,7 +570,7 @@ test("a legacy SSE tool call forwards matching progress before the final result"
     .split("\n\n")
     .map((line) => JSON.parse(line.slice(6)))
   expect(events[0].method).toBe("notifications/progress")
-  expect(events[1].result).toEqual(output)
+  expect(events[1].result).toEqual(completeOutput)
 })
 
 test("header references resolve at use and server deletion clears grants and credentials", async () => {
@@ -673,20 +717,7 @@ test("skills discovery, direct get, byte digests, directories, traversal and gra
   await gateway.skills.setRoots([root])
   await save("ok")
   const capabilities = { resources: {}, extensions: { [extension]: { directoryRead: true } } }
-  expect(
-    (await rpc("initialize", { protocolVersion: "2025-11-25" }, skillsPath)).result.capabilities,
-  ).toEqual(capabilities)
-  expect(
-    (
-      await rpc(
-        "server/discover",
-        modernParams({}),
-        skillsPath,
-        owner,
-        mirrors("server/discover", {}),
-      )
-    ).result.capabilities,
-  ).toEqual(capabilities)
+  expect((await rpc("server/discover", {}, skillsPath)).result.capabilities).toEqual(capabilities)
   expect((await rpc("tools/call", { name: "ok_look_up" }, skillsPath)).error.code).toBe(-32601)
   const uri = "skill://demo/SKILL.md"
   const got = (await rpc("skills/get", { uri }, skillsPath)).result
@@ -827,7 +858,8 @@ test("skills upstream passes through directly and aggregate rebuilds digests wit
     original = "skill://demo/SKILL.md",
     uri = "skill://source/demo/SKILL.md"
   expect(
-    (await rpc("initialize", {}, direct)).result.capabilities.extensions[extension].directoryRead,
+    (await rpc("server/discover", {}, direct)).result.capabilities.extensions[extension]
+      .directoryRead,
   ).toBe(true)
   expect((await rpc("skills/list", {}, direct)).result.skills[0].uri).toBe(original)
   expect(
@@ -1225,14 +1257,14 @@ test("background sync, stale lists and operation failures preserve healthy catal
   }
   fake.state.failCall = 0
   fake.state.listFailure = true
-  expect((await rpc("tools/call", { name: "ok_look_up" })).result).toEqual(output)
+  expect((await rpc("tools/call", { name: "ok_look_up" })).result).toEqual(completeOutput)
   expect((await rpc("tools/list")).result.tools).toHaveLength(2)
   await until(() => view().status === "error")
   expect((await rpc("tools/list")).result.tools).toHaveLength(2)
   expect(fake.state.sessions).toBe(1)
   expect(fake.state.lists).toBeGreaterThan(2)
 })
-test("legacy errors retain RPC codes and messages in JSON and SSE", async () => {
+test("upstream errors retain RPC codes and messages in JSON and SSE", async () => {
   const { gateway, save, request, fake } = await world()
   await save("ok")
   fake.state.operationError = true
@@ -1246,9 +1278,7 @@ test("legacy errors retain RPC codes and messages in JSON and SSE", async () => 
     expect((await response.json()).error).toEqual({ code: -32602, message: "Missing record id" })
   }
   const stream = await gatewayRoute(
-    request("tools/call", { name: "ok_look_up", _meta: { progressToken: 7 } }, "/gw/mcp", {
-      accept: "text/event-stream",
-    }),
+    request("tools/call", { name: "ok_look_up", _meta: { progressToken: 7 } }),
     gateway,
     owner,
   )
@@ -1257,9 +1287,9 @@ test("legacy errors retain RPC codes and messages in JSON and SSE", async () => 
     message: "Missing record id",
   })
   expect((await gatewayRoute(request("tools/call"), gateway, owner)).status).toBe(200)
-  expect((await gatewayRoute(request("tools/list", modernParams({})), gateway, owner)).status).toBe(
-    400,
-  )
+  const missing = request("tools/list")
+  missing.headers.delete("Mcp-Method")
+  expect((await gatewayRoute(missing, gateway, owner)).status).toBe(400)
 })
 test("cancellation and disconnect abort the matching upstream call", async () => {
   const { gateway, save, request, fake } = await world()
@@ -1280,10 +1310,11 @@ test("cancellation and disconnect abort the matching upstream call", async () =>
       await gatewayRoute(
         new Request(local + "/gw/mcp", {
           method: "POST",
+          headers: mcpHeaders("notifications/cancelled", {}),
           body: JSON.stringify({
             jsonrpc: "2.0",
             method: "notifications/cancelled",
-            params: { requestId: 1 },
+            params: modernParams({ requestId: 1 }),
           }),
         }),
         gateway,

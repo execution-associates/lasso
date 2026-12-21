@@ -18,6 +18,7 @@ export const uri = "file:///docs/a%20b?rev=5#start"
 export function upstream() {
   const state = {
     requests: 0,
+    tool,
     keepRejecting: false,
     retryAfter: "",
     waitForCall: undefined as Promise<void> | undefined,
@@ -236,7 +237,7 @@ export function upstream() {
           return reply(
             params.cursor
               ? { tools: [{ ...tool, name: "write" }] }
-              : { tools: [tool], nextCursor: "more" },
+              : { tools: [state.tool], nextCursor: "more" },
           )
         case "tools/call":
           state.calls++

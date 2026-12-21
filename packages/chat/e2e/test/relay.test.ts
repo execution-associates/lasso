@@ -1,17 +1,16 @@
 /**
  * What is the relay's own: reconnecting, a server that goes away and comes
- * back, a second relay taking over, version skew, and Claude Code connecting
- * over HTTP with no relay at all.
+ * back, a second relay taking over, version skew, and bot tools over HTTP.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { mcpHeaders, modern, modernParams, prefix } from "@lasso/protocol"
 import { channelText, type Injector } from "../../server/src/relay.ts"
 import { type Harness, harness, world } from "../../server/test/helpers.ts"
-import { type ChannelEvent, relayBinary, spawnChannel } from "./spawn.ts"
+import { type ChannelEvent, relayBinary, relayTransport, spawnChannel } from "./spawn.ts"
+import { ompClient, relayRequests } from "./omp-client.ts"
 
 // Built once before the first test starts its clock: a cold Go cache takes longer than a test may.
 beforeAll(() => void relayBinary(), 180_000)
@@ -88,10 +87,20 @@ const raw = (
       ...(init.headers as Record<string, string> | undefined),
     },
   })
-const rpc = (method: string, params: unknown, more: { relay?: string; session?: string } = {}) =>
+const clientInfo = { name: "bot", version: "0" }
+const rpc = (
+  method: string,
+  params: Record<string, unknown>,
+  more: { relay?: string; session?: string } = {},
+) =>
   raw("/relay/v1/rpc", {
     method: "POST",
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: modernParams(params, clientInfo),
+    }),
     ...more,
   }).then(async (r) => ({ status: r.status, json: (await r.json()) as any }))
 
@@ -316,9 +325,20 @@ describe("a bot whose program shows nothing a channel notifies (omp)", () => {
     }
   })
 
+  async function omp() {
+    const transport = relayTransport(h.url, w.jess.token, botDir, { HC_TERMINAL_ID: "t9" })
+    const notifications: string[] = []
+    channels.push(transport)
+    const { call, send } = await ompClient(transport, (method) => notifications.push(method))
+    expect(await call("server/discover")).toMatchObject({ supportedVersions: [modern] })
+    expect((await send("tools/list", {})).error?.code).toBe(-32602)
+    await call("tools/list")
+    return { call, notifications }
+  }
+
   test("each event is handed to the session as its channel tag, once, and none goes to the relay", async () => {
     ownTerminal = "t9"
-    const c = await relay({ env: { HC_TERMINAL_ID: "t9" } })
+    const c = await omp()
     await w.send(w.annToken, "jess", "hola")
     await fetch(`${h.url}/hooks/bots/jess`, {
       method: "POST",
@@ -337,17 +357,23 @@ describe("a bot whose program shows nothing a channel notifies (omp)", () => {
     expect(shown[1]).toMatch(/origin="whatsapp-channel"/)
     expect(shown[1]).toContain(">\nWhatsApp from Rubi\n</channel>")
     await until(async () => (await states()).includes("hola:delivered"))
-    await expect(c.next(500)).rejects.toThrow()
+    expect(c.notifications).toEqual([])
     // The relay still answers the session's tools: reply with the tag's token.
     const token = /reply_token="([^"]+)"/.exec(shown[0]!)?.[1]
-    expect((await c.tool("reply", { reply_token: token, text: "¡Hola!" })).isError).toBe(false)
+    const reply = await c.call("tools/call", {
+      name: "reply",
+      arguments: { reply_token: token, text: "¡Hola!" },
+    })
+    expect(reply?.isError).not.toBe(true)
+    const messages = await h.call(w.annToken, "GET", "/v1/bots/jess/messages")
+    expect(messages.json.messages.at(-1).text).toBe("¡Hola!")
     await Bun.sleep(300)
     expect(shown).toHaveLength(2)
   })
 
   test("an event the session did not take is handed again, before any later one", async () => {
     refusals = 2
-    await relay()
+    await omp()
     await w.send(w.annToken, "jess", "first")
     await w.send(w.annToken, "jess", "second")
     await until(() => shown.length === 2, 15_000)
@@ -357,7 +383,8 @@ describe("a bot whose program shows nothing a channel notifies (omp)", () => {
 
   test("while lasso cannot tell what the bot runs, its events wait in order", async () => {
     unknownFor = 2
-    await relay()
+    await omp()
+    unknownFor = 2
     await w.send(w.annToken, "jess", "one")
     await w.send(w.annToken, "jess", "two")
     await until(() => shown.length === 2, 15_000)
@@ -430,24 +457,63 @@ describe("a server that goes away and comes back", () => {
   }, 30_000)
 })
 
+test("a permission request can beat the relay stream back after restart", async () => {
+  await h.store.setPermissionRelay("jess", true)
+  await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo })
+  await h.down()
+  await h.up()
+  const result = await raw("/relay/v1/rpc", {
+    method: "POST",
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      method: "notifications/claude/channel/permission_request",
+      params: {
+        request_id: "abcde",
+        tool_name: "Bash",
+        description: "List files",
+        input_preview: "ls",
+      },
+    }),
+  })
+  expect(result.status).toBe(204)
+  expect((await h.call(w.annToken, "GET", "/v1/asks")).json.asks).toMatchObject([
+    { bot: "jess", category: "permission" },
+  ])
+})
+
 describe("version skew", () => {
-  const init = {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "t", version: "0" },
-  }
+  test("Claude channel discovery falls back to the notification-capable handshake", async () => {
+    const transport = relayTransport(h.url, w.jess.token, botDir)
+    channels.push(transport)
+    const notifications: string[] = []
+    const send = await relayRequests(transport, (method) => notifications.push(method))
+    expect((await send("server/discover", modernParams({}, clientInfo))).error?.code).toBe(-32601)
+    expect(
+      (await send("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo }))
+        .result,
+    ).toMatchObject({
+      capabilities: { experimental: { "claude/channel": {} } },
+    })
+    await transport.send({ jsonrpc: "2.0", method: "notifications/initialized" })
+    expect((await send("tools/list", {})).result?.tools).toBeArray()
+    await w.send(w.annToken, "jess", "via Claude")
+    await until(() => notifications.includes("notifications/claude/channel"))
+    await until(async () => (await states())[0] === "via Claude:delivered")
+  })
 
   test("a relay of the same major protocol is accepted, whatever its minor", async () => {
+    direct = async () => false
     for (const protocol of ["1.0", "1.7", "1.0"]) {
       const made = await rpc("tools/call", { name: "job_list", arguments: {} }, { relay: protocol })
       expect(made.json.result.isError).toBeUndefined()
     }
   })
 
-  test("a relay too old still shakes hands, and every tool says to update it", async () => {
+  test("a relay too old still discovers tools, and every tool says to update it", async () => {
+    direct = async () => false
     for (const protocol of ["0.9", "", "banana"]) {
-      const hello = await rpc("initialize", init, { relay: protocol })
-      expect(hello.json.result.serverInfo.name).toBe("chat")
+      const hello = await rpc("server/discover", {}, { relay: protocol })
+      expect(hello.json.result._meta[prefix + "serverInfo"].name).toBe("chat")
       expect(
         (await rpc("tools/list", {}, { relay: protocol })).json.result.tools.length,
       ).toBeGreaterThan(5)
@@ -495,62 +561,93 @@ describe("version skew", () => {
   })
 })
 
-describe("Claude Code over HTTP, with no relay", () => {
-  async function connect() {
-    const transport = new StreamableHTTPClientTransport(new URL(`${h.url}/mcp`), {
-      requestInit: { headers: { Authorization: `Bearer ${w.jess.token}` } },
+describe("bot tools over HTTP, with no relay", () => {
+  async function post(
+    method: string,
+    params: Record<string, unknown>,
+    headers = mcpHeaders(method, params),
+  ) {
+    headers.set("Authorization", `Bearer ${w.jess.token}`)
+    const res = await fetch(`${h.url}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     })
-    const client = new Client({ name: "claude-code-stand-in", version: "0" })
-    const received: ChannelEvent[] = []
-    client.fallbackNotificationHandler = async (n) => {
-      if (n.method === "notifications/claude/channel")
-        received.push(n.params as unknown as ChannelEvent)
-    }
-    await client.connect(transport)
-    await client.listTools()
-    channels.push({ close: () => client.close() })
-    const tool = async (name: string, args: Record<string, unknown>) => {
-      const r = (await client.callTool({ name, arguments: args })) as {
-        isError?: boolean
-        content: { text: string }[]
-      }
-      return { isError: r.isError === true, text: r.content[0]?.text ?? "" }
-    }
-    return { client, received, tool }
+    expect(res.headers.has("Mcp-Session-Id")).toBe(false)
+    const json: unknown = await res.json()
+    return { status: res.status, json }
   }
 
-  test("a message arrives as a channel event and reply answers it", async () => {
-    const c = await connect()
-    expect(c.client.getServerCapabilities()?.experimental?.["claude/channel"]).toEqual({})
-    expect(c.client.getInstructions()).toContain("reply_token")
-    await w.send(w.annToken, "jess", "over http")
-    await until(() => c.received.length === 1)
-    const e = c.received[0] as ChannelEvent
-    expect(e.content).toBe("over http")
-    expect(e.meta).toMatchObject({ event: "message", person: "Ann", is_owner: "true" })
-    const reply = await c.tool("reply", {
-      reply_token: e.meta.reply_token,
-      text: "Got it.",
+  async function call(method: string, params = {}) {
+    const { status, json } = await post(method, modernParams(params, clientInfo))
+    expect(status).toBe(200)
+    if (!json || typeof json !== "object" || !("result" in json)) throw new Error("expected result")
+    const result = json.result
+    if (!result || typeof result !== "object") throw new Error("invalid result")
+    expect(result).toMatchObject({ resultType: "complete" })
+    return result
+  }
+
+  async function tool(name: string, args: Record<string, unknown>) {
+    const r = await call("tools/call", { name, arguments: args })
+    if (!("content" in r) || !Array.isArray(r.content) || typeof r.content[0]?.text !== "string")
+      throw new Error("expected a tool result with text")
+    return { isError: "isError" in r && r.isError === true, text: r.content[0].text }
+  }
+
+  test("discovery advertises tools but no unsolicited channel; reply works without a session", async () => {
+    const info = await call("server/discover")
+    expect(info).toMatchObject({
+      supportedVersions: [modern],
+      capabilities: { tools: {} },
+      instructions: expect.stringContaining("reply_token"),
     })
+    expect(info).not.toHaveProperty("capabilities.experimental")
+    expect((await raw("/mcp")).status).toBe(405)
+    await w.send(w.annToken, "jess", "over http")
+    const event = await h.claim(w.jess.token, "http-test")
+    const reply = await tool("reply", { reply_token: event!.meta.reply_token, text: "Got it." })
     expect(reply.isError).toBe(false)
     expect(await states()).toEqual(["over http:delivered"])
-    expect((await h.call(w.annToken, "GET", "/v1/bots")).json.bots[0].connected).toBe(true)
+  })
+
+  test("rejects missing metadata, legacy versions and mismatched mirrors before a tool runs", async () => {
+    expect((await post("initialize", { protocolVersion: "2025-11-25" })).status).toBe(400)
+    const method = "notifications/initialized"
+    const invalid = await raw("/mcp", {
+      method: "POST",
+      headers: Object.fromEntries(mcpHeaders(method, {})),
+      body: JSON.stringify({ jsonrpc: "2.0", method, params: {} }),
+    })
+    expect(invalid.status).toBe(400)
+    const params = modernParams({ name: "job_list" }, clientInfo)
+    const headers = mcpHeaders("tools/call", params)
+    headers.set("Mcp-Name", "job_delete")
+    expect(await post("tools/call", params, headers)).toMatchObject({
+      status: 400,
+      json: { error: { code: -32020 } },
+    })
+    const old = "2025-11-25"
+    headers.set("MCP-Protocol-Version", old)
+    const legacy = { _meta: { ...params._meta, [prefix + "protocolVersion"]: old } }
+    expect(await post("tools/call", legacy, headers)).toMatchObject({
+      status: 400,
+      json: { error: { code: -32022, data: { supported: [modern], requested: old } } },
+    })
   })
 
   test("a session that still sends thread_id, and calls thread_read, keeps working", async () => {
-    const c = await connect()
     await w.send(w.annToken, "jess", "first")
-    await until(() => c.received.length === 1)
-    const e = c.received[0] as ChannelEvent
+    const e = (await h.claim(w.jess.token, "http-test"))!
     const stray = { thread_id: "t_from_an_old_tag", reply_token: e.meta.reply_token }
 
-    const history = await c.tool("thread_read", stray)
+    const history = await tool("thread_read", stray)
     expect(history.isError).toBe(false)
     const read = JSON.parse(history.text)
     expect(read.bot).toBe("jess")
     expect(read.messages.map((m: any) => m.text)).toEqual(["first"])
 
-    const asked = await c.tool("ask", {
+    const asked = await tool("ask", {
       thread_id: "t_from_an_old_tag",
       question: "Go ahead?",
       dedupe_key: "go-ahead",
@@ -558,7 +655,7 @@ describe("Claude Code over HTTP, with no relay", () => {
     expect(asked.isError).toBe(false)
     expect((await h.call(w.annToken, "GET", "/v1/asks")).json.asks).toHaveLength(1)
 
-    const reply = await c.tool("reply", { ...stray, text: "Done." })
+    const reply = await tool("reply", { ...stray, text: "Done." })
     expect(reply.isError).toBe(false)
     const page = (await h.call(w.annToken, "GET", "/v1/bots/jess/messages")).json
     expect(page.bot).toBe("jess")
@@ -569,7 +666,6 @@ describe("Claude Code over HTTP, with no relay", () => {
   })
 
   test("with nothing beside the bot, files stay where they are and a watch does not run", async () => {
-    const c = await connect()
     const up = await fetch(`${h.url}/v1/attachments`, {
       method: "POST",
       headers: { Authorization: `Bearer ${w.annToken}`, "X-Filename": "notes.txt" },
@@ -580,10 +676,8 @@ describe("Claude Code over HTTP, with no relay", () => {
       text: "see file",
       attachments: [id],
     })
-    await until(() => c.received.length === 1)
-    const e = c.received[0] as ChannelEvent
-    expect(e.meta).toMatchObject({ attachments: "1", attachment_1_error: "not saved" })
-    const sent = await c.tool("reply", {
+    const e = (await h.claim(w.jess.token, "http-test"))!
+    const sent = await tool("reply", {
       reply_token: e.meta.reply_token,
       text: "here",
       attachments: ["report.pdf"],
@@ -593,7 +687,7 @@ describe("Claude Code over HTTP, with no relay", () => {
 
     const job = JSON.parse(
       (
-        await c.tool("job_create", {
+        await tool("job_create", {
           name: "w",
           cron: "0 3 * * *",
           time_zone: "UTC",
@@ -605,6 +699,5 @@ describe("Claude Code over HTTP, with no relay", () => {
     await Bun.sleep(400)
     // Queued for a relay that is not there; never handed to the session.
     expect((await h.store.jobs.get(w.jess.id, "w")).running).toBe(true)
-    expect(c.received).toHaveLength(1)
   })
 })
