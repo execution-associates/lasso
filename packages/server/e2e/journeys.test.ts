@@ -44,9 +44,9 @@ describe("Lasso through Chrome and its public listeners", () => {
     90_000,
   )
   test(
-    "a bot connects through the relay, remembers the conversation after restart, and keeps it when moved to omp",
+    "a bot connects through the relay, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",
     () => journey("bot", bot),
-    90_000,
+    180_000,
   )
   test(
     "pinned bots keep their order, and agents move under bots and agents",

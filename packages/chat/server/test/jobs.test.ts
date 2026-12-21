@@ -290,6 +290,96 @@ describe("the runner", () => {
   })
 })
 
+describe("a job lasso's Jobs fire (lasso's bot-jobs.ts)", () => {
+  const t = (iso: string) => Date.parse(iso)
+  const at = (iso: string) => {
+    h.clock.offset = t(iso) - Date.now()
+  }
+  /** At that time, with the bot's channel there. */
+  const atThere = async (iso: string) => {
+    at(iso)
+    await h.store.claim(w.jess.id, "session-one")
+  }
+  const linked = async (body: Record<string, unknown> = {}) => {
+    const job = (await create({ cron: "* * * * *", ...body })).json.job
+    h.store.jobs.lassoFires = true
+    await h.store.jobs.linkLasso(job.id, "job_here", "v1")
+    await h.store.claim(w.jess.id, "session-one")
+    return job
+  }
+
+  test("its time is the Job's first; Chat's pass fires it only when the Job has not, and never once the Job has", async () => {
+    const job = await linked()
+    // At 12:01:05 the minute is the Job's: Chat's pass leaves it.
+    await fireAt("2026-06-01T12:01:05-07:00")
+    expect(await jobEvents(job.id)).toHaveLength(0)
+    // The Job fires it; that time is then spent, so a second try is a no-op.
+    const one = t("2026-06-01T12:01:00-07:00")
+    expect(await h.store.jobs.fireForLasso(job.id, one, "k1")).toHaveProperty("event_id")
+    expect(await h.store.jobs.fireForLasso(job.id, one, "k2")).toEqual({ skipped: true })
+    expect(await jobEvents(job.id)).toHaveLength(1)
+    // From now on Chat's pass leaves every time to the Job, however late.
+    await fireAt("2026-06-01T12:02:45-07:00")
+    expect((await jobEvents(job.id))[0]?.count).toBe(1)
+    // The Job fires that one late, and never the next one early.
+    at("2026-06-01T12:02:50-07:00")
+    const two = t("2026-06-01T12:02:00-07:00")
+    expect(await h.store.jobs.fireForLasso(job.id, two, "k3")).toHaveProperty("event_id")
+    expect(await h.store.jobs.fireForLasso(job.id, two, "k4")).toEqual({ skipped: true })
+  })
+
+  test("a Job that never fires leaves the job to Chat's pass after half a minute", async () => {
+    const job = await linked()
+    await fireAt("2026-06-01T12:01:40-07:00")
+    expect(await jobEvents(job.id)).toHaveLength(1)
+    // Chat fired that time, so the Job's late try finds it spent.
+    expect(await h.store.jobs.fireForLasso(job.id, t("2026-06-01T12:01:00-07:00"), "late")).toEqual(
+      { skipped: true },
+    )
+  })
+
+  test("a time that went by unfired costs only itself: the Job's next one fires", async () => {
+    const job = await linked({ cron: "30 8 * * *" })
+    await atThere("2026-06-02T08:30:02-07:00")
+    expect(
+      await h.store.jobs.fireForLasso(job.id, t("2026-06-02T08:30:00-07:00"), "a"),
+    ).toHaveProperty("event_id")
+    // Lasso was down for the 3rd's 8:30: neither fired it. The 4th's fires.
+    await atThere("2026-06-04T08:30:03-07:00")
+    expect(
+      await h.store.jobs.fireForLasso(job.id, t("2026-06-04T08:30:00-07:00"), "b"),
+    ).toHaveProperty("event_id")
+    const after = (await h.call(w.annToken, "GET", `/v1/jobs/${job.id}`)).json.job
+    expect(after.next_run).toBe("2026-06-05T15:30:00.000Z")
+  })
+
+  test("a job turned off is not fired, a time far off is not the Job's, and a job gone says so", async () => {
+    const job = await linked({ cron: "30 8 * * *" })
+    expect(await h.store.jobs.fireForLasso(job.id, t("2026-06-01T12:00:00-07:00"), "k")).toEqual({
+      not_due: t("2026-06-02T08:30:00-07:00"),
+    })
+    await h.call(w.annToken, "PATCH", `/v1/jobs/${job.id}`, { enabled: false })
+    at("2026-06-02T08:30:01-07:00")
+    expect(await h.store.jobs.fireForLasso(job.id, t("2026-06-02T08:30:00-07:00"), "k")).toEqual({
+      disabled: true,
+    })
+    expect(await h.store.jobs.fireForLasso("j_none", 0, "k")).toEqual({ gone: true })
+  })
+
+  test("a one-off waits for its bot's channel within its grace, as Chat's pass does", async () => {
+    const job = (await create({ cron: undefined, once_at: "2026-06-01T12:10:00-07:00" })).json.job
+    h.store.jobs.lassoFires = true
+    await h.store.jobs.linkLasso(job.id, "job_here", "v1")
+    const due = t("2026-06-01T12:10:00-07:00")
+    // The channel last looked in well before the offline window.
+    at("2026-06-01T12:30:00-07:00")
+    expect(await h.store.jobs.fireForLasso(job.id, due, "k")).toEqual({ waiting: true })
+    expect(await jobEvents(job.id)).toHaveLength(0)
+    await h.store.claim(w.jess.id, "session-one")
+    expect(await h.store.jobs.fireForLasso(job.id, due, "k")).toHaveProperty("event_id")
+  })
+})
+
 describe("a job's webhook", () => {
   const hook = (id: string, key: string | undefined, body: string, method = "POST") =>
     fetch(`${h.url}/hooks/jobs/${id}`, {

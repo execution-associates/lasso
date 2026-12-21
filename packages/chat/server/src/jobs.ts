@@ -66,6 +66,39 @@ export type Fired =
  * itself Chat does it at once (`carryOut`); lasso runs it as a durable
  * workflow (durable.ts), so a firing begun survives a crash.
  */
+/** A job as lasso's Jobs keep it (bot-jobs.ts). */
+export interface LassoJobRow {
+  id: string
+  bot_id: string
+  bot: string
+  name: string
+  cron: string
+  once_at: number | null
+  time_zone: string
+  enabled: number
+  next_run: number | null
+  last_run: number | null
+  command: string | null
+  timeout_seconds: number
+  updated_at: string
+  lasso_job: string | null
+  lasso_synced: string | null
+}
+
+/** What a firing by a Job came to: a firing's, the job gone or off, its time not come (the next, or none), or a one-off waiting for its bot. */
+export type LassoFired =
+  | Fired
+  | { readonly gone: true }
+  | { readonly not_due: number | null }
+  | { readonly disabled: true }
+  | { readonly waiting: true }
+
+export interface LassoRunState {
+  readonly running: boolean
+  readonly last_status: string | null
+  readonly last_exit: number | null
+}
+
 export type Dispatch = (key: string, firing: Firing) => Promise<Fired>
 
 /** A watch run under way, and when to look at it again. */
@@ -109,6 +142,8 @@ interface Firings {
 const JOB_COLS =
   "j.id, j.bot_id, b.name AS bot, j.name, j.message, j.cron, j.once_at, j.time_zone, j.enabled, j.next_run, j.last_run, j.last_status, j.webhook_key_hash, j.legacy_hook, j.command, j.timeout_seconds, j.last_exit, j.last_ms, j.fail_streak, j.run_id, j.run_state, j.run_at, j.run_trigger, j.created_by, j.created_at, j.updated_at"
 
+/** How long `fireDue` leaves a job's time to its Job in lasso before firing it itself. */
+const lassoFirstMs = 30_000
 const MAX_PAYLOADS = 5
 const MAX_PAYLOAD_CHARS = 128 * 1024
 /** One undelivered watch event holds this much; beyond it the oldest runs go, and the event says so. */
@@ -262,13 +297,20 @@ function jobName(name: string): string {
 export class Jobs {
   /** How a firing is carried out: here and now, unless lasso runs it durably. */
   dispatch: Dispatch = (_key, firing) => this.carryOut(firing)
+  /**
+   * Set once lasso's Jobs run (bot-jobs.ts). A job with a Job there is that
+   * Job's to fire: `fireDue` fires one of its times only when the Job has not
+   * within `lassoFirstMs`, and none once the Job has fired one.
+   */
+  lassoFires = false
   /** When set, each run's end is the watcher's to see, not `sweepRuns`'s. */
   watcher: RunWatcher | undefined
   /** Told, once the change commits, that a run ended before its watcher gave it up. */
   runEnded: RunWatcher | undefined
   private readonly offlineMs: number
   private readonly graceMs: number
-  private readonly onceGraceMs: number
+  /** How long a one-off waits for its bot's channel, or its watch's last run. */
+  readonly onceGraceMs: number
 
   constructor(
     private readonly store: Store,
@@ -752,8 +794,12 @@ export class Jobs {
     const now = this.store.clock()
     const due = await this.db.all<JobRow>(
       `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
-         WHERE j.enabled = 1 AND j.next_run IS NOT NULL AND j.next_run <= ? ORDER BY j.next_run`,
+         WHERE j.enabled = 1 AND j.next_run IS NOT NULL AND j.next_run <= ?
+           AND (?::int = 0 OR (j.lasso_fired = 0 AND (j.lasso_job IS NULL OR j.next_run <= ?)))
+         ORDER BY j.next_run`,
       now,
+      this.lassoFires,
+      now - lassoFirstMs,
     )
     let fired = 0
     for (const row of due) {
@@ -791,6 +837,105 @@ export class Jobs {
         now - this.offlineMs,
       )
     ).changes
+  }
+
+  // ---- lasso's Jobs ------------------------------------------------------
+
+  /** Every job, with what lasso's Jobs keep of it (bot-jobs.ts). */
+  async forLasso(): Promise<LassoJobRow[]> {
+    return await this.db.all<LassoJobRow>(
+      `SELECT j.id, j.bot_id, b.name AS bot, j.name, j.cron, j.once_at, j.time_zone, j.enabled, j.next_run,
+              j.last_run, j.command, j.timeout_seconds, j.updated_at, j.lasso_job, j.lasso_synced
+         FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id ORDER BY j.created_at`,
+    )
+  }
+
+  /**
+   * Records the Job that fires `id`, and which of its versions it copied. The
+   * job is `fireDue`'s again (after the Job's half minute) until the Job, as
+   * it now is, has fired one of its times.
+   */
+  async linkLasso(id: string, job: string | null, synced: string | null): Promise<void> {
+    await this.db.run(
+      "UPDATE chat_jobs SET lasso_job = ?, lasso_synced = ?, lasso_fired = 0 WHERE id = ?",
+      job,
+      synced,
+      id,
+    )
+  }
+
+  /**
+   * A firing by the job's Job in lasso. A scheduled one comes with the time
+   * its trigger had (`at`) and fires the job's own time, under the key
+   * `fireDue` uses, so the two never both fire it; from the first one on
+   * `fireDue` leaves the job to the Job. A job time behind the Job's (a
+   * firing that never came: lasso was down, the Job was off) is moved up to
+   * it, so a time missed never costs the next one. One ahead of it is not
+   * fired. A one-off waits, as `fireDue` waits, for its bot's channel or its
+   * watch's last run while within its grace. A manual one is the job's Run now.
+   */
+  async fireForLasso(id: string, at: number | null, key: string): Promise<LassoFired> {
+    const row = await this.db.get<JobRow>(
+      `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id WHERE j.id = ?`,
+      id,
+    )
+    if (!row) return { gone: true }
+    if (at === null) return await this.dispatch(key, { job: row.id, trigger: "manual" })
+    if (row.enabled !== 1) return { disabled: true }
+    const now = this.store.clock()
+    let due = row.next_run
+    if (due !== null && due < at - 5000) {
+      // Its own time went by unfired: that one is missed, the Job's is the job's now.
+      const moved = await this.db.run(
+        "UPDATE chat_jobs SET next_run = ?, last_status = 'missed' WHERE id = ? AND next_run = ?",
+        at,
+        row.id,
+        due,
+      )
+      if (moved.changes > 0) due = at
+      else
+        due =
+          (
+            await this.db.get<{ next_run: number | null }>(
+              "SELECT next_run FROM chat_jobs WHERE id = ?",
+              row.id,
+            )
+          )?.next_run ?? null
+    }
+    // Its time is the Job's, to the second: a few seconds' skew between the
+    // two clocks, never the next time fired early.
+    if (due === null || due > now + 5000) {
+      // Chat's own pass, or an earlier try of this firing, got there first.
+      if (row.last_run !== null && now - row.last_run < 5 * 60_000) return { skipped: true }
+      return { not_due: due }
+    }
+    if (
+      row.once_at !== null &&
+      now - due <= this.onceGraceMs &&
+      (!(await this.connected(row.bot_id)) || row.run_state !== null)
+    ) {
+      return { waiting: true }
+    }
+    const out = await this.dispatch(`job-${row.id}-${due}`, {
+      job: row.id,
+      trigger: "schedule",
+      due,
+    })
+    if ("event_id" in out || "run_id" in out) {
+      await this.db.run("UPDATE chat_jobs SET lasso_fired = 1 WHERE id = ?", row.id)
+    }
+    return out
+  }
+
+  /** A watch run's end, as the Job that queued it waits for it: running until its job holds another run or none. */
+  async lassoRunState(id: string, run: string): Promise<LassoRunState> {
+    const row = await this.db.get<{
+      run_id: string | null
+      last_status: string | null
+      last_exit: number | null
+    }>("SELECT run_id, last_status, last_exit FROM chat_jobs WHERE id = ?", id)
+    if (!row) return { running: false, last_status: "gone", last_exit: null }
+    return { running: row.run_id === run, last_status: row.last_status, last_exit: row.last_exit }
   }
 
   // ---- watches -----------------------------------------------------------
