@@ -16,12 +16,14 @@
 import { constants } from "node:fs"
 import { open, readlink } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { type DialogQuestion, mainTurnEnded } from "@lasso/protocol"
 import {
   importedAsks,
   ompBlobPath,
   ompImportScript,
+  ompPlanningId,
+  ompPlanningScript,
   ompSessionId,
   ompSessionPath,
   ompSessionScript,
@@ -618,7 +620,47 @@ export class Transcripts {
         // A line that is not JSON carries nothing to show.
       }
     }
-    return { records, cursor: at(next), session: session.id, more: next <= file.lines }
+    const older =
+      start === 1 && session.kind === "omp" && text.includes('"approvedPlanFilePath"')
+        ? await this.planningCursor(session)
+        : null
+    return {
+      records,
+      cursor: at(next),
+      session: session.id,
+      more: next <= file.lines,
+      ...(older ? { older } : {}),
+    }
+  }
+
+  private async planningSession(session: Session): Promise<Session | undefined> {
+    if (session.kind !== "omp" || !ompSessionPath(session.path)) return
+    const output = await this.exec(session.machine, [
+      "sh",
+      "-c",
+      ompPlanningScript,
+      "sh",
+      session.path,
+    ]).catch(() => "")
+    const id = ompPlanningId(output)
+    if (!id) return
+    const path = join(dirname(session.path), `${id}.jsonl`)
+    return { id, path, machine: session.machine, kind: "omp" }
+  }
+
+  // A cursor or image ref is untrusted. Walk only verified handoffs, never
+  // turn a client-supplied session id into a sibling file path.
+  private async ancestor(session: Session, id: string) {
+    let prior = await this.planningSession(session)
+    while (prior && prior.id !== id) prior = await this.planningSession(prior)
+    return prior
+  }
+
+  private async planningCursor(session: Session) {
+    const prior = await this.planningSession(session)
+    if (!prior) return null
+    const head = await this.read(prior, 1, 1).catch(() => undefined)
+    return head ? `${prior.id}:${head.lines + 1}` : null
   }
 
   /** A run of whole lines as records, in order; the line numbers they came from. */
@@ -676,6 +718,13 @@ export class Transcripts {
   ): Promise<TranscriptPage> {
     const match = /^([A-Za-z0-9_-]{1,128}):(\d{1,9})$/.exec(before)
     const at = (line: number) => `${session.id}:${line}`
+    if (match && match[1] !== session.id && session.kind === "omp") {
+      const prior = await this.ancestor(session, match[1]!)
+      if (prior) {
+        const page = await this.before(prior, before)
+        return { ...page, session: session.id, cursor: at(1) }
+      }
+    }
     if (!match || match[1] !== session.id) {
       return { records: [], cursor: at(1), session: session.id, more: false, older: null }
     }
@@ -688,6 +737,7 @@ export class Transcripts {
     // its read early: it is marked elided and the read goes on after it.
     const lines: Array<{ line: number; records: ReadonlyArray<unknown>; size: number }> = []
     let pos = start
+    let approved = false
     while (pos < end) {
       const file =
         read !== undefined && read.first === pos
@@ -696,6 +746,8 @@ export class Transcripts {
       read = undefined
       if (!file) break
       const text = file.text
+      if (start === 1 && session.kind === "omp" && text.includes('"approvedPlanFilePath"'))
+        approved = true
       const whole = text.lastIndexOf("\n") + 1
       const count = text.slice(0, whole).match(/\n/g)?.length ?? 0
       lines.push(...this.parseLines(session, text.slice(0, Math.max(0, whole - 1)), pos))
@@ -736,7 +788,7 @@ export class Transcripts {
       cursor: at(end),
       session: session.id,
       more: false,
-      older: from > 1 ? at(from) : null,
+      older: from > 1 ? at(from) : approved ? await this.planningCursor(session) : null,
     }
   }
 
@@ -750,7 +802,11 @@ export class Transcripts {
     ref: string,
   ): Promise<{ mediaType: string; data: string } | undefined> {
     const match = /^([A-Za-z0-9_-]{1,128}):(\d{1,9}):(\d{1,4})$/.exec(ref)
-    if (!match || match[1] !== session.id) return undefined
+    if (!match) return undefined
+    if (match[1] !== session.id) {
+      const prior = await this.ancestor(session, match[1]!)
+      return prior ? this.image(prior, ref) : undefined
+    }
     const file = await this.read(session, Number(match[2]), 1).catch(() => undefined)
     if (!file) return undefined
     const end = file.text.indexOf("\n")
