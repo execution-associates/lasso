@@ -1,4 +1,5 @@
-// Loaded inside omp. Mirror a whole supported form as one hook ask per field.
+// Loaded inside omp. Mirror a whole supported form as one hook ask per field,
+// grouped so the Inbox shows the form as one card with one Submit.
 // Hook answers return through the tool, never as another terminal message.
 const decode = (text) =>
   text.replace(
@@ -289,6 +290,8 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
       const active = signal ? AbortSignal.any([stop.signal, signal]) : stop.signal
       const native = ctx.invokeTool(params, { signal: active, onUpdate })
       const filed = []
+      // Its own key: a call id that comes round again never joins an old dialog.
+      const group = `omp:${callId}:${crypto.randomUUID()}`
       const request = inboxRequest(url, terminal, sessionId(ctx), active)
       const file = async () => {
         for (const [i, field] of fields.entries()) {
@@ -301,6 +304,8 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
             blocking: true,
             source: "hook",
             dedupe_key: `omp:${i}:${callId}`,
+            // Several fields are one card in the Inbox, answered with one Submit.
+            ...(fields.length > 1 ? { group: { key: group, index: i, size: fields.length } } : {}),
           })
           filed.push(encodeURIComponent(ask_id))
         }

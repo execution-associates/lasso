@@ -81,6 +81,13 @@ export const Ask = Schema.Struct({
   ),
   /** The agent cannot go on without the answer. */
   blocking: Schema.optionalKey(Schema.Boolean),
+  /**
+   * One question of an agent's dialog of several: its key, its place and how
+   * many there are. The dialog is one card, every answer sent with one Submit.
+   */
+  group: Schema.optionalKey(
+    Schema.Struct({ key: Schema.String, index: Schema.Number, size: Schema.Number }),
+  ),
   /** How the person answered it: an option (its id and label), or their own words. */
   answer: Schema.optionalKey(
     Schema.Struct({

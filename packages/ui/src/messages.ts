@@ -519,6 +519,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   SentAskReply: { ask: Schema.String },
   SettledAsk: { ask: Ask },
   FailedAsk: { ask: Schema.String, reason: Schema.String },
+  /** A choice on a dialog of several questions: held for its Submit, pressed again to take it back. */
+  PickedAskOption: { ask: Schema.String, option: Schema.String },
+  /** Submit on a dialog of several questions, `lead` its card's: every answer at once. */
+  SubmittedAskGroup: { lead: Schema.String },
+  SettledAsks: { asks: Schema.Array(Ask) },
+  FailedAsks: { asks: Schema.Array(Schema.String), reason: Schema.String },
   /** Drop on an ask's card, or x on the focused one: dismissed without an answer. */
   DroppedAsk: { ask: Schema.String },
   /** Chat's word on a drop: the dropped ask, with until when it can be brought back. */

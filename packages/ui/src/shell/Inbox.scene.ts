@@ -7,11 +7,12 @@ import { PaintChrome } from "./chrome.ts"
 import { pageMotion } from "./navigation.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { App } from "../App.ts"
 import {
   AnswerAsk,
+  AnswerAsks,
   LoadAppearance,
   LoadAsks,
   LoadBots,
@@ -88,7 +89,62 @@ const scene = (asks = examples, route = nowRoute) =>
     return s
   })
 
+// An agent's dialog of two questions, as the mod or omp files it.
+const dialog = [0, 1].map((index) =>
+  ask(`q${index}`, index, {
+    bot: "",
+    question: index === 0 ? "Which vaults should lasso sync?" : "What happens on a change?",
+    options:
+      index === 0
+        ? [
+            { id: "o0", label: "titan + Agents" },
+            { id: "o1", label: "titan only" },
+          ]
+        : [
+            { id: "o0", label: "Write to 1Password" },
+            { id: "o1", label: "Write, but ask first" },
+          ],
+    agent: { address: "t1", title: "Vaults", source: "hook" },
+    blocking: true,
+    group: { key: "omp:call", index, size: 2 },
+  }),
+)
+
 describe("the Inbox", () => {
+  it.effect("shows a dialog of several questions as one card, sent with one Submit", () =>
+    Effect.gen(function* () {
+      // Now shows it, as the Inbox does: the same card.
+      const s = yield* scene(dialog)
+      s.expect(HtmlLocator.role("heading", { name: "Which vaults should lasso sync?" })).toExist()
+      s.expect(HtmlLocator.role("heading", { name: "What happens on a change?" })).toExist()
+      // A choice is held, not sent.
+      s.click(button(/titan only/))
+      assert.isFalse(s.pending.some((run) => run.command.name === AnswerAsk.name))
+      s.expect(button(/titan only/)).toHaveAttribute("aria-pressed", "true")
+      s.expect(button("Submit 2 answers to Vaults")).toBeDisabled()
+      // Its number keys pick for the next question still without an answer.
+      s.fireDocument("keydown", { key: "2" })
+      s.expect(button(/Write, but ask first/)).toHaveAttribute("aria-pressed", "true")
+      s.click(button("Submit 2 answers to Vaults")).expectHas(AnswerAsks)
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === AnswerAsks.name)?.command.args,
+        {
+          answers: [
+            { ask: "q0", choice: "o1", other: null },
+            { ask: "q1", choice: "o1", other: null },
+          ],
+        },
+      )
+      s.resolve(
+        AnswerAsks,
+        AppMessage.SettledAsks({ asks: dialog.map((one) => ({ ...one, state: "answered" })) }),
+      )
+      s.expect(
+        HtmlLocator.role("heading", { name: "Which vaults should lasso sync?" }),
+      ).toBeAbsent()
+    }),
+  )
+
   it.effect("presses Enter on a dialog lasso cannot read, such as auto mode's notice", () =>
     Effect.gen(function* () {
       const s = yield* scene([])
