@@ -263,6 +263,29 @@ const userBlocks = (content: unknown): Array<Json> =>
     return []
   })
 
+// omp reports a turn's tokens under its own names: input, output, cacheRead
+// and cacheWrite. The chat reads Claude Code's names and sums them the same
+// way to see how full the context is. A turn that recorded no tokens adds
+// nothing, so it cannot erase the last reply's fill.
+const usageOf = (usage: unknown): Json | undefined => {
+  if (!isObject(usage)) return undefined
+  const count = (key: string) => {
+    const value = usage[key]
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
+  }
+  const input = count("input")
+  const output = count("output")
+  const cacheRead = count("cacheRead")
+  const cacheWrite = count("cacheWrite")
+  if (input + output + cacheRead + cacheWrite === 0) return undefined
+  return {
+    input_tokens: input,
+    output_tokens: output,
+    cache_read_input_tokens: cacheRead,
+    cache_creation_input_tokens: cacheWrite,
+  }
+}
+
 /** One omp record as the records Chat reads, without provider or credential metadata. */
 export function ompToClaude(record: unknown): ReadonlyArray<Json> {
   if (!isObject(record)) return []
@@ -298,6 +321,7 @@ export function ompToClaude(record: unknown): ReadonlyArray<Json> {
     case "assistant": {
       const provider = str(message.provider)
       const model = str(message.model) ?? ""
+      const usage = usageOf(message.usage)
       const content = (Array.isArray(message.content) ? message.content : []).flatMap(
         (block): Array<Json> => {
           if (!isObject(block)) return []
@@ -333,6 +357,7 @@ export function ompToClaude(record: unknown): ReadonlyArray<Json> {
                   provider && model && !model.startsWith(`${provider}/`)
                     ? `${provider}/${model}`
                     : model,
+                ...(usage ? { usage } : {}),
                 content,
               },
             },

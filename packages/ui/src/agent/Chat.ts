@@ -1597,7 +1597,7 @@ export const ChatOmpCatalog = Mount.makeStream(
     ),
 )
 
-/** A session's model and effort, each switchable, and (Claude Code's) how full its context is. */
+/** A session's model and effort, each switchable, and how full its context is. */
 const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, id: string) => {
   const omp = isOmpAgent(terminal)
   const machine = machineOf(terminal.address) ?? ""
@@ -1653,10 +1653,7 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
       omp ? "Switch the thinking effort (/effort)" : "Switch the effort (/effort)",
       omp ? "max-w-40 flex-none shrink-0" : "max-w-40",
     ),
-    // omp's transcript does not say how full its context is the way Claude
-    // Code's does, so its bar stops at the two switches.
-    !omp &&
-      used !== undefined &&
+    used !== undefined &&
       h.span
         .class(
           "chat-context-use ml-auto flex flex-none items-center gap-2 font-mono text-11 text-muted",

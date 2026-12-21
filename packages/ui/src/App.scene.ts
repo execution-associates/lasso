@@ -1060,6 +1060,64 @@ it.effect("omp settings target this session, not the message queue or a saved mo
   }),
 )
 
+it.effect("an omp Chat shows how full its context is beside its model and effort", () =>
+  Effect.gen(function* () {
+    const { s } = yield* openAgentChat({
+      ...working("t1"),
+      program: "omp",
+      labels: { ...lassos, "lasso.harness": "omp", "lasso.ompStream": "1" },
+    })
+    s.expectMount(OrbSpin())
+    s.mounted(ChatOmpCatalog, {
+      models: ["@slow", "example/small"],
+      aliases: {},
+      efforts: ["low", "high"],
+    })
+    s.subscription('sdk-stream:"t1"', AppMessage.TickedSdkStream())
+    s.resolve(
+      LoadSdkStream,
+      AppMessage.LoadedSdkStream({
+        address: "t1",
+        from: 0,
+        next: 0,
+        busy: false,
+        error: null,
+        session: "omp-1",
+        meta: { model: "anthropic/claude-opus-5", effort: "high", window: 1_000_000 },
+        events: [],
+      }),
+    )
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({
+        address: "t1",
+        from: "",
+        cursor: "omp-1:2",
+        records: [
+          {
+            type: "assistant",
+            message: {
+              role: "assistant",
+              model: "anthropic/claude-opus-5",
+              content: [{ type: "text", text: "Done." }],
+              usage: {
+                input_tokens: 2,
+                output_tokens: 180,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 48_461,
+              },
+            },
+          },
+        ],
+      }),
+    )
+    const use = withClass("chat-context-use")
+    s.expect(use).toHaveAttribute("aria-label", "Context: 49k of 1M tokens, 5%")
+    s.expect(use).toHaveText("49k / 1M")
+  }),
+)
+
 it.effect("Claude Chat shows a running agent after launch, not after its completion notice", () =>
   Effect.gen(function* () {
     const { s } = yield* openAgentChat(terminal("t1", { labels: lassos }))

@@ -61,7 +61,12 @@ const millionWindow = 1_000_000
  */
 export function windowOf(model: string): number {
   if (/\[1m\]/i.test(model)) return millionWindow
-  const bare = model.replace(/\[[^\]]*\]$/, "").toLowerCase()
+  const bare =
+    model
+      .replace(/\[[^\]]*\]$/, "")
+      .toLowerCase()
+      .split("/")
+      .pop() ?? ""
   if (modelAliases.includes(bare)) return millionWindow
   const match = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(bare)
   if (!match) return standardWindow
@@ -134,8 +139,15 @@ export function sessionSettingsOf(
     const record = records[at]
     if (!isObject(record) || record.isSidechain === true) continue
     // omp records a switch as a bookkeeping line, not as the command the
-    // person typed: the newest one is what its next turn will use.
-    if (changedModel !== undefined && changedEffort !== undefined) break
+    // person typed: the newest one is what its next turn will use. Keep
+    // reading past it for the last reply's context fill.
+    if (
+      changedModel !== undefined &&
+      changedEffort !== undefined &&
+      replyModel !== undefined &&
+      used !== undefined
+    )
+      break
     if (record.type === "model_change") {
       if (
         changedModel === undefined &&
@@ -155,13 +167,20 @@ export function sessionSettingsOf(
     }
     const message = isObject(record.message) ? record.message : undefined
     if (!message) continue
-    if (record.type === "assistant" && replyModel === undefined) {
+    if (record.type === "assistant") {
       const model = message.model
       if (typeof model !== "string" || model === "" || model === "<synthetic>") continue
-      replyModel = model
-      // Claude Code records the effort each reply ran on beside its message.
-      if (typeof record.effort === "string" && record.effort !== "") replyEffort = record.effort
-      if (isObject(message.usage)) used = tokens(message.usage)
+      if (replyModel === undefined) {
+        replyModel = model
+        // Claude Code records the effort each reply ran on beside its message.
+        if (typeof record.effort === "string" && record.effort !== "") replyEffort = record.effort
+      }
+      // A reply that recorded no tokens (an aborted turn) leaves the last
+      // one's fill standing.
+      if (used === undefined && isObject(message.usage)) {
+        const filled = tokens(message.usage)
+        if (filled > 0) used = filled
+      }
       continue
     }
     if (record.type !== "user") continue
@@ -184,9 +203,10 @@ export function sessionSettingsOf(
     replyEffort ??
     earlierEffort ??
     (labels["lasso.effort"] || configured)
+  const tapWindow = typeof meta?.window === "number" && meta.window > 0 ? meta.window : undefined
   const window =
+    tapWindow ??
     findModel(providers, model ?? "")?.model.contextWindow ??
-    meta?.window ??
     ((used ?? 0) > standardWindow ? millionWindow : windowOf(model ?? ""))
   return {
     model: model === undefined || model === "" ? undefined : model,
