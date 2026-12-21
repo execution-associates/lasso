@@ -3,10 +3,11 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/execution-associates/lasso/main/install.sh | sh
 #
-# It puts lasso, lasso-chat-relay, lasso-ask, lasso-ask-wait and the Claude
-# Code mod in LASSO_INSTALL_DIR (default ~/.local/share/lasso) and links lasso,
-# lasso-ask and lasso-ask-wait into LASSO_BIN_DIR (default ~/.local/bin). Lasso needs
-# herdr-core (`hc`) on the same machine; see the README.
+# It puts lasso and the Claude Code mod in LASSO_INSTALL_DIR (default
+# ~/.local/share/lasso) and links lasso, lasso-ask and lasso-ask-wait into
+# LASSO_BIN_DIR (default ~/.local/bin). The two are links to lasso, which runs
+# as the command a link is named for (`lasso ask`, `lasso ask wait`). Lasso
+# needs herdr-core (`hc`) on the same machine; see the README.
 set -eu
 
 REPO="execution-associates/lasso"
@@ -40,13 +41,13 @@ else got=$(shasum -a 256 "$tmp/$archive" | cut -d' ' -f1); fi
 tar -C "$tmp" -xzf "$tmp/$archive"
 mkdir -p "$dir" "$bin"
 src="$tmp/lasso-${version}-${platform}"
-for f in lasso lasso-chat-relay lasso-ask lasso-ask-wait; do
-  install -m 755 "$src/$f" "$dir/$f.new" && mv "$dir/$f.new" "$dir/$f"
-done
+install -m 755 "$src/lasso" "$dir/lasso.new" && mv "$dir/lasso.new" "$dir/lasso"
+rm -f "$dir/lasso-chat-relay"
 rm -rf "$dir/mod" && cp -R "$src/mod" "$dir/mod"
-ln -sf "$dir/lasso" "$bin/lasso"
-ln -sf "$dir/lasso-ask-wait" "$bin/lasso-ask-wait"
-ln -sf "$dir/lasso-ask" "$bin/lasso-ask"
+for f in lasso lasso-ask lasso-ask-wait; do
+  [ "$f" = lasso ] || ln -sf lasso "$dir/$f"
+  ln -sf "$dir/lasso" "$bin/$f"
+done
 
 echo "lasso ${version} installed in ${dir} (linked from ${bin})"
 case ":$PATH:" in *":$bin:"*) ;; *) echo "add ${bin} to your PATH" ;; esac

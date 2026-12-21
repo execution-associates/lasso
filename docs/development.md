@@ -24,6 +24,16 @@ granted to each caller.
   - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
     cross-site requests first; `access.ts` verifies Cloudflare Access on the
     listener a tunnel points at.
+  - Lasso ships one program, and `main.ts` also runs its commands: `lasso
+    secret` (`secret-cli.ts`), `lasso ask` and `lasso ask wait`
+    (`ask-cli.ts`), `lasso pane` (the panes skill's canvas,
+    `mod/skills/panes/src/pane.ts`, built in), `lasso mcp` (`mcp-cli.ts`, an
+    MCP server's tools as a command line, this lasso's own `/mcp` unless
+    `--url` names another), and `lasso tap`, `lasso llm` and `lasso sdk-run`
+    for the units and SDK agents. `lasso-ask` and `lasso-ask-wait` are links
+    to the binary: it runs as the command a link is named for, which it reads
+    from `process.argv0` (`process.execPath` resolves the link, and
+    `process.argv[0]` is `bun`).
   - `launch.ts`: sessions start from the person's interactive login shell, so
     they have the environment of a terminal the person opened.
   - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
@@ -66,8 +76,8 @@ granted to each caller.
     `GET /api/agent-asks/<id>/wait` and `GET
     /api/agent-asks/wait?terminal=&undelivered=1`, which hold up to 50 s
     and answer one line per ask settled and not yet delivered;
-    `scripts/lasso-ask-wait` (installed on agents' PATH by deploy.sh) loops on
-    them and acknowledges each line it printed (`POST
+    `lasso ask wait` (`ask-cli.ts`; on agents' PATH as `lasso-ask-wait`, a
+    link to lasso) loops on them and acknowledges each line it printed (`POST
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
@@ -131,8 +141,8 @@ granted to each caller.
     in the terminal closes the ask; dismissing the ask leaves the terminal review open.
     If an older omp session cannot send the review, a blocking card still shows
     the plan when available. Answer that card in the agent's terminal.
-    For asynchronous questions it uses `scripts/lasso-ask` (on agents' PATH beside
-    `lasso-ask-wait`), a command any harness can run, which files as its
+    For asynchronous questions it uses `lasso ask` (`ask-cli.ts`; on agents'
+    PATH as `lasso-ask`, beside `lasso-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
     `X-Lasso-Terminal`, where `option` is a label and `option_url` is
     `<label>=<link>`; `ask_user` on the local `/mcp` with that header does
@@ -1481,9 +1491,9 @@ it up front. The stack holds:
 
 - **The machine** ([`@execution-associates/alchemy-host`](https://github.com/execution-associates/alchemy-host),
   from npm), over ssh: `LASSO_HOST` (this machine's loopback by default,
-  with the key `~/.ssh/alchemy_localhost`). `lasso`, `lasso-chat-relay`,
-  `lasso-ask` and `lasso-ask-wait` and the mod in `~/.local/share/lasso`
-  (`LASSO_INSTALL_DIR`), linked onto the PATH; `/etc/lasso.env`, its lines
+  with the key `~/.ssh/alchemy_localhost`). `lasso` and the mod in
+  `~/.local/share/lasso` (`LASSO_INSTALL_DIR`), with `lasso`, `lasso-ask` and
+  `lasso-ask-wait` linked to it onto the PATH; `/etc/lasso.env`, its lines
   from deploy.env (`LASSO_ENV_KEYS` names them in order, each
   `LASSO_ENV_<NAME>`; those in `LASSO_ENV_SECRETS` stay `Redacted`, so only
   the file's sha256 is in state); and `lasso.service`, `lasso-tap.service`

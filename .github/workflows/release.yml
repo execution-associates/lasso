@@ -1,9 +1,10 @@
 name: release
 
 # A version tag (v9.0.0) publishes a GitHub Release: one archive per platform
-# holding the lasso binary (the UI built into it), lasso-chat-relay, lasso-ask,
-# lasso-ask-wait and the Claude Code mod, plus checksums.txt and install.sh, which installs the
-# newest archive.
+# holding the lasso binary (the UI and every command built into it),
+# lasso-ask and lasso-ask-wait (links to lasso, which runs as the command a
+# link is named for) and the Claude Code mod, plus checksums.txt and
+# install.sh, which installs the newest archive.
 #
 # The archives are named lasso-<version>-<os>-<arch>.tar.gz. Lasso 8's
 # `lasso update` downloads a bare lasso-<os>-<arch> asset from the newest
@@ -23,9 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: relay/go.mod
 
       - name: The tag matches package.json's version
         run: |
@@ -48,15 +46,12 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           mkdir -p out
-          for target in linux-x64:linux/amd64 linux-arm64:linux/arm64 darwin-arm64:darwin/arm64; do
-            name="${target%%:*}" go="${target#*:}"
+          for name in linux-x64 linux-arm64 darwin-arm64; do
             stage="build/lasso-${version}-${name}"
             mkdir -p "$stage"
             scripts/compile-server.sh "$stage/lasso" --target="bun-${name}"
-            (cd relay && CGO_ENABLED=0 GOOS="${go%/*}" GOARCH="${go#*/}" \
-              go build -trimpath -ldflags "-s -w" -o "../$stage/lasso-chat-relay" .)
-            install -m 755 scripts/lasso-ask-wait "$stage/lasso-ask-wait"
-            install -m 755 scripts/lasso-ask "$stage/lasso-ask"
+            ln -s lasso "$stage/lasso-ask"
+            ln -s lasso "$stage/lasso-ask-wait"
             cp -R mod "$stage/mod"
             rm -rf "$stage/mod/.claude-plugin/types"
             tar -C build -czf "out/lasso-${version}-${name}.tar.gz" "lasso-${version}-${name}"

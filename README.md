@@ -138,9 +138,10 @@ Lasso keeps its state in a Postgres server (16 or later) that you give it in
 the URL. It makes its own tables on first start.
 
 It installs the newest release for Linux (x64, arm64) or macOS (Apple
-silicon): `lasso`, `lasso-chat-relay`, `lasso-ask`, `lasso-ask-wait` and the
-Claude Code mod in `~/.local/share/lasso`, with `lasso`, `lasso-ask` and
-`lasso-ask-wait` linked into `~/.local/bin`. `lasso --version` says which release runs.
+silicon): `lasso`, one program, and the Claude Code mod in
+`~/.local/share/lasso`, with `lasso`, `lasso-ask` and `lasso-ask-wait` linked
+into `~/.local/bin` (an agent's `lasso ask` and `lasso ask wait`, by the names
+agents know them by). `lasso --version` says which release runs.
 
 Lasso needs [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) on the
 same machine: it is what keeps every terminal alive and reports what each agent
