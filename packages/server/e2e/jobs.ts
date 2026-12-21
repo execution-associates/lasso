@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { System } from "./system.ts"
 
 interface Run {
@@ -82,7 +84,33 @@ export default job({
 export async function run(s: System) {
   const { base, page } = s
   const description = "Prints a thermostat reading.\nShows errors and ANSI colours."
-  await s.tool("create_job", { name: "coloured log", code, description })
+  // A legacy connector writes through the same listener as modern clients.
+  const client = new Client({ name: "jobs-connector", version: "1" })
+  const bundle = `// @bun\n${code}`
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base)))
+    assert.ok((await client.listTools()).tools.some((tool) => tool.name === "create_job"))
+    const created = await client.callTool({
+      name: "create_job",
+      arguments: { name: "coloured log", code: bundle, description },
+    })
+    assert.ok(!created.isError, JSON.stringify(created.content))
+  } finally {
+    await client.close()
+  }
+  // The rejected edit must leave the previous revision runnable below.
+  await assert.rejects(
+    s.tool("update_job", {
+      job: "coloured log",
+      code: `${bundle}\nexport const workflow = [{id:"read",description:"Read"}] as const`,
+    }),
+    /plain JavaScript/,
+  )
+  const saved = await s.tool<{ job: { revision: number; spec: { code: string } } }>("get_job", {
+    job: "coloured log",
+  })
+  assert.equal(saved.job.revision, 1)
+  assert.equal(saved.job.spec.code, bundle)
   await page.goto(`${base}/jobs/coloured%20log`)
   await page.waitForSelector(".job-description p")
   assert.equal(
