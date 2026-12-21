@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { GatewayInput, GatewayServer } from "@lasso/protocol"
+import { type GatewayInput, type GatewayServer, mcpHeaders, modernParams } from "@lasso/protocol"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { Client } from "../src/gateway/client.ts"
 import { gatewayRoute } from "../src/gateway/http.ts"
@@ -58,19 +58,28 @@ async function world(stdio: StdioOptions = {}) {
   const save = (id: string, extra: Partial<GatewayInput> = {}) =>
     gateway.registry.save(input(id, extra), owner.user)
   let n = 0
-  const rpc = async (method: string, params: Fields = {}, path = "/gw/mcp") => {
+  const post = (method: string, params: Fields = {}, path = "/gw/mcp") => {
     const request = new Request("http://127.0.0.1:8290" + path, {
       method: "POST",
-      body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }),
+      headers: mcpHeaders(method, params),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: ++n,
+        method,
+        params: modernParams(params, { name: "stdio-test", version: "1" }),
+      }),
     })
-    return (await (await gatewayRoute(request, gateway, owner)).json()) as Fields & {
+    return gatewayRoute(request, gateway, owner)
+  }
+  const rpc = async (method: string, params: Fields = {}, path = "/gw/mcp") => {
+    return (await (await post(method, params, path)).json()) as Fields & {
       result: Fields & { content: Array<{ text: string }> }
       error?: { message: string }
     }
   }
   const text = async (name: string, args: Fields = {}) =>
     (await rpc("tools/call", { name, arguments: args })).result.content[0]!.text
-  return { db, gateway, save, rpc, text, reads }
+  return { db, gateway, save, post, rpc, text, reads }
 }
 const alive = (pid: number) => {
   try {
@@ -91,7 +100,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string) {
 test("a stdio server's tools reach gateway callers, with its env and secrets, from one shared process", async () => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "stdio-cwd-")))
   clean.push(() => rmSync(cwd, { recursive: true, force: true }))
-  const { save, rpc, text, reads, gateway } = await world()
+  const { save, post, rpc, text, reads, gateway } = await world()
   await save("fixture", { env: { PLAIN: "plain value" }, secrets: ["FIXTURE_TOKEN"], cwd })
   const tools = (await rpc("tools/list")).result.tools as Fields[]
   expect(tools.map((t) => t.name)).toEqual([
@@ -115,11 +124,16 @@ test("a stdio server's tools reach gateway callers, with its env and secrets, fr
   expect(gateway.view(gateway.registry.get("fixture"), owner.user).status).toBe("connected")
 
   // Progress from the process reaches the caller's own request.
-  const progressed = await rpc("tools/call", {
+  const response = await post("tools/call", {
     name: "fixture_slow",
     _meta: { progressToken: "p1" },
   })
-  expect(progressed.result.content[0]!.text).toBe("done")
+  const frames = (await response.text())
+    .trim()
+    .split("\n\n")
+    .map((frame) => JSON.parse(frame.slice(6)))
+  expect(frames[0].params.progressToken).toBe("p1")
+  expect(frames[1].result.content[0].text).toBe("done")
 
   // A crash fails the call in flight; the next call starts it again.
   const crashed = await rpc("tools/call", { name: "fixture_crash" })

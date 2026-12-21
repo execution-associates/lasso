@@ -1,14 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
+import { mcpHeaders, modernParams } from "@lasso/protocol"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayCaller, gatewayRoute } from "../src/gateway/http.ts"
-import {
-  eventsExtension,
-  type Fields,
-  mirror,
-  mirrors,
-  modern,
-  prefix,
-} from "../src/gateway/protocol.ts"
+import { eventsExtension, type Fields, mirror, modern, prefix } from "../src/gateway/protocol.ts"
 import { owner } from "../src/gateway/registry.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -135,24 +129,9 @@ async function world() {
     },
   })
   clean.push(() => listener.stop(true))
-  function post(
-    path: string,
-    method: string,
-    params: Fields = {},
-    extra: Fields = {},
-    legacy = false,
-  ) {
-    const headers = legacy ? new Headers() : mirrors(method, params)
-    headers.set("accept", "application/json, text/event-stream")
-    headers.set("content-type", "application/json")
+  function post(path: string, method: string, params: Fields = {}, extra: Fields = {}) {
+    const headers = mcpHeaders(method, params)
     for (const [k, v] of Object.entries(extra)) headers.set(k, String(v))
-    const _meta = legacy
-      ? undefined
-      : {
-          [prefix + "protocolVersion"]: modern,
-          [prefix + "clientCapabilities"]: {},
-          private: "no-forward",
-        }
     return fetch(new URL(path, listener.url), {
       method: "POST",
       headers,
@@ -161,7 +140,10 @@ async function world() {
         jsonrpc: "2.0",
         id: "downstream",
         method,
-        params: { ...params, _meta },
+        params: modernParams(
+          { ...params, _meta: { private: "no-forward" } },
+          { name: "events-test", version: "1" },
+        ),
       }),
     })
   }
@@ -213,11 +195,6 @@ test("Events discovery and poll are modern, route-scoped, and regenerate mirrors
     expect(actual.params).toMatchObject({ ...params, name })
     expect(JSON.stringify(actual.params)).not.toContain("no-forward")
   }
-  const legacy = await (await post(aggregate, "initialize", {}, {}, true)).json()
-  expect(legacy.result.capabilities.extensions?.[eventsExtension]).toBeUndefined()
-  expect((await (await post(aggregate, "events/list", {}, {}, true)).json()).error.code).toBe(
-    -32601,
-  )
   expect((await (await post("/gw/skills/mcp", "events/list")).json()).error.code).toBe(-32601)
   expect(
     (await (await post(aggregate, "events/list", {}, { "x-lasso-terminal": "t1" })).json()).error

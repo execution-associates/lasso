@@ -1,4 +1,5 @@
 import { scratchDb } from "@lasso/chat-server/pg"
+import { mcpHeaders, modernParams } from "@lasso/protocol"
 import { Context, Effect, Layer } from "effect"
 import { mkdtemp, mkdir, readdir, rm, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -256,14 +257,15 @@ const live = Layer.effect(
         await start()
       },
       async tool<T>(name: string, args: Record<string, unknown>) {
+        const params = modernParams({ name, arguments: args }, { name: "lasso-e2e", version: "1" })
         const response = await fetch(`${base}/mcp`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: mcpHeaders("tools/call", params),
           body: JSON.stringify({
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: { name, arguments: args },
+            params,
           }),
           signal: AbortSignal.timeout(10000),
         })

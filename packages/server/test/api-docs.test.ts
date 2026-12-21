@@ -5,7 +5,7 @@ import { docActions } from "../src/api-docs.ts"
 import { ownerAccess, type DocLevel } from "../src/doc-access.ts"
 import { DocStore } from "../src/docs.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
-import { serveMcp } from "../src/mcp.ts"
+import { handleRpc } from "./mcp-client.ts"
 import { memoryStore } from "../src/store.ts"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -78,19 +78,10 @@ test("conflicts return current Markdown and revision over HTTP and MCP", async (
   const current = { text: "Two", revision: doc.revision }
   const write = { id, text: "Three", revision }
   expect(await call("PATCH", `/${id}`, write)).toMatchObject({ status: 409, body: { current } })
-  const response = await serveMcp(
-    new Request("http://localhost/mcp", {
-      method: "POST",
-      body: JSON.stringify({
-        id: 1,
-        jsonrpc: "2.0",
-        method: "tools/call",
-        params: { name: "update_doc", arguments: write },
-      }),
-    }),
+  const { result } = await handleRpc(
+    { id: 1, method: "tools/call", params: { name: "update_doc", arguments: write } },
     tools,
   )
-  const { result } = await response.json()
   expect(result.isError).toBe(true)
   expect(JSON.parse(result.content[0].text)).toMatchObject({ status: 409, current })
 })

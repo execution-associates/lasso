@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { memoryStore } from "../src/store.ts"
 import { Commands } from "../src/commands.ts"
-import { handleRpc } from "../src/mcp.ts"
+import { handleRpc } from "./mcp-client.ts"
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => {

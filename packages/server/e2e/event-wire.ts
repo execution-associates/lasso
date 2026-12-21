@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import type { ListEventsResult, PollEventsResult } from "../src/gateway/events/beta/schema.ts"
-import { eventsExtension, modern, prefix } from "../src/gateway/protocol.ts"
+import { mcpHeaders, modern, modernParams } from "@lasso/protocol"
+import { eventsExtension } from "../src/gateway/protocol.ts"
 import type { System } from "./system.ts"
 
 const aggregate = "/gw/mcp"
@@ -23,29 +24,20 @@ export async function wireJourney(s: System, address: string, block: () => Promi
     { path = aggregate, headers, legacy, error }: RequestOptions = {},
   ) {
     const requestId = ++id
+    const wireHeaders = mcpHeaders(method, params)
+    if (legacy) {
+      wireHeaders.set("MCP-Protocol-Version", "2025-11-25")
+      wireHeaders.delete("Mcp-Method")
+    }
+    for (const [key, value] of Object.entries(headers ?? {})) wireHeaders.set(key, value)
     const response = await fetch(s.base + path, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "MCP-Protocol-Version": legacy ? "2025-11-25" : modern,
-        ...(!legacy && { "Mcp-Method": method }),
-        ...(typeof params.name === "string" && { "Mcp-Name": params.name }),
-        ...headers,
-      },
+      headers: wireHeaders,
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: requestId,
         method,
-        params: legacy
-          ? params
-          : {
-              ...params,
-              _meta: {
-                [prefix + "protocolVersion"]: modern,
-                [prefix + "clientInfo"]: { name: "wire-journey", version: "1" },
-                [prefix + "clientCapabilities"]: {},
-              },
-            },
+        params: legacy ? params : modernParams(params, { name: "wire-journey", version: "1" }),
       }),
       signal: AbortSignal.timeout(10000),
     })
@@ -54,7 +46,7 @@ export async function wireJourney(s: System, address: string, block: () => Promi
       error?: { code: number; message: string }
       result?: T & { resultType: string }
     }
-    assert.equal(response.status, error === -32020 ? 400 : 200)
+    assert.equal(response.status, error === -32020 || error === -32022 ? 400 : 200)
     assert.equal(reply.id, requestId)
     assert.equal(
       reply.error?.code,
@@ -66,11 +58,11 @@ export async function wireJourney(s: System, address: string, block: () => Promi
   }
 
   for (const path of [direct, aggregate]) {
-    const discovery = await rpc<{ capabilities: { extensions: Record<string, unknown> } }>(
-      "server/discover",
-      {},
-      { path },
-    )
+    const discovery = await rpc<{
+      supportedVersions: string[]
+      capabilities: { extensions: Record<string, unknown> }
+    }>("server/discover", {}, { path })
+    assert.deepEqual(discovery?.supportedVersions, [modern])
     assert.deepEqual(discovery?.capabilities.extensions[eventsExtension], {})
     const list = await rpc<ListEventsResult>("events/list", {}, { path })
     assert.ok(list)
@@ -82,7 +74,7 @@ export async function wireJourney(s: System, address: string, block: () => Promi
         : ["alerts_incident.created", "alerts_other.created", agentStatus, jobStatus],
     )
     for (const event of list.events) assert.deepEqual(event.delivery.sort(), ["poll", "push"])
-    await rpc("events/list", {}, { path, legacy: true, error: -32601 })
+    await rpc("events/list", {}, { path, legacy: true, error: -32022 })
     if (path === aggregate)
       await rpc(
         "events/list",

@@ -1,19 +1,17 @@
 /**
  * The channel, in the server. Claude Code talks MCP to `lasso-chat-relay`, a small
- * program beside the bot that holds no MCP logic: it posts each JSON-RPC
+ * program beside the bot that posts each JSON-RPC
  * message it reads to `/relay/v1/rpc` and writes the answer back, and it holds
  * one stream (`/relay/v1/stream`) on which the server pushes what the session
  * should be told and the few things that can only be done where the bot lives.
  *
- * Everything a channel is lives here: the handshake, the tools, the
+ * Everything a channel is lives here: discovery, the tools, the
  * instructions, the pause before the first event, claim / notify / ack, and
  * presence. One relay connection is one channel session for its bot; a newer
  * connection for the same bot takes over, as a restarted channel does.
  *
- * The same session logic also answers MCP's streamable HTTP directly at
- * `/mcp`, for a bot whose Claude Code connects with `"type": "http"` and no
- * relay. Such a session has nothing beside the bot, so it can run no watch
- * and move no file.
+ * `/mcp` also serves the tools directly, without a channel, watches or local
+ * file access. Only the stdio relay can deliver unsolicited notifications.
  */
 import { randomBytes } from "node:crypto"
 import {
@@ -35,6 +33,7 @@ import {
   WatchReport,
   type WatchRun,
 } from "@lasso/chat-protocol"
+import { mcpMediaError, prefix, RpcError, validateVersion, versions } from "@lasso/protocol"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { cleanAttr, newId } from "./ids.ts"
 import { instructions } from "./instructions.ts"
@@ -48,7 +47,6 @@ import type { BotAuth, Store } from "./store.ts"
  */
 export const RELAY_PROTOCOL = { major: 1, minor: 1 }
 const VERSION = "0.3.0"
-const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 const MAX_RPC = 512 * 1024
 const KEEPALIVE_MS = 15_000
 const ACK_WAIT_MS = 60_000
@@ -173,9 +171,9 @@ class Session {
   /** Failed delivery passes in a row: how long the next waits. */
   pumpFailures = 0
   ended = false
+  /** Claude Code refuses channel notifications on a modern MCP connection. */
+  claudeChannel: boolean | undefined
   lastSeen = Date.now()
-  /** Whether the bot's permission relay was on when this session shook hands. */
-  permission = false
   readonly acks = new Map<number, (ok: boolean) => void>()
   /** An event's saved attachments while it waits to be handed over again: saved once. */
   saved: { id: number; meta: Record<string, string> } | undefined
@@ -184,7 +182,7 @@ class Session {
     readonly botId: string,
     readonly botName: string,
     readonly id: string,
-    /** `relay`: a lasso-chat-relay beside the bot. `http`: Claude Code itself, with nothing beside it. */
+    /** Only a relay can perform local operations. */
     readonly kind: "relay" | "http",
   ) {}
 }
@@ -201,15 +199,6 @@ interface PendingOp {
 
 /** Something that went wrong beside the bot, in words the bot may read. */
 class OpError extends Error {}
-
-class RpcError extends Error {
-  constructor(
-    readonly code: number,
-    message: string,
-  ) {
-    super(message)
-  }
-}
 
 const HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -470,12 +459,6 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
       }
     }
     if (!alive(s)) return
-    if (s.kind === "http") {
-      // Claude Code gives no receipt: written to its stream is as delivered as it gets.
-      push(s, "message", message)
-      await store.ack(s.botId, [event.id])
-      return
-    }
     // The relay writes it to Claude Code and says so; the ack is taken there (`ack`).
     await ackOf(s, push(s, "message", { rpc: message, event_id: event.id }))
   }
@@ -533,10 +516,8 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         await nap(s.botId, 50)
       }
       while (alive(s)) {
-        if (s.kind === "relay") {
-          const run = await store.jobs.claimRun(s.botId)
-          if (run) void watch(s, run)
-        }
+        const run = await store.jobs.claimRun(s.botId)
+        if (run) void watch(s, run)
         // Every claim also marks the bot's channel as seen: this loop is its presence.
         const event = await store.claim(s.botId, s.id)
         if (!event) {
@@ -631,19 +612,25 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     method: string,
     params: Record<string, unknown>,
     tooOld: string | undefined,
-  ): Promise<unknown> {
+  ): Promise<object> {
     switch (method) {
-      case "initialize": {
-        s.permission = (await store.botConfig(s.botId)).permission_relay && tooOld === undefined
-        const asked = params.protocolVersion
+      case "server/discover":
         return {
-          protocolVersion:
-            typeof asked === "string" && MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[1],
+          supportedVersions: versions,
+          capabilities: { tools: {} },
+          _meta: { [prefix + "serverInfo"]: { name: "chat", version: VERSION } },
+          instructions,
+        }
+      case "initialize": {
+        if (!s.claudeChannel) break
+        const permission = tooOld === undefined && (await store.botConfig(s.botId)).permission_relay
+        return {
+          protocolVersion: "2025-11-25",
           capabilities: {
             experimental: {
               "claude/channel": {},
               // Only a bot whose relay is on has its approvals sent here.
-              ...(s.permission ? { "claude/channel/permission": {} } : {}),
+              ...(permission ? { "claude/channel/permission": {} } : {}),
             },
             tools: {},
           },
@@ -690,7 +677,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     // Claude Code asks for a tool-use approval. Its words about the call are
     // the session's own text; a request that does not fit is ignored, and the
     // terminal's dialog stands either way.
-    if (method === "notifications/claude/channel/permission_request" && s.permission) {
+    if (method === "notifications/claude/channel/permission_request") {
       const asked = decode(PermissionRequest, params)
       if (asked === undefined) return
       try {
@@ -700,35 +687,76 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   }
 
   /** One JSON-RPC message from Claude Code; the answer, or nothing for a notification. */
-  async function rpc(s: Session, raw: Uint8Array, tooOld: string | undefined): Promise<unknown> {
-    let msg: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown }
+  async function rpc(s: Session, req: Request, tooOld?: string): Promise<Response> {
+    // /relay/v1/rpc carries a stdio message, not an MCP HTTP request.
+    const http = s.kind === "http"
+    const raw = await bytesOf(req, MAX_RPC)
+    let id: string | number | null = null
+    let validating = true
     try {
-      msg = JSON.parse(new TextDecoder().decode(raw))
-    } catch {
-      return { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }
-    }
-    if (typeof msg !== "object" || msg === null || typeof msg.method !== "string") return undefined
-    const params =
-      typeof msg.params === "object" && msg.params !== null
-        ? (msg.params as Record<string, unknown>)
-        : {}
-    if (msg.id === undefined || msg.id === null) {
-      await notification(s, msg.method, params)
-      return undefined
-    }
-    try {
+      let msg: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown }
+      try {
+        msg = JSON.parse(new TextDecoder().decode(raw))
+      } catch {
+        throw new RpcError(-32700, "Parse error")
+      }
+      if (
+        msg?.jsonrpc !== "2.0" ||
+        typeof msg.method !== "string" ||
+        (msg.id !== undefined && typeof msg.id !== "number" && typeof msg.id !== "string")
+      )
+        throw new RpcError(-32600, "Invalid request")
+      const params =
+        typeof msg.params === "object" && msg.params !== null && !Array.isArray(msg.params)
+          ? (msg.params as Record<string, unknown>)
+          : {}
+      if (msg.id === undefined) {
+        if (s.claudeChannel && tooOld === undefined) await notification(s, msg.method, params)
+        return empty(http ? 202 : 204)
+      }
+      id = msg.id
+      // The running harness, not self-reported clientInfo, determines whether
+      // this private stdio link must carry unsolicited channel notifications.
+      if (!http) {
+        // A tool can beat the reconnected stream after a server restart.
+        // Until the harness is known, let the relay retry discovery rather
+        // than permanently negotiating a link that can't deliver events.
+        if (s.claudeChannel === undefined) {
+          try {
+            s.claudeChannel = (await options.injector?.(s.botName)) === undefined
+          } catch {
+            return empty(503)
+          }
+        }
+        if (
+          (s.claudeChannel && msg.method === "server/discover") ||
+          (!s.claudeChannel && msg.method === "initialize")
+        )
+          throw new RpcError(-32601, "Method not found")
+      }
+      if (!s.claudeChannel) validateVersion(http ? req.headers : undefined, msg.method, params)
+      validating = false
       const result = await request(s, msg.method, params, tooOld)
       if (msg.method === "tools/list") void pump(s)
-      return { jsonrpc: "2.0", id: msg.id, result }
+      return json(200, {
+        jsonrpc: "2.0",
+        id,
+        result: s.claudeChannel ? result : { resultType: "complete", ...result },
+      })
     } catch (err) {
-      const e = err instanceof RpcError ? err : new RpcError(-32603, "Internal error")
-      return { jsonrpc: "2.0", id: msg.id, error: { code: e.code, message: e.message } }
+      const { code, message, data } =
+        err instanceof RpcError ? err : new RpcError(-32603, "Internal error")
+      return json(http && validating ? 400 : 200, {
+        jsonrpc: "2.0",
+        id,
+        error: { code, message, data },
+      })
     }
   }
 
   /**
    * Whether this relay's protocol is one the server speaks: the words for the
-   * bot when it is not. No header at all is `/mcp`, which has no relay.
+   * bot when it is not.
    */
   function skew(req: Request): string | undefined {
     const m = /^(\d{1,4})\.(\d{1,4})$/.exec(req.headers.get("lasso-chat-relay-protocol") ?? "")
@@ -863,8 +891,7 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
     const tooOld = skew(req)
     if (a === "rpc" && b === undefined && req.method === "POST") {
       const { s } = session(auth, id, "relay")
-      const answer = await rpc(s, await bytesOf(req, MAX_RPC), tooOld)
-      return answer === undefined ? empty(204) : json(200, answer)
+      return rpc(s, req, tooOld)
     }
     if (a === "stream" && b === undefined && req.method === "GET") {
       if (tooOld !== undefined) {
@@ -887,7 +914,10 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
       const { s, fresh } = session(auth, id, "relay")
       // After a server restart the relay says how long ago the tools were listed.
       const ready = url.searchParams.get("ready_ms")
-      if (ready !== null && /^\d{1,12}$/.test(ready)) s.listedAt ??= Date.now() - Number(ready)
+      if (ready !== null && /^\d{1,12}$/.test(ready)) {
+        s.claudeChannel ??= (await options.injector?.(s.botName)) === undefined
+        s.listedAt ??= Date.now() - Number(ready)
+      }
       return await stream(
         req,
         s,
@@ -989,37 +1019,10 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
   // ---- /mcp: streamable HTTP, for a bot with no relay ----------------------
 
   async function mcpRoute(req: Request, auth: BotAuth): Promise<Response> {
-    const given = req.headers.get("mcp-session-id")
-    if (given !== null && !SESSION_ID.test(given)) throw invalid()
-    if (req.method === "POST") {
-      const raw = await bytesOf(req, MAX_RPC)
-      const id = given ?? `http-${randomBytes(12).toString("base64url")}`
-      const { s } = session(auth, id, "http")
-      const answer = await rpc(s, raw, undefined)
-      return answer === undefined
-        ? empty(202, { "Mcp-Session-Id": id })
-        : json(200, answer, { "Mcp-Session-Id": id })
-    }
-    if (given === null) throw invalid()
-    if (req.method === "GET") {
-      const { s, fresh } = session(auth, given, "http")
-      return await stream(
-        req,
-        s,
-        fresh,
-        (f) => `id: ${epoch}:${f.seq}\nevent: message\ndata: ${f.data}\n\n`,
-        ": chat\n\n",
-      )
-    }
-    if (req.method === "DELETE") {
-      const s = sessions.get(`${auth.botId}:${given}`)
-      if (s) {
-        s.stream?.close()
-        end(s)
-      }
-      return empty(200)
-    }
-    throw notFound()
+    if (req.method !== "POST") return empty(405, { Allow: "POST" })
+    const error = mcpMediaError(req.headers)
+    if (error) return empty(error)
+    return rpc(new Session(auth.botId, auth.botName, "http", "http"), req)
   }
 
   return {
