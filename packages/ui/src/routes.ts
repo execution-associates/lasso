@@ -7,7 +7,7 @@ export type AgentTab = typeof AgentTab.Type
 export const BotTab = Schema.Literals(["chat", "jobs", "terminal", "setup"])
 
 /** A job's tabs past its Overview. */
-export const JobTab = Schema.Literals(["code", "runs", "triggers", "settings"])
+export const JobTab = Schema.Literals(["ui", "code", "runs", "triggers", "settings"])
 export type JobTab = typeof JobTab.Type | "overview"
 
 /** What a new job starts from. */

@@ -64,6 +64,8 @@ export const JobSpec = Schema.Struct({
   code: Schema.String,
   dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   settings: Schema.optionalKey(JobSettings),
+  /** Its own UI tab: {spec} (json-render) or {html} (@lasso/protocol's jobui.ts). */
+  ui: Schema.optionalKey(Schema.Unknown),
 })
 export type JobSpec = typeof JobSpec.Type
 
@@ -214,6 +216,8 @@ export interface JobChange {
   readonly code?: string
   readonly dependencies?: Readonly<Record<string, string>>
   readonly settings?: JobSettings
+  /** Its UI tab: {spec} or {html}; null removes it. */
+  readonly ui?: unknown
 }
 export const createJob = (body: JobChange & { readonly name: string }) =>
   read(OneJob)("POST", "/api/jobs", body)

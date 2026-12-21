@@ -1,6 +1,7 @@
 // Jobs as actions (/api/jobs… and the tools of the same names): jobs, their
 // triggers, and their runs with steps and logs. A webhook's key is answered
 // once, when it is made or rotated, and never listed.
+import { jobUiHelp, type JobUi } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "../actions.ts"
 import { AlertRule, type JobAlerts } from "./alerts.ts"
@@ -93,6 +94,10 @@ export function jobActions(deps: {
     description:
       "secrets: names of Settings › Secrets it reads; input: the input a run gets when none is given; one_at_a_time; timeout_seconds; retries: 0 to 10, how many times a failed run runs again by itself, as a new run (trigger_kind retry, forked_from the one that failed, attempt one more), a restart in between or not (not a cancelled or timed-out run, nor one another run started); retry_backoff_seconds: 0 to 86400, seconds before the first retry, doubled for each after (30 by default). A retry waits while a one_at_a_time job has a run going; a failed-run alert is sent only when the last try fails.",
   })
+  const Ui = S.NullOr(S.Unknown).annotate({
+    description:
+      "The job's UI tab: {spec: a json-render spec} or {html: a whole document}; null removes it (update_job).",
+  })
   return [
     action({
       name: "list_jobs",
@@ -118,7 +123,7 @@ export function jobActions(deps: {
     }),
     action({
       name: "create_job",
-      description: `Make a job. name: 1 to 64 letters, digits, spaces, _, . and -. code: its script (a starter when left out). ${scriptHelp} Saving installs its packages; build says how that went. Add what fires it with add_trigger; run_job runs it now.`,
+      description: `Make a job. name: 1 to 64 letters, digits, spaces, _, . and -. code: its script (a starter when left out). ${scriptHelp} Saving installs its packages; build says how that went. Add what fires it with add_trigger; run_job runs it now. ${jobUiHelp}`,
       method: "POST",
       path: "jobs",
       input: S.Struct({
@@ -127,9 +132,10 @@ export function jobActions(deps: {
         code: optional(S.String),
         dependencies: optional(S.Record(S.String, S.String)),
         settings: optional(Settings),
+        ui: optional(Ui),
         enabled: optional(S.Boolean),
       }),
-      run: guarded(async ({ code, dependencies, settings, ...rest }) => {
+      run: guarded(async ({ code, dependencies, settings, ui, ...rest }) => {
         const who = owner()
         const job = await store.create({
           ...rest,
@@ -137,6 +143,7 @@ export function jobActions(deps: {
             code: code ?? starterScript,
             ...(dependencies === undefined ? {} : { dependencies }),
             ...(settings === undefined ? {} : { settings }),
+            ...(ui === undefined || ui === null ? {} : { ui: ui as JobUi }),
           },
           owner_kind: who.kind,
           owner: who.name,
@@ -147,7 +154,8 @@ export function jobActions(deps: {
     action({
       name: "update_job",
       description:
-        "Change a job: its name, description, whether it is on (enabled), or its code, dependencies or settings (what is given replaces what was; a new revision, built as it is saved; runs going keep theirs).",
+        "Change a job: its name, description, whether it is on (enabled), or its code, dependencies, settings or ui (what is given replaces what was; a new revision, built as it is saved; runs going keep theirs). " +
+        jobUiHelp,
       method: "PATCH",
       path: "jobs/:job",
       input: S.Struct({
@@ -158,10 +166,16 @@ export function jobActions(deps: {
         code: optional(S.String),
         dependencies: optional(S.Record(S.String, S.String)),
         settings: optional(Settings),
+        ui: optional(Ui),
       }),
-      run: guarded(async ({ job, code, dependencies, settings, ...patch }) => {
+      run: guarded(async ({ job, code, dependencies, settings, ui, ...patch }) => {
         const current = await store.must(job)
-        const changes = code !== undefined || dependencies !== undefined || settings !== undefined
+        const changes =
+          code !== undefined ||
+          dependencies !== undefined ||
+          settings !== undefined ||
+          ui !== undefined
+        const nextUi = ui === undefined ? current.spec.ui : ui === null ? undefined : (ui as JobUi)
         const spec: JobSpec | undefined = changes
           ? {
               code: code ?? current.spec.code,
@@ -171,6 +185,7 @@ export function jobActions(deps: {
               ...((settings ?? current.spec.settings) === undefined
                 ? {}
                 : { settings: settings ?? current.spec.settings! }),
+              ...(nextUi === undefined ? {} : { ui: nextUi }),
             }
           : undefined
         const changed = await store.update(job, { ...patch, ...(spec ? { spec } : {}) })

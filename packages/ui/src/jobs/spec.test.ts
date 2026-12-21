@@ -1,7 +1,10 @@
-import { describe, expect, test } from "vitest"
+import { describe, expect, it, test } from "vitest"
 import type { JobView, RunSummary, StepRow } from "./client.ts"
 import {
   byDay,
+  uiFrom,
+  uiLanguage,
+  uiText,
   cardMatches,
   cardState,
   dependenciesOf,
@@ -248,5 +251,25 @@ describe("a job's packages and starters", () => {
       expect(one.spec.code).toContain("export default job(")
     }
     expect(freshName("new-job", ["new-job", "new-job-2"])).toBe("new-job-3")
+  })
+})
+
+describe("a job's UI in the Code tab", () => {
+  const spec = {
+    elements: { b: { props: {}, type: "Text" }, a: { type: "Stack", children: ["b"] } },
+    root: "a",
+  }
+  it("prints a spec from its root down and reads it back", () => {
+    const text = uiText({ spec })
+    expect(Object.keys(JSON.parse(text).elements)).toEqual(["a", "b"])
+    expect(text.indexOf('"type"')).toBeLessThan(text.indexOf('"props"'))
+    expect(uiFrom(text)).toEqual({ ui: { spec: JSON.parse(text) } })
+  })
+  it("takes HTML as a document, empty as none, and says what is wrong", () => {
+    expect(uiLanguage("  <!doctype html>")).toBe("html")
+    expect(uiFrom("<p>hi</p>")).toEqual({ ui: { html: "<p>hi</p>" } })
+    expect(uiFrom("  ")).toEqual({ ui: null })
+    expect(uiFrom("{")).toHaveProperty("error")
+    expect(uiFrom('{"root":"x","elements":{}}')).toEqual({ error: "UI: spec.root x is no element" })
   })
 })

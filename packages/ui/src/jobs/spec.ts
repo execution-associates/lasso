@@ -2,6 +2,7 @@
 // words, a trigger in words, a job's shape laid out as its last run went,
 // a card's state, the Runs tab's numbers, and the scripts a new job starts
 // from. Nothing here draws; each is tested (spec.test.ts).
+import { checkJobUi } from "@lasso/protocol"
 import { describeCron, elapsed } from "../domain/time.ts"
 import type { JobStarter } from "../routes.ts"
 import type {
@@ -91,6 +92,72 @@ export const inputOf = (
   } catch {
     return { error: "That is not JSON." }
   }
+}
+
+/** A job's UI as the Code tab edits it: its spec as JSON, its HTML as it is, or nothing. */
+export const uiText = (ui: unknown): string =>
+  typeof ui !== "object" || ui === null
+    ? ""
+    : "html" in ui && typeof ui.html === "string"
+      ? ui.html
+      : "spec" in ui
+        ? JSON.stringify(readable(ui.spec), null, 2)
+        : ""
+
+const elementKeys = ["type", "props", "children", "visible", "repeat", "on", "watch"]
+
+/**
+ * A spec in reading order: root, state, then its elements from the root down
+ * (the database keeps an object's keys in its own order), each element's
+ * fields as json-render writes them.
+ */
+const readable = (spec: unknown): unknown => {
+  if (typeof spec !== "object" || spec === null) return spec
+  const { root, state, elements, ...rest } = spec as Record<string, unknown>
+  if (typeof elements !== "object" || elements === null) return spec
+  const all = elements as Record<string, Record<string, unknown>>
+  const order: Array<string> = []
+  const visit = (key: unknown) => {
+    if (typeof key !== "string" || order.includes(key) || !Object.hasOwn(all, key)) return
+    order.push(key)
+    const children = all[key]?.children
+    if (Array.isArray(children)) children.forEach(visit)
+  }
+  visit(root)
+  Object.keys(all).forEach(visit)
+  const tidy = (element: Record<string, unknown>) =>
+    Object.fromEntries([
+      ...elementKeys.filter((key) => key in element).map((key) => [key, element[key]]),
+      ...Object.entries(element).filter(([key]) => !elementKeys.includes(key)),
+    ])
+  return {
+    root,
+    ...(state === undefined ? {} : { state }),
+    elements: Object.fromEntries(order.map((key) => [key, tidy(all[key]!)])),
+    ...rest,
+  }
+}
+
+/** What the UI editor's text is written as. */
+export const uiLanguage = (text: string): "json" | "html" =>
+  text.trimStart().startsWith("<") ? "html" : "json"
+
+/** The UI the editor's text saves as: null (none) for empty, an HTML document, or a spec. */
+export const uiFrom = (text: string): { readonly ui: unknown } | { readonly error: string } => {
+  if (text.trim() === "") return { ui: null }
+  if (uiLanguage(text) === "html") return { ui: { html: text } }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { error: "The UI is not JSON (a json-render spec) nor HTML." }
+  }
+  const ui =
+    typeof parsed === "object" && parsed !== null && !("root" in parsed) && "spec" in parsed
+      ? parsed
+      : { spec: parsed }
+  const problem = checkJobUi(ui)
+  return problem ? { error: `UI: ${problem}` } : { ui }
 }
 
 // ---- a job's shape --------------------------------------------------------

@@ -61,12 +61,17 @@ const highlight = HighlightStyle.define([
   { tag: [tags.operator, tags.punctuation, tags.bracket], class: "text-muted" },
 ])
 
+/** What an editor holds: the script, a UI's json-render spec, or a UI's HTML. */
+export type CodeLanguage = "ts" | "json" | "html"
+
 /** Opens the editor in `node` with `code`; `changed` hears each edit, `save` Mod-s. */
 export const openCode = (
   node: HTMLElement,
   code: string,
   changed: (code: string) => void,
   save: () => void,
+  language: CodeLanguage = "ts",
+  label = "main.ts",
 ): CodeSession => {
   const view = new EditorView({
     parent: node,
@@ -80,7 +85,8 @@ export const openCode = (
         drawSelection(),
         indentOnInput(),
         bracketMatching(),
-        javascript({ typescript: true }),
+        // JSON reads as JavaScript; HTML is left plain (no HTML grammar is bundled).
+        ...(language === "html" ? [] : [javascript({ typescript: language === "ts" })]),
         syntaxHighlighting(highlight),
         theme,
         EditorState.tabSize.of(2),
@@ -100,7 +106,7 @@ export const openCode = (
         EditorView.updateListener.of((update) => {
           if (update.docChanged) changed(update.state.doc.toString())
         }),
-        EditorView.contentAttributes.of({ "aria-label": "main.ts", spellcheck: "false" }),
+        EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" }),
       ],
     }),
   })

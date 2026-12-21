@@ -1,7 +1,8 @@
 // The Code tab's editor as a mount: CodeMirror, loaded the first time a Code
 // tab opens (codemirror.ts), reporting each edit and Mod-s. `epoch` puts
 // `code` back in the editor when it changes (the job loaded again, a save's
-// answer); between epochs the editor is the source of the text.
+// answer); between epochs the editor is the source of the text. Its language
+// and label are read once: an editor for another file is another mount.
 import { Mount } from "@effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 
@@ -12,7 +13,14 @@ export type CodeEvent =
 
 export const CodeEditor = Mount.makeStream(
   "JobCodeEditor",
-  { args: { code: Schema.String, epoch: Schema.Number } },
+  {
+    args: {
+      code: Schema.String,
+      epoch: Schema.Number,
+      language: Schema.Literals(["ts", "json", "html"]),
+      label: Schema.String,
+    },
+  },
   (node: HTMLElement, args, changes) =>
     Stream.callback<CodeEvent>(
       Effect.fnUntraced(function* (events) {
@@ -28,6 +36,8 @@ export const CodeEditor = Mount.makeStream(
               wanted.code,
               (code) => emit({ _tag: "Changed", code }),
               () => emit({ _tag: "Save" }),
+              wanted.language,
+              wanted.label,
             )
           })
           .catch(() =>
