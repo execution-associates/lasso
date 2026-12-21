@@ -23,6 +23,9 @@ async function respond(input: string) {
     // Blocked until a key answers it: 1 allows, 2 denies.
     asking = input.slice(8)
     permissionPrompt(asking)
+  } else if (input === "Which mod?") {
+    const mod = process.argv.find((one) => one.startsWith("--plugin-dir="))
+    turn(input, `Mod ${mod ?? "missing"}`)
   } else if (input.startsWith("[lasso inbox]")) {
     turn(input, `Acknowledged: ${input}`)
   } else {
@@ -38,6 +41,7 @@ else await respond(process.argv.at(-1)!)
 let pending = ""
 process.stdin.setEncoding("utf8")
 for await (const chunk of process.stdin) {
+  if (chunk === "\x03") process.exit(0)
   if (asking !== null) {
     const key = chunk.trim()
     if (key !== "1" && key !== "2") continue
