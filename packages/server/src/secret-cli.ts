@@ -21,7 +21,10 @@ export const usage = `lasso secret: the secrets lasso keeps, on this machine.
   lasso secret set NAME [--note TEXT]   adds or changes one; the value comes on stdin,
                                         kept in lasso, or op://vault/item/field to read
                                         it from 1Password
-  lasso secret rm NAME                  removes one
+  lasso secret rm NAME                  removes one (in its vault, too, when it is linked)
+  lasso secret otp LOGIN                prints a linked login's current one-time code
+  lasso secret login LOGIN [--password] prints a linked login's username, or its password
+                                        (LOGIN: its id, or words of its title or url)
 
   --fresh (get, exec) asks 1Password again rather than lasso's hour-old copy.
 `
@@ -202,6 +205,26 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
         if (!name || rest.length !== 1) throw new CliError("lasso secret rm NAME", 2)
         await call("DELETE", `secrets/${encodeURIComponent(name)}`)
         console.error(`lasso secret: ${name} is removed`)
+        return 0
+      }
+      case "otp":
+      case "login": {
+        const loginUsage = `lasso secret ${verb} LOGIN${verb === "login" ? " [--password]" : ""}`
+        const password = verb === "login" && rest.includes("--password")
+        const words = rest.filter((one) => one !== "--password")
+        if (words.length === 0) throw new CliError(loginUsage, 2)
+        const got = (await call("POST", "secrets/login", {
+          login: words.join(" "),
+          ...(verb === "otp" ? { otp: true } : {}),
+          ...(password ? { reveal: true } : {}),
+        })) as { username?: string; password?: string; otp?: { code: string } }
+        const out = verb === "otp" ? got.otp?.code : password ? got.password : got.username
+        if (out === undefined) {
+          throw new CliError(
+            `lasso secret ${verb}: that login has no ${verb === "otp" ? "one-time code" : password ? "password" : "username"}`,
+          )
+        }
+        process.stdout.write(out)
         return 0
       }
       default:

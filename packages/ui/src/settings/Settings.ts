@@ -19,6 +19,7 @@ import { KeysButton } from "../shell/Rail.ts"
 import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
 import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
+import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
@@ -116,7 +117,12 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
     case "cloudflare":
       return CloudflarePanel(h, { props: {} })
     case "secrets":
-      return AgentSecretsPanel(h, { props: {}, onEmit })
+      // The secrets first; the vaults linked, optionally, after them.
+      return PanelStack(
+        h,
+        AgentSecretsPanel(h, { props: {}, onEmit }),
+        LinkedVaultsPanel(h, { props: {}, onEmit }),
+      )
     case "server":
       // Plan's and the Library's export for Duet, after the server's own.
       return PanelStack(
