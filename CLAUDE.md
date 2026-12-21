@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), a Go relay beside each bot (`relay`), a Claude Code mod (`mod`), a Tauri desktop app that opens a lasso server (`desktop`), and a Capacitor iPhone app that does the same, shipped through TestFlight (`mobile`). README.md says what lasso is and how to install it; docs/development.md describes every piece and how to run it.
+Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), a Claude Code mod (`mod`), a Tauri desktop app that opens a lasso server (`desktop`), and a Capacitor iPhone app that does the same, shipped through TestFlight (`mobile`). README.md says what lasso is and how to install it; docs/development.md describes every piece and how to run it.
 
 ## Working here
 
@@ -10,7 +10,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 - The UI's tests are vitest (`cd packages/ui && bun run test`). `bun test` there runs them without their DOM and fails.
 - `mise run verify` is check and test together, each job at once (`scripts/verify-jobs.sh` lists them). A pass on a checkout with nothing uncommitted stamps that tree, and `scripts/deploy.sh` then builds it without running its typechecks and tests again.
 - `tsc` here is ts-rust (`typescript` in `package.json` is `@tsc-rs/typescript`, pinned), a Rust port of the TypeScript 7 compiler: the code is checked by TypeScript 7's rules.
-- `mise run check` must pass before a commit lands: tsc for each package, `packages/ui/scripts/classes.ts` (no arbitrary Tailwind values outside its documented exceptions), oxlint with no errors, oxfmt, gofmt and go vet, and cargo fmt and clippy for the desktop app.
+- `mise run check` must pass before a commit lands: tsc for each package, `packages/ui/scripts/classes.ts` (no arbitrary Tailwind values outside its documented exceptions), oxlint with no errors, oxfmt, and cargo fmt and clippy for the desktop app.
 - Agent status (working, idle, blocked) comes only from herdr-core. Lasso never infers it from a screen.
 - Lasso hands its bundled mod to Claude Code on agent creation, fork and resume and on bot starts and restarts. An enabled `lasso` plugin takes precedence unless `LASSO_DEV_MOD_DIR` selects a checkout. See `docs/development.md` for remote machines.
 - A bot is Claude Code, or omp (its `harness`), with one instructions file, CLAUDE.md.
@@ -19,7 +19,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 ## Testing policy
 
 - End-to-end first. For new behavior and regressions, start with the user's action in the real app and assert the observable result. Extend an existing journey in `packages/server/e2e` before adding a separate case. Drive the built UI through Chrome or use a real HTTP/MCP client for API behavior. Check the other end: the receiving terminal, another editor, or a fresh process.
-- Use the production Effect layers, real Postgres, herdr-core, relay and sockets in isolation. Substitute only external dependencies such as a paid model. Do not script the response from another part of Lasso or inject UI state to make a journey pass.
+- Use the production Effect layers, real Postgres, herdr-core and sockets in isolation. Substitute only external dependencies such as a paid model. Do not script the response from another part of Lasso or inject UI state to make a journey pass.
 - Add a focused test only for a boundary the journey cannot cover well: algorithms, parsing, authorization matrices, failure injection, races or timing. Preserve those cases. When moving a workflow up, remove the redundant simulation once its observable behavior is covered.
 - There is one suite: `mise run test`. `mise run verify` adds checks to the same suite; CI, wrap and unstamped deploys use the same gate. `scripts/verify-jobs.sh` is the only job list. Never introduce a separate required test command or a reduced release checklist.
 
@@ -29,7 +29,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 
 ## Releasing
 
-A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Release (`.github/workflows/release.yml`). Each platform gets an archive with lasso, lasso-chat-relay, lasso-ask, lasso-ask-wait and the mod, and `install.sh` installs the newest. Notes come from `docs/releases/<tag>.md` when that file exists, else GitHub generates them. The same release carries the desktop app (`desktop/`): its Windows and Linux builds come from the workflow, its Mac build, signed and notarized, from minime through `desktop/scripts/publish-mac.sh`, which the wrap skill runs. The `wrap` skill (`.claude/skills/wrap`) runs a release. Committing or merging to `main` pushes it, so verify on the branch with main merged in first.
+A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Release (`.github/workflows/release.yml`). Each platform gets an archive with lasso, lasso-ask, lasso-ask-wait and the mod, and `install.sh` installs the newest. Notes come from `docs/releases/<tag>.md` when that file exists, else GitHub generates them. The same release carries the desktop app (`desktop/`): its Windows and Linux builds come from the workflow, its Mac build, signed and notarized, from minime through `desktop/scripts/publish-mac.sh`, which the wrap skill runs. The `wrap` skill (`.claude/skills/wrap`) runs a release. Committing or merging to `main` pushes it, so verify on the branch with main merged in first.
 
 ## Security
 

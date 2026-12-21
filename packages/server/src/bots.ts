@@ -105,8 +105,8 @@ export interface Core {
   readonly browsers?: (spec: BotSpec) => Promise<Record<string, string>>
   /**
    * What its channel servers need to push through lasso (`pushViaLasso`):
-   * LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN, its lasso-chat relay's
-   * own address and token. Empty when the bot has no lasso-chat entry.
+   * LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN: lasso's own address and the
+   * chat token in its lasso-chat entry. Empty when the bot has no lasso-chat entry.
    */
   readonly pushEnv?: (spec: BotSpec) => Promise<Record<string, string>>
   /**

@@ -167,12 +167,12 @@ granted to each caller.
     A bot whose channels push through lasso (`pushViaLasso`, Settings ›
     Channels and tools) starts with `LASSO_URL` (lasso's own address for the
     bot's machine, never one read from a file), `LASSO_BOT` and
-    `LASSO_CHANNEL_TOKEN` (its relay's token) in its environment: its channel
+    `LASSO_CHANNEL_TOKEN` (its lasso-chat token) in its environment: its channel
     servers that read them POST each event to `/hooks/bots/<bot>`, and lasso
-    hands it to the bot's own session once through lasso-chat, never to a
-    second session in its folder. A server that does not read them keeps
-    notifying as a channel. It is handed them only while lasso-chat is
-    launched as its channel. The token is then in the session's environment,
+    types it into the bot's own terminal once, as a `[chat external …]` line,
+    never to a second session in its folder. A server that does not read them keeps
+    notifying as a channel. It is handed them only while its `.mcp.json` has
+    a lasso-chat entry. The token is then in the session's environment,
     where every process it starts can read it, as each could already read it
     in the bot's `.mcp.json`. At each such launch lasso takes those three keys
     out of every server entry of the MCP files its harness reads
@@ -191,15 +191,15 @@ granted to each caller.
     (`mcp.shared: false`, `mcp.idleStopMinutes: 30000`): omp otherwise stops
     a server it has not called for five minutes, and a channel server stopped
     so hears nothing more. omp shows a session nothing an MCP server notifies,
-    so its channel servers always push through lasso, and the relay hands
-    each event, as the `<channel>` tag Claude Code would show, to the
+    so its channel servers always push through lasso, and chat hands
+    each event, as the same line it types into a Claude Code bot's terminal, to the
     extension in the bot's own terminal (`POST /channel` on its socket),
     which takes it as a user turn (`deliverAs: "aside"`). An idle omp's
     `sendUserMessage` settles only when its turn ends, so the extension marks
     the event taken first and answers once omp has not refused it within
     1.5 s; a resend of it is answered as taken and not shown again. One not
-    taken goes back to the queue ahead of later ones (`injector` in chat's
-    `relay.ts`), which follows the program the bot's terminal runs (its
+    taken goes back to the queue ahead of later ones (chat's `bot-door.ts`;
+    `reach` in `main.ts` picks the extension), which follows the program the bot's terminal runs (its
     `lasso.harness` label), not a harness saved since. An omp bot always
     runs its own session (`omp_session`: `--resume <file>`, else
     `--session-id <id>`), never the folder's newest. Its first omp start
@@ -474,8 +474,6 @@ granted to each caller.
 - `packages/chat`: chat's protocol, server library, admin CLI and
   end-to-end suite. Owner-side operations are one table of actions with a
   schema each (`server/src/actions.ts`).
-- `relay`: `lasso-chat-relay`, the Go program (standard library only) a bot's
-  `.mcp.json` runs beside it, which talks to lasso.
 - `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
   with xterm.js mounted for terminals. Effect UI is installed from a pinned
   snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
@@ -1204,9 +1202,9 @@ checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
 ```sh
 mise run install
 mise run check      # tsc, oxlint, oxfmt --check
-mise run test       # includes the Chrome journeys, server, chat, relay, mod, desktop and UI tests
+mise run test       # includes the Chrome journeys, server, chat, mod, desktop and UI tests
 mise run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
-mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/lasso-chat-relay*
+mise run build      # the UI, then one binary with the UI inside: dist/lasso
 mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
 mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
 mise run plan       # what a deploy would change
@@ -1221,7 +1219,7 @@ agent, or a fresh server). Don't resolve a UI command by hand in these tests.
 Keep focused tests for cases such as malformed input, access rules and races.
 
 The server's Bun tests discover the browser journeys like any other test.
-They build the UI and relay once and run each journey with
+They build the UI once and run each journey with
 a private home, Postgres database, herdr-core, Lasso process and Chrome profile.
 No model account is needed. The browser sees the same HTTP and WebSocket
 listeners as a normal session. `mise run install` supplies Chrome and copies
@@ -1481,7 +1479,7 @@ it up front. The stack holds:
 
 - **The machine** ([`@execution-associates/alchemy-host`](https://github.com/execution-associates/alchemy-host),
   from npm), over ssh: `LASSO_HOST` (this machine's loopback by default,
-  with the key `~/.ssh/alchemy_localhost`). `lasso`, `lasso-chat-relay`,
+  with the key `~/.ssh/alchemy_localhost`). `lasso`,
   `lasso-ask` and `lasso-ask-wait` and the mod in `~/.local/share/lasso`
   (`LASSO_INSTALL_DIR`), linked onto the PATH; `/etc/lasso.env`, its lines
   from deploy.env (`LASSO_ENV_KEYS` names them in order, each
@@ -1653,7 +1651,6 @@ What it covers and what it does not:
 | `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |
 | `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                               |
 | `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                               |
-| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                     |
 | `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                              |
 | `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
 | `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
@@ -1666,8 +1663,8 @@ liveness alerting, judged on the supervisor's five-second tick by the runner lea
 holder only, with its verdict in `bot_alert_state` for every lasso on the
 database. A bot that should be running (not stopped, not held, kept running
 or running now) is `gone` (no live terminal), `shell` (a terminal where
-Claude Code reports nothing and the channel is silent) or `deaf` (its
-lasso-chat relay has not polled for 75 s, a chat event has waited longer than
+Claude Code reports nothing and the channel is silent) or `deaf` (lasso
+has not reached its terminal for 75 s, a chat event has waited longer than
 `handle_within`, one of its `health_checks` fails, or one of its other
 channels cannot reach lasso); `starting` covers 90 s
 after a launch, and `unknown` (herdr-core not connected) pages only after

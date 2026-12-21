@@ -138,7 +138,7 @@ Lasso keeps its state in a Postgres server (16 or later) that you give it in
 the URL. It makes its own tables on first start.
 
 It installs the newest release for Linux (x64, arm64) or macOS (Apple
-silicon): `lasso`, `lasso-chat-relay`, `lasso-ask`, `lasso-ask-wait` and the
+silicon): `lasso`, `lasso-ask`, `lasso-ask-wait` and the
 Claude Code mod in `~/.local/share/lasso`, with `lasso`, `lasso-ask` and
 `lasso-ask-wait` linked into `~/.local/bin`. `lasso --version` says which release runs.
 
@@ -273,8 +273,9 @@ tunnel's ingress stays yours to set).
   have the `lasso` plugin enabled, Claude Code uses your copy. Disable it to
   use the bundled version. On another machine, lasso needs Python 3 to check
   for the plugin and copy the mod. Sessions can start if that step fails.
-- **Bots** are Claude Code sessions with one instructions file, `CLAUDE.md`,
-  and a small relay beside each that connects it to its chat.
+- **Bots** are Claude Code sessions with one instructions file, `CLAUDE.md`.
+  Lasso types each chat message into the bot's terminal, and the bot answers
+  with its chat's tools.
 
 [docs/development.md](docs/development.md) has the repository's layout, how to
 work on it, how it deploys and every setting.

@@ -1273,12 +1273,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     profile: optional(S.NullOr(S.String)),
     channel: optional(
       S.NullOr(S.String).annotate({
-        description: `Its main channel: a server of its .mcp.json, ${chatServer} once it is connected to lasso's chat (connect_bot sets it). Launched as a channel while set; null for none.`,
+        description: `Its main channel: a server of its .mcp.json, ${chatServer} once it is connected to lasso's chat (connect_bot sets it); null for none. ${chatServer} is no claude/channel server: lasso types its events (people's messages, asks' outcomes, jobs) into the bot's terminal as lines, and the bot answers with its tools. Any other server set here is launched as a channel.`,
       }),
     ),
     channels: optional(
       S.Array(S.String).annotate({
-        description: `Every server of its .mcp.json that its launch passes to Claude Code as a CHANNEL (--dangerously-load-development-channels server:<name>), as names. A channel is a server declaring the claude/channel capability that pushes messages INTO the session: people and jobs reach the bot through it (WhatsApp, mail, a Mattermost bridge) and the bot answers with its tools. A server of its .mcp.json left out of this list is a plain tool server: the bot can call its tools, but nothing reaches the bot through it, even if it could be a channel. Read lists include \`channel\`; giving a list replaces the others, and \`channel\` stays launched unless set to null. list_bot_connections shows which servers declare the capability. Reaches the session at its next start (restart_bot).`,
+        description: `Every server of its .mcp.json that its launch passes to Claude Code as a CHANNEL (--dangerously-load-development-channels server:<name>), as names. A channel is a server declaring the claude/channel capability that pushes messages INTO the session (WhatsApp, mail, a Mattermost bridge) and the bot answers with its tools. ${chatServer} is listed here as the bot's chat but is never launched as one: lasso types its events into the bot's terminal. A server of its .mcp.json left out of this list is a plain tool server: the bot can call its tools, but nothing reaches the bot through it, even if it could be a channel. Read lists include \`channel\`; giving a list replaces the others, and \`channel\` stays launched unless set to null. list_bot_connections shows which servers declare the capability. Reaches the session at its next start (restart_bot).`,
       }),
     ),
     args: optional(S.Array(S.String)),
@@ -3047,7 +3047,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_bot",
       description:
-        "One bot, as list_bots shows it: its settings, including `channels`, every server its launch passes to Claude Code as a channel (servers that push messages into its session: lasso-chat, WhatsApp, mail…), while every other server of its .mcp.json only offers tools. list_bot_connections sorts its servers into channels and tool servers, with whether each runs now.",
+        "One bot, as list_bots shows it: its settings, including `channels`, every server its launch passes to Claude Code as a channel (servers that push messages into its session: WhatsApp, mail…; lasso-chat is listed too, though lasso types its events into the session itself), while every other server of its .mcp.json only offers tools. list_bot_connections sorts its servers into channels and tool servers, with whether each runs now.",
       method: "GET",
       path: "bots/:name",
       input: S.Struct({ name: S.String }),
@@ -3223,7 +3223,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_bot_connections",
       description:
-        "A bot's MCP servers sorted into CHANNELS and TOOL servers. A channel is launched as one (its `channel`/`channels`) and declares claude/channel: it pushes messages into the session, so people and jobs reach the bot through it. A tool server only offers tools the bot calls. Each says whether its launch names it (launched), whether its source declares the capability (declared, absent, unknown: read from its script where .mcp.json names one by path), what a channel carries, whether its process runs under the session now (up, down, null when stopped or unknown) and a note, such as a server that can be a channel but is off.",
+        "A bot's MCP servers sorted into CHANNELS and TOOL servers. A channel is launched as one (its `channel`/`channels`) and declares claude/channel: it pushes messages into the session (WhatsApp, mail, a Mattermost bridge). lasso-chat is listed as a channel because people and jobs reach the bot through it, but it is a plain MCP server over HTTP: lasso types its events into the bot's terminal, and its note says when lasso last reached that terminal. A tool server only offers tools the bot calls. Each says whether its launch names it (launched), whether its source declares the capability (declared, absent, unknown: read from its script where .mcp.json names one by path), what a channel carries, whether its process runs under the session now (up, down, null when stopped or unknown) and a note, such as a server that can be a channel but is off.",
       method: "GET",
       path: "bots/:name/connections",
       input: S.Struct({ name: S.String }),

@@ -394,8 +394,10 @@ export type BotMcpServer = typeof BotMcpServer.Type
 /**
  * One of a bot's connections, as `GET /api/bots/<name>/connections` sorts
  * them. A channel is launched with Claude Code's development-channels flag
- * and declares `claude/channel`: it pushes messages INTO the session (people
- * and jobs reach the bot through it). A tool server only offers tools.
+ * and declares `claude/channel`: it pushes messages INTO the session
+ * (WhatsApp, mail). lasso-chat is listed as a channel, since people and jobs
+ * reach the bot through it, but it is no claude/channel server: lasso types
+ * its events into the bot's terminal. A tool server only offers tools.
  */
 export const BotConnection = Schema.Struct({
   name: Schema.String,
