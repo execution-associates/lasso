@@ -6,20 +6,27 @@
 #
 #   scripts/deploy.sh          build, then deploy
 #   scripts/deploy.sh --plan   build, then show what a deploy would change
+#   scripts/deploy.sh --hotfix priority install after targeted checks (wrap skill)
 set -euo pipefail
-action=deploy
-[[ ${1:-} == --plan ]] && action=plan
+case "$*" in
+  "") action=deploy ;;
+  --plan) action=plan ;;
+  --hotfix) action=hotfix ;;
+  *) echo "usage: scripts/deploy.sh [--plan|--hotfix]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 source scripts/lib/sandbox.sh
 source scripts/lib/deploy-lock.sh
 source scripts/lib/verified.sh
 
 
-# The typechecks and the tests are skipped for a tree `mise run verify` has
-# already passed, and run here for any other.
-verified=no
-if lasso_verified; then
-  verified=yes
+skip_checks=no
+if [[ $action == hotfix ]]; then
+  [[ -n $(lasso_tree) ]] || { echo "deploy: hotfix requires a clean committed tree" >&2; exit 1; }
+  echo "deploy: emergency hotfix, skipping full verification" >&2
+  skip_checks=yes
+elif lasso_verified; then
+  skip_checks=yes
   echo "deploy: this tree is verified, building without running its checks again" >&2
 fi
 
@@ -41,7 +48,7 @@ isb exec dev -- bash -lc '
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
   # What `lasso llm` runs, bundled: its sum says whether the gateway changed.
   bun build packages/server/src/llm-service.ts --target bun --outfile dist/llm-service.js >/dev/null
-' deploy "$verified"
+' deploy "$skip_checks"
 
 # One install at a time on this host. The build above is this checkout's own.
 if [[ $action == plan ]]; then exec scripts/alchemy.sh plan; fi
@@ -49,5 +56,5 @@ if [[ $action == plan ]]; then exec scripts/alchemy.sh plan; fi
 # installs nothing older than what the machine runs (NOT INSTALLED): wraps
 # deploy outside the wrap lock, so an older release's deploy can come after a
 # newer one's.
-deploy_lock
+deploy_lock "$action"
 LASSO_DEPLOY_YES=1 scripts/alchemy.sh deploy

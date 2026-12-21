@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: merge main into the branch, bump the version, get an independent review, verify, then take the wrap lock only to merge to main and tag; deploy it on this host, publish the Mac app, wait for the GitHub Release, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Ship a Lasso feature or apply a priority production hotfix. Use for "wrap", "/wrap", "wrap it up", "ship it", "/wrap hotfix", or an explicit request for an emergency deploy without the full release.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
@@ -8,6 +8,17 @@ description: 'Wrap up a finished feature in a lasso checkout: merge main into th
 Run this from inside a lasso agent whose checkout's branch holds a finished feature. `$ARGUMENTS` may name the bump (`major`, `minor`, `patch`; default `patch`).
 
 **Merging into main publishes it.** A `post-commit`/`post-merge` hook on the host may push `main` to origin the moment it moves. Everything is therefore verified on the feature branch with main already merged into it, where a break costs nothing.
+
+## Priority hotfix
+
+Only on `/wrap hotfix` or explicit authorization to skip the full release during an incident, use this section **instead of** the normal release below.
+
+1. Identify the failing operation, affected records and last good state. Tell competing deployers to yield. Restore service first. If the fault is live configuration or job code, repair it through the supported API, not a binary deployment. Preserve unrelated fields, check each new revision and verify real runs. A job retry reuses the broken revision: replay missed events with their original input on the fixed revision only when safe. Do not replay a backlog of periodic side effects.
+2. For repository changes, use step 0 and merge current `origin/main` into the branch. Keep the diff incident-only, run targeted checks in the sandbox and commit. For a binary change bump the patch above main and the installed version; for instructions or deploy tooling alone skip the bump and deploy. Land under step 4's wrap lock, rechecking main and repeating affected checks if it moved. Push main, **do not tag**, and release the wrap lock immediately after the push.
+3. If the host needs new binaries, run `scripts/deploy.sh --hotfix` from that clean checkout. This skips the full suite without creating a verification stamp. It takes priority over queued normal installs. An active Alchemy install must finish its writes first. Never unlink a live flock, kill an installer mid-write, bypass the lock or force a downgrade. If superseded, verify the installed release contains the fix.
+4. Check service health as in step 5 and the affected production operation, not just the build. Report what changed, recovery evidence, any missed work, and which gates were skipped. No release workflow, Mac publish, Latest change or self-deletion. The next normal wrap includes the fix and runs all gates.
+
+## Normal release
 
 An explicit request to wrap authorizes the full release of this feature, including merge, push, tag, deploy and closing this agent. Do not ask for confirmation again. Ask only when a decision only the user can make blocks safe completion, such as a conflict where either resolution would discard someone’s work.
 
