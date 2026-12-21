@@ -126,12 +126,17 @@ export const bindingsFor = (
         }),
   }))
 
-/** The newest run waiting for an event, from lasso's /runs. */
-const waiting = (state: State): string | undefined => {
-  const runs = state.runs
-  if (!Array.isArray(runs)) return undefined
-  const found = runs.find((run) => isRecord(run) && run.status === "waiting")
-  return isRecord(found) && typeof found.id === "string" ? found.id : undefined
+/** The run of this job an event goes to: the one named, if lasso's /runs has it, else the newest waiting. */
+const wakes = (state: State, named: unknown): string => {
+  const runs = (Array.isArray(state.runs) ? state.runs : []).filter(isRecord)
+  if (typeof named === "string") {
+    if (!runs.some((run) => run.id === named))
+      throw new Error(`${named} is no recent run of this job.`)
+    return named
+  }
+  const found = runs.find((run) => run.status === "waiting")
+  if (typeof found?.id !== "string") throw new Error("No run of this job is waiting.")
+  return found.id
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -211,11 +216,12 @@ export async function perform(
         }
         case "run":
           started = await effects.run(params.input)
+          // What comes after it in the chain reads the run it started.
+          state = { ...state, started }
           refresh = true
           break
         case "send_event": {
-          const run = typeof params.run === "string" ? params.run : waiting(state)
-          if (!run) throw new Error("No run of this job is waiting.")
+          const run = wakes(state, params.run)
           if (typeof params.topic !== "string") throw new Error("send_event needs a topic.")
           await effects.send(run, params.topic, params.value ?? null)
           refresh = true
@@ -259,10 +265,20 @@ export async function perform(
 
 class Cancelled extends Error {}
 
-/** An address an `open` may go to: a lasso path, or https. */
+/**
+ * An address an `open` or a link may go to: a lasso path, or https. A path
+ * with a backslash, a space or a control character is neither: a browser
+ * reads "/\\host" as another site.
+ */
 export const openable = (href: string): "app" | "web" | undefined =>
-  href.startsWith("/") && !href.startsWith("//")
-    ? "app"
-    : /^https:\/\//i.test(href)
-      ? "web"
+  /^https:\/\//i.test(href)
+    ? "web"
+    : href.startsWith("/") &&
+        !href.startsWith("//") &&
+        ![...href].some((char) => char === "\\" || char.charCodeAt(0) <= 32)
+      ? "app"
       : undefined
+
+/** Whether a change at `changed` changes what `watched` holds: the same path, under it, or over it. */
+export const touches = (watched: string, changed: string): boolean =>
+  watched === changed || changed.startsWith(`${watched}/`) || watched.startsWith(`${changed}/`)

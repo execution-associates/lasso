@@ -33,6 +33,7 @@ import {
   perform,
   seedOf,
   type State,
+  touches,
 } from "./jobui-state.ts"
 import { pretty, Problem, RunLine } from "./parts.ts"
 
@@ -43,9 +44,17 @@ export const JobUiMessage = UiSchema.TaggedEnum({
     output: Schema.Unknown,
     outputOf: Schema.NullOr(Schema.String),
   },
-  Set: { path: Schema.String, value: Schema.Unknown },
+  /** A bound field changed: its value, and its element's on.change with the repeat it is in, resolved once it is set. */
+  Set: {
+    path: Schema.String,
+    value: Schema.Unknown,
+    change: Schema.Unknown,
+    scope: Schema.Unknown,
+  },
   Fire: { bindings: Schema.Unknown },
   Acted: {
+    /** How many watchers deep: what one watcher's actions change fires others only so far. */
+    depth: Schema.Number,
     ops: Schema.Unknown,
     started: Schema.Unknown,
     error: Schema.NullOr(Schema.String),
@@ -83,8 +92,15 @@ const failure = (got: { ok: boolean; reason?: string }) => {
 
 const Act = Command.make(
   "jobUi/Act",
-  { args: { job: Schema.String, bindings: Schema.Unknown, state: Schema.Unknown } },
-  ({ job, bindings, state }) =>
+  {
+    args: {
+      job: Schema.String,
+      bindings: Schema.Unknown,
+      state: Schema.Unknown,
+      depth: Schema.Number,
+    },
+  },
+  ({ job, bindings, state, depth }) =>
     Effect.promise(async () => {
       const outcome = await perform(bindings as ReadonlyArray<Binding>, state as State, {
         run: async (input) => {
@@ -98,6 +114,7 @@ const Act = Command.make(
       if (outcome.open && openable(outcome.open) === "web")
         window.open(outcome.open, "_blank", "noopener,noreferrer")
       return JobUiMessage.Acted({
+        depth,
         ops: outcome.ops,
         started: outcome.started ?? null,
         error: outcome.error,
@@ -151,7 +168,30 @@ const lassoState = (
   error: model.error,
 })
 
-/** The document's frame: loads its address, posts it the job, and runs what it asks. */
+/** A waiting run of this job to send an event to: the one named, if it is this job's, else the newest waiting. */
+const runToWake = (
+  runs: ReadonlyArray<{ readonly id: string; readonly status: string }>,
+  named: unknown,
+): string => {
+  if (typeof named === "string") {
+    if (!runs.some((one) => one.id === named))
+      throw new Error(`${named} is no recent run of this job.`)
+    return named
+  }
+  const waiting = runs.find((one) => one.status === "waiting")?.id
+  if (!waiting) throw new Error("No run of this job is waiting.")
+  return waiting
+}
+
+/**
+ * The document's frame: loads its address, posts it the job, and runs what it
+ * asks. The frame can navigate itself to any page, as opaque as the document
+ * lasso served, so neither the origin nor the source tells them apart:
+ * lasso's document is given a key in its address (ui.ts puts it in the
+ * bridge), and the load that says "ready" with it is handed a MessageChannel
+ * port. Everything after goes over that port, which a page the frame goes on
+ * to never has.
+ */
 const UiFrame = Mount.makeStream(
   "JobUiFrame",
   { args: { url: Schema.String, job: Schema.String, data: Schema.String } },
@@ -167,10 +207,14 @@ const UiFrame = Mount.makeStream(
         )
         frame.setAttribute("referrerpolicy", "no-referrer")
         node.append(frame)
+        const key = crypto.randomUUID()
         let data = "null"
         let job = ""
-        const post = (payload: object) =>
-          frame.contentWindow?.postMessage({ lassoJob: 1, ...payload }, "*")
+        let url = ""
+        let port: MessagePort | undefined
+        const post = (payload: object) => port?.postMessage({ lassoJob: 1, ...payload })
+        const runsOf = () =>
+          (JSON.parse(data) as { runs?: Array<{ id: string; status: string }> }).runs ?? []
         const answer = (id: unknown, run: () => Promise<unknown>) =>
           void run().then(
             (value) => {
@@ -185,12 +229,10 @@ const UiFrame = Mount.makeStream(
                 error: error instanceof Error ? error.message : String(error),
               }),
           )
-        const listen = (event: MessageEvent) => {
-          if (event.source !== frame.contentWindow) return
+        const asked = (event: MessageEvent) => {
           const message = event.data as Record<string, unknown> | null
           if (!message || message.lassoJob !== 1) return
-          if (message.type === "ready") post({ type: "data", data: JSON.parse(data) })
-          else if (message.type === "refresh") answer(message.id, async () => null)
+          if (message.type === "refresh") answer(message.id, async () => null)
           else if (message.type === "run")
             answer(message.id, async () => {
               const got = await runJob(job, message.input)
@@ -199,26 +241,41 @@ const UiFrame = Mount.makeStream(
             })
           else if (message.type === "send")
             answer(message.id, async () => {
-              const runs = (JSON.parse(data) as { runs?: Array<{ id: string; status: string }> })
-                .runs
-              const run =
-                typeof message.run === "string"
-                  ? message.run
-                  : runs?.find((one) => one.status === "waiting")?.id
-              if (!run) throw new Error("No run of this job is waiting.")
+              const run = runToWake(runsOf(), message.run)
               if (typeof message.topic !== "string") throw new Error("send needs a topic")
               failure(await sendRunEvent(run, message.topic, message.value ?? null))
               return null
             })
         }
+        const listen = (event: MessageEvent) => {
+          if (event.source !== frame.contentWindow) return
+          const message = event.data as Record<string, unknown> | null
+          if (!message || message.lassoJob !== 1 || message.type !== "ready") return
+          if (message.key !== key) return
+          port?.close()
+          const channel = new MessageChannel()
+          port = channel.port1
+          port.onmessage = asked
+          frame.contentWindow?.postMessage({ lassoJob: 1, type: "port", key }, "*", [channel.port2])
+          post({ type: "data", data: JSON.parse(data) })
+        }
         yield* Effect.acquireRelease(
           Effect.sync(() => window.addEventListener("message", listen)),
-          () => Effect.sync(() => window.removeEventListener("message", listen)),
+          () =>
+            Effect.sync(() => {
+              window.removeEventListener("message", listen)
+              port?.close()
+            }),
         )
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
             job = args.job
-            if (frame.getAttribute("src") !== args.url) frame.src = args.url
+            if (url !== args.url) {
+              url = args.url
+              port?.close()
+              port = undefined
+              frame.src = `${args.url}${args.url.includes("?") ? "&" : "?"}k=${key}`
+            }
             if (args.data !== data) {
               data = args.data
               post({ type: "data", data: JSON.parse(data) })
@@ -230,6 +287,23 @@ const UiFrame = Mount.makeStream(
 )
 
 // ---- drawing a spec --------------------------------------------------------
+
+/** The most elements one spec draws, every repeat's copies counted. */
+const drawLimit = 2000
+
+/** The bindings of every element's watch on a path the changes touch, resolved against the state. */
+const watchersFor = (
+  spec: JobUiSpec | null,
+  changed: ReadonlyArray<string>,
+  state: State,
+): ReadonlyArray<Binding> =>
+  spec === null || changed.length === 0
+    ? []
+    : Object.values(spec.elements).flatMap((element) =>
+        Object.keys(element.watch ?? {})
+          .filter((watched) => changed.some((path) => touches(watched, path)))
+          .flatMap((watched) => bindingsFor(element.watch, watched, { stateModel: state })),
+      )
 
 type H = Html.H<JobUiMessage>
 type Node = View.Input<JobUiMessage, never>
@@ -304,9 +378,15 @@ const draw = (
   scope: Omit<PropResolutionContext, "stateModel">,
   depth: number,
   path: string,
+  /** The elements above this one: a spec whose children lead back up is drawn once, not forever. */
+  trail: ReadonlySet<string>,
+  /** How many more elements may be drawn, all repeats counted. */
+  budget: { left: number },
 ): Node => {
   const element: JobUiElement | undefined = spec.elements[key]
-  if (!element || depth > 64) return false
+  if (!element || depth > 64 || trail.has(key) || budget.left <= 0) return false
+  budget.left -= 1
+  const below = new Set(trail).add(key)
   const ctx: PropResolutionContext = { stateModel: state, ...scope }
   if (element.visible !== undefined && !evaluateVisibility(element.visible as never, ctx))
     return false
@@ -321,16 +401,22 @@ const draw = (
   const id = `${path}${key}`
   const kids = (): ReadonlyArray<Node> => {
     const children = element.children ?? []
+    // Keyed by place as well as name: the same child twice, or two items with one key, stay two.
     if (!element.repeat)
-      return children.map((child) => draw(h, spec, state, now, child, scope, depth + 1, `${id}/`))
+      return children.map((child, at) =>
+        draw(h, spec, state, now, child, scope, depth + 1, `${id}/${at}.`, below, budget),
+      )
     const at = element.repeat.statePath
     const items = getAt(state, at)
+    const seen = new Set<string>()
     return (Array.isArray(items) ? items : []).flatMap((item, index) => {
-      const itemKey =
+      const named =
         element.repeat?.key && typeof item === "object" && item !== null
-          ? str((item as Record<string, unknown>)[element.repeat.key], String(index))
-          : String(index)
-      return children.map((child) =>
+          ? str((item as Record<string, unknown>)[element.repeat.key])
+          : ""
+      const itemKey = named !== "" && !seen.has(`k${named}`) ? `k${named}` : `i${index}`
+      seen.add(itemKey)
+      return children.map((child, place) =>
         draw(
           h,
           spec,
@@ -339,7 +425,9 @@ const draw = (
           child,
           { ...scope, repeatItem: item, repeatIndex: index, repeatBasePath: `${at}/${index}` },
           depth + 1,
-          `${id}[${itemKey}]/`,
+          `${id}[${itemKey}]/${place}.`,
+          below,
+          budget,
         ),
       )
     })
@@ -350,7 +438,9 @@ const draw = (
       .class("flex min-w-0 flex-col gap-1 text-12 text-muted")
       .children(str(text) === "" ? false : str(text), field)
   const write = (prop: string, value: unknown): JobUiMessage | undefined =>
-    bound[prop] === undefined ? fire("change") : JobUiMessage.Set({ path: bound[prop]!, value })
+    bound[prop] === undefined
+      ? fire("change")
+      : JobUiMessage.Set({ path: bound[prop]!, value, change: on?.change ?? null, scope })
 
   switch (element.type) {
     case "Stack":
@@ -614,9 +704,9 @@ const draw = (
           .on("change", ({ value }) => write("value", value))
           .children(
             !options.some((one) => one.value === value) && h.option.attr("value", "").children(""),
-            options.map((one) =>
+            options.map((one, index) =>
               h.option
-                .key(one.value)
+                .key(String(index))
                 .attr("value", one.value)
                 .attr("selected", one.value === value ? "" : undefined)
                 .children(one.label),
@@ -666,7 +756,8 @@ export const JobUi = Html.component({
     outputOf: Schema.NullOr(Schema.String),
     started: Schema.Unknown,
     error: Schema.NullOr(Schema.String),
-    busy: Schema.Boolean,
+    /** Action chains going: the tab is busy while any is. */
+    pending: Schema.Number,
     loaded: Schema.Boolean,
   }),
   message: JobUiMessage,
@@ -682,7 +773,7 @@ export const JobUi = Html.component({
       outputOf: null,
       started: null,
       error: null,
-      busy: false,
+      pending: 0,
       loaded: false,
     }).run(Load.make({ job: $.props.name, outputOf: null }))
   },
@@ -703,48 +794,59 @@ export const JobUi = Html.component({
         outputOf,
         ...(output === undefined ? {} : { output }),
       }),
-    Set: ($, { path, value }) => {
+    Set: ($, { path, value, change, scope }) => {
       const own = applyOps($.model.own as State, [{ path, value }])
-      const spec = specOf($.props.ui)
-      // A watcher on the path fires as it changes.
-      const watchers = spec
-        ? Object.values(spec.elements).flatMap((element) =>
-            element.watch?.[path] === undefined
-              ? []
-              : bindingsFor(element.watch, path, {
-                  stateModel: { ...own, ...lassoState($.props, $.model) },
-                }),
-          )
-        : []
+      const state = { ...own, ...lassoState($.props, $.model) }
+      const bindings = [
+        ...bindingsFor({ change }, "change", {
+          stateModel: state,
+          ...(scope as Omit<PropResolutionContext, "stateModel">),
+        }),
+        ...watchersFor(specOf($.props.ui), [path], state),
+      ]
       const next = $.evolve({ own })
-      return watchers.length === 0
+      return bindings.length === 0
         ? next
-        : next.run(
-            Act.make({
-              job: $.props.name,
-              bindings: watchers,
-              state: { ...own, ...lassoState($.props, $.model) },
-            }),
-          )
+        : next
+            .evolve({ pending: $.model.pending + 1 })
+            .run(Act.make({ job: $.props.name, bindings, state, depth: 1 }))
     },
     Fire: ($, { bindings }) =>
-      $.evolve({ busy: true, error: null }).run(
+      $.evolve({ pending: $.model.pending + 1, error: null }).run(
         Act.make({
           job: $.props.name,
           bindings,
           state: { ...($.model.own as State), ...lassoState($.props, $.model) },
+          depth: 0,
         }),
       ),
-    Acted: ($, { ops, started, error, refresh, open }) => {
+    Acted: ($, { ops, started, error, refresh, open, depth }) => {
+      const changes = ops as ReadonlyArray<Op>
+      const own = applyOps($.model.own as State, changes)
+      const model = { ...$.model, ...(started === null ? {} : { started }) }
+      const state = { ...own, ...lassoState($.props, model) }
+      // What the actions changed fires the watchers on it, a few levels deep at most.
+      const watchers =
+        depth >= 3
+          ? []
+          : watchersFor(
+              specOf($.props.ui),
+              changes.map((op) => op.path),
+              state,
+            )
       const base = $.evolve({
-        own: applyOps($.model.own as State, ops as ReadonlyArray<Op>),
-        busy: false,
+        own,
+        pending: Math.max($.model.pending - 1 + (watchers.length > 0 ? 1 : 0), 0),
         error,
         ...(started === null ? {} : { started }),
       })
+      const acted =
+        watchers.length === 0
+          ? base
+          : base.run(Act.make({ job: $.props.name, bindings: watchers, state, depth: depth + 1 }))
       const loaded = refresh
-        ? base.run(Load.make({ job: $.props.name, outputOf: $.model.outputOf }))
-        : base
+        ? acted.run(Load.make({ job: $.props.name, outputOf: $.model.outputOf }))
+        : acted
       const route = open === null ? Option.none() : AppRoute.parse(open)
       return Option.isSome(route)
         ? loaded.run(Router.push(AppRoute, route.value).pipe(Command.asNoop))
@@ -777,8 +879,13 @@ export const JobUi = Html.component({
     if (!spec) return h.p.class("text-13 text-muted").children("This job has no UI.")
     const state: State = { ...(model.own as State), ...lassoState(props, model) }
     return h.div
-      .class(cx("job-ui flex min-w-0 flex-col gap-3", model.busy && "opacity-80"))
-      .attr("aria-busy", model.busy ? "true" : undefined)
-      .children(Problem(h, model.error), draw(h, spec, state, props.now, spec.root, {}, 0, ""))
+      .class(cx("job-ui flex min-w-0 flex-col gap-3", model.pending > 0 && "opacity-80"))
+      .attr("aria-busy", model.pending > 0 ? "true" : undefined)
+      .children(
+        Problem(h, model.error),
+        draw(h, spec, state, props.now, spec.root, {}, 0, "", new Set(), {
+          left: drawLimit,
+        }),
+      )
   },
 })

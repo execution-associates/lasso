@@ -458,6 +458,16 @@ async function jobUi(s: System) {
   }, "the UI's frame")
   // Sandboxed: an opaque origin, so lasso's API is out of its reach.
   assert.equal(await frame.evaluate(() => window.origin), "null")
+  // An opaque origin carries no session: lasso's API refuses the frame.
+  assert.equal(
+    await frame.evaluate(() =>
+      fetch("/api/jobs").then(
+        (response) => (response.ok ? "read" : "refused"),
+        () => "refused",
+      ),
+    ),
+    "refused",
+  )
   await frame.waitForFunction(() => document.getElementById("out")?.textContent === "Hello Grace")
   await frame.click("#go")
   await s.until(async () => {

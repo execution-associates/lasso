@@ -323,6 +323,12 @@ const Draft = Schema.Struct({
   input: Schema.String,
   /** Its UI as the Code tab edits it (uiText): "" for none. */
   ui: Schema.String,
+  /**
+   * The UI as it was when this draft was taken: a save sends the UI only when
+   * the person changed it from this, so saving the script never puts back a UI
+   * someone else changed meanwhile.
+   */
+  uiBase: Schema.String,
 })
 type Draft = typeof Draft.Type
 
@@ -333,6 +339,7 @@ const draftOf = (job: JobView): Draft => ({
   input:
     job.spec.settings?.input === undefined ? "" : JSON.stringify(job.spec.settings.input, null, 2),
   ui: uiText(job.spec.ui),
+  uiBase: uiText(job.spec.ui),
 })
 
 /** A save's change from the Code tab: the script, its packages and settings, and its UI when that changed. */
@@ -346,7 +353,7 @@ const changeOf = (
     dependencies: draft.dependencies,
     settings: settingsOf(job, draft, input),
   }
-  if (draft.ui === uiText(job.spec.ui)) return { change }
+  if (draft.ui === draft.uiBase) return { change }
   const read = uiFrom(draft.ui)
   return "error" in read ? read : { change: { ...change, ui: read.ui } }
 }
@@ -1239,7 +1246,7 @@ export const JobPage = Html.component({
     // ---- Code ------------------------------------------------------------------------
 
     const codeTab = () => {
-      const uiChanged = draft.ui !== uiText(job.spec.ui)
+      const uiChanged = draft.ui !== draft.uiBase
       const named = draft.dependencies
       const imported = (job.imports ?? []).filter((one) => !(one in named))
       const resolved = job.build?.resolved ?? {}
@@ -1475,8 +1482,9 @@ export const JobPage = Html.component({
                     }).pipe(Mount.map(editorMessage)),
                   )
               : h.div
-                  // Another key for each language: a spec's editor and an HTML one are two mounts.
-                  .key(`ui-editor:${uiLanguage(draft.ui)}`)
+                  // Another mount for each language, chosen by the UI as saved: typing
+                  // the first "<" into an empty editor must not remount it under the cursor.
+                  .key(`ui-editor:${uiLanguage(draft.uiBase)}`)
                   .class(
                     "job-editor job-ui-editor h-editor min-w-0 flex-1 overflow-hidden rounded-surface border border-line bg-fill text-ink",
                   )
@@ -1484,8 +1492,8 @@ export const JobPage = Html.component({
                     CodeEditor({
                       code: draft.ui,
                       epoch: model.epoch,
-                      language: uiLanguage(draft.ui),
-                      label: uiLanguage(draft.ui) === "html" ? "ui.html" : "ui.json",
+                      language: uiLanguage(draft.uiBase),
+                      label: uiLanguage(draft.uiBase) === "html" ? "ui.html" : "ui.json",
                     }).pipe(Mount.map(uiEditorMessage)),
                   ),
             model.file === "ui" &&

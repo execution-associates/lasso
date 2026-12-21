@@ -238,7 +238,12 @@ export class BotJobs {
         job.enabled !== enabled ||
         job.description !== description
       ) {
-        await this.store.update(id, { spec, enabled, description })
+        // A UI given to the bot's job here stays: the chat job has none to copy.
+        await this.store.update(id, {
+          spec: job.spec.ui === undefined ? spec : { ...spec, ui: job.spec.ui },
+          enabled,
+          description,
+        })
       }
     }
     const own = (job?.triggers ?? []).filter((one) => one.kind === "schedule")

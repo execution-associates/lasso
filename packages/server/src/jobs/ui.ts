@@ -7,9 +7,12 @@ import bridge from "./ui-bridge.js" with { type: "text" }
 import { pageHeaders } from "../page-document.ts"
 import type { JobStore } from "./store.ts"
 
+/** The key the tab gave this load (JobUi.ts), which the bridge says "ready" with. */
+const keyRule = /^[A-Za-z0-9-]{1,64}$/
+
 /** The document with the bridge first in its head, its doctype kept first. */
-export function withBridge(html: string): string {
-  const script = `<script>${bridge}</script>`
+export function withBridge(html: string, key: string): string {
+  const script = `<script>window.__lassoJobKey=${JSON.stringify(key)};\n${bridge}</script>`
   const start =
     /^(?:\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>)*(?:<!doctype[^>]*>)?(?:\s*<html\b[^>]*>)?(?:\s*<head\b[^>]*>)?/i.exec(
       html,
@@ -27,6 +30,10 @@ export async function serveJobUi(
   const job = await store.get(name)
   const ui = job?.spec.ui
   if (!job || !ui || !("html" in ui)) return new Response("no such UI", { status: 404 })
+  const key = new URL(request.url).searchParams.get("k") ?? ""
   const headers = { ...pageHeaders, "Lasso-Page-Version": String(job.revision) }
-  return new Response(request.method === "HEAD" ? null : withBridge(ui.html), { headers })
+  return new Response(
+    request.method === "HEAD" ? null : withBridge(ui.html, keyRule.test(key) ? key : ""),
+    { headers },
+  )
 }

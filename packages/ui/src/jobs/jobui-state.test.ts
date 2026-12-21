@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { applyOps, getAt, perform, setAt, type Effects } from "./jobui-state.ts"
+import { applyOps, getAt, openable, perform, setAt, touches, type Effects } from "./jobui-state.ts"
 
 const effects = (over: Partial<Effects> = {}): Effects => ({
   run: async () => ({ id: "run_1" }),
@@ -97,5 +97,32 @@ describe("a job UI's actions", () => {
     )
     expect(got.error).toBeNull()
     expect(sent).toEqual(["b:approve"])
+  })
+
+  it("wakes only a run of this job, and reads the run it started later in the chain", async () => {
+    const sent: Array<string> = []
+    const other = await perform(
+      [{ action: "send_event", params: { topic: "go", run: "elsewhere" } }],
+      { runs: [{ id: "b", status: "waiting" }] },
+      effects({ send: async (run) => void sent.push(run) }),
+    )
+    expect(other.error).toBe("elsewhere is no recent run of this job.")
+    expect(sent).toEqual([])
+    const chained = await perform(
+      [{ action: "run", onSuccess: { set: { "/kept": { $state: "/started" } } } }],
+      { started: { id: "old" } },
+      effects(),
+    )
+    expect(chained.ops).toEqual([{ path: "/kept", value: { id: "run_1" } }])
+  })
+
+  it("opens lasso paths and https only, and matches watches over and under a path", () => {
+    expect(openable("/jobs/x")).toBe("app")
+    expect(openable("https://example.com")).toBe("web")
+    for (const href of ["//evil.com", "/\\evil.com", "/\t/evil.com", "javascript:x"])
+      expect(openable(href)).toBeUndefined()
+    expect(touches("/form", "/form/name")).toBe(true)
+    expect(touches("/form/name", "/form")).toBe(true)
+    expect(touches("/form", "/formal")).toBe(false)
   })
 })
