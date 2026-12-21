@@ -1,7 +1,7 @@
 import { scratchDb } from "@lasso/chat-server/pg"
 import { mcpHeaders, modernParams } from "@lasso/protocol"
 import { Context, Effect, Layer } from "effect"
-import { mkdtemp, mkdir, readdir, rm, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readdir, rm, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
@@ -59,6 +59,47 @@ export async function installCli(home: string, kind: "agent" | "bot") {
     `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`,
     { mode: 0o755 },
   )
+}
+
+/** lasso's binary as it ships, built once per run (journeys.test.ts). */
+export const lassoBinary = resolve(root, ".dev/e2e/bin/lasso")
+
+/** Builds lasso's binary as a release does: one program, every command in it. */
+export const buildLasso = () =>
+  Bun.$`scripts/compile-server.sh ${lassoBinary}`
+    .cwd(root)
+    .quiet()
+    .then(() => undefined)
+
+/**
+ * lasso on the PATH of everything the journey starts, as install.sh puts it:
+ * `lasso`, and `lasso-ask` and `lasso-ask-wait`, links to it named for its commands.
+ */
+export async function installLasso(home: string) {
+  for (const name of ["lasso", "lasso-ask", "lasso-ask-wait"]) {
+    await rm(join(home, "bin", name), { force: true })
+    await symlink(lassoBinary, join(home, "bin", name))
+  }
+}
+
+/** A command on the journey's PATH (installLasso), as lasso's own terminals run it. */
+export async function lasso(s: System, argv: string[], env: Record<string, string> = {}) {
+  const [name, ...args] = argv as [string, ...string[]]
+  const program = Bun.which(name, { PATH: s.env.PATH! })
+  if (!program) throw new Error(`${name} is not on the journey's PATH`)
+  const child = Bun.spawn([program, ...args], {
+    env: { ...s.env, LASSO_URL: s.base, ...env },
+    cwd: s.home,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 30000,
+  })
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  return { out, err, code }
 }
 
 /** The ask event log's lines so far, oldest first, after checking it is the person's alone. */

@@ -3,10 +3,19 @@ import { writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
 import { mcpHeaders, modernParams, type Parked } from "@lasso/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
-import { askEvent, askEvents, chooseMenu, installCli, type System } from "./system.ts"
+import {
+  askEvent,
+  askEvents,
+  chooseMenu,
+  installCli,
+  installLasso,
+  lasso,
+  type System,
+} from "./system.ts"
 
 export async function run(s: System) {
   await installCli(s.home, "agent")
+  await installLasso(s.home)
   const { page, base } = s
   const shown = (text: string) =>
     page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
@@ -117,8 +126,9 @@ export async function run(s: System) {
     false,
   )
 
-  async function ask(question: string) {
-    await send(`ASK: ${question}`)
+  // `ASK:` files with `lasso-ask`, `LASSO ASK:` with `lasso ask`.
+  async function ask(question: string, prefix = "ASK") {
+    await send(`${prefix}: ${question}`)
     return s.until(async () => {
       const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
       return asks.find((one) => one.question === question && one.agent.address === address)
@@ -140,20 +150,48 @@ export async function run(s: System) {
   await shown(receipt)
   const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks?state=closed")
   assert.equal(asks.find((one) => one.id === pushed.id)?.answer?.choice, "alpha")
+  // `lasso-ask-wait`, the link's name, prints the same line for a settled ask.
+  const waited = await lasso(s, ["lasso-ask-wait", pushed.id])
+  assert.equal(waited.code, 0)
+  assert.equal(waited.out, `${pushed.id} answered alpha Alpha\n`)
 
-  const pulled = await ask("Which lane should I reserve?")
+  // A pull: `lasso ask wait` prints the line once the person answers, and exits.
+  const pulled = await ask("Which lane should I reserve?", "LASSO ASK")
   const waitUrl = `${base}/api/agent-asks/${pulled.id}/wait`
   assert.equal((await fetch(`${waitUrl}?timeout=0`)).status, 204)
   const [delivered] = await Promise.all([
-    fetch(`${waitUrl}?timeout=15`, { signal: AbortSignal.timeout(20000) }),
+    lasso(s, ["lasso", "ask", "wait", pulled.id]),
     answer("d"),
   ])
-  assert.equal(delivered.status, 200)
-  assert.equal(await delivered.text(), `${pulled.id} answered beta Beta\n`)
-  const status = await fetch(`${base}/api/agent-asks/mine/${pulled.id}`, {
-    headers: { "x-lasso-terminal": address },
-  })
-  expect(await status.json()).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
+  assert.equal(delivered.code, 0)
+  assert.equal(delivered.out, `${pulled.id} answered beta Beta\n`)
+  // The agent reads it as it stands, as its own terminal.
+  const status = await lasso(s, ["lasso", "ask", "get", pulled.id], { HC_TERMINAL_ID: address })
+  expect(JSON.parse(status.out)).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
+  const others = await lasso(s, ["lasso-ask", "get", pulled.id], { HC_TERMINAL_ID: "t0" })
+  assert.equal(others.code, 1)
+  expect(JSON.parse(others.out)).toEqual({ error: "you have no ask with that id" })
+
+  // `lasso mcp`: this lasso's own tools as a command line, its answers JSON.
+  const tools = await lasso(s, ["lasso", "mcp", "--compact"])
+  assert.equal(tools.code, 0, tools.err)
+  expect(JSON.parse(tools.out)).toEqual(expect.arrayContaining(["create-job", "list-runs"]))
+  const help = await lasso(s, ["lasso", "mcp", "get-job", "--help"])
+  expect(help.out).toContain("--job str (required)")
+  const job = await lasso(s, [
+    "lasso",
+    "mcp",
+    "--url",
+    `${base}/mcp`,
+    "get-job",
+    "--job",
+    "ask watcher",
+  ])
+  assert.equal(job.code, 0, job.err)
+  expect(JSON.parse(job.out)).toMatchObject({ job: { name: "ask watcher" } })
+  const missing = await lasso(s, ["lasso", "mcp", "get-job", "--job", "no such job"])
+  assert.equal(missing.code, 1)
+  expect(missing.err).toContain("lasso mcp:")
 
   // omp's radio labels can include the entire explanation, not just a title.
   const label = `Use the native workspace. ${"Keep shared mail and calendar together. ".repeat(5)}Include booking.`

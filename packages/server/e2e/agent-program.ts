@@ -3,22 +3,32 @@ import { history, permissionPrompt, status, turn } from "./session.ts"
 /** The command a permission dialog on screen asks to run, while one is up. */
 let asking: string | null = null
 
-// The agent asks over the public agent API, using only the environment that
-// Lasso and herdr-core gave its process. The answer comes back over the PTY.
+/**
+ * Files an ask as an agent on any harness does: a command on the PATH, run with
+ * only the environment that Lasso and herdr-core gave this process.
+ */
+async function file(command: string[], question: string) {
+  const child = Bun.spawn([...command, question, "--option", "Alpha", "--option", "Beta"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  if (code !== 0) throw new Error(`${command.join(" ")} failed (${code}): ${out}${err}`)
+  return (JSON.parse(out) as { ask_id: string }).ask_id
+}
+
+// The agent asks through lasso's ask command, by its link's name (ASK:) or as
+// `lasso ask` (LASSO ASK:). The answer comes back over the PTY.
 async function respond(input: string) {
   status("working")
   if (input.startsWith("ASK: ")) {
-    const response = await fetch(`${process.env.LASSO_URL}/api/agent-asks/mine`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-lasso-terminal": process.env.HC_TERMINAL_ID!,
-      },
-      body: JSON.stringify({ question: input.slice(5), options: ["Alpha", "Beta"] }),
-    })
-    if (!response.ok) throw new Error(`Ask failed: ${response.status} ${await response.text()}`)
-    const { ask_id } = (await response.json()) as { ask_id: string }
-    turn(input, `Filed ${ask_id}`)
+    turn(input, `Filed ${await file(["lasso-ask"], input.slice(5))}`)
+  } else if (input.startsWith("LASSO ASK: ")) {
+    turn(input, `Filed ${await file(["lasso", "ask"], input.slice(11))}`)
   } else if (input.startsWith("PERMIT: ")) {
     // Blocked until a key answers it: 1 allows, 2 denies.
     asking = input.slice(8)

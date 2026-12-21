@@ -67,7 +67,7 @@ claude plugin test mod        # hooks/*.test.ts
 claude --plugin-dir "$PWD/mod"  # a session with the mod loaded from this folder
 ```
 
-The mod has no dependencies and nothing to build. `skills/panes` runs with no install either: its one library is vendored. Its tests are `*.spec.ts`, run by `bun test mod/skills/panes` (in `mise run test`), because `claude plugin test` loads every `*.test.ts` as a hooks module's test. `hooks/register.ts` holds the hooks; `hooks/asks.ts` (the asks' tools and the dialogs' conversions), `hooks/asks-pane.ts` (what `/asks` lists and draws) and `hooks/panes.ts` (the pane mirror) are pure and tested directly.
+The mod has no dependencies and nothing to build. `skills/panes`'s canvas is built into lasso as `lasso pane`, and runs with no install where lasso is not (`bun` or `node` on `skills/panes/src/main.ts`): its one library is vendored. Its tests are `*.spec.ts`, run by `bun test mod/skills/panes` (in `mise run test`), because `claude plugin test` loads every `*.test.ts` as a hooks module's test. `hooks/register.ts` holds the hooks; `hooks/asks.ts` (the asks' tools and the dialogs' conversions), `hooks/asks-pane.ts` (what `/asks` lists and draws) and `hooks/panes.ts` (the pane mirror) are pure and tested directly.
 
 ## Limits
 

@@ -1,14 +1,25 @@
-// scripts/lasso-ask-wait, the real script against a real listener: what it
-// prints, that it acknowledges, and that stopping and starting it (a Monitor's
-// time ran out) neither loses an answer nor prints one twice.
+// `lasso ask` and `lasso ask wait`, run as lasso runs them (also by the names
+// of their links, `lasso-ask` and `lasso-ask-wait`) against a real listener:
+// what they print and exit with, that a wait acknowledges, and that stopping
+// and starting one (a Monitor's time ran out) neither loses an answer nor
+// prints one twice.
 import { afterAll, expect, test } from "bun:test"
 import { join } from "node:path"
 import { AgentAsks, type Asker } from "../src/agent-asks.ts"
 import { serveAgentAsks } from "../src/agent-asks-http.ts"
+import { linkCommand } from "../src/ask-cli.ts"
 import { memoryStore } from "../src/store.ts"
 
-const script = join(import.meta.dir, "../../../scripts/lasso-ask-wait")
-const askScript = join(import.meta.dir, "../../../scripts/lasso-ask")
+const main = join(import.meta.dir, "../src/main.ts")
+
+/**
+ * lasso with these arguments, or by a link's name: `lasso-ask` runs
+ * `lasso ask`, and `lasso-ask-wait` runs `lasso ask wait`.
+ */
+const command = (args: string[]) =>
+  args[0] === "lasso-ask" || args[0] === "lasso-ask-wait"
+    ? { cmd: [process.execPath, main, ...args.slice(1)], argv0: args[0] }
+    : { cmd: [process.execPath, main, ...(args[0] === "lasso" ? args.slice(1) : args)] }
 const OMP_SESSION = "2026-11-29T20-00-00-000Z_0123456789abcdef"
 // A short hold, so the test need not wait long for a line a dead client took with it.
 const db = await memoryStore()
@@ -34,10 +45,10 @@ const agent: Asker = { address: "t7", title: "Sweep", session: "aaaaaaaa-1111-22
 const ask = async (question: string) =>
   (await asks.create(agent, { question, options: [{ label: "Yes" }, { label: "No" }] })).ask.id
 
-/** The script, running: what it has printed so far, and a wait for a line count. */
+/** The wait, running: what it has printed so far, and a wait for a line count. */
 const run = (...args: string[]) => {
-  // A session of its own, so the curl it leaves behind when killed can be ended too.
-  const child = Bun.spawn(["setsid", "sh", script, ...args], {
+  const child = Bun.spawn({
+    ...command(args),
     env: { PATH: process.env.PATH ?? "", HC_TERMINAL_ID: "t7", LASSO_URL: server.url.origin },
     stdout: "pipe",
     stderr: "inherit",
@@ -52,18 +63,10 @@ const run = (...args: string[]) => {
     child,
     lines,
     done,
-    /** Ends the script alone, as a Monitor does: its curl may live on, still waiting. */
+    /** Ends it, as a Monitor does. */
     stop: async () => {
       child.kill()
       await child.exited
-    },
-    /** Ends everything it started. */
-    sweep: () => {
-      try {
-        process.kill(-child.pid, "SIGKILL")
-      } catch {
-        // Nothing left.
-      }
     },
     until: async (count: number, ms = 5000) => {
       const end = Date.now() + ms
@@ -73,16 +76,24 @@ const run = (...args: string[]) => {
   }
 }
 
-/** Waits until lasso has the acknowledgement the script sends after it prints. */
+/** Waits until lasso has the acknowledgement the wait sends after it prints. */
 const delivered = async (id: string) => {
   const end = Date.now() + 5000
   while ((await asks.deliveryOf(id)) === null && Date.now() < end) await Bun.sleep(25)
   return (await asks.deliveryOf(id))?.via
 }
 
+test("a link's name is the command it runs, whatever path it was run by", () => {
+  expect(linkCommand("lasso-ask")).toBe("lasso-ask")
+  expect(linkCommand("/home/me/.local/bin/lasso-ask-wait")).toBe("lasso-ask-wait")
+  expect(linkCommand("./lasso")).toBeUndefined()
+  expect(linkCommand("bun")).toBeUndefined()
+  expect(linkCommand("/opt/lasso-ask/lasso")).toBeUndefined()
+})
+
 test("lasso-ask-wait <id> prints the ask's line once it is settled, acknowledges it and exits", async () => {
   const id = await ask("Merge?")
-  const waiting = run(id)
+  const waiting = run("lasso-ask-wait", id)
   await Bun.sleep(150)
   expect(waiting.lines()).toEqual([])
   await asks.answer(id, { choice: "yes" })
@@ -91,42 +102,42 @@ test("lasso-ask-wait <id> prints the ask's line once it is settled, acknowledges
   expect(waiting.lines()).toEqual([`${id} answered yes Yes`])
   expect(await delivered(id)).toBe("pull")
   // An ask nobody filed.
-  const unknown = run("aask_nope")
+  const unknown = run("lasso", "ask", "wait", "aask_nope")
   expect(await unknown.child.exited).toBe(1)
   await unknown.done
   expect(unknown.lines()).toEqual(["aask_nope unknown"])
-})
+}, 30_000)
 
 test("lasso-ask-wait --mine, stopped and started again: the answer that landed in between is printed, none twice, --new or not", async () => {
   const [a, b, c] = [await ask("A?"), await ask("B?"), await ask("C?")] as [string, string, string]
-  const first = run("--mine")
+  const first = run("lasso-ask-wait", "--mine")
   await Bun.sleep(150)
   await asks.answer(a, { choice: "yes" })
   expect(await first.until(1)).toEqual([`${a} answered yes Yes`])
   expect(await delivered(a)).toBe("pull")
-  // The Monitor's time ran out. The person answers while nothing waits, or
-  // worse: while the dead script's request is still open and takes the line
-  // with it. Unacknowledged, lasso hands it out again.
+  // The Monitor's time ran out. The person answers while nothing waits.
+  // Unacknowledged, lasso hands it out again.
   await first.stop()
   await asks.answer(b, { other: "not  yet" })
   // Started again with --new, which once skipped everything settled so far.
-  const second = run("--mine", "--new")
+  const second = run("lasso", "ask", "wait", "--mine", "--new")
   expect(await second.until(1, 15_000)).toEqual([`${b} answered - not yet`])
   await asks.answer(c, { choice: "no" })
   expect(await second.until(2)).toEqual([`${b} answered - not yet`, `${c} answered no No`])
   expect(await delivered(c)).toBe("pull")
   await second.stop()
   // A third start has nothing left to print.
-  const third = run("--mine")
-  await Bun.sleep(1500)
+  const third = run("lasso-ask-wait", "--mine")
+  await Bun.sleep(3000)
   expect(third.lines()).toEqual([])
   await third.stop()
-  for (const one of [first, second, third]) one.sweep()
-}, 30_000)
+}, 40_000)
 
-/** scripts/lasso-ask as a terminal: its exit code and what it printed. */
-const lassoAsk = async (terminal: string | undefined, ...args: string[]) => {
-  const child = Bun.spawn(["sh", askScript, ...args], {
+/** lasso-ask (or `lasso ask`, with "lasso", "ask" first) as a terminal: its exit code and what it printed. */
+const lassoAsk = async (terminal: string | undefined, ...given: string[]) => {
+  const args = given[0] === "lasso" ? given : ["lasso-ask", ...given]
+  const child = Bun.spawn({
+    ...command(args),
     env: {
       PATH: process.env.PATH ?? "",
       LASSO_URL: server.url.origin,
@@ -187,7 +198,10 @@ test("lasso-ask files an ask as its terminal, whatever the question holds, and l
   // The same key while it is open: the same ask.
   expect((await lassoAsk("t5", "Again?", "--key", "ship")).json.ask_id).toBe(id)
   // get, list and withdraw are the agent's own.
-  expect((await lassoAsk("t5", "get", id)).json).toMatchObject({ ask_id: id, state: "open" })
+  expect((await lassoAsk("t5", "lasso", "ask", "get", id)).json).toMatchObject({
+    ask_id: id,
+    state: "open",
+  })
   const listed = await lassoAsk("t5", "list", "--state", "open")
   expect(listed.json.asks.map((one: { ask_id: string }) => one.ask_id)).toEqual([id])
   expect((await lassoAsk("t5", "list", "--state", "answered")).json.asks).toEqual([])
@@ -196,8 +210,8 @@ test("lasso-ask files an ask as its terminal, whatever the question holds, and l
   expect(other.json.error).toBe("you have no ask with that id")
   expect((await lassoAsk("t5", "withdraw", id)).json.state).toBe("withdrawn")
   // A terminal lasso reads no session of is filed all the same, and pulls.
-  expect((await lassoAsk("t9", "Bare?")).json.delivery).toBe("pull")
-})
+  expect((await lassoAsk("t9", "lasso", "ask", "Bare?")).json.delivery).toBe("pull")
+}, 60_000)
 
 test("lasso-ask says what is wrong: no terminal, an unknown flag, a refusal, no arguments", async () => {
   const outside = await lassoAsk(undefined, "Anyone?")
@@ -216,5 +230,10 @@ test("lasso-ask says what is wrong: no terminal, an unknown flag, a refusal, no 
   expect(help.code).toBe(2)
   expect(help.out).toContain('lasso-ask "<question>"')
   expect(help.out).toContain("Never put a secret in an ask.")
-  expect(help.out).not.toContain("set -u")
-})
+  const missing = await lassoAsk("t5", "Why?", "--why")
+  expect(missing.code).toBe(2)
+  expect(missing.err).toContain("--why needs its text")
+  const silent = await lassoAsk(undefined, "lasso", "ask", "wait")
+  expect(silent.code).toBe(2)
+  expect(silent.out).toContain("lasso-ask-wait <ask_id>")
+}, 60_000)
