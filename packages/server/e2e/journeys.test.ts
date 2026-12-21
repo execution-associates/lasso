@@ -9,6 +9,7 @@ import { run as bot } from "./bot.ts"
 import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
+import { run as plan } from "./plan.ts"
 
 describe("Lasso through Chrome and its public listeners", () => {
   beforeAll(async () => {
@@ -50,5 +51,10 @@ describe("Lasso through Chrome and its public listeners", () => {
     "a job's run shows its log coloured, and a restart neither fails a run nor loses its retry",
     () => journey("jobs", jobs),
     120_000,
+  )
+  test(
+    "Only you scrolls past eight rows, while a short list leaves Now's page scroll alone",
+    () => journey("plan", plan),
+    90_000,
   )
 })
