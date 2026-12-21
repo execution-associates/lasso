@@ -524,7 +524,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
     onlyYou.length > 0 &&
       h.section
         .key("only-you")
-        .class("list list-panel now-only-you", panelClass)
+        .class("list list-panel now-only-you overflow-hidden", panelClass)
         .attr("aria-label", "Only you")
         .children(
           h.div
@@ -538,7 +538,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
                 .children("yours, from your life and your work, in one list"),
             ),
           h.ul
-            .class("flex flex-col py-1")
+            .class("flex max-h-only-you flex-col overflow-y-auto overscroll-contain py-1")
             .children(...onlyYou.map((task) => MeLine(h, model, task))),
         ),
     rhythmsToday.length > 0 && RhythmsToday(h, rhythmsToday),
