@@ -459,7 +459,7 @@ describe("a server that goes away and comes back", () => {
 
 test("a permission request can beat the relay stream back after restart", async () => {
   await h.store.setPermissionRelay("jess", true)
-  await rpc("initialize")
+  await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo })
   await h.down()
   await h.up()
   const result = await raw("/relay/v1/rpc", {
