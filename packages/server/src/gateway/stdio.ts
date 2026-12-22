@@ -14,7 +14,7 @@ import {
 
 /** How a stdio server reaches what it needs outside the gateway's tables. */
 export interface StdioOptions {
-  /** The values of Settings › Secrets named, read for `by`. */
+  /** The values of Settings › Connections › Secrets named, read for `by`. */
   readonly secrets?: (
     names: ReadonlyArray<string>,
     by: string,

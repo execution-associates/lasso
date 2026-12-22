@@ -151,23 +151,34 @@ const scene = (
     return s
   })
 
-describe("Settings › Appearance › Text", () => {
-  it.effect("offers the chat's and the terminal's text, with the heavier defaults", () =>
+describe("Settings › Appearance", () => {
+  it.effect("a row says what it is set to and opens in place, the other rows closed", () =>
     Effect.gen(function* () {
-      const s = yield* scene(settingsRoute("appearance"))
-      s.expect(HtmlLocator.role("region", { name: "Text" }))
+      const s = yield* scene(settingsRoute("appearance", "terminal-text"))
+      s.expect(HtmlLocator.role("region", { name: "Terminal text" }))
         .toExist()
         .expect(HtmlLocator.role("slider", { name: "Bold weight" }))
         .toHaveValue("700")
-        .expect(HtmlLocator.role("slider", { name: "Line length" }))
-        .toHaveValue("72")
         .expect(button("Reset terminal text"))
         .toExist()
+        .expect(HtmlLocator.role("link", { name: /^Terminal text/ }))
+        .toHaveAttribute("href", "/settings/appearance")
+        .expect(HtmlLocator.role("region", { name: "Chat text" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("link", { name: /^Chat text/ }))
+        .toHaveText(/The theme's font, \d+px/)
+    }),
+  )
+
+  it.effect("the chat's text has its line length", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(settingsRoute("appearance", "chat-text"))
+      s.expect(HtmlLocator.role("slider", { name: "Line length" })).toHaveValue("72")
     }),
   )
 })
 
-describe("Settings › Appearance › Footer", () => {
+describe("Settings › Appearance › Show Codex usage", () => {
   it.effect("Codex's usage joins the footer beside Claude Code's, the same windows and all", () =>
     Effect.gen(function* () {
       const windows = [

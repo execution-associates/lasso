@@ -5,7 +5,6 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Table } from "../ui/Table.ts"
 import {
   type SecretLink,
@@ -17,6 +16,7 @@ import {
 } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, Empty, ErrorLine, State } from "./parts.ts"
+import { count, OpenRow, Setting, unread } from "./Setting.ts"
 
 const Mode = Schema.Literals(["keys", "logins"])
 const Field = Schema.Literals(["vault", "item", "prefix"])
@@ -126,7 +126,7 @@ const standing = <M>(h: Html.H<M>, link: SecretLink) =>
       : State(h, null, "Not synced yet")
 
 /**
- * Settings › Secrets › Linked vaults: a vault outside lasso (1Password's)
+ * Settings › Connections › Linked vaults: a vault outside lasso (1Password's)
  * that lasso serves from and keeps in step with both ways. Synced every few
  * minutes, reading only items that changed; a linked secret changed or
  * removed in lasso is changed or removed in the vault. Linking is optional:
@@ -134,7 +134,7 @@ const standing = <M>(h: Html.H<M>, link: SecretLink) =>
  */
 export const LinkedVaultsPanel = Html.component({
   name: "LinkedVaultsPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   model: Schema.Struct({
     loaded: Schema.NullOr(SecretLinks),
     vault: Schema.String,
@@ -205,22 +205,32 @@ export const LinkedVaultsPanel = Html.component({
   },
   view: (h, model) => {
     const panel = {
+      section: "connections" as const,
+      row: "vaults",
+      open: h.props.open,
+      summary: model.absent
+        ? "Not available"
+        : model.loaded === null
+          ? unread(model.error)
+          : model.loaded.links.length === 0
+            ? "None"
+            : count(model.loaded.links.length, "vault"),
       title: "Linked vaults",
       hook: "linked-vaults",
       description:
         "Optional: a 1Password vault lasso serves from and keeps in step with, so a key lives in one place. Keys: every field of the vault (or of one item) is a secret named for its label. Logins: every login is one agents read with read_login, its one-time codes computed by lasso. Lasso lists each vault every few minutes and reads only items that changed. A linked secret changed or removed here is changed or removed in the vault; a new secret is kept in lasso.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
-    if (model.absent) return Panel(h, panel, Empty(h, "Not available on this lasso."))
+    if (model.absent) return Setting(h, panel, Empty(h, "Not available on this lasso."))
     if (model.loaded === null)
-      return Panel(
+      return Setting(
         h,
         panel,
         error,
         model.error === null && Loading(h, "Loading the linked vaults…"),
       )
     const { links, providers } = model.loaded
-    if (providers.length === 0) return Panel(h, panel, Empty(h, "This lasso can link no vault."))
+    if (providers.length === 0) return Setting(h, panel, Empty(h, "This lasso can link no vault."))
     const input = (field: Field, label: string, placeholder: string, hint: string) =>
       FormRow(
         h,
@@ -239,7 +249,7 @@ export const LinkedVaultsPanel = Html.component({
           h.p.class("hint text-12 text-muted").children(hint),
         ),
       )
-    return Panel(
+    return Setting(
       h,
       panel,
       error,

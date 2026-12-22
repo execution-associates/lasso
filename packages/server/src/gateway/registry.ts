@@ -24,7 +24,7 @@ export interface GatewayOptions {
   ttlMs?: number
   /** Names this lasso's state, so a copy of its database never refreshes its OAuth grants. */
   home?: string
-  /** What stdio servers need: Settings › Secrets and herdr-core's machines. */
+  /** What stdio servers need: Settings › Connections › Secrets and herdr-core's machines. */
   stdio?: StdioOptions
 }
 export type Caller = {
@@ -284,7 +284,7 @@ export class Registry {
       if (!envName.test(name)) throw new ActionError(`invalid environment variable name ${name}`)
       if (value.startsWith("op://") || value.startsWith("env:"))
         throw new ActionError(
-          `${name}: env holds plain values; name a secret from Settings › Secrets in secrets instead`,
+          `${name}: env holds plain values; name a secret from Settings › Connections › Secrets in secrets instead`,
         )
     }
     for (const name of secrets ?? [])

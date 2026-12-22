@@ -7,9 +7,9 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Calendar, loadCalendar, loadNextMeeting, saveCalendar } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
+import { OpenRow, Setting, unread } from "./Setting.ts"
 
 /** What reading the calendar gave: its next meeting, none coming, or why it could not be read. */
 const Check = Schema.Union([
@@ -72,7 +72,7 @@ const isSet = (calendar: Calendar) =>
   calendar.url !== "" && calendar.user !== "" && calendar.passwordSet
 
 /**
- * Settings › Calendar: the CalDAV calendar whose next meeting Now shows. The
+ * Settings › Connections › Calendar: the CalDAV calendar whose next meeting Now shows. The
  * password is typed into a masked field and kept in lasso's database, never
  * shown again: the field says only that one is saved, and a new one replaces
  * it. Saved, the calendar is read at once and the panel says what came back:
@@ -80,7 +80,7 @@ const isSet = (calendar: Calendar) =>
  */
 export const CalendarPanel = Html.component({
   name: "CalendarPanel",
-  props: Schema.Struct({ now: Schema.Number }),
+  props: Schema.Struct({ open: OpenRow, now: Schema.Number }),
   model: Schema.Struct({
     calendar: Schema.NullOr(Calendar),
     draft: Draft,
@@ -131,6 +131,16 @@ export const CalendarPanel = Html.component({
   },
   view: (h, model) => {
     const panel = {
+      section: "connections" as const,
+      row: "calendar",
+      open: h.props.open,
+      summary: model.absent
+        ? "Not available"
+        : model.calendar === null
+          ? unread(model.error)
+          : model.calendar.url === ""
+            ? "Not set up"
+            : model.calendar.user || model.calendar.url,
       title: "Calendar",
       hook: "calendar",
       description:
@@ -140,13 +150,13 @@ export const CalendarPanel = Html.component({
       model.error !== null &&
       h.p.class("hint text-12 text-bad").attr("role", "alert").children(model.error)
     if (model.absent)
-      return Panel(
+      return Setting(
         h,
         panel,
         h.p.class("empty text-13 text-muted").children("Not available on this lasso."),
       )
     if (model.calendar === null)
-      return Panel(h, panel, error, model.error === null && Loading(h, "Loading the calendar…"))
+      return Setting(h, panel, error, model.error === null && Loading(h, "Loading the calendar…"))
     const draft = model.draft
     const saved = model.calendar
     const changed = draft.url !== saved.url || draft.user !== saved.user || draft.password !== ""
@@ -175,7 +185,7 @@ export const CalendarPanel = Html.component({
         ),
       )
     const check = model.check
-    return Panel(
+    return Setting(
       h,
       panel,
       error,

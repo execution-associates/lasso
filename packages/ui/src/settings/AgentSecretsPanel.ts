@@ -158,7 +158,7 @@ const uses = <M>(h: Html.H<M>, secret: AgentSecret) => {
 }
 
 /**
- * Settings › Secrets: every key lasso keeps, one kind. Each has a name (the
+ * Settings › Connections › Secrets: every key lasso keeps, one kind. Each has a name (the
  * variable `lasso secret exec` sets), a note, a value typed into a masked
  * field (kept in lasso, or an op://vault/item/field reference read from
  * 1Password and cached for an hour), and optionally a host lasso's tap sends

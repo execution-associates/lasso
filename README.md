@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   tells you when it stops answering.
 - **Any model.** Open **Model** when starting Claude Code and type to filter.
   On lasso's machine you can pick a gateway model, including models from your
-  Codex login, without making a profile. In **Settings › Models › Profiles**,
+  Codex login, without making a profile. In **Settings › Agents › Profiles**,
   map Opus, Sonnet, Haiku and subagents separately for reuse by agents and bots.
   For an endpoint that needs a token, paste it or a 1Password `op://` reference.
   Gateway sessions use [MCP servers configured in Claude Code](https://code.claude.com/docs/en/mcp),
@@ -193,7 +193,7 @@ Chat show it as it is written. It is the same binary, run as its own process
   are kept in `~/.lasso/state/tap`, and only the agents and bots lasso starts
   are told to trust them (`NODE_EXTRA_CA_CERTS`). Every other host is passed
   through encrypted and unread.
-- **Secrets:** in Settings › Secrets, each secret is a name, a note and a
+- **Secrets:** in Settings › Connections › Secrets, each secret is a name, a note and a
   value (or an `op://` reference). A command gets one with `lasso secret exec
   NAME -- command`, a job by naming it. Give one a host and a header and the
   tap adds it to every request an agent or bot sends to that host, so they
@@ -228,13 +228,15 @@ it reaches the port.
 
 1. In Cloudflare Zero Trust, create a tunnel and run `cloudflared` on the
    machine lasso is on.
-2. On that machine, open `http://127.0.0.1:8290`, go to Settings › Server ›
-   Access, and set your **Admins** (your email addresses: only they are
-   admitted) and the **Public host name** (`lasso.example.com`). Save.
+2. On that machine, open `http://127.0.0.1:8290` and go to Settings › Server.
+   Under **Admins**, set your email addresses (only they are admitted), and
+   under **Remote access**, the **Public host name** (`lasso.example.com`).
+   Save each.
 3. Let lasso set up Access, or do it by hand:
    - **With a Cloudflare API token:** make an account token with Access: Apps
      and Policies Edit, put it and your account id in **Cloudflare API token**
-     and **Cloudflare account**, save, and press **Set up with Cloudflare**.
+     and **Cloudflare account** under Settings › Connections › Cloudflare,
+     save, and press **Set up with Cloudflare** under Remote access.
      Lasso finds the self-hosted Access application at your host name, or
      makes one whose one policy admits the admins (and keeps it in step when
      they change). It then fills in the team, the application's audience and

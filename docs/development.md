@@ -163,7 +163,7 @@ granted to each caller.
     of a dialog and a settlement older than a week are left to a pull. What is
     owed is in the database, so it goes on after a restart; a send lasso died
     in the middle of is typed again, the one case an agent may read a line
-    twice. Settings › Server's Type answers into terminals (`LASSO_ASK_PUSH`)
+    twice. Settings › Notifications' Type answers into terminals (`LASSO_ASK_PUSH`)
     turns the push off.
   - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
     a bot's folder on whichever machine it runs (here, or another machine
@@ -384,7 +384,7 @@ granted to each caller.
     Should DBOS not start, the updates run on a minute timer. `scripts/compile-server.ts` builds the binary without
     the logging and tracing packages DBOS loads only when they are on.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
-    lasso's database, Settings › Server, and how they come in from the environment
+    lasso's database, changed in Settings, and how they come in from the environment
     (Settings, below).
   - `agent-secrets.ts`, `api-agent-secrets.ts`, `network-secrets.ts`, `tap-inject.ts`:
     the secrets, and what the tap is handed of them (Secrets, below).
@@ -392,7 +392,7 @@ granted to each caller.
     the database's `secrets` table, read only where it is used and never served;
     a reference (`op://…`, `env:NAME`) is resolved when it is used.
   - `calendar.ts`, `api-calendar.ts`: the next meeting on Now, read from the
-    CalDAV calendar set up in Settings › Calendar (its address and login in
+    CalDAV calendar set up in Settings › Connections › Calendar (its address and login in
     lasso's database, its password in the `secrets` table) with a REPORT (the server expands
     repeating events) at most once a minute; all-day, cancelled and declined
     events are left out. With none set up, Now counts what needs the person.
@@ -737,9 +737,9 @@ Lasso keeps the keys agents, bots, jobs and scripts need, one kind of secret (`a
 - A secret has a name (`RUNPOD_API_KEY`), an optional note, its value, and optionally `send`: one host and the header the tap sets it in (`Bearer {secret}`). The value is kept in the `secrets` table as `agent-secret:<NAME>`, sealed (`sealed:v1:…`, AES-256-GCM with the key file alerts use, `alert-secrets.key`), so a database dump holds none in the clear; the names, notes and send rules live in kv `agent_secrets`. A value from before sealing is sealed at lasso's start (`reseal()`) or when next read. Network secrets from before secrets were one kind are folded in once at start (`foldNetworkSecrets`): each becomes a secret named for its host and header, sent where it was.
 - Optionally, the value can be an `op://vault/item/field` reference instead, and lasso reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. References to two or more fields of one item are read together, with one `op item get` of the item (`readTogether`, agent-secrets.ts), since every agent shares the account's quota; a field that read does not hold, or an item it cannot read, is read on its own with `op read`. Nothing else is a reference: `env:` and the like are kept as typed.
 - `import_secrets` (`item: op://vault/item`, optional `prefix`) adds a reference for each field of one item in one change, named for its label, by the vault's and item's ids so a rename leaves them; names lasso keeps already, labels that are no variable's name, empty fields and the item's notes are skipped and listed. On titan the service keys are the item `titan/global` in vault `titan`.
-- Linked vaults (`secret-links.ts`, `secret-providers/`, Settings › Secrets › Linked vaults): optionally, lasso serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since lasso caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name lasso keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The lasso that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in lasso. Linking a keys item drops the references lasso kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each lasso, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before lasso's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references lasso keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are the local listener's only.
+- Linked vaults (`secret-links.ts`, `secret-providers/`, Settings › Connections › Linked vaults): optionally, lasso serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since lasso caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name lasso keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The lasso that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in lasso. Linking a keys item drops the references lasso kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each lasso, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before lasso's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references lasso keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are the local listener's only.
 - `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every lasso and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which lasso computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `lasso secret otp LOGIN` and `lasso secret login LOGIN [--password]` print them.
-- `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Settings › Secrets has the same search above its list, which shows the first 100.
+- `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Settings › Connections › Secrets has the same search above its list, which shows the first 100.
 - Who may read one: everything that reaches lasso is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `lasso secret get NAME` and `lasso secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-lasso-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
 - What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And the tap masks: every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, and as JSON writes it in a string) in every request a session sends `api.anthropic.com`, so the model never reads a key a command printed or a file held. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal), which lasso hands the tap as that session's (its Claude Code session id) until lasso restarts. Not covered: sessions the tap does not carry (another machine, omp, a profile with `ANTHROPIC_BASE_URL`), a body sent compressed, and a value re-encoded (base64, URL encoding).
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.
@@ -918,7 +918,7 @@ for calls on the previous session to finish before sending DELETE.
 A server with `transport: "stdio"` is a command lasso runs (`stdio.ts`), with
 `command`, `args`, `cwd` (absolute; blank is the home folder), `env` (plain
 values only: `op://` and `env:` there are refused) and `secrets` (names in
-Settings › Secrets, each read for `gateway <id>` and handed over as the
+Settings › Connections › Secrets, each read for `gateway <id>` and handed over as the
 variable of that name). It has no `url`, `auth: "none"` and `mode: "shared"`:
 one process serves every caller. It speaks newline-delimited JSON-RPC on stdin
 and stdout under a legacy `initialize`; stdout lines that are not JSON are
@@ -1278,7 +1278,7 @@ the admin's agent notifications and the trust dialog's answer — and chat's
 loops, which hold their own lock. It shares production's tap too (its
 socket is in the same state folder), so an agent it starts streams when
 `lasso-tap.service` runs; `lasso tap` from the checkout stands in for it. It reads production's settings from that
-database (Settings › Server), never bringing any in, and never takes its Access
+database (Settings, below), never bringing any in, and never takes its Access
 or bots listeners. Bots keep talking to production. Claude Code agents
 started here use this checkout's `mod/`. The explicit `LASSO_DEV_MOD_DIR`
 overrides the installed plugin check. Start a new agent from the dev page to try draft handoff:
@@ -1410,7 +1410,7 @@ taken), and its home-screen name is Lasso.
   notice's page on the lasso that sent it, an ask's at its card in Now's
   carousel (`askLink`); when its thing leaves the Inbox a
   silent push removes it. The server sends nothing until the four
-  `LASSO_APNS_*` settings are set (Settings › Server › Notifications); the key
+  `LASSO_APNS_*` settings are set (Settings › Notifications › Advanced); the key
   may be a reference, such as the `LASSO_APNS_KEY_P8` field of the 1Password
   item the signing secrets are in. A Debug build's token is APNs's sandbox
   environment (`APS_ENVIRONMENT`, read in `App.entitlements`), a TestFlight
@@ -1566,8 +1566,21 @@ next time that row holds; check the log for `was not moved` and the Inbox.
 
 ## Settings
 
-Lasso's own settings live in lasso's database and are changed in Settings › Server
-(`server-settings.ts`, its actions in `api-server-settings.ts`). What tells one
+Settings is six sections (Appearance, Agents, Models, Notifications,
+Connections, Server), each a list of rows. A row says what it is set to now and
+opens in place, one at a time; the open one is in the address
+(`/settings/agents/naming`), and an address of a section that is gone goes
+where it went (`oldSettings`, `packages/ui/src/routes.ts`). Themes, MCP gateway
+and Secrets are rows that lead to a page of their own. `settings/rows.ts` lists
+every row with the labels of its fields: the sections, the search in the header
+and the command palette all read it, so a new setting is added there and drawn
+with `Setting` (`settings/Setting.ts`). A switch or a choice is saved at once,
+what is typed with its row's Save. What is set once and left goes under its
+section's Advanced.
+
+Lasso's own settings live in lasso's database (`server-settings.ts`, its actions
+in `api-server-settings.ts`) and are drawn in the rows they belong to
+(`settings/ServerPanel.ts`). What tells one
 process where to listen and which state to open stays in that process's
 environment (`/etc/lasso.env` for the service), since a dev server sharing the
 database must not take production's ports. The Access listener's port is the
@@ -1575,7 +1588,7 @@ exception: it is a setting, so reaching lasso from anywhere is set up in
 Settings alone, and a dev server never opens it from the shared database
 (`access-listener.ts`).
 
-### In the database: Settings › Server
+### In the database
 
 On start, the lasso that holds the runner lease brings each setting in from its
 environment when the value there is new: one it has not brought in before (it
@@ -1628,7 +1641,7 @@ are never changed.
 
 An agent or bot calls a third-party API without the key reaching its model,
 its environment or its transcript: the tap adds the key to each request on its
-way out. A secret's `send` (Settings › Secrets, `set_secret`) is one exact host
+way out. A secret's `send` (Settings › Connections › Secrets, `set_secret`) is one exact host
 name (no wildcard, address, port or `api.anthropic.com`), a header
 (`Authorization`, `x-api-key`; never one of the connection's own) and its value
 with `{secret}` where the key goes (`Bearer {secret}`). No two secrets are sent
@@ -1761,7 +1774,7 @@ lasso's email and Telegram channels are not here.
 
 An agent's or a bot's page is one pane: the agent (its chat or its terminal:
 the one last switched to, kept in lasso's UI state, else what Settings ›
-Agents › Opens on says, the Chat unless set; a phone always shows the
+Agents › New agents says, the Chat unless set; a phone always shows the
 chat) and, once anything is open beside it, one side area of tabs with a divider
 between them (`ui/src/agent/Pane.ts`, `ui/src/domain/pane.ts`). The side area
 sits beside the agent from 1024px wide, below it under that, until the person
@@ -1820,7 +1833,7 @@ through `ask_user`. See `mod/skills/panes/SKILL.md` for examples.
 
 ### Sharing Pages and Docs
 
-Settings › Cloudflare lists the Access account from Server and accounts in `cf_accounts`.
+Settings › Connections › Cloudflare lists the Access account from Server and accounts in `cf_accounts`.
 `GET /api/cloudflare` lists labels and ids. Only the local listener accepts `POST` there
 for discovery, inspection, saving and removal. `cf-accounts.ts` resolves a sharing token
 from `secrets`, falling back to the Access token on its account. A separate sharing token
@@ -1858,7 +1871,7 @@ generates a key in `secrets`, uploads the embedded
 The second sends access, the manifest, missing blobs and the version switch. A quiet period
 coalesces disk changes. The third records mail acceptance once per share and email. An explicit
 resend carries a unique request id. Retry input contains identifiers only. Pending generations
-resume on startup. A missing agent leaves its Page published with events held. Settings › Cloudflare
+resume on startup. A missing agent leaves its Page published with events held. Settings › Connections › Cloudflare
 marks the missing agent and offers Unshare. Unsharing or deleting the agent retries deletion
 until the Worker confirms the share is gone. Forget it here stops local retries.
 
@@ -1875,10 +1888,10 @@ contract and `packages/server/test/shares.test.ts` for the loopback API and work
 Lasso ships two themes, Execution Associates and Orange County AI. Every
 other theme is a file: one `<id>.json` per theme in `~/.config/lasso/themes`,
 each matching the theme JSON Schema (`GET /api/theme/schema.json`, the
-`get_theme_schema` tool, or Settings › Appearance › Copy theme schema). Lasso
+`get_theme_schema` tool, or Settings › Appearance › Themes › Copy theme schema). Lasso
 reads the folder on every listing, so a file a person or an agent writes there
 shows up without a restart; a file that is not a theme is listed in Settings ›
-Appearance with what is wrong with it. A theme may set its terminals' text
+Appearance › Themes with what is wrong with it. A theme may set its terminals' text
 (`terminal`) and borrow a built-in theme's backdrops (`wallpapersFrom`).
 Importing, duplicating, editing and deleting in Settings write and delete those
 files, as do the `save_theme` and `delete_theme` tools. The rest of the
@@ -1886,7 +1899,7 @@ appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in lasso's database.
 
 Claude Code paints with the terminal's colours on lasso's scheme
-(`claude-theme.ts`), chosen under Settings › Appearance › Claude Code. Follow,
+(`claude-theme.ts`), chosen under Settings › Appearance › Claude Code theme. Follow,
 the default, keeps `~/.claude/themes/lasso.json` on `light-ansi` or `dark-ansi`
 as the scheme on screen changes (each screen reports it, `report_scheme`; a
 fixed mode wins) and sets the global Claude Code theme to `custom:lasso`, so

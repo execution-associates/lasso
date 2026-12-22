@@ -6,11 +6,11 @@ import { Button } from "../ui/Button.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, Empty, ErrorLine } from "./parts.ts"
+import { count, OpenRow, Setting, unread } from "./Setting.ts"
 
 export const Subagent = Schema.Struct({
   name: Schema.String,
@@ -121,13 +121,14 @@ export const DeleteSubagent = Command.make(
 const blank: Draft = { name: "", model: "", effort: "", description: "" }
 
 /**
- * Settings › Models › Subagents: the types the lasso mod offers any Claude
+ * Settings › Agents › Subagents: the types the lasso mod offers any Claude
  * Code session it runs in, in a terminal or in claude.ai and the desktop app,
  * as lasso:<name>. Each runs on a model from the pool, with its fallbacks.
  */
 export const SubagentsPanel = Html.component({
   name: "SubagentsPanel",
   props: Schema.Struct({
+    open: OpenRow,
     /** The pool's model ids, for the model picker. */
     models: Schema.Array(Schema.String),
     providers: Schema.Array(Schema.String),
@@ -290,9 +291,14 @@ export const SubagentsPanel = Html.component({
             Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedCancel()),
           ),
         )
-    return Panel(
+    return Setting(
       h,
       {
+        section: "agents",
+        row: "subagents",
+        open: h.props.open,
+        summary:
+          model.subagents === null ? unread(model.error) : count(model.subagents.length, "type"),
         title: "Subagents",
         hook: "subagents",
         description:

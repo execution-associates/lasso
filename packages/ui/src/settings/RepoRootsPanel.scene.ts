@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { SettingsSectionEvents } from "./events.ts"
 import { LoadRoots, RepoRootsPanel, RepoRootsPanelMessage, SaveRoots } from "./RepoRootsPanel.ts"
 
-describe("Settings › Agents › Git repos directories", () => {
+describe("Settings › Agents › Repo folders", () => {
   it.effect("one field, a folder a line, saved when it is left and only when it changed", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(RepoRootsPanel, {})

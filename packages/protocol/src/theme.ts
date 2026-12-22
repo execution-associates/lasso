@@ -118,7 +118,7 @@ export const ThemeTerminal = Schema.Struct({
   ),
 }).annotate({
   description:
-    "How the terminals' text is set. Each is optional; what a person sets in Settings › Appearance › Text wins over it.",
+    "How the terminals' text is set. Each is optional; what a person sets in Settings › Appearance › Terminal text wins over it.",
 })
 
 /**

@@ -282,7 +282,7 @@ earlier events. Both wait for quiet (20 seconds after typing by default). Chat h
 Lasso retries an unreadable editor and restores drafts after sending. Without an editor bridge,
 a possible draft left for ten minutes holds waiting events. The next batch tells you how many
 to read with `page_events`. Choose `hold` to read on your own schedule. Turning off Type page
-events into terminals in Settings › Server holds incoming events after a restart.
+events into terminals in Settings › Notifications holds incoming events after a restart.
 
 ```
 page_events(id: "p:9c21a7d04b63", deliver: {item: "hold", search: "now"})
@@ -325,7 +325,7 @@ unshare(page: "p:9c21a7d04b63")
 Use `private`, `people` or `public`. `people` replaces the email map, so keep everyone who
 should retain access. Viewers can send events. Editors can also change shared data. Omit
 `host` for the configured shared host or give a subdomain in its zone. The person sets up
-hosts under Settings › Cloudflare. A public link lets anyone view and send events.
+hosts under Settings › Connections › Cloudflare. A public link lets anyone view and send events.
 `anonymousWrite` allows strangers to edit shared data. `pushAnonymous` lets their events
 reach the session. Both default to false. Read held events with `page_events`.
 

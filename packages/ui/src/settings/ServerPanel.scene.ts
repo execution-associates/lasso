@@ -25,6 +25,17 @@ const loaded = {
       set: true,
     },
     {
+      name: "LASSO_PUBLIC_HOSTNAME",
+      section: "access" as const,
+      label: "Public host name",
+      hint: "The name lasso is reached at.",
+      kind: "text" as const,
+      localOnly: true,
+      live: true,
+      value: "",
+      set: false,
+    },
+    {
       name: "LASSO_CLOUDFLARE_API_TOKEN",
       section: "access" as const,
       label: "Cloudflare API token",
@@ -76,63 +87,94 @@ const loaded = {
 }
 
 describe("Settings › Server", () => {
-  it.effect(
-    "saves a section's changes, a secret only when one is typed, through its own door",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ServerPanel, {})
-        s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
-        // The secret's field is empty, masked, and says one is saved.
-        const token = HtmlLocator.label("Cloudflare API token")
-        s.expect(token).toHaveAttribute("type", "password")
-        s.expect(token).toHaveAttribute("placeholder", "Saved · type a new one to replace it")
-        s.type(HtmlLocator.role("textbox", { name: "Admins" }), "me@example.com,you@example.com")
-        s.click(HtmlLocator.role("button", { name: "Save access" })).expectExact(SaveServerSettings)
-        assert.deepStrictEqual(s.pending[0]?.command.args, {
-          section: "access",
-          settings: { LASSO_ACCESS_EMAILS: "me@example.com,you@example.com" },
-        })
-        // Through Access the save is refused, and the panel says why.
-        s.resolve(
-          SaveServerSettings,
-          ServerPanelMessage.FailedSave({
-            reason: "the Access settings change only from this machine",
-            section: "access",
-          }),
-        )
-        s.expect(Locator.text("the Access settings change only from this machine")).toExist()
-      }),
+  it.effect("saves a part's changes, a secret only when one is typed, through its own door", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerPanel, { parts: ["cloudflare"] })
+      s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
+      // The secret's field is empty, masked, and says one is saved: nothing to save yet.
+      const token = HtmlLocator.label("Cloudflare API token")
+      s.expect(token).toHaveAttribute("type", "password")
+      s.expect(token).toHaveAttribute("placeholder", "Saved · type a new one to replace it")
+      s.expect(HtmlLocator.role("button", { name: "Save" })).toHaveAttribute("disabled", "")
+      s.type(token, "op://vault/cloudflare/token")
+      s.click(HtmlLocator.role("button", { name: "Save" })).expectExact(SaveServerSettings)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        part: "cloudflare",
+        access: true,
+        settings: { LASSO_CLOUDFLARE_API_TOKEN: "op://vault/cloudflare/token" },
+      })
+      // Through Access the save is refused, and the panel says why.
+      s.resolve(
+        SaveServerSettings,
+        ServerPanelMessage.FailedSave({
+          reason: "the Access settings change only from this machine",
+          part: "cloudflare",
+        }),
+      )
+      s.expect(Locator.text("the Access settings change only from this machine")).toExist()
+    }),
   )
 
   it.effect(
     "a switch saves 0 or 1, says when it applies, and the process's own are read-only",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ServerPanel, {})
+        const s = yield* HtmlScene.make(ServerPanel, { parts: ["typing", "process"] })
         s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
         s.expect(Locator.text("Off: agents pull them. Applies when lasso restarts.")).toExist()
-        s.click(HtmlLocator.role("switch", { name: /Type answers into terminals/ }))
-        s.click(HtmlLocator.role("switch", { name: /Type page events into terminals/ }))
-        s.type(HtmlLocator.role("textbox", { name: "Page event quiet time (seconds)" }), "30")
-        s.click(HtmlLocator.role("button", { name: "Save notifications" })).expectExact(
-          SaveServerSettings,
-        )
+        // Typed and not saved yet: a switch beside it leaves it alone.
+        const quiet = HtmlLocator.role("textbox", { name: "Page event quiet time (seconds)" })
+        s.type(quiet, "30")
+        const answers = HtmlLocator.role("switch", { name: /Type answers into terminals/ })
+        s.click(answers).expectExact(SaveServerSettings)
         assert.deepStrictEqual(s.pending[0]?.command.args, {
-          section: "notifications",
-          settings: { LASSO_ASK_PUSH: "0", LASSO_PAGE_PUSH: "0", LASSO_PAGE_QUIET_SECONDS: "30" },
+          part: "typing",
+          access: false,
+          settings: { LASSO_ASK_PUSH: "0" },
+        })
+        // Refused, it goes back; taken, it stays.
+        s.resolve(
+          SaveServerSettings,
+          ServerPanelMessage.FailedSave({ reason: "not now", part: "typing" }),
+        )
+        s.expect(Locator.text("not now")).toExist()
+        s.expect(answers).toBeChecked()
+        s.click(answers).expectExact(SaveServerSettings)
+        s.resolve(
+          SaveServerSettings,
+          ServerPanelMessage.SucceededSave({
+            loaded: {
+              ...loaded,
+              settings: loaded.settings.map((one) =>
+                one.name === "LASSO_ASK_PUSH" ? { ...one, value: "0", set: true } : one,
+              ),
+            },
+            saved: ["LASSO_ASK_PUSH"],
+          }),
+        ).emitted(SettingsSectionEvents.Noticed({ text: "Saved the settings." }))
+        s.expect(answers).toBeChecked(false)
+        s.expect(quiet).toHaveValue("30")
+        s.click(HtmlLocator.role("button", { name: "Save" })).expectExact(SaveServerSettings)
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          part: "typing",
+          access: false,
+          settings: { LASSO_PAGE_QUIET_SECONDS: "30" },
         })
         s.resolve(
           SaveServerSettings,
-          ServerPanelMessage.SucceededSave({ loaded, section: "notifications" }),
+          ServerPanelMessage.SucceededSave({ loaded, saved: ["LASSO_PAGE_QUIET_SECONDS"] }),
         ).emitted(SettingsSectionEvents.Noticed({ text: "Saved the settings." }))
         s.expect(Locator.text("127.0.0.1:8096")).toExist()
         s.expect(Locator.text("not set")).toExist()
       }),
   )
 
-  it.effect("the Access panel says where its listener stands", () =>
+  it.effect("Remote access says on its row where its listener stands", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ServerPanel, {})
+      const s = yield* HtmlScene.make(ServerPanel, {
+        open: "admins",
+        parts: ["remote", "admins"],
+      })
       s.resolve(
         LoadServerSettings,
         ServerPanelMessage.Loaded({
@@ -147,13 +189,16 @@ describe("Settings › Server", () => {
           },
         }),
       )
-      s.expect(
-        Locator.text(
-          "Listening for Cloudflare Access on 127.0.0.1:8096: point your tunnel's public hostname at http://127.0.0.1:8096.",
-        ),
-      ).toExist()
+      const remote = HtmlLocator.role("link", { name: /^Remote access/ })
+      s.expect(remote).toHaveText(/On/)
+      s.expect(remote).toHaveAttribute("href", "/settings/server/remote")
+      s.expect(remote).toHaveAttribute("aria-expanded", "false")
+      // The open row closes back to its section.
+      const admins = HtmlLocator.role("link", { name: /^Admins/ })
+      s.expect(admins).toHaveText(/1 person/)
+      s.expect(admins).toHaveAttribute("href", "/settings/server")
       s.type(HtmlLocator.role("textbox", { name: "Admins" }), "you@example.com")
-      s.click(HtmlLocator.role("button", { name: "Save access" })).expectExact(SaveServerSettings)
+      s.click(HtmlLocator.role("button", { name: "Save" })).expectExact(SaveServerSettings)
       s.resolve(
         SaveServerSettings,
         ServerPanelMessage.SucceededSave({
@@ -166,16 +211,32 @@ describe("Settings › Server", () => {
               problem: "Port 8096 is in use by another program.",
             },
           },
-          section: "access",
+          saved: ["LASSO_ACCESS_EMAILS"],
         }),
       ).emitted(SettingsSectionEvents.Noticed({ text: "Saved the settings." }))
-      s.expect(Locator.text("Port 8096 is in use by another program.")).toExist()
+      s.expect(remote).toHaveText(/Port 8096 is in use by another program\./)
+    }),
+  )
+
+  it.effect("through Cloudflare, who reaches lasso is locked and says so; the rest is not", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerPanel, { parts: ["admins", "typing"] })
+      s.resolve(
+        LoadServerSettings,
+        ServerPanelMessage.Loaded({ loaded: { ...loaded, local: false } }),
+      )
+      s.expect(HtmlLocator.role("region", { name: "Admins" })).toHaveText(/Locked here/)
+      s.expect(HtmlLocator.role("textbox", { name: "Admins" })).toHaveAttribute("disabled", "")
+      s.expect(
+        HtmlLocator.role("textbox", { name: "Page event quiet time (seconds)" }),
+      ).toBeDisabled(false)
+      s.expect(HtmlLocator.role("button", { name: "Save" })).toHaveCount(1)
     }),
   )
 
   it.effect("Set up with Cloudflare connects lasso's own application, once changes are saved", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ServerPanel, {})
+      const s = yield* HtmlScene.make(ServerPanel, { parts: ["remote", "admins"] })
       s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
       const connect = HtmlLocator.role("button", { name: "Set up with Cloudflare" })
       // Unsaved changes first: it works from what is saved.
@@ -187,7 +248,7 @@ describe("Settings › Server", () => {
         ConnectAccess,
         ServerPanelMessage.FailedSave({
           reason: "lasso has no public hostname: set the Public host name first",
-          section: "access",
+          part: "remote",
         }),
       )
       s.expect(

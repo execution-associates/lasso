@@ -1,11 +1,10 @@
-import { Command, UiSchema } from "@effect/ui"
+import { Command, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 import {
   type AccessListenerStatus,
@@ -16,18 +15,35 @@ import {
   ServerSettings,
 } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
+import type { SettingsSection } from "../routes.ts"
+import { ErrorLine } from "./parts.ts"
+import { settingsRowOf } from "./rows.ts"
+import { count, OpenRow, Setting, SettingRows, unread } from "./Setting.ts"
 
-const Section = Schema.Literals(["access", "notifications", "machines", "agents"])
-type Section = typeof Section.Type
+/** The parts lasso's own settings are drawn in, each with its fields and its Save. */
+const Part = Schema.Literals([
+  "remote",
+  "admins",
+  "process",
+  "access",
+  "cloudflare",
+  "typing",
+  "plan",
+  "notifications",
+  "agents",
+  "naming",
+])
+type Part = typeof Part.Type
 
 export const ServerPanelMessage = UiSchema.TaggedEnum({
   Loaded: { loaded: ServerSettings },
   FailedLoad: { reason: Schema.String, absent: Schema.Boolean },
   Edited: { name: Schema.String, value: Schema.String },
-  Toggled: { name: Schema.String },
-  Saved: { section: Section },
-  SucceededSave: { loaded: ServerSettings, section: Section },
-  FailedSave: { reason: Schema.String, section: Section },
+  Toggled: { name: Schema.String, part: Part },
+  Saved: { part: Part },
+  /** `saved`: the names sent. */
+  SucceededSave: { loaded: ServerSettings, saved: Schema.Array(Schema.String) },
+  FailedSave: { reason: Schema.String, part: Part },
   Connected: {},
   SucceededConnect: { loaded: ServerSettings },
 })
@@ -45,15 +61,19 @@ export const LoadServerSettings = Command.make("settings/LoadServerSettings", {}
 export const SaveServerSettings = Command.make(
   "settings/SaveServerSettings",
   {
-    args: { section: Section, settings: Schema.Record(Schema.String, Schema.String) },
+    args: {
+      part: Part,
+      access: Schema.Boolean,
+      settings: Schema.Record(Schema.String, Schema.String),
+    },
     mode: "queue",
   },
-  ({ section, settings }) =>
+  ({ part, access, settings }) =>
     Effect.promise(async () => {
-      const answer = await saveServerSettings(section === "access", settings)
+      const answer = await saveServerSettings(access, settings)
       return answer.ok
-        ? M.SucceededSave({ loaded: answer.value, section })
-        : M.FailedSave({ reason: answer.reason, section })
+        ? M.SucceededSave({ loaded: answer.value, saved: Object.keys(settings) })
+        : M.FailedSave({ reason: answer.reason, part })
     }),
 )
 
@@ -62,35 +82,148 @@ export const ConnectAccess = Command.make("settings/ConnectAccess", {}, () =>
     const answer = await connectAccess()
     return answer.ok
       ? M.SucceededConnect({ loaded: answer.value })
-      : M.FailedSave({ reason: answer.reason, section: "access" })
+      : M.FailedSave({ reason: answer.reason, part: "remote" })
   }),
 )
 
-const sections: ReadonlyArray<{
-  readonly id: Section
-  readonly title: string
-  readonly description: string
-}> = [
-  {
-    id: "access",
-    title: "Access",
+interface PartOf {
+  /** Where its row is; none for the fields another setting draws among its own. */
+  readonly at?: { readonly section: SettingsSection; readonly row: string }
+  readonly names: ReadonlyArray<string>
+  /** Who reaches lasso: saved through the door only this machine's own lasso has. */
+  readonly access?: true
+  readonly description?: string
+}
+
+const parts: Readonly<Record<Part, PartOf>> = {
+  remote: {
+    at: { section: "server", row: "remote" },
+    names: ["LASSO_PUBLIC_HOSTNAME"],
+    access: true,
+    description: "How lasso is reached from outside, through Cloudflare Access.",
+  },
+  admins: {
+    at: { section: "server", row: "admins" },
+    names: ["LASSO_ACCESS_EMAILS"],
+    access: true,
+  },
+  process: {
+    at: { section: "server", row: "process" },
+    names: [],
     description:
-      "Who reaches lasso through Cloudflare Access, and its apps for bots. These change only from this machine's own lasso, never through Access.",
+      "Where this lasso listens: set in /etc/lasso.env, read when lasso starts, never changed here.",
   },
-  {
-    id: "notifications",
-    title: "Notifications",
-    description: "How lasso's notifications and answers reach you and your agents.",
+  access: {
+    at: { section: "server", row: "advanced" },
+    names: [
+      "LASSO_ACCESS_TEAM",
+      "LASSO_ACCESS_AUD",
+      "LASSO_ACCESS_PORT",
+      "LASSO_ACCESS_SERVICE_TOKENS",
+      "LASSO_HOSTNAMES",
+    ],
+    access: true,
+    description:
+      "Cloudflare Access by hand. Set up with Cloudflare, in Remote access, fills in most of it.",
   },
-  { id: "machines", title: "Machines", description: "How programs start on your machines." },
-  { id: "agents", title: "Agents", description: "Naming agents, and who administers chat." },
-]
+  cloudflare: {
+    names: ["LASSO_CLOUDFLARE_API_TOKEN", "LASSO_CLOUDFLARE_ACCOUNT_ID"],
+    access: true,
+  },
+  typing: {
+    at: { section: "notifications", row: "typing" },
+    names: ["LASSO_ASK_PUSH", "LASSO_PAGE_PUSH", "LASSO_PAGE_QUIET_SECONDS"],
+  },
+  plan: {
+    at: { section: "notifications", row: "plan" },
+    names: [
+      "LASSO_PLAN_BRIEFS",
+      "LASSO_PLAN_BRIEF_TIME",
+      "LASSO_PLAN_UPDATE_TIME",
+      "LASSO_PLAN_TIME_ZONE",
+    ],
+  },
+  notifications: {
+    at: { section: "notifications", row: "advanced" },
+    names: [
+      "LASSO_VAPID_SUBJECT",
+      "LASSO_APNS_KEY_P8",
+      "LASSO_APNS_KEY_ID",
+      "LASSO_APNS_TEAM_ID",
+      "LASSO_APNS_TOPIC",
+      "LASSO_ASK_EVENT_LOG",
+    ],
+  },
+  agents: {
+    at: { section: "agents", row: "advanced" },
+    names: ["LASSO_LAUNCH_SHELL", "LASSO_MOD_DIR", "LASSO_ADMIN_PERSON"],
+  },
+  naming: { names: ["LASSO_NAMING_CLAUDE_MODEL"] },
+}
+
+/** What a part is set to now, for its row. */
+const summaryOf = (loaded: ServerSettings, part: Part): string => {
+  const value = (name: string) => loaded.settings.find((one) => one.name === name)?.value ?? ""
+  const on = (name: string) => (isOn(value(name)) ? "on" : "off")
+  switch (part) {
+    case "remote": {
+      const status = loaded.accessListener
+      if (status?.problem) return status.problem
+      const host = value("LASSO_PUBLIC_HOSTNAME")
+      return status?.listening ? `On${host === "" ? "" : `, ${host}`}` : "Off"
+    }
+    case "admins":
+      return count(
+        value("LASSO_ACCESS_EMAILS")
+          .split(",")
+          .filter((one) => one.trim() !== "").length,
+        "person",
+        "people",
+      )
+    case "process": {
+      const port = loaded.process.find((one) => one.name === "LASSO_PORT")?.value ?? ""
+      return port === "" ? "Read only" : `Port ${port}, read only`
+    }
+    case "typing":
+      return `Answers ${on("LASSO_ASK_PUSH")}, page events ${on("LASSO_PAGE_PUSH")}`
+    case "plan":
+      return isOn(value("LASSO_PLAN_BRIEFS"))
+        ? `Weekdays ${value("LASSO_PLAN_BRIEF_TIME") || "08:00"}, Fridays ${value("LASSO_PLAN_UPDATE_TIME") || "15:00"}`
+        : "Off"
+    default:
+      return loaded.settings
+        .filter((one) => parts[part].names.includes(one.name))
+        .map((one) => one.label)
+        .join(", ")
+  }
+}
 
 /** What a field starts as: a value, a switch's "1"/"0", or "" for a secret (typed anew to replace). */
 const draftsOf = (loaded: ServerSettings): Record<string, string> =>
   Object.fromEntries(
     loaded.settings.map((one) => [one.name, one.kind === "secret" ? "" : (one.value ?? "")]),
   )
+
+/** The drafts after a save: what was sent as lasso has it now, the rest as typed. */
+const mergeDrafts = (
+  drafts: Readonly<Record<string, string>>,
+  loaded: ServerSettings,
+  sent: ReadonlyArray<string>,
+): Record<string, string> => {
+  const fresh = draftsOf(loaded)
+  return Object.fromEntries(
+    Object.entries(fresh).map(([name, value]) => [
+      name,
+      sent.includes(name) ? value : (drafts[name] ?? value),
+    ]),
+  )
+}
+
+const without = (
+  refused: Readonly<Record<string, string>>,
+  part: Part,
+): Readonly<Record<string, string>> =>
+  Object.fromEntries(Object.entries(refused).filter(([key]) => key !== part))
 
 /** One line on where the Access listener stands, for the Access panel. */
 const listenerLine = (
@@ -115,15 +248,15 @@ const listenerLine = (
 /** A switch is on unless it is "0". */
 const isOn = (value: string) => value !== "0"
 
-/** The settings of a section that changed: a secret only when a new one was typed. */
+/** The settings of a part that changed: a secret only when a new one was typed. */
 const changesOf = (
   loaded: ServerSettings,
   drafts: Readonly<Record<string, string>>,
-  section: Section,
+  part: Part,
 ): Record<string, string> =>
   Object.fromEntries(
     loaded.settings
-      .filter((one) => one.section === section)
+      .filter((one) => parts[part].names.includes(one.name))
       .flatMap((one): ReadonlyArray<[string, string]> => {
         const draft = drafts[one.name] ?? ""
         if (one.kind === "secret") return draft === "" ? [] : [[one.name, draft]]
@@ -132,24 +265,25 @@ const changesOf = (
   )
 
 /**
- * Settings › Server: lasso's own settings, kept in lasso's database, a panel a part:
- * Access (who reaches lasso: changed only from this machine), Notifications,
- * Machines and Agents, each with its Save. A secret is typed into a
- * masked field and never shown again. A setting that is not read live says it
- * applies when lasso restarts. Last, the process's own, read-only: the port and
- * the listeners, set in /etc/lasso.env.
+ * Lasso's own settings, kept in lasso's database, in the parts Settings shows
+ * them in: the rows of `open`'s section, or bare fields inside another
+ * setting's row. A switch is saved as it is flipped, typed fields with their
+ * part's Save. A secret is typed into a masked field and never shown again. A
+ * setting that is not read live says it applies when lasso restarts. Who
+ * reaches lasso changes only from this machine: elsewhere those fields are
+ * locked and say so.
  */
 export const ServerPanel = Html.component({
   name: "ServerPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow, parts: Schema.Array(Part) }),
   model: Schema.Struct({
     loaded: Schema.NullOr(ServerSettings),
     drafts: Schema.Record(Schema.String, Schema.String),
     absent: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
-    /** Why a section's save was refused, by section. */
+    /** Why a part's save was refused, by part. */
     refused: Schema.Record(Schema.String, Schema.String),
-    saving: Schema.NullOr(Section),
+    saving: Schema.NullOr(Part),
     /** Setting up lasso's own Access application (connect_access). */
     connecting: Schema.Boolean,
   }),
@@ -172,78 +306,109 @@ export const ServerPanel = Html.component({
     FailedLoad: ($, { reason, absent }) => $.evolve({ absent, error: absent ? null : reason }),
     Edited: ($, { name, value }) =>
       $.evolve({ drafts: (drafts) => ({ ...drafts, [name]: value }) }),
-    Toggled: ($, { name }) =>
-      $.evolve({
-        drafts: (drafts) => ({ ...drafts, [name]: isOn(drafts[name] ?? "") ? "0" : "1" }),
-      }),
-    Saved: ($, { section }) => {
+    // Saved as it is flipped; a refusal puts it back.
+    Toggled: ($, { name, part }) => {
+      const value = isOn($.model.drafts[name] ?? "") ? "0" : "1"
+      return $.evolve({
+        drafts: (drafts) => ({ ...drafts, [name]: value }),
+        refused: (refused) => without(refused, part),
+      }).run(
+        SaveServerSettings.make({
+          part,
+          access: parts[part].access === true,
+          settings: { [name]: value },
+        }),
+      )
+    },
+    Saved: ($, { part }) => {
       const loaded = $.model.loaded
       if (loaded === null || $.model.saving !== null) return $.model
-      const settings = changesOf(loaded, $.model.drafts, section)
+      const settings = changesOf(loaded, $.model.drafts, part)
       if (Object.keys(settings).length === 0) return $.model
-      return $.evolve({
-        saving: section,
-        refused: (refused) =>
-          Object.fromEntries(Object.entries(refused).filter(([key]) => key !== section)),
-      }).run(SaveServerSettings.make({ section, settings }))
-    },
-    SucceededSave: ($, { loaded, section }) => {
-      // The other sections keep what was typed in them and not saved yet.
-      const fresh = draftsOf(loaded)
-      const drafts = Object.fromEntries(
-        loaded.settings.map((one) => [
-          one.name,
-          one.section === section ? (fresh[one.name] ?? "") : ($.model.drafts[one.name] ?? ""),
-        ]),
+      return $.evolve({ saving: part, refused: (refused) => without(refused, part) }).run(
+        SaveServerSettings.make({ part, access: parts[part].access === true, settings }),
       )
-      return $.evolve({ loaded, drafts, saving: null }).emit(
+    },
+    SucceededSave: ($, { loaded, saved }) =>
+      // What was typed elsewhere and not saved yet stays.
+      $.evolve({ loaded, drafts: mergeDrafts($.model.drafts, loaded, saved), saving: null }).emit(
         SettingsSectionEvents.Noticed({ text: "Saved the settings." }),
-      )
-    },
-    FailedSave: ($, { reason, section }) =>
+      ),
+    FailedSave: ($, { reason, part }) =>
       $.evolve({
         saving: null,
         connecting: false,
-        refused: (refused) => ({ ...refused, [section]: reason }),
+        // A switch never stays where it was refused; what was typed does.
+        drafts: (drafts) =>
+          Object.fromEntries(
+            Object.entries(drafts).map(([name, value]) => {
+              const one = $.model.loaded?.settings.find((each) => each.name === name)
+              return [name, one?.kind === "switch" ? (one.value ?? "") : value]
+            }),
+          ),
+        refused: (refused) => ({ ...refused, [part]: reason }),
       }),
     Connected: ($) => {
       if ($.model.loaded === null || $.model.connecting || $.model.saving !== null) return $.model
       return $.evolve({
         connecting: true,
-        refused: (refused) =>
-          Object.fromEntries(Object.entries(refused).filter(([key]) => key !== "access")),
+        refused: (refused) => without(refused, "remote"),
       }).run(ConnectAccess.make())
     },
-    SucceededConnect: ($, { loaded }) => {
-      const fresh = draftsOf(loaded)
-      const drafts = Object.fromEntries(
-        loaded.settings.map((one) => [
-          one.name,
-          one.section === "access" ? (fresh[one.name] ?? "") : ($.model.drafts[one.name] ?? ""),
-        ]),
-      )
-      return $.evolve({ loaded, drafts, connecting: false }).emit(
-        SettingsSectionEvents.Noticed({ text: "Connected lasso's Access application." }),
-      )
-    },
+    SucceededConnect: ($, { loaded }) =>
+      $.evolve({
+        loaded,
+        drafts: mergeDrafts(
+          $.model.drafts,
+          loaded,
+          loaded.settings.filter((one) => one.localOnly).map((one) => one.name),
+        ),
+        connecting: false,
+      }).emit(SettingsSectionEvents.Noticed({ text: "Connected lasso's Access application." })),
   },
   view: (h, model) => {
     const loaded = model.loaded
-    if (model.absent)
-      return Panel(
-        h,
-        { title: "Server", hook: "server" },
-        h.p.class("empty text-13 text-muted").children("Not available on this lasso."),
-      )
+    const wrap = (
+      part: Part,
+      summary: string | null,
+      warn: boolean,
+      ...body: View.Children<typeof M.Type, never>
+    ) => {
+      const { at, description } = parts[part]
+      return at === undefined
+        ? h.div.key(part).class("flex flex-col gap-3").children(body)
+        : Setting(
+            h,
+            {
+              ...at,
+              open: h.props.open,
+              summary,
+              warn,
+              hook: `server-${part}`,
+              title: settingsRowOf(at.section, at.row)?.title ?? "",
+              ...(description === undefined ? {} : { description }),
+            },
+            ...body,
+          )
+    }
     if (loaded === null)
-      return Panel(
+      return SettingRows(
         h,
-        { title: "Server", hook: "server" },
-        model.error !== null &&
-          h.p.class("hint text-12 text-bad").attr("role", "alert").children(model.error),
-        model.error === null && Loading(h, "Loading lasso's settings…"),
+        ...h.props.parts.map((part) =>
+          wrap(
+            part,
+            model.absent ? "Not available" : unread(model.error),
+            false,
+            model.absent
+              ? h.p.class("empty text-13 text-muted").children("Not available on this lasso.")
+              : model.error !== null
+                ? ErrorLine(h, model.error)
+                : Loading(h, "Loading lasso's settings…"),
+          ),
+        ),
       )
-    const field = (one: ServerSetting) => {
+    const field = (one: ServerSetting, part: Part) => {
+      const locked = one.localOnly && loaded.local === false
       const id = h.id(`server-${one.name}`)
       const hint = one.live ? one.hint : `${one.hint} Applies when lasso restarts.`
       if (one.kind === "switch")
@@ -251,7 +416,8 @@ export const ServerPanel = Html.component({
           on: isOn(model.drafts[one.name] ?? ""),
           label: one.label,
           hint,
-          message: M.Toggled({ name: one.name }),
+          message: M.Toggled({ name: one.name, part }),
+          disabled: locked,
         })
       return FormRow(
         h,
@@ -269,6 +435,7 @@ export const ServerPanel = Html.component({
               one.kind === "secret" && one.set ? "Saved · type a new one to replace it" : "",
             )
             .value(model.drafts[one.name] ?? "")
+            .disabled(locked)
             .on("input", ({ value }) => M.Edited({ name: one.name, value })),
           h.p.class("hint text-12 text-muted").children(hint),
         ),
@@ -285,64 +452,73 @@ export const ServerPanel = Html.component({
             )
             .attr("role", "status")
             .children(line.text)
-    const panels = sections.map((section) => {
-      const own = loaded.settings.filter((one) => one.section === section.id)
-      const changed = Object.keys(changesOf(loaded, model.drafts, section.id)).length > 0
-      const saving = model.saving === section.id
-      const refused = model.refused[section.id]
-      return Panel(
-        h,
-        { title: section.title, hook: `server-${section.id}`, description: section.description },
-        refused !== undefined &&
-          h.p.class("hint text-12 text-bad").attr("role", "alert").children(refused),
-        section.id === "access" && listener !== null && listener,
-        Form(h, ...own.filter((one) => one.kind !== "switch").map(field)),
-        ...own.filter((one) => one.kind === "switch").map(field),
-        h.div.class("flex gap-2").children(
-          Button(h, {
-            kind: "primary",
-            label: saving ? "Saving…" : `Save ${section.title.toLowerCase()}`,
-            pending: saving,
-          })
-            .attr("disabled", changed && !saving ? undefined : "")
-            .on("click", M.Saved({ section: section.id })),
-          section.id === "access" &&
-            Button(h, {
-              kind: "secondary",
-              label: model.connecting ? "Connecting…" : "Set up with Cloudflare",
-              pending: model.connecting,
-            })
-              .attr("disabled", !changed && !model.connecting && !saving ? undefined : "")
-              .on("click", M.Connected()),
-        ),
-        section.id === "access" &&
-          h.p
-            .class("hint text-12 text-muted")
-            .children(
-              "Set up with Cloudflare finds the Access application at the public host name, or makes one admitting the admins, with the Cloudflare token, then fills in the team, its audience and the listener's port. Save your changes first.",
-            ),
-      )
-    })
-    return PanelStack(
+    const accessChanged = h.props.parts.some(
+      (part) =>
+        parts[part].access === true &&
+        Object.keys(changesOf(loaded, model.drafts, part)).length > 0,
+    )
+    return SettingRows(
       h,
-      ...panels,
-      Panel(
-        h,
-        {
-          title: "This process",
-          hook: "server-process",
-          description:
-            "Where this lasso listens: set in /etc/lasso.env, read when lasso starts, never changed here.",
-        },
-        h.dl
-          .class("grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-12 max-md:grid-cols-1")
-          .children(
-            loaded.process.flatMap((one) => [
-              h.dt.class("text-muted").children(one.name),
-              h.dd.class("text-ink").children(one.value === "" ? "not set" : one.value),
-            ]),
-          ),
-      ),
+      ...h.props.parts.map((part) => {
+        const own = parts[part].names.flatMap(
+          (name) => loaded.settings.find((one) => one.name === name) ?? [],
+        )
+        const typed = own.filter((one) => one.kind !== "switch")
+        const locked = parts[part].access === true && loaded.local === false
+        const changed = Object.keys(changesOf(loaded, model.drafts, part)).length > 0
+        const saving = model.saving === part
+        const refused = model.refused[part]
+        return wrap(
+          part,
+          summaryOf(loaded, part),
+          part === "remote" && !!status?.problem,
+          refused !== undefined && ErrorLine(h, refused),
+          locked &&
+            h.p
+              .class("setting-locked text-13 text-warn")
+              .children(
+                "Locked here: who reaches lasso changes only from lasso on its own machine, never through Cloudflare.",
+              ),
+          (part === "remote" || part === "access") && listener !== null && listener,
+          ...own.filter((one) => one.kind === "switch").map((one) => field(one, part)),
+          typed.length > 0 && Form(h, ...typed.map((one) => field(one, part))),
+          part === "process" &&
+            h.dl
+              .class("grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-12 max-md:grid-cols-1")
+              .children(
+                loaded.process.flatMap((one) => [
+                  h.dt.class("text-muted").children(one.name),
+                  h.dd.class("text-ink").children(one.value === "" ? "not set" : one.value),
+                ]),
+              ),
+          !locked &&
+            typed.length > 0 &&
+            h.div.class("flex gap-2").children(
+              Button(h, {
+                kind: "primary",
+                label: saving ? "Saving…" : "Save",
+                pending: saving,
+              })
+                .attr("disabled", changed && !saving ? undefined : "")
+                .on("click", M.Saved({ part })),
+              part === "remote" &&
+                Button(h, {
+                  kind: "secondary",
+                  label: model.connecting ? "Connecting…" : "Set up with Cloudflare",
+                  pending: model.connecting,
+                })
+                  .attr("disabled", !accessChanged && !model.connecting && !saving ? undefined : "")
+                  .on("click", M.Connected()),
+            ),
+          part === "remote" &&
+            !locked &&
+            h.p
+              .class("hint text-12 text-muted")
+              .children(
+                "Set up with Cloudflare finds the Access application at the public host name, or makes one admitting the admins, with the Cloudflare token (Connections › Cloudflare), then fills in the team, its audience and the listener's port. Save your changes first.",
+              ),
+        )
+      }),
     )
   },
 })

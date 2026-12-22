@@ -5,9 +5,10 @@ import { Button } from "../ui/Button.ts"
 import { Picker } from "../ui/Picker.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 import { listNamingModels, loadNaming, NamingSettings, saveNaming, testNaming } from "./client.ts"
+import { ServerPanel } from "./ServerPanel.ts"
+import { OpenRow, Setting, unread } from "./Setting.ts"
 
 const EndpointField = Schema.Literals(["baseUrl", "model", "key"])
 const Endpoint = Schema.Struct({ baseUrl: Schema.String, model: Schema.String, key: Schema.String })
@@ -29,6 +30,7 @@ export const NamingPanelMessage = UiSchema.TaggedEnum({
   ClickedTestNaming: {},
   SucceededTestNaming: { title: Schema.String, ms: Schema.Number, source: Schema.String },
   FailedTestNaming: { reason: Schema.String, absent: Schema.Boolean },
+  Noticed: { text: Schema.String },
 })
 export type NamingPanelMessage = typeof NamingPanelMessage.Type
 const M = NamingPanelMessage
@@ -145,7 +147,7 @@ const sourceWords = (source: string, naming: NamingSettings): string =>
  */
 export const NamingPanel = Html.component({
   name: "NamingPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   model: NamingPanelModel,
   message: NamingPanelMessage,
   events: NamingPanelEvents,
@@ -214,6 +216,7 @@ export const NamingPanel = Html.component({
     },
     SucceededListModels: ($, { models }) => $.evolve({ models, listing: false, modelsError: null }),
     FailedListModels: ($, { reason }) => $.evolve({ listing: false, modelsError: reason }),
+    Noticed: ($, { text }) => $.emit(NamingPanelEvents.Noticed({ text })),
     ToggledNaming: ($) => {
       const naming = $.model.naming
       if (naming === null) return $.model
@@ -250,7 +253,21 @@ export const NamingPanel = Html.component({
   },
   view: (h, model) => {
     const naming = model.naming
+    const on = model.naming !== null && (model.naming.agents || model.naming.terminals)
     const panel = {
+      section: "agents" as const,
+      row: "naming",
+      open: h.props.open,
+      summary: model.absent
+        ? "Not available"
+        : model.naming === null
+          ? unread(model.error)
+          : !on
+            ? "Off"
+            : model.naming.baseUrl === ""
+              ? "On, by this machine's agent CLIs"
+              : `On, by ${model.naming.model || "an endpoint with no model chosen"}`,
+      warn: on && model.naming?.baseUrl !== "" && model.naming?.model === "",
       title: "Naming",
       hook: "naming",
       description:
@@ -260,7 +277,7 @@ export const NamingPanel = Html.component({
       model.error !== null &&
       h.p.class("hint text-12 text-bad").attr("role", "alert").children(model.error)
     if (model.absent) {
-      return Panel(
+      return Setting(
         h,
         panel,
         h.p
@@ -270,7 +287,7 @@ export const NamingPanel = Html.component({
       )
     }
     if (naming === null) {
-      return Panel(
+      return Setting(
         h,
         panel,
         error,
@@ -292,7 +309,7 @@ export const NamingPanel = Html.component({
         .on("input", ({ value }) => M.EditedEndpoint({ field: which, value }))
         .on("blur", M.LeftEndpoint({ field: which }))
     const hint = (text: string) => h.p.class("hint text-12 text-muted").children(text)
-    return Panel(
+    return Setting(
       h,
       panel,
       error,
@@ -388,6 +405,11 @@ export const NamingPanel = Html.component({
                   ],
             ),
         ),
+        naming.baseUrl === "" &&
+          ServerPanel(h, {
+            props: { parts: ["naming"] },
+            onEmit: { Noticed: ({ text }) => M.Noticed({ text }), Changed: () => undefined },
+          }),
         hint(
           "Used to name new agents and terminal tabs: this endpoint is asked first, then the local CLIs (claude, codex, opencode, omp, pi). Only the prompt excerpt the titler already summarises is sent. The key is read from this machine's environment or with op read; lasso never stores it.",
         ),

@@ -5,11 +5,13 @@ import { AppMessage } from "../messages.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
-import { Form, FormRow, Hint } from "../ui/FormRow.ts"
-import { Switch } from "../ui/Switch.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
+import { SwitchBare } from "../ui/Switch.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
-import { TextPanel } from "./TextPanel.ts"
+import { Setting, SettingControl, SettingList, SettingPage } from "./Setting.ts"
+import { TextRows } from "./TextPanel.ts"
 import { ThemeEditor } from "./ThemeEditor.ts"
+import { backgroundRows } from "./ThemeGeneral.ts"
 import { Segmented } from "../ui/Segmented.ts"
 
 // The schema as the box shows it, made once: it never changes in a session.
@@ -113,18 +115,16 @@ const Preview = (h: Html.H<AppMessage>, model: AppModel, theme: ThemeDef) => {
 }
 
 /**
- * Settings › Appearance: System, Light or Dark and the theme for each; every
- * theme as a card drawn in its own colours, which a click puts in use and a
- * right click (or its ⋯) edits, duplicates or deletes; new themes and import.
- * A theme being edited takes the whole page (ThemeEditor), its texture,
- * backdrop and dim in its General tab.
+ * Settings › Appearance › Themes, on a page of its own: the theme for each
+ * scheme; every theme as a card drawn in its own colours, which a click puts
+ * in use and a right click (or its ⋯) edits, duplicates or deletes; new themes
+ * and import. A theme being edited takes the whole page (ThemeEditor), its
+ * texture, backdrop and dim in its General tab.
  */
-export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
+export const Themes = (h: Html.H<AppMessage>, model: AppModel) => {
   const a = model.appearance
   const themes = allThemes(model)
   const card = themeById(model, model.themeCard)
-  const editing = model.editingTheme === card.id
-  if (editing) return PanelStack(h, ThemeEditor(h, model, card))
   const importDraft = draftOf(model, "import")
   const pick = (scheme: "light" | "dark") =>
     FormRow(
@@ -155,65 +155,6 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
     Panel(
       h,
       {
-        title: "Appearance",
-        description: "System follows this device's light or dark setting. ⌘⇧L cycles.",
-      },
-      Form(
-        h,
-        FormRow(
-          h,
-          { label: "Mode" },
-          Segmented(h, {
-            label: "Appearance",
-            items: modes.map((mode) => ({
-              label: mode.label,
-              on: a.mode === mode.id,
-              message: AppMessage.PickedMode({ mode: mode.id }),
-            })),
-          }),
-        ),
-        pick("light"),
-        pick("dark"),
-        FormRow(
-          h,
-          { label: "Claude Code", hook: "claude-theme-row" },
-          Segmented(h, {
-            label: "Claude Code's theme",
-            items: [
-              {
-                label: "Follow lasso",
-                on: a.claude !== "launch",
-                message: AppMessage.PickedClaudeTheme({ choice: "follow" }),
-              },
-              {
-                label: "Set at launch",
-                on: a.claude === "launch",
-                message: AppMessage.PickedClaudeTheme({ choice: "launch" }),
-              },
-            ],
-          }),
-          Hint(
-            h,
-            a.claude === "launch"
-              ? "Each session takes the scheme on screen as it starts: agents lasso starts, and claude typed in a terminal lasso opened. Your own Claude Code theme stays as it is everywhere else."
-              : "Every Claude Code session on this machine repaints when the scheme changes, however it was started. Lasso sets your Claude Code theme to its own (~/.claude/themes/lasso.json); Set at launch puts yours back.",
-          ),
-        ),
-        FormRow(
-          h,
-          { label: "Footer", hook: "codex-usage-row" },
-          Switch(h, {
-            on: a.codexUsage === true,
-            label: "Show Codex usage",
-            hint: "Codex's 5-hour and weekly windows beside Claude Code's, from this machine's ChatGPT login for Codex (~/.codex). A dash while it has none.",
-            message: AppMessage.ToggledCodexUsage(),
-          }),
-        ),
-      ),
-    ),
-    Panel(
-      h,
-      {
         title: "Themes",
         actions: [
           Button(h, { label: "New theme", hook: "new-theme" }).on(
@@ -226,6 +167,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             ? `Click a theme to use it; right-click it to edit, duplicate or delete it. Lasso's two are built in; your own are files in ${model.themesDir}, one JSON file each. A file added there shows up here.`
             : "Not saved yet: the server cannot store the appearance, so it lasts until this page reloads.",
       },
+      Form(h, pick("light"), pick("dark")),
       h.div.class("theme-cards grid grid-cols-3 gap-3 @max-dialog/panel:grid-cols-2").children(
         themes.map((theme) => {
           const shown = theme.id === card.id
@@ -321,7 +263,6 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             ),
           ),
     ),
-    TextPanel(h, model),
     Panel(
       h,
       { title: "Import a theme" },
@@ -394,6 +335,104 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
               ),
           ),
         ),
+    ),
+  )
+}
+
+/** The theme on the editor's bench, when one is: it takes the whole page. */
+export const ThemeBench = (h: Html.H<AppMessage>, model: AppModel) => {
+  const card = themeById(model, model.themeCard)
+  return model.editingTheme === card.id ? ThemeEditor(h, model, card) : null
+}
+
+/** Settings › Appearance: the mode, how the theme in use is drawn, the text, and what follows it. */
+export const Appearance = (h: Html.H<AppMessage>, model: AppModel, open: string | null) => {
+  const a = model.appearance
+  const themes = allThemes(model)
+  const nameOf = (id: string) => themes.find((one) => one.id === id)?.name ?? id
+  const theme = activeTheme(model)
+  const prefs = prefsOf(model, theme)
+  const wallpaper = theme.wallpapers.find((one) => one.id === prefs.backdrop)
+  const section = "appearance"
+  return SettingList(
+    h,
+    SettingControl(
+      h,
+      {
+        section,
+        row: "mode",
+        open,
+        hint: "System follows this device's light or dark setting. ⌘⇧L cycles.",
+      },
+      Segmented(h, {
+        label: "Appearance",
+        items: modes.map((mode) => ({
+          label: mode.label,
+          on: a.mode === mode.id,
+          message: AppMessage.PickedMode({ mode: mode.id }),
+        })),
+      }),
+    ),
+    SettingPage(h, {
+      section,
+      row: "themes",
+      summary: `${nameOf(a.light)} in light, ${nameOf(a.dark)} in dark`,
+    }),
+    Setting(
+      h,
+      {
+        section,
+        row: "background",
+        open,
+        title: "Background",
+        summary: `${wallpaper?.label ?? "No backdrop"}, ${prefs.texture === "off" ? "no" : prefs.texture} texture, glass ${a.glass === false ? "off" : "on"}`,
+        description: `${theme.name}, the theme on screen now. Every theme keeps its own backdrop and texture.`,
+      },
+      Form(h, ...backgroundRows(h, model, theme)),
+    ),
+    ...TextRows(h, model, open),
+    SettingControl(
+      h,
+      {
+        section,
+        row: "claude-theme",
+        open,
+        hook: "claude-theme-row",
+        hint:
+          a.claude === "launch"
+            ? "Each session takes the scheme on screen as it starts: agents lasso starts, and claude typed in a terminal lasso opened. Your own Claude Code theme stays as it is everywhere else."
+            : "Every Claude Code session on this machine repaints when the scheme changes, however it was started. Lasso sets your Claude Code theme to its own (~/.claude/themes/lasso.json); Set at launch puts yours back.",
+      },
+      Segmented(h, {
+        label: "Claude Code's theme",
+        items: [
+          {
+            label: "Follow lasso",
+            on: a.claude !== "launch",
+            message: AppMessage.PickedClaudeTheme({ choice: "follow" }),
+          },
+          {
+            label: "Set at launch",
+            on: a.claude === "launch",
+            message: AppMessage.PickedClaudeTheme({ choice: "launch" }),
+          },
+        ],
+      }),
+    ),
+    SettingControl(
+      h,
+      {
+        section,
+        row: "codex-usage",
+        open,
+        hook: "codex-usage-row",
+        hint: "In the footer: Codex's 5-hour and weekly windows beside Claude Code's, from this machine's ChatGPT login for Codex (~/.codex). A dash while it has none.",
+      },
+      SwitchBare(h, {
+        on: a.codexUsage === true,
+        label: "Show Codex usage",
+        message: AppMessage.ToggledCodexUsage(),
+      }),
     ),
   )
 }

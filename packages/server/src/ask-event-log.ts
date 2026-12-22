@@ -18,7 +18,7 @@
 // approval) is withdrawn or expired with `settled_by: "lasso"` and a `reason`.
 //
 // The folder is 0700 and each file 0600. Files older than 30 days are deleted.
-// The switch is LASSO_ASK_EVENT_LOG (Settings › Server): off, changes are
+// The switch is LASSO_ASK_EVENT_LOG (Settings › Notifications › Advanced): off, changes are
 // dropped unwritten.
 //
 // Each change is also handed to `onChange` inside the same transaction, the

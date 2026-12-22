@@ -8,10 +8,10 @@ import { Button } from "../ui/Button.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
-import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { AddForm, Confirm, ErrorLine, State } from "./parts.ts"
+import { count, OpenRow, Setting, unread } from "./Setting.ts"
 
 export const MachinesSectionMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -64,6 +64,7 @@ export const RemoveMachine = Command.make(
 )
 
 const MachinesSectionProps = Schema.Struct({
+  open: OpenRow,
   /** This machine's name in herdr-core. */
   core: Schema.String,
   /** What runs on each machine, by its name (this machine's under `core`): agents, and `bot <name>`. */
@@ -88,7 +89,7 @@ const markOf = (state: string): MarkKind =>
   state === "connected" ? "running" : state === "connecting" ? "working" : "error"
 
 /**
- * Settings › Machines: this machine and the others herdr-core reaches over
+ * Settings › Server › Machines: this machine and the others herdr-core reaches over
  * ssh, with what runs on each. One that runs nothing can
  * be removed. Read again every five seconds, so a connecting machine settles.
  */
@@ -179,90 +180,98 @@ export const MachinesSection = Html.component({
         .attr("autocomplete", "off")
         .attr("autocapitalize", "none")
         .attr("spellcheck", "false")
-    return PanelStack(
+    const away = rows.filter((one) => one.state !== "connected").length
+    return Setting(
       h,
-      Panel(
-        h,
-        { title: "Machines", description: "A machine that runs nothing can be removed." },
-        model.error !== null && ErrorLine(h, model.error),
-        model.machines === null && model.error === null
-          ? Skeleton(h, { label: "Loading the machines…", rows: 2 })
-          : Table(h, {
-              hook: "machines",
-              label: "Machines",
-              rowHeader: true,
-              columns: [
-                { label: "Name" },
-                { label: "State" },
-                { label: "Kind" },
-                { label: "Runs", wrap: true },
-                { label: "Actions", hidden: true },
+      {
+        section: "server",
+        row: "machines",
+        open: h.props.open,
+        summary:
+          model.machines === null
+            ? unread(model.error)
+            : `${count(rows.length, "machine")}${away === 0 ? "" : `, ${away} not connected`}`,
+        title: "Machines",
+        description: "A machine that runs nothing can be removed.",
+      },
+      model.error !== null && ErrorLine(h, model.error),
+      model.machines === null && model.error === null
+        ? Skeleton(h, { label: "Loading the machines…", rows: 2 })
+        : Table(h, {
+            hook: "machines",
+            label: "Machines",
+            rowHeader: true,
+            columns: [
+              { label: "Name" },
+              { label: "State" },
+              { label: "Kind" },
+              { label: "Runs", wrap: true },
+              { label: "Actions", hidden: true },
+            ],
+            rows: rows.map((row) => ({
+              key: row.name,
+              cells: [
+                h.div
+                  .class("flex flex-col")
+                  .children(
+                    h.span.class("font-mono text-13 text-strong").children(row.name),
+                    Trunc(h, row.target, "font-mono text-12 text-muted"),
+                  ),
+                h.span
+                  .attr("data-state", row.state)
+                  .children(State(h, markOf(row.state), stateWords(row.state))),
+                row.kind,
+                h.span
+                  .class("runs")
+                  .children(
+                    row.runs.length === 0
+                      ? h.span.class("text-muted").children("Nothing")
+                      : row.runs.join(", "),
+                  ),
+                row.removable &&
+                  row.runs.length === 0 &&
+                  (model.confirming === row.name
+                    ? Confirm(h, {
+                        question: `Remove ${row.name}?`,
+                        yes: "Remove",
+                        confirm: MachinesSectionMessage.ClickedConfirmRemove({ name: row.name }),
+                        no: "Keep",
+                        cancel: MachinesSectionMessage.ClickedKeep(),
+                      })
+                    : Button(h, {
+                        kind: "link",
+                        label: "Remove",
+                        ariaLabel: `Remove ${row.name}`,
+                      }).on("click", MachinesSectionMessage.ClickedRemove({ name: row.name }))),
               ],
-              rows: rows.map((row) => ({
-                key: row.name,
-                cells: [
-                  h.div
-                    .class("flex flex-col")
-                    .children(
-                      h.span.class("font-mono text-13 text-strong").children(row.name),
-                      Trunc(h, row.target, "font-mono text-12 text-muted"),
-                    ),
-                  h.span
-                    .attr("data-state", row.state)
-                    .children(State(h, markOf(row.state), stateWords(row.state))),
-                  row.kind,
-                  h.span
-                    .class("runs")
-                    .children(
-                      row.runs.length === 0
-                        ? h.span.class("text-muted").children("Nothing")
-                        : row.runs.join(", "),
-                    ),
-                  row.removable &&
-                    row.runs.length === 0 &&
-                    (model.confirming === row.name
-                      ? Confirm(h, {
-                          question: `Remove ${row.name}?`,
-                          yes: "Remove",
-                          confirm: MachinesSectionMessage.ClickedConfirmRemove({ name: row.name }),
-                          no: "Keep",
-                          cancel: MachinesSectionMessage.ClickedKeep(),
-                        })
-                      : Button(h, {
-                          kind: "link",
-                          label: "Remove",
-                          ariaLabel: `Remove ${row.name}`,
-                        }).on("click", MachinesSectionMessage.ClickedRemove({ name: row.name }))),
-                ],
-              })),
-            }),
-        AddForm(
-          h,
-          {
-            label: "ssh target",
-            for: h.id("target"),
-            name: "Add a machine",
-            submit: MachinesSectionMessage.SubmittedMachine(),
-            hint: Hint(
-              h,
-              "A Host from ~/.ssh/config, or user@host. Its terminals join the fleet, and bots can run on it. A bot there reaches lasso through a RemoteForward of lasso's bots listener in that Host's block.",
-            ),
-          },
-          quietInput(h.id("target"), "min-w-0 flex-1 basis-0")
-            .attr("placeholder", "Host or user@host")
-            .value(model.target)
-            .on("input", ({ value }) => MachinesSectionMessage.UpdatedTarget({ value })),
-          quietInput(h.id("name"), "min-w-0 flex-1 basis-0")
-            .attr("aria-label", "Name")
-            .attr("placeholder", "Name (optional)")
-            .value(model.name)
-            .on("input", ({ value }) => MachinesSectionMessage.UpdatedName({ value })),
-          Button(h, {
-            label: model.adding ? "Adding…" : "Add machine",
-            type: "submit",
-            pending: model.adding,
+            })),
           }),
-        ),
+      AddForm(
+        h,
+        {
+          label: "ssh target",
+          for: h.id("target"),
+          name: "Add a machine",
+          submit: MachinesSectionMessage.SubmittedMachine(),
+          hint: Hint(
+            h,
+            "A Host from ~/.ssh/config, or user@host. Its terminals join the fleet, and bots can run on it. A bot there reaches lasso through a RemoteForward of lasso's bots listener in that Host's block.",
+          ),
+        },
+        quietInput(h.id("target"), "min-w-0 flex-1 basis-0")
+          .attr("placeholder", "Host or user@host")
+          .value(model.target)
+          .on("input", ({ value }) => MachinesSectionMessage.UpdatedTarget({ value })),
+        quietInput(h.id("name"), "min-w-0 flex-1 basis-0")
+          .attr("aria-label", "Name")
+          .attr("placeholder", "Name (optional)")
+          .value(model.name)
+          .on("input", ({ value }) => MachinesSectionMessage.UpdatedName({ value })),
+        Button(h, {
+          label: model.adding ? "Adding…" : "Add machine",
+          type: "submit",
+          pending: model.adding,
+        }),
       ),
     )
   },

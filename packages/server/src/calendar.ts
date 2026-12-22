@@ -1,4 +1,4 @@
-// The next meeting on Now, read from a CalDAV calendar. Settings › Calendar
+// The next meeting on Now, read from a CalDAV calendar. Settings › Connections › Calendar
 // keeps it in the database: the collection's URL and the login name with the
 // settings, the password in the `secrets` table (secrets.ts), never served.
 // A password given as a reference (`op://…`, `env:NAME`) is resolved when it

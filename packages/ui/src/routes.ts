@@ -18,21 +18,34 @@ export type BotTab = typeof BotTab.Type
 /** A bot tab as a URL names it: `threads` is the chat's other name, kept so its links still parse. */
 const BotTabParam = Schema.Literals(["chat", "threads", "jobs", "terminal", "setup"])
 
-/** "alerts" is Notifications' old name, kept so its links still parse; App.ts redirects it. */
+/** Settings' sections, in order. */
 export const SettingsSection = Schema.Literals([
   "appearance",
-  "models",
   "agents",
-  "machines",
-  "gateway",
-  "alerts",
+  "models",
   "notifications",
-  "calendar",
-  "cloudflare",
-  "secrets",
+  "connections",
   "server",
 ])
 export type SettingsSection = typeof SettingsSection.Type
+
+/** Where each section Settings used to have went. */
+const oldSettings = {
+  alerts: ["notifications", undefined],
+  machines: ["server", "machines"],
+  gateway: ["connections", "gateway"],
+  calendar: ["connections", "calendar"],
+  cloudflare: ["connections", "cloudflare"],
+  secrets: ["connections", "secrets"],
+} as const satisfies Record<string, readonly [string, string | undefined]>
+const OldSettingsSection = Schema.Literals([
+  "alerts",
+  "machines",
+  "gateway",
+  "calendar",
+  "cloudflare",
+  "secrets",
+])
 
 /**
  * The app's URLs, in the path. An agent's id is its herdr name, else its
@@ -85,6 +98,12 @@ export const AppRoute = Route.union({
   BotTab: Route.make("/bot/:name/:tab", { params: { name: Schema.String, tab: BotTabParam } }),
   Settings: Route.make("/settings"),
   SettingsAt: Route.make("/settings/:section", { params: { section: SettingsSection } }),
+  /** One setting: its row open in its section, or its own page. */
+  SettingsRow: Route.make("/settings/:section/:row", {
+    params: { section: SettingsSection, row: Schema.String },
+  }),
+  /** The sections that are rows of another now, kept so their links still parse; App.ts redirects them. */
+  OldSettings: Route.make("/settings/:old", { params: { old: OldSettingsSection } }),
   NotFound: Route.make("/*"),
 })
 export type AppRoute = typeof AppRoute.Type
@@ -186,10 +205,17 @@ export const oldLinkOf = (route: AppRoute): AppRoute | undefined =>
       ? docRoute(route.params.id)
       : route._tag === "OldPlanClients"
         ? AppRoute.Plan()
-        : undefined
+        : route._tag === "OldSettings"
+          ? settingsRoute(oldSettings[route.params.old][0], oldSettings[route.params.old][1])
+          : undefined
 
-export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
-  AppRoute.SettingsAt({ params: { section } })
+/** Settings; at a section; at one of its rows. */
+export const settingsRoute = (section?: SettingsSection, row?: string): AppRoute =>
+  section === undefined
+    ? AppRoute.Settings()
+    : row === undefined
+      ? AppRoute.SettingsAt({ params: { section } })
+      : AppRoute.SettingsRow({ params: { section, row } })
 
 /** The printed href of a route, for links. */
 export const href = (route: AppRoute): string => AppRoute.print(route)
@@ -221,7 +247,12 @@ export type Place =
   | { readonly kind: "parked"; readonly id: number }
   | { readonly kind: "bots" }
   | { readonly kind: "bot"; readonly name: string; readonly tab: BotTab }
-  | { readonly kind: "settings"; readonly section: SettingsSection }
+  /** No section: a phone lists them, a desktop opens the first. */
+  | {
+      readonly kind: "settings"
+      readonly section: SettingsSection | null
+      readonly row: string | null
+    }
 
 export const placeOf = (route: AppRoute): Place => {
   switch (route._tag) {
@@ -289,9 +320,15 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "bot", name: route.params.name, tab: tab === "threads" ? "chat" : tab }
     }
     case "Settings":
-      return { kind: "settings", section: "models" }
+      return { kind: "settings", section: null, row: null }
     case "SettingsAt":
-      return { kind: "settings", section: route.params.section }
+      return { kind: "settings", section: route.params.section, row: null }
+    case "SettingsRow":
+      return { kind: "settings", section: route.params.section, row: route.params.row }
+    case "OldSettings": {
+      const [section, row] = oldSettings[route.params.old]
+      return { kind: "settings", section, row: row ?? null }
+    }
     default:
       return { kind: "now" }
   }

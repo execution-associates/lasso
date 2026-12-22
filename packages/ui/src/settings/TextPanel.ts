@@ -1,4 +1,4 @@
-// Settings › Appearance › Text: the chat's and the terminal's text.
+// Settings › Appearance › Chat text and Terminal text.
 // Each change is kept with the appearance on the server, at once; Reset goes
 // back to the defaults (domain/text.ts), set heavier than the faces' regular.
 import type { Html } from "@effect/ui/html"
@@ -8,8 +8,8 @@ import { activeTheme, type AppModel } from "../model.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
+import { Setting, SettingControl } from "./Setting.ts"
 
 type Part = "chat" | "terminal"
 
@@ -81,112 +81,137 @@ const fontRow = (
   )
 }
 
-export const TextPanel = (h: Html.H<AppMessage>, model: AppModel) => {
+/** The chat's text, the terminal's, and what sends a message: three rows of Appearance. */
+export const TextRows = (h: Html.H<AppMessage>, model: AppModel, open: string | null) => {
   const theme = activeTheme(model)
   const text = model.appearance.text
   const chat = chatTextOf(text, theme.fonts.sans)
   const terminal = terminalTextOf(text, theme.fonts.mono, theme.terminal)
-  return Panel(
-    h,
-    {
-      title: "Text",
-      description: "How the chat and the terminal read. Kept for every browser.",
-      hook: "setup-section text-panel",
-    },
-    h.h3.class("px-4 pt-3 text-13 font-medium text-strong").children("Chat"),
-    Form(
+  const fontOf = (font: string) =>
+    font === "theme" ? "The theme's font" : (fontLabels[font] ?? font)
+  const kept = "Kept for every browser."
+  return [
+    Setting(
       h,
-      fontRow(h, "chat", chat.font, ["theme", "space-grotesk", "jetbrains-mono", "system"]),
-      ...(["size", "weight", "lineHeight", "letterSpacing", "width"] as const).map((key) =>
-        slider(h, "chat", key, chat[key], chatSpec[key]),
-      ),
-      FormRow(
+      {
+        section: "appearance",
+        row: "chat-text",
+        open,
+        title: "Chat text",
+        hook: "text-panel",
+        summary: `${fontOf(chat.font)}, ${chat.size}px`,
+        description: kept,
+      },
+      Form(
         h,
-        { label: "Preview", hook: "text-row text-preview" },
-        h.p
-          .class("text-preview-chat text-ink")
-          .style({
-            fontFamily: chat.family,
-            fontSize: `${chat.size}px`,
-            fontWeight: String(chat.weight),
-            lineHeight: String(chat.lineHeight),
-            letterSpacing: `${chat.letterSpacing}em`,
-            maxWidth: `${chat.width}ch`,
-          })
-          .children(
-            "Pinned to commit 77391ee. Reading usage for the remaining components from the repo's own examples.",
-          ),
-        Hint(h, "Agents' and bots' chats."),
-      ),
-      FormRow(
-        h,
-        { label: "Send with", hook: "text-row send-key" },
-        Segmented(h, {
-          label: "Send with",
-          items: [
-            {
-              label: "Enter",
-              on: model.appearance.send !== "mod-enter",
-              message: AppMessage.PickedSendKey({ send: "enter" }),
-            },
-            {
-              label: "⌘/Ctrl+Enter",
-              on: model.appearance.send === "mod-enter",
-              message: AppMessage.PickedSendKey({ send: "mod-enter" }),
-            },
-          ],
-        }),
-        Hint(
+        fontRow(h, "chat", chat.font, ["theme", "space-grotesk", "jetbrains-mono", "system"]),
+        ...(["size", "weight", "lineHeight", "letterSpacing", "width"] as const).map((key) =>
+          slider(h, "chat", key, chat[key], chatSpec[key]),
+        ),
+        FormRow(
           h,
+          { label: "Preview", hook: "text-row text-preview" },
+          h.p
+            .class("text-preview-chat text-ink")
+            .style({
+              fontFamily: chat.family,
+              fontSize: `${chat.size}px`,
+              fontWeight: String(chat.weight),
+              lineHeight: String(chat.lineHeight),
+              letterSpacing: `${chat.letterSpacing}em`,
+              maxWidth: `${chat.width}ch`,
+            })
+            .children(
+              "Pinned to commit 77391ee. Reading usage for the remaining components from the repo's own examples.",
+            ),
+          Hint(h, "Agents' and bots' chats."),
+        ),
+        FormRow(
+          h,
+          { label: "" },
+          Button(h, {
+            label: "Reset chat text",
+            kind: "quiet",
+            hook: "text-reset-chat",
+          }).on("click", AppMessage.ResetText({ part: "chat" })),
+        ),
+      ),
+    ),
+    Setting(
+      h,
+      {
+        section: "appearance",
+        row: "terminal-text",
+        open,
+        title: "Terminal text",
+        hook: "text-panel",
+        summary: `${fontOf(terminal.font)}, ${terminal.size}px`,
+        description: kept,
+      },
+      Form(
+        h,
+        fontRow(h, "terminal", terminal.font, ["theme", "jetbrains-mono", "space-mono", "system"]),
+        ...(["size", "weight", "boldWeight", "lineHeight", "letterSpacing"] as const).map((key) =>
+          slider(h, "terminal", key, terminal[key], terminalSpec[key]),
+        ),
+        FormRow(
+          h,
+          { label: "Preview", hook: "text-row text-preview" },
+          h.pre
+            .class("text-preview-terminal whitespace-pre-wrap text-ink")
+            .style({
+              fontFamily: terminal.family,
+              fontSize: `${terminal.size}px`,
+              fontWeight: String(terminal.weight),
+              lineHeight: String(terminal.lineHeight),
+              letterSpacing: `${terminal.letterSpacing}px`,
+            })
+            .children(
+              "❯ git log -1 --format='%H %cd'\n",
+              h.b
+                .style({ fontWeight: String(terminal.boldWeight) })
+                .children("Ran 3 shell commands"),
+            ),
+          Hint(h, "Every terminal, at once."),
+        ),
+        FormRow(
+          h,
+          { label: "" },
+          Button(h, {
+            label: "Reset terminal text",
+            kind: "quiet",
+            hook: "text-reset-terminal",
+          }).on("click", AppMessage.ResetText({ part: "terminal" })),
+        ),
+      ),
+    ),
+    SettingControl(
+      h,
+      {
+        section: "appearance",
+        row: "send",
+        open,
+        hook: "send-key",
+        hint:
           model.appearance.send === "mod-enter"
             ? "Enter starts a new line and the box grows with what you write; ⌘/Ctrl+Enter sends."
             : "Enter sends a reply; Shift+Enter starts a new line. On a phone's keyboard, return starts a new line and the Send button sends.",
-        ),
-      ),
-      FormRow(
-        h,
-        { label: "" },
-        Button(h, {
-          label: "Reset chat text",
-          kind: "quiet",
-          hook: "text-reset-chat",
-        }).on("click", AppMessage.ResetText({ part: "chat" })),
-      ),
+      },
+      Segmented(h, {
+        label: "Send with",
+        items: [
+          {
+            label: "Enter",
+            on: model.appearance.send !== "mod-enter",
+            message: AppMessage.PickedSendKey({ send: "enter" }),
+          },
+          {
+            label: "⌘/Ctrl+Enter",
+            on: model.appearance.send === "mod-enter",
+            message: AppMessage.PickedSendKey({ send: "mod-enter" }),
+          },
+        ],
+      }),
     ),
-    h.h3.class("px-4 pt-3 text-13 font-medium text-strong").children("Terminal"),
-    Form(
-      h,
-      fontRow(h, "terminal", terminal.font, ["theme", "jetbrains-mono", "space-mono", "system"]),
-      ...(["size", "weight", "boldWeight", "lineHeight", "letterSpacing"] as const).map((key) =>
-        slider(h, "terminal", key, terminal[key], terminalSpec[key]),
-      ),
-      FormRow(
-        h,
-        { label: "Preview", hook: "text-row text-preview" },
-        h.pre
-          .class("text-preview-terminal whitespace-pre-wrap text-ink")
-          .style({
-            fontFamily: terminal.family,
-            fontSize: `${terminal.size}px`,
-            fontWeight: String(terminal.weight),
-            lineHeight: String(terminal.lineHeight),
-            letterSpacing: `${terminal.letterSpacing}px`,
-          })
-          .children(
-            "❯ git log -1 --format='%H %cd'\n",
-            h.b.style({ fontWeight: String(terminal.boldWeight) }).children("Ran 3 shell commands"),
-          ),
-        Hint(h, "Every terminal, at once."),
-      ),
-      FormRow(
-        h,
-        { label: "" },
-        Button(h, {
-          label: "Reset terminal text",
-          kind: "quiet",
-          hook: "text-reset-terminal",
-        }).on("click", AppMessage.ResetText({ part: "terminal" })),
-      ),
-    ),
-  )
+  ]
 }

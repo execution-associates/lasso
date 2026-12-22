@@ -119,7 +119,9 @@ export async function run(s: System) {
     }
   }
   assert.ok(alive(firstPid))
+  // An old address of the gateway opens its page under Connections.
   await page.goto(`${base}/settings/gateway`)
+  await page.waitForFunction(() => location.pathname === "/settings/connections/gateway")
   await page.waitForFunction(() => {
     const text = document.body.innerText
     return text.includes("Stdio fixture") && text.includes("4 tools") && text.includes("stdio")
@@ -132,7 +134,7 @@ export async function run(s: System) {
     "---\nname: journey\ndescription: A journey skill\n---\nWalk the whole road.\n",
   )
   await s.tool("set_gateway_skill_roots", { roots: [skills] })
-  await page.goto(`${base}/settings/gateway`)
+  await page.goto(`${base}/settings/connections/gateway`)
   await (await page.waitForSelector('xpath///*[normalize-space(.)="Skills"]'))!.click()
   await (await page.waitForSelector('xpath///button[@aria-label="journey"]'))!.click()
   await page.waitForFunction(() => document.body.innerText.includes("Walk the whole road."))
@@ -141,7 +143,6 @@ export async function run(s: System) {
     document.querySelector(".files-body pre")?.textContent?.includes("name: journey"),
   )
   assert.equal(await page.$(".files-edit"), null)
-  await page.goto(`${base}/settings/server`)
   const field = async (label: string) => {
     const id = await page.waitForFunction(
       (name) =>
@@ -158,21 +159,45 @@ export async function run(s: System) {
   const port = reservation.port
   reservation.stop(true)
   const access = `http://127.0.0.1:${port}`
+  // A row says what it is set to, opens in place, and says it anew once saved.
+  const saysOf = (path: string, text: string) =>
+    page.waitForFunction(
+      (at, expected) =>
+        document
+          .querySelector<HTMLElement>(`[data-setting="${at}"] .setting-head`)
+          ?.innerText.includes(expected),
+      {},
+      path,
+      text,
+    )
+  const save = async () => {
+    await page.focus('xpath///button[normalize-space(.)="Save" and not(@disabled)]')
+    await page.keyboard.press("Enter")
+  }
+  await page.goto(`${base}/settings/server`)
+  await saysOf("server/admins", "no people")
+  await (await page.waitForSelector('[data-setting="server/admins"] .setting-head'))!.click()
+  await page.type(await field("Admins"), "tester@example.test")
+  await save()
+  await saysOf("server/admins", "1 person")
+  // The search finds a field by its label and opens the row it is in.
+  await page.type('input[aria-label="Find a setting"]', "access team")
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => location.pathname === "/settings/server/advanced")
   for (const [label, value] of [
-    ["Admins", "tester@example.test"],
     ["Access team", "lasso-e2e"],
     ["Application audiences", "0123456789abcdef"],
     ["Access listener port", String(port)],
   ] as const) {
     await page.type(await field(label), value)
   }
-  await page.focus('xpath///button[normalize-space(.)="Save access" and not(@disabled)]')
-  await page.keyboard.press("Enter")
+  await save()
   await page.waitForFunction(
     (target) => document.body.innerText.includes(`Listening for Cloudflare Access on ${target}`),
     {},
     `127.0.0.1:${port}`,
   )
+  await saysOf("server/remote", "On")
   async function assertAdmission() {
     const gateway = await s.api<{ callbackUrl: string }>("gateway/settings")
     assert.equal(gateway.callbackUrl, `${base}/gw/oauth/callback`)
@@ -189,11 +214,11 @@ export async function run(s: System) {
     assert.equal((await fetch(`${s.bots}/api/server-settings`)).status, 404)
   }
   await assertAdmission()
-  // A 1Password vault linked from Settings › Secrets: its key served, changed there from lasso.
+  // A 1Password vault linked from Settings › Connections: its key served, changed there from lasso.
   const vaults = await fakeOnePassword(s.home)
   // A reference an earlier import made: linking its item adopts it, same name.
   await s.api("secrets", { name: "STRIPE_KEY", value: "op://v-titan/i-global/STRIPE_KEY" }, "PUT")
-  await page.goto(`${base}/settings/secrets`)
+  await page.goto(`${base}/settings/connections/vaults`)
   await page.type(await field("Vault"), "titan")
   await page.type(await field("Item"), "titan/global")
   await page.focus('xpath///button[normalize-space(.)="Link" and not(@disabled)]')
@@ -294,14 +319,15 @@ export async function run(s: System) {
   assert.equal(await gatewayTool("stdio_env", { name: "STDIO_TOKEN" }), "journey-secret-42")
   assert.notEqual(Number((await gatewayTool("stdio_pid")).split(" ")[0]), firstPid)
   await session.detach()
-  await page.goto(`${base}/settings/server`)
+  await page.goto(`${base}/settings/server/advanced`)
   assert.equal(
     await page.$eval(await field("Access team"), (input) => (input as HTMLInputElement).value),
     "lasso-e2e",
   )
+  await page.waitForFunction((target) => document.body.innerText.includes(target), {}, access)
+  await page.goto(`${base}/settings/server/admins`)
   assert.equal(
     await page.$eval(await field("Admins"), (input) => (input as HTMLInputElement).value),
     "tester@example.test",
   )
-  await page.waitForFunction((target) => document.body.innerText.includes(target), {}, access)
 }

@@ -3,9 +3,10 @@ import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
-import { Intro, Panel } from "../ui/Panel.ts"
+import { Intro } from "../ui/Panel.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { ErrorLine, State } from "./parts.ts"
+import { OpenRow, Setting } from "./Setting.ts"
 
 const Counts = Schema.Struct({
   areas: Schema.Number,
@@ -99,7 +100,7 @@ const Model = Schema.Struct({
  */
 export const MoveToDuetPanel = Html.component({
   name: "MoveToDuetPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   model: Model,
   message: MoveToDuetMessage,
   events: SettingsSectionEvents,
@@ -129,9 +130,16 @@ export const MoveToDuetPanel = Html.component({
     Failed: ($, { reason }) => $.evolve({ exporting: false, sending: false, error: reason }),
   },
   view: (h, model) =>
-    Panel(
+    Setting(
       h,
-      { title: "Export Plan and the Library", hook: "move-to-duet" },
+      {
+        section: "server",
+        row: "export",
+        open: h.props.open,
+        summary: model.exported === null ? "Plan and the Library" : "Exported",
+        title: "Export Plan and the Library",
+        hook: "move-to-duet",
+      },
       Intro(
         h,
         "Writes everything Plan and the Library hold to a folder on this machine: every task with its lasso id and history, areas, projects, milestones, updates, rhythms, and each doc as Markdown with its saved versions. Send to Duet gives Duet's coordinator the folder, to import what it does not already hold. It only reads: nothing in lasso is changed.",

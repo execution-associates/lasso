@@ -44,10 +44,16 @@ const view = {
   ],
 }
 
-describe("Settings › Notifications › Claude Code updates", () => {
+describe("Settings › Agents › Claude Code updates", () => {
   it.effect("reads every bot as a dry run, turns on, and saves the time and zone", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ClaudeUpdatesPanel, {})
+      // What it is set to first, then each bot's version, which takes longer.
+      assert.deepStrictEqual(s.pending[0]?.command.args, { bots: false })
+      s.resolve(
+        LoadClaudeUpdates,
+        ClaudeUpdatesMessage.Loaded({ view: { ...view, bots: [] }, withBots: false }),
+      )
       assert.deepStrictEqual(s.pending[0]?.command.args, { bots: true })
       s.resolve(LoadClaudeUpdates, ClaudeUpdatesMessage.Loaded({ view, withBots: true }))
       const table = HtmlLocator.role("table", { name: "Each bot's Claude Code" })
