@@ -88,9 +88,21 @@ export function promptOf(terminal: Terminal): PermissionDialog | undefined {
   return state === "unread" ? undefined : state
 }
 
-/** A dialog's words without their spaces: the same however the screen wraps them. */
+/**
+ * Claude Code's countdown on a dialog nobody answers ("will automatically block
+ * this request in 1:43"), its spaces left out. It changes every second, so kept
+ * in it would make each second another dialog, and another ask.
+ */
+const countdown = /(automaticallyblockthisrequestin)[\d:hms]+/gi
+
+/** A dialog's words without their spaces: the same however the screen wraps them, and as its countdown runs. */
 export const words = (dialog: PermissionDialog | undefined): string =>
-  dialog ? [dialog.title, dialog.body, dialog.question].join("|").replace(/\s+/g, "") : ""
+  dialog
+    ? [dialog.title, dialog.body, dialog.question]
+        .join("|")
+        .replace(/\s+/g, "")
+        .replace(countdown, "$1")
+    : ""
 
 /** One dialog's key: when its status began, and what it shows. */
 export function promptKey(terminal: Terminal, dialog: PermissionDialog): string {
