@@ -1174,15 +1174,13 @@ select.field {
 }
 
 /* A card on Now is no taller than about half the screen, so one long card
-   never pushes what follows out of sight: its body scrolls, its head and
-   answers stay. */
+   never pushes what follows out of sight: its body scrolls under its head. */
 .cards-slide > * {
   max-height: 60dvh;
   /* If the answers alone fill the slide, keep them reachable. */
   overflow-y: auto;
 }
 .cards-slide .card-body {
-  min-height: min(72px, 15dvh);
   overflow-y: auto;
 }
 
@@ -1204,6 +1202,7 @@ select.field {
     max-height: 55dvh;
   }
   .cards-slide .card-body {
+    min-height: min(72px, 15dvh);
     overscroll-behavior-y: contain;
   }
 }

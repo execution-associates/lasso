@@ -256,7 +256,7 @@ export async function run(s: System) {
   const now = await page.browser().newPage()
   await now.goto(new URL("/now", page.url()).href)
   await now.waitForSelector(".cards-slide button::-p-text(Write, but ask first)")
-  assert.ok(await now.$eval(".cards", (el) => el.getBoundingClientRect().height <= innerHeight * 0.6))
+  assert.ok(await now.$eval(".cards-viewport", (el) => el.getBoundingClientRect().height <= innerHeight * 0.6))
   await now.close()
   await press('button.inbox-button[aria-label*="need you"]')
   await page.waitForSelector(".inbox-slide button::-p-text(Write, but ask first)", {
