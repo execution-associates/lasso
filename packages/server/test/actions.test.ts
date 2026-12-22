@@ -2928,4 +2928,23 @@ test("a permission is answered only while its screen shows the dialog the card s
   })
   expect(allowed.error).not.toBe(true)
   expect(pressed).toEqual([["1"]])
+  // Its countdown has run on since the card showed it: the same dialog.
+  const counting = (time: string) =>
+    `ls -la\n   ⚠ Claude Code will automatically block this request in ${time}, to avoid holding up an unattended session`
+  terminals[terminals.length - 1] = terminal("t3", {
+    status: {
+      state: "blocked",
+      kind: "permission",
+      msg: "permission prompt",
+      permission: { ...shown, body: `  ${counting("1:43")}` },
+    },
+  })
+  screen = screenOf(counting("1:41"))
+  const later = await tool("answer_permission", {
+    agent: "t3",
+    allow: true,
+    expect: "permission prompt",
+  })
+  expect(later.error).not.toBe(true)
+  expect(pressed).toEqual([["1"], ["1"]])
 })
