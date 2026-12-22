@@ -136,6 +136,11 @@ export async function run(s: System) {
   await (await page.waitForSelector('xpath///*[normalize-space(.)="Skills"]'))!.click()
   await (await page.waitForSelector('xpath///button[@aria-label="journey"]'))!.click()
   await page.waitForFunction(() => document.body.innerText.includes("Walk the whole road."))
+  // Its front matter reads as a block, and nothing here edits.
+  await page.waitForFunction(() =>
+    document.querySelector(".files-body pre")?.textContent?.includes("name: journey"),
+  )
+  assert.equal(await page.$(".files-edit"), null)
   await page.goto(`${base}/settings/server`)
   const field = async (label: string) => {
     const id = await page.waitForFunction(

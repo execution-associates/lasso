@@ -856,7 +856,11 @@ const Viewer = (
 
 /** Markdown's front matter as a YAML block; read as Markdown it runs into one paragraph. */
 const fenced = (text: string) =>
-  text.replace(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/, "~~~~yaml\n$1\n~~~~")
+  text.replace(
+    // A key on the first line, so a document that opens with a rule is left alone.
+    /^\uFEFF?---[ \t]*\r?\n(?=[\w-]+:)([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/,
+    "~~~~yaml\n$1\n~~~~",
+  )
 
 const sizeOf = (bytes: number) =>
   bytes < 1024
