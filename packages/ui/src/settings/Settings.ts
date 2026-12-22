@@ -81,6 +81,7 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       return MachinesSection(h, { props: { core: world.core, runs: runsByMachine(model) }, onEmit })
     case "gateway":
       return GatewaySection(h, {
+        onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
         props: {
           principals: [
             ...world.bots.map((b) => ({ id: `bot:${b.name}`, label: b.name })),
