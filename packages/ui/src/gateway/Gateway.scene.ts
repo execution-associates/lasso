@@ -173,6 +173,17 @@ describe("Settings › MCP gateway", () => {
       s.expect(Locator.text("Given to all agents and demo")).toExist()
     }),
   )
+  it.effect("opens a skill's folder, SKILL.md first and read-only, and goes back", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GatewaySkills, { principals: people })
+      s.resolve(LoadSkills, SkillMessage.Loaded({ data: { roots: [skill.root], skills: [skill] } }))
+        .resolve(LoadWho, SkillMessage.LoadedWho({ who: null }))
+        .click(button("calendar"))
+      s.expect(button("All skills")).toExist()
+      s.click(button("All skills"))
+      s.expect(field("Skill folders")).toExist()
+    }),
+  )
   it.effect("syncs the cleared catalog once after a successful OAuth callback", () =>
     Effect.gen(function* () {
       const oauth = {

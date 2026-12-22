@@ -67,6 +67,10 @@ const FilesFaceProps = Schema.Struct({
   /** The folder the tree starts at: the agent's working folder. */
   root: Schema.String,
   request: Schema.NullOr(OpenAsk),
+  /** Files are shown, never edited. */
+  readOnly: Schema.optionalKey(Schema.Boolean),
+  /** What the button back to `root` is called; the agent's folder unless said. */
+  rootName: Schema.optionalKey(Schema.String),
 })
 
 const Listing = Schema.Union([
@@ -507,7 +511,11 @@ export const FilesFace = Html.component({
           (meta || ctrl) && key === "s" ? M.PressedKey({ key, meta: true }) : undefined,
         { preventDefault: true },
       )
-      .children(open === null ? Tree(h, model, h.props.host) : Viewer(h, model, open, h.props.host))
+      .children(
+        open === null
+          ? Tree(h, model, h.props.host, h.props.rootName ?? "The agent's folder")
+          : Viewer(h, model, open, h.props.host, h.props.readOnly === true),
+      )
   },
 })
 
@@ -547,6 +555,7 @@ const Tree = (
   h: Html.H<typeof FilesFaceMessage.Type>,
   model: FilesFaceModel,
   host: string | null,
+  rootName: string,
 ) => {
   const level = (
     dir: string,
@@ -613,7 +622,7 @@ const Tree = (
     .class("files-tree min-h-0 flex-1 overflow-y-auto py-1")
     .attr("role", "tree")
     .attr("aria-label", `Files in ${model.root}`)
-    .children(GoBar(h, model), ...level(model.root, 0), RowsMenu(h, model, host))
+    .children(GoBar(h, model, rootName), ...level(model.root, 0), RowsMenu(h, model, host))
 }
 
 /** A row's right-click menu: a folder shown in the tree; a file opened or downloaded. */
@@ -653,7 +662,7 @@ const RowsMenu = (
  * from this folder). Up goes to the folder above; the agent's folder is a
  * click away once the tree has left it.
  */
-const GoBar = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =>
+const GoBar = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel, rootName: string) =>
   h.div.class("files-go flex flex-col gap-1 px-2 pb-1").children(
     h.form
       .class("flex items-center gap-1")
@@ -667,10 +676,10 @@ const GoBar = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =
           Button(h, {
             kind: "quiet",
             icon: "locate",
-            ariaLabel: "The agent's folder",
+            ariaLabel: rootName,
             hook: "files-home",
           })
-            .attr("title", `The agent's folder: ${model.home}`)
+            .attr("title", `${rootName}: ${model.home}`)
             .on("click", M.ClickedHome()),
         h.input
           .class(fieldClass("files-path flex-1 font-mono text-12"))
@@ -696,6 +705,7 @@ const Viewer = (
   model: FilesFaceModel,
   open: typeof Opened.Type,
   host: string | null,
+  readOnly: boolean,
 ) => {
   const content = open.content
   const editing = model.draft !== null
@@ -737,7 +747,8 @@ const Viewer = (
             label: model.source ? "Read" : "Source",
             hook: "files-source",
           }).on("click", M.ToggledSource()),
-        text !== null &&
+        !readOnly &&
+          text !== null &&
           !editing &&
           Button(h, { kind: "quiet", label: "Edit", hook: "files-edit" }).on(
             "click",
@@ -837,11 +848,19 @@ const Viewer = (
                   : markdown(open.path) && !model.source
                     ? h.div
                         .class("chat-text px-4 py-3")
-                        .children(FileProse(h, host, open.path, content.text))
+                        .children(FileProse(h, host, open.path, fenced(content.text)))
                     : Lines(h, open.path, content.text, open.line),
     ),
   )
 }
+
+/** Markdown's front matter as a YAML block; read as Markdown it runs into one paragraph. */
+const fenced = (text: string) =>
+  text.replace(
+    // A key on the first line, so a document that opens with a rule is left alone.
+    /^\uFEFF?---[ \t]*\r?\n(?=[\w-]+:)([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/,
+    "~~~~yaml\n$1\n~~~~",
+  )
 
 const sizeOf = (bytes: number) =>
   bytes < 1024

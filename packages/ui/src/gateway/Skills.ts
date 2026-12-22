@@ -1,8 +1,10 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema as S } from "effect"
+import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
 import { areaClass } from "../ui/Field.ts"
+import { FilesFace } from "../files/FilesFace.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Empty, ErrorLine } from "../settings/parts.ts"
@@ -18,6 +20,9 @@ export const SkillMessage = UiSchema.TaggedEnum({
   Failed: { reason: S.String },
   EditedRoots: { roots: S.String },
   ClickedSave: {},
+  ClickedSkill: { dir: S.String },
+  ClickedSkills: {},
+  ClickedImage: { src: S.String },
 })
 const M = SkillMessage
 export const LoadSkills = Command.make("gateway/LoadSkills", {}, () =>
@@ -51,6 +56,10 @@ const Save = Command.make(
       return r.ok ? M.Loaded({ data: r.value }) : M.Failed({ reason: r.reason })
     }),
 )
+export const GatewaySkillsEvents = UiSchema.TaggedEnum({
+  /** A picture in a skill's folder, to show full size. */
+  OpenedImage: { src: S.String },
+})
 export const GatewaySkills = Html.component({
   name: "GatewaySkills",
   props: S.Struct({ principals: Principals }),
@@ -60,16 +69,22 @@ export const GatewaySkills = Html.component({
     roots: S.String,
     error: S.String,
     saving: S.Boolean,
+    /** The folder of the skill being browsed; null while the list shows. */
+    open: S.NullOr(S.String),
   }),
   message: M,
+  events: GatewaySkillsEvents,
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ data: null, who: null, roots: "", error: "", saving: false }).run(
+    $.set({ data: null, who: null, roots: "", error: "", saving: false, open: null }).run(
       LoadSkills.make(),
       LoadWho.make(),
     ),
   update: {
+    ClickedSkill: ($, { dir }) => $.evolve({ open: dir }),
+    ClickedSkills: ($) => $.evolve({ open: null }),
+    ClickedImage: ($, { src }) => $.emit(GatewaySkillsEvents.OpenedImage({ src })),
     Loaded: ($, { data }) =>
       $.evolve({ data, roots: data.roots.join("\n"), saving: false, error: "" }),
     LoadedWho: ($, { who }) => $.evolve({ who }),
@@ -101,6 +116,37 @@ export const GatewaySkills = Html.component({
           (named.length === bots && bots > 1 ? "all bots" : named.map((p) => p.label).join(", ")),
       ].filter(Boolean)
       return parts.length ? `Given to ${parts.join(" and ")}` : "Given to nobody"
+    }
+    if (m.open !== null) {
+      const dir = m.open
+      return Panel(
+        h,
+        { title: dir.slice(dir.lastIndexOf("/") + 1), description: dir },
+        h.div.children(
+          Button(h, { kind: "quiet", label: [Icon(h, "left"), "All skills"] }).on(
+            "click",
+            M.ClickedSkills(),
+          ),
+        ),
+        h.div
+          .class("flex h-128 min-h-0 min-w-0 flex-col rounded-input border border-line")
+          .children(
+            FilesFace(h, {
+              key: `skill-${dir}`,
+              props: {
+                host: null,
+                root: dir,
+                request: { seq: 1, path: `${dir}/SKILL.md`, line: null },
+                readOnly: true,
+                rootName: "The skill's folder",
+              },
+              onEmit: {
+                OpenedImage: ({ src }) => M.ClickedImage({ src }),
+                Showed: () => undefined,
+              },
+            }),
+          ),
+      )
     }
     return Panel(
       h,
@@ -144,20 +190,33 @@ export const GatewaySkills = Html.component({
                     : "Add a folder above and save it to find skills.",
                 )
               : h.ul.class("divide-y divide-line").children(
-                  m.data.skills.map((s) =>
-                    h.li
-                      .key(`${s.root}/${s.name}`)
-                      .class("flex flex-col gap-1 py-2 text-12 wrap-anywhere text-muted")
-                      .children(
-                        h.code.class("text-13 text-strong").children(s.name || s.root),
-                        s.problem && ErrorLine(h, `Unavailable · ${s.problem}`),
-                        s.description && h.p.children(s.description),
-                        h.p.children(
-                          `${s.root} · ${s.files} files · ${s.bytes.toLocaleString()} bytes`,
-                        ),
-                        !s.problem && s.name && who(s.name) && h.p.children(who(s.name)),
+                  m.data.skills.map((s) => {
+                    const lines = [
+                      h.code.class("text-13 text-strong").children(s.name || s.root),
+                      s.problem && ErrorLine(h, `Unavailable · ${s.problem}`),
+                      s.description && h.p.children(s.description),
+                      h.p.children(
+                        `${s.root} · ${s.files} files · ${s.bytes.toLocaleString()} bytes`,
                       ),
-                  ),
+                      !s.problem && s.name && who(s.name) && h.p.children(who(s.name)),
+                    ]
+                    const row = "flex w-full flex-col gap-1 py-2 text-12 wrap-anywhere text-muted"
+                    return h.li.key(`${s.root}/${s.name}`).children(
+                      // A root that cannot be read has no skill folder to open.
+                      s.name
+                        ? h.button
+                            .class(
+                              row,
+                              "cursor-pointer rounded-control px-2 text-left hover:bg-here",
+                            )
+                            .attr("type", "button")
+                            .attr("aria-label", s.name)
+                            .attr("title", "Browse its files")
+                            .on("click", M.ClickedSkill({ dir: `${s.root}/${s.name}` }))
+                            .children(...lines)
+                        : h.div.class(row, "px-2").children(...lines),
+                    )
+                  }),
                 ),
           ),
     )
