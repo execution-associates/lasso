@@ -120,8 +120,7 @@ export class Files {
 
   /** What is at a path, or undefined when its machine can't be asked. */
   async kind(host: string | null, path: string): Promise<"dir" | "file" | "none" | undefined> {
-    if (host !== null)
-      return (await this.find(host, path, null).catch(() => undefined))?.kind
+    if (host !== null) return (await this.find(host, path, null).catch(() => undefined))?.kind
     try {
       return (await stat(path)).isDirectory() ? "dir" : "file"
     } catch (error) {

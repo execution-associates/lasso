@@ -525,7 +525,8 @@ for (const host of [null, "remote"]) {
 }
 
 test("the event envelope leaves room for 8 KiB of serialized data", async () => {
-  const { open, store, events, messages } = await setup()
+  const { open, store, events, messages, dir } = await setup()
+  writeFileSync(join(dir, "events.html"), "<h1>events</h1>")
   const { tab } = (await open.run({
     terminal: "t1",
     path: "events.html",
@@ -546,7 +547,8 @@ test("the event envelope leaves room for 8 KiB of serialized data", async () => 
 })
 
 test("page_events scopes reads to the caller, updates future delivery, and closing the tab forgets events", async () => {
-  const { store, open, read, events, messages } = await setup()
+  const { store, open, read, events, messages, dir } = await setup()
+  writeFileSync(join(dir, "board.html"), "<h1>board</h1>")
   const { tab } = (await open.run({
     session: "s1",
     path: "board.html",

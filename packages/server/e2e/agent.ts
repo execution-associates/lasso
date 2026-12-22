@@ -467,6 +467,9 @@ export async function run(s: System) {
         scheme,
       )
       await drawn(`Tide ${name}`)
+      // The frame stays in lasso's scheme: a page's own dark theme is not forced light.
+      const framed = `${visible} iframe.page-frame`
+      assert.equal(await page.$eval(framed, (one) => getComputedStyle(one).colorScheme), scheme)
       await s.until(async () => (await contrast()) > 128, `readable ${name} page in ${scheme}`)
     }
   }
