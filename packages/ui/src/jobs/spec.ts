@@ -392,7 +392,13 @@ export interface RunStats {
   readonly p50: number | null
   readonly waiting: number
   /** Runs started in each of the last 24 hours, oldest first, and how many of them failed. */
-  readonly hours: ReadonlyArray<{ readonly runs: number; readonly failed: number }>
+  readonly hours: ReadonlyArray<{
+    readonly runs: number
+    readonly ok: number
+    readonly failed: number
+    /** Whose runs failed in the hour, each job once with how many. */
+    readonly failedJobs: ReadonlyArray<readonly [string, number]>
+  }>
 }
 
 export const runStats = (runs: ReadonlyArray<RunSummary>, now: number): RunStats => {
@@ -404,11 +410,20 @@ export const runStats = (runs: ReadonlyArray<RunSummary>, now: number): RunStats
     .filter((one) => one.ended_at !== null)
     .map((one) => one.ended_at! - one.started_at)
     .sort((a, b) => a - b)
-  const hours = Array.from({ length: 24 }, () => ({ runs: 0, failed: 0 }))
+  const hours = Array.from({ length: 24 }, () => ({
+    runs: 0,
+    ok: 0,
+    failed: 0,
+    failedJobs: new Map<string, number>(),
+  }))
   for (const one of recent) {
     const slot = 23 - Math.min(23, Math.floor((now - one.started_at) / 3600_000))
     hours[slot]!.runs++
-    if (one.status === "failed") hours[slot]!.failed++
+    if (one.status === "succeeded") hours[slot]!.ok++
+    if (one.status === "failed") {
+      hours[slot]!.failed++
+      hours[slot]!.failedJobs.set(one.job, (hours[slot]!.failedJobs.get(one.job) ?? 0) + 1)
+    }
   }
   return {
     total: recent.length,
@@ -420,7 +435,7 @@ export const runStats = (runs: ReadonlyArray<RunSummary>, now: number): RunStats
     failedBefore: before.filter((one) => one.status === "failed").length,
     p50: durations.length === 0 ? null : durations[Math.floor((durations.length - 1) / 2)]!,
     waiting: runs.filter((one) => one.status === "waiting").length,
-    hours,
+    hours: hours.map((one) => ({ ...one, failedJobs: [...one.failedJobs] })),
   }
 }
 

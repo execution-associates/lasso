@@ -109,15 +109,14 @@ export const ThemeDef = Schema.Struct({
 export type ThemeDef = typeof ThemeDef.Type
 
 /**
- * The built-ins' type: Inter for the interface and labels where the device
- * has it (system-ui where not), Space Grotesk for titles, JetBrains Mono for
- * code, the last two loaded by lasso.
+ * The built-ins' type: IBM Plex Sans for the interface and labels, Space
+ * Grotesk for titles, JetBrains Mono for code, all loaded by lasso.
  */
 const builtInFonts = {
-  sans: '"Inter", system-ui, sans-serif',
+  sans: '"IBM Plex Sans", system-ui, sans-serif',
   mono: '"JetBrains Mono", monospace',
-  label: '"Inter", system-ui, sans-serif',
-  display: '"Space Grotesk", "Inter", system-ui, sans-serif',
+  label: '"IBM Plex Sans", system-ui, sans-serif',
+  display: '"Space Grotesk", "IBM Plex Sans", system-ui, sans-serif',
 }
 
 /** The type lasso loads for every theme: Space Grotesk, Space Mono and JetBrains Mono. */
@@ -221,7 +220,7 @@ export const orangeCountyAi: ThemeDef = {
     overlay0: "#46596a",
     overlay1: "#3d4f5c",
     text: "#172d3c",
-    subtext0: "#3d4f5c",
+    subtext0: "#2c414f",
     mauve: "#7a3f62",
     green: "#365f32",
     yellow: "#75510c",
@@ -259,14 +258,14 @@ export const orangeCountyAi: ThemeDef = {
     controls: 8,
     surfaces: 14,
     chips: "pill",
-    lines: 0.6,
+    lines: 1,
     shadow: "lifted",
     focusRing: 2,
     density: "regular",
   },
   texture: "subtle",
   backdrop: "06-laguna-cliffs",
-  dim: 0.7,
+  dim: 0.8,
   wallpapers: [
     wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs"),
     wallpaper("ocai", "01-pier", "Pier"),

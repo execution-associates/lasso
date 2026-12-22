@@ -53,7 +53,7 @@ const stay = () => undefined
  * the answers stay in reach however long the question is.
  */
 const Body = (h: Html.H<AppMessage>, ...kids: View.Children<AppMessage, never>) =>
-  h.div.class("card-body flex min-w-0 flex-col gap-2").children(kids)
+  h.div.class("card-body flex min-w-0 flex-col gap-3").children(kids)
 
 /** The card element: focusable, so j/k and Enter work on it. */
 const CardShell = (h: Html.H<AppMessage>, index: number | null, open: AppMessage | null) => {

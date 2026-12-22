@@ -39,11 +39,11 @@
 
   --text-11: 11px;
   --text-11--line-height: 16px;
-  --text-12: 12px;
+  --text-12: 13px;
   --text-12--line-height: 16px;
-  --text-13: 13px;
+  --text-13: 14px;
   --text-13--line-height: 20px;
-  --text-14: 14px;
+  --text-14: 15px;
   --text-14--line-height: 20px;
   --text-16: 16px;
   --text-16--line-height: 24px;
@@ -57,6 +57,9 @@
   --radius-control: var(--r-control, 0px);
   --radius-surface: var(--r-surface, 0px);
   --radius-chip: var(--r-chip, 0px);
+
+  /* Regular text is 500 (.app), so what stands out of it is 600. */
+  --font-weight-medium: 600;
 
   --font-sans: var(--sans);
   --font-mono: var(--mono);
@@ -926,6 +929,29 @@ select.field {
   animation: loading-reveal 0s linear 150ms both;
 }
 
+/* A job's graph (jobs/flow.ts) loads, measures and fits itself before it shows:
+   until then its room holds three pulsing steps. */
+.job-shape {
+  position: relative;
+}
+.job-shape > * {
+  transition: opacity 150ms;
+}
+.job-shape:not([data-ready]) > * {
+  opacity: 0;
+}
+.job-shape:not([data-ready])::before {
+  content: "";
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  translate: -50%;
+  width: min(280px, 80%);
+  height: min(196px, calc(100% - 40px));
+  background: repeating-linear-gradient(var(--fill) 0 44px, transparent 44px 76px);
+  animation: var(--animate-pulse);
+}
+
 @keyframes loading-reveal {
   from {
     visibility: hidden;
@@ -961,6 +987,7 @@ select.field {
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--sans);
+  font-weight: 500;
 }
 
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
@@ -1121,25 +1148,23 @@ select.field {
   margin-inline-start: auto;
 }
 
-/* A carousel's cards fill their slide (CardStrip, Now's and the Inbox's):
-   each is as tall as the tallest, so nothing moves as it turns. The room a
-   short card is given goes above its choices, so the options, the own-words
-   answer and Dismiss sit at the card's foot on every card. */
+/* A carousel is as tall as its tallest card (CardStrip, Now's and the
+   Inbox's), so nothing below moves as it turns; each card is only as tall as
+   what it holds. */
 .card-slide > * {
   flex: 1;
   min-width: 0;
+  align-self: flex-start;
 }
 .card-slide :is(.card-body, .questions) {
-  flex: 1 1 auto;
-}
-.card-slide .card-choices {
-  margin-top: auto;
+  flex: 0 1 auto;
 }
 
 /* In the Inbox every slide is the dialog's height: a card longer than that
    scrolls its body, its head and answers stay. */
 .inbox-card > * {
   min-height: 0;
+  max-height: 100%;
   overflow: hidden;
 }
 .inbox-card .card-body {
@@ -1817,4 +1842,60 @@ canvas.glass {
 /* A dialog's scrim stays light under glass, so the page still shows through it. */
 .app[data-glass] .modal-backdrop {
   background-color: color-mix(in srgb, var(--ink-deep) 30%, transparent);
+}
+
+/* ------------------------------------------------------ reading contrast */
+
+/* A panel's title is a small-caps label, so its content is what reads first. */
+.section-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* A run's status is a chip in its text's colour: ink when it went well, so only
+   what is running, waiting or failed is coloured. */
+.run-state {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-weight: 600;
+  background-color: color-mix(in srgb, currentColor 13%, transparent);
+}
+.run-state[data-status="running"] {
+  color: var(--magenta);
+}
+
+/* One material: the theme's own glass. On paper what is read takes more of the
+   page's own colour, so it holds against the picture without a second paper;
+   the header and the rail stay clear glass. */
+.app[data-scheme="light"] :is([data-panel], .runs-tile, .runs-chart, .card) {
+  background-color: color-mix(in srgb, var(--ink) 86%, transparent);
+}
+/* What is set inside a panel (a log, a graph's step) is a light wash of it,
+   never a darker block of its own. */
+.app[data-scheme="light"] [data-panel] :is(pre, .job-node) {
+  background-color: var(--fill);
+}
+
+/* A view's title, in the display face. */
+.bar .bar-title {
+  font-family: var(--display);
+  font-weight: 700;
+}
+@media (width >= 860px) {
+  .bar .bar-title {
+    font-size: 20px;
+  }
+}
+
+/* A job's Overview in one column: its description leads. */
+@media (width < 1200px) {
+  .job-page .job-side {
+    display: contents;
+  }
+  .job-page .job-description {
+    order: -1;
+  }
 }

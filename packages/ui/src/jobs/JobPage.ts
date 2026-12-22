@@ -1,7 +1,7 @@
-// A job: its Overview (its shape as its last run went, what fires it, the
-// secrets and packages it uses, its alerts and limits, its last log), its
-// Code (the script in an editor, its packages, secrets and default input),
-// its Runs, its Triggers and its Settings.
+// A job: its Overview (its last and recent runs, its shape as its last run
+// went, what it is for, what fires it, the secrets and packages it uses, its
+// alerts and limits), its Runs, its Triggers, its Code (the script in an
+// editor, its packages, secrets and default input) and its Settings.
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -9,9 +9,10 @@ import { browserZone } from "../domain/schedule.ts"
 import { describeCron, elapsed, when } from "../domain/time.ts"
 import { AppRoute, href, JobTab, jobRoute, jobsRoute, runRoute, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
-import { Button, ButtonLink } from "../ui/Button.ts"
+import { Button, buttonClass, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
+import { Modal } from "../ui/Modal.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { SwitchBare } from "../ui/Switch.ts"
@@ -98,7 +99,8 @@ export const JobPageMessage = UiSchema.TaggedEnum({
   Changed: {},
   ToggledJob: { enabled: Schema.Boolean },
   ClickedRun: {},
-  ToggledInput: {},
+  ClosedRun: {},
+  SubmittedRun: {},
   Typed: { field: Field, value: Schema.String },
   Started: { run: Schema.String },
   ClickedRetry: { run: Schema.String },
@@ -364,7 +366,9 @@ const Model = Schema.Struct({
   job: Schema.NullOr(JobView),
   gone: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  inputOpen: Schema.Boolean,
+  /** Run now was pressed: the box that asks for the run's input is open. */
+  asking: Schema.Boolean,
+  inputError: Schema.NullOr(Schema.String),
   input: Schema.String,
   running: Schema.Boolean,
   last: Schema.NullOr(Schema.Struct({ detail: RunDetail, log: Schema.String })),
@@ -469,6 +473,8 @@ const JobShape = Mount.make(
       )
       if (!graph) {
         node.textContent = "Could not load the graph. Reload to try again."
+        node.dataset.ready = ""
+        node.style.minHeight = ""
         return Component.noop
       }
       const root = graph.openFlow(node)
@@ -504,7 +510,8 @@ export const JobPage = Html.component({
       job: null,
       gone: false,
       error: null,
-      inputOpen: false,
+      asking: false,
+      inputError: null,
       input: "",
       running: false,
       last: null,
@@ -607,14 +614,15 @@ export const JobPage = Html.component({
       $.evolve({ job: (job) => (job === null ? null : { ...job, enabled }) }).run(
         Change.make({ name: $.props.name, change: { enabled } }),
       ),
-    ClickedRun: ($) => {
-      const read = inputOf($.model.inputOpen ? $.model.input : "")
-      if ("error" in read) return $.evolve({ error: read.error })
-      return $.evolve({ running: true, error: null }).run(
+    ClickedRun: ($) => $.evolve({ asking: true, input: "", inputError: null, error: null }),
+    ClosedRun: ($) => $.evolve({ asking: false }),
+    SubmittedRun: ($) => {
+      const read = inputOf($.model.input)
+      if ("error" in read) return $.evolve({ inputError: read.error })
+      return $.evolve({ asking: false, running: true, error: null }).run(
         Run.make({ name: $.props.name, input: read.input ?? null }),
       )
     },
-    ToggledInput: ($) => $.evolve({ inputOpen: (open) => !open }),
     Typed: ($, { field, value }) => $.evolve({ [field]: value } as Partial<Model>),
     Started: ($, { run }) => $.evolve({ running: false }).run(go(runRoute(run))),
     ClickedRetry: ($, { run }) => $.evolve({ error: null }).run(Retry.make({ run })),
@@ -860,9 +868,9 @@ export const JobPage = Html.component({
         [
           ["overview", "Overview"],
           ["ui", "UI"],
-          ["code", "Code"],
           ["runs", "Runs"],
           ["triggers", "Triggers"],
+          ["code", "Code"],
           ["settings", "Settings"],
         ] as const
       )
@@ -894,15 +902,19 @@ export const JobPage = Html.component({
           .children(
             'Its script names no steps yet. A step("name", fn) shows here, and runs once a run however often the script replays.',
           )
-      return h.div
-        .class("job-shape min-w-0 text-13 text-muted")
-        .attr(
-          "aria-label",
-          script[0]?.kind === "stage"
-            ? "Workflow stages and possible paths"
-            : "Steps run from top to bottom. Steps on the same row ran together.",
-        )
-        .onMount(JobShape({ shape: script, steps }))
+      return (
+        h.div
+          .class("job-shape min-w-0 text-13 text-muted")
+          .attr(
+            "aria-label",
+            script[0]?.kind === "stage"
+              ? "Workflow stages and possible paths"
+              : "Steps run from top to bottom. Steps on the same row ran together.",
+          )
+          // Room for the graph and a pulse in it until it has drawn itself fitted.
+          .attr("style", `min-height: ${Math.min(520, (script.length || steps.length) * 92)}px`)
+          .onMount(JobShape({ shape: script, steps }))
+      )
     }
 
     const triggerSummary = () =>
@@ -1089,43 +1101,6 @@ export const JobPage = Html.component({
           Panel(
             h,
             {
-              title: "Description",
-              hook: "job-description",
-              actions: [
-                ButtonLink(h, href(jobRoute(job.name, "settings")), {
-                  kind: "link",
-                  label: job.description === "" ? "Add" : "Edit",
-                }),
-              ],
-            },
-            job.description === ""
-              ? h.p.class("text-13 text-muted").children("No description yet.")
-              : h.p
-                  .class(
-                    "max-w-prose whitespace-pre-wrap wrap-anywhere text-13 leading-relaxed text-ink",
-                  )
-                  .children(job.description),
-          ),
-          Panel(
-            h,
-            {
-              title: "Shape",
-              description:
-                job.shape?.[0]?.kind === "stage"
-                  ? job.shape.some((stage) => stage.step)
-                    ? "Possible paths · only checkpoints show run results"
-                    : "Possible paths · no recorded checkpoints"
-                  : last === undefined
-                    ? "From its script"
-                    : "From its script; colours and times from its last run",
-              hook: "job-shape-panel",
-              flush: Boolean(job.shape?.length || model.last?.detail.steps.length),
-            },
-            shape(),
-          ),
-          Panel(
-            h,
-            {
               title: "Last run",
               hook: "job-last",
               actions: [
@@ -1159,10 +1134,47 @@ export const JobPage = Html.component({
                   .class("flex flex-col")
                   .children(job.recent.map((run) => RunLine(h, run, now, { showJob: false }))),
           ),
+          Panel(
+            h,
+            {
+              title: "Shape",
+              description:
+                job.shape?.[0]?.kind === "stage"
+                  ? job.shape.some((stage) => stage.step)
+                    ? "Possible paths · only checkpoints show run results"
+                    : "Possible paths · no recorded checkpoints"
+                  : last === undefined
+                    ? "From its script"
+                    : "From its script; colours and times from its last run",
+              hook: "job-shape-panel",
+              flush: Boolean(job.shape?.length || model.last?.detail.steps.length),
+            },
+            shape(),
+          ),
         ),
         h.div
           .class("job-side flex w-field max-w-full flex-none flex-col gap-4 max-lg:w-full")
           .children(
+            Panel(
+              h,
+              {
+                title: "Description",
+                hook: "job-description",
+                actions: [
+                  ButtonLink(h, href(jobRoute(job.name, "settings")), {
+                    kind: "link",
+                    label: job.description === "" ? "Add" : "Edit",
+                  }),
+                ],
+              },
+              job.description === ""
+                ? h.p.class("text-13 text-muted").children("No description yet.")
+                : h.p
+                    .class(
+                      "max-w-prose whitespace-pre-wrap wrap-anywhere text-13 leading-relaxed text-ink",
+                    )
+                    .children(job.description),
+            ),
             Panel(
               h,
               {
@@ -1880,6 +1892,51 @@ export const JobPage = Html.component({
         ),
       )
 
+    const runDialog = () =>
+      Modal(h, {
+        key: "job-run",
+        open: model.asking,
+        onClose: JobPageMessage.ClosedRun(),
+        popupClass: "job-run-dialog p-6",
+        content: (parts) =>
+          h.form
+            .class("flex flex-col gap-4")
+            .attr("novalidate", "")
+            .on("submit", JobPageMessage.SubmittedRun(), { preventDefault: true })
+            .children(
+              parts
+                .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
+                .children(`Run ${job.name}`),
+              h.div.class("flex flex-col gap-2").children(
+                parts
+                  .initialFocus(h.textarea.class(areaClass("font-mono text-12")))
+                  .attr("rows", "6")
+                  .attr("aria-label", "The run's input, as JSON")
+                  .attr("placeholder", pretty(settings.input) || '{"branch": "main"}')
+                  .value(model.input)
+                  .on("input", ({ value }) => JobPageMessage.Typed({ field: "input", value }))
+                  .on("keydown", ({ key, meta, ctrl }) =>
+                    key === "Enter" && (meta || ctrl) ? JobPageMessage.SubmittedRun() : undefined,
+                  ),
+                model.inputError !== null
+                  ? h.p.class("text-12 text-bad").attr("role", "alert").children(model.inputError)
+                  : h.p
+                      .class("text-12 text-muted")
+                      .children("Input, as JSON. Blank runs with the default input."),
+              ),
+              h.div.class("flex justify-end gap-2").children(
+                parts
+                  .close(h.button.class(buttonClass("secondary")))
+                  .attr("type", "button")
+                  .children("Cancel"),
+                h.button
+                  .class(buttonClass("primary"), "job-run-submit")
+                  .attr("type", "submit")
+                  .children("Run"),
+              ),
+            ),
+      })
+
     return h.div.class(pageClass, "job-page").children(
       Bar(h, {
         title: job.name,
@@ -1891,11 +1948,6 @@ export const JobPage = Html.component({
             label: job.enabled ? "On: its triggers fire" : "Off: only by hand",
             message: JobPageMessage.ToggledJob({ enabled: !job.enabled }),
           }),
-          Button(h, {
-            kind: "quiet",
-            label: model.inputOpen ? "No input" : "Input…",
-            hook: "job-input-toggle",
-          }).on("click", JobPageMessage.ToggledInput()),
           Button(h, {
             kind: "primary",
             label: model.running ? "Starting…" : "Run now",
@@ -1915,19 +1967,6 @@ export const JobPage = Html.component({
               h.p.class("min-w-0 flex-1 truncate-1 text-13 text-muted").children(job.description),
           ),
         Problem(h, model.error),
-        model.inputOpen &&
-          h.div.class("flex flex-col gap-2").children(
-            h.textarea
-              .class(areaClass("font-mono"))
-              .attr("rows", "4")
-              .attr("aria-label", "The run's input, as JSON")
-              .attr("placeholder", pretty(settings.input) || '{"branch": "main"}')
-              .value(model.input)
-              .on("input", ({ value }) => JobPageMessage.Typed({ field: "input", value })),
-            h.span
-              .class("text-12 text-muted")
-              .children("The script gets it as input; blank runs it with its default input."),
-          ),
         tab === "overview"
           ? overview()
           : tab === "ui"
@@ -1950,6 +1989,7 @@ export const JobPage = Html.component({
                   ? triggersTab()
                   : settingsTab(),
       ),
+      runDialog(),
     )
   },
 })
