@@ -129,7 +129,7 @@ describe("Share Page", () => {
       s.keepPending(loadShares)
         .click(button("Share"))
         .resolve(loadShares, ShareMessage.Loaded({ data: empty }))
-      s.expect(Locator.text("Settings › Cloudflare")).toExist()
+      s.expect(Locator.text("Settings › Connections › Cloudflare")).toExist()
       s.childEmit(Dialog, "share-abc", { _tag: "RequestedClose", reason: "escape-key" })
       s.expect(button("Close")).toBeAbsent()
       s.expect(button("Share")).toHaveAttribute("id", "share-trigger-agent-abc")

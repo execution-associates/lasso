@@ -30,10 +30,11 @@ const paths =
         "/agents",
         "/bots",
         "/settings/appearance",
-        "/settings/models",
-        "/settings/machines",
-        "/settings/access",
-        "/settings/notifications",
+        "/settings/agents/naming",
+        "/settings/models/providers",
+        "/settings/notifications/devices",
+        "/settings/connections",
+        "/settings/server/advanced",
       ]
 
 /** Runs in the page: the problems on the view on screen. */

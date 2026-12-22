@@ -135,7 +135,7 @@ export const AttachTerminal = Mount.makeStream(
             const term = createTerminal({
               fontFamily: first.font,
               // Terminals keep 14px text, whatever the chrome's scale, until the
-              // person sets theirs (Settings › Appearance › Text, applied in paint).
+              // person sets theirs (Settings › Appearance › Terminal text, applied in paint).
               fontSize: 14,
               fontWeight: 400,
               fontWeightBold: 700,

@@ -618,7 +618,7 @@ What each bot covers is the whole of the routing table:
 ```
 
 By default, lasso messages leads at 08:00 on weekdays and asks for updates at 15:00 on Fridays,
-in Plan's time zone. Settings › Server controls both times and the switch for scheduled briefs.
+in Plan's time zone. Settings › Notifications › Plan briefs controls both times and the switch for scheduled briefs.
 `LASSO_PLAN_TIME_ZONE` sets the IANA zone for all Plan days and schedules live, defaulting to the server’s zone.
 A lead gets a message only for newly unblocked work, slips, stale todos or updates due.
 The message leaves the brief unread. Calling `my_brief()` marks changes as seen, including

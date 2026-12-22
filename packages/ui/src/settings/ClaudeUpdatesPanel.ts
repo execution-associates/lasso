@@ -7,11 +7,12 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Skeleton } from "../ui/Loading.ts"
-import { Intro, Panel } from "../ui/Panel.ts"
+import { Intro } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 import { Table } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Empty, ErrorLine, State } from "./parts.ts"
+import { OpenRow, Setting, unread } from "./Setting.ts"
 
 // ---- what the server answers (api-claude-updates.ts) ----
 
@@ -119,7 +120,7 @@ export const updatedWords = (updated: { from: string; to: string; at: string } |
 }
 
 /**
- * Settings › Notifications › Claude Code updates: once a day at the chosen time, in
+ * Settings › Agents › Claude Code updates: once a day at the chosen time, in
  * the chosen zone, every claude bot whose machine has a newer Claude Code
  * installed than it runs is restarted onto it, on its own session, when
  * herdr-core says it is between turns. The table is a dry run read now: what
@@ -127,7 +128,7 @@ export const updatedWords = (updated: { from: string; to: string; at: string } |
  */
 export const ClaudeUpdatesPanel = Html.component({
   name: "ClaudeUpdatesPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   model: Schema.Struct({
     view: Schema.NullOr(View),
     /** Whether `view.bots` was read (a save answers without them). */
@@ -151,17 +152,27 @@ export const ClaudeUpdatesPanel = Html.component({
       zone: "",
       busy: false,
       checking: true,
-    }).run(LoadClaudeUpdates.make({ bots: true })),
+    }).run(LoadClaudeUpdates.make({ bots: false })),
   update: {
-    Loaded: ($, { view, withBots }) =>
-      $.evolve({
-        view: withBots ? view : { ...view, bots: $.model.view?.bots ?? [] },
+    Loaded: ($, { view, withBots }) => {
+      const loaded = $.evolve({
+        // The bots' answer read its settings before it looked at every bot: a
+        // change made meanwhile is newer, so only what it found is taken.
+        view:
+          $.model.view === null
+            ? view
+            : withBots
+              ? { ...$.model.view, bots: view.bots, latest: view.latest }
+              : { ...view, bots: $.model.view.bots },
         read: $.model.read || withBots,
         error: null,
         checking: false,
-        time: view.time,
-        zone: view.timezone,
-      }),
+        // The bots' answer comes later: what was typed meanwhile stays.
+        ...($.model.view === null ? { time: view.time, zone: view.timezone } : {}),
+      })
+      // What it is set to first; each bot's version takes longer to read.
+      return withBots || $.model.read ? loaded : loaded.run(LoadClaudeUpdates.make({ bots: true }))
+    },
     FailedLoad: ($, { reason }) => $.evolve({ error: reason, checking: false }),
     ToggledEnabled: ($) => {
       const view = $.model.view
@@ -196,10 +207,18 @@ export const ClaudeUpdatesPanel = Html.component({
   },
   view: (h, model) => {
     const view = model.view
+    const setting = {
+      section: "agents" as const,
+      row: "updates",
+      open: h.props.open,
+      summary: view === null ? unread(model.error) : view.enabled ? `Daily at ${view.time}` : "Off",
+      title: "Claude Code updates",
+      hook: "claude-updates",
+    }
     if (view === null) {
-      return Panel(
+      return Setting(
         h,
-        { title: "Claude Code updates", hook: "claude-updates" },
+        setting,
         model.error !== null
           ? ErrorLine(h, model.error)
           : Skeleton(h, { label: "Reading each bot's Claude Code…", rows: 3 }),
@@ -216,9 +235,9 @@ export const ClaudeUpdatesPanel = Html.component({
         : row.installed !== null && row.installed !== row.running
           ? `${row.running} → ${row.installed}`
           : row.running
-    return Panel(
+    return Setting(
       h,
-      { title: "Claude Code updates", hook: "claude-updates" },
+      setting,
       Intro(
         h,
         `Claude Code installs its updates in the background, but a running bot keeps the version it started with. Once a day, every bot whose machine has a newer Claude Code installed than it runs is restarted onto it, on the same conversation, when it is between turns. A busy bot is tried every minute for ${Math.round(view.windowMinutes / 60)} hours, then waits for the next day.`,

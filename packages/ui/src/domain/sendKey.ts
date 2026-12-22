@@ -1,6 +1,6 @@
 // How a chat's reply box sends: by Enter, Shift+Enter making a new line (the
 // default), or by ⌘/Ctrl+Enter, Enter making one. The person's choice is kept
-// with the appearance (Settings › Appearance › Text); App's subscription
+// with the appearance (Settings › Appearance › Send with); App's subscription
 // (`keepSendKey`) holds it here, so every reply box, a chat's and an ask
 // card's alike, reads the same one as a key is pressed.
 //

@@ -11,10 +11,10 @@ import {
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { ErrorLine } from "./parts.ts"
+import { OpenRow, Setting, unread } from "./Setting.ts"
 
 const View = Schema.Literals(["chat", "terminal"])
 
@@ -68,7 +68,7 @@ export const SaveDefaultMachine = Command.make(
 
 export const NewAgentViewPanel = Html.component({
   name: "NewAgentViewPanel",
-  props: Schema.Struct({ core: Schema.String, machines: Schema.Array(Machine) }),
+  props: Schema.Struct({ open: OpenRow, core: Schema.String, machines: Schema.Array(Machine) }),
   model: Schema.Struct({
     view: Schema.NullOr(View),
     error: Schema.NullOr(Schema.String),
@@ -111,9 +111,19 @@ export const NewAgentViewPanel = Html.component({
     const picked = model.saving ?? model.machine
     const selected = picked === core ? "" : picked
     const missing = selected && !machines.some((one) => one.name === selected)
-    return Panel(
+    return Setting(
       h,
-      { title: "New agent defaults", hook: "new-agent-view" },
+      {
+        section: "agents",
+        row: "new",
+        open: h.props.open,
+        summary:
+          model.machine === null || model.view === null
+            ? unread(model.machineError ?? model.error)
+            : `${selected || core || "This machine"}, opens on ${model.view === "chat" ? "Chat" : "Terminal"}`,
+        title: "New agent defaults",
+        hook: "new-agent-view",
+      },
       Form(
         h,
         FormRow(

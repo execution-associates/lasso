@@ -5,9 +5,9 @@ import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { Confirm, Empty, ErrorLine } from "./parts.ts"
+import { count, OpenRow, Setting } from "./Setting.ts"
 
 export const Trigger = Schema.Literals([
   "rateLimit",
@@ -140,6 +140,7 @@ const ago = (now: number, at: number): string => {
 export const FallbacksPanel = Html.component({
   name: "FallbacksPanel",
   props: Schema.Struct({
+    open: OpenRow,
     fallbacks: Fallbacks,
     /** The pool's model ids, the subscription's among them. */
     models: Schema.Array(Schema.String),
@@ -381,9 +382,13 @@ export const FallbacksPanel = Html.component({
           ),
         )
     const entries = Object.entries(chains)
-    return Panel(
+    return Setting(
       h,
       {
+        section: "models",
+        row: "fallbacks",
+        open: h.props.open,
+        summary: entries.length === 0 ? "None" : `${count(entries.length, "model")} with fallbacks`,
         title: "Fallbacks",
         hook: "fallbacks",
         description:

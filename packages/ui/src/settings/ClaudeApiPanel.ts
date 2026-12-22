@@ -5,8 +5,8 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Panel } from "../ui/Panel.ts"
 import { ClaudeApi, loadClaudeApi, saveClaudeApi } from "./client.ts"
+import { OpenRow, Setting, unread } from "./Setting.ts"
 
 export const ClaudeApiPanelMessage = UiSchema.TaggedEnum({
   Loaded: { api: ClaudeApi },
@@ -75,7 +75,7 @@ const draftOf = (api: ClaudeApi) => ({
  */
 export const ClaudeApiPanel = Html.component({
   name: "ClaudeApiPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   model: Schema.Struct({
     api: Schema.NullOr(ClaudeApi),
     draft: Draft,
@@ -126,6 +126,16 @@ export const ClaudeApiPanel = Html.component({
   },
   view: (h, model) => {
     const panel = {
+      section: "models" as const,
+      row: "claude-api",
+      open: h.props.open,
+      summary: model.absent
+        ? "Not available"
+        : model.api === null
+          ? unread(model.error)
+          : model.api.key === ""
+            ? "Not set up"
+            : `Key set, $${model.api.grantUsd} a month`,
       title: "Claude API",
       hook: "claude-api",
       description:
@@ -135,13 +145,18 @@ export const ClaudeApiPanel = Html.component({
       model.error !== null &&
       h.p.class("hint text-12 text-bad").attr("role", "alert").children(model.error)
     if (model.absent)
-      return Panel(
+      return Setting(
         h,
         panel,
         h.p.class("empty text-13 text-muted").children("Not available on this lasso."),
       )
     if (model.api === null)
-      return Panel(h, panel, error, model.error === null && Loading(h, "Loading the API credits…"))
+      return Setting(
+        h,
+        panel,
+        error,
+        model.error === null && Loading(h, "Loading the API credits…"),
+      )
     const draft = model.draft
     const changed =
       draft.key !== model.api.key ||
@@ -155,16 +170,14 @@ export const ClaudeApiPanel = Html.component({
     ) =>
       h.input
         .id(h.id(`claude-api-${field}`))
-        .class(
-          fieldClass(mono ? "max-w-field min-w-0 flex-1 font-mono" : "max-w-field min-w-0 flex-1"),
-        )
+        .class(fieldClass(mono ? "max-w-field min-w-0 font-mono" : "max-w-field min-w-0"))
         .attr("type", "text")
         .attr("spellcheck", "false")
         .attr("autocomplete", "off")
         .attr("placeholder", placeholder)
         .value(draft[field])
         .on("input", ({ value }) => M.Edited({ field, value }))
-    return Panel(
+    return Setting(
       h,
       panel,
       error,

@@ -20,7 +20,7 @@ const set = {
 }
 const password = HtmlLocator.label("Password")
 
-describe("Settings › Calendar", () => {
+describe("Settings › Connections › Calendar", () => {
   it.effect(
     "saves the address, the login and the password's reference, then reads the calendar",
     () =>

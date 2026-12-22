@@ -2,23 +2,13 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Provider } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
-import { request } from "../api.ts"
 import { Failed as FailedRead, Skeleton } from "../ui/Loading.ts"
-import { Panel, PanelStack } from "../ui/Panel.ts"
 import { SettingsPart, SettingsSectionEvents } from "./events.ts"
 import { Fallbacks, FallbacksPanel } from "./FallbacksPanel.ts"
-import { ProfilesSection } from "./ProfilesSection.ts"
+import { poolOf, readFallbacks } from "./pool.ts"
 import { ClaudeApiPanel } from "./ClaudeApiPanel.ts"
 import { ProvidersPanel } from "./ProvidersPanel.ts"
-import { SubagentsPanel } from "./SubagentsPanel.ts"
-
-/** Every model in the pool that is switched on, as `<provider>/<model>`. */
-export const poolOf = (providers: ReadonlyArray<Provider>): ReadonlyArray<string> =>
-  providers.flatMap((provider) =>
-    provider.models
-      .filter((model) => model.available !== false)
-      .map((model) => `${provider.name}/${model.id}`),
-  )
+import { OpenRow, Setting, SettingList, unread } from "./Setting.ts"
 
 export const ModelsSectionMessage = UiSchema.TaggedEnum({
   ClickedRetry: {},
@@ -30,17 +20,12 @@ export const ModelsSectionMessage = UiSchema.TaggedEnum({
 })
 const M = ModelsSectionMessage
 
-const decode = Schema.decodeUnknownSync(Fallbacks)
-
 export const LoadFallbacks = Command.make("settings/LoadFallbacks", {}, () =>
   Effect.promise(async () => {
-    const answer = await request("GET", "/api/fallbacks")
-    if (!answer.ok) return M.FailedLoadFallbacks({ reason: answer.reason })
-    try {
-      return M.SucceededLoadFallbacks({ fallbacks: decode(answer.body) })
-    } catch {
-      return M.FailedLoadFallbacks({ reason: "lasso's answer made no sense" })
-    }
+    const answer = await readFallbacks()
+    return answer.ok
+      ? M.SucceededLoadFallbacks({ fallbacks: answer.value })
+      : M.FailedLoadFallbacks({ reason: answer.reason })
   }),
 )
 
@@ -50,14 +35,14 @@ const relay = {
 }
 
 /**
- * Settings › Models: where models come from (Providers), the environments
- * agents and bots run with off the subscription (Profiles), the subagent
- * types any session with the lasso mod launches (Subagents), and each
- * model's fallbacks, which go wherever the model is used (Fallbacks).
+ * Settings › Models: where models come from (Providers), the key that bills
+ * the plan's API credits (Claude API), and each model's fallbacks, which go
+ * wherever the model is used (Fallbacks).
  */
 export const ModelsSection = Html.component({
   name: "ModelsSection",
   props: Schema.Struct({
+    open: OpenRow,
     providers: Schema.Array(Provider),
     /** Whether lasso has answered for the providers yet (absent: it has). */
     providersLoaded: Schema.optionalKey(Schema.Boolean),
@@ -84,35 +69,31 @@ export const ModelsSection = Html.component({
       $.run(LoadFallbacks.make()).emit(SettingsSectionEvents.Changed({ what })),
   },
   view: (h, model) => {
-    const { providers, now } = h.props
-    const models = poolOf(providers)
-    const chains = model.fallbacks?.chains ?? {}
-    return PanelStack(
+    const { open, providers, now } = h.props
+    return SettingList(
       h,
       ProvidersPanel(h, {
-        props: { providers, loaded: h.props.providersLoaded !== false },
+        props: { open, providers, loaded: h.props.providersLoaded !== false },
         onEmit: relay,
       }),
-      ClaudeApiPanel(h, { props: {}, onEmit: { Noticed: relay.Noticed } }),
-      ProfilesSection(h, { props: { providers }, onEmit: relay }),
-      SubagentsPanel(h, {
-        props: {
-          models,
-          chains,
-          providers: providers.filter((p) => p.api !== "subscription").map((p) => p.name),
-        },
-        onEmit: relay,
-      }),
+      ClaudeApiPanel(h, { props: { open }, onEmit: { Noticed: relay.Noticed } }),
       model.fallbacks === null
-        ? Panel(
+        ? Setting(
             h,
-            { title: "Fallbacks", hook: "fallbacks" },
+            {
+              section: "models",
+              row: "fallbacks",
+              open,
+              summary: unread(model.error),
+              title: "Fallbacks",
+              hook: "fallbacks",
+            },
             model.error !== null
               ? FailedRead(h, model.error, M.ClickedRetry())
               : Skeleton(h, { label: "Loading the fallbacks…", rows: 2 }),
           )
         : FallbacksPanel(h, {
-            props: { fallbacks: model.fallbacks, models, now },
+            props: { open, fallbacks: model.fallbacks, models: poolOf(providers), now },
             onEmit: {
               Noticed: relay.Noticed,
               Saved: ({ fallbacks }) => M.SavedFallbacks({ fallbacks }),

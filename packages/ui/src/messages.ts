@@ -569,7 +569,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** How a chat's reply box sends: ⌘/Ctrl+Enter or Enter. */
   PickedSendKey: { send: Schema.Literals(["mod-enter", "enter"]) },
   ChangedSurface: { id: Schema.String, surface: Schema.Number },
-  /** Settings › Appearance › Text: one field of the chat's or the terminal's text. */
+  /** Settings › Appearance › Chat text or Terminal text: one field of the chat's or the terminal's text. */
   ChangedText: {
     part: Schema.Literals(["chat", "terminal"]),
     key: Schema.String,

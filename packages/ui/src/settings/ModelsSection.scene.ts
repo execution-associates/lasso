@@ -11,7 +11,7 @@ import {
   FallbacksPanelMessage,
   SaveFallbacks,
 } from "./FallbacksPanel.ts"
-import { poolOf } from "./ModelsSection.ts"
+import { poolOf } from "./pool.ts"
 import {
   ProbeModels,
   ProvidersPanel,

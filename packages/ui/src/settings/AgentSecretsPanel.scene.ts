@@ -29,7 +29,7 @@ const fal = {
 const none = { secrets: [] }
 const one = { secrets: [runpod] }
 
-describe("Settings › Secrets", () => {
+describe("Settings › Connections › Secrets", () => {
   it.effect("adds a secret kept in lasso, which the list never shows the value of", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, {})

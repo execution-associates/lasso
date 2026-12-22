@@ -151,7 +151,7 @@ describe("MCP gateway requests", () => {
     ])
   })
 })
-describe("Settings › MCP gateway", () => {
+describe("Settings › Connections › MCP gateway", () => {
   it.effect("explains skill discovery and identifies broken skills", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(GatewaySkills, { principals: people })

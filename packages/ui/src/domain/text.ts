@@ -1,5 +1,5 @@
 // Chat and terminal text, as the person tunes it (Settings › Appearance ›
-// Text): kept with the appearance on the server (server text.ts checks the
+// Chat text, Terminal text): kept with the appearance on the server (server text.ts checks the
 // same ranges). Absent fields are the defaults, set heavier than the faces'
 // regular weight so text reads over a backdrop.
 import { Schema } from "effect"

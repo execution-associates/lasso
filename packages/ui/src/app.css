@@ -222,6 +222,21 @@
   width: 200px;
 }
 
+/* Settings: its sections beside the open one; a setting's name, what it is set to, its chevron. */
+@utility grid-settings {
+  grid-template-columns: 176px minmax(0, 1fr);
+}
+@utility grid-setting {
+  grid-template-columns: 180px minmax(0, 1fr) 16px;
+  min-height: 48px;
+  /* On a phone what it is set to goes under its name. */
+  @media (width < 860px) {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    row-gap: 2px;
+    min-height: 56px;
+  }
+}
+
 @utility grid-form {
   grid-template-columns: 200px minmax(0, 1fr);
 }
@@ -824,6 +839,69 @@ select.field {
     transform: rotate(45deg);
   }
 
+  /* A setting's chevron: down while its row is open; an arrow for one with its own page. */
+  .setting-chevron {
+    width: 7px;
+    height: 7px;
+    justify-self: center;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    transform: rotate(-45deg);
+    transition: transform 0.12s;
+  }
+
+  .setting-head[aria-expanded="true"] .setting-chevron {
+    transform: rotate(45deg);
+  }
+
+  .setting-chevron-page {
+    position: relative;
+    width: 6px;
+    height: 6px;
+  }
+
+  .setting-chevron-page::after {
+    content: "";
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 12px;
+    height: 1.5px;
+    background: var(--muted);
+    transform: rotate(45deg);
+    transform-origin: right center;
+  }
+
+  /* The plate's corners, on the heads that fill them. */
+  .setting-list > :first-child:is(.setting) > .setting-head,
+  .setting-list > .setting-rows:first-child > :first-child > .setting-head {
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+  }
+
+  @media (max-width: 859.98px) {
+    .setting-value {
+      grid-row: 2;
+    }
+
+    .setting-chevron {
+      grid-column: 2;
+      grid-row: 1 / 3;
+    }
+  }
+
+  /* The setting a search or a link landed on, for a moment. */
+  .setting-hit {
+    animation: setting-hit 1.8s ease-out;
+  }
+
+  @keyframes setting-hit {
+    0%,
+    60% {
+      background-color: var(--peach-tint);
+    }
+  }
+
   /* A fold chevron turns down when open. */
   .row-fold svg {
     width: 12px;
@@ -1303,7 +1381,7 @@ select.field {
   }
 }
 
-/* Chat text as the person tuned it (Settings › Appearance › Text; App.ts
+/* Chat text as the person tuned it (Settings › Appearance › Chat text; App.ts
    sets the --chat-* properties on .app from domain/text.ts): an agent's or a
    bot's conversation. Code keeps the mono face. */
 :is(.chat-text, .chat-user) {
@@ -1324,7 +1402,7 @@ select.field {
 
 /* An agent's chat is one centred reading column, as claude.ai's is: the stream,
    the todos and the composer share its edges, and it is as wide as the
-   person's chat measure (Settings › Appearance › Text) at their chat size. */
+   person's chat measure (Settings › Appearance › Chat text) at their chat size. */
 .chat-column {
   max-width: calc(var(--chat-measure, 72ch) + 2.5rem);
   margin-inline: auto;

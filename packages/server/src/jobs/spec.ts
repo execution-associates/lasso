@@ -12,7 +12,7 @@ const S = Schema
 const optional = Schema.optionalKey
 
 export const JobSettings = S.Struct({
-  /** Secrets for agents (Settings › Secrets) the script reads, as `secrets.NAME`. */
+  /** Secrets for agents (Settings › Connections › Secrets) the script reads, as `secrets.NAME`. */
   secrets: optional(S.Array(S.String)),
   /** The input a run gets when none is given (by hand, a schedule). */
   input: optional(S.Unknown),

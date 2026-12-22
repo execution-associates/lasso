@@ -126,7 +126,9 @@ describe("the app", () => {
         [botRoute("stub"), "/bot/stub"],
         [botRoute("stub", "chat"), "/bot/stub/chat"],
         [botRoute("stub", "jobs"), "/bot/stub/jobs"],
+        [settingsRoute(), "/settings"],
         [settingsRoute("appearance"), "/settings/appearance"],
+        [settingsRoute("agents", "naming"), "/settings/agents/naming"],
       ] as const
       for (const [route, url] of urls) {
         assert.strictEqual(AppRoute.print(route), url)
@@ -146,10 +148,19 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("an old Settings › Alerts link opens Settings › Notifications", () =>
+  it.effect("a link to a section Settings used to have opens where it went", () =>
     Effect.gen(function* () {
-      const old = yield* story(parse("/settings/alerts"))
-      assert.strictEqual(follow(old, Router.Replace), "/settings/notifications")
+      for (const [was, now] of [
+        ["alerts", "/settings/notifications"],
+        ["machines", "/settings/server/machines"],
+        ["gateway", "/settings/connections/gateway"],
+        ["calendar", "/settings/connections/calendar"],
+        ["cloudflare", "/settings/connections/cloudflare"],
+        ["secrets", "/settings/connections/secrets"],
+      ] as const) {
+        const old = yield* story(parse(`/settings/${was}`))
+        assert.strictEqual(follow(old, Router.Replace), now)
+      }
     }),
   )
 
@@ -2040,7 +2051,8 @@ describe("the app", () => {
       // What needs you leads, under its own group, with its mark.
       assert.deepInclude(items[0], { label: "t1", group: "Needs you", mark: "needs-you" })
       assert.include(labels, "Docs")
-      assert.include(labels, "Appearance: themes and texture")
+      assert.include(labels, "Appearance")
+      assert.include(labels, "Naming")
       assert.include(labels, "Archive all quiet agents")
     }),
   )

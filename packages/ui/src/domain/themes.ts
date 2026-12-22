@@ -89,7 +89,7 @@ export const ThemeDef = Schema.Struct({
     label: Schema.String,
     display: Schema.String,
   }),
-  /** The terminals' text, where the theme sets it; Settings › Appearance › Text wins. */
+  /** The terminals' text, where the theme sets it; Settings › Appearance › Terminal text wins. */
   terminal: Schema.optionalKey(ThemeTerminal),
   /** A theme file's backdrops are a built-in theme's, named here. */
   wallpapersFrom: Schema.optionalKey(Schema.Literals(["execution-associates", "ocai"])),

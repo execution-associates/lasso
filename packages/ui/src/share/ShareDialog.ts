@@ -389,8 +389,8 @@ export const ShareDialog = Html.component({
     const note = (text: string) => h.p.class("text-12 text-muted").children(text)
     const settings = h.a
       .class("text-13 text-accent hover:underline")
-      .attr("href", "/settings/cloudflare")
-      .children("Settings › Cloudflare")
+      .attr("href", "/settings/connections/cloudflare")
+      .children("Settings › Connections › Cloudflare")
     const isDoc = h.props.page === undefined
     const viewOnly = isDoc && d.visibility === "public"
     // The wrapper keeps the select at its own width: a field is full width by itself.

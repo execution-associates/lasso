@@ -28,7 +28,7 @@ const titan = {
   served: 544,
 }
 
-describe("Settings › Secrets › Linked vaults", () => {
+describe("Settings › Connections › Linked vaults", () => {
   it.effect("links one item of a vault as keys, and lists what it serves", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(LinkedVaultsPanel, {})

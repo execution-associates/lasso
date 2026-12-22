@@ -1362,6 +1362,7 @@ const deps: ApiDeps = {
 const settingsWithListener = async () => ({
   ...(await settingsView(store, process.env)),
   accessListener: access.status(),
+  local: actionContext.getStore()?.local === true,
 })
 const changeSettings = async (change: Readonly<Record<string, string>>) => {
   const names = await setSettings(store, process.env, change)

@@ -523,7 +523,7 @@ export const BotSettings = Html.component({
               h,
               draft.profile === ""
                 ? "Runs on your Claude Code subscription."
-                : "Runs with that profile's environment (Settings › Profiles).",
+                : "Runs with that profile's environment (Settings › Agents › Profiles).",
             ),
           ),
         field(
@@ -669,7 +669,7 @@ export const BotSettings = Html.component({
               {
                 title: "Gateway skills",
                 description:
-                  "Skills lasso serves from Settings › MCP gateway › Skills. A tick saves at once. Restart the bot to apply changes.",
+                  "Skills lasso serves from Settings › Connections › MCP gateway › Skills. A tick saves at once. Restart the bot to apply changes.",
               },
               GrantEditor(h, {
                 key: `gateway-${name}`,
