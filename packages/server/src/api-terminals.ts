@@ -29,6 +29,7 @@ import type { Drafts } from "./drafts.ts"
 import { claudeEfforts } from "./claude-efforts.ts"
 import { ModPaneError, ModPanes } from "./mod-panes.ts"
 import { nameable, trivialCommand } from "./naming.ts"
+import { words } from "./permission-asks.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { readSdkEvents, sdkSpec, SdkUnreachable, sdkState, sendSdk } from "./sdk/agents.ts"
@@ -632,12 +633,9 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const found = blockedOn(agent, "permission", expect)
         const keys = keysOf(found.address)
         // The card showed the dialog as it was read: a later one, under the same
-        // status message, is never answered for it.
+        // status message, is never answered for it. By its words: its countdown runs on.
         const shown = found.status?.permission
-        if (
-          shown &&
-          JSON.stringify(permissionDialog(await keys.screen())) !== JSON.stringify(shown)
-        ) {
+        if (shown && words(permissionDialog(await keys.screen())) !== words(shown)) {
           throw new ActionError("that dialog changed: look at it again", 409)
         }
         await answerPermission(keys, allow)
