@@ -1137,6 +1137,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   railOpen: true,
   beforeSettings: null,
   beforeLibrary: null,
+  jobTabs: {},
   atLeast1440: false,
   atLeast1248: false,
   atLeast1024: true,
@@ -1454,7 +1455,12 @@ export const App = Html.component({
     // An old link to an agent's Changes view: the agent, its Changes tab shown.
     const first = placeOf($.props.route)
     const fromChanges = first.kind === "agent" && first.tab === "changes"
-    const plain = { ...initialModel($.props.route, $.props.now), openAsk: $.props.openAsk ?? null }
+    const plain = {
+      ...initialModel($.props.route, $.props.now),
+      openAsk: $.props.openAsk ?? null,
+      // A reload onto a job's tab is that tab opened, too.
+      ...(first.kind === "job" ? { jobTabs: { [first.name]: first.tab } } : {}),
+    }
     const onChanges = fromChanges
       ? showTab(plain, first.id, "files", { filesView: "changes" })
       : null
@@ -2142,6 +2148,8 @@ export const App = Html.component({
             : isLibrary(placeOf(model.route))
               ? model.beforeLibrary
               : model.route,
+          jobTabs:
+            place.kind === "job" ? { ...model.jobTabs, [place.name]: place.tab } : model.jobTabs,
           menu: null,
           palette: false,
           help: false,
@@ -5922,7 +5930,10 @@ export const App = Html.component({
         case "jobNew":
           return JobNew(h, { key: `job-new:${place.starter}`, props: { starter: place.starter } })
         case "run":
-          return RunPage(h, { key: `run:${place.id}`, props: { id: place.id, now: model.now } })
+          return RunPage(h, {
+            key: `run:${place.id}`,
+            props: { id: place.id, now: model.now, jobTabs: model.jobTabs },
+          })
         case "plan":
         case "area":
         case "project":

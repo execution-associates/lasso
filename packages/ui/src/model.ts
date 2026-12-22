@@ -3,7 +3,7 @@ import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
 import { builtInThemes, Texture, ThemeDef, themeAgentTitle } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
-import { AppRoute } from "./routes.ts"
+import { AppRoute, JobTab } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
 import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
@@ -159,6 +159,8 @@ export const AppModel = Schema.Struct({
   beforeSettings: Schema.NullOr(AppRoute),
   /** The page the Library was opened from: the Library's button goes back to it. */
   beforeLibrary: Schema.NullOr(AppRoute),
+  /** The tab last open on each job's page: a run's back link returns to it. */
+  jobTabs: Schema.Record(Schema.String, Schema.Literals(["overview", ...JobTab.literals])),
   /** Whether the viewport is 1440px or 1248px wide: with the rail open or folded, a main area of 1200px. */
   atLeast1440: Schema.Boolean,
   atLeast1248: Schema.Boolean,
