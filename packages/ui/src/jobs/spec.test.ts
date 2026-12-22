@@ -205,8 +205,8 @@ describe("the Runs tab", () => {
     expect(stats.failedBefore).toBe(1)
     expect(stats.p50).toBe(500)
     expect(stats.waiting).toBe(1)
-    expect(stats.hours[23]).toEqual({ runs: 2, failed: 0 })
-    expect(stats.hours[21]).toEqual({ runs: 1, failed: 1 })
+    expect(stats.hours[23]).toMatchObject({ runs: 2, failed: 0 })
+    expect(stats.hours[21]).toMatchObject({ runs: 1, ok: 0, failed: 1 })
   })
 
   test("groups runs by the day they started", () => {

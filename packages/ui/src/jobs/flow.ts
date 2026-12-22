@@ -5,12 +5,13 @@ import {
   Controls,
   MarkerType,
   ReactFlow,
+  type ReactFlowInstance,
   type Dimensions,
   type Edge,
   type Node,
 } from "@xyflow/react"
 import "@xyflow/react/base.css"
-import { createElement as el, Fragment, useState } from "react"
+import { createElement as el, Fragment, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import type { ShapeStep, StepRow } from "./client.ts"
 import { kindWord, shapeColumns, took, type ShapeNode } from "./spec.ts"
@@ -138,8 +139,12 @@ function workflowEdges(rows: Rows, width: number): Edge[] {
   return edges
 }
 
-function Flow({ rows, width }: { rows: Rows; width: number }) {
+/** The whole graph in view, never blown up past its own size. */
+const fit = { maxZoom: 1, padding: 0.08 }
+
+function Flow({ rows, width, onFit }: { rows: Rows; width: number; onFit: () => void }) {
   const [sizes, setSizes] = useState(new Map<string, Dimensions>())
+  const [flow, setFlow] = useState<ReactFlowInstance | null>(null)
   const nodes: Node[] = []
   const workflow = rows[0]?.[0]?.kind === "stage"
   const stageWidth = Math.min(360, Math.max(180, width - 96))
@@ -190,15 +195,26 @@ function Flow({ rows, width }: { rows: Rows; width: number }) {
     if (!workflow) previous = ids
     y += height + (workflow ? 44 : 36)
   }
+  // It opens fitted, once every node has a size. A new width, another node or a
+  // height that changed (a run's times arriving) fits it again; a poll that
+  // changes nothing leaves the person's zoom alone.
+  const height = Math.min(520, y + 24)
+  const layout = nodes.every((node) => sizes.has(node.id)) ? `${width}:${nodes.length}:${y}` : null
+  useEffect(() => {
+    if (!flow || layout === null) return
+    const frame = requestAnimationFrame(() => void flow.fitView(fit).then(onFit))
+    return () => cancelAnimationFrame(frame)
+  }, [flow, layout])
   return el(
     "div",
-    { style: { height: Math.min(520, y + 24) } },
+    { style: { height } },
     el(
       ReactFlow,
       {
         nodes,
         edges,
         edgeTypes,
+        onInit: setFlow,
         onNodesChange(changes) {
           const dimensions = changes.getByType("dimensions")
           if (!dimensions.length) return
@@ -223,7 +239,7 @@ function Flow({ rows, width }: { rows: Rows; width: number }) {
         className: "overflow-hidden rounded-control border border-faint bg-plate text-muted",
         orientation: "horizontal",
         showInteractive: false,
-        fitViewOptions: { maxZoom: 1 },
+        fitViewOptions: fit,
       }),
     ),
   )
@@ -233,16 +249,20 @@ export function openFlow(host: HTMLElement) {
   const root = createRoot(host)
   let rows: Rows = []
   let width = host.clientWidth
+  const onFit = () => {
+    host.dataset.ready = ""
+    host.style.minHeight = ""
+  }
   const resize = new ResizeObserver(() => {
     if (host.clientWidth === width) return
     width = host.clientWidth
-    root.render(el(Flow, { rows, width }))
+    root.render(el(Flow, { rows, width, onFit }))
   })
   resize.observe(host)
   return {
     render(args: { shape: readonly ShapeStep[]; steps: readonly StepRow[] }) {
       rows = shapeColumns(args.shape, args.steps)
-      root.render(el(Flow, { rows, width }))
+      root.render(el(Flow, { rows, width, onFit }))
     },
     unmount() {
       resize.disconnect()

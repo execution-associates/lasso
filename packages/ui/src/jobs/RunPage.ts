@@ -6,7 +6,7 @@ import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
-import { AppRoute, href, jobRoute, runRoute } from "../routes.ts"
+import { AppRoute, href, JobTab, jobRoute, runRoute } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
@@ -157,7 +157,11 @@ const RunLog = Html.component({
 
 export const RunPage = Html.component({
   name: "RunPage",
-  props: Schema.Struct({ id: Schema.String, now: Schema.Number }),
+  props: Schema.Struct({
+    id: Schema.String,
+    now: Schema.Number,
+    jobTabs: Schema.Record(Schema.String, Schema.Literals(["overview", ...JobTab.literals])),
+  }),
   model: Schema.Struct({
     detail: Schema.NullOr(RunDetail),
     log: Schema.String,
@@ -471,7 +475,7 @@ export const RunPage = Html.component({
     return h.div.class(pageClass, "run-page").children(
       Bar(h, {
         title: `${run.job} #${run.n}`,
-        back: { href: href(jobRoute(run.job)), label: run.job },
+        back: { href: href(jobRoute(run.job, h.props.jobTabs[run.job])), label: run.job },
         meta: [
           triggerWord(run.trigger_kind),
           tookOf(run.started_at, run.ended_at, now),

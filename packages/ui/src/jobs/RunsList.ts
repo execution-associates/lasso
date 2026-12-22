@@ -5,12 +5,14 @@
 import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
+import { clock, when } from "../domain/time.ts"
 import { href, runRoute } from "../routes.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { cx } from "../ui/cx.ts"
+import { Tip } from "../ui/Tip.ts"
 import {
   cancelRun,
   getRun,
@@ -36,6 +38,8 @@ type StatusFilter = typeof StatusFilter.Type
 
 export const RunsListMessage = UiSchema.TaggedEnum({
   Ticked: {},
+  ShowedHour: { id: Schema.String },
+  HidHour: {},
   Loaded: { runs: Schema.Array(RunSummary), recent: Schema.Array(RunSummary) },
   Failed: { reason: Schema.String },
   PickedStatus: { status: StatusFilter },
@@ -129,6 +133,8 @@ export const RunsList = Html.component({
     ),
     selected: Schema.Array(Schema.String),
     busy: Schema.Boolean,
+    /** The hour whose details show. */
+    tip: Schema.NullOr(Schema.String),
   }),
   message: RunsListMessage,
   restore: false,
@@ -146,6 +152,7 @@ export const RunsList = Html.component({
       detail: null,
       selected: [],
       busy: false,
+      tip: null,
     }).run(Load.make({ job: $.props.job, status: "any", since: "24h", now: $.props.now })),
   update: {
     Ticked: ($) => {
@@ -159,6 +166,8 @@ export const RunsList = Html.component({
       )
       return $.model.open === null ? next : next.run(LoadDetail.make({ id: $.model.open }))
     },
+    ShowedHour: ($, { id }) => $.evolve({ tip: id }),
+    HidHour: ($) => $.evolve({ tip: null }),
     Loaded: ($, { runs, recent }) => $.evolve({ runs, recent, error: null }),
     Failed: ($, { reason }) => $.evolve({ error: reason, busy: false }),
     PickedStatus: ($, { status }) =>
@@ -263,30 +272,76 @@ export const RunsList = Html.component({
     // Each hour a bar, an hour with no run a low tick, framed as the tiles are,
     // with its ends named, so a single busy hour reads as one bar of a day.
     const bars = h.div
-      .class("runs-spark flex h-spark items-end gap-1")
+      .class("runs-spark flex h-spark gap-1")
       .attr("aria-label", `Runs per hour over the last day, ${stats.total} in all`)
       .children(
-        stats.hours.map((hour, index) =>
-          h.span
+        stats.hours.map((hour, index) => {
+          const id = `runs-hour-${index}`
+          const from = now - (24 - index) * 3600_000
+          const range = `${when(now, from)} – ${clock(from + 3600_000)}`
+          const rest = hour.runs - hour.ok - hour.failed
+          const words = [
+            `${hour.runs} run${hour.runs === 1 ? "" : "s"}`,
+            hour.ok > 0 && `${hour.ok} ok`,
+            hour.failed > 0 && `${hour.failed} failed`,
+            rest > 0 && `${rest} other`,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+          // The whole column answers the pointer, so an hour's low tick is no
+          // harder to hover than a full bar.
+          return h.div
             .key(String(index))
-            .class(
-              "flex flex-1 flex-col justify-end overflow-hidden rounded-none",
-              hour.runs > 0 ? "bg-working" : "bg-line",
-            )
-            .style({
-              height: hour.runs === 0 ? "2px" : `${Math.max(15, (hour.runs / most) * 100)}%`,
-            })
+            .class("runs-hour flex h-full flex-1")
             .children(
-              hour.failed > 0 &&
-                h.span
-                  .class("block w-full bg-bad")
-                  .style({ height: `${(hour.failed / hour.runs) * 100}%` }),
+              Tip(h, {
+                id,
+                shown: model.tip,
+                onOpen: RunsListMessage.ShowedHour({ id }),
+                onClose: RunsListMessage.HidHour(),
+                tap: true,
+                popupClass: "runs-hour-tip flex-col items-start gap-0",
+                trigger: (tooltip) =>
+                  tooltip.trigger(
+                    h.button
+                      .class("flex h-full w-full flex-col justify-end hover:bg-hover")
+                      .attr("type", "button")
+                      .attr("aria-label", `${range}: ${words}`)
+                      .children(
+                        h.span
+                          .class(
+                            "flex w-full flex-col justify-end overflow-hidden",
+                            hour.runs > 0 ? "bg-working" : "bg-line",
+                          )
+                          .style({
+                            height:
+                              hour.runs === 0
+                                ? "2px"
+                                : `${Math.max(15, (hour.runs / most) * 100)}%`,
+                          })
+                          .children(
+                            hour.failed > 0 &&
+                              h.span
+                                .class("block w-full bg-bad")
+                                .style({ height: `${(hour.failed / hour.runs) * 100}%` }),
+                          ),
+                      ),
+                  ),
+                content: h.div.class("flex flex-col").children(
+                  h.span.class("text-muted").children(range),
+                  h.span.class("tabular text-strong").children(words),
+                  ...(job === null
+                    ? hour.failedJobs.map(([name, count]) =>
+                        h.span
+                          .key(name)
+                          .class("text-bad")
+                          .children(count === 1 ? `${name} failed` : `${name} failed ×${count}`),
+                      )
+                    : []),
+                ),
+              }),
             )
-            .attr(
-              "title",
-              `${24 - index}h ago: ${hour.runs} run${hour.runs === 1 ? "" : "s"}${hour.failed > 0 ? `, ${hour.failed} failed` : ""}`,
-            ),
-        ),
+        }),
       )
 
     const spark = h.div

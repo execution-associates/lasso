@@ -121,6 +121,15 @@ export async function run(s: System) {
   await page.waitForFunction(
     () => document.querySelectorAll(".job-shape .react-flow__edge-path").length === 5,
   )
+  // It opens with the whole graph in view.
+  await page.waitForSelector(".job-shape[data-ready]")
+  await page.waitForFunction(() => {
+    const room = document.querySelector(".job-shape .react-flow")!.getBoundingClientRect()
+    return [...document.querySelectorAll(".job-node")].every((node) => {
+      const box = node.getBoundingClientRect()
+      return box.top >= room.top && box.bottom <= room.bottom && box.left >= room.left
+    })
+  })
   const positions = () =>
     page.$$eval(".job-node", (nodes) =>
       nodes.map((node) => {
@@ -435,6 +444,14 @@ async function jobUi(s: System) {
     { timeout: 15_000 },
   )
   await page.screenshot({ path: `${captures}/job-ui.png` })
+  // An hour's bar says what ran in it.
+  await page.goto(`${base}/jobs/greeter/runs`)
+  await page.waitForSelector(".runs-hour:last-child button")
+  const tip = ".runs-hour:last-child .runs-hour-tip"
+  await page.waitForSelector(tip, { hidden: true })
+  await page.hover(".runs-hour:last-child button")
+  await page.waitForSelector(tip, { visible: true })
+  assert.match(await page.$eval(tip, (el) => el.textContent ?? ""), /1 run · 1 ok/)
   // The Code tab has the UI beside the script, in its own editor.
   await page.goto(`${base}/jobs/greeter/code`)
   await page.waitForSelector(".code-files button")
@@ -483,6 +500,27 @@ async function jobUi(s: System) {
     ui: null,
   })
   assert.equal(removed.job.spec.ui, undefined)
+  // Run now asks for the input, and the run's way back is the tab it left.
+  await page.goto(`${base}/jobs/greeter/runs`)
+  await page.waitForSelector(".job-run-now")
+  await page.click(".job-run-now")
+  const input = ".job-run-dialog textarea"
+  await page.waitForSelector(input)
+  await page.type(input, '{"name": "Ada"}')
+  await page.click(".job-run-submit")
+  await page.waitForSelector(".run-page")
+  const asked = await s.until(async () => {
+    const got = await s.tool<{ runs: Run[] }>("list_runs", { job: "greeter" })
+    return got.runs.length === 3 ? got.runs[0] : undefined
+  }, "the asked-for run")
+  assert.deepEqual((await s.tool<{ input: unknown }>("get_run", { run: asked.id })).input, {
+    name: "Ada",
+  })
+  const way = '.run-page a[href="/jobs/greeter/runs"]'
+  await page.waitForSelector(way)
+  await page.click(way)
+  await page.waitForSelector(".job-page")
+  assert.equal(new URL(page.url()).pathname, "/jobs/greeter/runs")
 
   await webhooks(s)
 }

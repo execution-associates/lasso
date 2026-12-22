@@ -12,7 +12,7 @@ import { isArtifactLink, Prose } from "./Prose.ts"
 
 export const cardClass = (focused: boolean, inline = false) =>
   cx(
-    "card flex min-w-0 flex-col gap-2 rounded-surface border bg-plate-deep p-3 shadow-lift",
+    "card flex min-w-0 flex-col gap-3 rounded-surface border bg-plate-deep p-4 shadow-lift",
     focused ? "card-focused border-accent" : "border-faint",
     inline && "card-inline max-w-dialog",
   )
@@ -83,10 +83,14 @@ export const CardCorner = <M>(
 ) => h.span.class("card-corner flex h-6 flex-none items-center gap-3").children(aside ?? false, age)
 
 export const CardTitle = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
-  h.h2.class("card-title min-w-0 wrap-anywhere text-16 font-medium text-strong").children(text)
+  h.h2
+    .class("card-title min-w-0 max-w-prose wrap-anywhere text-18 font-medium text-strong")
+    .children(text)
 
 export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
-  h.p.class("card-detail min-w-0 wrap-anywhere text-13 font-medium text-muted").children(text)
+  h.p
+    .class("card-detail min-w-0 max-w-prose wrap-anywhere text-13 leading-relaxed text-ink")
+    .children(text)
 
 /**
  * The detail as the chat draws a message (ui/Prose.ts): an ask's `why` is
@@ -94,7 +98,9 @@ export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
  * `code` a chip, while plain text reads exactly as written.
  */
 export const CardProse = <M>(h: Html.H<M>, text: string) =>
-  h.div.class("card-detail min-w-0 text-13 font-medium text-muted").children(Prose(h, text))
+  h.div
+    .class("card-detail min-w-0 max-w-prose text-13 leading-relaxed text-ink")
+    .children(Prose(h, text))
 
 // A bare https link in plain text, up to whitespace; closing punctuation stays text.
 const linkRe = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'”’]/g
@@ -127,7 +133,7 @@ export const Linked = <M>(h: Html.H<M>, text: string) => {
 
 /** The choices: buttons at least 28px tall, 8px apart, wrapping; a long one takes lines of its own. */
 export const CardActions = <M>(h: Html.H<M>, ...kids: View.Children<M, never>) =>
-  h.div.class("card-choices flex min-w-0 flex-wrap items-center gap-2").children(kids)
+  h.div.class("card-choices flex min-w-0 flex-wrap items-center gap-2 pt-2").children(kids)
 
 /**
  * A choice: the first is primary; a multi-select's picked ones are pressed.
