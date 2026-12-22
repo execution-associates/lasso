@@ -61,7 +61,7 @@ const PageFrame = Mount.makeStream(
     >(
       Effect.fnUntraced(function* (queue) {
         const frame = document.createElement("iframe")
-        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
+        frame.className = "page-frame min-h-0 w-full flex-1 border-0"
         frame.setAttribute("sandbox", sandbox)
         frame.setAttribute("referrerpolicy", "no-referrer")
         const missing = document.createElement("p")
@@ -154,7 +154,7 @@ const addressAllow = "local-network-access; local-network; loopback-network"
 /** The frame an address is loaded in: its own origin, allowed to reach a private network. */
 export const addressFrame = (): HTMLIFrameElement => {
   const frame = document.createElement("iframe")
-  frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
+  frame.className = "page-frame min-h-0 w-full flex-1 border-0"
   frame.setAttribute("sandbox", addressSandbox)
   frame.setAttribute("allow", addressAllow)
   frame.setAttribute("referrerpolicy", "no-referrer")

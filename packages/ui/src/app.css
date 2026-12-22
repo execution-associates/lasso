@@ -1984,3 +1984,11 @@ canvas.glass {
     order: -1;
   }
 }
+
+/* A page's frame keeps lasso's color scheme, so a page that follows it stays
+   dark in a dark lasso. Such a page with no background is see-through: the
+   frame paints the scheme's own canvas, never white under white text. A page
+   of the other scheme gets an opaque canvas of its own from the browser. */
+.page-frame {
+  background-color: Canvas;
+}

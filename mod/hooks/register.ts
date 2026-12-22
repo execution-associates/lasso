@@ -1315,7 +1315,7 @@ async function onDocTool($: EngineInterface, e: any) {
 const OPEN_PAGE = {
   name: "open_page",
   description:
-    "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
+    "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1502,14 +1502,20 @@ async function onOpenPage($: EngineInterface, e: any) {
   }
   try {
     if (sharing || send || read || state) return { result: text }
-    const got = JSON.parse(text) as { path?: string; url?: string; shown: number; tab: string }
-    const what = got.url ?? got.path
-    return {
-      result:
-        got.shown > 0
-          ? `Opened ${what} (${got.tab}) in a tab beside you in lasso.`
-          : `Kept ${what} (${got.tab}) in a tab beside you; nobody has lasso open right now, so it shows when they do.`,
+    const got = JSON.parse(text) as {
+      path?: string
+      url?: string
+      shown: number
+      tab: string
+      warning?: string
     }
+    const what = got.url ?? got.path
+    const said =
+      got.shown > 0 && !got.warning
+        ? `Opened ${what} (${got.tab}) in a tab beside you in lasso.`
+        : `Kept ${what} (${got.tab}) in a tab beside you` +
+          (got.shown > 0 ? "." : "; nobody has lasso open right now, so it shows when they do.")
+    return { result: got.warning ? `${said} Warning: ${got.warning}.` : said }
   } catch {
     return { result: text }
   }
