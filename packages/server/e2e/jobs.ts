@@ -447,12 +447,11 @@ async function jobUi(s: System) {
   // An hour's bar says what ran in it.
   await page.goto(`${base}/jobs/greeter/runs`)
   await page.waitForSelector(".runs-hour:last-child button")
+  const tip = ".runs-hour:last-child .runs-hour-tip"
+  await page.waitForSelector(tip, { hidden: true })
   await page.hover(".runs-hour:last-child button")
-  await page.waitForFunction(() =>
-    document
-      .querySelector(".runs-hour:last-child .runs-hour-tip")
-      ?.textContent?.includes("1 run · 1 ok"),
-  )
+  await page.waitForSelector(tip, { visible: true })
+  assert.match(await page.$eval(tip, (el) => el.textContent ?? ""), /1 run · 1 ok/)
   // The Code tab has the UI beside the script, in its own editor.
   await page.goto(`${base}/jobs/greeter/code`)
   await page.waitForSelector(".code-files button")

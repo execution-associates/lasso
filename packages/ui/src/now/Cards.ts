@@ -797,9 +797,8 @@ export const waitingKey = (one: Waiting) =>
 /**
  * The strip of cards under a carousel, Now's and the Inbox's alike, so the two
  * cannot drift apart. Every slide is as tall as the strip's tallest (or, in
- * the Inbox, the room the dialog has), and its card fills it: the room a short
- * card is given goes above its answers, so the choices, the own-words answer
- * sit at the card's foot on every card (app.css, `.card-slide`).
+ * the Inbox, the room the dialog has); its card is only as tall as what it holds
+ * (app.css, `.card-slide`).
  * `refs` gives each card its j/k ref (Now); the classes add each place's own
  * layout to the strip and its slides.
  */

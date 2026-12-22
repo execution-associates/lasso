@@ -119,7 +119,7 @@ const builtInFonts = {
   display: '"Space Grotesk", "IBM Plex Sans", system-ui, sans-serif',
 }
 
-/** The type lasso loads for every theme: Space Grotesk, Space Mono and JetBrains Mono. */
+/** The type of a theme that names none: Space Grotesk, Space Mono and JetBrains Mono. */
 const lassoFonts = {
   sans: '"Space Grotesk", "Geist", system-ui, sans-serif',
   mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
