@@ -2222,8 +2222,8 @@ async function grantedWorld(extra: Partial<ApiDeps> = {}) {
   const w = await world({
     gateway,
     ompHome: join(root, "omp-home"),
-    ...extra,
     terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
+    ...extra,
     provision: async () => ({
       tools: { token: () => "lbt_test", url: "http://127.0.0.1:8390/bot-mcp" },
     }),
@@ -2231,13 +2231,62 @@ async function grantedWorld(extra: Partial<ApiDeps> = {}) {
   const config = () => {
     const argv = w.runs.at(-1)!.argv as string[]
     expect(argv).not.toContain("--strict-mcp-config")
-    expect(argv).toContain("--mcp-config")
-    const file = argv[argv.indexOf("--mcp-config") + 1]!
+    const file = mcpConfigOf(argv)!
     expect(statSync(file).mode & 0o777).toBe(0o600)
     return JSON.parse(readFileSync(file, "utf8")).mcpServers
   }
   return { ...w, config, registry, cwd, root, skill }
 }
+
+/** The file Claude Code is handed, in the `=` form: spaced, it would take a prompt as another. */
+const mcpConfigOf = (argv: ReadonlyArray<string>): string | undefined =>
+  argv.find((one) => one.startsWith("--mcp-config="))?.slice("--mcp-config=".length)
+
+/** Claude Code's flags that take every following word up to the next flag. */
+const variadic = new Set([
+  "--add-dir",
+  "--allowedTools",
+  "--allowed-tools",
+  "--betas",
+  "--channels",
+  "--dangerously-load-development-channels",
+  "--disallowedTools",
+  "--disallowed-tools",
+  "--file",
+  "--mcp-config",
+  "--tools",
+])
+
+/** The variadic flag, spaced, that would swallow the word at `index`; none when it is safe. */
+const swallowedBy = (argv: ReadonlyArray<string>, index: number): string | undefined => {
+  for (let i = index - 1; i >= 0; i--) {
+    if (argv[i]!.startsWith("-")) return variadic.has(argv[i]!) ? argv[i] : undefined
+  }
+  return undefined
+}
+
+test("a prompt never follows a bare variadic flag, on create and on a fork", async () => {
+  const { tool, cwd, runs, terminals } = await grantedWorld({
+    terminals: {
+      transcripts: {
+        session: async () => ({ id: "s-parent", path: "/h/s-parent.jsonl", machine: null }),
+      },
+    } as unknown as ApiDeps["terminals"],
+  })
+  terminals[0] = terminal("t1", { cwd, labels: { "lasso.kind": "agent" } })
+  for (const args of [
+    { cwd, prompt: "look it up" },
+    { fork: true, caller: "t1", prompt: "go on" },
+    { fork: true, caller: "t1" },
+  ]) {
+    expect((await tool("create_agent", args)).error).toBe(false)
+    const argv = runs.at(-1)!.argv as string[]
+    expect(mcpConfigOf(argv)).toEndWith(".json")
+    // The prompt (a fork's note) is the last word.
+    expect(argv.at(-1)).toContain("prompt" in args ? args.prompt : "You are a fork")
+    expect(swallowedBy(argv, argv.length - 1)).toBeUndefined()
+  }
+})
 
 const agentEntry = (path: string) => ({
   type: "http",
@@ -2266,7 +2315,7 @@ test("a local Claude agent still gets its gateway servers, in a private file, an
   expect(files.map((file) => existsSync(file))).toEqual([false, false])
   expect(existsSync(recent)).toBe(true)
   expect((await tool("create_agent", { cwd, host: "mini" })).error).toBe(false)
-  expect(runs.at(-1)?.argv).not.toContain("--mcp-config")
+  expect(mcpConfigOf(runs.at(-1)!.argv as string[])).toBeUndefined()
 })
 
 test("only admins can choose grants on create. Individual grants follow the agent through Done and are deleted with it", async () => {

@@ -958,7 +958,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     // Claude can otherwise select the legacy handshake before trying discovery.
     launch.env.MCP_PROTOCOL_NEGOTIATION = "auto"
     const file = writeAgentMcpConfig(deps.agentStateDir ?? stateDir(), servers)
-    return { ...launch, claude: ["--mcp-config", file] }
+    // The `=` form: the flag is variadic, and spaced it would take a prompt after it as a file.
+    return { ...launch, claude: [`--mcp-config=${file}`] }
   }
 
   /** The gateway a session on this machine is pointed at now: `lasso llm` while it answers, else lasso's own. */
