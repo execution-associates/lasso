@@ -18,6 +18,7 @@ export const SettingsFindMessage = UiSchema.TaggedEnum({
   Chose: { at: Schema.Number },
   Closed: {},
   Marked: {},
+  Pressed: {},
 })
 const M = SettingsFindMessage
 
@@ -95,6 +96,7 @@ export const SettingsFind = Html.component({
       case "Closed":
         return $.set({ query: "", at: 0 })
       case "Marked":
+      case "Pressed":
         return $.model
     }
   },
@@ -156,7 +158,7 @@ export const SettingsFind = Html.component({
                     .attr("tabindex", "-1")
                     .attr("href", href(routeOf(one)))
                     // A press keeps the focus in the box: leaving it closes the list before the click.
-                    .on("mousedown", () => undefined, { preventDefault: true })
+                    .on("mousedown", M.Pressed(), { preventDefault: true })
                     .on("click", M.Chose({ at: i }), { preventDefault: true })
                     .children(
                       h.span

@@ -191,7 +191,7 @@ export async function run(s: System) {
   await page.goto(`${base}/settings/server`)
   // The search finds a field by its label and opens the row it is in.
   await page.type('input[aria-label="Find a setting"]', "access team")
-  await page.keyboard.press("Enter")
+  await (await page.waitForSelector(".settings-found a"))!.click()
   await page.waitForFunction(() => location.pathname === "/settings/server/advanced")
   for (const [label, value] of [
     ["Access team", "lasso-e2e"],
