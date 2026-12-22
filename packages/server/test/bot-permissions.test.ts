@@ -140,6 +140,24 @@ test("one dialog keeps its id as its status time drifts, across a reconnect and 
   expect(asks[1]!.permission_request_id).not.toBe(id)
 })
 
+test("a dialog's countdown runs on: one ask, across a restart too", async () => {
+  const { asks, state, make } = world()
+  const left = (time: string) =>
+    `ls\n ⚠ Claude Code will automatically block this request in ${time}, to avoid holding up an unattended session`
+  const permissions = make()
+  for (const time of ["1:43", "1:42", "9s"]) {
+    state.command = left(time)
+    await permissions.pass()
+  }
+  const restarted = make()
+  state.command = left("8s")
+  state.statusMs += 2
+  await restarted.pass()
+  expect(asks.map((one) => one.state)).toEqual(["open"])
+  await restarted.answer("echo", asks[0]!.permission_request_id, "deny")
+  expect(state.keys.length).toBeGreaterThan(0)
+})
+
 test("a refused or failed filing is tried again", async () => {
   const { asks, state, make } = world()
   const permissions = make()

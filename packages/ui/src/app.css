@@ -1173,10 +1173,20 @@ select.field {
   overscroll-behavior-y: contain;
 }
 
+/* A card on Now is no taller than about half the screen, so one long card
+   never pushes what follows out of sight: its body scrolls under its head. */
+.cards-slide > * {
+  max-height: 60dvh;
+  /* If the answers alone fill the slide, keep them reachable. */
+  overflow-y: auto;
+}
+.cards-slide .card-body {
+  overflow-y: auto;
+}
+
 /* On a phone the carousel runs edge to edge past the page's padding, one
    card at a time with the page's padding around it, so its edges line up
-   with the header's, the arrows' and the lists'. A card is no taller than
-   about half the screen: its body scrolls, its head and answers stay. */
+   with the header's, the arrows' and the lists'. */
 @media (width < 860px) {
   .cards-viewport {
     margin-inline: calc(-1 * var(--pad));
@@ -1190,12 +1200,9 @@ select.field {
   }
   .cards-slide > * {
     max-height: 55dvh;
-    /* If the answers alone fill the slide, keep them reachable. */
-    overflow-y: auto;
   }
   .cards-slide .card-body {
     min-height: min(72px, 15dvh);
-    overflow-y: auto;
     overscroll-behavior-y: contain;
   }
 }
