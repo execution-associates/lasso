@@ -459,6 +459,9 @@ export const resumeParked = (id: number, message = "") =>
 /** A finished agent's conversation, in a new terminal in its folder (resume_agent). */
 export const resumeAgent = (agent: string) =>
   read((body) => resumedOf(body).address ?? null)("POST", "/api/agents/resume", { agent })
+/** Ends a running agent and starts its conversation again (restart_agent). */
+export const restartAgent = (agent: string) =>
+  read((body) => resumedOf(body).address ?? null)("POST", "/api/agents/restart", { agent })
 export const renameParked = (id: number, title: string) =>
   done("POST", `/api/parked/${id}/rename`, { title })
 /** The naming model titles it from its conversation; answers `{ parked }`. */

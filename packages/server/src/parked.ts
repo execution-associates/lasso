@@ -11,6 +11,18 @@ import type { Session } from "./transcript.ts"
 /** On an agent started with "Archive when finished": it archives itself when its task is done. */
 export const archiveLabel = "lasso.archive-when-finished"
 
+/** The label keeping the extra CLI flags an agent was started with, so it starts with them again. */
+export const argsLabel = "lasso.args"
+
+export const argsFromLabels = (labels: Record<string, string>): ReadonlyArray<string> => {
+  try {
+    const parsed: unknown = JSON.parse(labels[argsLabel] ?? "[]")
+    return Array.isArray(parsed) ? parsed.filter((one) => typeof one === "string") : []
+  } catch {
+    return []
+  }
+}
+
 /** What such an agent is told (--append-system-prompt), at its start and on every resume. */
 export const archiveNote = [
   "# Archiving yourself when finished",
@@ -169,6 +181,7 @@ export class ParkedAgents {
     const resume = omp ? row.transcript : row.session
     const argv = [omp ? "omp" : "claude", ...(resume ? ["--resume", resume] : ["--continue"])]
     if (parked.labels[archiveLabel] === "1") withArchiveNote(argv)
+    argv.push(...argsFromLabels(parked.labels))
     if (message) argv.push(...(omp ? ["--", message] : [message]))
     const params: Record<string, unknown> = {
       argv,

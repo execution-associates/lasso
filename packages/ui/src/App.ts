@@ -92,6 +92,7 @@ import {
   PickThemeColour,
   StartAgent,
   ForkAgent,
+  RestartAgent,
   StartTerminal,
   TrustFolder,
   agentOrderKey,
@@ -967,27 +968,29 @@ const menuItemsOf = (
           ? agentOverflow(model, terminal).flatMap((one): ReadonlyArray<MenuItem> =>
               one === "remote"
                 ? claudeLink(model.remote[terminal.address])
-                : one === "park"
-                  ? [
-                      {
-                        id: "park",
-                        label: "Archive",
-                        danger: false,
-                        apart: true,
-                        icon: "park",
-                      },
-                    ]
-                  : one === "close"
+                : one === "restart"
+                  ? [{ id: "restart", label: "Restart", danger: false, icon: "restart" }]
+                  : one === "park"
                     ? [
                         {
-                          id: "close",
-                          label: endLabel(terminal),
-                          danger: true,
-                          apart: !archivable(terminal),
-                          icon: "close-agent",
+                          id: "park",
+                          label: "Archive",
+                          danger: false,
+                          apart: true,
+                          icon: "park",
                         },
                       ]
-                    : [],
+                    : one === "close"
+                      ? [
+                          {
+                            id: "close",
+                            label: endLabel(terminal),
+                            danger: true,
+                            apart: !archivable(terminal),
+                            icon: "close-agent",
+                          },
+                        ]
+                      : [],
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -998,6 +1001,9 @@ const menuItemsOf = (
               { id: "rename", label: "Rename…", danger: false },
               // A new agent that goes on from its conversation so far, nested under it.
               ...(forkable(terminal) ? [{ id: "fork", label: "Fork", danger: false }] : []),
+              ...(archivable(terminal) && forkable(terminal)
+                ? [{ id: "restart", label: "Restart", danger: false }]
+                : []),
               ...(parkable(terminal)
                 ? [{ id: "park", label: "Archive", danger: false, apart: true }]
                 : []),
@@ -2524,6 +2530,21 @@ export const App = Html.component({
               return terminal
                 ? $.set({ ...model, menu: null }).run(
                     ForkAgent.make({ address: terminal.address, title: titleOf(terminal) }),
+                  )
+                : $.set(model)
+            }
+            case "restart": {
+              const terminal = agentById(world, id)
+              // The one on screen goes on there; a row's stays where the person is.
+              const place = placeOf(model.route)
+              const open = place.kind === "agent" && terminal === agentById(world, place.id)
+              return terminal
+                ? $.set({ ...model, menu: null }).run(
+                    RestartAgent.make({
+                      address: terminal.address,
+                      title: titleOf(terminal),
+                      open,
+                    }),
                   )
                 : $.set(model)
             }
