@@ -230,16 +230,27 @@ const GatewaySettings = Html.component({
 })
 const tabs = ["Servers", "Access", "Skills", "Settings"] as const
 const Tab = S.Literals(tabs)
-const Message = UiSchema.TaggedEnum({ PickedTab: { tab: Tab } })
+const Message = UiSchema.TaggedEnum({
+  PickedTab: { tab: Tab },
+  ClickedImage: { src: S.String },
+})
+const GatewaySectionEvents = UiSchema.TaggedEnum({
+  /** A picture in a skill's folder, to show full size. */
+  OpenedImage: { src: S.String },
+})
 export const GatewaySection = Html.component({
   name: "GatewaySection",
   props: S.Struct({ principals: Principals }),
   model: S.Struct({ tab: Tab }),
   message: Message,
+  events: GatewaySectionEvents,
   restore: false,
 }).make({
   init: ($) => $.set({ tab: "Servers" }),
-  update: { PickedTab: ($, { tab }) => $.evolve({ tab }) },
+  update: {
+    PickedTab: ($, { tab }) => $.evolve({ tab }),
+    ClickedImage: ($, { src }) => $.emit(GatewaySectionEvents.OpenedImage({ src })),
+  },
   view: (h, { tab }) =>
     PanelStack(
       h,
@@ -268,7 +279,10 @@ export const GatewaySection = Html.component({
               }),
             )
           : tab === "Skills"
-            ? GatewaySkills(h, { props: { principals: h.props.principals } })
+            ? GatewaySkills(h, {
+                props: { principals: h.props.principals },
+                onEmit: { OpenedImage: ({ src }) => Message.ClickedImage({ src }) },
+              })
             : GatewaySettings(h, { props: {} }),
     ),
 })

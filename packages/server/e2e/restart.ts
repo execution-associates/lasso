@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmod, readFile, writeFile } from "node:fs/promises"
+import { chmod, readFile, writeFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { mcpHeaders, modernParams } from "@lasso/protocol"
 import type { FakeVaults } from "../test/fake-op.ts"
@@ -124,6 +124,18 @@ export async function run(s: System) {
     const text = document.body.innerText
     return text.includes("Stdio fixture") && text.includes("4 tools") && text.includes("stdio")
   })
+  // A skill in Settings opens on its folder's files, SKILL.md read.
+  const skills = join(s.home, "skills")
+  await mkdir(join(skills, "journey"), { recursive: true })
+  await writeFile(
+    join(skills, "journey", "SKILL.md"),
+    "---\nname: journey\ndescription: A journey skill\n---\nWalk the whole road.\n",
+  )
+  await s.tool("set_gateway_skill_roots", { roots: [skills] })
+  await page.goto(`${base}/settings/gateway`)
+  await (await page.waitForSelector('xpath///*[normalize-space(.)="Skills"]'))!.click()
+  await (await page.waitForSelector('xpath///button[@aria-label="journey"]'))!.click()
+  await page.waitForFunction(() => document.body.innerText.includes("Walk the whole road."))
   await page.goto(`${base}/settings/server`)
   const field = async (label: string) => {
     const id = await page.waitForFunction(
