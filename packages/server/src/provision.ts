@@ -1,18 +1,18 @@
 // Connecting a bot: its inbox in chat (lasso's own, in-process), its token
 // for lasso's tools (`bot-tools.ts`), and the two entries in its folder's
-// `.mcp.json` that make its session use them. A token is given once, at creation; lasso writes it into
+// `.mcp.json` that make its session use them, both MCP over HTTP with the
+// token as a bearer. A token is given once, at creation; lasso writes it into
 // the bot's own `.mcp.json` (mode 600) and keeps no copy. When the entry is
 // missing the token is replaced, since the old one cannot be read back.
 //
-// A bot on another machine gets the relay copied into its folder there, and
-// reaches lasso at 127.0.0.1:<the bots listener's port> on that machine: its
-// ssh connection carries that port back here (a RemoteForward in the Host's
-// ~/.ssh/config block). Lasso opens no port for it.
-import { readFile } from "node:fs/promises"
+// A bot on another machine reaches lasso at 127.0.0.1:<the bots listener's
+// port> on that machine: its ssh connection carries that port back here (a
+// RemoteForward in the Host's ~/.ssh/config block). Lasso opens no port for it.
 import type { BotSpec } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
 import type { Gateway } from "./gateway/catalog.ts"
 import { entries, gatewayPath, handoff, skillsPath } from "./gateway-handoff.ts"
+import { mcpFilesOf } from "./channel-push.ts"
 import type { BotFolder } from "./folder.ts"
 
 export interface ProvisionSettings {
@@ -20,7 +20,7 @@ export interface ProvisionSettings {
     | {
         /**
          * Makes the bot's inbox, owned by lasso's administrator, and answers
-         * the token its relay presents: `keep` while it is still the bot's.
+         * the token its session presents: `keep` while it is still the bot's.
          */
         readonly inbox: (name: string, keep?: string) => Promise<string>
         /** Where a bot on this machine reaches lasso's bot API, such as `http://127.0.0.1:8390`. */
@@ -31,8 +31,6 @@ export interface ProvisionSettings {
          * Absent when there is none.
          */
         readonly remoteUrl?: string | undefined
-        /** `lasso-chat-relay` on this machine. */
-        readonly relay: string
       }
     | undefined
   readonly tools?:
@@ -117,6 +115,101 @@ export const chatServer = "lasso-chat"
 const formerChatServer = "parley"
 const formerTokenVar = "PARLEY_BOT_TOKEN"
 
+/**
+ * The chat token a `lasso-chat` entry holds: its bearer, or the relay's
+ * environment an entry lasso wrote before bots spoke MCP over HTTP.
+ */
+export function heldChatToken(entry: Record<string, unknown> | undefined): string | undefined {
+  const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
+  if (typeof auth === "string" && /^Bearer\s+pb_/i.test(auth))
+    return auth.replace(/^Bearer\s+/i, "")
+  const env = entry?.env as Record<string, unknown> | undefined
+  const token = env?.LASSO_CHAT_TOKEN ?? env?.[formerTokenVar]
+  return typeof token === "string" ? token : undefined
+}
+
+/** Whether an entry is one lasso wrote for chat: its token, or its relay as the command. */
+const isChatEntry = (entry: Record<string, unknown> | undefined): boolean =>
+  heldChatToken(entry) !== undefined ||
+  (typeof entry?.command === "string" && /(parley|lasso-chat)-relay$/.test(entry.command))
+
+/**
+ * The lasso-chat entry of `servers` written as this lasso serves it, keeping
+ * its token while that is still the bot's. An entry of the former name that is
+ * lasso's moves over.
+ */
+async function writeChat(
+  servers: NonNullable<McpFile["mcpServers"]>,
+  bot: BotSpec,
+  chat: NonNullable<ProvisionSettings["chat"]>,
+): Promise<void> {
+  const url = bot.machine === null ? chat.url : chat.remoteUrl
+  if (!url) {
+    throw new ProvisionError(
+      "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
+    )
+  }
+  // An entry already there keeps its token while that is still the bot's,
+  // and is pointed at this lasso: connecting again is how a bot moves.
+  const former = servers[formerChatServer] as Record<string, unknown> | undefined
+  const formerIsOurs =
+    typeof former?.command === "string" && /(parley|lasso-chat)-relay$/.test(former.command)
+  const held =
+    heldChatToken(servers[chatServer]) ?? heldChatToken(formerIsOurs ? former : undefined)
+  if (formerIsOurs) delete servers[formerChatServer]
+  const token = await chat.inbox(bot.name, held)
+  servers[chatServer] = {
+    type: "http",
+    url: `${url.replace(/\/+$/, "")}/mcp`,
+    headers: { Authorization: `Bearer ${token}` },
+  }
+}
+
+/**
+ * Before a bot starts: each MCP file its harness reads that holds lasso's chat
+ * entry (a relay's included) gets the one that reaches lasso over HTTP, with
+ * the same token. A bot never connected is left alone. Answers whether the
+ * entry the session is to read is that one.
+ */
+export async function refreshChat(
+  bot: BotSpec,
+  chat: ProvisionSettings["chat"],
+  folder: BotFolder,
+): Promise<boolean> {
+  if (!chat) return false
+  let reads: boolean | undefined
+  for (const path of mcpFilesOf(bot.harness === "omp" ? "omp" : "claude")) {
+    const text = await folder.read(path).catch(() => undefined)
+    if (text === undefined) continue
+    let file: McpFile
+    try {
+      file = JSON.parse(text) as McpFile
+    } catch {
+      if (path === ".mcp.json") {
+        throw new InvalidMcpFile(
+          "The bot's .mcp.json is not JSON. Fix the file by hand first.",
+          409,
+        )
+      }
+      continue
+    }
+    const servers = { ...file.mcpServers }
+    const ours =
+      isChatEntry(servers[chatServer]) ||
+      /(parley|lasso-chat)-relay$/.test(String(servers[formerChatServer]?.command ?? ""))
+    if (ours) {
+      await writeChat(servers, bot, chat)
+      const next = { ...file, mcpServers: servers }
+      if (!Bun.deepEquals(file, next)) {
+        await folder.write(path, `${JSON.stringify(next, null, 2)}\n`, 0o600)
+      }
+    }
+    // The first file that names it is the one the harness reads it from.
+    if (reads === undefined && servers[chatServer] !== undefined) reads = ours
+  }
+  return reads ?? false
+}
+
 /** The path lasso's tools are served at, which marks an entry as lasso's. */
 export const toolsPath = "/bot-mcp"
 
@@ -171,42 +264,7 @@ export async function connectBot(
     !gatewayEntry(file, slot)
   )
     throw new ProvisionError("Both lasso and lasso-tools are in use")
-  if (settings.chat) {
-    const chat = settings.chat
-    const url = remote ? chat.remoteUrl : chat.url
-    if (!url) {
-      throw new ProvisionError(
-        "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
-      )
-    }
-    // An entry already there keeps its token while that is still the bot's,
-    // and is pointed at this lasso: connecting again is how a relay moves.
-    const former = servers[formerChatServer] as { command?: unknown; env?: unknown } | undefined
-    const formerIsOurs =
-      typeof former?.command === "string" && /(parley|lasso-chat)-relay$/.test(former.command)
-    const had = (servers[chatServer]?.env ?? (formerIsOurs ? former?.env : undefined)) as
-      | Record<string, unknown>
-      | undefined
-    const heldToken = had?.LASSO_CHAT_TOKEN ?? had?.[formerTokenVar]
-    const held = typeof heldToken === "string" ? heldToken : undefined
-    if (formerIsOurs) delete servers[formerChatServer]
-    const token = await chat.inbox(bot.name, held)
-    let command = chat.relay
-    if (remote) {
-      // The relay is this machine's build; on another machine it travels in the bot's folder.
-      await folder.write(
-        ".lasso/lasso-chat-relay",
-        new Uint8Array(await readFile(chat.relay)),
-        0o755,
-      )
-      command = `${folder.path.replace(/\/+$/, "")}/.lasso/lasso-chat-relay`
-    }
-    servers[chatServer] = {
-      command,
-      args: [],
-      env: { LASSO_CHAT_URL: url, LASSO_CHAT_TOKEN: token },
-    }
-  }
+  if (settings.chat) await writeChat(servers, bot, settings.chat)
 
   // The managed gate URL distinguishes it from an upstream named gate.
   if (servers.gate?.url === "http://127.0.0.1:8730/mcp") delete servers.gate

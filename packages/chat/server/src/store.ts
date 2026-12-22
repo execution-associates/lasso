@@ -47,14 +47,6 @@ export interface StoreOptions {
    * polled within this long (10 min).
    */
   jobOfflineMs?: number
-  /** A scheduled firing found this late (the server was down) is skipped (10 min). */
-  jobGraceMs?: number
-  /**
-   * A one-off (`once_at`) found late, because the server was down or the
-   * bot's channel was away at its time, still fires once within this long
-   * of its time (1 h); past it, it is marked missed and never fires.
-   */
-  jobOnceGraceMs?: number
   /** One attachment's size cap in bytes (10 MiB). */
   attachmentMaxBytes?: number
   /** What one person's attachments may add up to (500 MiB, 2000 files). */
@@ -593,6 +585,7 @@ export class Store {
       "SELECT person_id FROM chat_grants WHERE bot_id = ?",
       bot.id,
     )
+    await this.jobs.backend?.removeBot(bot.name)
     await this.files.deleteOfBot(bot.id)
     await this.tx(async () => {
       await this.db.run("DELETE FROM chat_notifications WHERE bot_id = ?", bot.id)
@@ -1292,8 +1285,15 @@ export class Store {
    * the lease. Access is read now, not when the event was queued: an event of
    * a person who lost access is dropped, and the facts in `meta` are the
    * current ones. Every claim also marks the bot's channel as seen.
+   *
+   * A permission verdict comes before everything queued: the dialog it answers
+   * is what keeps the rest from being taken. Events in `skip` are passed over.
    */
-  async claim(botId: string, session: string): Promise<BotEvent | null> {
+  async claim(
+    botId: string,
+    session: string,
+    skip: readonly number[] = [],
+  ): Promise<BotEvent | null> {
     const dropped: string[] = []
     const event = await this.tx(async () => {
       // Afresh on each run of it (pg.ts runs a transaction again on a conflict).
@@ -1308,8 +1308,11 @@ export class Store {
       )
       for (;;) {
         const e = await this.db.get<BotEventRow>(
-          "SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+          `SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued'
+             ${skip.length > 0 ? `AND id NOT IN (${skip.map(() => "?").join(", ")})` : ""}
+             ORDER BY (kind = 'permission') DESC, id LIMIT 1`,
           botId,
+          ...skip,
         )
         if (!e) return null
         let built: BotEvent | null

@@ -23,7 +23,7 @@ function put(dir: string, spec: Spec | string) {
 function run(dir: string, columns = 80, rows = 30) {
   const canvas = createCanvas({ dir })
   const app = createTestApp({ columns, rows, mouse: true, view: canvas.view })
-  // What main.ts does when spec.json changes: reread it, then draw.
+  // What pane.ts does when spec.json changes: reread it, then draw.
   const reload = () => {
     const loaded = canvas.load()
     app.frame.redraw()

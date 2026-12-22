@@ -97,7 +97,7 @@ export async function run(s: System) {
       target,
     })
   const agent = await subscribe({ agent: address }),
-    relay = await subscribe({ bot })
+    botSub = await subscribe({ bot })
   const self = await s.tool<Subscription>("subscribe_mcp_event", {
     name: status,
     arguments: { address },
@@ -122,12 +122,12 @@ export async function run(s: System) {
   const waiting = await s.until(async () => {
     const rows = await list()
     return (
-      [agent, relay].every((sub) => rows.find((r) => r.id === sub.id)?.pendingSeqs.length === 1) &&
+      [agent, botSub].every((sub) => rows.find((r) => r.id === sub.id)?.pendingSeqs.length === 1) &&
       rows
     )
   }, "one journal item per target while the agent is blocked")
   const seq = (sub: Subscription) => waiting.find((r) => r.id === sub.id)!.pendingSeqs[0]!
-  assert.notEqual(seq(agent), seq(relay))
+  assert.notEqual(seq(agent), seq(botSub))
   assert.deepEqual((await targets.receipts()).agent, [])
   await s.restart("crash")
   await s.until(
@@ -154,7 +154,7 @@ export async function run(s: System) {
         const got = await targets.receipts()
         return got.agent.length > 0 && got.bot.length > 0 && got
       },
-      "new agent turn and chat relay receipt",
+      "new agent turn and bot receipt",
       75000,
     )
     .catch(async (error) => {
@@ -163,7 +163,7 @@ export async function run(s: System) {
     })
   for (const [sub, lines] of [
     [agent, seen.agent],
-    [relay, seen.bot],
+    [botSub, seen.bot],
   ] as const) {
     // A restarted fleet also reports the observation gap for the status watch.
     const pointers = lines.filter(
@@ -184,10 +184,10 @@ export async function run(s: System) {
   const asAgent = (n: number) =>
     fetch(`${s.base}/api/mcp-events/items/${n}`, { headers: { "x-lasso-terminal": address } })
   assert.equal((await asAgent(seq(agent))).status, 200)
-  assert.equal((await asAgent(seq(relay))).status, 404)
+  assert.equal((await asAgent(seq(botSub))).status, 404)
   assert.deepEqual((await list()).find((r) => r.id === self.id)?.pendingSeqs, [])
   await s.tool("set_mcp_event_policy", { allowedUrls: [], grants: [] })
   assert.equal((await asAgent(seq(agent))).status, 403)
-  for (const { id } of [agent, relay, self]) await s.tool("unsubscribe_mcp_event", { id })
+  for (const { id } of [agent, botSub, self]) await s.tool("unsubscribe_mcp_event", { id })
   assert.deepEqual(await list(), [])
 }

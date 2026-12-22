@@ -49,7 +49,10 @@ test("concurrent starts publish one complete mod and a warm start only probes", 
     expect(await readFile(join(a!, "hooks/register.ts"))).toEqual(
       await readFile(join(root, "hooks/register.ts")),
     )
-    expect((await stat(join(a!, "skills/panes/pane"))).mode & 0o100).toBeTruthy()
+    // The panes skill's canvas runs from here where lasso is not installed (bun or node).
+    expect(await readFile(join(a!, "skills/panes/src/main.ts"))).toEqual(
+      await readFile(join(root, "skills/panes/src/main.ts")),
+    )
     expect(await readdir(join(a!, "hooks"))).not.toContain("register.test.ts")
     expect(await readdir(join(a!, "skills/panes"))).not.toContain("test")
     expect(await readdir(join(a!, ".claude-plugin"))).not.toContain("types")

@@ -1,8 +1,9 @@
 // Chat, inside lasso: bots' inboxes, people, conversations, asks and jobs, on
 // lasso's own database and served by lasso's own listeners. Nothing goes
 // over the network between them: lasso's UI reaches chat's People API as
-// the administrator, the relay beside each bot reaches the bot API with the
-// bot's token, and provisioning calls chat's store directly.
+// the administrator, each bot's session reaches chat's MCP with the bot's
+// token, lasso types chat's events into the bot's terminal, and provisioning
+// calls chat's store directly.
 import { userInfo } from "node:os"
 import {
   type App,
@@ -18,7 +19,7 @@ import {
 import type { Db } from "@lasso/chat-server/pg"
 
 // Includes the old /hooks/bots/<bot>/<job> addresses of migrated jobs.
-export const botPrefixes = ["/relay", "/bot/v1", "/hooks/jobs", "/hooks/bots"] as const
+export const botPrefixes = ["/bot/v1", "/hooks/jobs", "/hooks/bots"] as const
 
 export interface ChatOptions extends StoreOptions, AppOptions, PushOptions {
   /** lasso's database, with chat's tables brought up to date (openStore). */
@@ -140,8 +141,8 @@ export class Chat {
   }
 
   /**
-   * What a bot reaches with its own token: the relay's wire, MCP over HTTP,
-   * the plain bot API and jobs' webhooks. Undefined for any other path. `/mcp`
+   * What a bot reaches with its own token: MCP over HTTP, the plain bot API
+   * and jobs' webhooks. Undefined for any other path. `/mcp`
    * is chat's only for a bot token; every other `/mcp` is lasso's.
    */
   serveBot(request: Request, url: URL): Promise<Response> | undefined {
@@ -154,7 +155,7 @@ export class Chat {
 
   /**
    * A bot's inbox, granted to the administrator as its owner, and the token
-   * its relay presents. `keep`, a token the bot already holds, is kept while
+   * its session presents. `keep`, a token the bot already holds, is kept while
    * it is still this bot's; otherwise a new one replaces whatever it had.
    */
   inbox(name: string, keep?: string): Promise<string> {

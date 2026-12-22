@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHmac, randomBytes } from "node:crypto"
 import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -521,4 +522,224 @@ async function jobUi(s: System) {
   await page.click(way)
   await page.waitForSelector(".job-page")
   assert.equal(new URL(page.url()).pathname, "/jobs/greeter/runs")
+
+  await webhooks(s)
+}
+
+interface Made {
+  trigger: { id: string; auth: string }
+  webhook: { path: string; key: string; auth: string }
+}
+
+// A job's webhooks, as their callers send to them over HTTP: a bearer key, a
+// Standard Webhooks signature and GitHub's each start a run and answer
+// 202 {run_id}; a bad or stale signature is refused, a replay too, an
+// oversize body and a flood. Then the trigger's card: its kind picked and a
+// test sent through the server, its run listed under it.
+async function webhooks(s: System) {
+  const { base, page } = s
+  const captures = join(import.meta.dir, "../../../.dev/e2e")
+  await s.tool("create_job", { name: "hooked", code: greeter })
+  const post = (path: string, body: BodyInit, headers: Record<string, string> = {}) =>
+    fetch(new URL(path, base), {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body,
+    })
+  const started = async (answer: Response, input: unknown) => {
+    const text = await answer.text()
+    assert.equal(answer.status, 202, text)
+    const { run_id } = JSON.parse(text) as { run_id: string }
+    assert.match(run_id, /^run_/)
+    const ran = await s.tool<{ run: Run & { trigger_id: string }; input: unknown }>("get_run", {
+      run: run_id,
+    })
+    assert.equal(ran.run.trigger_kind, "webhook")
+    assert.deepEqual(ran.input, input)
+    return ran.run
+  }
+  const refused = async (answer: Response, status: number, why: RegExp) => {
+    const text = await answer.text()
+    assert.equal(answer.status, status, text)
+    assert.match(text, why)
+  }
+
+  // Bearer: today's key.
+  const bearer = await s.tool<Made>("add_trigger", { job: "hooked", kind: "webhook" })
+  assert.equal(bearer.webhook.auth, "bearer")
+  const path = bearer.webhook.path
+  const byKey = await started(
+    await post(path, JSON.stringify({ name: "Key" }), {
+      authorization: `Bearer ${bearer.webhook.key}`,
+    }),
+    { name: "Key" },
+  )
+  assert.equal(byKey.trigger_id, bearer.trigger.id)
+  await refused(await post(path, "{}", { authorization: "Bearer jwh_wrong" }), 401, /Bearer/)
+  await refused(await post(path, "{}"), 401, /Bearer/)
+  await refused(await post("/hooks/jobs/trg_0000000000000000", "{}"), 404, /no such webhook/)
+  // Over 1 MiB, by its length or, sent in chunks with none, as it is read.
+  const big = "x".repeat((1 << 20) + 1)
+  await refused(
+    await post(path, big, { authorization: `Bearer ${bearer.webhook.key}` }),
+    413,
+    /at most/,
+  )
+  const chunks = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let i = 0; i < 20; i++) controller.enqueue(new Uint8Array(64 * 1024).fill(120))
+      controller.close()
+    },
+  })
+  await refused(
+    await post(path, chunks, { authorization: `Bearer ${bearer.webhook.key}` }),
+    413,
+    /at most/,
+  )
+
+  // Standard Webhooks: the same trigger given the kind gets a whsec_ secret; its bearer key stops.
+  const standard = await s.tool<Made>("update_trigger", {
+    trigger: bearer.trigger.id,
+    auth: "standard",
+  })
+  assert.equal(standard.trigger.auth, "standard")
+  assert.match(standard.webhook.key, /^whsec_[A-Za-z0-9+/]+=*$/)
+  await refused(
+    await post(path, "{}", { authorization: `Bearer ${bearer.webhook.key}` }),
+    401,
+    /webhook-id/,
+  )
+  const secret = Buffer.from(standard.webhook.key.slice(6), "base64")
+  const signed = (body: string, id: string, at = Math.floor(Date.now() / 1000), key = secret) => ({
+    "webhook-id": id,
+    "webhook-timestamp": String(at),
+    "webhook-signature": `v1,${createHmac("sha256", randomBytes(32)).update("x").digest("base64")} v1,${createHmac("sha256", key).update(`${id}.${at}.${body}`).digest("base64")}`,
+  })
+  const event = JSON.stringify({ name: "Standard" })
+  await started(await post(path, event, signed(event, "msg_e2e_1")), { name: "Standard" })
+  await refused(await post(path, event, signed(event, "msg_e2e_1")), 409, /replay/)
+  await refused(
+    await post(path, event, signed(event, "msg_e2e_2", undefined, randomBytes(32))),
+    401,
+    /signature/,
+  )
+  await refused(
+    await post(path, event, signed(event, "msg_e2e_3", Math.floor(Date.now() / 1000) - 600)),
+    401,
+    /five minutes/,
+  )
+  // The body is signed: another body under the same headers is refused.
+  await refused(
+    await post(path, '{"name":"Mallory"}', signed(event, "msg_e2e_4")),
+    401,
+    /signature/,
+  )
+
+  // GitHub: X-Hub-Signature-256 over the body, X-GitHub-Delivery once.
+  const github = await s.tool<Made>("add_trigger", {
+    job: "hooked",
+    kind: "webhook",
+    auth: "github",
+  })
+  assert.equal(github.trigger.auth, "github")
+  const hub = (body: string, delivery: string, key = github.webhook.key) => ({
+    "x-github-event": "push",
+    "x-github-delivery": delivery,
+    "x-hub-signature-256": `sha256=${createHmac("sha256", key).update(body).digest("hex")}`,
+  })
+  const push = JSON.stringify({ name: "GitHub", ref: "refs/heads/main" })
+  await started(await post(github.webhook.path, push, hub(push, "d-1")), {
+    name: "GitHub",
+    ref: "refs/heads/main",
+  })
+  await refused(await post(github.webhook.path, push, hub(push, "d-1")), 409, /replay/)
+  await refused(
+    await post(github.webhook.path, push, hub(push, "d-2", "wrong")),
+    401,
+    /does not match/,
+  )
+  await refused(await post(github.webhook.path, push), 401, /X-Hub-Signature-256/)
+
+  // A flood: past its burst, a trigger answers 429 with when to come back.
+  const flooded = await s.tool<Made>("add_trigger", { job: "hooked", kind: "webhook" })
+  const answers = []
+  for (let i = 0; i < 25; i++) answers.push(await post(flooded.webhook.path, "{}"))
+  const limited = answers.filter((one) => one.status === 429)
+  assert.ok(limited.length >= 4, answers.map((one) => one.status).join(" "))
+  assert.ok(Number(limited[0]!.headers.get("retry-after")) >= 1)
+  assert.ok(answers.slice(0, 20).every((one) => one.status === 401))
+  await s.tool("remove_trigger", { trigger: flooded.trigger.id })
+
+  // The card: its address, its kind picked, a test sent through the server.
+  await page.setViewport({ width: 1280, height: 900 })
+  await page.goto(`${base}/jobs/hooked/triggers`)
+  await page.waitForSelector(".webhook-card")
+  const card = async () => {
+    for (const one of await page.$$(".job-trigger")) {
+      if (await one.evaluate((node, id) => node.textContent!.includes(id), github.trigger.id))
+        return one
+    }
+    throw new Error("no card for the GitHub webhook")
+  }
+  assert.match(
+    await (await card()).$eval(".webhook-url", (node) => node.textContent!),
+    new RegExp(`POST .*/hooks/jobs/${github.trigger.id}$`),
+  )
+  const before = (await s.tool<{ runs: Run[] }>("list_runs", { job: "hooked" })).runs.length
+  await (await card()).$eval(".webhook-test", (button) => (button as HTMLButtonElement).click())
+  await page.waitForFunction(() =>
+    document.querySelector(".webhook-tested")?.textContent?.startsWith("202 · started run"),
+  )
+  const tested = (
+    await s.tool<{ runs: Array<Run & { trigger_id: string }> }>("list_runs", {
+      job: "hooked",
+    })
+  ).runs
+  assert.equal(tested.length, before + 1)
+  assert.equal(tested[0]!.trigger_id, github.trigger.id)
+  assert.deepEqual(
+    Object.keys((await s.tool<{ input: object }>("get_run", { run: tested[0]!.id })).input),
+    ["test", "sent_at"],
+  )
+  // Its run is listed on its card.
+  await page.waitForFunction(
+    (n) =>
+      [...document.querySelectorAll(".job-trigger")].some((node) =>
+        node.querySelector(".webhook-runs")?.textContent?.includes(`#${n}`),
+      ),
+    {},
+    tested[0]!.n,
+  )
+  // Picking Standard Webhooks on the card gives it a secret, shown once, and the test send signs with it.
+  await (
+    await card()
+  ).$$eval(".webhook-auth .seg-item", (items) =>
+    (items as HTMLElement[]).find((one) => one.textContent === "Standard Webhooks")!.click(),
+  )
+  await page.waitForFunction(() =>
+    document.querySelector(".webhook-key")?.textContent?.includes("signing secret"),
+  )
+  const shown = await page.$eval(".webhook-key code", (node) => node.textContent!)
+  assert.match(shown, /^whsec_/)
+  const { job } = await s.tool<{ job: { triggers: Array<{ id: string; auth: string }> } }>(
+    "get_job",
+    { job: "hooked" },
+  )
+  assert.equal(job.triggers.find((one) => one.id === github.trigger.id)!.auth, "standard")
+  await (await card()).$eval(".webhook-test", (button) => (button as HTMLButtonElement).click())
+  await page.waitForFunction(() =>
+    document.querySelector(".webhook-tested")?.textContent?.startsWith("202 · started run"),
+  )
+  // A caller with the secret the card showed is let in.
+  const later = JSON.stringify({ name: "Card" })
+  await started(
+    await post(
+      github.webhook.path,
+      later,
+      signed(later, "msg_e2e_card", undefined, Buffer.from(shown.slice(6), "base64")),
+    ),
+    { name: "Card" },
+  )
+  await (await card()).screenshot({ path: `${captures}/job-webhook-card.png` })
+  await page.screenshot({ path: `${captures}/job-webhooks.png` })
 }

@@ -494,6 +494,18 @@ const steps: readonly string[] = [
    END $$;
    CREATE TRIGGER mcp_job_status AFTER INSERT OR UPDATE OF status ON job_runs
      FOR EACH ROW EXECUTE FUNCTION mcp_job_status();`,
+  // How a job's webhook checks its callers (jobs/hook.ts): its bearer key's
+  // hash, or a Standard Webhooks or GitHub signature made with a secret kept
+  // sealed in `secrets`; and the deliveries' ids each signed kind has seen,
+  // kept a while so a replay is refused.
+  `ALTER TABLE job_triggers ADD COLUMN auth TEXT NOT NULL DEFAULT 'bearer'
+     CHECK (auth IN ('bearer','standard','github'));
+   CREATE TABLE job_hook_deliveries (trigger_id TEXT NOT NULL REFERENCES job_triggers ON DELETE CASCADE,
+     delivery TEXT NOT NULL, expires_at BIGINT NOT NULL, PRIMARY KEY (trigger_id, delivery));
+   CREATE INDEX job_hook_deliveries_expiry ON job_hook_deliveries(expires_at);`,
+  // Each bot's chat job (chat_jobs) as the Job it became, a bot job
+  // (jobs/bot-target.ts, migrateBotJobs): moved once, at a start.
+  `CREATE TABLE job_bot_moves (chat_job TEXT PRIMARY KEY, job_id TEXT NOT NULL, at BIGINT NOT NULL);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

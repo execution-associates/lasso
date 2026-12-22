@@ -1,13 +1,23 @@
-// lasso's deployment, whole: the machine it runs on and what is in front of
-// it. scripts/alchemy.sh runs it on the host, from a copy of this folder with
-// its packages installed from bun.lock (frozen, no install scripts), never in
-// a sandbox, which can write this checkout. Everything specific to one install
-// (the machine, the domain, the Cloudflare zone and tunnel, /etc/lasso.env's
-// lines) comes from deploy.env (deploy.env.example lists it).
+// lasso's deployment, whole, as one Alchemy program with a target per stage
+// (LASSO_TARGET, set by the tool that runs it; infra/src/stage.ts stages and
+// runs it on the host, from a copy of this folder with its packages installed
+// from bun.lock, frozen, no install scripts, never in a sandbox, which can
+// write this checkout):
+//
+// - host (infra/host.ts, infra/deploy.ts; stage ALCHEMY_STAGE, prod): the
+//   machine lasso runs on and what is in front of it, below.
+// - sandbox (infra/sandbox.ts): this checkout's isb sandbox, readied for its
+//   installs, checks, tests and builds (src/IsbSandbox.ts).
+// - mac, ios (infra/release.ts): the Mac app on lasso's GitHub release, and
+//   the iPhone app on TestFlight, built on the Mac over ssh (src/release/).
+//
+// The host target. Everything specific to one install (the machine, the
+// domain, the Cloudflare zone and tunnel, /etc/lasso.env's lines) comes from
+// deploy.env (deploy.env.example lists it).
 //
 // - The machine, over ssh (@execution-associates/alchemy-host): lasso's
 //   binaries and mod in LASSO_INSTALL_DIR, built beforehand into dist/ by
-//   scripts/deploy.sh; /etc/lasso.env; lasso.service, lasso-tap.service and
+//   infra/deploy.ts; /etc/lasso.env; lasso.service, lasso-tap.service and
 //   lasso-llm.service, each restarted only when what it runs changed.
 // - Database: lasso's Postgres. An isb database on the host when deploy.env
 //   names one (LASSO_DB_NAME), adopted when it exists; otherwise
@@ -41,10 +51,15 @@ import { IsbDatabase, type IsbDatabaseProps } from "./src/IsbDatabase.ts"
 import * as Lasso from "./src/providers.ts"
 import { account, envLines, host, installDir, optional, required } from "./src/settings.ts"
 import { unit } from "./src/units.ts"
+import { programs, type Target } from "./src/targets.ts"
 
 if (process.env.LASSO_INFRA_READONLY === "1") guardReadOnly()
 
-/** The checkout being deployed: its dist/ (built by scripts/deploy.sh), mod/, scripts/ and units. */
+const target = (process.env.LASSO_TARGET ?? "host") as Target
+/** A setting only the host target needs, required there. */
+const hostSetting = (name: string): string => (target === "host" ? required(name) : "")
+
+/** The checkout being deployed: its dist/ (built by infra/deploy.ts), mod/, scripts/ and units. */
 const source = resolve(required("LASSO_SOURCE"))
 const withToken = process.env.LASSO_INFRA_TOKEN !== "0"
 const sha = (...paths: string[]) => {
@@ -72,10 +87,10 @@ const DATABASE: Omit<IsbDatabaseProps, "host"> | undefined =
       }
 
 /** The hostname lasso is served on, such as lasso.example.com. */
-const DOMAIN = required("LASSO_DOMAIN")
-const ZONE_ID = required("CLOUDFLARE_ZONE_ID")
+const DOMAIN = hostSetting("LASSO_DOMAIN")
+const ZONE_ID = hostSetting("CLOUDFLARE_ZONE_ID")
 /** The Cloudflare tunnel that reaches the host lasso runs on. */
-const TUNNEL_ID = required("CLOUDFLARE_TUNNEL_ID")
+const TUNNEL_ID = hostSetting("CLOUDFLARE_TUNNEL_ID")
 /** An Access application that already guards DOMAIN, adopted rather than made. */
 const ACCESS_APP_ID = optional("LASSO_ACCESS_APP_ID")
 /** Who may sign in as lasso's admin. Required for a new application; for an adopted one, set to manage its policy. */
@@ -83,7 +98,7 @@ const ADMIN_EMAILS = (optional("LASSO_ADMIN_EMAILS") ?? "")
   .split(",")
   .map((one) => one.trim())
   .filter((one) => one !== "")
-if (ACCESS_APP_ID === undefined && ADMIN_EMAILS.length === 0) {
+if (target === "host" && ACCESS_APP_ID === undefined && ADMIN_EMAILS.length === 0) {
   throw new Error("LASSO_ADMIN_EMAILS is not set: a new Access application needs someone it admits")
 }
 // Cloudflare's "Access: Apps and Policies Write" permission group at account
@@ -153,7 +168,7 @@ const machine = (runtime?: {
   Effect.gen(function* () {
     const user = { root: false, owner: account.user, group: account.user } as const
     // What a deploy installs is a deploy's to replace: these take over what is
-    // there (scripts/deploy.sh refuses to put an older lasso over a newer one).
+    // there (infra/host.ts refuses to put an older lasso over a newer one).
     const bin = (name: string, from: string) =>
       Host.File(`Bin-${name}`, {
         host,
@@ -163,9 +178,6 @@ const machine = (runtime?: {
         ...user,
       }).pipe(adopt(true))
     const lasso = yield* bin("lasso", "dist/lasso")
-    yield* bin("lasso-chat-relay", "dist/lasso-chat-relay")
-    yield* bin("lasso-ask", "scripts/lasso-ask")
-    yield* bin("lasso-ask-wait", "scripts/lasso-ask-wait")
     // The mod lasso hands Claude Code (LASSO_MOD_DIR names it).
     const mod = yield* Host.Directory("Mod", {
       host,
@@ -174,13 +186,14 @@ const machine = (runtime?: {
       exclude: [".claude-plugin/types"],
       ...user,
     }).pipe(adopt(true))
-    // On the PATH, as install.sh links them.
+    // On the PATH, as install.sh links them: lasso-ask and lasso-ask-wait are
+    // lasso, which runs as the command a link is named for.
     yield* Host.Command("PathLinks", {
       host,
       run: ["lasso", "lasso-ask", "lasso-ask-wait"]
         .map(
           (name) =>
-            `ln -sf ${Host.quote(`${installDir}/${name}`)} ${Host.quote(`${account.home}/.local/bin/${name}`)}`,
+            `ln -sf ${Host.quote(`${installDir}/lasso`)} ${Host.quote(`${account.home}/.local/bin/${name}`)}`,
         )
         .join(" && ")
         .replace(/^/, `mkdir -p ${Host.quote(`${account.home}/.local/bin`)} && `),
@@ -243,30 +256,42 @@ const machine = (runtime?: {
     return { lasso: lasso.sha256, mod: mod.tree, env: env.keys }
   })
 
-export default Alchemy.Stack(
-  "LassoNext",
-  {
-    providers: Layer.mergeAll(Cloudflare.providers(), Lasso.providers(), Host.providers()),
-    // Local state, in the host-only copy scripts/alchemy.sh runs this from,
-    // its secrets (the env file's content) encrypted with ALCHEMY_STATE_PASSPHRASE.
-    state: Alchemy.localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
-  },
-  Effect.gen(function* () {
-    const cf = yield* cloudflare
+export default target === "host"
+  ? Alchemy.Stack(
+      "LassoNext",
+      {
+        providers: Layer.mergeAll(Cloudflare.providers(), Lasso.providers(), Host.providers()),
+        // Local state, in the host-only copy infra/src/stage.ts runs this from,
+        // its secrets (the env file's content) encrypted with ALCHEMY_STATE_PASSPHRASE.
+        state: Alchemy.localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
+      },
+      Effect.gen(function* () {
+        const cf = yield* cloudflare
 
-    const host = yield* machine(
-      cf.runtimeToken ? { token: cf.runtimeToken.value, accountId: cf.accountId } : undefined,
+        const host = yield* machine(
+          cf.runtimeToken ? { token: cf.runtimeToken.value, accountId: cf.accountId } : undefined,
+        )
+
+        return {
+          lasso: host.lasso,
+          env: host.env,
+          ...(DATABASE
+            ? { database: `isb ${DATABASE.org}/${DATABASE.project}/${DATABASE.name}` }
+            : {}),
+          hostname: cf.hostname.name,
+          tunnel: cf.tunnel.tunnelId,
+          accessAppId: cf.admin.applicationId,
+          accessAud: cf.admin.aud,
+          ...(cf.runtimeToken ? { runtimeTokenId: cf.runtimeToken.tokenId } : {}),
+        }
+      }),
     )
-
-    return {
-      lasso: host.lasso,
-      env: host.env,
-      ...(DATABASE ? { database: `isb ${DATABASE.org}/${DATABASE.project}/${DATABASE.name}` } : {}),
-      hostname: cf.hostname.name,
-      tunnel: cf.tunnel.tunnelId,
-      accessAppId: cf.admin.applicationId,
-      accessAud: cf.admin.aud,
-      ...(cf.runtimeToken ? { runtimeTokenId: cf.runtimeToken.tokenId } : {}),
-    }
-  }),
-)
+  : Alchemy.Stack(
+      "LassoNext",
+      {
+        providers: Lasso.providers(),
+        // Local state, in the target's own folder: nothing secret is in it.
+        state: Alchemy.localState().pipe(Layer.orDie),
+      },
+      programs(target, source),
+    )

@@ -6,7 +6,7 @@
 // `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`,
 // `/api/agent-asks/wait` and `/api/agent-asks/:id/ack` are for
 // `lasso-ask-wait`: the pull beside lasso's own push (ask-delivery.ts).
-// `scripts/lasso-ask` is the same side as a command, for an agent or bot on a
+// `lasso ask` (`lasso-ask`, ask-cli.ts) is the same side as a command, for an agent or bot on a
 // harness without Claude's mod: it names its terminal, posts a form, and
 // lasso reads which session that terminal runs.
 // `/api/agent-asks/mine/open` is what the mod's `/asks` pane lists: the asker's
@@ -455,6 +455,36 @@ export function mcpAsker(args: Record<string, unknown>, caller: Asker): Asker {
   return { address: `session:${session}`, title: given || "A Claude Code session", session }
 }
 
+/** How long a new ask waits for lasso to find the terminal running its session. */
+const FIND_MS = 5000
+
+/**
+ * The asker of an agent's own ask, once it named only its session (the mod does,
+ * through the connector): the terminal running that session, so the ask is in
+ * that agent's Asks tab and its answer is typed there. A session in none of
+ * lasso's terminals stays the asker by itself.
+ */
+export async function withTerminal(asker: Asker, deps: AgentAskDeps): Promise<Asker> {
+  const { session } = asker
+  const read = deps.session
+  if (!session || !read || asker.address !== `session:${session}`) return asker
+  const looks = deps
+    .terminals()
+    .filter((one) => one.live)
+    .map(async (one) => {
+      if ((await read(one.address)) !== session) throw new Error("another session")
+      return one
+    })
+  // One machine that does not answer must not hold the ask up.
+  const found = await Promise.race([
+    Promise.any(looks).catch(() => undefined),
+    Bun.sleep(FIND_MS).then(() => undefined),
+  ])
+  return found
+    ? { address: found.address, title: titleOf(found), session, page: pageOf(found) }
+    : asker
+}
+
 const optionsSchema = {
   type: "array",
   maxItems: 9,
@@ -542,7 +572,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     {
       name: "ask_user",
       description:
-        "Ask the person through the Inbox (phone notification unless quiet). Returns ask_id and delivery. Only local MCP calls with a terminal header and a known session get `push` into that terminal. whoami does not bind calls. In omp use the local lasso-ask command for push. For `pull`, use get_ask with wait_seconds; do not file again. Withdraw with withdraw_ask when no longer needed.",
+        "Ask the person through the Inbox (phone notification unless quiet). Returns ask_id and delivery. Only a call lasso can tie to a session in one of its terminals gets `push` into that terminal: a local one with a terminal header, or one lasso's Claude Code mod makes for its session. If you have an `ask_user` tool of your own beside this one, use that. whoami does not bind calls. In omp use the local lasso-ask command for push. For `pull`, use get_ask with wait_seconds; do not file again. Withdraw with withdraw_ask when no longer needed.",
       inputSchema: askUserSchema,
       run: async (args) => {
         const dialog = args.dialog
@@ -551,7 +581,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         }
         const named = mcpAsker(args, caller())
         const made = await deps.asks.create(
-          dialog === undefined ? await withSession(named, deps) : named,
+          dialog === undefined ? await withSession(await withTerminal(named, deps), deps) : named,
           {
             ...newAskOf(args),
             ...(dialog === undefined

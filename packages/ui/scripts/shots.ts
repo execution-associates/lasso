@@ -85,7 +85,7 @@ const send = (method: string, params: object = {}) =>
     ws.send(JSON.stringify({ id, method, params }))
   })
 await send("Runtime.enable")
-// The deployed lasso is behind Cloudflare Access: scripts/live-shots.sh hands
+// The deployed lasso is behind Cloudflare Access: scripts/live-shots.ts hands
 // over the verify service token, sent on every request (websockets included).
 if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
   await send("Network.enable")

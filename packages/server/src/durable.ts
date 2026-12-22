@@ -1,10 +1,8 @@
 // Durable work on DBOS (effect-dbos), in the lasso that owns the database:
-// each job firing is a workflow named for it, so one begun before a crash is
-// finished after it, once; each watch run is a workflow that sees it to its
-// end; and Claude Code updates are a daily schedule. When to fire stays in
-// SQL (chat's `fireDue`). DBOS keeps its tables in lasso's database, in the
-// schema `dbos`, and wakes on Postgres's notifications.
-import type { Dispatch, Fired, Firing, Jobs, RunWatcher } from "@lasso/chat-server"
+// each job's run is a workflow (jobs/workflow.ts), so one begun before a
+// crash is finished after it; Claude Code updates and the Plan's briefs are
+// schedules; sharing's steps are workflows. DBOS keeps its tables in lasso's
+// database, in the schema `dbos`, and wakes on Postgres's notifications.
 import { withPassword } from "@lasso/chat-server/pg"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
@@ -24,7 +22,6 @@ class Work extends Context.Service<
   Work,
   {
     readonly share: ShareStep
-    readonly jobs: Jobs
     readonly brief: BriefStep
     readonly updates: ClaudeUpdates
   }
@@ -37,76 +34,22 @@ const FiringSchema = Schema.Struct({
   due: Schema.optionalKey(Schema.Number),
 })
 
-const FiredSchema = Schema.Union([
-  Schema.Struct({ event_id: Schema.Number }),
-  Schema.Struct({ run_id: Schema.String }),
-  Schema.Struct({ refused: Schema.Literals(["bot_offline", "run_in_progress"]) }),
-  Schema.Struct({ skipped: Schema.Literal(true) }),
-])
-
-const RunSchema = Schema.Struct({ job: Schema.String, run: Schema.String })
-
-const DeadlineSchema = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("gone") }),
-  Schema.Struct({ state: Schema.Literals(["queued", "running"]), until: Schema.Number }),
-])
-
 /** A step's database work is tried again, a few times, before the workflow fails. */
 const retry = { maxAttempts: 4, intervalSeconds: 1, backoffRate: 2 }
 
-/** What a watch run's workflow hears when the run ends before its deadline (Jobs' `runEnded`). */
-const ENDED = "ended"
-
-/** Sees a watch run to its end: gives it up at its deadline unless it ended before. */
+// A bot's job firing and its watch's run were workflows of their own. A bot's
+// job is a job now (jobs/bot-target.ts), and its runs are `jobRun`'s; these
+// stay registered, doing nothing, so one a lasso left unfinished is recovered
+// and ends.
 const watchRun = Durable.workflow("watch-run", {
-  input: RunSchema,
+  input: Schema.Struct({ job: Schema.String, run: Schema.String }),
   success: Schema.Void,
-  execute: ({ job, run }) =>
-    Effect.gen(function* () {
-      const { jobs } = yield* Work
-      for (;;) {
-        const seen = yield* Durable.step(
-          "look",
-          Effect.promise(() => jobs.runDeadline(job, run)),
-          { success: DeadlineSchema, retry },
-        )
-        if (seen.state === "gone") return
-        const now = yield* Durable.now
-        if (now < seen.until) {
-          // Woken early when the run ends (or its deadline may have moved);
-          // either way it looks again.
-          yield* Durable.receive(Schema.Null, { topic: ENDED, timeout: seen.until - now })
-          continue
-        }
-        yield* Durable.step(
-          "end",
-          Effect.promise(() => jobs.endRun(job, run)),
-          { success: Schema.Boolean, retry },
-        )
-      }
-    }),
+  execute: () => Effect.void,
 })
-
-/** One firing of a job; a watch's run it queued is handed to `watch-run`. */
 const jobFire = Durable.workflow("job-fire", {
   input: FiringSchema,
-  success: FiredSchema,
-  execute: (firing) =>
-    Effect.gen(function* () {
-      const { jobs } = yield* Work
-      const fired = yield* Durable.step(
-        "carry-out",
-        Effect.promise(() => jobs.carryOut(firing)),
-        { success: FiredSchema, retry },
-      )
-      if ("run_id" in fired) {
-        yield* watchRun.start(
-          { job: firing.job, run: fired.run_id },
-          { id: `watch-${fired.run_id}` },
-        )
-      }
-      return fired
-    }),
+  success: Schema.Struct({ skipped: Schema.Literal(true) }),
+  execute: () => Effect.succeed({ skipped: true as const }),
 })
 
 /**
@@ -170,12 +113,6 @@ const sharing = {
 }
 export interface DurableWork {
   readonly share?: (job: ShareJob, input: string, id: string) => Promise<void>
-  /** Runs a firing as the workflow named `key`: Jobs' `dispatch`. */
-  readonly dispatch: Dispatch
-  /** Starts the workflow that sees a run to its end, unless it is running: Jobs' `watcher`. */
-  readonly watch: RunWatcher
-  /** Tells a run's workflow that the run ended: Jobs' `runEnded`. */
-  readonly ended: RunWatcher
   /** Moves the daily schedule to the chosen time and zone, when they changed. */
   readonly scheduleBriefs: (weekday: string, friday: string, timezone: string) => Promise<void>
   readonly schedule: (time: string, timezone: string) => Promise<void>
@@ -190,13 +127,11 @@ export async function startDurable(options: {
   readonly brief: BriefStep
   readonly share?: ShareStep
   readonly url: string
-  readonly jobs: Jobs
   readonly updates: ClaudeUpdates
   /** What a job's run does on this machine (jobs/runner.ts). */
   readonly runner: JobWorkService
   readonly log: (line: string) => void
 }): Promise<DurableWork> {
-  const { jobs, log } = options
   // Each needs a part of what lasso provides below; together, all of it.
   const workflows: ReadonlyArray<Durable.Definition<Work | JobWork>> = [
     jobFire,
@@ -219,7 +154,6 @@ export async function startDurable(options: {
     Layer.provide(Layer.succeed(JobWork, options.runner)),
     Layer.provide(
       Layer.succeed(Work, {
-        jobs,
         updates: options.updates,
         brief: options.brief,
         share:
@@ -232,40 +166,6 @@ export async function startDurable(options: {
   )
   const runtime = ManagedRuntime.make(worker)
   await runtime.runPromise(Effect.void)
-
-  const dispatch: Dispatch = async (key: string, firing: Firing): Promise<Fired> => {
-    let handle: Durable.Handle<Fired, never>
-    try {
-      handle = await runtime.runPromise(jobFire.start(firing, { id: key }))
-    } catch (error) {
-      // DBOS could not take it: carried out here, as Chat does by itself.
-      log(`durable: ${key} not started, fired directly: ${error}`)
-      return await jobs.carryOut(firing)
-    }
-    try {
-      return await runtime.runPromise(handle.result)
-    } catch (error) {
-      // A scheduled firing takes its time first, so trying it here again
-      // fires it at most once. One on demand may have been queued; it is
-      // not tried twice.
-      if (firing.due === undefined) throw error
-      log(`durable: ${key} failed, fired directly: ${error}`)
-      return await jobs.carryOut(firing)
-    }
-  }
-
-  const watch: RunWatcher = async ({ job, run }) => {
-    await runtime
-      .runPromise(watchRun.start({ job, run }, { id: `watch-${run}` }))
-      .catch((error: unknown) => log(`durable: watch-${run} not started: ${error}`))
-  }
-
-  const ended: RunWatcher = async ({ run }) => {
-    // A run whose workflow is already done (or was never started) has no one to tell.
-    await runtime
-      .runPromise(Durable.send(`watch-${run}`, Schema.Null, null, { topic: ENDED }))
-      .catch(() => {})
-  }
 
   let scheduled = ""
   const schedule = async (time: string, timezone: string): Promise<void> => {
@@ -320,9 +220,6 @@ export async function startDurable(options: {
       const handle = await runtime.runPromise(sharing[job].start(input, { id }))
       await runtime.runPromise(handle.result)
     },
-    dispatch,
-    watch,
-    ended,
     schedule,
     close: () => runtime.dispose(),
   }

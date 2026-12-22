@@ -24,6 +24,16 @@ granted to each caller.
   - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
     cross-site requests first; `access.ts` verifies Cloudflare Access on the
     listener a tunnel points at.
+  - Lasso ships one program, and `main.ts` also runs its commands: `lasso
+    secret` (`secret-cli.ts`), `lasso ask` and `lasso ask wait`
+    (`ask-cli.ts`), `lasso pane` (the panes skill's canvas,
+    `mod/skills/panes/src/pane.ts`, built in), `lasso mcp` (`mcp-cli.ts`, an
+    MCP server's tools as a command line, this lasso's own `/mcp` unless
+    `--url` names another), and `lasso tap`, `lasso llm` and `lasso sdk-run`
+    for the units and SDK agents. `lasso-ask` and `lasso-ask-wait` are links
+    to the binary: it runs as the command a link is named for, which it reads
+    from `process.argv0` (`process.execPath` resolves the link, and
+    `process.argv[0]` is `bun`).
   - `launch.ts`: sessions start from the person's interactive login shell, so
     they have the environment of a terminal the person opened.
   - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
@@ -66,8 +76,8 @@ granted to each caller.
     `GET /api/agent-asks/<id>/wait` and `GET
     /api/agent-asks/wait?terminal=&undelivered=1`, which hold up to 50 s
     and answer one line per ask settled and not yet delivered;
-    `scripts/lasso-ask-wait` (installed on agents' PATH by deploy.sh) loops on
-    them and acknowledges each line it printed (`POST
+    `lasso ask wait` (`ask-cli.ts`; on agents' PATH as `lasso-ask-wait`, a
+    link to lasso) loops on them and acknowledges each line it printed (`POST
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
@@ -85,6 +95,11 @@ granted to each caller.
     files its dialogs' asks through the person's lasso connector, on `/mcp`,
     naming the session (`session: {id, title}`) and the dialog (`dialog:
     question | permission`), and the asker is that session.
+    When an agent's model picks the connector's copy of a tool the mod has
+    (`ask_user`, `open_page`, a Docs tool), the mod's own answers it
+    (`onConnectorCopy`). With no lasso on the machine the mod adds `session` to
+    a new ask, and lasso files it as the terminal running that session
+    (`withTerminal`), so it opens beside that agent and its answer is typed there.
   - `chat-queue.ts`: what the person sends from an agent's chat while it
     works. Lasso holds it (`queue_message`, kept in lasso's database) and the chat
     shows it as Queued, with Edit (back into the box) and Remove
@@ -131,13 +146,14 @@ granted to each caller.
     in the terminal closes the ask; dismissing the ask leaves the terminal review open.
     If an older omp session cannot send the review, a blocking card still shows
     the plan when available. Answer that card in the agent's terminal.
-    For asynchronous questions it uses `scripts/lasso-ask` (on agents' PATH beside
-    `lasso-ask-wait`), a command any harness can run, which files as its
+    For asynchronous questions it uses `lasso ask` (`ask-cli.ts`; on agents'
+    PATH as `lasso-ask`, beside `lasso-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
     `X-Lasso-Terminal`, where `option` is a label and `option_url` is
     `<label>=<link>`; `ask_user` on the local `/mcp` with that header does
     the same) and lasso reads which session its terminal runs. Access MCP
-    calls stay pull-only, even after `whoami`: use `get_ask` for those.
+    calls that name no session stay pull-only, even after `whoami`: use
+    `get_ask` for those.
     An omp agent
     lasso starts on its own machine is told of the command in its system
     prompt (`harness.ts` `askCommandNote`). A bot may use it too: the ask is
@@ -167,12 +183,12 @@ granted to each caller.
     A bot whose channels push through lasso (`pushViaLasso`, Settings ›
     Channels and tools) starts with `LASSO_URL` (lasso's own address for the
     bot's machine, never one read from a file), `LASSO_BOT` and
-    `LASSO_CHANNEL_TOKEN` (its relay's token) in its environment: its channel
+    `LASSO_CHANNEL_TOKEN` (its lasso-chat token) in its environment: its channel
     servers that read them POST each event to `/hooks/bots/<bot>`, and lasso
-    hands it to the bot's own session once through lasso-chat, never to a
-    second session in its folder. A server that does not read them keeps
-    notifying as a channel. It is handed them only while lasso-chat is
-    launched as its channel. The token is then in the session's environment,
+    types it into the bot's own terminal once, as a `[chat external …]` line,
+    never to a second session in its folder. A server that does not read them keeps
+    notifying as a channel. It is handed them only while its `.mcp.json` has
+    a lasso-chat entry. The token is then in the session's environment,
     where every process it starts can read it, as each could already read it
     in the bot's `.mcp.json`. At each such launch lasso takes those three keys
     out of every server entry of the MCP files its harness reads
@@ -183,6 +199,20 @@ granted to each caller.
     `{source, beat: {pid, pending, oldest_ms}}` (each of `beat`'s fields
     optional) as it starts and every minute (`chat_channel_seen`), which
     `channel-watch.ts` reads (Bot alerts).
+  - Chat's `bot-door.ts`, `bot-place.ts`, `bot-permissions.ts`: each event is
+    typed into the bot's terminal as one line, which starts with lasso's mark;
+    Claude Code may hand its model several queued lines as one prompt, so a
+    mark is lasso's at the start of a line. Before every start and restart
+    `refreshChat` (`provision.ts`) writes the bot's `lasso-chat` entry as
+    HTTP, keeping its token, and the terminal is labelled `lasso.chat=lines`;
+    a session without the label is typed nothing and its events stay queued.
+    An owner's permission verdict is claimed before everything else, since its
+    dialog is what keeps the rest from being typed. A body that cannot be saved
+    under `.lasso-chat/inbox/` waits alone, the bot is told once
+    (`[chat not_saved …]`), and later events pass it. A dialog is filed once,
+    under one id while it is up, and pressed only while the same command is on
+    screen. Files go to and from a bot's folder 6 MiB at a time, herdr-core's
+    `machine.exec` taking 8 MiB.
   - `omp-bots.ts`: a bot whose `harness` is `omp` (this machine only) runs
     omp with lasso's omp extension (`omp-extension.js`), its model,
     `--only-mcp` naming its `.mcp.json`'s servers when `ownMcpOnly`, its
@@ -191,15 +221,15 @@ granted to each caller.
     (`mcp.shared: false`, `mcp.idleStopMinutes: 30000`): omp otherwise stops
     a server it has not called for five minutes, and a channel server stopped
     so hears nothing more. omp shows a session nothing an MCP server notifies,
-    so its channel servers always push through lasso, and the relay hands
-    each event, as the `<channel>` tag Claude Code would show, to the
+    so its channel servers always push through lasso, and chat hands
+    each event, as the same line it types into a Claude Code bot's terminal, to the
     extension in the bot's own terminal (`POST /channel` on its socket),
     which takes it as a user turn (`deliverAs: "aside"`). An idle omp's
     `sendUserMessage` settles only when its turn ends, so the extension marks
     the event taken first and answers once omp has not refused it within
     1.5 s; a resend of it is answered as taken and not shown again. One not
-    taken goes back to the queue ahead of later ones (`injector` in chat's
-    `relay.ts`), which follows the program the bot's terminal runs (its
+    taken goes back to the queue ahead of later ones (chat's `bot-door.ts`;
+    `reach` in `main.ts` picks the extension), which follows the program the bot's terminal runs (its
     `lasso.harness` label), not a harness saved since. An omp bot always
     runs its own session (`omp_session`: `--resume <file>`, else
     `--session-id <id>`), never the folder's newest. Its first omp start
@@ -282,7 +312,7 @@ granted to each caller.
     where the mod sends a routed subagent's model (an Astra reviewer),
     and sends it to lasso's own `/llm` when its `/healthz` does not answer
     just before; a request is sent once, never again after a failure. Without the
-    unit, sessions use lasso's own `/llm` as before. `scripts/deploy.sh`
+    unit, sessions use lasso's own `/llm` as before. A deploy
     restarts it only when the sum of its bundle (`dist/llm-service.js`) or
     of `/etc/lasso.env` changed (the stack's `restartOn`, Deploying).
   - Every gateway provider but the Claude subscription offers automatic
@@ -322,7 +352,7 @@ granted to each caller.
     latest turn asked for, which the Chat shows under its composer beside how
     full the context is (`domain/session.ts`; picking another sends Claude
     Code's own `/model` or `/effort`); nothing else of a request is kept. Every
-    process the agent runs goes out through it, so `scripts/deploy.sh`
+    process the agent runs goes out through it, so a deploy
     restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
     environment starts agents without it.
   - `store.ts`, `schema.ts`, chat's `pg.ts` and `db.ts`: lasso's database,
@@ -349,7 +379,7 @@ granted to each caller.
     `schema.ts` (lasso's tables) and `db.ts` (chat's, `chat_…`) are ordered
     steps, each applied once at the owner's start; a new step is appended.
     The tests run on the Postgres `LASSO_TEST_DATABASE_URL` names
-    (`scripts/sandbox-postgres.sh` starts one in the sandbox), each on a
+    (`infra/verify/postgres.ts` starts one in the sandbox), each on a
     database of its own copied from one template.
   - `sqlite-import.ts`: a `lasso.db` (SQLite, lasso 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one
@@ -361,17 +391,12 @@ granted to each caller.
     there.
   - `durable.ts`: durable work on DBOS (`effect-dbos`), in the owner only:
     in lasso's database (schema `dbos`), woken by Postgres's notifications.
-    Each job firing is a workflow
-    named for it (chat's `Jobs.dispatch`), so one begun before a crash is
-    finished after it, once; each watch run is a workflow that gives it up
-    at its deadline (`Jobs.watcher`), or ends when it is told the run ended
-    (`Jobs.runEnded`, a DBOS message); the daily Claude Code updates are a
-    DBOS schedule in the setting's zone; each run of one of lasso's jobs is
-    a `job-run` workflow (Jobs, below). When a chat job is due stays chat's
-    (`fireDue`, in SQL). DBOS's application version is fixed, not lasso's
-    release, so a deploy recovers the runs the last one left. Should DBOS
-    not start, jobs fire as chat fires them by itself and the updates run
-    on a minute timer. `scripts/compile-server.sh` builds the binary without
+    Each run of one of lasso's jobs, a bot's job among them, is a
+    `job-run` workflow (Jobs, below), so one begun before a crash is
+    finished after it, once; the daily Claude Code updates are a DBOS
+    schedule in the setting's zone. DBOS's application version is fixed,
+    not lasso's release, so a deploy recovers the runs the last one left.
+    Should DBOS not start, the updates run on a minute timer. `scripts/compile-server.ts` builds the binary without
     the logging and tracing packages DBOS loads only when they are on.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
     lasso's database, Settings › Server, and how they come in from the environment
@@ -474,8 +499,6 @@ granted to each caller.
 - `packages/chat`: chat's protocol, server library, admin CLI and
   end-to-end suite. Owner-side operations are one table of actions with a
   schema each (`server/src/actions.ts`).
-- `relay`: `lasso-chat-relay`, the Go program (standard library only) a bot's
-  `.mcp.json` runs beside it, which talks to lasso.
 - `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
   with xterm.js mounted for terminals. Effect UI is installed from a pinned
   snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
@@ -502,6 +525,10 @@ granted to each caller.
   installs apply everywhere. Project and local installs apply to the directory
   in `projectPath` and its descendants. `ModPlugin` caches the local check for
   one minute per config and working directory.
+  The shell an agent leaves when it exits has a `claude` function
+  (`claudeAgain`, `launch.ts`), so a session started there by hand
+  (`claude -c`) gets the mod, the gateway servers, the browsers and the theme
+  too.
   On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
   check plugin settings and `~/.lasso/mod/<digest>` in one call. The login
   shell can override the terminal's `CLAUDE_CONFIG_DIR`. A bot's fnox entry
@@ -511,8 +538,13 @@ granted to each caller.
   directory into place. Other sessions may still use earlier digests. If the
   check or transfer fails, sessions on that machine start without the flag
   for three minutes before lasso retries.
-- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run on the host
-  (`alchemy.run.ts`; Deploying).
+- `infra`: what creates or changes something, as one [Alchemy](https://alchemy.run)
+  program run on the host (`alchemy.run.ts`) with a target per stage: lasso's
+  machine (Deploying), each checkout's sandbox (Working on it) and the app
+  releases (The desktop app, The iPhone app); and the checks' one job list
+  (`verify/jobs.ts`). Everything else that runs a step is TypeScript run with
+  bun from mise; `install.sh` alone is shell, since it is what `curl | sh` runs
+  on a bare machine.
 - `deploy/host`: lasso's systemd units, which the stack renders and installs.
 - `docs/spikes`: measurements behind decisions.
 
@@ -754,9 +786,10 @@ export const workflow = [
 - `runner.ts` and `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. It runs the script in parts: each part is `bun .lasso-start.ts` in the revision's folder, as lasso's user, in its own process group killed if lasso dies, and replays the script from the top. The SDK asks lasso, at `POST /api/job-sdk/<op>` on the local listener with the part's own token, what each step answered before: a finished step answers it again without running. A `sleep`, a `waitFor` or a child run stops the script (exit 75); the workflow sleeps durably until the first of them is due or a `wake` message comes (an event sent, a child run ending), then runs the next part. A part cut off by a restart runs again on recovery the same way: once lasso has its SIGTERM or SIGINT (`stopping`, main.ts), a part whose script ends badly is left unanswered, so DBOS checkpoints nothing and recovers the workflow on the next start. A script ended by a signal waits up to 3 seconds for lasso's own, which can come second. `lasso.service` has `KillMode=mixed`, so a stop signals lasso alone and its scripts die with it (their pipes to it close). So a script keeps what touches the world in steps, and code outside them takes the same path every time. A step's answer is kept whole, up to 1 MB. Retry from a step makes a new run with the steps that ended before it copied over. A run that fails (not one cancelled or timed out, nor a child run) with `settings.retries` left gets `retry_at` (`job_runs`), and its workflow goes on past `end`: it sleeps durably for the backoff, `retry#N` makes the retry's row (trigger_kind `retry`, `forked_from` the failed run, `attempt` one more, one id per failed run), and it starts the retry's own `job-run`, a start DBOS checkpoints, so a restart in between neither loses the retry nor starts it twice. A one-at-a-time job's retry looks again every 10 seconds while a run is going, for up to a day; one whose job is turned off is dropped, as is one `cancel_run` is called on. A retry by hand counts its tries from 1 again. The failed-run alert waits for the last try.
 - Secrets: a job's settings name the secrets it reads; lasso reads them for each part (`AgentSecrets.values`, logged as read by `job <name>`) and hands them over as environment variables, and cuts every value out (`••••`) of the log, each step's answer and error, and the run's output before keeping any of it. A missing secret fails the run by name before the script starts.
 - `store.ts`: `job_runs`, `job_run_steps` (each try of each step, with its answer), `job_run_logs` (what the script printed, by part, 1 MB a part) and `job_run_mail` (events sent to a run, each taken by one `waitFor`). Runs are kept 30 days.
-- `clock.ts`: in the owner, once a second. A schedule (`cron` in a zone, `once_at`, `every_seconds`) fires once however many lassos look: the trigger is moved past its time by one of them, and the run's id is `run_<trigger>_<due>`. One more than ten minutes late is skipped (a one-off: an hour). Events (an agent going from working to anything else, a run ending, an ask changing) wait in `job_events` until the clock has matched them against event triggers, so a restart loses none. A webhook is `POST /hooks/jobs/trg_…` with `authorization: Bearer <key>`, on the local and bots listeners, and on the Access listener without an Access assertion (an Access bypass application covers `/hooks/jobs/*`, so outside services reach it through the tunnel; `jobHookPath`, listener-entry.ts); its key is answered once and kept as its hash, and the body is the run's input. A job can also take a bot's job's old address, `/hooks/bots/<bot>/<job>` (`take_bot_webhook`): the chat job's address and key hash move to a webhook trigger with config `{legacy_path}` in one transaction, so its callers keep their URL and key (bearer or `?key=`), and a POST there starts the job (`serveBotJobHook`) before chat is asked.
+- `clock.ts`: in the owner, once a second. A schedule (`cron` in a zone, `once_at`, `every_seconds`) fires once however many lassos look: the trigger is moved past its time by one of them, and the run's id is `run_<trigger>_<due>`. One more than ten minutes late is skipped (a one-off: an hour). Events (an agent going from working to anything else, a run ending, an ask changing) wait in `job_events` until the clock has matched them against event triggers, so a restart loses none. A webhook is `POST /hooks/jobs/trg_…` with `authorization: Bearer <key>`, on the local and bots listeners, and on the Access listener without an Access assertion (an Access bypass application covers `/hooks/jobs/*`, so outside services reach it through the tunnel; `jobHookPath`, listener-entry.ts); its key is answered once and kept as its hash, and the body is the run's input. A bearer trigger can also answer an address Chat made for a bot's job (config `{legacy_path}`, `JobStore.legacyWebhook`): `/hooks/bots/<bot>/<job>`, its key as bearer or `?key=`, and `/hooks/jobs/j_…`, bearer only; a POST there starts the job (`serveBotJobHook`) before chat is asked, with no rate limit.
+- `hook.ts`: a webhook trigger, `POST /hooks/jobs/<trigger>` (on the local and bots' listeners, and on the Access listener through its bypass), starts its job with the body (JSON, else its text) as the run's input and answers `202 {run_id}`. Its `auth` says how a caller proves itself: `bearer`, its key in `authorization: Bearer` (kept as a hash); `standard`, a [Standard Webhooks](https://www.standardwebhooks.com) signature (`webhook-id`, `webhook-timestamp` within five minutes, `webhook-signature` `v1,<base64 HMAC-SHA256 of id.timestamp.body>`, several allowed) with its `whsec_` secret; or `github`, `X-Hub-Signature-256` with its secret. An HMAC kind's secret is sealed in `secrets` (`job-webhook:<trigger>`, the alerts' key) to be read back for each check; the key or secret is answered once (`add_trigger`, `update_trigger` given another `auth`, `rotate_webhook`). A signed delivery's id (`webhook-id`, `X-GitHub-Delivery`) is kept in `job_hook_deliveries` a while, and a replay answers 409; a missing or bad key or signature 401; a body over 1 MiB 413, cut off as it is read; and past `hookRate` (60 a minute, 20 at once, a trigger) 429 with `Retry-After`; a request that does not prove itself is counted apart at the same rate, so it cannot use up what the webhook's senders may send. On a lasso still starting, a webhook waits up to 30 seconds for runs to start (`hookReadyMs`, `JobRunner.ready`), so a deploy's restart costs a sender that never retries nothing; past that it answers 503 with `Retry-After`. `test_webhook` (the trigger card's Send test) sends one keyed or signed through the same handler. `HookDeps.started` hears of each run a webhook starts, with its id and parsed body.
 - `ask_changed`: every change of an agent's or bot's ask (raised, revised, answered, dismissed, reopened, expired, withdrawn) is recorded in `job_events` inside the transaction in which the ask event log (`ask-event-log.ts`) takes it, the log's file switched on or off. A run's input is the change's `ask_id`, `kind`, `source` (agent or bot), `state`, `asker` and the whole `ask`, the line the log writes; a trigger matches on any of the first five.
-- `bot-jobs.ts`: each bot's chat job (`chat_jobs`) has a job named `<bot>.<job>`, owned by the bot, whose script is one `ctx.botJob(<chat job id>)` and whose schedule trigger is the chat job's cron in its zone or its `once_at` (none once that has gone by). `reconcile` (at start and every 15 seconds) copies each change of a chat job there, by its `updated_at` and whether a one-off's time is spent (`chat_jobs.lasso_synced`), puts back an edit made there to the script, settings or schedule, carries turning the job on or off to the chat job, makes a deleted one again, turns off a spent one-off's job, and removes the job once its chat job is gone. `botJob` fires the chat job as Chat fires it (`Jobs.fireForLasso`): a scheduled run fires the chat job's own `next_run`, within five seconds of its trigger's time, under the key `fireDue` uses (`job-<id>-<due>`), so the two never both fire one time; a chat job time behind the trigger's (one that never fired: lasso down, the job off) is marked missed and moved up to it, so it never costs the next; a one-off waits for its bot's channel or its watch's last run within its hour's grace, trying every 30 seconds, as `fireDue` waits; a chat job turned off is not fired. A manual run is the chat job's Run now. A prompt job's run ends once its event is queued; a watch's waits for its command to end in the bot's folder and fails when the command failed, timed out or was lost; a dropped firing (the bot's channel away) fails the run. The run's answer says which (`prompt`, `watch`, `already`, `busy`, `off`, `not_due`). Chat's own `fireDue` leaves each time of a job with one of these to it for 30 seconds, then fires it itself, and once the job has fired one time (`chat_jobs.lasso_fired`, cleared whenever the job is copied again) leaves all its times to it; it does so only while Jobs run (`Jobs.lassoFires`, set when DBOS starts). The chat job's webhook stays Chat's unless a job takes it.
+- `bot-target.ts`, `bot-api.ts`: a bot's jobs. A job whose spec has `bot` (`BotTarget`: the bot, the job's name, its prompt, its zone, a watch's `command` and `timeout_seconds`, and `created_by`) is owned by the bot (owner_kind `bot`, named `<bot>.<job>`), and its script is one `ctx.botJob()`, which `update_job` does not change. A watch runs one at a time; a prompt job's firings run side by side and join one event, and its webhook answers 409 while the bot's channel is away, so the sender tries again. Turning a bot job off from the bot's side turns its schedule off, and the job too unless it has a webhook. Deleting a chat bot deletes its jobs. `BotTargets` fires it: a prompt is queued in chat's event queue (`Jobs.queue`: coalesced with what waits, a webhook's body folded in and fenced, the run's id in the event's meta, so its line is `[webhook <job> <run_id> …]`), and a watch's command runs in the bot's folder where the bot runs (`BotPlace.runWatch`), its result handed to chat (`Jobs.watched`) only when it printed something or failed. The run's output says what it did (`fired`, `status`, and a watch's `exit`, `ms` and `streak`); a failed command, a timeout or a bot lasso does not reach (`dropped_offline`) fails the run, and a one-off waits for its bot within its hour's grace. `BotTargets` is also chat's backend for the bot's own `job_*` tools, which see only that bot's jobs; `bot-api.ts` is the owners' and the Bots page's: `list_bot_jobs`, `create_bot_job`, `update_bot_job`, `delete_bot_job`, `run_bot_job` and `preview_bot_job_schedule` (`/api/bot-jobs/…`), in chat's job shape. `migrateBotJobs` (at start, each row in a transaction of its own, recorded in `job_bot_moves`) makes each row of chat's `chat_jobs` such a job, reusing the job that mirrored it and its runs, its next time carried as its schedule's `next_fire`, its webhook key hash a bearer trigger at its old address (live even when the chat job is off), and what it had queued for its bot the new job's. A row it cannot move is put in the person's Inbox and tried again at the next start. A row already moved is moved again only when a job mirroring it exists (a script `ctx.botJob("j_…")`: see [Rolling back bots' jobs](#rolling-back-bots-jobs)). A chat job's id (`j_…`) still names its job to the bot's tools. Lasso reads `chat_jobs` for nothing else, and deleting a job deletes its row.
 - `alerts.ts`: rules that send to the alert channels (Settings › Notifications) when a run fails, when a job has not succeeded in N hours, or when a run goes past N minutes, each once for what it is about (`job_alert_fired`). They go out through `Alerts.sendJob`, with the same retries and `alert_deliveries` rows as a bot's alerts.
 - `ui.ts` and `@lasso/protocol`'s `jobui.ts`: a job's own UI tab, `spec.ui`, saved with its script as a revision and checked as it is saved (`checkJobUi`). `{spec}` is a [json-render](https://json-render.dev) spec drawn natively with lasso's components (`packages/ui/src/jobs/JobUi.ts`, its state and actions in `jobui-state.ts`, resolving json-render's expressions and conditions with `@json-render/core`): the catalog is `jobUiComponents`, the actions `jobUiActions` (json-render's `setState`, `pushState`, `removeState`, and lasso's `run`, `send_event`, `refresh`, `open`), and lasso keeps `/job`, `/runs`, `/last`, `/output`, `/started` and `/error` in its state, read every 3 seconds. `{html}` is a whole document served at `/api/jobs/<name>/ui` with the page sandbox's headers, and framed without `allow-same-origin`; `ui-bridge.js` gives it `window.lasso.job` (`on`, `run`, `send`, `refresh`), which the tab answers over `postMessage`. `create_job` and `update_job` take `ui` (null removes it), their descriptions carrying the catalog (`jobUiHelp`).
 
@@ -1192,25 +1225,31 @@ Installs, checks, tests and builds run in this directory's isb sandbox
 (`isb.yaml`), never on the host. The server runs on the host.
 
 Every checkout has a sandbox of its own, so agents in different worktrees
-never build, test or deploy each other's tree. `scripts/lib/sandbox.sh` names
+never build, test or deploy each other's tree. `infra/src/checkout.ts` names
 it from the checkout's path (`LASSO_SANDBOX`, `lasso-<tail>-<hash>`); the mise
-tasks and the scripts set that name, and `isb.yaml` refuses to run without it.
-A bare isb command is `scripts/isb.sh` in place of `isb`: `scripts/isb.sh ps`,
-`scripts/isb.sh exec dev -- …`. A new checkout needs `mise run install` once; it also puts what the
-layout check needs in the sandbox, this machine's `hc` and a headless Chrome (`scripts/sandbox-layout.sh`). The sandboxes of
+tasks and the tools set that name, and `isb.yaml` refuses to run without it.
+A bare isb command is `scripts/isb.ts` in place of `isb`: `scripts/isb.ts ps`,
+`scripts/isb.ts exec dev -- …`. A new checkout needs `mise run install` once:
+Alchemy's `sandbox` target (`infra/sandbox.ts`, the `Lasso.IsbSandbox`
+resource) makes the sandbox, or reuses the one there, and readies it: its
+packages, the test Postgres, what the layout check needs (this machine's `hc`
+and a headless Chrome) and what the desktop app's checks need (Rust,
+sccache, WebKitGTK). Its state is in the checkout's git directory, and
+`bun infra/sandbox.ts destroy` removes the sandbox by its name. The sandboxes of
 checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
 --missing-path -y` removes them now.
 
 ```sh
 mise run install
 mise run check      # tsc, oxlint, oxfmt --check
-mise run test       # includes the Chrome journeys, server, chat, relay, mod, desktop and UI tests
+mise run test       # includes the Chrome journeys, server, chat, mod, desktop and UI tests
 mise run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
-mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/lasso-chat-relay*
+mise run build      # the UI, then one binary with the UI inside: dist/lasso, and the model gateway's bundle
 mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
 mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
 mise run plan       # what a deploy would change
-mise run deploy     # build a release; the host installs it and restarts lasso.service
+mise run deploy     # install what dist/ holds; the host restarts what changed
+mise run deploy:script  # build in the sandbox (checks first unless verified), then deploy
 mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
 
@@ -1221,7 +1260,7 @@ agent, or a fresh server). Don't resolve a UI command by hand in these tests.
 Keep focused tests for cases such as malformed input, access rules and races.
 
 The server's Bun tests discover the browser journeys like any other test.
-They build the UI and relay once and run each journey with
+They build the UI once and run each journey with
 a private home, Postgres database, herdr-core, Lasso process and Chrome profile.
 No model account is needed. The browser sees the same HTTP and WebSocket
 listeners as a normal session. `mise run install` supplies Chrome and copies
@@ -1229,10 +1268,10 @@ listeners as a normal session. `mise run install` supplies Chrome and copies
 
 `mise run test` (also `bun run test` at the root) is the full suite.
 `mise run verify` adds the static checks. CI and an unstamped deploy call the
-same job list, `scripts/verify-jobs.sh`. Wrap runs `mise run verify` once for
+same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). Wrap runs `mise run verify` once for
 the tree it lands. A focused run during development is not a release gate.
 
-`mise run dev` (`scripts/dev.sh`) runs Vite in a sandbox of its own
+`mise run dev` (`scripts/dev.ts`) runs Vite in a sandbox of its own
 (`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
 on the first free loopback port from 5173 and put on the tailnet over HTTPS
 by `tailscale serve` on the same port; it prints the URL. Vite passes `/api`
@@ -1316,27 +1355,33 @@ mise run desktop:dev           # build a debug app on minime and open it there
 mise run desktop:release -- <version> --no-upload   # a signed, notarized build, kept in desktop/dist
 ```
 
-The sandbox builds the Linux side for the checks (`scripts/sandbox-desktop.sh`:
-Rust, WebKitGTK). Releases:
+The sandbox builds the Linux side for the checks (`mise run install` puts
+Rust and WebKitGTK in it). Releases:
 
 - **Windows and Linux**: the release workflow's `desktop` job
   (`tauri-action`) attaches the NSIS installer, MSI, AppImage and .deb and
   their update signatures, plus copies under names without the version for
   the README's links; then the `updater-json` job writes `latest.json` from
   those signatures, once. Windows builds are not code-signed.
-- **macOS**: `desktop/scripts/publish-mac.sh <version>` from titan syncs
+- **macOS**: `mise run desktop:release -- <version>` from titan (Alchemy's
+  `mac` target, `infra/release.ts`: the `Lasso.MacApp` and
+  `Lasso.GitHubRelease` resources) syncs
   `desktop/` and `package.json` to minime
   (`/Volumes/External/minime/src/lasso-tauri`) and runs
-  `desktop/scripts/release-mac.sh` there: a universal build, signed with the
+  `desktop/scripts/release-mac.ts` there with bun: a universal build, signed with the
   Developer ID (Recap's certificate, team JF4UNR89NW, imported from fnox into
   a keychain made for the run), notarized with the App Store Connect key and
   stapled; then the DMG, signed, notarized and stapled too. It attaches
   `Lasso-<version>.dmg`, `Lasso.dmg` and the update archive, and adds the
-  Mac to the release's `latest.json` once it names Windows and Linux. The wrap skill runs it. The release
-  workflow creates each release without marking it Latest; `desktop/scripts/mark-latest.sh` (which
-  publish-mac.sh ends with) marks it once the DMG, the Windows and Linux installers and a `latest.json`
-  naming every platform are attached, so `releases/latest/download/` links never 404. No GitHub
-  runner reaches the Mac: the repository is public.
+  Mac to the release's `latest.json` once it names Windows and Linux. The release
+  workflow creates each release without marking it Latest; the same run marks it once the DMG,
+  the Windows and Linux installers and a `latest.json` naming every platform are attached, so
+  `releases/latest/download/` links never 404, and leaves a newer Latest alone. Each run asks
+  the release first: a version that already carries the Mac app is not built again, so running
+  it again changes nothing, and finishes one a run left half done (a `latest.json` the workflow
+  wrote over gets the Mac back). `-- <version> --plan` shows what it would do;
+  `bun infra/release.ts check-mac <version>` fails unless the release carries the Mac app.
+  The wrap skill runs it. No GitHub runner reaches the Mac: the repository is public.
 
 ## The iPhone app
 
@@ -1387,16 +1432,21 @@ taken), and its home-screen name is Lasso.
   item the signing secrets are in. A Debug build's token is APNs's sandbox
   environment (`APS_ENVIRONMENT`, read in `App.entitlements`), a TestFlight
   build's production.
-- **Version.** `release-ios.sh` sets `MARKETING_VERSION` from `package.json`
+- **Version.** `release-ios.ts` sets `MARKETING_VERSION` from `package.json`
   and the build number from the UTC time (`YYYYMMDDHHMM`), on the command line.
+  A release is one TestFlight build per version: `mise run mobile:release`
+  (Alchemy's `ios` target, `infra/release.ts`, the `Lasso.IosBuild` resource)
+  asks App Store Connect first and uploads nothing when it has processed a
+  build of that version.
 
 ```sh
 mise run mobile:dev        # a Debug build in minime's simulator, opened there
 mise run mobile:test       # the UI tests (mobile/ios/UITests) on that simulator
 LASSO_TEST_SERVER=<tailnet address> mise run mobile:test   # also opens a real lasso (mise run dev serves one)
 mise run mobile:release    # build, sign, upload to TestFlight, wait until Apple has processed it
-mobile/scripts/publish-ios.sh --no-upload   # a signed archive only
-mobile/scripts/publish-ios.sh builds        # recent builds, their state, and which TestFlight groups have the newest
+mise run mobile:release -- --plan        # what that would do
+mise run mobile:release -- --no-upload   # a signed archive only
+mise run mobile:release -- builds        # recent builds, their state, and which TestFlight groups have the newest
 ```
 
 Capacitor's packages and `cap sync` run on the Mac, which builds: the sync
@@ -1424,9 +1474,9 @@ search list), and the App Store profile `Lasso iOS App Store` (UUID
 `~/Library/Developer/Xcode/UserData/Provisioning Profiles`. The App target's
 Release configuration names them in `App.xcodeproj`; they are not given on the
 `xcodebuild` command line, which would reach Capacitor's Swift packages too.
-`publish-ios.sh` streams the keychain's password (1Password
+`infra/src/release/ios.ts` streams the keychain's password (1Password
 `op://titan/a6a2t5ez6pao5zzwmvbea4tbyu/LASSO_IOS_SIGNING_KEYCHAIN`) over ssh
-stdin to `release-ios.sh`, which unlocks the keychain, checks the profile
+stdin to `mobile/scripts/release-ios.ts` (run with bun there), which unlocks the keychain, checks the profile
 (App Store, this bundle, this certificate, days left), archives and uploads.
 The upload uses the App Store Connect API key from minime's fnox
 (`RECAP_ASC_KEY_ID`, `RECAP_ASC_ISSUER_ID`, `RECAP_ASC_KEY_P8`, the key the
@@ -1435,7 +1485,7 @@ read-only checks (`asc.py`) read the same key from that 1Password item. The
 key's role can upload and read, not create certificates or profiles.
 
 **Renewal.** The certificate (to 2027-11-09) and profile (to 2027-11-10) last
-a year; `release-ios.sh` warns under 30 days. Renew on
+a year; `release-ios.ts` warns under 30 days. Renew on
 https://developer.apple.com/account/resources: a CSR from the existing private
 key in `~/.lasso-ios-signing/` on minime (`openssl req -new -key <key> -subj
 "/CN=Stephan Fitzpatrick"`), a new Apple Distribution certificate from it
@@ -1450,27 +1500,31 @@ TestFlight app on the iPhone and Lasso from it.
 
 ## Deploying
 
-lasso's deployment is one Alchemy stack, `infra/alchemy.run.ts`: the machine
-lasso runs on and what is in front of it. Each install's settings live in
+lasso's deployment is the `host` target of the one Alchemy program,
+`infra/alchemy.run.ts` (stage `ALCHEMY_STAGE`, `prod`): the machine lasso runs
+on and what is in front of it. Each install's settings live in
 `deploy.env` (git-ignored), beside `mise.toml`, else the host's
 `~/.config/lasso/deploy.env`, which every checkout deploys with: copy
 `deploy.env.example` and fill it in. A secret there is an `op://` reference,
-which the scripts resolve with `op run`, so no secret sits in the file.
+which the tools resolve with `op run`, so no secret sits in the file.
 
-`scripts/deploy.sh` (`mise run deploy:script`) builds lasso in the sandbox (the
-typechecks and tests first, unless `mise run verify` passed on this tree), then
-deploys it with `scripts/alchemy.sh deploy`, holding the host's deploy lock
-throughout. It installs nothing older than what is installed (`NOT
+`infra/deploy.ts` (`mise run deploy:script`; `-- --plan`, `-- --hotfix`) builds lasso in the sandbox (the
+typechecks and tests first, unless `mise run verify` passed on this tree: its
+stamp in the checkout's git directory names that tree), then deploys it with
+`infra/host.ts`, holding the host's deploy lock throughout (a flock on
+`~/.local/state/lasso-deploy.lock`: a second deploy waits for the first, a
+hotfix takes the next turn, and the kernel drops it when its holder dies). It installs nothing older than what is installed (`NOT
 INSTALLED`; `LASSO_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `mise run plan` shows
 what a deploy would change; `mise run deploy` applies the stack with whatever
 `dist/` holds.
 
-`scripts/alchemy.sh` runs Alchemy on the host, never in a sandbox, since it
+`infra/host.ts` (`mise run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
 reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
 sandbox can write runs with that power: the checkout is mounted into its
 sandbox, so the stack and the unit templates are taken from git (`git archive
 HEAD infra deploy/host`; the object store is not mounted) into
-`~/.local/share/lasso-infra/stack`, this user's only, and an edit to `infra/`
+`~/.local/share/lasso-infra/stack`, this user's only (`infra/src/stage.ts`,
+which stages every target the same way, each into a folder of its own), and an edit to `infra/`
 deploys once it is committed. Its packages are installed there from
 `infra/bun.lock`, frozen and with no install scripts, by a pinned bun. The
 stack's state is there too, its secrets (the env file's content) encrypted with
@@ -1481,9 +1535,9 @@ it up front. The stack holds:
 
 - **The machine** ([`@execution-associates/alchemy-host`](https://github.com/execution-associates/alchemy-host),
   from npm), over ssh: `LASSO_HOST` (this machine's loopback by default,
-  with the key `~/.ssh/alchemy_localhost`). `lasso`, `lasso-chat-relay`,
-  `lasso-ask` and `lasso-ask-wait` and the mod in `~/.local/share/lasso`
-  (`LASSO_INSTALL_DIR`), linked onto the PATH; `/etc/lasso.env`, its lines
+  with the key `~/.ssh/alchemy_localhost`). `lasso` and the mod in
+  `~/.local/share/lasso` (`LASSO_INSTALL_DIR`), with `lasso`, `lasso-ask` and
+  `lasso-ask-wait` linked to it onto the PATH; `/etc/lasso.env`, its lines
   from deploy.env (`LASSO_ENV_KEYS` names them in order, each
   `LASSO_ENV_<NAME>`; those in `LASSO_ENV_SECRETS` stay `Redacted`, so only
   the file's sha256 is in state); and `lasso.service`, `lasso-tap.service`
@@ -1516,6 +1570,16 @@ it up front. The stack holds:
 
 `LASSO_INFRA_READONLY=1` makes every Cloudflare API call other than a read fail
 before it is sent, for proving that a deploy writes nothing there.
+
+### Rolling back bots' jobs
+
+A release that keeps bots' jobs in `chat_jobs` can be deployed over this one
+(`LASSO_DEPLOY_ALLOW_DOWNGRADE=1`) with nothing to undo in the database: it
+fires from `chat_jobs` and writes its mirrors over the jobs those rows name.
+Under it, edits made to bots' jobs here are absent, jobs made here do not fire,
+and a one-off that fired here in the last hour may fire again. Deploying this
+release again moves each mirrored job back from its `chat_jobs` row, at the
+next time that row holds; check the log for `was not moved` and the Inbox.
 
 ## Settings
 
@@ -1653,7 +1717,6 @@ What it covers and what it does not:
 | `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |
 | `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                               |
 | `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                               |
-| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                     |
 | `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                              |
 | `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
 | `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
@@ -1666,8 +1729,8 @@ liveness alerting, judged on the supervisor's five-second tick by the runner lea
 holder only, with its verdict in `bot_alert_state` for every lasso on the
 database. A bot that should be running (not stopped, not held, kept running
 or running now) is `gone` (no live terminal), `shell` (a terminal where
-Claude Code reports nothing and the channel is silent) or `deaf` (its
-lasso-chat relay has not polled for 75 s, a chat event has waited longer than
+Claude Code reports nothing and the channel is silent) or `deaf` (lasso
+has not reached its terminal for 75 s, a chat event has waited longer than
 `handle_within`, one of its `health_checks` fails, or one of its other
 channels cannot reach lasso); `starting` covers 90 s
 after a launch, and `unknown` (herdr-core not connected) pages only after

@@ -252,10 +252,10 @@ const steps: readonly string[] = [
     PRIMARY KEY (bot_id, source, pid)
   );
   `,
-  // Each job's Job in lasso's Jobs, which fires it (lasso's bot-jobs.ts):
-  // lasso_job its id, lasso_synced the job's updated_at it last copied, and
-  // lasso_fired set once that Job has fired one of its times, after which
-  // fireDue leaves the job's times to it.
+  // Each job's Job in lasso's Jobs: lasso_job its id, lasso_synced and
+  // lasso_fired read by nothing. Lasso's migrateBotJobs (jobs/bot-target.ts)
+  // makes each chat_jobs row a Job of its own; the table is read by nothing
+  // else.
   `
   ALTER TABLE chat_jobs ADD COLUMN lasso_job TEXT;
   ALTER TABLE chat_jobs ADD COLUMN lasso_synced TEXT;

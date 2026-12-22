@@ -89,7 +89,7 @@ export function promptOf(terminal: Terminal): PermissionDialog | undefined {
 }
 
 /** A dialog's words without their spaces: the same however the screen wraps them. */
-const words = (dialog: PermissionDialog | undefined): string =>
+export const words = (dialog: PermissionDialog | undefined): string =>
   dialog ? [dialog.title, dialog.body, dialog.question].join("|").replace(/\s+/g, "") : ""
 
 /** One dialog's key: when its status began, and what it shows. */

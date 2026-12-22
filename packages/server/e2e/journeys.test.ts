@@ -1,7 +1,6 @@
 import { beforeAll, describe, test } from "bun:test"
 import { resolve } from "node:path"
-import { relayBinary } from "../../chat/e2e/test/spawn.ts"
-import { journey } from "./system.ts"
+import { buildLasso, journey } from "./system.ts"
 import { run as restart } from "./restart.ts"
 import { run as docs } from "./docs.ts"
 import { run as agent } from "./agent.ts"
@@ -16,7 +15,7 @@ describe("Lasso through Chrome and its public listeners", () => {
   beforeAll(async () => {
     // Build once, outside the individual journey deadlines. Never serve a
     // developer's existing dist or depend on a running dev server.
-    relayBinary()
+    await buildLasso()
     await Bun.$`bunx vite build --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
       resolve(import.meta.dir, "../../ui"),
     )
@@ -41,12 +40,12 @@ describe("Lasso through Chrome and its public listeners", () => {
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
     () => journey("agent", agent),
-    90_000,
+    120_000,
   )
   test(
-    "a bot connects through the relay, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",
+    "a bot takes its chat as typed lines, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",
     () => journey("bot", bot),
-    180_000,
+    360_000,
   )
   test(
     "pinned bots keep their order, and agents move under bots and agents",

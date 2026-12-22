@@ -60,13 +60,6 @@ const USAGE = `usage: chat <command>
   revoke <person> <bot>                 take a bot away from a person
   device add <person> [label]           pair a device; prints its token ONCE
   device revoke <device-id>             sign a device out
-  job list [<bot>]                      a bot's jobs, or every bot's
-  job add <bot> <name> --cron "<five fields>" --tz <IANA zone> --message "<prompt>" [--disabled]
-          [--command "<shell line>" [--timeout <seconds>]]
-                                        add a scheduled prompt, or with --command a watch: a
-                                        command the bot's channel runs; the zone is required
-  job rm <bot> <job>                    delete a job, by name or id
-  job run <bot> <job>                   fire a job now (the bot's channel must be connected)
   admin-token                           make or replace the Admin API's token; prints it ONCE
                                         (lasso serves no Admin API: it calls chat in-process)
   list                                  people, bots, grants and devices (never tokens)
@@ -157,47 +150,6 @@ async function main(argv: string[]): Promise<number> {
         await store.deleteBot(need(c))
         console.log(`bot ${c} deleted`)
         return 0
-      case "job list": {
-        const bots = c ? [await store.botByName(c)] : (await store.overview()).bots
-        const jobs = []
-        for (const bot of bots) jobs.push(...(await store.jobs.list(bot.id)))
-        console.log(JSON.stringify(jobs, null, 2))
-        return 0
-      }
-      case "job add": {
-        const bot = await store.botByName(need(c))
-        const tz = values["--tz"]
-        const message = values["--message"]
-        const command = values["--command"]
-        const timeout = values["--timeout"]
-        if (timeout !== undefined && !/^\d{1,3}$/.test(timeout)) throw new UsageError()
-        const job = await store.jobs.create(
-          bot.id,
-          {
-            name: need(d),
-            cron: need(values["--cron"]),
-            // A prompt, a command (a watch), or both: the store refuses a job with neither.
-            ...(message === undefined ? {} : { message }),
-            ...(command === undefined ? {} : { command }),
-            ...(timeout === undefined ? {} : { timeout_seconds: Number(timeout) }),
-            // Left out, the store refuses the job: a schedule is never read in UTC by default.
-            ...(tz === undefined ? {} : { time_zone: tz }),
-            enabled: !flags.has("--disabled"),
-          },
-          "owner",
-        )
-        console.log(`job ${job.id} ${job.name} next ${job.next_run ?? "never"}`)
-        return 0
-      }
-      case "job rm":
-        await store.jobs.delete((await store.botByName(need(c))).id, need(d))
-        console.log(`job ${d} deleted`)
-        return 0
-      case "job run": {
-        const run = await store.jobs.runNow((await store.botByName(need(c))).id, need(d))
-        console.log(`job ${run.job.name} fired`)
-        return 0
-      }
       case "admin-token": {
         console.log(`LASSO_CHAT_ADMIN_TOKEN=${await store.setAdminToken()}`)
         console.error(
@@ -247,7 +199,7 @@ async function main(argv: string[]): Promise<number> {
 
 class UsageError extends Error {}
 
-const VALUE_FLAGS = new Set(["--cron", "--tz", "--message", "--command", "--timeout"])
+const VALUE_FLAGS = new Set<string>([])
 const ONE_WORD = new Set(["grant", "revoke", "list", "admin-token"])
 
 process.exit(await main(process.argv.slice(2)))

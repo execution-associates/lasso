@@ -1,3 +1,4 @@
+import type { BotPlace } from "@lasso/chat-server"
 import { libraryActions } from "./library.ts"
 import { Context, Layer } from "effect"
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -6,12 +7,10 @@ import { shareRoute } from "./api-shares.ts"
 import { CfAccounts } from "./cf-accounts.ts"
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
-import { existsSync } from "node:fs"
 import { stat } from "node:fs/promises"
 import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
-import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { askLink, attention } from "@lasso/protocol"
 import {
@@ -30,8 +29,10 @@ import { actionTools, chatTools, runAction, type LassoAction } from "./actions.t
 import { inboxEntry, inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
-import { JobClock, serveBotJobHook, serveJobHook } from "./jobs/clock.ts"
-import { BotJobs } from "./jobs/bot-jobs.ts"
+import { JobClock } from "./jobs/clock.ts"
+import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./jobs/hook.ts"
+import { botJobActions } from "./jobs/bot-api.ts"
+import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner } from "./jobs/runner.ts"
 import { JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
@@ -55,7 +56,7 @@ import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
-import { BotError, botLabel, Bots } from "./bots.ts"
+import { botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
 import { writeBotBrowsers } from "./handoff.ts"
@@ -66,6 +67,8 @@ import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Rol
 import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { importClaudeSession, injectOmp, ompBotNote, prepareOmpBotOverlay } from "./omp-bots.ts"
+import { botPlace } from "./bot-place.ts"
+import { BotPermissions } from "./bot-permissions.ts"
 import { prepareOmpExtension } from "./omp-live.ts"
 import { makeSessionMod } from "./session-mod.ts"
 import { serveLlm } from "./llm/gateway.ts"
@@ -128,9 +131,10 @@ import { Apns, apnsTransport } from "./apns.ts"
 import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
 import {
   chatServer,
+  heldChatToken,
   readMcpFile,
+  refreshChat,
   startBotGateway,
-  ProvisionError,
   type ProvisionSettings,
   toolsPath,
 } from "./provision.ts"
@@ -173,53 +177,6 @@ import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 import { Drafts } from "./drafts.ts"
-
-// Anything else on the command line is a mistake (an old CLI's `lasso mcp …`): starting the
-// server for it would run a second lasso on this user's state.
-const command = process.argv[2]
-if (
-  command !== undefined &&
-  !["--version", "version", "sdk-run", "tap", "llm", "secret"].includes(command)
-) {
-  console.error(
-    `lasso: unknown command ${JSON.stringify(command)}; run lasso with no arguments for the server`,
-  )
-  process.exit(2)
-}
-
-if (process.argv[2] === "--version" || process.argv[2] === "version") {
-  const { lassoVersion } = await import("./version.ts")
-  console.log(lassoVersion)
-  process.exit(0)
-}
-
-// `lasso sdk-run <dir>`: an agent on the Claude Agent SDK (sdk/runner.ts), in
-// its own terminal, never the server.
-if (process.argv[2] === "sdk-run") {
-  const { runSdkAgent } = await import("./sdk/runner.ts")
-  process.exit(await runSdkAgent(process.argv[3] ?? ""))
-}
-
-// `lasso secret …`: an agent's or a script's way to the secrets lasso keeps
-// for agents (secret-cli.ts, agent-secrets.ts), never the server.
-if (process.argv[2] === "secret") {
-  const { runSecretCli } = await import("./secret-cli.ts")
-  process.exit(await runSecretCli(process.argv.slice(3)))
-}
-
-// `lasso tap`: the proxy Claude Code agents go out through, so their Chats
-// stream (tap-proxy.ts). Its own process, under its own unit.
-if (process.argv[2] === "tap") {
-  const { runTap } = await import("./tap-proxy.ts")
-  await runTap()
-}
-
-// `lasso llm`: the model gateway, its own process under its own unit
-// (llm-service.ts), so a lasso restart never cuts a model's reply.
-if (process.argv[2] === "llm") {
-  const { runLlm } = await import("./llm-service.ts")
-  await runLlm()
-}
 
 /** A terminal viewer, a browser DevTools client, or a Doc editor. */
 type Socket = Viewer | CdpSocket | DocSocketData
@@ -538,6 +495,30 @@ const namer = new Namer({ store, log: (line) => console.log(line) })
 let pushGate: PushGate | undefined
 // Apple's push service, for lasso's iPhone app: a transport beside Web Push (apns.ts).
 const apns = new Apns({ log: (line) => console.log(line) })
+// Where a bot runs now (bot-place.ts): each event is typed into the bot's own
+// terminal through herdr-core, its files saved in its folder there, and a
+// watch's command run there, on whichever machine it runs. An omp bot on this
+// machine takes its lines through lasso's extension in its omp instead.
+const reachBot = async (name: string): Promise<BotPlace | null | undefined> => {
+  const where = await bots.whereRuns(name)
+  if (!where) return where
+  const { terminal, folder, machine, harness } = where
+  const inject =
+    harness === "omp" && machine === null
+      ? async (line: string, id: number) => {
+          const pid = (await transcripts.session(terminal.address).catch(() => undefined))?.ompPid
+          return pid ? injectOmp(homedir(), terminal.address, pid, { id, text: line }) : false
+        }
+      : undefined
+  return botPlace({
+    call,
+    terminal,
+    folder,
+    machine,
+    ...(inject ? { inject } : {}),
+    answerPermission: (requestId, behavior) => botPermissions.answer(name, requestId, behavior),
+  })
+}
 const chat: Chat = new Chat({
   db: store,
   taskAskChanged: refreshPlan,
@@ -552,31 +533,10 @@ const chat: Chat = new Chat({
     ((await adminPush.kindsOf(deviceId)) === undefined ||
       (payload.ask_id !== undefined && (await pushGate?.allows(`ask:${payload.ask_id}`)) === true)),
   log: (line) => console.log(line),
-  // Only a relay in the bot's own terminal is handed its events: another
-  // Claude Code session in the bot's folder loads its .mcp.json, relay and
-  // all, but not its channel.
-  botTerminal: (name) => bots.ownTerminal(name),
-  // An omp bot's events go to its own terminal's omp, through lasso's extension there.
-  // What decides is the program its terminal runs, not a harness saved since.
-  injector: async (name) => {
-    const running = await bots.runningHarness(name)
-    if (running === undefined) throw new Error(`lasso cannot tell yet what ${name} runs`)
-    if (running === "claude") return undefined
-    if (running === null) {
-      // No terminal of its own: an omp bot has no session to take an event; it waits.
-      const spec = await bots.spec(name).catch((error: unknown) => {
-        if (error instanceof BotError && error.status === 404) return undefined
-        throw error
-      })
-      return spec?.harness === "omp" ? async () => false : undefined
-    }
-    return async (event) => {
-      const address = await bots.ownTerminal(name)
-      if (!address || address.includes("/")) return false
-      const pid = (await transcripts.session(address).catch(() => undefined))?.ompPid
-      return pid ? injectOmp(homedir(), address, pid, event) : false
-    }
-  },
+  // Only the runner lease's holder hands anything over, so two lassos on one
+  // database type a line once.
+  reach: reachBot,
+  active: () => runner.held() && fleet.client() !== undefined,
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
@@ -738,6 +698,7 @@ const bots = new Bots(store, {
       db: store,
     })
   },
+  chat: async (bot) => refreshChat(bot, (await provisionSettings()).chat, folderOf(bot)),
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
   omp: async () => ({
     extension: await prepareOmpExtension(),
@@ -749,13 +710,10 @@ const bots = new Bots(store, {
   importClaude: (bot, configDir, session) => importClaudeSession(bot.folder, configDir, session),
   ompSessionExists: async (path) => (await stat(path).catch(() => undefined))?.isFile() === true,
   mcpNames: async (bot) => Object.keys((await readMcpFile(folderOf(bot))).mcpServers ?? {}),
-  // Its relay's own address and token, which its channel servers push with.
+  // Its chat token and lasso's own address, which its channel servers push with.
   // The address is this lasso's own, never one a file kept: a file outlives a move of lasso's port.
   pushEnv: async (bot: BotSpec): Promise<Record<string, string>> => {
-    const env = (await readMcpFile(folderOf(bot))).mcpServers?.[chatServer]?.env as
-      | Record<string, unknown>
-      | undefined
-    const token = env?.LASSO_CHAT_TOKEN
+    const token = heldChatToken((await readMcpFile(folderOf(bot))).mcpServers?.[chatServer])
     const url = pushBase(bot)
     if (typeof token !== "string" || url === undefined) return {}
     return { LASSO_URL: url, LASSO_BOT: bot.name, LASSO_CHANNEL_TOKEN: token }
@@ -851,12 +809,13 @@ const claudeUpdates = new ClaudeUpdates({
 // Jobs (jobs/): their runs are DBOS workflows, so they start once DBOS is up.
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
-const jobStore = new JobStore(store)
+// A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
+const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
 // A recovered run can start its script before the local listener is up; its SDK calls wait for it.
 const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)
 let createAgentAction: LassoAction | undefined
-let botJobs: BotJobs | undefined
+let botJobs: BotTargets | undefined
 const jobRunner = new JobRunner({
   store: jobStore,
   secrets: agentSecrets,
@@ -877,8 +836,9 @@ const jobRunner = new JobRunner({
     return { address: made.address }
   },
   botJobs: {
-    fire: (job, at, key) => botJobs!.fire(job, at, key),
-    state: (job, run) => botJobs!.state(job, run),
+    fire: (run, due) => botJobs!.fire(run, due),
+    state: (run) => botJobs!.state(run),
+    online: (bot) => botJobs!.online(bot),
   },
   // herdr-core's word: gone, or anything but working, is done.
   agentIdle: (address) => {
@@ -901,8 +861,34 @@ const jobRunner = new JobRunner({
   log: (line) => console.log(line),
 })
 const jobClock = new JobClock(jobStore, jobRunner)
-// Each bot's chat job has a job here that fires it (jobs/bot-jobs.ts).
-botJobs = new BotJobs(jobStore, jobRunner, chat.store.jobs)
+// Every listener's job webhooks (jobs/hook.ts) share one rate limit a trigger.
+// Its `started` is told of each run a webhook starts, with the run's id and body.
+const hookDeps: HookDeps = { store: jobStore, runner: jobRunner, limiter: new HookLimiter() }
+// Bots' jobs are jobs here that fire a bot (jobs/bot-target.ts): the bots'
+// own job_* tools and the bot-jobs actions (jobs/bot-api.ts) see them.
+botJobs = new BotTargets({
+  store: jobStore,
+  runner: jobRunner,
+  chat: chat.store.jobs,
+  reach: reachBot,
+  log: (line) => console.log(line),
+})
+chat.store.jobs.backend = botJobs
+// Each bot's chat job, kept by chat before, is one of them: moved once.
+if (runsLoops) {
+  await migrateBotJobs(store, jobStore, console.log, Date.now, async (one) => {
+    // In the person's Inbox; it is tried again at the next start.
+    await agentAsks.create(
+      { address: "", title: "Lasso" },
+      {
+        question: `${one.bot}'s job ${one.name} was not moved to Jobs, so it does not fire`,
+        why: `${one.error}\n\nChat job ${one.chat_job}. Lasso tries again each time it starts.`,
+        options: [{ label: "OK" }],
+        dedupe_key: `job-move:${one.chat_job}`,
+      },
+    )
+  }).catch((error: unknown) => console.error(`jobs: bots' chat jobs were not moved: ${error}`))
+}
 // Durable work (durable.ts) in the lasso that owns the database: job firings
 // and watch runs as workflows, and the updates' daily schedule. Started
 // beside the rest, not before it; should it fail, jobs fire as chat fires
@@ -919,17 +905,11 @@ const durableService = Context.get(
         await shares.step(job, text)
       },
       url: databaseUrl() as string,
-      jobs: chat.store.jobs,
       updates: claudeUpdates,
       runner: jobRunner,
       onStarted: (work) => {
         jobRunner.control = work.runs
         syncBriefSchedules(work)
-        chat.store.jobs.dispatch = work.dispatch
-        chat.store.jobs.watcher = work.watch
-        chat.store.jobs.runEnded = work.ended
-        // Jobs run now, so a bot's job its job here has fired is left to it.
-        chat.store.jobs.lassoFires = true
       },
       log: (line) => console.log(line),
     }),
@@ -941,8 +921,6 @@ if (runsLoops) {
   // Nothing starts while lasso shuts down: lasso's own starts are refused
   // then (the worker drains), and a refused start ends its run as never started.
   setInterval(() => !shuttingDown && void jobClock.tick(), 1000).unref()
-  void botJobs.reconcile()
-  setInterval(() => !shuttingDown && void botJobs?.reconcile(), 15_000).unref()
   setInterval(() => void jobAlerts.tick(), 60_000).unref()
   // An agent going from working to anything else is an event jobs may start on.
   const working = new Set<string>()
@@ -1016,33 +994,16 @@ setInterval(() => {
     .catch((error: unknown) => console.log(`runner lease: ${error}`))
 }, 5000)
 
-/**
- * `lasso-chat-relay`, which a bot's `.mcp.json` runs: `LASSO_RELAY`, else beside a
- * release binary, else what `mise run build` left in this checkout's `dist/`.
- */
-const relayPath = (): string => {
-  if (process.env.LASSO_RELAY) return process.env.LASSO_RELAY
-  const beside = join(dirname(process.execPath), "lasso-chat-relay")
-  return existsSync(beside) ? beside : join(import.meta.dir, "../../../dist/lasso-chat-relay")
-}
-
 // What connecting a bot needs, read when it is asked for: chat's inbox,
-// made here, and where the bot's relay reaches this lasso; its token for
-// lasso's tools, and where its session reaches them.
+// made here, and where the bot's session reaches this lasso's chat; its
+// token for lasso's tools, and where its session reaches them.
 async function provisionSettings(): Promise<ProvisionSettings> {
-  const relay = relayPath()
-  if (!existsSync(relay)) {
-    throw new ProvisionError(
-      `no lasso-chat-relay at ${relay}: build it (mise run build) or set LASSO_RELAY`,
-    )
-  }
   return {
     chat: {
       inbox: (name, keep) => chat.inbox(name, keep),
       url: `http://127.0.0.1:${server.port}`,
       // On another machine, its ssh connection's RemoteForward of the bots listener.
       remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
-      relay,
     },
     tools: botToolsSettings(),
   }
@@ -1106,8 +1067,25 @@ permissionAsks = new PermissionAsks({
       .catch(() => undefined),
   log: (line) => console.log(line),
 })
+// A bot's approvals go to its owner in Chat, and its verdict is pressed here (bot-permissions.ts).
+const botPermissions = new BotPermissions({
+  store: chat.store,
+  terminals: () => {
+    const now = fleet.snapshot()
+    return now.connected ? now.terminals : undefined
+  },
+  call,
+  active: () => runner.held(),
+  log: (line) => console.log(line),
+})
 // On each change of the fleet, and while a prompt waits: its screen is read a moment after its status.
-fleet.watch(() => void permissionAsks?.pass().catch(() => undefined))
+fleet.watch(() => {
+  void permissionAsks?.pass().catch(() => undefined)
+  void botPermissions.pass().catch(() => undefined)
+  // A bot's terminal came up or a dialog cleared: what waits for it goes now.
+  chat.app.kick()
+})
+setInterval(() => void botPermissions.pass().catch(() => undefined), 1500)
 setInterval(() => void permissionAsks?.pass().catch(() => undefined), 1500)
 setInterval(() => void askOrphans.pass().catch(() => undefined), 10_000)
 // Every change of an ask, agent's or bot's, as a line in the day's file
@@ -1417,7 +1395,7 @@ const deps: ApiDeps = {
   // The runner is this very program: the compiled binary, or bun with this file.
   sdkRunner: process.argv[1]?.startsWith("/$bunfs")
     ? [process.execPath, "sdk-run"]
-    : [process.execPath, process.argv[1] ?? "", "sdk-run"],
+    : [process.execPath, join(import.meta.dir, "cli.ts"), "sdk-run"],
 }
 // The Files tab's reads and saves, and open_file, by which an agent shows a file.
 const settingsWithListener = async () => ({
@@ -1594,7 +1572,8 @@ const actions: ReadonlyArray<LassoAction> = [
     async () => (await inboxNow()).map(inboxEntry),
   ),
   ...lassoActions(deps),
-  ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts }),
+  ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts, hooks: hookDeps }),
+  ...botJobActions({ chat: () => chat.store }),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({
@@ -1958,7 +1937,7 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // at: every request there must carry an assertion Cloudflare Access signed.
 // `bots` is the one port a bot on another machine reaches (its ssh
 // connection forwards it back here): it serves only what
-// a bot reaches with its own token (chat's relay wire, its MCP, its API and
+// a bot reaches with its own token (chat's MCP, its API and
 // jobs' webhooks), so a bot elsewhere never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
 // Made again when an Access setting changes (Settings › Server).
@@ -2045,13 +2024,9 @@ function routesFor(role: Role) {
         route(`${prefix}/*`, async (entry) => {
           // A job's webhook (jobs/), beside chat's own: its triggers' ids say which.
           const hook = jobHookPath.exec(entry.url.pathname)
-          if (hook)
-            return serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          if (hook) return serveJobHook(entry.request, hook[1]!, hookDeps)
           // A bot job's old address one of lasso's jobs took over answers there; any other, chat.
-          const taken = await serveBotJobHook(entry.request, entry.url, {
-            store: jobStore,
-            runner: jobRunner,
-          })
+          const taken = await serveBotJobHook(entry.request, entry.url, hookDeps)
           if (taken) return taken
           return chat.serveBot(entry.request, entry.url) ?? fallback(entry)
         }),
@@ -2064,7 +2039,7 @@ function routesFor(role: Role) {
       route("/hooks/jobs/*", (entry) => {
         const hook = jobHookPath.exec(entry.url.pathname)
         return hook
-          ? serveJobHook(entry.request, hook[1]!, { store: jobStore, runner: jobRunner })
+          ? serveJobHook(entry.request, hook[1]!, hookDeps)
           : new Response("not found", { status: 404 })
       }),
     )

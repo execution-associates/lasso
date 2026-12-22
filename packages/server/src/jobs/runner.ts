@@ -40,18 +40,16 @@ export interface RunnerDeps {
     title: string
   }) => Promise<{ address: string }>
   readonly agentIdle: (address: string) => boolean
-  /** A bot's chat job, fired by its Job (bot-jobs.ts). */
+  /** A job that fires a bot (bot-target.ts): its run's firing, and a watch's state. */
   readonly botJobs?: {
     readonly fire: (
-      job: string,
-      at: number | null,
-      key: string,
-    ) => Promise<{ fired: string; watch_run?: string; next?: string | null }>
-    readonly state: (
-      job: string,
       run: string,
-    ) => Promise<{ running: boolean; last_status: string | null; last_exit: number | null }>
+      due: number | null,
+    ) => Promise<{ fired: string; watch_run?: string }>
+    readonly state: (run: string) => Promise<{ running: boolean }>
+    readonly online: (bot: string) => Promise<boolean>
   }
+
   /** After a run ends: events and alerts. */
   readonly ended?: (run: RunSummary) => Promise<void>
   /**
@@ -159,7 +157,19 @@ interface Part {
 }
 
 export class JobRunner implements JobWorkService {
-  control: RunControl | undefined
+  private controlled: RunControl | undefined
+  /** Those waiting for DBOS to start (`ready`). */
+  private readonly waiting = new Set<() => void>()
+  /** DBOS's runs, once it has started: set when it starts, and runs start from then. */
+  get control(): RunControl | undefined {
+    return this.controlled
+  }
+  set control(control: RunControl | undefined) {
+    this.controlled = control
+    if (control === undefined) return
+    for (const wake of this.waiting) wake()
+    this.waiting.clear()
+  }
   /** Parts going, by their token's hash. */
   private readonly parts = new Map<string, Part>()
   /** Each run's part going now, by its process group, for cancel. */
@@ -170,6 +180,27 @@ export class JobRunner implements JobWorkService {
   constructor(private readonly deps: RunnerDeps) {}
 
   // ---- starting runs -------------------------------------------------------
+
+  /**
+   * Whether runs can start, waiting up to `ms` for DBOS to start: a lasso
+   * just started takes webhooks before it is up.
+   */
+  async ready(ms: number): Promise<boolean> {
+    if (this.controlled) return true
+    let wake = () => {}
+    const woken = new Promise<void>((resolve) => {
+      wake = resolve
+      this.waiting.add(resolve)
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms)
+    })
+    await Promise.race([woken, late])
+    clearTimeout(timer)
+    this.waiting.delete(wake)
+    return this.controlled !== undefined
+  }
 
   /**
    * Starts a run of a job now: by hand, a schedule, a webhook, an event or
@@ -190,6 +221,14 @@ export class JobRunner implements JobWorkService {
     const job = await this.deps.store.must(ref)
     if (!job.enabled && how.trigger_kind !== "manual") {
       throw new JobError(`${job.name} is turned off`, 409)
+    }
+    // A prompt's webhook whose bot is away is refused, so its sender tries
+    // again: a run would take the body and drop it.
+    const bot = job.spec.bot
+    if (how.trigger_kind === "webhook" && bot && bot.command === undefined) {
+      if (this.deps.botJobs && !(await this.deps.botJobs.online(bot.bot))) {
+        throw new JobError(`${bot.bot}'s channel is not connected, so the job was not queued`, 409)
+      }
     }
     const settings = job.spec.settings ?? {}
     // A start with its own id (a schedule's firing, an event's, a child) is
@@ -827,20 +866,11 @@ export class JobRunner implements JobWorkService {
         if (!this.deps.botJobs) throw new JobError("bots' jobs cannot be fired yet", 503)
         // A scheduled run (or a retry of one) fires its trigger's time; any other is Run now.
         const due = typeof body.due === "string" ? Date.parse(body.due) : Number.NaN
-        const summary = await store.run(run)
-        const scheduled =
-          summary !== undefined &&
-          ["schedule", "retry"].includes(summary.trigger_kind) &&
-          Number.isFinite(due)
-        return await this.deps.botJobs.fire(
-          String(body.job),
-          scheduled ? due : null,
-          `lasso-${run}-${key}`,
-        )
+        return await this.deps.botJobs.fire(run, Number.isFinite(due) ? due : null)
       }
       case "bot-job-state": {
         if (!this.deps.botJobs) throw new JobError("bots' jobs cannot be fired yet", 503)
-        return await this.deps.botJobs.state(String(body.job), String(body.watch_run))
+        return await this.deps.botJobs.state(run)
       }
       case "done":
         part.output = redactJson(body.output ?? null, part.values)

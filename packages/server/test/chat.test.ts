@@ -1,8 +1,8 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
-import { relayBinary, spawnChannel } from "../../chat/e2e/test/spawn.ts"
+import { reach, spawnChannel } from "../../chat/e2e/test/spawn.ts"
 import { AdminUnknown, Chat } from "../src/chat.ts"
 import type { Db } from "@lasso/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
@@ -25,8 +25,9 @@ async function lasso(adminPerson?: string) {
     dataDir: dir,
     adminPerson,
     runnerTickMs: 0,
-    settleMs: 0,
     streamTickMs: 50,
+    reach,
+    sweepMs: 100,
   })
   const one: (typeof made)[number] = { chat, db, dir }
   made.push(one)
@@ -123,7 +124,7 @@ describe("chat inside lasso", () => {
         new Request(`http://127.0.0.1${path}`, auth ? { headers: { authorization: auth } } : {}),
         new URL(`http://127.0.0.1${path}`),
       )
-    expect(at("/relay/v1/stream")).toBeDefined()
+    expect(at("/relay/v1/stream")).toBeUndefined()
     expect(at("/bot/v1/config")).toBeDefined()
     expect(at("/hooks/jobs/j_1")).toBeDefined()
     expect(at("/mcp", "Bearer pb_x")).toBeDefined()
@@ -134,10 +135,8 @@ describe("chat inside lasso", () => {
   })
 })
 
-describe("a bot's relay, through lasso", () => {
-  beforeAll(() => void relayBinary(), 180_000)
-
-  test("a delivery pass that fails is tried again on the open stream: the bot does not go deaf", async () => {
+describe("delivery to a bot's terminal, through lasso", () => {
+  test("a delivery pass that fails is tried again: the bot does not go deaf", async () => {
     const { chat, db, dir, one } = await lasso()
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -167,8 +166,8 @@ describe("a bot's relay, through lasso", () => {
         }
         return await claim(...args)
       }
-      // An idle pump claims every 5 s; the failed one is tried again 0.5 s later.
-      await new Promise((resolve) => setTimeout(resolve, 8_000))
+      // The sweep claims every 0.1 s here; the failed one is tried again 0.5 s later.
+      await new Promise((resolve) => setTimeout(resolve, 1_500))
       expect(failures).toBeGreaterThan(1)
       const seen = await db.get<{ channel_seen_at: number }>(
         "SELECT channel_seen_at FROM chat_bots WHERE name = 'jess'",

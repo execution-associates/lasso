@@ -275,7 +275,7 @@ export function holdView(holdUntil: number, reason: string | null, nowMs: number
 export const startGraceMs = 90_000
 /** A start or restart lasso was asked for is neutral this long, whatever the bot shows meanwhile. */
 export const restartGraceMs = 180_000
-/** A channel whose relay polled within this long hears. */
+/** A bot lasso reached within this long hears: chat looks for its terminal every few seconds. */
 export const channelFreshMs = 75_000
 
 export interface Signals {
@@ -288,7 +288,7 @@ export interface Signals {
   terminal: boolean
   /** Claude Code reports a status in it. */
   reporting: boolean
-  /** lasso-chat is one of its channels; channelAge is ms since its relay last polled, -1 never. */
+  /** lasso-chat is one of its channels; channelAge is ms since chat last reached its terminal, -1 never. */
   channel: boolean
   channelAge: number
   /** A chat event queued or claimed longer than handle_within ago (its id), else 0. */
@@ -331,8 +331,8 @@ export function evalHealth(s: Signals): Health {
   if (s.channel && !s.starting && !hears) {
     deaf.push(
       s.channelAge < 0
-        ? "its lasso-chat channel has never polled"
-        : `its lasso-chat channel last polled ${ago(s.channelAge)} ago`,
+        ? "lasso-chat has never reached its terminal"
+        : `lasso-chat last reached its terminal ${ago(s.channelAge)} ago`,
     )
   }
   if (s.queued > 0)

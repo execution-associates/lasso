@@ -76,7 +76,7 @@ export const PreviewSchedule = Command.make(
       const once = cron.startsWith("once:") ? cron.slice(5) : null
       const answer = await request(
         "POST",
-        "/api/chat/jobs/preview",
+        "/api/bot-job-schedule",
         once === null ? { cron, time_zone: zone, count: 5 } : { once_at: once, time_zone: zone },
       )
       if (!answer.ok) return JobFormMessage.FailedPreviewSchedule({ key, reason: answer.reason })
@@ -109,7 +109,7 @@ export const CreateJob = Command.make(
   },
   ({ bot, command, cron, once_at, ...job }) =>
     Effect.promise(async () => {
-      const answer = await request("POST", `/api/chat/bots/${encodeURIComponent(bot)}/jobs`, {
+      const answer = await request("POST", `/api/bot-jobs/${encodeURIComponent(bot)}`, {
         ...job,
         ...(once_at === "" ? { cron } : { once_at }),
         ...(command === null ? {} : { command }),
@@ -128,13 +128,18 @@ export const UpdateJob = Command.make(
   "jobs/UpdateJob",
   {
     args: {
+      bot: Schema.String,
       id: Schema.String,
       patch: Schema.Record(Schema.String, Schema.String),
     },
   },
-  ({ id, patch }) =>
+  ({ bot, id, patch }) =>
     Effect.promise(async () => {
-      const answer = await request("PATCH", `/api/chat/jobs/${encodeURIComponent(id)}`, patch)
+      const answer = await request(
+        "PATCH",
+        `/api/bot-jobs/${encodeURIComponent(bot)}/${encodeURIComponent(id)}`,
+        patch,
+      )
       if (!answer.ok) return JobFormMessage.FailedCreateJob({ reason: answer.reason })
       try {
         return JobFormMessage.SucceededUpdateJob(decodeJob(answer.body))
@@ -310,7 +315,9 @@ export const JobForm = Html.component({
       if (job !== undefined) {
         const patch = patchOf($.model, job, cron)
         if (Object.keys(patch).length === 0) return $.emit(JobFormEvents.Closed())
-        return $.evolve({ saving: true, error: null }).run(UpdateJob.make({ id: job.id, patch }))
+        return $.evolve({ saving: true, error: null }).run(
+          UpdateJob.make({ bot: job.bot, id: job.id, patch }),
+        )
       }
       return $.evolve({ saving: true, error: null }).run(
         CreateJob.make({

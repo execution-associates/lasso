@@ -24,6 +24,8 @@ import {
   deleteJob,
   getJob,
   getRun,
+  HookAuth,
+  type HookTest,
   JobAlertRule,
   type JobChange,
   type JobSettings,
@@ -40,6 +42,7 @@ import {
   ShapeStep,
   StepRow,
   runJob,
+  testWebhook,
   type Trigger,
   updateJob,
   updateTrigger,
@@ -136,6 +139,10 @@ export const JobPageMessage = UiSchema.TaggedEnum({
   ToggledTrigger: { id: Schema.String, enabled: Schema.Boolean },
   ClickedRemoveTrigger: { id: Schema.String },
   ClickedRotate: { id: Schema.String },
+  PickedAddAuth: { auth: HookAuth },
+  PickedAuth: { id: Schema.String, auth: HookAuth },
+  ClickedTestHook: { id: Schema.String },
+  TestedHook: { id: Schema.String, ok: Schema.Boolean, text: Schema.String },
   ClickedCopy: { text: Schema.String },
   Copied: {},
   DismissedKey: {},
@@ -249,10 +256,10 @@ const Delete = Command.make("job/Delete", { args: { name: Schema.String } }, ({ 
 
 const AddTrigger = Command.make(
   "job/AddTrigger",
-  { args: { name: Schema.String, kind: AddKind, config: Schema.Unknown } },
-  ({ name, kind, config }) =>
+  { args: { name: Schema.String, kind: AddKind, config: Schema.Unknown, auth: HookAuth } },
+  ({ name, kind, config, auth }) =>
     Effect.promise(async () => {
-      const got = await addTrigger(name, kind, config)
+      const got = await addTrigger(name, kind, config, kind === "webhook" ? auth : undefined)
       return got.ok
         ? JobPageMessage.MadeTrigger({ key: got.value.webhook ?? null })
         : JobPageMessage.Failed({ reason: got.reason })
@@ -277,6 +284,54 @@ const Rotate = Command.make("job/Rotate", { args: { id: Schema.String } }, ({ id
       : JobPageMessage.Failed({ reason: got.reason })
   }),
 )
+
+const SetAuth = Command.make(
+  "job/SetAuth",
+  { args: { id: Schema.String, auth: HookAuth } },
+  ({ id, auth }) =>
+    Effect.promise(async () => {
+      const got = await updateTrigger(id, { auth })
+      return got.ok
+        ? JobPageMessage.MadeTrigger({ key: got.value.webhook ?? null })
+        : JobPageMessage.Failed({ reason: got.reason })
+    }),
+)
+
+/** A test send's answer as a line: its status, and the run it started or why not. */
+const testedLine = (test: HookTest): string => {
+  const body = (test.response ?? {}) as { run_id?: unknown; n?: unknown; error?: unknown }
+  if (test.status === 202 && typeof body.run_id === "string")
+    return `202 · started run #${String(body.n ?? "")}`.trim()
+  return `${test.status} · ${typeof body.error === "string" ? body.error : JSON.stringify(test.response)}`
+}
+
+const TestHook = Command.make("job/TestHook", { args: { id: Schema.String } }, ({ id }) =>
+  Effect.promise(async () => {
+    const got = await testWebhook(id)
+    return got.ok
+      ? JobPageMessage.TestedHook({
+          id,
+          ok: got.value.status === 202,
+          text: testedLine(got.value),
+        })
+      : JobPageMessage.TestedHook({ id, ok: false, text: got.reason })
+  }),
+)
+
+/** Each auth kind as a webhook's card and its add form name it. */
+const authItems = [
+  ["bearer", "Bearer key"],
+  ["standard", "Standard Webhooks"],
+  ["github", "GitHub"],
+] as const
+
+/** How a caller sends to a webhook of this kind, under its key notice. */
+const authHow = (auth: HookAuth, url: string): string =>
+  auth === "standard"
+    ? `Sign each POST to ${url} as Standard Webhooks do with this secret: webhook-id, webhook-timestamp and webhook-signature. A webhook-id sent twice is refused.`
+    : auth === "github"
+      ? `Set ${url} as a GitHub webhook's payload URL (content type application/json) and this as its secret.`
+      : `POST ${url} with authorization: Bearer <key>.`
 
 const Copy = Command.make("job/Copy", { args: { text: Schema.String } }, ({ text }) =>
   Effect.promise(async () => {
@@ -406,6 +461,13 @@ const Model = Schema.Struct({
   matchValue: Schema.String,
   key: Schema.NullOr(WebhookKey),
   copied: Schema.Boolean,
+  addAuth: HookAuth,
+  /** The webhook a test send is going to. */
+  testing: Schema.NullOr(Schema.String),
+  /** The last test send's answer. */
+  tested: Schema.NullOr(
+    Schema.Struct({ id: Schema.String, ok: Schema.Boolean, text: Schema.String }),
+  ),
   // Alerts
   alertAdding: Schema.Boolean,
   alertWhen: AlertWhen,
@@ -546,6 +608,9 @@ export const JobPage = Html.component({
       matchValue: "",
       key: null,
       copied: false,
+      addAuth: "bearer",
+      testing: null,
+      tested: null,
       alertAdding: false,
       alertWhen: "failed",
       alertAmount: "24",
@@ -781,7 +846,12 @@ export const JobPage = Html.component({
       const made = configOf($.model)
       if ("error" in made) return $.evolve({ error: made.error })
       return $.evolve({ error: null }).run(
-        AddTrigger.make({ name: $.props.name, kind: $.model.addKind, config: made.config }),
+        AddTrigger.make({
+          name: $.props.name,
+          kind: $.model.addKind,
+          config: made.config,
+          auth: $.model.addAuth,
+        }),
       )
     },
     MadeTrigger: ($, { key }) =>
@@ -789,6 +859,12 @@ export const JobPage = Html.component({
     ToggledTrigger: ($, { id, enabled }) => $.run(SetTrigger.make({ id, enabled })),
     ClickedRemoveTrigger: ($, { id }) => $.run(RemoveTrigger.make({ id })),
     ClickedRotate: ($, { id }) => $.run(Rotate.make({ id })),
+    PickedAddAuth: ($, { auth }) => $.evolve({ addAuth: auth }),
+    PickedAuth: ($, { id, auth }) => $.evolve({ error: null }).run(SetAuth.make({ id, auth })),
+    ClickedTestHook: ($, { id }) =>
+      $.evolve({ testing: id, tested: null }).run(TestHook.make({ id })),
+    TestedHook: ($, { id, ok, text }) =>
+      $.evolve({ testing: null, tested: { id, ok, text } }).run(Load.make({ name: $.props.name })),
     ClickedCopy: ($, { text }) => $.run(Copy.make({ text })),
     Copied: ($) => $.evolve({ copied: true }),
     DismissedKey: ($) => $.evolve({ key: null, copied: false }),
@@ -1564,22 +1640,7 @@ export const JobPage = Html.component({
                     .class("ml-2 font-mono")
                     .children(`· ${(trigger.config as { cron: string }).cron}`),
               ),
-          trigger.kind === "webhook" &&
-            h.div
-              .class("flex min-w-0 items-center gap-2")
-              .children(
-                h.code
-                  .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-muted")
-                  .children(`POST /hooks/jobs/${trigger.id}`),
-                Button(h, { kind: "link", label: "Copy URL" }).on(
-                  "click",
-                  JobPageMessage.ClickedCopy({ text: hookUrl(`/hooks/jobs/${trigger.id}`) }),
-                ),
-                Button(h, { kind: "link", label: "New key" }).on(
-                  "click",
-                  JobPageMessage.ClickedRotate({ id: trigger.id }),
-                ),
-              ),
+          trigger.kind === "webhook" && webhookCard(trigger),
           h.div
             .class("flex gap-3")
             .children(
@@ -1593,6 +1654,67 @@ export const JobPage = Html.component({
               ),
             ),
         )
+
+    /** A webhook's card: its address, how its callers prove themselves, a test send, its last runs. */
+    const webhookCard = (trigger: Trigger) => {
+      const auth = trigger.auth ?? "bearer"
+      const legacy = typeof (trigger.config as { legacy_path?: unknown }).legacy_path === "string"
+      const path = legacy
+        ? (trigger.config as { legacy_path: string }).legacy_path
+        : `/hooks/jobs/${trigger.id}`
+      const tested = model.tested?.id === trigger.id ? model.tested : null
+      const runs = job.recent.filter((run) => run.trigger_id === trigger.id).slice(0, 3)
+      return h.div.class("webhook-card flex min-w-0 flex-col gap-2").children(
+        h.div.class("flex min-w-0 items-center gap-2").children(
+          h.code
+            .class("webhook-url min-w-0 flex-1 truncate-1 font-mono text-12 text-muted")
+            .children(`POST ${hookUrl(path)}`),
+          Button(h, { kind: "link", label: "Copy URL" }).on(
+            "click",
+            JobPageMessage.ClickedCopy({ text: hookUrl(path) }),
+          ),
+          Button(h, {
+            kind: "link",
+            label: auth === "bearer" ? "New key" : "New secret",
+            hook: "webhook-rotate",
+          }).on("click", JobPageMessage.ClickedRotate({ id: trigger.id })),
+        ),
+        !legacy &&
+          h.div.class("flex min-w-0 flex-wrap items-center gap-2").children(
+            Segmented(h, {
+              label: "Auth",
+              hook: "webhook-auth",
+              items: authItems.map(([one, label]) => ({
+                label,
+                on: auth === one,
+                message: JobPageMessage.PickedAuth({ id: trigger.id, auth: one }),
+              })),
+            }),
+            h.span
+              .class("text-12 text-muted")
+              .children("Another kind gets a new key; the old one stops working."),
+          ),
+        h.div.class("flex min-w-0 items-center gap-3").children(
+          Button(h, {
+            label: "Send test",
+            hook: "webhook-test",
+            pending: model.testing === trigger.id,
+          }).on("click", JobPageMessage.ClickedTestHook({ id: trigger.id })),
+          tested !== null &&
+            h.span
+              .class(
+                "webhook-tested min-w-0 truncate-1 font-mono text-12",
+                tested.ok ? "text-good" : "text-bad",
+              )
+              .attr("role", "status")
+              .children(tested.text),
+        ),
+        runs.length > 0 &&
+          h.div
+            .class("webhook-runs flex flex-col")
+            .children(runs.map((run) => RunLine(h, run, now, { showJob: false, bare: true }))),
+      )
+    }
 
     const addForm = () =>
       h.form
@@ -1669,11 +1791,21 @@ export const JobPage = Html.component({
               ],
             ),
           model.addKind === "webhook" &&
-            h.p
-              .class("text-12 text-muted")
-              .children(
-                "A POST to its address with its key starts a run, the body as the run's input. The key shows once.",
-              ),
+            h.div.class("flex flex-col gap-2").children(
+              Segmented(h, {
+                label: "Auth",
+                items: authItems.map(([one, label]) => ({
+                  label,
+                  on: model.addAuth === one,
+                  message: JobPageMessage.PickedAddAuth({ auth: one }),
+                })),
+              }),
+              h.p
+                .class("text-12 text-muted")
+                .children(
+                  "A POST to its address, keyed or signed, starts a run with the body (up to 1 MiB) as the run's input. Its key or secret shows once.",
+                ),
+            ),
           model.addKind === "event" &&
             h.div.class("flex flex-col gap-2").children(
               h.select
@@ -1734,23 +1866,28 @@ export const JobPage = Html.component({
         .children(
           h.span
             .class("text-13 font-medium text-strong")
-            .children("The webhook's key, shown this once"),
+            .children(
+              (model.key.auth ?? "bearer") === "bearer"
+                ? "The webhook's key, shown this once"
+                : "The webhook's signing secret, shown this once",
+            ),
           h.code.class("wrap-anywhere font-mono text-12 text-strong").children(model.key.key),
           h.span
             .class("text-12 text-muted")
-            .children(`POST ${hookUrl(model.key.path)} with authorization: Bearer <key>.`),
-          h.div
-            .class("flex gap-3")
-            .children(
-              Button(h, { label: model.copied ? "Copied" : "Copy key" }).on(
-                "click",
-                JobPageMessage.ClickedCopy({ text: model.key.key }),
-              ),
-              Button(h, { kind: "quiet", label: "I have saved it" }).on(
-                "click",
-                JobPageMessage.DismissedKey(),
-              ),
+            .children(authHow(model.key.auth ?? "bearer", hookUrl(model.key.path))),
+          h.div.class("flex gap-3").children(
+            Button(h, {
+              label: model.copied
+                ? "Copied"
+                : (model.key.auth ?? "bearer") === "bearer"
+                  ? "Copy key"
+                  : "Copy secret",
+            }).on("click", JobPageMessage.ClickedCopy({ text: model.key.key })),
+            Button(h, { kind: "quiet", label: "I have saved it" }).on(
+              "click",
+              JobPageMessage.DismissedKey(),
             ),
+          ),
         )
 
     const triggersTab = () =>

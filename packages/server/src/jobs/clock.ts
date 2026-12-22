@@ -1,4 +1,4 @@
-// What starts runs on its own: schedules, lasso's events, and webhooks.
+// What starts runs on its own: schedules and lasso's events (webhooks: hook.ts).
 //
 // The clock runs in the lasso that holds the runner lease, once a second.
 // A schedule fires when its time comes, once however many lassos look
@@ -10,7 +10,7 @@
 // lost to a restart. A run's own job never fires on that run's end.
 import type { EventConfig } from "./spec.ts"
 import type { JobRunner } from "./runner.ts"
-import { JobError, type JobStore, type Trigger } from "./store.ts"
+import type { JobStore, Trigger } from "./store.ts"
 
 const cronGraceMs = 10 * 60_000
 const onceGraceMs = 60 * 60_000
@@ -98,73 +98,5 @@ export class JobClock {
         `jobs: ${trigger.id} did not start a run: ${error instanceof Error ? error.message : error}`,
       )
     }
-  }
-}
-
-/**
- * `POST /hooks/jobs/<trigger>` with `authorization: Bearer <key>`: starts the
- * job with the request's body (JSON, else its text) as the run's input, and
- * answers the run's id. Up to 1 MB.
- */
-export async function serveJobHook(
-  request: Request,
-  triggerId: string,
-  deps: { readonly store: JobStore; readonly runner: JobRunner },
-): Promise<Response> {
-  if (request.method !== "POST") return Response.json({ error: "POST only" }, { status: 405 })
-  const header = request.headers.get("authorization") ?? ""
-  const key = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : ""
-  const trigger = key === "" ? undefined : await deps.store.webhook(triggerId, key)
-  if (!trigger) return Response.json({ error: "no such webhook" }, { status: 404 })
-  return startFromHook(request, trigger, deps)
-}
-
-const botHookPath = /^\/hooks\/bots\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,64}$/
-
-/**
- * `POST /hooks/bots/<bot>/<job>`, a bot job's old address that one of these
- * jobs took (store.takeBotWebhook), keyed as its callers always sent it: a
- * bearer token or `?key=`. Answers nothing (undefined) when no job's trigger
- * answers that address with that key, so chat answers it as before.
- */
-export async function serveBotJobHook(
-  request: Request,
-  url: URL,
-  deps: { readonly store: JobStore; readonly runner: JobRunner },
-): Promise<Response | undefined> {
-  if (request.method !== "POST" || !botHookPath.test(url.pathname)) return undefined
-  const header = request.headers.get("authorization") ?? ""
-  const key = header.toLowerCase().startsWith("bearer ")
-    ? header.slice(7).trim()
-    : (url.searchParams.get("key") ?? "")
-  if (key === "") return undefined
-  const trigger = await deps.store.botWebhook(url.pathname, key)
-  return trigger ? startFromHook(request, trigger, deps) : undefined
-}
-
-async function startFromHook(
-  request: Request,
-  trigger: Trigger,
-  deps: { readonly store: JobStore; readonly runner: JobRunner },
-): Promise<Response> {
-  const text = await request.text()
-  if (text.length > 1 << 20) return Response.json({ error: "at most 1 MB" }, { status: 413 })
-  let input: unknown = text
-  try {
-    input = text === "" ? null : JSON.parse(text)
-  } catch {}
-  try {
-    const run = await deps.runner.startRun(trigger.job_id, {
-      trigger_kind: "webhook",
-      trigger_id: trigger.id,
-      input,
-    })
-    await deps.store.fired(trigger.id, Date.now())
-    return Response.json({ run: run.id, n: run.n }, { status: 202 })
-  } catch (error) {
-    if (error instanceof JobError) {
-      return Response.json({ error: error.message }, { status: error.status })
-    }
-    throw error
   }
 }

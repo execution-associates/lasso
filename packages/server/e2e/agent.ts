@@ -1,12 +1,21 @@
 import assert from "node:assert/strict"
-import { writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
 import { mcpHeaders, modernParams, type Parked } from "@lasso/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
-import { askEvent, askEvents, chooseMenu, installCli, type System } from "./system.ts"
+import {
+  askEvent,
+  askEvents,
+  chooseMenu,
+  installCli,
+  installLasso,
+  lasso,
+  type System,
+} from "./system.ts"
 
 export async function run(s: System) {
   await installCli(s.home, "agent")
+  await installLasso(s.home)
   const { page, base } = s
   const shown = (text: string) =>
     page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
@@ -117,8 +126,9 @@ export async function run(s: System) {
     false,
   )
 
-  async function ask(question: string) {
-    await send(`ASK: ${question}`)
+  // `ASK:` files with `lasso-ask`, `LASSO ASK:` with `lasso ask`.
+  async function ask(question: string, prefix = "ASK") {
+    await send(`${prefix}: ${question}`)
     return s.until(async () => {
       const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks")
       return asks.find((one) => one.question === question && one.agent.address === address)
@@ -140,20 +150,48 @@ export async function run(s: System) {
   await shown(receipt)
   const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks?state=closed")
   assert.equal(asks.find((one) => one.id === pushed.id)?.answer?.choice, "alpha")
+  // `lasso-ask-wait`, the link's name, prints the same line for a settled ask.
+  const waited = await lasso(s, ["lasso-ask-wait", pushed.id])
+  assert.equal(waited.code, 0)
+  assert.equal(waited.out, `${pushed.id} answered alpha Alpha\n`)
 
-  const pulled = await ask("Which lane should I reserve?")
+  // A pull: `lasso ask wait` prints the line once the person answers, and exits.
+  const pulled = await ask("Which lane should I reserve?", "LASSO ASK")
   const waitUrl = `${base}/api/agent-asks/${pulled.id}/wait`
   assert.equal((await fetch(`${waitUrl}?timeout=0`)).status, 204)
   const [delivered] = await Promise.all([
-    fetch(`${waitUrl}?timeout=15`, { signal: AbortSignal.timeout(20000) }),
+    lasso(s, ["lasso", "ask", "wait", pulled.id]),
     answer("d"),
   ])
-  assert.equal(delivered.status, 200)
-  assert.equal(await delivered.text(), `${pulled.id} answered beta Beta\n`)
-  const status = await fetch(`${base}/api/agent-asks/mine/${pulled.id}`, {
-    headers: { "x-lasso-terminal": address },
-  })
-  expect(await status.json()).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
+  assert.equal(delivered.code, 0)
+  assert.equal(delivered.out, `${pulled.id} answered beta Beta\n`)
+  // The agent reads it as it stands, as its own terminal.
+  const status = await lasso(s, ["lasso", "ask", "get", pulled.id], { HC_TERMINAL_ID: address })
+  expect(JSON.parse(status.out)).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
+  const others = await lasso(s, ["lasso-ask", "get", pulled.id], { HC_TERMINAL_ID: "t0" })
+  assert.equal(others.code, 1)
+  expect(JSON.parse(others.out)).toEqual({ error: "you have no ask with that id" })
+
+  // `lasso mcp`: this lasso's own tools as a command line, its answers JSON.
+  const tools = await lasso(s, ["lasso", "mcp", "--compact"])
+  assert.equal(tools.code, 0, tools.err)
+  expect(JSON.parse(tools.out)).toEqual(expect.arrayContaining(["create-job", "list-runs"]))
+  const help = await lasso(s, ["lasso", "mcp", "get-job", "--help"])
+  expect(help.out).toContain("--job str (required)")
+  const job = await lasso(s, [
+    "lasso",
+    "mcp",
+    "--url",
+    `${base}/mcp`,
+    "get-job",
+    "--job",
+    "ask watcher",
+  ])
+  assert.equal(job.code, 0, job.err)
+  expect(JSON.parse(job.out)).toMatchObject({ job: { name: "ask watcher" } })
+  const missing = await lasso(s, ["lasso", "mcp", "get-job", "--job", "no such job"])
+  assert.equal(missing.code, 1)
+  expect(missing.err).toContain("lasso mcp:")
 
   // omp's radio labels can include the entire explanation, not just a title.
   const label = `Use the native workspace. ${"Keep shared mail and calendar together. ".repeat(5)}Include booking.`
@@ -245,6 +283,23 @@ export async function run(s: System) {
     text: "only the Agents vault",
   })
 
+  // Filed through the person's connector, a call names no terminal, only the
+  // session the mod adds: the ask still opens beside the agent running it, and
+  // an answer given there is typed into its terminal.
+  const sessions = `${s.home}/.claude/sessions`
+  const [record, ...extra] = await readdir(sessions)
+  assert.deepEqual(extra, [])
+  const { sessionId } = JSON.parse(await readFile(`${sessions}/${record}`, "utf8"))
+  const connected = await s.tool<{ ask_id: string; delivery: string }>("ask_user", {
+    question: "Which pier should I build?",
+    options: [{ id: "north", label: "North pier" }],
+    session: { id: sessionId, title: "Claude Code in harbor" },
+  })
+  assert.equal(connected.delivery, "push")
+  const beside = `[data-pane-ask="${connected.ask_id}"]`
+  await press(`${beside} .card-choices button`)
+  await shown(`Acknowledged: [lasso inbox] ${connected.ask_id} answered north North pier`)
+
   // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")
   await press('button.inbox-button[aria-label*="need you"]')
@@ -315,6 +370,23 @@ export async function run(s: System) {
   })
   expect(change(pushed.id, "answered")?.ask.answer).toEqual({ choice: "alpha", label: "Alpha" })
   expect(change(dropped.id, "dismissed")).toMatchObject({ source: "agent" })
+
+  // Closed with ctrl+c and started again by hand in the shell it leaves, the
+  // session has lasso's mod (and so ask_user) again.
+  await Bun.$`hc keys ${address} ctrl+c`.env(s.env).quiet()
+  const running = (program: string) =>
+    s.until(async () => {
+      const { terminals } = await s.api<{
+        terminals: Array<{ address: string; program: string; status: unknown }>
+      }>("fleet")
+      const one = terminals.find((each) => each.address === address)
+      return one?.program === program && (program === "bash") === (one.status === null)
+    }, `${program} in the agent's terminal`)
+  await running("bash")
+  await Bun.$`hc send ${address} ${"claude -c --model sonnet"}`.env(s.env).quiet()
+  await running("claude")
+  await send("Which mod?")
+  await shown("Mod --plugin-dir=")
 
   await chooseMenu(page, ".header-menu", "Archive")
   const parked = await s.until(async () => {

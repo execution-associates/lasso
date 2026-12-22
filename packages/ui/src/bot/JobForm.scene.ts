@@ -192,6 +192,7 @@ describe("JobForm", () => {
         .click(button("Save"))
         .expectExact(UpdateJob)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
+        bot: "stub",
         id: "j1",
         patch: { message: "Call Dana at noon." },
       })

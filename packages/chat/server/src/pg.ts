@@ -372,7 +372,7 @@ let copying: Promise<unknown> = Promise.resolve()
 
 /**
  * A database for a test, made by `setup` (its schema), on the Postgres server
- * at `LASSO_TEST_DATABASE_URL` (scripts/sandbox-postgres.sh starts one in the
+ * at `LASSO_TEST_DATABASE_URL` (infra/verify/postgres.ts starts one in the
  * sandbox). `address` is its URL, where another Db connects (`connectDb`).
  */
 export async function scratchDb(
@@ -381,7 +381,7 @@ export async function scratchDb(
   const base = process.env.LASSO_TEST_DATABASE_URL
   if (!base) {
     throw new Error(
-      "LASSO_TEST_DATABASE_URL is not set: the tests need a Postgres server (scripts/sandbox-postgres.sh)",
+      "LASSO_TEST_DATABASE_URL is not set: the tests need a Postgres server (infra/verify/postgres.ts)",
     )
   }
   return serverScratch(base, setup)

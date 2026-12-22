@@ -4,7 +4,6 @@
 // resources against their own process environment.
 import { Context, Effect, Layer, ManagedRuntime } from "effect"
 import type { Db } from "@lasso/chat-server/pg"
-import type { Jobs } from "@lasso/chat-server"
 import { realpathSync } from "node:fs"
 import { accessFromEnv, type AccessIdentity, type AccessVerifier } from "./access.ts"
 import {
@@ -315,7 +314,6 @@ export interface DurableOptions {
   readonly brief: (at: number, updates: boolean) => Promise<void>
   readonly share?: ShareStep
   readonly url: string
-  readonly jobs: Jobs
   readonly updates: ClaudeUpdates
   /** What a job's run does on this machine (jobs/runner.ts). */
   readonly runner: JobWorkService
@@ -342,7 +340,6 @@ export function durableLive(options: DurableOptions): Layer.Layer<Durable> {
             brief: options.brief,
             ...(options.share ? { share: options.share } : {}),
             url: options.url,
-            jobs: options.jobs,
             updates: options.updates,
             runner: options.runner,
             log,

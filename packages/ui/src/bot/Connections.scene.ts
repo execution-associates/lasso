@@ -36,9 +36,15 @@ const flaco: ReadonlyArray<BotConnection> = [
     launched: true,
     capability: "declared",
     carries: "lasso's chat: people, messages, asks and jobs",
-    live: "up",
-    note: "its relay polled lasso 4 s ago",
-    server: server("lasso-chat", "/x/lasso-chat-relay", [], ["LASSO_CHAT_URL", "LASSO_CHAT_TOKEN"]),
+    live: null,
+    note: "lasso reached its terminal 4 s ago",
+    server: {
+      ...server("lasso-chat", "", []),
+      kind: "http" as const,
+      command: null,
+      url: "http://127.0.0.1:8390/mcp",
+      headers: { Authorization: "${secret}" },
+    },
   },
   {
     name: "whatsapp-channel",

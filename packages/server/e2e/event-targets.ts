@@ -34,7 +34,7 @@ exec "$0-agent" "$@"
   await s.until(async () => {
     const { bots } = await s.api<{ bots: Array<{ name: string; connected: boolean }> }>("chat/bots")
     return bots.some((one) => one.name === bot && one.connected)
-  }, "lookout connected through the relay")
+  }, "lookout connected to chat")
   const screen = () => s.tool<{ text: string }>("read_agent", { agent: address })
   await s.until(async () => (await screen()).text.includes(`Echo ${prompt}`), "agent's first turn")
 
@@ -67,7 +67,7 @@ exec "$0-agent" "$@"
     async receipts() {
       // Only model inputs count, not terminal echoes, assistant output or queued chat events.
       const agent: string[] = []
-      const relay: string[] = []
+      const bot: string[] = []
       const projects = join(s.home, ".claude/projects")
       for await (const file of new Bun.Glob("*/*.jsonl").scan({ cwd: projects, absolute: true })) {
         const transcript = await Bun.file(file).text()
@@ -77,7 +77,7 @@ exec "$0-agent" "$@"
           const row = JSON.parse(line)
           if (row.type !== "user") continue
           const input: string = row.message.content
-          if (row.cwd === folder) target = relay
+          if (row.cwd === folder) target = bot
           else if (input === prompt) target = agent
           if (target) {
             for (const text of input.split("\n")) {
@@ -86,7 +86,7 @@ exec "$0-agent" "$@"
           }
         }
       }
-      return { agent, bot: relay }
+      return { agent, bot }
     },
   }
 }

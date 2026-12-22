@@ -46,8 +46,6 @@ export async function harness(options: Partial<ServeOptions> = {}): Promise<Harn
       streamTickMs: 50,
       // No timer: a test runs the runner's pass itself, with `h.runner.tick()`.
       runnerTickMs: 0,
-      // A stand-in for Claude Code is ready at once; one test sets a real settle time.
-      settleMs: 0,
       now: () => Date.now() + clock.offset,
       pushFetch: (async (input: string | URL | Request, init?: RequestInit) => {
         pushes.push({

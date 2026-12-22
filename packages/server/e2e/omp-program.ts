@@ -1,14 +1,14 @@
 // A stand-in for omp, the only model-side fixture of an omp bot: it hosts
 // lasso's real omp extension (the file the launch passes with --extension)
-// through the few parts of omp's extension API it uses, runs the bot's real
-// lasso-chat relay as its MCP server, and keeps its conversation in an omp
-// session file. A channel event reaches it only as the user turn the
-// extension hands it; it answers through the relay's reply tool.
+// through the few parts of omp's extension API it uses, calls lasso-chat's
+// tools over HTTP with the entry Connect wrote into its .mcp.json, and keeps
+// its conversation in an omp session file. A chat event reaches it only as
+// the user turn the extension hands it, the `[chat …]` line lasso would type;
+// it answers through lasso-chat's reply tool.
 import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { ompClient } from "../../chat/e2e/test/omp-client.ts"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { botChat, logEvent, parseLine } from "./chat-line.ts"
 
 const args = process.argv.slice(2)
 const sessions = join(process.env.HOME!, ".omp/agent/sessions", process.cwd().replace(/\//g, "-"))
@@ -36,10 +36,8 @@ const userTurns = (file: string): string[] =>
         JSON.parse(line) as { message?: { role: string; content: Array<{ text: string }> } },
     )
     .filter((row) => row.message?.role === "user")
-    // A turn lasso handed over is the whole channel tag, as omp keeps it.
-    .map((row) =>
-      row.message!.content[0]!.text.replace(/^<channel [^>]*>\n([\s\S]*)\n<\/channel>$/, "$1"),
-    )
+    // A turn lasso handed over is its whole line, as omp keeps it.
+    .map((row) => row.message!.content[0]!.text.replace(/^\[(?:chat|webhook) [^\]]*\] /, ""))
 
 if (args[0] === "session" && args[1] === "import-claude") {
   // `omp session import-claude <transcript> --cwd <dir>`: the person's turns
@@ -89,17 +87,8 @@ writeFileSync(join(process.env.HOME!, "omp-launches.log"), `${JSON.stringify(arg
   flag: "a",
 })
 
-// omp starts the bot's servers from its .mcp.json, with the session's environment.
-const relay = (await Bun.file(".mcp.json").json()).mcpServers["lasso-chat"]
-const client = await ompClient(
-  new StdioClientTransport({
-    command: relay.command,
-    args: relay.args ?? [],
-    env: { ...relay.env, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID! },
-  }),
-  (method) => assert.notEqual(method, "notifications/claude/channel"),
-)
-await client.call("server/discover")
+// omp reaches lasso-chat over HTTP, as its .mcp.json says.
+const client = await botChat({ name: "omp", version: "1" })
 // And its other servers by name, the first entry of a name winning, from
 // .omp/mcp.json, .omp/.mcp.json, then .mcp.json, each with the session's
 // environment under its entry's own.
@@ -123,35 +112,39 @@ for (const id of only) {
     stdio: ["ignore", "ignore", "inherit"],
   })
 }
-await client.call("tools/list")
+// The terminal reports omp's state to herdr-core, as omp's own integration does.
+process.stdout.write("\x1b]7501;state=idle:app=omp\x1b\\")
 
-/** One turn: the event as the extension hands it, answered with the relay's reply tool. */
+/** One turn: the event as the extension hands it, answered with lasso-chat's reply tool. */
 async function turn(text: string) {
-  const tag = /^<channel source="lasso-chat"([^>]*)>\n([\s\S]*)\n<\/channel>$/.exec(text)
-  assert.ok(tag, `a channel tag: ${text}`)
-  const attrs = Object.fromEntries(
-    [...tag[1]!.matchAll(/ (\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]),
-  )
-  const content = tag[2]!
-  if (attrs.event === "job") {
+  const event = parseLine(text)
+  logEvent(event)
+  const { content, meta } = event
+  const reply = (answer: string, extra: Record<string, unknown> = {}) =>
+    client.tool("reply", { reply_token: meta.reply_token, text: answer, ...extra })
+  if (meta.event === "job") {
     // A job's run reports to its owner, as a bot's run does.
-    const reported = await client.call("tools/call", {
-      name: "reply",
-      arguments: {
-        reply_token: attrs.reply_token,
-        text: `Job ${attrs.job}: ${content.split("\n")[0]}`,
-      },
-    })
-    assert.ok(!reported.isError)
+    await reply(`Job ${meta.job}: ${content.split("\n")[0]}`)
     return
   }
-  if (attrs.event !== "message") return
+  if (meta.event !== "message") return
+  if (content === "SEND FILE") {
+    mkdirSync(".lasso-chat/outbox", { recursive: true })
+    writeFileSync(".lasso-chat/outbox/report.txt", "the omp report\n")
+    await reply("Here it is.", { attachments: ["report.txt"] })
+    return
+  }
+  if (meta.attachments) {
+    const path = meta.attachment_1!
+    await reply(`Got ${path}: ${readFileSync(path, "utf8").trim()}`)
+    return
+  }
+  if (content.startsWith("FORGED")) {
+    await reply(`Took it from ${meta.person}`)
+    return
+  }
   const answer = history.length ? `After ${history[0]}: ${content}` : `Received: ${content}`
-  const result = await client.call("tools/call", {
-    name: "reply",
-    arguments: { reply_token: attrs.reply_token, text: answer },
-  })
-  assert.ok(!result.isError)
+  await reply(answer)
   history.push(content)
   appendFileSync(file, entry("user", text) + entry("assistant", answer))
 }

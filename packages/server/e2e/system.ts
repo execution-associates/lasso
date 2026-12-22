@@ -1,19 +1,20 @@
 import { scratchDb } from "@lasso/chat-server/pg"
 import { mcpHeaders, modernParams } from "@lasso/protocol"
 import { Context, Effect, Layer } from "effect"
-import { mkdtemp, mkdir, readdir, rm, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readdir, rm, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import type { AskEventLine } from "../src/ask-event-log.ts"
 import { migrateAll } from "../src/store.ts"
-import { relayBinary } from "../../chat/e2e/test/spawn.ts"
 
 export interface System {
   readonly base: string
   readonly bots: string
   readonly home: string
   readonly env: Record<string, string>
+  /** The journey's database, for the administrator's `chat` CLI. */
+  readonly database: string
   readonly browser: Browser
   readonly page: Page
   restart(mode?: "crash"): Promise<void>
@@ -59,6 +60,47 @@ export async function installCli(home: string, kind: "agent" | "bot") {
     `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`,
     { mode: 0o755 },
   )
+}
+
+/** lasso's binary as it ships, built once per run (journeys.test.ts). */
+export const lassoBinary = resolve(root, ".dev/e2e/bin/lasso")
+
+/** Builds lasso's binary as a release does: one program, every command in it. */
+export const buildLasso = () =>
+  Bun.$`bun scripts/compile-server.ts ${lassoBinary}`
+    .cwd(root)
+    .quiet()
+    .then(() => undefined)
+
+/**
+ * lasso on the PATH of everything the journey starts, as install.sh puts it:
+ * `lasso`, and `lasso-ask` and `lasso-ask-wait`, links to it named for its commands.
+ */
+export async function installLasso(home: string) {
+  for (const name of ["lasso", "lasso-ask", "lasso-ask-wait"]) {
+    await rm(join(home, "bin", name), { force: true })
+    await symlink(lassoBinary, join(home, "bin", name))
+  }
+}
+
+/** A command on the journey's PATH (installLasso), as lasso's own terminals run it. */
+export async function lasso(s: System, argv: string[], env: Record<string, string> = {}) {
+  const [name, ...args] = argv as [string, ...string[]]
+  const program = Bun.which(name, { PATH: s.env.PATH! })
+  if (!program) throw new Error(`${name} is not on the journey's PATH`)
+  const child = Bun.spawn([program, ...args], {
+    env: { ...s.env, LASSO_URL: s.base, ...env },
+    cwd: s.home,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 30000,
+  })
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  return { out, err, code }
 }
 
 /** The ask event log's lines so far, oldest first, after checking it is the person's alone. */
@@ -137,11 +179,9 @@ const live = Layer.effect(
         "/bin",
       ].join(":"),
       LASSO_HC_SOCKET: join(home, "herdr-core/default.sock"),
-      LASSO_RELAY: relayBinary(),
       LASSO_STATE_DIR: join(home, "state"),
       LASSO_CHECKOUTS_DIR: join(home, "checkouts"),
       LASSO_PROJECT_ROOTS: join(home, "projects"),
-      LASSO_LAUNCH_SHELL: "0",
       LASSO_TAP: "0",
       LASSO_UI_DIR: resolve(root, ".dev/e2e/ui"),
       LASSO_DEV_MOD_DIR: join(root, "mod"),
@@ -149,6 +189,10 @@ const live = Layer.effect(
       LASSO_PORT: "0",
       LASSO_LISTEN_BOTS: `${host}:0`,
     }
+    // Agents start from a login shell, whose profile resets PATH.
+    yield* Effect.promise(() =>
+      writeFile(join(home, ".bash_profile"), `export PATH='${env.PATH}'\nPS1='$ '\n`),
+    )
     command(env, "git", "init", "-q", project)
     command(
       env,
@@ -243,6 +287,7 @@ const live = Layer.effect(
     return App.of({
       home,
       env,
+      database: address,
       base,
       bots,
       browser,
@@ -309,6 +354,32 @@ export function journey(name: string, run: (system: System) => Promise<void>) {
           } catch (error) {
             // A renderer that stopped answering must not hide the first failure.
             console.error(`${name} failed at ${system.page.url()}`)
+            // What the server said last is often why.
+            const said = await readFile(join(system.home, "server.log"), "utf8").catch(() => "")
+            console.error(said.split("\n").slice(-40).join("\n"))
+            const lines = await readFile(join(system.home, "bot-events.jsonl"), "utf8").catch(
+              () => "",
+            )
+            console.error(
+              lines
+                .split("\n")
+                .slice(-6)
+                .map((one) => one.slice(0, 300))
+                .join("\n"),
+            )
+            // And what each terminal shows.
+            const fleet = await fetch(`${system.base}/api/fleet`)
+              .then(
+                (r) =>
+                  r.json() as Promise<{ terminals?: Array<{ address: string; status?: unknown }> }>,
+              )
+              .catch(() => ({ terminals: [] }))
+            for (const one of fleet.terminals ?? []) {
+              const screen = await Bun.$`hc read ${one.address}`.env(system.env).nothrow().quiet()
+              console.error(
+                `--- ${one.address} ${JSON.stringify(one.status)}\n${screen.stdout.toString().slice(-3000)}`,
+              )
+            }
             await Promise.race([
               system.page
                 .screenshot({ path: `${root}/.dev/e2e/${name}-failed.png` })
