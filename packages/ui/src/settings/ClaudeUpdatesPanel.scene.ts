@@ -93,6 +93,29 @@ describe("Settings › Agents › Claude Code updates", () => {
     }),
   )
 
+  it.effect("a change made while the bots are read is not undone by their answer", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ClaudeUpdatesPanel, {})
+      s.resolve(
+        LoadClaudeUpdates,
+        ClaudeUpdatesMessage.Loaded({ view: { ...view, bots: [] }, withBots: false }),
+      )
+      const daily = HtmlLocator.role("switch", { name: /Restart bots onto a newer Claude Code/ })
+      s.keepPending(LoadClaudeUpdates)
+      s.click(daily)
+      s.resolve(
+        SaveClaudeUpdates,
+        ClaudeUpdatesMessage.Saved({
+          view: { ...view, enabled: true, bots: [] },
+          text: "Daily Claude Code updates on",
+        }),
+      ).emitted(SettingsSectionEvents.Noticed({ text: "Daily Claude Code updates on" }))
+      s.resolve(LoadClaudeUpdates, ClaudeUpdatesMessage.Loaded({ view, withBots: true }))
+      s.expect(daily).toBeChecked()
+      s.expect(HtmlLocator.role("table", { name: "Each bot's Claude Code" })).toExist()
+    }),
+  )
+
   it.effect("a bot's page says the version it runs, not when it was updated", () =>
     Effect.sync(() => {
       const updated = { from: "2.1.326", to: "2.1.332", at: "2026-11-29T12:00:00.000Z" }

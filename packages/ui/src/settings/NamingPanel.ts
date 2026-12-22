@@ -405,11 +405,10 @@ export const NamingPanel = Html.component({
                   ],
             ),
         ),
-        naming.baseUrl === "" &&
-          ServerPanel(h, {
-            props: { parts: ["naming"] },
-            onEmit: { Noticed: ({ text }) => M.Noticed({ text }), Changed: () => undefined },
-          }),
+        ServerPanel(h, {
+          props: { parts: ["naming"] },
+          onEmit: { Noticed: ({ text }) => M.Noticed({ text }), Changed: () => undefined },
+        }),
         hint(
           "Used to name new agents and terminal tabs: this endpoint is asked first, then the local CLIs (claude, codex, opencode, omp, pi). Only the prompt excerpt the titler already summarises is sent. The key is read from this machine's environment or with op read; lasso never stores it.",
         ),

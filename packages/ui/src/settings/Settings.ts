@@ -154,7 +154,9 @@ export const SettingsView = (
 ) => {
   const at = section ?? "appearance"
   const page = row === null ? undefined : settingsRowOf(at, row)
-  const bench = at === "appearance" ? ThemeBench(h, model) : null
+  // Only where themes are: the editor outlives leaving Settings, and must not stand in for its other rows.
+  const bench =
+    section === "appearance" && (row === null || row === "themes") ? ThemeBench(h, model) : null
   return h.div.class("view view-page settings ground min-h-full").children(
     Bar(h, {
       title: "Settings",

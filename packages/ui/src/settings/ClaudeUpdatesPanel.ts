@@ -156,7 +156,14 @@ export const ClaudeUpdatesPanel = Html.component({
   update: {
     Loaded: ($, { view, withBots }) => {
       const loaded = $.evolve({
-        view: withBots ? view : { ...view, bots: $.model.view?.bots ?? [] },
+        // The bots' answer read its settings before it looked at every bot: a
+        // change made meanwhile is newer, so only what it found is taken.
+        view:
+          $.model.view === null
+            ? view
+            : withBots
+              ? { ...$.model.view, bots: view.bots, latest: view.latest }
+              : { ...view, bots: $.model.view.bots },
         read: $.model.read || withBots,
         error: null,
         checking: false,

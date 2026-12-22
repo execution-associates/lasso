@@ -180,6 +180,15 @@ export async function run(s: System) {
   await page.type(await field("Admins"), "tester@example.test")
   await save()
   await saysOf("server/admins", "1 person")
+  // A switch is saved as it is flipped: a reload finds it where it was put.
+  await page.goto(`${base}/settings/notifications/typing`)
+  await saysOf("notifications/typing", "page events on")
+  await page.focus('xpath///label[contains(., "Type page events into terminals")]//input')
+  await page.keyboard.press("Space")
+  await saysOf("notifications/typing", "page events off")
+  await page.reload()
+  await saysOf("notifications/typing", "page events off")
+  await page.goto(`${base}/settings/server`)
   // The search finds a field by its label and opens the row it is in.
   await page.type('input[aria-label="Find a setting"]', "access team")
   await page.keyboard.press("Enter")

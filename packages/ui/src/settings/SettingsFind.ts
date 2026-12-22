@@ -115,6 +115,7 @@ export const SettingsFind = Html.component({
         .attr("spellcheck", "false")
         .value(query)
         .on("input", ({ value }) => M.Edited({ value }))
+        .on("blur", M.Closed())
         .on("keydown", ({ key }) =>
           key === "ArrowDown"
             ? M.Moved({ by: 1 })
@@ -154,6 +155,8 @@ export const SettingsFind = Html.component({
                     .attr("aria-selected", i === at ? "true" : "false")
                     .attr("tabindex", "-1")
                     .attr("href", href(routeOf(one)))
+                    // A press keeps the focus in the box: leaving it closes the list before the click.
+                    .on("mousedown", () => undefined, { preventDefault: true })
                     .on("click", M.Chose({ at: i }), { preventDefault: true })
                     .children(
                       h.span
