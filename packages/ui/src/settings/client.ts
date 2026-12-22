@@ -367,7 +367,7 @@ export const syncSecretLinks = (id?: string) =>
 /** One of lasso's own settings, as `get_server_settings` shows it: a secret's value never comes. */
 export const ServerSetting = Schema.Struct({
   name: Schema.String,
-  section: Schema.Literals(["access", "notifications", "browsers", "machines", "agents"]),
+  section: Schema.Literals(["access", "notifications", "machines", "agents"]),
   label: Schema.String,
   hint: Schema.String,
   kind: Schema.Literals(["text", "secret", "switch"]),

@@ -10,9 +10,20 @@ describe("an address's frame", () => {
     )
   })
 
-  it("keeps its own origin, and sends no referrer", () => {
+  // A page at a URL is driven in here (a remote screencast viewer, say): taking
+  // any of these away breaks it.
+  it("keeps its own origin, runs its scripts and forms, and sends no referrer", () => {
     const frame = addressFrame()
-    expect(frame.getAttribute("sandbox")?.split(" ")).toContain("allow-same-origin")
+    expect(frame.tagName).toBe("IFRAME")
+    expect(frame.getAttribute("sandbox")?.split(" ")).toEqual([
+      "allow-scripts",
+      "allow-forms",
+      "allow-popups",
+      "allow-popups-to-escape-sandbox",
+      "allow-modals",
+      "allow-downloads",
+      "allow-same-origin",
+    ])
     expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer")
   })
 })

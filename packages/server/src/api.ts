@@ -7,8 +7,7 @@ import { ownerIdentity } from "./page-owner.ts"
 // arguments.
 import { type TapReader, tapEnv } from "./tap-client.ts"
 import type { Db } from "@lasso/chat-server/pg"
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
+import { basename, isAbsolute } from "node:path"
 import {
   attention,
   botParentKey,
@@ -64,10 +63,7 @@ import {
   ompOverlayText,
   ompPresetNames,
 } from "./harness.ts"
-import { browserActions, type BrowserDeps } from "./api-browsers.ts"
-import { BrowserTokens } from "./browsers.ts"
-import { cdpAddress } from "./cdp.ts"
-import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
+import { writeAgentMcpConfig } from "./agent-mcp.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, lassoThemeName, type Scheme } from "./claude-theme.ts"
 import {
@@ -188,8 +184,10 @@ export interface ApiDeps {
   readonly forgetPageState?: (page: string, ref?: string) => Promise<void>
   /** Names new agents and terminals; without one, only a gateway model can (no `claude -p`). */
   readonly naming?: Namer
-  /** The browsers lasso keeps for agents and bots; none in tests that need none. */
-  readonly browsers?: BrowserDeps
+  /** lasso's own base on this machine, such as http://127.0.0.1:8390. */
+  readonly localBase?: () => string
+  /** Where an agent's MCP config is written; lasso's state directory by default. */
+  readonly agentStateDir?: string
   /** Lasso's own model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
   /** `lasso llm` (llm-service.ts): its address, and that address while it answers, when sessions go there rather than to gatewayUrl. */
@@ -884,7 +882,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   const agentBase = () =>
-    deps.browsers?.localBase() ?? lassoUrlFor(null).LASSO_URL ?? "http://127.0.0.1:8290"
+    deps.localBase?.() ?? lassoUrlFor(null).LASSO_URL ?? "http://127.0.0.1:8290"
   const projects = new OmpProjects(deps.store, agentBase, deps.ompHome)
   const capture = (address: string) => JSON.stringify(snapshot(gateway, address) ?? null)
   void deps.parked.captureGateway(capture).catch(() => {})
@@ -926,11 +924,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const agentModArgs = async (machine: string | null, cwd: string, env: Record<string, string>) =>
     modArgs(await deps.agentMod?.(machine, { cwd, configDir: env.CLAUDE_CONFIG_DIR }))
 
-  /** One handoff for create, resume and Done. A null browser only opts out of CDP.
+  /** One handoff of lasso's gateway for create, resume and Done.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
   const handAgent = async (
     machine: string | null,
-    preferred: string | null | undefined,
     harness: string | undefined,
     address?: string | null,
     selected?: ReturnType<typeof selection>,
@@ -938,32 +935,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const launch: {
       env: Record<string, string>
       claude: string[]
-      fallback: string | null
       skillDirs: string[]
       run: ApiDeps["runProgram"]
-    } = { env: {}, claude: [], fallback: null, skillDirs: [], run: deps.runProgram }
+    } = { env: {}, claude: [], skillDirs: [], run: deps.runProgram }
     if (machine !== null) return launch
-    const browsers = deps.browsers
-    const granted =
-      preferred === null
-        ? []
-        : ((await browsers?.store.list())?.filter((one) => one.grants.includes("agents")) ?? [])
-    const fallback =
-      granted.find((one) => one.id === preferred) ??
-      (preferred !== null ? await browsers?.store.defaultForAgents() : undefined) ??
-      granted[0]
-    const holder = BrowserTokens.agentHolder()
-    const handed =
-      fallback && browsers
-        ? [fallback, ...granted.filter((one) => one.id !== fallback.id)].map((one) => ({
-            id: one.id,
-            url: cdpAddress(browsers.localBase(), one.id, browsers.tokens.token(one.id, holder)),
-          }))
-        : []
-    if (fallback && handed[0]) {
-      launch.env.LASSO_BROWSER_URL = handed[0].url
-      launch.fallback = fallback.id
-    }
     if (harness === "claude-sdk") return launch
     const principal = address ? `agent:${address}` : "agents"
     const access = handoff(gateway, principal, selected)
@@ -978,36 +953,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           projects.launch(params.cwd as string, access.servers, () => deps.runProgram(params)),
       }
     const servers = entries(access, agentBase())
+    // No servers, no file: Claude Code keeps its own configuration alone.
+    if (!Object.keys(servers).length) return launch
     // Claude can otherwise select the legacy handshake before trying discovery.
-    if (Object.keys(servers).length) launch.env.MCP_PROTOCOL_NEGOTIATION = "auto"
-    else if (!handed.length || !browsers?.agentConfigDir) return launch
-    const dir = browsers?.agentConfigDir ?? join(stateDir(), "agent-browsers")
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    // A launch's file outlives its start only as long as a resume may want it: a week.
-    for (const old of readdirSync(dir)) {
-      const path = join(dir, old)
-      try {
-        if (Date.now() - statSync(path).mtimeMs > 7 * 24 * 3600_000) rmSync(path, { force: true })
-      } catch {
-        // Gone meanwhile.
-      }
-    }
-    const file = join(dir, `${holder}.json`)
-    const mcpServers = {
-      ...servers,
-      ...agentBrowserConfig(handed, browsers?.devtools?.() ?? null).mcpServers,
-    }
-    writeFileSync(file, JSON.stringify({ mcpServers }), { mode: 0o600, flag: "wx" })
-    const claude = ["--mcp-config", file]
-    if (fallback)
-      claude.push(
-        "--append-system-prompt",
-        agentBrowsersNote(
-          handed.map((one) => one.id),
-          fallback.id,
-        ),
-      )
-    return { ...launch, claude }
+    launch.env.MCP_PROTOCOL_NEGOTIATION = "auto"
+    const file = writeAgentMcpConfig(deps.agentStateDir ?? stateDir(), servers)
+    // The `=` form: the flag is variadic, and spaced it would take a prompt after it as a file.
+    return { ...launch, claude: [`--mcp-config=${file}`] }
   }
 
   /** The gateway a session on this machine is pointed at now: `lasso llm` while it answers, else lasso's own. */
@@ -1355,7 +1307,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       claudeTheme,
       ...(deps.forgetPage ? { forgetPage: deps.forgetPage } : {}),
     }),
-    ...(deps.browsers ? browserActions(deps.browsers) : []),
     ...namingActions(naming),
     // ---- agents and terminals ------------------------------------------------
     action({
@@ -1492,14 +1443,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             description:
               "Admin only. Local skill names for this agent. Omit both lists to inherit agents.",
           }),
-        ),
-        browser: optional(
-          S.NullOr(
-            S.String.annotate({
-              description:
-                'Rarely needed: every browser granted to agents is handed to it (a browser-<name> MCP server each, so it can be told "use macmini" in plain words). This picks which one is its default (LASSO_BROWSER_URL, and the one it uses when none is named); null hands it none. Absent: the browser marked for new agents.',
-            }),
-          ),
         ),
         harness: optional(
           S.Literals(["claude", "omp", "claude-sdk"]).annotate({
@@ -1806,18 +1749,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             labels["lasso.gateway"] = "1"
           }
         }
-        // Its browsers: every one granted to agents, the one asked for (else the
-        // one marked for new agents) as its default. Only on this machine.
-        const asked = args.browser
-        const askedSpec = asked && deps.browsers ? await deps.browsers.store.get(asked) : undefined
-        if (asked && deps.browsers && !askedSpec)
-          throw new ActionError(`no browser ${asked}; list_browsers shows them`)
-        if (asked && deps.browsers && !askedSpec!.grants.includes("agents")) {
-          throw new ActionError(`${asked} is not granted to agents (update_browser grants)`)
-        }
-        if (asked && machine !== null) {
-          throw new ActionError("a browser reaches agents on this machine only")
-        }
         let selected: ReturnType<typeof selection> | undefined
         if (args.gatewayServers !== undefined || args.gatewaySkills !== undefined) {
           admin()
@@ -1831,7 +1762,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             if (!access.all) selected = access
           }
         }
-        const handed = await handAgent(machine, asked, harness, undefined, selected)
+        const handed = await handAgent(machine, harness, undefined, selected)
         if (!sdk && args.scheme) await claudeTheme?.report(args.scheme)
         const themed = !omp && !sdk ? await themeArgs(args.scheme, machine) : []
         // In launch mode, a `claude` typed in its shell later starts on the same theme.
@@ -1871,14 +1802,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
         if (claudeEffort || ompEffort) labels["lasso.effort"] = claudeEffort || ompEffort
         claude.push(...handed.claude)
-        if (handed.fallback !== null) {
-          Object.assign(env, handed.env)
-          // omp reads the default's address from its environment; Claude Code gets
-          // every browser as its own server, and the note naming them.
-          if (!omp && !sdk && handed.claude.length === 0)
-            claude.push("--append-system-prompt", browserNote)
-          labels["lasso.browser"] = handed.fallback
-        }
+        Object.assign(env, handed.env)
         if (preset !== "") labels["lasso.preset"] = preset
         if (archive) {
           withArchiveNote(claude)
@@ -2782,22 +2706,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           LASSO_SESSION: "1",
           ...lassoUrlFor(machine),
         }
-        // Its browsers again, with fresh tokens: the old terminal's were its own.
         const labels: Record<string, string> = {
           ...resumedLabels(found.labels, found.createdMs),
           "lasso.shareOwner": ownerIdentity(found),
         }
         Object.assign(env, await resumeEnvironment(machine, labels))
-        const handed = await handAgent(
-          machine,
-          labels["lasso.browser"],
-          labels["lasso.harness"],
-          found.address,
-          selected,
-        )
+        const handed = await handAgent(machine, labels["lasso.harness"], found.address, selected)
         Object.assign(env, handed.env)
-        if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
-        else delete labels["lasso.browser"]
         const channels = channelsFromLabels(labels)
         let argv: ReadonlyArray<string>
         if (labels["lasso.harness"] === "omp") {
@@ -2893,7 +2808,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           const machine = taken.parked.machine
           const handed = await handAgent(
             machine,
-            labels["lasso.browser"],
             labels["lasso.harness"],
             undefined,
             selected ?? undefined,
@@ -3153,7 +3067,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "connect_bot",
       description:
-        "Connect a bot to chat (its inbox, owned by the admin) and to lasso's tools for bots (agents, itself, its browsers): writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
+        "Connect a bot to chat (its inbox, owned by the admin) and to lasso's tools for bots (agents, itself): writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
       method: "POST",
       path: "bots/:name/connect",
       input: S.Struct({ name: S.String }),

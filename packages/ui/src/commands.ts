@@ -624,7 +624,6 @@ export const StartAgent = Command.make(
       /** Fast-forward the local branch it starts from to its upstream first. */
       updateBase: Schema.Boolean,
       scratch: Schema.Boolean,
-      browser: Schema.NullOr(Schema.String),
       /** What it runs, and its model and thinking effort (empty: the harness's own). */
       harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
       model: Schema.String,

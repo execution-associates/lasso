@@ -44,6 +44,7 @@ async function world(
   gatewayServers?: Core["gatewayServers"],
   mod: Core["mod"] = async () => null,
   chat?: Core["chat"],
+  tidyFolder?: Core["tidyFolder"],
 ) {
   let clock = 1_000_000
   let connected = true
@@ -97,6 +98,7 @@ async function world(
   const core: Core = {
     ...(gatewayServers ? { gatewayServers } : {}),
     ...(chat ? { chat } : {}),
+    ...(tidyFolder ? { tidyFolder } : {}),
     connected: () => connected,
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
     run: async (params) => {
@@ -277,6 +279,20 @@ test("nothing starts while herdr-core is away, or for a bot that is not autostar
   setConnected(true)
   await bots.tick()
   expect(runs.length).toBe(1)
+})
+
+test("a bot's folder is tidied before it starts, and a failure to does not stop it", async () => {
+  const tidied: Array<[string, number]> = []
+  let runs: Array<unknown> = []
+  const w = await world(undefined, undefined, undefined, async (bot) => {
+    tidied.push([bot.folder, runs.length])
+    throw new Error("unreadable")
+  })
+  runs = w.runs
+  await w.bots.save(spec)
+  await w.bots.tick()
+  expect(tidied).toEqual([["/bots/jess", 0]])
+  expect(w.runs.length).toBe(1)
 })
 
 test("a bot on a machine runs there, and is found only there", async () => {

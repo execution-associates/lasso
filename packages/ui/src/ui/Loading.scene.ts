@@ -22,7 +22,7 @@ const Shown = Html.component({
   view: (h, model) => {
     switch (h.props.kind) {
       case "line":
-        return Loading(h, "Loading the browsers…")
+        return Loading(h, "Loading the profiles…")
       case "rows":
         return Skeleton(h, { label: "Loading the jobs…", rows: 4 })
       case "failed":
@@ -41,7 +41,7 @@ describe("Loading", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Shown, { kind: "line" })
       s.expect(HtmlLocator.role("status"))
-        .toHaveText("Loading the browsers…")
+        .toHaveText("Loading the profiles…")
         .expect(HtmlLocator.role("status"))
         .toHaveAttribute("aria-busy", "true")
         .expect(HtmlLocator.role("status"))

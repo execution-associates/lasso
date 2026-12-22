@@ -13,7 +13,6 @@ import {
   LoadAgentDefaults,
   LoadBranches,
   LoadBranchStatus,
-  LoadBrowsers,
   LoadDraft,
   LoadHarnesses,
   SaveDraft,
@@ -85,7 +84,6 @@ const settled = <
         one.command.name === HtmlCommand.Focus.name ||
         one.command.name === LoadBranches.name ||
         one.command.name === LoadBranchStatus.name ||
-        one.command.name === LoadBrowsers.name ||
         one.command.name === LoadDraft.name ||
         one.command.name === SaveDraft.name ||
         one.command.name === LoadHarnesses.name,
@@ -104,8 +102,6 @@ const settled = <
       return s
     }
     if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
-    else if (run.command.name === LoadBrowsers.name)
-      s.resolve(LoadBrowsers, CreatorMessage.LoadedBrowsers({ browsers: [] }))
     else if (run.command.name === LoadDraft.name)
       s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "" }))
     else if (run.command.name === SaveDraft.name) s.resolve(SaveDraft, Component.noop)
@@ -290,7 +286,6 @@ describe("the new-agent dialog", () => {
             command: "",
             prefix: "you",
             pickedProfile: "",
-            browser: "",
             harness: "claude",
             model: "",
             effort: "",
@@ -334,7 +329,6 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "you",
           pickedProfile: "",
-          browser: "",
           harness: "claude",
           model: "",
           effort: "",
@@ -373,7 +367,6 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "you",
           pickedProfile: "",
-          browser: "",
           harness: "claude",
           model: "",
           effort: "",
@@ -430,7 +423,6 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "you",
           pickedProfile: "",
-          browser: "",
           harness: "omp",
           model: "@slow",
           effort: "auto",
@@ -480,7 +472,6 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "you",
           pickedProfile: "",
-          browser: "",
           harness: "claude",
           model: "opus",
           effort: "xhigh",
@@ -526,7 +517,6 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "you",
           pickedProfile: "",
-          browser: "",
           harness: "claude",
           model: "codex/gpt-6.3-astra",
           effort: "",
@@ -565,7 +555,6 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "you",
           pickedProfile: "",
-          browser: "",
           harness: "claude",
           model: "",
           effort: "",
@@ -624,7 +613,6 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "api",
           pickedProfile: "",
-          browser: "",
           harness: "claude",
           model: "",
           effort: "",
@@ -679,7 +667,6 @@ describe("the new-agent dialog", () => {
             command: "",
             prefix: "you",
             pickedProfile: "",
-            browser: "",
             harness: "claude",
             model: "",
             effort: "",

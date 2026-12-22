@@ -27,7 +27,7 @@ describe("Settings › the tab strip", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Strip, { start: "agents" })
       s.expect(HtmlLocator.role("tablist", { name: "Settings sections" })).toHaveText(
-        "AppearanceModelsAgentsMachinesBrowsersMCP gatewayNotificationsCalendarCloudflareSecretsServer",
+        "AppearanceModelsAgentsMachinesMCP gatewayNotificationsCalendarCloudflareSecretsServer",
       )
       s.expect(tab("Agents"))
         .toHaveAttribute("aria-selected", "true")
@@ -71,8 +71,8 @@ describe("Settings › the tab strip", () => {
   it.effect("a click goes to that section", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Strip, { start: "models" })
-      s.click(tab("Browsers"))
-      s.expect(tab("Browsers")).toHaveAttribute("aria-selected", "true")
+      s.click(tab("Machines"))
+      s.expect(tab("Machines")).toHaveAttribute("aria-selected", "true")
     }),
   )
 })

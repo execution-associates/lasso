@@ -53,7 +53,6 @@ export const settingsSections: Readonly<
   providers: { get: "list_providers", about: "model providers" },
   fallbacks: { get: "get_fallbacks", set: "set_fallbacks", about: "model fallbacks" },
   claude_api: { get: "get_claude_api", set: "set_claude_api", about: "the Claude API key" },
-  browsers: { get: "list_browsers", about: "lasso's browsers" },
   machines: { get: "list_machines", about: "other machines" },
   ui: { get: "get_ui_state", set: "update_ui_state", about: "the UI's kept state" },
 }

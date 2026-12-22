@@ -9,13 +9,7 @@ import {
   BotConnectionsMessage,
   LoadConnections,
 } from "./Connections.ts"
-import {
-  BotSettings,
-  BotSettingsEvents,
-  BotSettingsMessage,
-  LoadBotBrowsers,
-  SaveSettings,
-} from "./Settings.ts"
+import { BotSettings, BotSettingsEvents, BotSettingsMessage, SaveSettings } from "./Settings.ts"
 
 const server = (name: string, command: string, args: Array<string>, env: Array<string> = []) => ({
   name,
@@ -155,7 +149,6 @@ describe("a bot's connections", () => {
         connected: true,
         pictureRev: 0,
       })
-      s.resolve(LoadBotBrowsers, BotSettingsMessage.SucceededBrowsers({ names: [] }))
       s.expect(HtmlLocator.role("button", { name: "Save & restart" })).toBeDisabled()
       // The launch line already names its channels.
       s.childEmit(

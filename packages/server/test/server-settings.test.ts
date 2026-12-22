@@ -81,9 +81,9 @@ describe("lasso's own settings", () => {
       { name: "LASSO_LISTEN_BOTS", value: "" },
     ])
     await expect(
-      setSettings(db, env, { LASSO_BROWSER_CPU: "300%", LASSO_BROWSER_MEM: "lots" }),
-    ).rejects.toThrow("LASSO_BROWSER_MEM")
-    expect(await settingValue(db, "LASSO_BROWSER_CPU")).toBe("")
+      setSettings(db, env, { LASSO_PLAN_BRIEF_TIME: "09:00", LASSO_PLAN_UPDATE_TIME: "noon" }),
+    ).rejects.toThrow("LASSO_PLAN_UPDATE_TIME")
+    expect(await settingValue(db, "LASSO_PLAN_BRIEF_TIME")).toBe("")
     await expect(setSettings(db, env, { LASSO_ASK_PUSH: "maybe" })).rejects.toThrow('"1" or "0"')
     await expect(setSettings(db, env, { LASSO_ACCESS_PORT: "80" })).rejects.toThrow("1024 to 65535")
     await expect(setSettings(db, env, { LASSO_ACCESS_PORT: "0.0.0.0:8096" })).rejects.toThrow(
@@ -122,12 +122,12 @@ describe("who may change them", () => {
       changed: ["LASSO_ACCESS_EMAILS"],
     })
     await expect(
-      run("set_access_settings", { settings: { LASSO_CHROME: "/usr/bin/chromium" } }),
+      run("set_access_settings", { settings: { LASSO_MOD_DIR: "/opt/mod" } }),
     ).rejects.toThrow("not an Access setting")
     expect(
-      await run("set_server_settings", { settings: { LASSO_CHROME: "/usr/bin/chromium" } }),
+      await run("set_server_settings", { settings: { LASSO_MOD_DIR: "/opt/mod" } }),
     ).toMatchObject({
-      changed: ["LASSO_CHROME"],
+      changed: ["LASSO_MOD_DIR"],
     })
   })
 

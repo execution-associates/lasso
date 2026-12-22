@@ -4,24 +4,20 @@ import { botCaller, botGeneration, gatewayContext } from "./gateway/http.ts"
 // on another machine reaches through its ssh forward). A bot proves itself
 // with a token lasso gave it when it was connected, kept in its `.mcp.json`
 // like its chat token; lasso stores only the token's hash. What a bot may do
-// is `botAccess`, one entry per action: a bot works with agents, reads itself
-// and reaches the browsers it is granted, and never touches settings, other
-// bots or their secrets. An action missing from the table is refused, and a
+// is `botAccess`, one entry per action: a bot works with agents and reads
+// itself, and never touches settings, other bots or their secrets. An action missing from the table is refused, and a
 // test fails on it, so a new action is never a bot's by accident.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import { actionTools, inputSchema, type LassoAction, runAction } from "./actions.ts"
-import { admits, type BrowserStore, type BrowserTokens } from "./browsers.ts"
-import { cdpAddress } from "./cdp.ts"
 import { serveMcp, type Tool } from "./mcp.ts"
 
 /**
  * - `open`: as the admin's tool, the same arguments.
  * - `self`: about the bot itself; its `name` is the bot's, never an argument.
- * - `browsers`: the bot's own version, over the browsers granted to it.
  * - `admin`: not a bot's.
  */
-export type BotAccess = "open" | "self" | "browsers" | "admin"
+export type BotAccess = "open" | "self" | "admin"
 
 export const botAccess: Readonly<Record<string, BotAccess>> = {
   // The Plan actions check the principal for leadership and brief access.
@@ -122,9 +118,6 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_bot_mcp_servers: "self",
   list_bot_connections: "self",
   check_bot_channels: "self",
-  // Browsers granted to it.
-  list_browsers: "browsers",
-  browser_address: "browsers",
   // The rest is the admin's.
   create_alert_channel: "admin",
   delete_alert_channel: "admin",
@@ -186,9 +179,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   answer_questions: "admin",
   connect_bot: "admin",
   create_bot: "admin",
-  create_browser: "admin",
   delete_bot: "admin",
-  delete_browser: "admin",
   delete_profile: "admin",
   fix_bot_access: "admin",
   fix_bot_people: "admin",
@@ -268,14 +259,12 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   set_profile: "admin",
   set_push_kinds: "admin",
   start_bot: "admin",
-  start_browser: "admin",
   start_terminal: "admin",
   list_terminals: "admin",
   read_terminal: "admin",
   send_terminal_keys: "admin",
   close_terminal: "admin",
   stop_bot: "admin",
-  stop_browser: "admin",
   test_naming: "admin",
   test_push_device: "admin",
   trust_folder: "admin",
@@ -291,7 +280,6 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   write_file: "admin",
   open_file: "admin",
   update_bot: "admin",
-  update_browser: "admin",
   update_models: "admin",
   update_naming: "admin",
   update_providers: "admin",
@@ -361,13 +349,6 @@ export class BotToolTokens {
 
 // ---- tools --------------------------------------------------------------------------
 
-export interface BotBrowsers {
-  readonly store: BrowserStore
-  readonly tokens: BrowserTokens
-  /** Where this bot reaches lasso: this machine's listener, or the bots listener. */
-  readonly baseFor: (bot: string) => Promise<string | undefined>
-}
-
 const textOf = (out: unknown): string => JSON.stringify(out ?? { ok: true }, null, 2)
 
 /** An action's input schema without `name`, which is the bot's own. */
@@ -381,11 +362,7 @@ const withoutName = (schema: Record<string, unknown>): Record<string, unknown> =
 }
 
 /** The tools one bot gets: `botAccess` over lasso's actions. */
-export function botTools(
-  actions: ReadonlyArray<LassoAction>,
-  bot: string,
-  browsers?: BotBrowsers,
-): ReadonlyArray<Tool> {
+export function botTools(actions: ReadonlyArray<LassoAction>, bot: string): ReadonlyArray<Tool> {
   const tools: Array<Tool> = []
   for (const one of actions) {
     const access = botAccess[one.name] ?? "admin"
@@ -398,39 +375,6 @@ export function botTools(
         run: async (args) => textOf(await runAction(one, { ...args, name: bot })),
       })
     }
-  }
-  if (browsers) {
-    const holder = `bot-${bot}` as const
-    const granted = async () => (await browsers.store.list()).filter((spec) => admits(spec, holder))
-    tools.push(
-      {
-        name: "list_browsers",
-        description:
-          "The browsers you may use: each one's id and name. browser_address gives the address a CDP client (chrome-devtools-mcp --browserUrl, a script, Playwright's connectOverCDP) connects to.",
-        inputSchema: inputSchema(undefined),
-        run: async () =>
-          textOf({ browsers: (await granted()).map((spec) => ({ id: spec.id, name: spec.name })) }),
-      },
-      {
-        name: "browser_address",
-        description:
-          "Your address for one of your browsers. It is a credential: keep it out of logs and messages. Open your own page and close it when you are done.",
-        inputSchema: {
-          type: "object",
-          properties: { id: { type: "string" } },
-          required: ["id"],
-          additionalProperties: false,
-        },
-        run: async (args) => {
-          const id = String(args.id ?? "")
-          const spec = (await granted()).find((one) => one.id === id)
-          if (!spec) throw new Error(`no browser ${id} of yours`)
-          const base = await browsers.baseFor(bot)
-          if (!base) throw new Error("lasso has no address this bot reaches it at")
-          return textOf({ url: cdpAddress(base, id, browsers.tokens.token(id, holder)) })
-        },
-      },
-    )
   }
   return tools
 }

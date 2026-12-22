@@ -37,6 +37,7 @@ const steps: readonly string[] = [
           invited_at TEXT NOT NULL,
           PRIMARY KEY (bot, email)
         );
+  -- Read by nothing. Kept so that the release before this one still runs on the database.
   CREATE TABLE browsers (
           id                 TEXT PRIMARY KEY,
           name               TEXT NOT NULL,

@@ -12,12 +12,11 @@ import { Bot, BotSpec } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { JobsFace } from "../chat/JobsFace.ts"
-import { botRoute, href, settingsRoute } from "../routes.ts"
+import { botRoute, href } from "../routes.ts"
 import { Switch } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
-import { Loading } from "../ui/Loading.ts"
 import { restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
 import { Mark } from "./parts.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -170,7 +169,6 @@ export const BotSettingsMessage = UiSchema.TaggedEnum({
   ClickedRun: { run: Schema.Literals(["start", "stop", "restart"]) },
   CompletedRun: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
   ClickedConnect: {},
-  SucceededBrowsers: { names: Schema.Array(Schema.String) },
   NoticedChild: { text: Schema.String },
   UploadedPicture: { reason: Schema.NullOr(Schema.String) },
   ClickedRemovePicture: {},
@@ -267,26 +265,6 @@ export const RemovePicture = Command.make(
     }),
 )
 
-/** The browsers given to this bot, by name. */
-export const LoadBotBrowsers = Command.make(
-  "bot/LoadBotBrowsers",
-  { args: { name: Schema.String } },
-  ({ name }) =>
-    Effect.promise(async () => {
-      const answer = await request("GET", "/api/browsers")
-      if (!answer.ok) return M.SucceededBrowsers({ names: [] })
-      const browsers = ((answer.body as { browsers?: unknown }).browsers ?? []) as ReadonlyArray<{
-        name?: unknown
-        grants?: unknown
-      }>
-      return M.SucceededBrowsers({
-        names: browsers
-          .filter((one) => Array.isArray(one.grants) && one.grants.includes(name))
-          .map((one) => String(one.name)),
-      })
-    }),
-)
-
 const BotSettingsProps = Schema.Struct({
   bot: Bot,
   /** The tab the URL opened on. */
@@ -309,7 +287,6 @@ const BotSettingsModel = Schema.Struct({
   /** The draft as last saved, to tell an edit. */
   base: Draft,
   saving: Schema.Boolean,
-  browsers: Schema.NullOr(Schema.Array(Schema.String)),
   error: Schema.NullOr(Schema.String),
 })
 
@@ -341,9 +318,8 @@ export const BotSettings = Html.component({
       draft,
       base: draft,
       saving: false,
-      browsers: null,
       error: null,
-    }).run(LoadBotBrowsers.make({ name: $.props.bot.name }))
+    })
   },
   update: {
     PickedTab: ($, { tab }) => $.evolve({ tab }),
@@ -391,7 +367,6 @@ export const BotSettings = Html.component({
         ? $.evolve({ error: reason })
         : $.emit(BotSettingsEvents.ChangedBot(), BotSettingsEvents.Noticed({ text })),
     ClickedConnect: ($) => $.emit(BotSettingsEvents.RequestedConnect()),
-    SucceededBrowsers: ($, { names }) => $.evolve({ browsers: [...names] }),
     NoticedChild: ($, { text }) => $.emit(BotSettingsEvents.Noticed({ text })),
     UploadedPicture: ($, { reason }) =>
       reason !== null
@@ -630,24 +605,6 @@ export const BotSettings = Html.component({
             "Lasso serves these servers through its gateway. A tick saves at once. Restart the bot to apply changes.",
           ),
           GrantEditor(h, { key: name, props: { bot: name, principals: [], show: "server" } }),
-        ),
-        section(
-          "Browsers",
-          model.browsers === null
-            ? Loading(h, "Loading the browsers…")
-            : h.p
-                .class("text-13 text-ink")
-                .children(
-                  model.browsers.length === 0
-                    ? "No browser is given to it."
-                    : `Given: ${model.browsers.join(", ")}.`,
-                ),
-          h.div.children(
-            ButtonLink(h, href(settingsRoute("browsers")), {
-              kind: "link",
-              label: "Settings › Browsers",
-            }),
-          ),
         ),
       )
 

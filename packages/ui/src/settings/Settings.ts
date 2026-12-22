@@ -10,7 +10,6 @@ import { PanelStack } from "../ui/Panel.ts"
 import { AlertsSection } from "./AlertsSection.ts"
 import { ClaudeUpdatesPanel } from "./ClaudeUpdatesPanel.ts"
 import { Appearance } from "./Appearance.ts"
-import { BrowsersSection } from "./BrowsersSection.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
@@ -29,7 +28,6 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "models", label: "Models" },
   { id: "agents", label: "Agents" },
   { id: "machines", label: "Machines" },
-  { id: "browsers", label: "Browsers" },
   { id: "gateway", label: "MCP gateway" },
   { id: "notifications", label: "Notifications" },
   { id: "calendar", label: "Calendar" },
@@ -95,11 +93,6 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
               })),
           ],
         },
-      })
-    case "browsers":
-      return BrowsersSection(h, {
-        props: { bots: world.bots.map((bot) => bot.name) },
-        onEmit,
       })
     // Alerts is Notifications' old name: its links are redirected (App.ts), and land here meanwhile.
     case "alerts":

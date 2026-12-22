@@ -99,11 +99,8 @@ export interface Core {
   readonly resolveOnce: (reference: string) => Promise<string>
   /** Gateway names handed to this launch, recorded on its terminal. */
   readonly gatewayServers?: (spec: BotSpec) => Promise<readonly string[]>
-  /**
-   * The browsers granted to the bot, handed over as it starts: written into
-   * its .mcp.json, and answered as environment for its session.
-   */
-  readonly browsers?: (spec: BotSpec) => Promise<Record<string, string>>
+  /** Takes out of its folder, before it starts, what lasso once wrote and no longer serves. */
+  readonly tidyFolder?: (spec: BotSpec) => Promise<void>
   /**
    * What its channel servers need to push through lasso (`pushViaLasso`):
    * LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN: lasso's own address and the
@@ -789,7 +786,9 @@ export class Bots {
       // It starts all the same, and is typed nothing: what waits for it is kept.
       console.warn(`Bot ${row.name}: its lasso-chat entry could not be written: ${String(error)}`)
     }
-    const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
+    await this.core.tidyFolder?.(spec).catch((error: unknown) => {
+      console.warn(`Bot ${row.name}: its .mcp.json could not be tidied: ${String(error)}`)
+    })
     // Without it its channel servers notify as before: it costs the push, never the launch.
     // Only while lasso-chat is launched as its channel, which is how a pushed event reaches it.
     let pushEnv: Record<string, string> | undefined
@@ -883,7 +882,6 @@ export class Bots {
       LASSO_SESSION: "1",
       ...(harness === "claude" ? { MCP_PROTOCOL_NEGOTIATION: "auto" } : {}),
       ...store?.env,
-      ...browserEnv,
       ...pushEnv,
       ...(viaTap && tapped ? tapped : {}),
       ...profileEnv,
