@@ -207,19 +207,20 @@ test("a dialog's countdown ticks: still one ask, and its answer is pressed", asy
   let now = "1:43"
   const w = await fleetWith(() => dialogScreen(left(now)))
   const filed = new Set<string>()
-  for (now of ["1:43", "1:42", "0:59", "9s"]) {
-    w.set([blocked({}, { ...bash, body: left(now) })])
+  // The sentence can come up after the dialog did.
+  for (now of ["", "1:43", "1:42", "0:59", "9s"]) {
+    w.set([blocked({}, now ? { ...bash, body: left(now) } : bash)])
     await w.permission.pass()
     for (const one of await w.asks.listOpen()) filed.add(one.id)
   }
-  // Filed again each second, the earlier ones withdrawn, would be four.
+  // Filed again each second, the earlier ones withdrawn, would be five.
   expect(filed.size).toBe(1)
   // Answered a second later than the fleet last read it.
   now = "8s"
   await w.asks.answer([...filed][0]!, { choice: "deny" })
   await Bun.sleep(50)
   await w.permission.pass()
-  expect(w.pressed).toHaveLength(1)
+  expect(w.pressed).toEqual(["2"])
 })
 
 test("a prompt not read off its screen again yet keeps its ask: lasso just started", async () => {

@@ -20,7 +20,7 @@ import {
 import { hearsLines } from "./bot-place.ts"
 import { botLabel } from "./bots.ts"
 import { answerPermission, permissionDialog, type DialogDeps } from "./dialogs.ts"
-import { promptKey, sameDialog, words } from "./permission-asks.ts"
+import { promptKey, sameDialog, withoutCountdown, words } from "./permission-asks.ts"
 
 /** Chat's id for a dialog: five letters a-z without `l`, from its key. */
 export function requestIdOf(key: string): string {
@@ -59,8 +59,8 @@ interface Shown {
   filed: boolean
 }
 
-/** Text without spaces or what Chat takes out of an ask's (controls, formats). */
-const squash = (text: string): string => text.replace(/[\s\p{Cc}\p{Cf}]/gu, "")
+/** Text without spaces, a countdown, or what Chat takes out of an ask's (controls, formats). */
+const squash = (text: string): string => withoutCountdown(text.replace(/[\s\p{Cc}\p{Cf}]/gu, ""))
 
 /** Whether a bot's terminal is on a permission dialog, read off its screen yet or not. */
 const onDialog = (terminal: Terminal): boolean =>

@@ -89,19 +89,21 @@ export function promptOf(terminal: Terminal): PermissionDialog | undefined {
 }
 
 /**
- * Claude Code's countdown on a dialog nobody answers ("will automatically block
- * this request in 1:43"), its spaces left out. It changes every second, so kept
- * in it would make each second another dialog, and another ask.
+ * A dialog's text, its spaces left out already, without the sentence Claude
+ * Code adds to one nobody answers: "⚠ Claude Code will automatically block this
+ * request in 1:43, to avoid holding up an unattended session". It counts down,
+ * so kept in it would make each second another dialog, and another ask.
  */
-const countdown = /(automaticallyblockthisrequestin)[\d:hms]+/gi
+export const withoutCountdown = (squashed: string): string =>
+  squashed.replace(
+    /⚠?(ClaudeCodewill)?automaticallyblockthisrequestin[\d:hms]+(,toavoidholdingupanunattendedsession)?/gi,
+    "",
+  )
 
 /** A dialog's words without their spaces: the same however the screen wraps them, and as its countdown runs. */
 export const words = (dialog: PermissionDialog | undefined): string =>
   dialog
-    ? [dialog.title, dialog.body, dialog.question]
-        .join("|")
-        .replace(/\s+/g, "")
-        .replace(countdown, "$1")
+    ? withoutCountdown([dialog.title, dialog.body, dialog.question].join("|").replace(/\s+/g, ""))
     : ""
 
 /** One dialog's key: when its status began, and what it shows. */
