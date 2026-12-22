@@ -240,7 +240,10 @@ export async function run(s: System) {
     assert.equal(made.status, 201)
     return ((await made.json()) as { ask_id: string }).ask_id
   }
-  const vaults = await fileQuestion(0, "Which vaults should lasso sync?", [
+  // The first is long: on Now its card stays within 60% of the screen, so it
+  // never pushes what follows out of sight.
+  const long = `Which vaults should lasso sync?${" Every vault has its own owner.".repeat(100)}`
+  const vaults = await fileQuestion(0, long, [
     { id: "o0", label: "titan + Agents" },
     { id: "o1", label: "titan only" },
   ])
@@ -250,6 +253,11 @@ export async function run(s: System) {
   ])
   const stateOf = async (id: string) =>
     ((await (await fetch(`${mine}/${id}`, { headers })).json()) as { state: string }).state
+  const now = await page.browser().newPage()
+  await now.goto(new URL("/now", page.url()).href)
+  await now.waitForSelector(".cards-slide button::-p-text(Write, but ask first)")
+  assert.ok(await now.$eval(".cards", (el) => el.getBoundingClientRect().height <= innerHeight * 0.6))
+  await now.close()
   await press('button.inbox-button[aria-label*="need you"]')
   await page.waitForSelector(".inbox-slide button::-p-text(Write, but ask first)", {
     visible: true,
