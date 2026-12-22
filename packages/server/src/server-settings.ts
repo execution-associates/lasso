@@ -20,7 +20,7 @@ import { createHash } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
 
-export type SettingSection = "access" | "notifications" | "browsers" | "machines" | "agents"
+export type SettingSection = "access" | "notifications" | "machines" | "agents"
 
 export interface ServerSetting {
   readonly name: string
@@ -233,35 +233,6 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: (value) => (/^[A-Za-z0-9.-]+$/.test(value.trim()) ? null : "a bundle id"),
   },
   {
-    name: "LASSO_CHROME",
-    section: "browsers",
-    label: "Chromium",
-    hint: "The Chromium lasso launches for its browsers; else the first on PATH.",
-    kind: "text",
-    localOnly: false,
-    live: false,
-  },
-  {
-    name: "LASSO_BROWSER_CPU",
-    section: "browsers",
-    label: "CPU per browser",
-    hint: "Each launched browser's CPU quota, e.g. 200%.",
-    kind: "text",
-    localOnly: false,
-    live: false,
-    check: (value) => (/^\d+%$/.test(value.trim()) ? null : "a percentage, e.g. 200%"),
-  },
-  {
-    name: "LASSO_BROWSER_MEM",
-    section: "browsers",
-    label: "Memory per browser",
-    hint: "Each launched browser's memory ceiling, e.g. 2G.",
-    kind: "text",
-    localOnly: false,
-    live: false,
-    check: (value) => (/^\d+[KMGT]?$/i.test(value.trim()) ? null : "a size, e.g. 2G"),
-  },
-  {
     name: "LASSO_LAUNCH_SHELL",
     section: "machines",
     label: "Start in a login shell",
@@ -354,7 +325,12 @@ export const processSettings: ReadonlyArray<string> = [
 ]
 
 /** Read by nothing: removed from the environment when found, and named in the start's log. */
-export const retiredSettings: ReadonlyArray<string> = ["GATE_ADMIN_TOKEN"]
+export const retiredSettings: ReadonlyArray<string> = [
+  "GATE_ADMIN_TOKEN",
+  "LASSO_CHROME",
+  "LASSO_BROWSER_CPU",
+  "LASSO_BROWSER_MEM",
+]
 
 const kvKey = "server_settings"
 const importedKey = "server_settings_imported"

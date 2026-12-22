@@ -264,26 +264,11 @@ granted to each caller.
     the person's subscription unless they pick a gateway model on this machine.
     That choice sets every model slot for this session. Tools `list_profiles`,
     `set_profile`, `delete_profile`.
-  - `browsers.ts`, `cdp.ts`, `handoff.ts`, `api-browsers.ts`: browsers for
-    agents and bots, each launched by lasso with a profile of its own
-    (`LASSO_STATE_DIR/browsers/<id>`, optionally through a socks5 or http
-    proxy) or a remote one at its DevTools address. Each is reached at
-    `/cdp/b/<id>/<token>/`, which answers like Chromium's own DevTools port
-    (its JSON rewritten to lasso's websocket addresses, the sockets piped
-    unparsed) on the local and bots listeners, never behind Access. The token
-    names its holder (a bot, one agent's launch, the admin) and is signed with
-    `LASSO_STATE_DIR/browser-token.key`; it works while that holder's grant
-    stands; `/cdp/b/<id>/<token>/devtools/browser` is the browser's own
-    socket without its run's id, resolved at connect time. A granted bot gets
-    `LASSO_BROWSER_URL` and a chrome-devtools-mcp server in its `.mcp.json`
-    at each start. A Claude Code agent started or resumed on this machine
-    gets every browser granted to agents, each a chrome-devtools-mcp server
-    `browser-<id>` (in a 0600 file under `LASSO_STATE_DIR/agent-browsers`,
-    passed with `--mcp-config`), so it is told "use macmini" in plain words;
-    the default for agents is also its `LASSO_BROWSER_URL` and the one it
-    uses when none is named. chrome-devtools-mcp connects by `--wsEndpoint`:
-    it resolves a `--browserUrl`'s `/json/version` from the root, past
-    lasso's path.
+  - `agent-mcp.ts`: the `--mcp-config` file a local Claude Code agent is
+    started or resumed with, its gateway servers (0600, under
+    `LASSO_STATE_DIR/agent-mcp`, pruned after a week).
+  - `stale-browser-entries.ts`: takes the `/cdp/b/` MCP servers lasso 10.37
+    and earlier wrote out of a bot's `.mcp.json` as it starts.
   - `llm/`: lasso's model gateway at `/llm/` on the local listener, for
     `<provider>/<model>` ids: saved providers (OpenAI chat or Anthropic
     format, keys by reference) and `codex`, found when this machine's Codex
@@ -494,8 +479,7 @@ granted to each caller.
     and connecting a bot (its inbox, its tools token, its `.mcp.json`).
   - `gateway/` serves upstream MCP servers at `/gw/`. See [MCP gateway](#mcp-gateway).
   - `bot-tools.ts`: a bot's own MCP server at `/bot-mcp`, on its token: the
-    agent tools, itself read only, and its granted browsers (`botAccess`
-    classifies every action).
+    agent tools and itself read only (`botAccess` classifies every action).
 - `packages/chat`: chat's protocol, server library, admin CLI and
   end-to-end suite. Owner-side operations are one table of actions with a
   schema each (`server/src/actions.ts`).
@@ -527,7 +511,7 @@ granted to each caller.
   one minute per config and working directory.
   The shell an agent leaves when it exits has a `claude` function
   (`claudeAgain`, `launch.ts`), so a session started there by hand
-  (`claude -c`) gets the mod, the gateway servers, the browsers and the theme
+  (`claude -c`) gets the mod, the gateway servers and the theme
   too.
   On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
   check plugin settings and `~/.lasso/mod/<digest>` in one call. The login
@@ -1180,11 +1164,10 @@ enter the harness. Starts and resumes use the current listener address.
   `.mcp.json.bak.<timestamp>.<uuid>` before replacing it and reports the
   path in `connected.backup`. It refuses to replace user entries when both `lasso`
   and `lasso-tools` are occupied.
-- Local Claude Code agents get `--mcp-config` with the private browser file
-  on create and resume, including resumes from Done. This leaves Claude's
-  own configuration enabled. Setting `browser: null` skips browsers only.
-  Local SDK agents receive the selected browser's `LASSO_BROWSER_URL` and
-  `lasso.browser` label. SDK and remote agents receive no gateway config.
+- Local Claude Code agents get `--mcp-config` with a private file of their
+  gateway servers on create and resume, including resumes from Done. This
+  leaves Claude's own configuration enabled. SDK and remote agents receive no
+  gateway config.
 - `omp-mcp.ts` uses `<cwd>/.omp/.mcp.json` (or `.omp/mcp.json` if the first
   is tracked). Git ignores a generated file through `info/exclude`. Lasso
   leaves tracked files alone and needs one untracked path. Entries in either
@@ -1618,30 +1601,28 @@ adds the audience and sets the listener's port to 8096 when none is set
 (`Access.connectFrontDoor`, `cloudflare.ts`). An adopted application's policies
 are never changed.
 
-| setting                                  | section       | applies |                                                                                                                                       |
-| ---------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `LASSO_ACCESS_EMAILS`                    | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                         |
-| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | Access        | at once | the Access team and application audiences that are accepted                                                                           |
-| `LASSO_ACCESS_PORT`                      | Access        | at once | the Access listener's loopback port, for a tunnel; it opens once the team and an audience are set, and moves or closes with the port  |
-| `LASSO_ACCESS_SERVICE_TOKENS`            | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                        |
-| `LASSO_HOSTNAMES`                        | Access        | at once | extra host names the local listener answers to, comma-separated                                                                       |
-| `LASSO_PUBLIC_HOSTNAME`                  | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                   |
-| `LASSO_CLOUDFLARE_API_TOKEN`             | Access        | at once | lasso's token for its bots' Access apps and policies (a secret); without it Access reads as not connected                             |
-| `LASSO_CLOUDFLARE_ACCOUNT_ID`            | Access        | at once | the Cloudflare account those apps are in                                                                                              |
-| `LASSO_VAPID_SUBJECT`                    | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                  |
-| `LASSO_ASK_PUSH`                         | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                     |
-| `LASSO_PAGE_PUSH`                        | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                     |
-| `LASSO_PAGE_QUIET_SECONDS`               | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                           |
-| `LASSO_APNS_KEY_P8`                      | Notifications | at once | the key that sends to the iPhone app through APNs, a secret or a reference (`op://…`)                                                 |
-| `LASSO_APNS_KEY_ID`                      | Notifications | at once | that key's 10-character id                                                                                                            |
-| `LASSO_APNS_TEAM_ID`                     | Notifications | at once | the Apple developer team the key belongs to                                                                                           |
-| `LASSO_APNS_TOPIC`                       | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                       |
-| `LASSO_CHROME`                           | Browsers      | restart | the Chromium lasso launches (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
-| `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | Browsers      | restart | the CPUQuota and MemoryHigh of each launched browser's systemd user scope (default `200%`, `2G`)                                      |
-| `LASSO_LAUNCH_SHELL`                     | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                      |
-| `LASSO_MOD_DIR`                          | Machines      | at once | where the lasso mod for Claude Code is installed from (default: the release's own)                                                    |
-| `LASSO_NAMING_CLAUDE_MODEL`              | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                              |
-| `LASSO_ADMIN_PERSON`                     | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                     |
+| setting                                 | section       | applies |                                                                                                                                      |
+| --------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `LASSO_ACCESS_EMAILS`                   | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                        |
+| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | Access        | at once | the Access team and application audiences that are accepted                                                                          |
+| `LASSO_ACCESS_PORT`                     | Access        | at once | the Access listener's loopback port, for a tunnel; it opens once the team and an audience are set, and moves or closes with the port |
+| `LASSO_ACCESS_SERVICE_TOKENS`           | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                       |
+| `LASSO_HOSTNAMES`                       | Access        | at once | extra host names the local listener answers to, comma-separated                                                                      |
+| `LASSO_PUBLIC_HOSTNAME`                 | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                  |
+| `LASSO_CLOUDFLARE_API_TOKEN`            | Access        | at once | lasso's token for its bots' Access apps and policies (a secret); without it Access reads as not connected                            |
+| `LASSO_CLOUDFLARE_ACCOUNT_ID`           | Access        | at once | the Cloudflare account those apps are in                                                                                             |
+| `LASSO_VAPID_SUBJECT`                   | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                 |
+| `LASSO_ASK_PUSH`                        | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                    |
+| `LASSO_PAGE_PUSH`                       | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                    |
+| `LASSO_PAGE_QUIET_SECONDS`              | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                          |
+| `LASSO_APNS_KEY_P8`                     | Notifications | at once | the key that sends to the iPhone app through APNs, a secret or a reference (`op://…`)                                                |
+| `LASSO_APNS_KEY_ID`                     | Notifications | at once | that key's 10-character id                                                                                                           |
+| `LASSO_APNS_TEAM_ID`                    | Notifications | at once | the Apple developer team the key belongs to                                                                                          |
+| `LASSO_APNS_TOPIC`                      | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                      |
+| `LASSO_LAUNCH_SHELL`                    | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                     |
+| `LASSO_MOD_DIR`                         | Machines      | at once | where the lasso mod for Claude Code is installed from (default: the release's own)                                                   |
+| `LASSO_NAMING_CLAUDE_MODEL`             | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                             |
+| `LASSO_ADMIN_PERSON`                    | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                    |
 
 ### Sending a secret to a host
 

@@ -57,9 +57,7 @@ import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
 import { botLabel, Bots } from "./bots.ts"
-import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
-import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
-import { writeBotBrowsers } from "./handoff.ts"
+import { removeStaleBrowserEntries } from "./stale-browser-entries.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { eventHookPath, jobHookPath, listenerEntry } from "./listener-entry.ts"
@@ -179,7 +177,7 @@ import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 import { Drafts } from "./drafts.ts"
 
 /** A terminal viewer, a browser DevTools client, or a Doc editor. */
-type Socket = Viewer | CdpSocket | DocSocketData
+type Socket = Viewer | DocSocketData
 
 interface Viewer {
   readonly terminal: string
@@ -460,21 +458,8 @@ if (runsLoops) {
   syncLinks()
   setInterval(syncLinks, 5 * 60_000)
 }
-// Browsers for agents and bots (browsers.ts), reached at /cdp/b/<id>/<token>/.
-const browserStore = new BrowserStore(store)
-const browserTokens = new BrowserTokens(join(stateDir(), "browser-token.key"))
-const browserManager = new BrowserManager(browserStore, {
-  dir: join(stateDir(), "browsers"),
-  executable: process.env.LASSO_CHROME || undefined,
-  cap: {
-    cpu: process.env.LASSO_BROWSER_CPU ?? "200%",
-    mem: process.env.LASSO_BROWSER_MEM ?? "2G",
-  },
-  log: (line) => console.log(line),
-})
 const docs = new DocStore(store, { writer: runsLoops })
 const docSockets = new DocSockets(docs, ownerAccess)
-const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     if (shuttingDown) return
@@ -722,25 +707,7 @@ const bots = new Bots(store, {
     (await unpinPushEnv(folderOf(bot), bot.harness === "omp" ? "omp" : "claude")).map(
       describeUnpinned,
     ),
-  // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
-  // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
-  browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
-    const granted = await browserStore.forBot(bot.name)
-    const base: string | undefined =
-      bot.machine === null
-        ? `http://127.0.0.1:${server.port}`
-        : botsServer
-          ? `http://127.0.0.1:${botsServer.port}`
-          : undefined
-    if (base === undefined) return {}
-    const handed: ReadonlyArray<{ id: string; url: string }> = granted.map((one) => ({
-      id: one.id,
-      url: cdpAddress(base, one.id, browserTokens.token(one.id, `bot-${bot.name}`)),
-    }))
-    const installed = bot.machine === null ? Bun.which("chrome-devtools-mcp") : null
-    await writeBotBrowsers(folderOf(bot), handed, installed)
-    return handed[0] ? { LASSO_BROWSER_URL: handed[0].url } : {}
-  },
+  tidyFolder: (bot: BotSpec) => removeStaleBrowserEntries(folderOf(bot)),
 })
 // Bots' names are read before anything asks for them (pins, nesting, bot tokens).
 await bots.load()
@@ -951,7 +918,6 @@ await buildLayer(
     outbound?.abort()
     await Promise.allSettled([
       commands.stop(),
-      browserManager.stopAll(),
       eventDelivery?.stop(),
       subscriptions?.stop(),
       docs.close().catch(() => console.error("Doc shutdown failed")),
@@ -1381,12 +1347,7 @@ const deps: ApiDeps = {
   },
   // New agents and terminals named from their prompt or command.
   naming: namer,
-  browsers: {
-    ...cdpDeps,
-    localBase: () => `http://127.0.0.1:${server.port}`,
-    agentConfigDir: join(stateDir(), "agent-browsers"),
-    devtools: () => Bun.which("chrome-devtools-mcp"),
-  },
+  localBase: () => `http://127.0.0.1:${server.port}`,
   get gatewayUrl() {
     return gatewayUrl()
   },
@@ -1676,17 +1637,7 @@ const actions: ReadonlyArray<LassoAction> = [
 createAgentAction = actions.find((one) => one.name === "create_agent")
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
-const botBase = async (name: string): Promise<string | undefined> => {
-  const spec = (await bots.list()).find((one) => one.name === name)
-  if (!spec) return undefined
-  return spec.machine === null
-    ? `http://127.0.0.1:${server.port}`
-    : botsServer
-      ? `http://127.0.0.1:${botsServer.port}`
-      : undefined
-}
-const botToolsFor = (name: string) =>
-  botTools(actions, name, { store: browserStore, tokens: browserTokens, baseFor: botBase })
+const botToolsFor = (name: string) => botTools(actions, name)
 // One tool per action: lasso's, then chat's, served through /api/chat, then the agents' asks.
 const fixedTools = [
   ...actionTools(actions),
@@ -2196,9 +2147,6 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           : new Response("expected a websocket", { status: 400 })
       if (entry.socket) return upgrade(entry.socket)
       if (events(request)) bunServer.timeout(request, 0)
-      if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
-        return serveCdp(request, url, cdpDeps, (data) => bunServer.upgrade(request, { data }))
-      }
       if (role !== "bots" && url.pathname === "/ws/term") {
         const terminal = url.searchParams.get("t")
         if (!terminal) return new Response("no terminal", { status: 400 })
@@ -2221,7 +2169,6 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     websocket: {
       async open(ws) {
         if ("doc" in ws.data) return docSockets.open(ws as ServerWebSocket<DocSocketData>)
-        if ("cdp" in ws.data) return cdpOpen(ws as ServerWebSocket<CdpSocket>)
         const viewer = ws.data
         const hc = fleet.client()
         const closed = (reason: string) => {
@@ -2268,12 +2215,10 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       message(ws, message) {
         if ("doc" in ws.data)
           return docSockets.message(ws as ServerWebSocket<DocSocketData>, message)
-        if ("cdp" in ws.data) return cdpMessage(ws as ServerWebSocket<CdpSocket>, message)
         onViewerMessage(ws.data, message)
       },
       close(ws) {
         if ("doc" in ws.data) return docSockets.close(ws as ServerWebSocket<DocSocketData>)
-        if ("cdp" in ws.data) return cdpClose(ws as ServerWebSocket<CdpSocket>)
         const { hc, channel } = ws.data
         if (hc && channel !== undefined) hc.close(channel)
       },

@@ -12,7 +12,7 @@ const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--app
 /**
  * The shell that stays after a Claude Code agent, with a `claude` function: a
  * session started there by hand (`claude -c`, or an alias of it) gets lasso's
- * mod, gateway servers, browsers and theme again. Its model, session,
+ * mod, gateway servers and theme again. Its model, session,
  * permission mode, channels (they open a warning to answer) and prompt are the
  * person's to choose. A subcommand (`claude update`) runs as typed. Empty for
  * another program.

@@ -7,7 +7,6 @@ import {
   BotSettingsEvents,
   BotSettingsMessage,
   draftOf,
-  LoadBotBrowsers,
   PicturePicker,
   RemovePicture,
   SaveSettings,
@@ -48,9 +47,7 @@ const button = (name: string) => HtmlLocator.role("button", { name })
 
 const opened = (from = props) =>
   Effect.map(HtmlScene.make(BotSettings, from), (s) =>
-    s
-      .resolve(LoadBotBrowsers, BotSettingsMessage.SucceededBrowsers({ names: ["laptop"] }))
-      .expectMount(PicturePicker({ name: "eba" })),
+    s.expectMount(PicturePicker({ name: "eba" })),
   )
 
 describe("a bot's settings", () => {

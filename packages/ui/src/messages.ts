@@ -374,7 +374,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     command: Schema.String,
     prefix: Schema.String,
     pickedProfile: Schema.String,
-    browser: Schema.String,
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
     model: Schema.String,
     effort: Schema.String,

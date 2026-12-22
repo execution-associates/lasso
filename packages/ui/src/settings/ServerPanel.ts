@@ -17,7 +17,7 @@ import {
 } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
 
-const Section = Schema.Literals(["access", "notifications", "browsers", "machines", "agents"])
+const Section = Schema.Literals(["access", "notifications", "machines", "agents"])
 type Section = typeof Section.Type
 
 export const ServerPanelMessage = UiSchema.TaggedEnum({
@@ -82,7 +82,6 @@ const sections: ReadonlyArray<{
     title: "Notifications",
     description: "How lasso's notifications and answers reach you and your agents.",
   },
-  { id: "browsers", title: "Browsers", description: "The browsers lasso launches." },
   { id: "machines", title: "Machines", description: "How programs start on your machines." },
   { id: "agents", title: "Agents", description: "Naming agents, and who administers chat." },
 ]
@@ -135,7 +134,7 @@ const changesOf = (
 /**
  * Settings › Server: lasso's own settings, kept in lasso's database, a panel a part:
  * Access (who reaches lasso: changed only from this machine), Notifications,
- * Browsers, Machines and Agents, each with its Save. A secret is typed into a
+ * Machines and Agents, each with its Save. A secret is typed into a
  * masked field and never shown again. A setting that is not read live says it
  * applies when lasso restarts. Last, the process's own, read-only: the port and
  * the listeners, set in /etc/lasso.env.

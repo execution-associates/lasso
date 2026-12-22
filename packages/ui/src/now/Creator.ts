@@ -89,35 +89,6 @@ export const LoadBranchStatus = Command.make(
     }),
 )
 
-const BrowsersAnswer = Schema.Struct({
-  browsers: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      name: Schema.String,
-      grants: Schema.Array(Schema.String),
-      defaultForAgents: Schema.Boolean,
-    }),
-  ),
-})
-
-/** The browsers an agent may be given: those granted to agents, and the default. */
-export const LoadBrowsers = Command.make("creator/LoadBrowsers", {}, () =>
-  Effect.promise(async () => {
-    const answer = await request("GET", "/api/browsers")
-    if (!answer.ok) return Component.noop
-    try {
-      const { browsers } = Schema.decodeUnknownSync(BrowsersAnswer)(answer.body)
-      return CreatorMessage.LoadedBrowsers({
-        browsers: browsers
-          .filter((one) => one.grants.includes("agents") || one.defaultForAgents)
-          .map((one) => ({ id: one.id, name: one.name, isDefault: one.defaultForAgents })),
-      })
-    } catch {
-      return Component.noop
-    }
-  }),
-)
-
 /** omp's models (that machine's config) and thinking levels, for its Model and Thinking effort. */
 export const LoadHarnesses = Command.make(
   "creator/LoadHarnesses",
@@ -282,15 +253,6 @@ const CreatorModel = Schema.Struct({
   ),
   /** Create was pressed with that branch behind: it waits for Update first or Create anyway. */
   asking: Schema.Boolean,
-  /**
-   * The browsers granted to agents and lasso's default for them. Not a field:
-   * every agent gets them all and is told one by name; the default rides along
-   * as its fallback (empty: none is granted).
-   */
-  browsers: Schema.Array(
-    Schema.Struct({ id: Schema.String, name: Schema.String, isDefault: Schema.Boolean }),
-  ),
-  browser: Schema.String,
   /** What the person set by hand before the defaults came: those stay. */
   touched: Schema.Array(Schema.String),
   /** What the person changed in this opening (not what a harness switch reset): saved as the defaults. */
@@ -374,11 +336,6 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   PressedCreate: {},
   LoadedDefaults: { defaults: client.AgentDefaults },
   DefaultsFailed: {},
-  LoadedBrowsers: {
-    browsers: Schema.Array(
-      Schema.Struct({ id: Schema.String, name: Schema.String, isDefault: Schema.Boolean }),
-    ),
-  },
   ToggledPlanMode: {},
   ToggledArchiveWhenFinished: {},
   ToggledAutoTitle: {},
@@ -423,8 +380,6 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     prefix: Schema.String,
     /** The profile picked; empty for the default one. */
     pickedProfile: Schema.String,
-    /** The browser given to it; empty for none. */
-    browser: Schema.String,
     /** What it runs, and omp's model and thinking level (empty for Claude Code, and for omp's own). */
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
     model: Schema.String,
@@ -733,7 +688,6 @@ const agentCreated = (
     command: "",
     prefix: git ? model.prefix.trim() : "",
     pickedProfile: model.profile,
-    browser: isLocal(model, props.machines) ? model.browser : "",
     harness: model.harness,
     model: model.ompModel.trim(),
     effort: model.ompEffort,
@@ -828,8 +782,6 @@ export const Creator = Html.component({
       current: "",
       status: null,
       asking: false,
-      browsers: [],
-      browser: "",
       draftLoaded: false,
       savedDraft: "",
       edits: 0,
@@ -843,7 +795,6 @@ export const Creator = Html.component({
       )
       .run(LoadAgentDefaults.make())
       .run(LoadDraft.make())
-      .run(LoadBrowsers.make())
       .run(
         LoadHarnesses.make({
           machine: machine === ($.props.machines[0]?.name ?? "") ? "" : machine,
@@ -872,13 +823,6 @@ export const Creator = Html.component({
       }
       return keep($.set(model).emit(CreatorEvents.ChoseKind({ kind })), model, $.props, kind)
     },
-    LoadedBrowsers: ($, { browsers }) =>
-      $.evolve({
-        browsers: [...browsers],
-        browser: $.model.touched.includes("browser")
-          ? $.model.browser
-          : (browsers.find((one) => one.isDefault)?.id ?? ""),
-      }),
     LoadedBranches: ($, { project, current, branches }) =>
       project !== $.model.project ? $.model : $.evolve({ current, branches: [...branches] }),
     LoadedBranchStatus: ($, status) =>
@@ -1240,7 +1184,6 @@ export const Creator = Html.component({
             command,
             prefix: "",
             pickedProfile: "",
-            browser: "",
             harness: "claude",
             model: "",
             effort: "",

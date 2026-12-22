@@ -1,5 +1,5 @@
 // Waiting, drawn one way everywhere: a spinner and a line ("Loading the
-// browsers…") where a short answer goes, or skeleton rows the height of the
+// profiles…") where a short answer goes, or skeleton rows the height of the
 // rows to come where a list or a table goes. Either is a live status
 // (role=status, aria-busy) and shows only after 150ms (`.loading-reveal` in
 // app.css), so an answer that comes at once never flashes it. An empty state
@@ -38,7 +38,7 @@ export const Loading = <M>(h: Html.H<M>, text: string, options: LoadingOptions =
 }
 
 export interface SkeletonOptions {
-  /** What is being read, for a screen reader ("Loading the browsers…"). */
+  /** What is being read, for a screen reader ("Loading the profiles…"). */
   readonly label: string
   readonly rows?: number
   /** Each row's height: a table's (37px) or a card's (64px). */

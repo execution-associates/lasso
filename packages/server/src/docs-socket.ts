@@ -239,7 +239,7 @@ export class DocSockets {
     }
   }
   async message(socket: DocSocketLike, message: string | ArrayBuffer | Uint8Array) {
-    // Bun's maxPayloadLength is shared with CDP and terminal sockets. Enforce
+    // Bun's maxPayloadLength is shared with terminal sockets. Enforce
     // the narrower Docs cap here before awaiting a pending database read.
     if (
       (typeof message === "string" ? Buffer.byteLength(message) : message.byteLength) >

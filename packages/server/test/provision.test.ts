@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { BotSpec } from "@lasso/protocol"
 import { localFolder } from "../src/folder.ts"
 import { entries } from "../src/gateway-handoff.ts"
-import { writeBotBrowsers } from "../src/handoff.ts"
+import { removeStaleBrowserEntries } from "../src/stale-browser-entries.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { memoryStore } from "../src/store.ts"
 import {
@@ -311,7 +311,7 @@ test("explicit connect backs up invalid MCP files and refuses occupied tools slo
     '{"mcpServers":[]}',
   ]) {
     await here.write(".mcp.json", text)
-    await writeBotBrowsers(here, [{ id: "test", url: "http://127.0.0.1:1234" }], null)
+    await removeStaleBrowserEntries(here)
     expect(await here.read(".mcp.json")).toBe(text)
     const { backup } = await connectBot(bot(folder), settings(services()), here)
     expect(await here.read(backup!)).toBe(text)

@@ -27,7 +27,6 @@ import { gatewayContext } from "../src/gateway/http.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-tools.ts"
 import { Bots, type Core, type Environment } from "../src/bots.ts"
-import { BrowserManager, BrowserStore, BrowserTokens } from "../src/browsers.ts"
 import { saveProviders, setModelAvailable } from "../src/llm/providers.ts"
 import { handleRpc, mcpRequest } from "./mcp-client.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
@@ -166,18 +165,8 @@ async function world(extra: Partial<ApiDeps> = {}) {
       { name: "exa/gate", path: "/p/exa/gate" },
       { name: "ocai/gate", path: "/p/ocai/gate" },
     ],
-    browsers: (() => {
-      const store = new BrowserStore(db)
-      const dir = mkdtempSync(join(tmpdir(), "lasso-browsers-"))
-      return {
-        store,
-        manager: new BrowserManager(store, { dir }),
-        tokens: new BrowserTokens(join(dir, "key")),
-        localBase: () => "http://127.0.0.1:8390",
-        agentConfigDir: join(dir, "agents"),
-        devtools: () => "/bin/chrome-devtools-mcp",
-      }
-    })(),
+    localBase: () => "http://127.0.0.1:8390",
+    agentStateDir: mkdtempSync(join(tmpdir(), "lasso-agent-state-")),
   }
   Object.assign(deps, extra)
   const actions = lassoActions(deps)
@@ -379,41 +368,19 @@ test("every action is classified for bots, so none becomes a bot's by accident",
     "update_access",
     "update_providers",
     "update_naming",
-    "create_browser",
   ]) {
     expect(botAccess[name]).toBe("admin")
   }
 })
 
-test("a bot's tools are the agent tools, itself, and only its granted browsers", async () => {
-  const { actions, tool, deps } = await world()
+test("a bot's tools are the agent tools and itself", async () => {
+  const { actions, tool } = await world()
   const folder = await mkdtemp(join(tmpdir(), "lasso-bot-tools-"))
   await tool("create_bot", { name: "jess", folder, autostart: false })
   await tool("create_bot", { name: "other", folder, autostart: false })
-  await tool("create_browser", {
-    id: "mine",
-    name: "mine",
-    kind: "remote",
-    cdpUrl: "http://127.0.0.1:9",
-    grants: ["jess"],
-  })
-  await tool("create_browser", {
-    id: "theirs",
-    name: "theirs",
-    kind: "remote",
-    cdpUrl: "http://127.0.0.1:9",
-    grants: ["other"],
-  })
-  const browsers = deps.browsers
-  if (!browsers) throw new Error("no browsers")
-  const tools = botTools(actions, "jess", {
-    store: browsers.store,
-    tokens: browsers.tokens,
-    baseFor: async () => "http://127.0.0.1:8397",
-  })
+  const tools = botTools(actions, "jess")
   expect(tools.map((one) => one.name).toSorted()).toEqual(
     [
-      "browser_address",
       "delete_agent",
       "create_agent",
       "get_bot",
@@ -425,7 +392,6 @@ test("a bot's tools are the agent tools, itself, and only its granted browsers",
       "list_bot_skills",
       "list_branches",
       "branch_status",
-      "list_browsers",
       "list_harnesses",
       "list_omp_models",
       "list_projects",
@@ -448,13 +414,6 @@ test("a bot's tools are the agent tools, itself, and only its granted browsers",
     properties: object
   }
   expect(Object.keys(schema.properties)).not.toContain("name")
-  // Its browsers only, by id and name; another bot's is refused.
-  expect(JSON.parse((await call("list_browsers")).text)).toEqual({
-    browsers: [{ id: "mine", name: "mine" }],
-  })
-  const address = JSON.parse((await call("browser_address", { id: "mine" })).text).url as string
-  expect(address.startsWith("http://127.0.0.1:8397/cdp/b/mine/bot-jess.")).toBe(true)
-  expect((await call("browser_address", { id: "theirs" })).error).toBe(true)
 })
 
 test("/bot-mcp answers only a token lasso gave, as that token's bot", async () => {
@@ -1727,90 +1686,6 @@ test("the new-agent defaults are one record, set field by field and per project"
   )
 })
 
-test("browsers are kept as settings, and an agent started with one gets its address and a note", async () => {
-  const { tool, runs } = await world()
-  const made = await tool("create_browser", {
-    name: "Research",
-    proxy: "socks5://127.0.0.1:1080",
-    grants: ["eba"],
-    defaultForAgents: true,
-  })
-  expect(made.json()).toMatchObject({
-    id: "research",
-    kind: "launch",
-    headless: true,
-    grants: ["eba", "agents"],
-    running: false,
-  })
-  const refused = await tool("create_browser", { name: "Auth", proxy: "socks5://u:p@host:1080" })
-  expect(refused.text).toContain("local forwarder")
-  expect((await tool("create_browser", { name: "Far", kind: "remote" })).text).toContain("cdpUrl")
-  // No address in a listing; the admin asks for one.
-  expect(JSON.stringify((await tool("list_browsers")).json())).not.toContain("/cdp/b/")
-  expect((await tool("browser_address", { id: "research" })).json().url).toMatch(
-    /^http:\/\/127\.0\.0\.1:8390\/cdp\/b\/research\/admin\.[A-Za-z0-9_-]{32}$/,
-  )
-
-  await tool("create_agent", { project: "lasso", prompt: "look it up", checkout: "none" })
-  const started = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
-  expect(started.argv.slice(0, 2)).toEqual(["claude", "--mcp-config"])
-  expect(started.argv.at(-1)).toBe("look it up")
-  expect(started.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/research\/agent-[0-9a-f]+\./)
-  // null opts out; a browser not granted to agents is refused.
-  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", browser: null })
-  expect((runs.at(-1) as { argv: Array<string> }).argv).toEqual(["claude", "x"])
-  await tool("create_browser", { name: "Private" })
-  const denied = await tool("create_agent", {
-    project: "lasso",
-    prompt: "x",
-    checkout: "none",
-    browser: "private",
-  })
-  expect(denied.text).toContain("not granted to agents")
-  expect((await tool("update_browser", { id: "research", proxy: null })).json().proxy).toBe(null)
-  expect((await tool("delete_browser", { id: "private" })).json()).toEqual({ ok: true })
-})
-
-test("an agent gets every browser granted to agents, each its own server, and the default by name", async () => {
-  const { tool, runs } = await world()
-  await tool("create_browser", {
-    name: "Macmini",
-    kind: "remote",
-    cdpUrl: "http://10.0.0.2:9222",
-    grants: ["agents"],
-  })
-  await tool("create_browser", {
-    name: "Local",
-    kind: "remote",
-    cdpUrl: "http://127.0.0.1:9222",
-    defaultForAgents: true,
-  })
-  await tool("create_browser", { name: "Private", kind: "remote", cdpUrl: "http://10.0.0.3:9222" })
-  await tool("create_agent", { project: "lasso", prompt: "look", checkout: "none" })
-  const started = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
-  // The default's address for CDP clients; every granted browser as browser-<id>.
-  expect(started.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/local\/agent-/)
-  const at = started.argv.indexOf("--mcp-config")
-  expect(at).toBeGreaterThan(0)
-  const file = started.argv[at + 1]!
-  expect(statSync(file).mode & 0o777).toBe(0o600)
-  const servers = JSON.parse(readFileSync(file, "utf8")).mcpServers
-  expect(Object.keys(servers)).toEqual(["browser-local", "browser-macmini"])
-  expect(JSON.stringify(servers)).not.toContain("private")
-  const note = started.argv[started.argv.indexOf("--append-system-prompt") + 1]!
-  expect(note).toContain("local, macmini")
-  expect(note).toContain("use browser-local")
-  // Asked for macmini: the same set, macmini first and the default.
-  await tool("create_agent", {
-    project: "lasso",
-    prompt: "x",
-    checkout: "none",
-    browser: "macmini",
-  })
-  const second = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
-  expect(second.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/macmini\/agent-/)
-})
-
 test("a model profile is never a remembered default", async () => {
   const { tool } = await world()
   await tool("set_agent_defaults", { machine: "laptop", profile: "cyber" })
@@ -1942,12 +1817,10 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
     grantUsd: 200,
     cycleDay: 3,
   })
-  await tool("create_browser", { name: "sdk", grants: ["agents"] })
   const started = await tool("create_agent", {
     project: "lasso",
     prompt: "go",
     harness: "claude-sdk",
-    browser: "sdk",
     model: "sonnet",
     checkout: "none",
   })
@@ -1964,10 +1837,6 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   expect(readFileSync(join(dir, "key"), "utf8")).toBe("sk-ant-test")
   expect(run.labels).toMatchObject({ "lasso.kind": "agent", "lasso.harness": "claude-sdk" })
   expect(run.labels["lasso.sdk"]).toMatch(/^[a-f0-9]{16}$/)
-  expect(run.labels["lasso.browser"]).toBe("sdk")
-  expect(runs.at(-1)?.env).toMatchObject({
-    LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/sdk/"),
-  })
   terminals.push(terminal("t5", { live: false, labels: run.labels }))
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
   expect((runs.at(-1)!.argv as string[]).slice(0, 3)).toEqual([
@@ -1975,10 +1844,6 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
     "--plugin-dir",
     "/opt/mod",
   ])
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "sdk" })
-  expect(runs.at(-1)?.env).toMatchObject({
-    LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/sdk/"),
-  })
   expect(
     (
       await tool("create_agent", {
@@ -2174,7 +2039,6 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
         "lasso.kind": "agent",
         "lasso.title": "fix it",
         "lasso.checkout": "/p/exa/lasso/wt",
-        "lasso.browser": "b1",
       },
     }),
   )
@@ -2187,7 +2051,6 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
     stay: true,
     labels: { "lasso.kind": "agent", "lasso.title": "fix it", "lasso.checkout": "/p/exa/lasso/wt" },
   })
-  expect(w.runs.at(-1)?.labels).not.toHaveProperty("lasso.browser")
   expect(w.calls).toContain('terminal.rm {"terminal":"t3"}')
   expect(w.calls.some((one) => one.startsWith("terminal.kill"))).toBe(false)
   w.terminals.push(terminal("t4", { live: false, labels: { "lasso.kind": "terminal" } }))
@@ -2382,28 +2245,26 @@ const agentEntry = (path: string) => ({
   headers: { "X-Lasso-Terminal": "${HC_TERMINAL_ID}" },
 })
 
-test("local Claude launches combine browser and named gateway entries, including without a default browser", async () => {
+test("a local Claude agent still gets its gateway servers, in a private file, and another machine none", async () => {
   const { tool, config, cwd, runs, deps } = await grantedWorld()
-  await tool("create_browser", {
-    name: "Local",
-    kind: "remote",
-    cdpUrl: "http://127.0.0.1:9222",
-    defaultForAgents: true,
-  })
   expect((await tool("create_agent", { cwd })).error).toBe(false)
-  expect(config()).toMatchObject({
-    "browser-local": { command: "/bin/chrome-devtools-mcp" },
-    docs: agentEntry("s/docs"),
-    skills: agentEntry("skills"),
-  })
-  const dir = deps.browsers!.agentConfigDir!
-  expect(statSync(dir).mode & 0o777).toBe(0o700)
-  const expired = join(dir, "agent-old.json")
-  writeFileSync(expired, "{}")
-  utimesSync(expired, 1, 1)
-  expect((await tool("create_agent", { cwd, browser: null })).error).toBe(false)
-  expect(existsSync(expired)).toBe(false)
   expect(config()).toEqual({ docs: agentEntry("s/docs"), skills: agentEntry("skills") })
+  expect(runs.at(-1)?.env).toMatchObject({ MCP_PROTOCOL_NEGOTIATION: "auto" })
+  const dir = join(deps.agentStateDir!, "agent-mcp")
+  expect(statSync(dir).mode & 0o777).toBe(0o700)
+  // Week-old files go, lasso 10.37's too; a newer one of its stays for the shell that names it.
+  const before = join(deps.agentStateDir!, "agent-browsers")
+  mkdirSync(before, { recursive: true })
+  const files = [join(dir, "agent-old.json"), join(before, "agent-old.json")]
+  for (const file of files) {
+    writeFileSync(file, "{}")
+    utimesSync(file, 1, 1)
+  }
+  const recent = join(before, "agent-recent.json")
+  writeFileSync(recent, "{}")
+  expect((await tool("create_agent", { cwd })).error).toBe(false)
+  expect(files.map((file) => existsSync(file))).toEqual([false, false])
+  expect(existsSync(recent)).toBe(true)
   expect((await tool("create_agent", { cwd, host: "mini" })).error).toBe(false)
   expect(runs.at(-1)?.argv).not.toContain("--mcp-config")
 })
@@ -2580,20 +2441,6 @@ test("omp keeps tracked project config and user-level servers intact", async () 
   })
 })
 
-test("the marked default browser is handed to every local harness even when its grants are stale", async () => {
-  const { tool, deps, cwd, runs } = await grantedWorld()
-  await tool("create_browser", { name: "first", grants: ["agents"] })
-  await tool("create_browser", { name: "marked", defaultForAgents: true })
-  await deps.store.run("UPDATE browsers SET grants='[]' WHERE id='marked'")
-  for (const harness of ["claude", "omp"]) {
-    expect((await tool("create_agent", { cwd, harness })).error).toBe(false)
-    expect(runs.at(-1)?.labels).toMatchObject({ "lasso.browser": "marked" })
-    expect(runs.at(-1)?.env).toMatchObject({
-      LASSO_BROWSER_URL: expect.stringContaining("/cdp/b/marked/"),
-    })
-  }
-})
-
 test("bot listings report invalid files, inherited entries and running defaults, and deletion clears custom access", async () => {
   const forgotten: string[] = []
   const { tool, cwd, registry, terminals } = await grantedWorld({
@@ -2732,7 +2579,7 @@ test("default agents receive enabled servers and local skills, and resumes use t
   const path = join(cwd, ".omp/.mcp.json")
   expect((await tool("create_agent", { cwd, harness: "omp" })).error).toBe(false)
   expect(JSON.parse(readFileSync(path, "utf8")).mcpServers.docs.url).toContain(":8390/")
-  Object.assign(deps.browsers!, { localBase: () => "http://127.0.0.1:9123" })
+  Object.assign(deps, { localBase: () => "http://127.0.0.1:9123" })
   for (const harness of ["claude", "omp"]) {
     terminals.push(
       terminal("t5", {
