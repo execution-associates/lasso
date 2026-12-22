@@ -1,6 +1,6 @@
 // The Access listener: the loopback port a Cloudflare Tunnel points at, where
 // every request needs a verified Access assertion (main.ts). Its port is a
-// setting in lasso's database (LASSO_ACCESS_PORT, Settings › Server), so it opens,
+// setting in lasso's database (LASSO_ACCESS_PORT, Settings › Server › Advanced), so it opens,
 // moves and closes while lasso runs. LASSO_LISTEN_ACCESS in the process's
 // environment, where it is set, wins over the setting. A lasso beside
 // production (a dev server) opens it only from its own environment, never

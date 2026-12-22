@@ -44,7 +44,7 @@ export const UsageProvider = Schema.Struct({
   plan: Schema.optionalKey(Schema.String),
   limits: Schema.Array(UsageLimit),
   err: Schema.optionalKey(Schema.String),
-  /** Whether the footer shows it: Settings › Usage picks. */
+  /** Whether the footer shows it: Settings › Appearance picks. */
   shown: Schema.optionalKey(Schema.Boolean),
 })
 export type UsageProvider = typeof UsageProvider.Type

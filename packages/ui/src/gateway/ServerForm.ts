@@ -42,7 +42,7 @@ const Draft = S.Struct({
   args: S.String,
   /** NAME=value a line. */
   env: S.String,
-  /** Names from Settings › Secrets, separated by spaces or commas. */
+  /** Names from Settings › Connections › Secrets, separated by spaces or commas. */
   secrets: S.String,
   cwd: S.String,
   host: S.String,
@@ -326,7 +326,7 @@ export const ServerForm = Html.component({
                 field(
                   "secrets",
                   "Secrets",
-                  "Names from Settings › Secrets, separated by spaces. Each one reaches the command as the variable of that name.",
+                  "Names from Settings › Connections › Secrets, separated by spaces. Each one reaches the command as the variable of that name.",
                 ),
               stdio && field("cwd", "Working folder", "An absolute path. Blank: the home folder."),
               stdio &&

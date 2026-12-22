@@ -158,7 +158,7 @@ const uses = <M>(h: Html.H<M>, secret: AgentSecret) => {
 }
 
 /**
- * Settings › Secrets: every key lasso keeps, one kind. Each has a name (the
+ * Settings › Connections › Secrets: every key lasso keeps, one kind. Each has a name (the
  * variable `lasso secret exec` sets), a note, a value typed into a masked
  * field (kept in lasso, or an op://vault/item/field reference read from
  * 1Password and cached for an hour), and optionally a host lasso's tap sends
@@ -284,7 +284,7 @@ export const AgentSecretsPanel = Html.component({
         h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
           h.input
             .id(h.id(`agent-secret-${field}`))
-            .class(fieldClass(`max-w-field min-w-0 flex-1${field === "note" ? "" : " font-mono"}`))
+            .class(fieldClass(`max-w-field min-w-0${field === "note" ? "" : " font-mono"}`))
             .attr("type", options.type ?? "text")
             .attr("spellcheck", "false")
             .attr("autocapitalize", "off")

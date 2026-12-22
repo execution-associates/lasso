@@ -84,8 +84,12 @@ export const PageMotion = Mount.makeStream(
   },
 )
 
-export const pageMotion = (route: AppRoute) =>
-  PageMotion({
-    destination: AppRoute.print(route),
-    position: position[placeOf(route).kind],
+export const pageMotion = (route: AppRoute) => {
+  const place = placeOf(route)
+  return PageMotion({
+    // A row of Settings opens where it is: only another section is somewhere else.
+    destination:
+      place.kind === "settings" ? `/settings/${place.section ?? ""}` : AppRoute.print(route),
+    position: position[place.kind],
   })
+}

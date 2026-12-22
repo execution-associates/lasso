@@ -1,40 +1,27 @@
-import { CloudflarePanel } from "./CloudflarePanel.ts"
 import type { Html } from "@effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
+import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import { href, type SettingsSection, settingsRoute } from "../routes.ts"
+import { type AppRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
+import { KeysButton } from "../shell/Rail.ts"
 import { Bar } from "../ui.ts"
-import { cx } from "../ui/cx.ts"
-import { PanelStack } from "../ui/Panel.ts"
+import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
+import { AgentsSection } from "./AgentsSection.ts"
 import { AlertsSection } from "./AlertsSection.ts"
-import { ClaudeUpdatesPanel } from "./ClaudeUpdatesPanel.ts"
-import { Appearance } from "./Appearance.ts"
+import { Appearance, ThemeBench, Themes } from "./Appearance.ts"
+import { CalendarPanel } from "./CalendarPanel.ts"
+import { CloudflarePanel } from "./CloudflarePanel.ts"
+import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { ModelsSection } from "./ModelsSection.ts"
-import { NotificationsSection } from "./NotificationsSection.ts"
-import { TestNotificationsPanel } from "./TestNotificationsPanel.ts"
-import { KeysButton } from "../shell/Rail.ts"
-import { AgentsSection } from "./AgentsSection.ts"
-import { CalendarPanel } from "./CalendarPanel.ts"
-import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
-import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
+import { NotificationsSection } from "./NotificationsSection.ts"
+import { sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
 import { ServerPanel } from "./ServerPanel.ts"
-import { GatewaySection } from "../gateway/GatewaySection.ts"
-
-const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string }> = [
-  { id: "appearance", label: "Appearance" },
-  { id: "models", label: "Models" },
-  { id: "agents", label: "Agents" },
-  { id: "machines", label: "Machines" },
-  { id: "gateway", label: "MCP gateway" },
-  { id: "notifications", label: "Notifications" },
-  { id: "calendar", label: "Calendar" },
-  { id: "cloudflare", label: "Cloudflare" },
-  { id: "secrets", label: "Secrets" },
-  { id: "server", label: "Server" },
-]
+import { SettingList } from "./Setting.ts"
+import { SettingsFind } from "./SettingsFind.ts"
+import { ConnectionPages, SettingsNav } from "./SettingsNav.ts"
 
 /** What every section tells the shell, as the shell's own messages. */
 const onEmit = {
@@ -61,24 +48,68 @@ const runsByMachine = (model: AppModel): Record<string, ReadonlyArray<string>> =
   return runs
 }
 
-const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSection) => {
+const Section = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  section: SettingsSection,
+  open: string | null,
+) => {
   const world = model.world
   switch (section) {
     case "appearance":
-      return Appearance(h, model)
+      return Appearance(h, model, open)
+    case "agents":
+      return AgentsSection(h, {
+        props: { open, core: world.core, machines: world.machines, providers: world.providers },
+        onEmit,
+      })
     case "models":
       return ModelsSection(h, {
         props: {
+          open,
           providers: world.providers,
           providersLoaded: world.providersLoaded === true,
           now: model.now,
         },
         onEmit,
       })
-    case "agents":
-      return AgentsSection(h, { props: { core: world.core, machines: world.machines }, onEmit })
-    case "machines":
-      return MachinesSection(h, { props: { core: world.core, runs: runsByMachine(model) }, onEmit })
+    case "notifications":
+      return SettingList(
+        h,
+        NotificationsSection(h, { props: { open, now: model.now }, onEmit }),
+        AlertsSection(h, { props: { open }, onEmit }),
+        ServerPanel(h, { props: { open, parts: ["plan", "typing", "notifications"] }, onEmit }),
+      )
+    case "connections":
+      return SettingList(
+        h,
+        ConnectionPages(h, { props: {} }),
+        LinkedVaultsPanel(h, { props: { open }, onEmit }),
+        CalendarPanel(h, { props: { open, now: model.now }, onEmit }),
+        CloudflarePanel(h, { props: { open }, onEmit }),
+      )
+    case "server":
+      return SettingList(
+        h,
+        MachinesSection(h, {
+          props: { open, core: world.core, runs: runsByMachine(model) },
+          onEmit,
+        }),
+        ServerPanel(h, {
+          props: { open, parts: ["remote", "admins", "process", "access"] },
+          onEmit,
+        }),
+        MoveToDuetPanel(h, { props: { open }, onEmit }),
+      )
+  }
+}
+
+/** What a row with a page of its own shows there. */
+const Page = (h: Html.H<AppMessage>, model: AppModel, row: SettingsRow) => {
+  const world = model.world
+  switch (row.id) {
+    case "themes":
+      return Themes(h, model)
     case "gateway":
       return GatewaySection(h, {
         onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
@@ -94,120 +125,76 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
           ],
         },
       })
-    // Alerts is Notifications' old name: its links are redirected (App.ts), and land here meanwhile.
-    case "alerts":
-    case "notifications":
-      // A test through every path first, then the devices, bot alerts and their
-      // channels, then the daily Claude Code updates that restart bots on purpose.
-      return PanelStack(
-        h,
-        TestNotificationsPanel(h, { props: {}, onEmit }),
-        NotificationsSection(h, { props: { now: model.now }, onEmit }),
-        AlertsSection(h, { props: {}, onEmit }),
-        ClaudeUpdatesPanel(h, { props: {}, onEmit }),
-      )
-    case "calendar":
-      return CalendarPanel(h, { props: { now: model.now }, onEmit })
-    case "cloudflare":
-      return CloudflarePanel(h, { props: {} })
-    case "secrets":
-      // The secrets first; the vaults linked, optionally, after them.
-      return PanelStack(
-        h,
-        AgentSecretsPanel(h, { props: {}, onEmit }),
-        LinkedVaultsPanel(h, { props: {}, onEmit }),
-      )
-    case "server":
-      // Plan's and the Library's export for Duet, after the server's own.
-      return PanelStack(
-        h,
-        ServerPanel(h, { props: {}, onEmit }),
-        MoveToDuetPanel(h, { props: {}, onEmit }),
-      )
+    default:
+      return AgentSecretsPanel(h, { props: {}, onEmit })
   }
 }
 
-/**
- * The sections as tabs under the header, as a bot's settings has them: each
- * a link to its own route, the open one underlined, the strip a tablist the
- * arrow keys walk (←/→, Home, End), focus staying on the open tab. On a
- * phone the strip scrolls sideways rather than wrapping.
- */
-export const SettingsTabs = <M>(
-  h: Html.H<M>,
-  section: SettingsSection,
-  go: (section: SettingsSection) => M,
-) => {
-  const open = section === "alerts" ? "notifications" : section
-  const at = Math.max(
-    0,
-    sections.findIndex((one) => one.id === open),
-  )
-  const step = (key: string): M | undefined => {
-    const to =
-      key === "ArrowRight"
-        ? (at + 1) % sections.length
-        : key === "ArrowLeft"
-          ? (at - 1 + sections.length) % sections.length
-          : key === "Home"
-            ? 0
-            : key === "End"
-              ? sections.length - 1
-              : undefined
-    return to === undefined ? undefined : go(sections[to]!.id)
-  }
-  return h.nav
-    .class("settings-tabs flex flex-none gap-1 overflow-x-auto border-b border-line px-page")
-    .attr("aria-label", "Settings sections")
-    .children(
-      h.div
-        .class("flex gap-1")
-        .attr("role", "tablist")
-        .attr("aria-label", "Settings sections")
-        .children(
-          sections.map((one) => {
-            const on = one.id === open
-            return h.a
-              .key(one.id)
-              .class(
-                cx(
-                  "settings-tab -mb-px flex-none border-b-2 px-3 py-2 text-13 whitespace-nowrap no-underline",
-                  on
-                    ? "settings-tab-on border-accent font-medium text-strong"
-                    : "border-transparent text-muted hover:text-strong",
-                ),
-              )
-              .attr("role", "tab")
-              .attr("aria-selected", on ? "true" : "false")
-              .attr("tabindex", on ? "0" : "-1")
-              .attr("href", href(settingsRoute(one.id)))
-              .on("click", go(one.id), { preventDefault: true })
-              .on("keydown", ({ key }) => step(key), { preventDefault: true })
-              .children(one.label)
-          }),
-        ),
+const Back = (h: Html.H<AppMessage>, to: AppRoute, label: string, phoneOnly: boolean) =>
+  h.a
+    .class(
+      "settings-back mb-3 inline-flex items-center gap-1 text-13 text-muted no-underline hover:text-strong",
+      phoneOnly && "md:hidden",
     )
-}
+    .attr("href", href(to))
+    .children(h.span.class("chevron-back").attr("aria-hidden", "true"), label)
 
 /**
- * Settings: the sections as tabs under the header, the open one below them
- * at the page's width, a stack of panels. Each section but Appearance is a
- * component that reads and writes lasso itself, and tells the shell what to
- * say and what to read again. The keyboard shortcuts are at the header's end.
+ * Settings: six sections down the side, the open one's settings as rows, each
+ * saying what it is set to and opening in place (Setting.ts); a search over all
+ * of them in the header. On a phone the sections are a list of their own. Each
+ * setting but Appearance's is a component that reads and writes lasso itself,
+ * and tells the shell what to say and what to read again.
  */
-export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSection) =>
-  h.div.class("view view-page settings ground min-h-full").children(
+export const SettingsView = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  section: SettingsSection | null,
+  row: string | null,
+) => {
+  const at = section ?? "appearance"
+  const page = row === null ? undefined : settingsRowOf(at, row)
+  // Only where themes are: the editor outlives leaving Settings, and must not stand in for its other rows.
+  const bench =
+    section === "appearance" && (row === null || row === "themes") ? ThemeBench(h, model) : null
+  return h.div.class("view view-page settings ground min-h-full").children(
     Bar(h, {
       title: "Settings",
       meta: model.world.core === "" ? [] : [model.world.core],
-      controls: [KeysButton(h, model)],
+      controls: [
+        SettingsFind(h, {
+          props: {},
+          onEmit: {
+            Went: ({ section, row }) =>
+              AppMessage.ClickedGo({ route: settingsRoute(section, row) }),
+          },
+        }),
+        KeysButton(h, model),
+      ],
     }),
-    SettingsTabs(h, section, (to) => AppMessage.ClickedGo({ route: settingsRoute(to) })),
-    h.div
-      .class(
-        "settings-body min-w-0 px-page pt-4 pb-8 max-md:pt-3",
-        // The theme editor, with its preview and agent beside the fields, takes the page's width.
-        section === "appearance" && model.editingTheme !== null ? "" : "max-w-page",
-      )
-      .children(Section(h, model, section)),
+    // The theme editor, with its preview and agent beside the fields, takes the page's width.
+    bench !== null
+      ? h.div.class("settings-body min-w-0 px-page pt-4 pb-8 max-md:pt-3").children(bench)
+      : h.div
+          .class(
+            "settings-body grid grid-settings gap-6 px-page pt-4 pb-8 max-md:block max-md:pt-3",
+          )
+          .children(
+            SettingsNav(h, { props: { section } }),
+            h.div
+              .class("settings-section min-w-0 max-w-page", section === null && "max-md:hidden")
+              .children(
+                page?.page === true
+                  ? [
+                      Back(h, settingsRoute(at), sectionLabel(at), false),
+                      h.div.key(page.id).children(Page(h, model, page)),
+                    ]
+                  : [
+                      Back(h, settingsRoute(), "Settings", true),
+                      h.h2.class("mb-3 text-16 font-medium text-strong").children(sectionLabel(at)),
+                      h.div.key(at).children(Section(h, model, at, row)),
+                    ],
+              ),
+          ),
   )
+}

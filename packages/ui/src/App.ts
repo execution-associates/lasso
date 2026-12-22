@@ -310,6 +310,7 @@ import {
 } from "./plan/taskActions.ts"
 import { isOpen, projectName, withChange } from "./plan/lens.ts"
 import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
+import { sectionLabel, settingsRows, settingsSections } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { ExitedView } from "./agent/Exited.ts"
@@ -423,10 +424,6 @@ const archivedOnScreen = (model: AppModel): Parked | undefined => {
   if (model.awaiting !== null && model.awaiting.replaceAll("/", "~") === place.id) return undefined
   return parkedByAgentId(world.parked, place.id)
 }
-
-/** Settings › Alerts is part of Settings › Notifications: an old link opens there. */
-const isOldAlerts = (route: AppRoute) =>
-  route._tag === "SettingsAt" && route.params.section === "alerts"
 
 /** How long a notice stays at the foot of the screen, and how long a held action's Undo lasts. */
 const noticeFor = "5 seconds"
@@ -749,20 +746,21 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       })
     }
   }
-  const sections: ReadonlyArray<[SettingsSection, string]> = [
-    ["models", "Models: providers, profiles, subagents and fallbacks"],
-    ["agents", "Agents: repos directories and naming"],
-    ["machines", "Machines"],
-    ["gateway", "MCP gateway"],
-    ["appearance", "Appearance: themes and texture"],
-    ["notifications", "Notifications: devices, bot alerts, channels and a test"],
-    ["calendar", "Calendar: the next meeting on Now"],
-    ["secrets", "Secrets: network secrets and secrets for agents"],
-    ["server", "Server: Access, host names and lasso's own settings"],
-    ["cloudflare", "Cloudflare accounts, shared Pages and Docs"],
-  ]
-  for (const [section, label] of sections) {
-    items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })
+  for (const section of settingsSections) {
+    items.push({
+      id: `settings:${section.id}`,
+      label: section.label,
+      hint: "Settings",
+      group: "Settings",
+    })
+  }
+  for (const row of settingsRows) {
+    items.push({
+      id: `settings:${row.section}/${row.id}`,
+      label: row.id === "advanced" ? `Advanced: ${row.words.join(", ")}` : row.title,
+      hint: `${sectionLabel(row.section)} settings`,
+      group: "Settings",
+    })
   }
   items.push({
     id: "now",
@@ -1488,7 +1486,6 @@ export const App = Html.component({
     if (first.kind === "parked") {
       return start.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
-    if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
     const chatLink = chatLinkOf($.props.route) ?? oldLinkOf($.props.route)
     if (chatLink) return start.run(replace(chatLink))
     // A notification's ask: Now, without the `ask` a reload would open again.
@@ -2121,9 +2118,6 @@ export const App = Html.component({
         if (route._tag === "Home" || route._tag === "NotFound") {
           return $.set({ ...model, route }).run(replace(nowRoute))
         }
-        if (isOldAlerts(route)) {
-          return $.set({ ...model, route }).run(replace(settingsRoute("notifications")))
-        }
         const chatLink = chatLinkOf(route) ?? oldLinkOf(route)
         if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
@@ -2281,7 +2275,9 @@ export const App = Html.component({
               : $.set(closed)
           }
           case "settings":
-            return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
+            return $.set(closed).run(
+              go(settingsRoute(...(rest.split("/") as [SettingsSection, string?]))),
+            )
           case "ask": {
             const ask = world.asks.find((one) => one.id === rest)
             return ask ? land(askRoute(ask)) : $.set(closed)
@@ -5917,7 +5913,7 @@ export const App = Html.component({
           })
         }
         case "settings":
-          return SettingsView(h, model, place.section)
+          return SettingsView(h, model, place.section, place.row)
         case "jobs":
           return JobsIndex(h, { key: "jobs", props: { tab: place.tab, now: model.now } })
         case "job":

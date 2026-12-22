@@ -8,11 +8,11 @@ import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, ErrorLine } from "./parts.ts"
+import { count, OpenRow, Setting, unread } from "./Setting.ts"
 
 /** Where a profile's sessions are sent: lasso's gateway, Claude Code's own, or a URL. */
 type Endpoint = "lasso" | "claude" | "url"
@@ -177,14 +177,14 @@ const ProfilesSectionModel = Schema.Struct({
 })
 
 /**
- * Settings › Profiles: named sets of environment variables for agents and
+ * Settings › Agents › Profiles: named sets of environment variables for agents and
  * bots that should not run on the person's Claude Code subscription: where
  * their sessions go (lasso's gateway, Claude Code's own endpoint, or a URL),
  * the model each alias asks for, an optional token, and more variables.
  */
 export const ProfilesSection = Html.component({
   name: "ProfilesSection",
-  props: Schema.Struct({ providers: Schema.Array(Provider) }),
+  props: Schema.Struct({ open: OpenRow, providers: Schema.Array(Provider) }),
   model: ProfilesSectionModel,
   message: ProfilesSectionMessage,
   events: SettingsSectionEvents,
@@ -437,9 +437,13 @@ export const ProfilesSection = Html.component({
           ),
         )
     const profiles = model.profiles ?? []
-    return Panel(
+    return Setting(
       h,
       {
+        section: "agents",
+        row: "profiles",
+        open: h.props.open,
+        summary: model.profiles === null ? unread(model.error) : count(profiles.length, "profile"),
         title: "Profiles",
         hook: "profiles",
         description:

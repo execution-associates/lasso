@@ -28,7 +28,7 @@ const cyber = {
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 
-describe("Settings › Profiles", () => {
+describe("Settings › Agents › Profiles", () => {
   it.effect("says what a profile is, and lists each with where it goes and its main model", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProfilesSection, { providers: [] })

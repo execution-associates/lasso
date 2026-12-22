@@ -1,5 +1,5 @@
 // The calendar Now shows its next meeting from (calendar.ts) as actions:
-// Settings › Calendar's settings, and the next meeting. Now asks every few
+// Settings › Connections › Calendar's settings, and the next meeting. Now asks every few
 // seconds; the calendar is read at most once a minute, a failure included, so
 // a calendar that is down or refuses the login is not asked again and again.
 // A change to the settings reads it afresh. The password is taken, kept in
@@ -99,7 +99,7 @@ export function calendarActions(deps: CalendarDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_next_meeting",
       description:
-        "The person's next meeting, from the calendar set up in Settings › Calendar (get_calendar): the first in the next 7 days that has not ended, so one under way counts. Its title, start and end (ISO instants), location, link (the first web link the event names, usually where to join) and description. All-day events, cancelled ones and ones the person declined are left out. meeting is null when nothing is coming; 404 when no calendar is set up. Read at most once a minute.",
+        "The person's next meeting, from the calendar set up in Settings › Connections › Calendar (get_calendar): the first in the next 7 days that has not ended, so one under way counts. Its title, start and end (ISO instants), location, link (the first web link the event names, usually where to join) and description. All-day events, cancelled ones and ones the person declined are left out. meeting is null when nothing is coming; 404 when no calendar is set up. Read at most once a minute.",
       method: "GET",
       path: "calendar/next",
       run: async () => {

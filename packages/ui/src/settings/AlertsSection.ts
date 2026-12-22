@@ -1,4 +1,4 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
+import { Command, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
@@ -6,11 +6,12 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Skeleton } from "../ui/Loading.ts"
-import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
+import { Intro } from "../ui/Panel.ts"
 import { Switch, SwitchBare } from "../ui/Switch.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, Empty, ErrorLine, State } from "./parts.ts"
+import { count, OpenRow, Setting, SettingRows, unread } from "./Setting.ts"
 
 // ---- what the server answers (api-alerts.ts) ----
 
@@ -249,7 +250,7 @@ const kindLabel = (kinds: ReadonlyArray<Kind>, id: string) =>
  */
 export const AlertsSection = Html.component({
   name: "AlertsSection",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   model: Model,
   message: AlertsSectionMessage,
   events: SettingsSectionEvents,
@@ -465,16 +466,31 @@ export const AlertsSection = Html.component({
   ],
   view: (h, model) => {
     const data = model.data
+    const { open } = h.props
+    const alerts = {
+      section: "notifications" as const,
+      row: "bots",
+      open,
+      title: "Bot alerts",
+      hook: "alerts-defaults",
+    }
+    const toChannels = {
+      section: "notifications" as const,
+      row: "channels",
+      open,
+      title: "Alert channels",
+      hook: "alerts-channels",
+    }
     if (data === null) {
-      return PanelStack(
+      const waiting = () =>
+        model.error !== null
+          ? ErrorLine(h, model.error)
+          : Skeleton(h, { label: "Loading the alerts…", rows: 3 })
+      const summary = unread(model.error)
+      return SettingRows(
         h,
-        Panel(
-          h,
-          { title: "Bot alerts" },
-          model.error !== null
-            ? ErrorLine(h, model.error)
-            : Skeleton(h, { label: "Loading the alerts…", rows: 3 }),
-        ),
+        Setting(h, { ...alerts, summary }, waiting()),
+        Setting(h, { ...toChannels, summary }, waiting()),
       )
     }
     const s = data.settings
@@ -499,9 +515,47 @@ export const AlertsSection = Html.component({
       )
     const edited = t !== null && JSON.stringify(t) !== model.base
 
-    const defaults = Panel(
+    const recent =
+      data.deliveries.length === 0
+        ? Empty(h, "Nothing sent yet.")
+        : Table(h, {
+            hook: "alert-deliveries",
+            label: "Recent alerts",
+            stack: true,
+            columns: [
+              { label: "When" },
+              { label: "Bot" },
+              { label: "Event" },
+              { label: "Channel" },
+              { label: "Result", wrap: true },
+            ],
+            rows: data.deliveries.slice(0, 20).map((d) => ({
+              key: String(d.id),
+              cells: [
+                new Date(d.at).toLocaleString(),
+                d.bot || "—",
+                d.event,
+                d.channel_name,
+                d.status === "sent"
+                  ? State(h, "running", "Sent")
+                  : State(h, "error", d.error || "Failed"),
+              ],
+            })),
+          })
+    const more = (label: string, ...body: View.Children<typeof M.Type, never>) =>
+      h.details
+        .class("setting-more")
+        .children(
+          h.summary.class("cursor-pointer text-13 text-muted hover:text-strong").children(label),
+          h.div.class("flex flex-col gap-3 pt-3").children(body),
+        )
+
+    const defaults = Setting(
       h,
-      { title: "Bot alerts", hook: "alerts-defaults" },
+      {
+        ...alerts,
+        summary: s.enabled ? `On, after ${minutes(s.down_after)} min down` : "Off",
+      },
       Intro(
         h,
         "Lasso judges every bot it runs every few seconds. A bot that should be running (not stopped by you, not held) but is gone, is a bare shell, or does not hear its channel for longer than Down after is alerted, and alerted again when it has been back for Up after.",
@@ -516,7 +570,7 @@ export const AlertsSection = Html.component({
       Switch(h, {
         on: s.push,
         label: "Push to your devices",
-        hint: "Built in: lasso's own notification to the devices you turned on below. A bot that is down is also a card in the Inbox until it is back.",
+        hint: "Built in: lasso's own notification to the devices you turned on under Devices. A bot that is down is also a card in the Inbox until it is back.",
         message: M.ToggledPush(),
       }),
       s.push &&
@@ -556,32 +610,38 @@ export const AlertsSection = Html.component({
               "Down after (minutes)",
               "How long a bot must look down before anyone is told.",
             ),
-            num(
-              "up_after",
-              "Up after (minutes)",
-              "How long it must look healthy again before it is recovered.",
-            ),
-            num(
-              "remind_every",
-              "Remind every (minutes)",
-              "While still down. 0: no reminders, else at least 5.",
-            ),
-            num("remind_max", "Reminders at most", "Per outage, 0-100."),
-            num(
-              "handle_within",
-              "Handle within (minutes)",
-              "A chat message not taken up by then makes a bot deaf. At least 1.",
-            ),
-            FormRow(
+          ),
+          more(
+            "Reminders and timing",
+            Form(
               h,
-              { label: "Link base", for: h.id("link_base"), key: "link_base" },
-              input(h.id("link_base"), "max-w-field font-mono")
-                .attr("placeholder", "https://…")
-                .value(t?.link_base ?? "")
-                .on("input", ({ value }) => M.EditedThreshold({ key: "link_base", value })),
-              Hint(
+              num(
+                "up_after",
+                "Up after (minutes)",
+                "How long it must look healthy again before it is recovered.",
+              ),
+              num(
+                "remind_every",
+                "Remind every (minutes)",
+                "While still down. 0: no reminders, else at least 5.",
+              ),
+              num("remind_max", "Reminders at most", "Per outage, 0-100."),
+              num(
+                "handle_within",
+                "Handle within (minutes)",
+                "A chat message not taken up by then makes a bot deaf. At least 1.",
+              ),
+              FormRow(
                 h,
-                "Makes an alert's link to the bot absolute, e.g. https://lasso.example.com. Empty sends no link.",
+                { label: "Link base", for: h.id("link_base"), key: "link_base" },
+                input(h.id("link_base"), "max-w-field font-mono")
+                  .attr("placeholder", "https://…")
+                  .value(t?.link_base ?? "")
+                  .on("input", ({ value }) => M.EditedThreshold({ key: "link_base", value })),
+                Hint(
+                  h,
+                  "Makes an alert's link to the bot absolute, e.g. https://lasso.example.com. Empty sends no link.",
+                ),
               ),
             ),
           ),
@@ -595,6 +655,7 @@ export const AlertsSection = Html.component({
             edited && Button(h, { kind: "quiet", label: "Revert" }).on("click", M.ClickedRevert()),
           ),
         ),
+      more("Recent alerts", recent),
     )
 
     const draft = model.draft
@@ -668,12 +729,17 @@ export const AlertsSection = Html.component({
             )
         : false
 
-    const channels = Panel(
+    const failing = data.channels.filter((c) => c.enabled && c.last_error).length
+    const channels = Setting(
       h,
       {
-        title: "Channels",
+        ...toChannels,
+        summary:
+          data.channels.length === 0
+            ? "None"
+            : `${count(data.channels.length, "channel")}${failing === 0 ? "" : `, ${failing} failing`}`,
+        warn: failing > 0,
         description: "Secrets go in and never come back out.",
-        hook: "alerts-channels",
       },
       model.tested !== null &&
         h.p.class("text-13 text-ink").attr("role", "status").children(model.tested),
@@ -752,36 +818,6 @@ export const AlertsSection = Html.component({
         ),
     )
 
-    const recent = Panel(
-      h,
-      { title: "Recent alerts", hook: "alerts-deliveries" },
-      data.deliveries.length === 0
-        ? Empty(h, "Nothing sent yet.")
-        : Table(h, {
-            hook: "alert-deliveries",
-            label: "Recent alerts",
-            stack: true,
-            columns: [
-              { label: "When" },
-              { label: "Bot" },
-              { label: "Event" },
-              { label: "Channel" },
-              { label: "Result", wrap: true },
-            ],
-            rows: data.deliveries.slice(0, 20).map((d) => ({
-              key: String(d.id),
-              cells: [
-                new Date(d.at).toLocaleString(),
-                d.bot || "—",
-                d.event,
-                d.channel_name,
-                d.status === "sent"
-                  ? State(h, "running", "Sent")
-                  : State(h, "error", d.error || "Failed"),
-              ],
-            })),
-          }),
-    )
-    return PanelStack(h, defaults, channels, recent)
+    return SettingRows(h, defaults, channels)
   },
 })

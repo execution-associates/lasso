@@ -1,5 +1,5 @@
 // Lasso's own settings, kept in the database: the source of truth for every
-// setting that is a choice about this lasso. Settings › Server changes them;
+// setting that is a choice about this lasso. Settings changes them;
 // a secret among them is kept in the `secrets` table (secrets.ts) and never
 // served. What tells one running process where to listen and which state to
 // open (the port, the bots' listener, LASSO_STATE_DIR, the dev and test knobs)

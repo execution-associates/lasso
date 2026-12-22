@@ -4,15 +4,15 @@ export const shareErrors = {
   local: "Open lasso locally to manage Cloudflare accounts and hosts.",
   invalid: "Lasso couldn’t read this request. Refresh and try again.",
   cloudflare:
-    "Cloudflare refused the request. Check the token and its permissions in Settings › Cloudflare.",
+    "Cloudflare refused the request. Check the token and its permissions in Settings › Connections › Cloudflare.",
   permissions:
-    "The token lacks permissions. Check permissions in Settings › Cloudflare and grant the missing ones.",
+    "The token lacks permissions. Check permissions in Settings › Connections › Cloudflare and grant the missing ones.",
   dns: "A DNS record already uses this host. Choose another hostname.",
   worker: "Another Worker uses this host. Choose a different subdomain.",
   foreign: "This Worker belongs to another installation. Choose another host.",
   unverified: "Lasso could not verify this Worker. Check its ownership before trying again.",
   sender:
-    "This host can’t send invitations. Enable Email Sending and check the host in Settings › Cloudflare.",
+    "This host can’t send invitations. Enable Email Sending and check the host in Settings › Connections › Cloudflare.",
   inUse: "Unshare this account’s Pages and Docs before removing it.",
   offline: "Lasso didn’t answer. Check your connection and try again.",
   copy: "The link couldn’t be copied. Select it and copy it manually.",
@@ -20,7 +20,7 @@ export const shareErrors = {
   changed: "Sharing changed. Review the current settings.",
   email: "Enter an email address.",
   noAccounts: "This token sees no accounts. Grant Account Settings Read.",
-  edge: "The sharing Worker refused the request. Check the host in Settings › Cloudflare and try again.",
+  edge: "The sharing Worker refused the request. Check the host in Settings › Connections › Cloudflare and try again.",
   open: "Open the Page first.",
   address: "Address Pages cannot be shared. Open an HTML file or folder.",
   source: "The Page source changed. Unshare it before choosing a different source.",
@@ -31,7 +31,7 @@ export const shareErrors = {
   owner: "Only Pages opened by an agent can be shared. Ask the agent to open this Page.",
   options: "Check the sharing options.",
   person: "Enter a valid email and choose view or edit.",
-  host: "Set up a host in Settings › Cloudflare.",
+  host: "Set up a host in Settings › Connections › Cloudflare.",
   subdomain: "Choose a valid subdomain.",
   existing: "Choose an existing host. Set up a subdomain from local lasso.",
   move: "Unshare before changing hosts.",
@@ -63,7 +63,7 @@ export const shareErrors = {
   label: "Choose an account and enter a label.",
   doc: "Choose an existing Doc.",
   workerOutdated:
-    "The sharing Worker can’t serve Docs and lasso couldn’t update it. Select Update Worker in Settings › Cloudflare, then share again.",
+    "The sharing Worker can’t serve Docs and lasso couldn’t update it. Select Update Worker in Settings › Connections › Cloudflare, then share again.",
   docsReadOnly:
     "Docs are read-only on this server. Change a Doc’s sharing on the lasso that runs your Docs.",
   page: "Choose a Page.",

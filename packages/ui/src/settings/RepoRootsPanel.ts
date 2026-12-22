@@ -5,9 +5,9 @@ import { loadProjectRoots, setProjectRoots } from "../client.ts"
 import { areaClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Panel } from "../ui/Panel.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { ErrorLine } from "./parts.ts"
+import { count, OpenRow, Setting, unread } from "./Setting.ts"
 
 export const RepoRootsPanelMessage = UiSchema.TaggedEnum({
   SucceededLoadRoots: { roots: Schema.Array(Schema.String) },
@@ -47,12 +47,12 @@ const linesOf = (text: string) =>
     .filter((one) => one !== "")
 
 /**
- * Settings › Agents › Git repos directories: where the new-agent dialog looks
+ * Settings › Agents › Repo folders: where the new-agent dialog looks
  * for repositories, one folder a line, saved when the field is left.
  */
 export const RepoRootsPanel = Html.component({
   name: "RepoRootsPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   model: Schema.Struct({
     /** As typed: one a line; null until read. */
     roots: Schema.NullOr(Schema.String),
@@ -84,9 +84,16 @@ export const RepoRootsPanel = Html.component({
     FailedRoots: ($, { reason }) => $.evolve({ rootsError: reason }),
   },
   view: (h, model) =>
-    Panel(
+    Setting(
       h,
       {
+        section: "agents",
+        row: "repos",
+        open: h.props.open,
+        summary:
+          model.roots === null
+            ? unread(model.rootsError)
+            : count(linesOf(model.roots).length, "folder"),
         title: "Git repos directories",
         hook: "repo-roots",
         description:

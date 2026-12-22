@@ -17,7 +17,7 @@ const config = {
   args: S.optionalKey(S.Array(S.String)),
   /** Plain environment for a stdio server. Secrets go in secrets, never here. */
   env: S.optionalKey(S.Record(S.String, S.String)),
-  /** Names in Settings › Secrets, each handed to a stdio server as the variable of that name. */
+  /** Names in Settings › Connections › Secrets, each handed to a stdio server as the variable of that name. */
   secrets: S.optionalKey(S.Array(S.String)),
   cwd: S.optionalKey(S.String),
   /** A machine herdr-core reaches (list_hosts) to run a stdio server on; absent runs it here. */

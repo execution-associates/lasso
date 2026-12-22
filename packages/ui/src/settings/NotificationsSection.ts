@@ -16,7 +16,7 @@ import { remember, remembered } from "../storage.ts"
 import { Button } from "../ui/Button.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
-import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
+import { Intro } from "../ui/Panel.ts"
 import {
   addDevice,
   loadPush,
@@ -28,6 +28,7 @@ import {
 } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Empty, ErrorLine, State } from "./parts.ts"
+import { count, OpenRow, Setting, unread } from "./Setting.ts"
 
 export const NotificationsSectionMessage = UiSchema.TaggedEnum({
   SucceededLoadPush: { push: PushState, here: Schema.NullOr(Schema.String) },
@@ -224,6 +225,7 @@ export const TurnOnPush = Command.make(
 )
 
 const NotificationsSectionProps = Schema.Struct({
+  open: OpenRow,
   /** The clock "added …" reads. */
   now: Schema.Number,
 })
@@ -383,7 +385,17 @@ export const NotificationsSection = Html.component({
     const push =
       model.push ??
       ((model.desktop ?? null) !== null && model.absent ? { key: false, devices: [] } : null)
+    const devicesOn = (push?.devices.length ?? 0) + ((model.desktop ?? null) === null ? 0 : 1)
     const panel = {
+      section: "notifications" as const,
+      row: "devices",
+      open: h.props.open,
+      summary:
+        push !== null
+          ? count(devicesOn, "device")
+          : model.absent
+            ? "Not available"
+            : unread(model.error),
       title: "Devices",
       description: "What interrupts each device. Now shows everything either way.",
       actions:
@@ -399,16 +411,13 @@ export const NotificationsSection = Html.component({
     }
     const error = model.error !== null && ErrorLine(h, model.error)
     if (push === null) {
-      return PanelStack(
+      return Setting(
         h,
-        Panel(
-          h,
-          panel,
-          error,
-          model.absent
-            ? Empty(h, "Not available yet: this lasso does not send Web Push.", true)
-            : model.error === null && Skeleton(h, { label: "Loading the devices…", rows: 2 }),
-        ),
+        panel,
+        error,
+        model.absent
+          ? Empty(h, "Not available yet: this lasso does not send Web Push.", true)
+          : model.error === null && Skeleton(h, { label: "Loading the devices…", rows: 2 }),
       )
     }
     const desktop = model.desktop ?? null
@@ -488,140 +497,131 @@ export const NotificationsSection = Html.component({
           ),
       )
     const head = "font-mono text-11 font-normal tracking-label text-muted"
-    return PanelStack(
+    return Setting(
       h,
-      Panel(
-        h,
-        panel,
-        error,
-        devices.length === 0
-          ? Empty(
-              h,
-              "No devices yet. Turn it on here, or open lasso on a phone and allow notifications.",
-            )
-          : h.div
-              .class(
-                "notif-grid-wrap table-wrap max-w-full overflow-x-auto @max-dialog/panel:hidden",
-              )
-              .children(
-                h.table
-                  .class("table notif-grid w-full table-fixed border-collapse text-13")
-                  .children(
-                    h.thead.children(
-                      h.tr.class("border-b border-line").children(
-                        h.th
-                          .attr("scope", "col")
-                          .class(head, "pb-2 pr-3 text-left align-bottom")
-                          .children("Kind"),
-                        devices.map((device) =>
-                          h.th
-                            .key(device.id)
-                            .attr("scope", "col")
-                            .class(
-                              "notif-device w-device px-3 pb-2 align-bottom font-normal last:pr-0",
-                            )
-                            .attr("title", name(device))
-                            .children(
-                              h.div
-                                .class("flex min-w-0 flex-col items-center gap-1")
-                                .children(
-                                  h.span
-                                    .class(
-                                      "notif-device-name w-full truncate-1 text-13 font-medium text-strong",
-                                    )
-                                    .children(name(device)),
-                                  h.span
-                                    .class(
-                                      "notif-device-meta w-full truncate-1 text-12",
-                                      metaClass(device),
-                                    )
-                                    .children(meta(device, blocked)),
-                                  actions(device, true),
-                                ),
-                            ),
-                        ),
-                      ),
-                    ),
-                    h.tbody.class("divide-y divide-line").children(
-                      notifyKinds.map((kind) =>
-                        h.tr.key(kind.id).children(
-                          h.th
-                            .attr("scope", "row")
-                            .class("notif-kind py-3 pr-3 text-left align-top font-normal")
-                            .children(
-                              h.div
-                                .class("flex flex-col gap-2")
-                                .children(kindText(kind), preview(kind)),
-                            ),
-                          devices.map((device) =>
-                            h.td
-                              .key(device.id)
-                              .class("notif-cell px-3 py-3 text-center align-top last:pr-0")
-                              .children(kindSwitch(device, kind)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ),
-        // In a narrow panel: a section per device.
-        h.div.class("notif-phone hidden flex-col gap-6 @max-dialog/panel:flex").children(
-          devices.map((device) =>
-            h.section
-              .key(device.id)
-              .class("notif-phone-device flex min-w-0 flex-col gap-2")
-              .attr("aria-label", name(device))
-              .children(
-                h.div
-                  .class("notif-phone-head flex min-w-0 flex-col gap-1")
-                  .children(
-                    h.h3
-                      .class("notif-device-name truncate-1 text-14 font-medium text-strong")
-                      .children(name(device)),
-                    h.span
-                      .class("notif-device-meta truncate-1 text-12", metaClass(device))
-                      .children(meta(device, blocked)),
-                    actions(device, false),
-                  ),
-                h.ul
-                  .class("plain-list flex flex-col divide-y divide-line border-t border-line")
-                  .children(
-                    notifyKinds.map((kind) =>
-                      h.li
-                        .key(kind.id)
-                        .class("notif-phone-kind flex flex-col gap-2 py-3")
+      panel,
+      error,
+      devices.length === 0
+        ? Empty(
+            h,
+            "No devices yet. Turn it on here, or open lasso on a phone and allow notifications.",
+          )
+        : h.div
+            .class("notif-grid-wrap table-wrap max-w-full overflow-x-auto @max-dialog/panel:hidden")
+            .children(
+              h.table.class("table notif-grid w-full table-fixed border-collapse text-13").children(
+                h.thead.children(
+                  h.tr.class("border-b border-line").children(
+                    h.th
+                      .attr("scope", "col")
+                      .class(head, "pb-2 pr-3 text-left align-bottom")
+                      .children("Kind"),
+                    devices.map((device) =>
+                      h.th
+                        .key(device.id)
+                        .attr("scope", "col")
+                        .class("notif-device w-device px-3 pb-2 align-bottom font-normal last:pr-0")
+                        .attr("title", name(device))
                         .children(
                           h.div
-                            .class("notif-phone-label flex items-center gap-3")
+                            .class("flex min-w-0 flex-col items-center gap-1")
                             .children(
-                              h.span.class("min-w-0 flex-1").children(kindText(kind)),
-                              kindSwitch(device, kind),
+                              h.span
+                                .class(
+                                  "notif-device-name w-full truncate-1 text-13 font-medium text-strong",
+                                )
+                                .children(name(device)),
+                              h.span
+                                .class(
+                                  "notif-device-meta w-full truncate-1 text-12",
+                                  metaClass(device),
+                                )
+                                .children(meta(device, blocked)),
+                              actions(device, true),
                             ),
-                          preview(kind),
                         ),
                     ),
                   ),
-              ),
-          ),
-        ),
-        h.div
-          .class("border-t border-line pt-3")
-          .children(
-            Form(
-              h,
-              FormRow(
-                h,
-                { label: "Push key" },
-                State(
-                  h,
-                  push.key ? "running" : "error",
-                  push.key ? "this lasso's key is set; it never changes" : "missing",
+                ),
+                h.tbody.class("divide-y divide-line").children(
+                  notifyKinds.map((kind) =>
+                    h.tr.key(kind.id).children(
+                      h.th
+                        .attr("scope", "row")
+                        .class("notif-kind py-3 pr-3 text-left align-top font-normal")
+                        .children(
+                          h.div
+                            .class("flex flex-col gap-2")
+                            .children(kindText(kind), preview(kind)),
+                        ),
+                      devices.map((device) =>
+                        h.td
+                          .key(device.id)
+                          .class("notif-cell px-3 py-3 text-center align-top last:pr-0")
+                          .children(kindSwitch(device, kind)),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        Intro(h, "A client's device gets push only for their bot, and is not listed here."),
+      // In a narrow panel: a section per device.
+      h.div.class("notif-phone hidden flex-col gap-6 @max-dialog/panel:flex").children(
+        devices.map((device) =>
+          h.section
+            .key(device.id)
+            .class("notif-phone-device flex min-w-0 flex-col gap-2")
+            .attr("aria-label", name(device))
+            .children(
+              h.div
+                .class("notif-phone-head flex min-w-0 flex-col gap-1")
+                .children(
+                  h.h3
+                    .class("notif-device-name truncate-1 text-14 font-medium text-strong")
+                    .children(name(device)),
+                  h.span
+                    .class("notif-device-meta truncate-1 text-12", metaClass(device))
+                    .children(meta(device, blocked)),
+                  actions(device, false),
+                ),
+              h.ul
+                .class("plain-list flex flex-col divide-y divide-line border-t border-line")
+                .children(
+                  notifyKinds.map((kind) =>
+                    h.li
+                      .key(kind.id)
+                      .class("notif-phone-kind flex flex-col gap-2 py-3")
+                      .children(
+                        h.div
+                          .class("notif-phone-label flex items-center gap-3")
+                          .children(
+                            h.span.class("min-w-0 flex-1").children(kindText(kind)),
+                            kindSwitch(device, kind),
+                          ),
+                        preview(kind),
+                      ),
+                  ),
+                ),
+            ),
+        ),
       ),
+      h.div
+        .class("border-t border-line pt-3")
+        .children(
+          Form(
+            h,
+            FormRow(
+              h,
+              { label: "Push key" },
+              State(
+                h,
+                push.key ? "running" : "error",
+                push.key ? "this lasso's key is set; it never changes" : "missing",
+              ),
+            ),
+          ),
+        ),
+      Intro(h, "A client's device gets push only for their bot, and is not listed here."),
     )
   },
 })

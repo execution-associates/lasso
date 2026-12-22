@@ -1,4 +1,4 @@
-// Settings › Server (server-settings.ts) as actions. The Access settings decide
+// Lasso's own settings (server-settings.ts) as actions. The Access settings decide
 // who reaches lasso, so they have an action of their own, which main.ts serves
 // only on the local listener and never offers as a tool behind Access: a
 // person who reaches lasso through Access cannot widen who else does.
@@ -103,7 +103,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: "get_server_settings",
       description:
-        "Lasso's own settings (Settings › Server), kept in lasso's database: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/lasso.env.",
+        "Lasso's own settings (Settings), kept in lasso's database: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/lasso.env.",
       method: "GET",
       path: "server-settings",
       run: () => deps.view(),

@@ -34,7 +34,7 @@ import { pageMotion } from "../shell/navigation.ts"
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
 const appearance = Effect.gen(function* () {
-  const s = yield* HtmlScene.make(App, { route: settingsRoute("appearance"), now: 0 })
+  const s = yield* HtmlScene.make(App, { route: settingsRoute("appearance", "themes"), now: 0 })
   s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
     .resolve(LoadAsks, AppMessage.LostAsks({ absent: true }))
     .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
@@ -55,7 +55,7 @@ const appearance = Effect.gen(function* () {
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
   s.expectMount(AnswerPastes({}))
   s.expectMount(EdgeBack())
-  s.expectMount(pageMotion(settingsRoute("appearance")))
+  s.expectMount(pageMotion(settingsRoute("appearance", "themes")))
   return s
 })
 

@@ -143,7 +143,7 @@ export function agentSecretActions(
     action({
       name: "list_secrets",
       description:
-        "The secrets lasso keeps (Settings › Secrets): each one's name, note, where its value comes from (onePassword: a 1Password reference, shown as written; linked: served from a vault lasso links, kept in step with it; else kept in lasso), the host the tap sends it to as a header (send), the jobs that read it (usedBy), when lasso last served it, to whom (readBy) and how often. Never a value. To use one: `lasso secret exec NAME -- command` runs a command with it in its environment (its value reaches the command, not your model); a secret with send reaches its host on its own; read_secret reads one. Every value is masked as ⟨secret NAME⟩ in what you send your model. With many kept, search_secrets finds the one you need.",
+        "The secrets lasso keeps (Settings › Connections › Secrets): each one's name, note, where its value comes from (onePassword: a 1Password reference, shown as written; linked: served from a vault lasso links, kept in step with it; else kept in lasso), the host the tap sends it to as a header (send), the jobs that read it (usedBy), when lasso last served it, to whom (readBy) and how often. Never a value. To use one: `lasso secret exec NAME -- command` runs a command with it in its environment (its value reaches the command, not your model); a secret with send reaches its host on its own; read_secret reads one. Every value is masked as ⟨secret NAME⟩ in what you send your model. With many kept, search_secrets finds the one you need.",
       method: "GET",
       path: secretsPath,
       run: answer,
@@ -242,7 +242,7 @@ export function agentSecretActions(
     action({
       name: "read_login",
       description:
-        "A website login from a vault lasso links (Settings › Secrets › Linked vaults): its username and urls, and with reveal: true its password; with otp: true the current one-time code and the seconds it stays good (lasso computes it from the login's seed: no call to the vault). login: its id, or words of its title or url (search_secrets finds one; several matching is refused, naming them). The password is masked as ⟨secret login:TITLE⟩ unless reveal, logged as read by you, and from then on masked by the tap in what sessions send their models. A login acts as the person: signing in to post, send, pay or change settings needs their go-ahead.",
+        "A website login from a vault lasso links (Settings › Connections › Linked vaults): its username and urls, and with reveal: true its password; with otp: true the current one-time code and the seconds it stays good (lasso computes it from the login's seed: no call to the vault). login: its id, or words of its title or url (search_secrets finds one; several matching is refused, naming them). The password is masked as ⟨secret login:TITLE⟩ unless reveal, logged as read by you, and from then on masked by the tap in what sessions send their models. A login acts as the person: signing in to post, send, pay or change settings needs their go-ahead.",
       method: "POST",
       path: "secrets/login",
       input: S.Struct({
@@ -288,7 +288,7 @@ export function agentSecretActions(
     action({
       name: "list_secret_links",
       description:
-        "The vaults lasso links (Settings › Secrets › Linked vaults), each with its provider, vault, item (when one item only), mode (keys: every field a secret named for its label; logins: website logins for read_login), when it last synced, why it could not, how many items and how many secrets or logins it serves; and the providers lasso can link to.",
+        "The vaults lasso links (Settings › Connections › Linked vaults), each with its provider, vault, item (when one item only), mode (keys: every field a secret named for its label; logins: website logins for read_login), when it last synced, why it could not, how many items and how many secrets or logins it serves; and the providers lasso can link to.",
       method: "GET",
       path: "secrets/links",
       run: async () => {

@@ -387,6 +387,8 @@ export type AccessListenerStatus = typeof AccessListenerStatus.Type
 export const ServerSettings = Schema.Struct({
   settings: Schema.Array(ServerSetting),
   accessListener: Schema.optionalKey(AccessListenerStatus),
+  /** Read on this machine's own listener: elsewhere who reaches lasso cannot change. */
+  local: Schema.optionalKey(Schema.Boolean),
   process: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
 })
 export type ServerSettings = typeof ServerSettings.Type

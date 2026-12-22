@@ -5,7 +5,9 @@ import { Effect, Stream, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
-import { Panel, PanelStack } from "../ui/Panel.ts"
+import { SettingsSectionEvents } from "./events.ts"
+import { ServerPanel } from "./ServerPanel.ts"
+import { count, OpenRow, Setting, SettingRows, unread } from "./Setting.ts"
 const S = Schema.String,
   strings = Schema.Array(S)
 const Accounts = Schema.Array(Schema.Struct({ id: S, label: S, access: Schema.Boolean }))
@@ -39,6 +41,7 @@ export const CloudflareMessage = UiSchema.TaggedEnum({
   Checked: { id: S, report: Report },
   Failed: { error: S },
   Edit: { field: S, value: S },
+  Noticed: { text: S },
   Submit: { action: S, id: Schema.optionalKey(S), host: Schema.optionalKey(S) },
 })
 const M = CloudflareMessage
@@ -112,8 +115,9 @@ const empty = { id: "", label: "", token: "", host: "" }
 export const CloudflarePanel = Html.component({
   name: "CloudflarePanel",
   restore: false,
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: OpenRow }),
   message: M,
+  events: SettingsSectionEvents,
   model: Schema.Struct({
     all: All,
     accounts: Accounts,
@@ -185,6 +189,9 @@ export const CloudflarePanel = Html.component({
             ? { label: $.model.choices.find((a) => a.id === value)?.name ?? "" }
             : {}),
       }),
+    // Lasso's own Cloudflare token was saved: the Access account may have changed with it.
+    Noticed: ($, { text }) =>
+      $.run(Run.make({ ...empty, action: "load" })).emit(SettingsSectionEvents.Noticed({ text })),
     Submit: ($, { action, id, host }) => {
       if ($.model.busy) return $.model
       const share =
@@ -204,11 +211,23 @@ export const CloudflarePanel = Html.component({
     },
   },
   view: (h, m) =>
-    PanelStack(
+    SettingRows(
       h,
-      Panel(
+      Setting(
         h,
-        { title: "Cloudflare", description: "Accounts for Access and sharing." },
+        {
+          section: "connections",
+          row: "cloudflare",
+          open: h.props.open,
+          summary:
+            m.local === null
+              ? unread(m.error || null)
+              : m.accounts.length === 0
+                ? "Not set up"
+                : `${count(m.accounts.length, "account")}${m.hosts.length === 0 ? "" : ", sharing ready"}`,
+          title: "Cloudflare",
+          description: "Accounts for Access and sharing.",
+        },
         m.error &&
           h.p.class("text-13 text-bad").attr("role", "alert").children(shareErrorText(m.error)),
         ...m.warnings.map((warning) =>
@@ -316,10 +335,26 @@ export const CloudflarePanel = Html.component({
                 }).disabled(!!m.busy || !m.token.trim()),
               ),
             ),
+        h.div.class("flex flex-col gap-3 border-t border-line pt-3").children(
+          h.h3.class("text-13 font-medium text-strong").children("For bots' own Access apps"),
+          ServerPanel(h, {
+            props: { parts: ["cloudflare"] },
+            onEmit: { Noticed: ({ text }) => M.Noticed({ text }), Changed: () => undefined },
+          }),
+        ),
       ),
-      Panel(
+      Setting(
         h,
         {
+          section: "connections",
+          row: "shares",
+          open: h.props.open,
+          summary:
+            m.local === null
+              ? unread(m.error || null)
+              : m.all.length === 0
+                ? "None"
+                : `${m.all.length} shared`,
           title: "Shared Pages and Docs",
           actions: [
             Button(h, { kind: "quiet", label: "Refresh", pending: m.busy === "load" })

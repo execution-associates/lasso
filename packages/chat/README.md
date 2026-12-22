@@ -16,7 +16,7 @@ architecture and the rules its code keeps.
   as lasso's administrator, through `app.person(req, auth, path)`. The
   administrator is one chat person: recorded as `lasso_admin_person` in
   `chat_settings`, found as the one person who owns bots (or named by
-  Settings › Server's Administrator in chat, `LASSO_ADMIN_PERSON`, when several do), else made. Lasso calls in on a device
+  Settings › Agents › Advanced's Administrator in chat, `LASSO_ADMIN_PERSON`, when several do), else made. Lasso calls in on a device
   of theirs labelled `lasso` (`lasso_admin_device`), whose token nobody holds.
 - What a bot reaches with its own token (`/bot/v1`, `/hooks/bots/<bot>`, and `/mcp` when the bearer is a bot token) is served on
   lasso's local listener and on its bots listener (`LASSO_LISTEN_BOTS`), the

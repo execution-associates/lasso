@@ -7,12 +7,13 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
 import { Skeleton } from "../ui/Loading.ts"
-import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, ErrorLine } from "./parts.ts"
+import { poolOf } from "./pool.ts"
+import { count, OpenRow, Setting } from "./Setting.ts"
 
 const Slot = Schema.Literals(["name", "baseUrl", "key", "models"])
 
@@ -177,6 +178,7 @@ const sourceOf = (provider: Provider): string =>
 export const ProvidersPanel = Html.component({
   name: "ProvidersPanel",
   props: Schema.Struct({
+    open: OpenRow,
     providers: Schema.Array(Provider),
     /** Whether lasso has answered for them yet (absent: it has). */
     loaded: Schema.optionalKey(Schema.Boolean),
@@ -402,9 +404,16 @@ export const ProvidersPanel = Html.component({
           .on("input", ({ value }) => M.Edited({ slot, value })),
         hint !== undefined && Hint(h, hint),
       )
-    return Panel(
+    return Setting(
       h,
       {
+        section: "models",
+        row: "providers",
+        open: h.props.open,
+        summary:
+          h.props.loaded === false && providers.length === 0
+            ? null
+            : `${count(providers.length, "provider")}, ${count(poolOf(providers).length, "model")} on`,
         title: "Providers",
         hook: "providers",
         description:
