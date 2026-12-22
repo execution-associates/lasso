@@ -228,6 +228,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   reorder_pins: "admin",
   archive_agent: "admin",
   resume_agent: "admin",
+  restart_agent: "admin",
   read_archived_transcript: "admin",
   read_transcript: "admin",
   get_remote_control: "admin",

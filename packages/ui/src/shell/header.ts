@@ -9,6 +9,8 @@ import type { AppModel } from "../model.ts"
 /** An agent header's actions in its menu, in the menu's order. */
 export const agentOverflow = (model: AppModel, terminal: Terminal): ReadonlyArray<string> => [
   ...(typeof model.remote[terminal.address] === "string" ? ["remote"] : []),
+  // Restart: the same conversation, in a new terminal.
+  ...(archivable(terminal) && forkable(terminal) ? ["restart"] : []),
   // Archive keeps it to resume (mid-turn, it interrupts the turn first); Delete asks first.
   ...(archivable(terminal) ? ["park"] : []),
   "close",

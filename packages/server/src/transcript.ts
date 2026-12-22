@@ -695,6 +695,18 @@ export class Transcripts {
    * last whole line; `older` reads further back. A page holds at most
    * `pageLines` lines and `pageBytes` of records, the newest kept.
    */
+  /** False only when its transcript file is surely not there: nothing was said yet. */
+  async written(session: Session): Promise<boolean> {
+    const found = await this.exec(session.machine, [
+      "sh",
+      "-c",
+      'case $1 in "~"/*) f=$HOME/${1#??} ;; *) f=$1 ;; esac; test -f "$f" && echo y || echo n',
+      "sh",
+      session.path,
+    ]).catch(() => "")
+    return found.trim() !== "n"
+  }
+
   async tail(session: Session): Promise<TranscriptPage> {
     const at = (line: number) => `${session.id}:${line}`
     const last = await this.readLast(session, pageLines).catch(() => undefined)

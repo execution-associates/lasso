@@ -597,6 +597,18 @@ export const ResumeAgent = Command.make(
     }),
 )
 
+export const RestartAgent = Command.make(
+  "app/RestartAgent",
+  { args: { address: Schema.String, title: Schema.String, open: Schema.Boolean } },
+  ({ address, title, open }) =>
+    Effect.promise(async () => {
+      const read = await client.restartAgent(address)
+      return read.ok
+        ? AppMessage.Started({ address: read.value, title, open })
+        : message(`Could not restart ${title}: ${read.reason}`, true)
+    }),
+)
+
 export const ForgetParked = Command.make(
   "app/ForgetParked",
   { args: { id: Schema.Number, title: Schema.String } },

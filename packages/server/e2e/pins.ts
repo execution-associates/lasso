@@ -141,4 +141,26 @@ export async function run(s: System) {
   expect(await listed(survey.address)).toMatchObject({ parent: null })
   await page.waitForFunction(() => !document.querySelector(".row-grandchild"))
   assert.deepEqual(await rows("Bots"), ["ada", "dee"])
+
+  // Restart from the row's menu: the same conversation and flags in a new
+  // terminal, with its pin and the agent under it.
+  await s.tool("move_agent", { agent: samples.address, parent: survey.address })
+  await s.tool("pin_agent", { terminal: survey.address, pinned: true })
+  await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  await chooseMenu(page, 'button[aria-label="More for Reef survey"]', "Restart")
+  const restarted = await s.until(async () => {
+    const all = await s.tool<Array<Listed & { title: string }>>("list_agents", {})
+    return all.find((one) => one.title === "Reef survey" && one.address !== survey.address)
+  }, "the restarted survey")
+  await s.until(
+    async () => (await listed(samples.address))?.parent === restarted.address,
+    "samples under the restarted survey",
+  )
+  expect((await s.api<Pins>("pins")).pins).toContain(restarted.address)
+  expect(await listed(survey.address)).toBeUndefined()
+  await s.tool("send_agent", { agent: restarted.address, message: "Continue" })
+  await s.until(async () => {
+    const { text } = await s.tool<{ text: string }>("read_agent", { agent: restarted.address })
+    return text.includes("Remembered Chart the reef.")
+  }, "its conversation resumed")
 }

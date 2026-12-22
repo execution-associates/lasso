@@ -49,6 +49,13 @@ export class Pins {
     })
   }
 
+  /** Hands a pin on to another key, in the same place. */
+  replace(from: string, to: string): Promise<ReadonlyArray<string>> {
+    return this.db.tx(async () =>
+      this.write((await this.all()).map((one) => (one === from ? to : one))),
+    )
+  }
+
   /**
    * Puts the pins in a new order: the keys given first, in that order, then
    * every pin they leave out (one made meanwhile) in the order it had. A key
