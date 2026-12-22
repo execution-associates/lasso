@@ -117,7 +117,14 @@ import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
 import type { SessionMod } from "./session-mod.ts"
 import { modArgs } from "./modplugin.ts"
-import { archiveLabel, argsFromLabels, argsLabel, withArchiveNote } from "./parked.ts"
+import {
+  archiveLabel,
+  argsFromLabels,
+  argsLabel,
+  keptArgs,
+  mcpOffLabel,
+  withArchiveNote,
+} from "./parked.ts"
 import { channelArgs, channelsFromLabels, confirmDevChannels } from "./dev-channels.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { botOfPin, botPin, Pins } from "./pins.ts"
@@ -1286,23 +1293,36 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       .then(() => deps.terminals.transcripts.session(address))
       .catch(() => undefined)
 
+  /** Agents being relaunched: a second one would run the same conversation twice. */
+  const relaunching = new Set<string>()
+  const once = async <A>(address: string, run: () => Promise<A>): Promise<A> => {
+    if (relaunching.has(address)) throw new ActionError("it is already being restarted", 409)
+    relaunching.add(address)
+    try {
+      return await run()
+    } finally {
+      relaunching.delete(address)
+    }
+  }
+
   /** Puts what was under an agent's old terminal under its new one. */
   const adopt = async (kids: ReadonlyArray<Terminal>, address: string) => {
     if (kids.length === 0) return
     // The fleet hears of a new terminal a moment after it starts.
     let host = terminal(address)
-    for (let wait = 0; wait < 40 && !host; wait++) {
+    for (let wait = 0; wait < 200 && !host; wait++) {
       await new Promise((done) => setTimeout(done, 50))
       host = terminal(address)
     }
     for (const kid of kids) {
+      // One that ended meanwhile does not keep the rest from moving.
       await call("terminal.label", {
         terminal: kid.address,
         labels: {
           "lasso.parent": address,
           [parentMsLabel]: host ? String(host.createdMs) : "",
         },
-      })
+      }).catch(() => undefined)
     }
   }
 
@@ -1314,6 +1334,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const relaunch = async (
     found: Terminal,
     session: Awaited<ReturnType<typeof sessionOfAgent>>,
+    /** Run once everything is ready, just before the launch: what fails earlier changes nothing. */
+    beforeRun?: () => Promise<unknown>,
+    /** A session with nothing said has no conversation to name: it starts anew. */
+    fresh = false,
   ): Promise<string> => {
     if (!found.cwd) throw new ActionError("it has no folder to start in")
     const selected = snapshot(gateway, found.address)
@@ -1363,14 +1387,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
         ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
         ...themed,
-        ...(session ? ["--resume", session.id] : ["--continue"]),
+        ...(fresh ? [] : session ? ["--resume", session.id] : ["--continue"]),
         ...handed.claude,
         ...argsFromLabels(labels),
         ...channelArgs(channels.entries, channels.mcpConfig),
       ]
       if (labels[archiveLabel] === "1") withArchiveNote(claude)
+      if (labels[mcpOffLabel]) {
+        const off: unknown = JSON.parse(labels[mcpOffLabel])
+        withClaudeSettings(claude, { disabledMcpjsonServers: off })
+      }
       argv = withGatewayArgs(claude, await gatewayModeFor(deps.store, env, gatewayUrls(machine)))
     }
+    await beforeRun?.()
     const ran = await handed.run({
       argv,
       cwd: found.cwd,
@@ -1919,7 +1948,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
         if (claudeEffort || ompEffort) labels["lasso.effort"] = claudeEffort || ompEffort
         claude.push(...handed.claude)
-        if (extra.length > 0) labels[argsLabel] = JSON.stringify(extra)
+        const keep = keptArgs(extra)
+        if (keep.length > 0) labels[argsLabel] = JSON.stringify(keep)
         Object.assign(env, handed.env)
         if (preset !== "") labels["lasso.preset"] = preset
         if (archive) {
@@ -2015,7 +2045,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels[trustedLabel] = cwd
           if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))
           const off = await botServersOff(cwd)
-          if (off.length > 0) withClaudeSettings(claude, { disabledMcpjsonServers: off })
+          if (off.length > 0) {
+            withClaudeSettings(claude, { disabledMcpjsonServers: off })
+            labels[mcpOffLabel] = JSON.stringify(off)
+          }
           const overlay = sdk ? undefined : await ompOverlay()
           if (overlay) labels[ompOverlayLabels.agent] = overlay
           const argv = sdk
@@ -2812,13 +2845,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("only an agent lasso started can be resumed")
         }
         const session = await sessionOfAgent(found.address)
-        return { address: await relaunch(found, session) }
+        return once(found.address, async () => ({ address: await relaunch(found, session) }))
       },
     }),
     action({
       name: "restart_agent",
       description:
-        "Restart a running agent: its terminal ends (mid-turn, the turn is interrupted first) and the same conversation (--resume, else --continue) starts again in its folder with the same model, effort and flags, in a new terminal. Its pin and the agents and splits under it move to it. Returns the new terminal.",
+        "Restart a running agent: its terminal ends (mid-turn, the turn is interrupted first) and the same conversation (--resume, else --continue) starts again in its folder with the same model, effort and flags, in a new terminal. Its pin and the agents under it move to it (its splits end). Returns the new terminal.",
       method: "POST",
       path: "agents/restart",
       input: S.Struct(agentArg),
@@ -2832,29 +2865,53 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (found.labels["lasso.sdk"] !== undefined) {
           throw new ActionError("an API-credits agent cannot be restarted")
         }
-        // Read before it ends: the terminal is what names its session.
-        const session = await sessionOfAgent(found.address)
-        if (attention(found) === "working") {
-          await call("terminal.interrupt", { terminal: found.address, timeout: 5 }).catch(
-            () => undefined,
+        return once(found.address, async () => {
+          // Read before it ends: the terminal is what names its session.
+          const session = await sessionOfAgent(found.address)
+          const fresh =
+            session !== undefined &&
+            session.kind !== "omp" &&
+            (await deps.terminals.transcripts.written(session)) === false
+          // Its splits end with it; only what lives on moves.
+          const under = fleet().terminals.filter(
+            (one) =>
+              one.live &&
+              !one.parent &&
+              one.labels["lasso.parent"] === found.address &&
+              [undefined, "", String(found.createdMs)].includes(one.labels[parentMsLabel]),
           )
-        }
-        const under = fleet().terminals.filter(
-          (one) =>
-            one.live &&
-            one.labels["lasso.parent"] === found.address &&
-            [undefined, "", String(found.createdMs)].includes(one.labels[parentMsLabel]),
-        )
-        const pinned = await pins.all()
-        // A launch that fails leaves it finished, to be resumed.
-        await call("terminal.kill", { terminal: found.address })
-        const address = await relaunch(found, session)
-        if (address !== found.address) {
-          await deps.asks?.withdrawTerminal(found.address)
-          if (pinned.includes(found.address)) await pins.replace(found.address, address)
-        }
-        await adopt(under, address)
-        return { address }
+          const pinned = await pins.all()
+          const queue = deps.terminals.queue
+          let queued: Awaited<ReturnType<NonNullable<typeof queue>["take"]>> = []
+          let address: string
+          try {
+            address = await relaunch(
+              found,
+              session,
+              async () => {
+                // Taken first, so none is typed into the one that ends.
+                queued = (await queue?.take(found.address)) ?? []
+                if (attention(found) === "working") {
+                  await call("terminal.interrupt", { terminal: found.address, timeout: 5 }).catch(
+                    () => undefined,
+                  )
+                }
+                await call("terminal.kill", { terminal: found.address })
+              },
+              fresh,
+            )
+          } catch (error) {
+            await queue?.restore(found.address, queued)
+            throw error
+          }
+          if (address !== found.address) {
+            await deps.asks?.withdrawTerminal(found.address)
+            if (pinned.includes(found.address)) await pins.replace(found.address, address)
+          }
+          await adopt(under, address)
+          await queue?.restore(address, queued)
+          return { address }
+        })
       },
     }),
     action({

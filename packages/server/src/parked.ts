@@ -14,6 +14,27 @@ export const archiveLabel = "lasso.archive-when-finished"
 /** The label keeping the extra CLI flags an agent was started with, so it starts with them again. */
 export const argsLabel = "lasso.args"
 
+/** The label keeping which MCP servers are off for it (a fork in its bot's folder). */
+export const mcpOffLabel = "lasso.mcp-off"
+
+/**
+ * Extra flags without those that name a session: each launch names its own,
+ * and a kept one would override it or be refused beside it.
+ */
+export const keptArgs = (args: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const kept: Array<string> = []
+  for (let at = 0; at < args.length; at++) {
+    const [flag] = args[at]!.split("=", 1)
+    if (["-c", "--continue", "--fork-session"].includes(flag!)) continue
+    if (["-r", "--resume", "--session-id"].includes(flag!)) {
+      if (!args[at]!.includes("=") && args[at + 1]?.startsWith("-") === false) at++
+      continue
+    }
+    kept.push(args[at]!)
+  }
+  return kept
+}
+
 export const argsFromLabels = (labels: Record<string, string>): ReadonlyArray<string> => {
   try {
     const parsed: unknown = JSON.parse(labels[argsLabel] ?? "[]")
@@ -181,7 +202,8 @@ export class ParkedAgents {
     const resume = omp ? row.transcript : row.session
     const argv = [omp ? "omp" : "claude", ...(resume ? ["--resume", resume] : ["--continue"])]
     if (parked.labels[archiveLabel] === "1") withArchiveNote(argv)
-    argv.push(...argsFromLabels(parked.labels))
+    // Before the resume flag, so a flag taking many values ends there, not at the message.
+    argv.splice(1, 0, ...argsFromLabels(parked.labels))
     if (message) argv.push(...(omp ? ["--", message] : [message]))
     const params: Record<string, unknown> = {
       argv,
