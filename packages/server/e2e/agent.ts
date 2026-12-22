@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
 import { mcpHeaders, modernParams, type Parked } from "@lasso/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
@@ -400,6 +400,77 @@ export async function run(s: System) {
   await running("claude")
   await send("Which mod?")
   await shown("Mod --plugin-dir=")
+
+  // open_page refuses what isn't there, a file or a folder, and keeps no tab for it.
+  const sketch = `${s.home}/sketch`
+  const site = `${sketch}/site`
+  const openPage = (path: string) =>
+    s.tool<{ warning?: string }>("open_page", { path, terminal: address })
+  for (const path of [`${sketch}/report.html`, site])
+    await assert.rejects(openPage(path), /no file or folder/)
+  const visible = ".pane-page:not(.hidden)"
+  assert.equal(await page.$(".page-frame"), null)
+  const drawn = (text: string) =>
+    s.until(async () => {
+      const frame = await (await page.$(`${visible} iframe.page-frame`))?.contentFrame()
+      return frame
+        ?.evaluate((needle) => document.body.innerText.includes(needle), text)
+        .catch(() => false)
+    }, `${text} in the page's frame`)
+  await mkdir(site, { recursive: true })
+  await writeFile(`${site}/index.html`, "<h1>Harbor sketch</h1>")
+  assert.equal((await openPage(site)).warning, undefined)
+  await drawn("Harbor sketch")
+  // A rebuild takes the folder away for a moment: the tab comes back by itself,
+  // and opening it meanwhile says nothing is there.
+  await rm(site, { recursive: true })
+  await page.waitForSelector(`${visible} .page-missing`, { visible: true })
+  assert.match((await openPage(site)).warning ?? "", /nothing is at/)
+  await mkdir(site)
+  await writeFile(`${site}/index.html`, "<h1>Harbor rebuilt</h1>")
+  await drawn("Harbor rebuilt")
+
+  // A page's text can be read in a light and a dark lasso, whether or not it
+  // names a color scheme: the frame's pixels hold both dark and light ones.
+  const contrast = async () => {
+    const frame = await page.$(`${visible} iframe.page-frame`)
+    if (!frame) return 0
+    const png = await frame.screenshot({ encoding: "base64" })
+    return page.evaluate(async (data) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+      const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }))
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!
+      context.drawImage(image, 0, 0)
+      const pixels = context.getImageData(0, 0, image.width, image.height).data
+      let low = 255
+      let high = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        const light = (pixels[i]! + pixels[i + 1]! + pixels[i + 2]!) / 3
+        low = Math.min(low, light)
+        high = Math.max(high, light)
+      }
+      return high - low
+    }, png)
+  }
+  const styles = {
+    either: "<style>:root { color-scheme: light dark }</style>",
+    unnamed: "",
+  }
+  for (const [name, style] of Object.entries(styles)) {
+    await writeFile(`${sketch}/${name}.html`, `<!doctype html>${style}<h1>Tide ${name}</h1>`)
+    await openPage(`${sketch}/${name}.html`)
+    for (const scheme of ["dark", "light"]) {
+      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
+      await page.waitForFunction(
+        (one) => document.documentElement.style.colorScheme === one,
+        {},
+        scheme,
+      )
+      await drawn(`Tide ${name}`)
+      await s.until(async () => (await contrast()) > 128, `readable ${name} page in ${scheme}`)
+    }
+  }
+  await page.emulateMediaFeatures([])
 
   await chooseMenu(page, ".header-menu", "Archive")
   const parked = await s.until(async () => {

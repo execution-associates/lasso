@@ -123,7 +123,8 @@ open_page(path: "/abs/path/report.html", title: "Report")
 open_page(path: "preview", title: "Preview")
 ```
 
-A relative path starts at your working folder. The tab checks for changes once a second. Write
+A relative path starts at your working folder. Write the file or folder before you open it:
+`open_page` refuses a path that does not exist. The tab checks for changes once a second. Write
 atomically, as with a spec. Opening the same folder in an existing tab keeps its token. The frame
 reloads if the source or forwarding rules change. Each `open_page` replaces `events`. Omit them
 to stop events. Keep the `p:<id>` for later.

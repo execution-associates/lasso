@@ -118,11 +118,16 @@ export class Files {
     ))
   }
 
-  async isFolder(host: string | null, path: string) {
-    if (host === null) return (await stat(path).catch(() => undefined))?.isDirectory()
-    // A file tab can be kept even while its machine is unreachable.
-    const found = await this.find(host, path, null).catch(() => undefined)
-    return found ? found.kind === "dir" : undefined
+  /** What is at a path, or undefined when its machine can't be asked. */
+  async kind(host: string | null, path: string): Promise<"dir" | "file" | "none" | undefined> {
+    if (host !== null)
+      return (await this.find(host, path, null).catch(() => undefined))?.kind
+    try {
+      return (await stat(path)).isDirectory() ? "dir" : "file"
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      return code === "ENOENT" || code === "ENOTDIR" ? "none" : undefined
+    }
   }
 
   /** A folder's entries, folders first, then by name. */

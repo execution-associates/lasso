@@ -137,6 +137,7 @@ test("an opened page brings back a pane put away, and keeps its other tabs", asy
     "ui_state",
     JSON.stringify({ folded: {}, panes: { "agent-one": { tabs: ["files"], hidden: true } } }),
   )
+  writeFileSync(join(dir, "a.html"), "<h1>a</h1>")
   await open.run({ path: join(dir, "a.html"), terminal: "t1" })
   const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.hidden).toBeUndefined()

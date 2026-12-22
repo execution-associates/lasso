@@ -34,6 +34,9 @@ import { AppMessage } from "../messages.ts"
 
 const POLL_MS = 1000
 
+// Both frames are `scheme-light`: in a dark lasso, a page that chose dark and
+// set no background would otherwise be see-through, white text on the white
+// frame. A scheme that differs from the frame's gets its own opaque canvas.
 const sandbox =
   "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
 
@@ -61,7 +64,7 @@ const PageFrame = Mount.makeStream(
     >(
       Effect.fnUntraced(function* (queue) {
         const frame = document.createElement("iframe")
-        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
+        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper scheme-light"
         frame.setAttribute("sandbox", sandbox)
         frame.setAttribute("referrerpolicy", "no-referrer")
         const missing = document.createElement("p")
@@ -154,7 +157,7 @@ const addressAllow = "local-network-access; local-network; loopback-network"
 /** The frame an address is loaded in: its own origin, allowed to reach a private network. */
 export const addressFrame = (): HTMLIFrameElement => {
   const frame = document.createElement("iframe")
-  frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
+  frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper scheme-light"
   frame.setAttribute("sandbox", addressSandbox)
   frame.setAttribute("allow", addressAllow)
   frame.setAttribute("referrerpolicy", "no-referrer")
