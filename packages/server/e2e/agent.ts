@@ -74,6 +74,17 @@ export async function run(s: System) {
   await send("Report the weather")
   await shown("Echo Report the weather")
 
+  // The link a tool gives is at the public host name, and its path is this agent's page.
+  const publicName = (value: string) =>
+    s.api("server-settings/access", { settings: { LASSO_PUBLIC_HOSTNAME: value } }, "PUT")
+  await publicName("lasso.example.test")
+  const { url } = await s.tool<{ url: string }>("get_agent", { agent: address })
+  assert.equal(url, `https://lasso.example.test/agent/${address}`)
+  await page.goto(`${base}/agents`)
+  await page.goto(base + new URL(url).pathname)
+  await shown("Echo Report the weather")
+  await publicName("")
+
   // A permission prompt in the agent's terminal is an ask in the Inbox.
   async function permit(command: string) {
     await send(`PERMIT: ${command}`)

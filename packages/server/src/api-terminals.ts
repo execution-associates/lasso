@@ -217,7 +217,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "list_terminals",
       description:
-        "List live terminal panes including agents, bots and shells. Each has an exact address (t7 or machine/t7), kind, parent address, working directory and dimensions. Filter by machine or parent to find a split.",
+        "List live terminal panes including agents, bots and shells. Each has an exact address (t7 or machine/t7), kind, parent address, working directory, dimensions and url (the link to its page, when lasso has a public hostname). Filter by machine or parent to find a split.",
       method: "GET",
       path: "terminals",
       input: S.Struct({ machine: optional(S.String), parent: optional(S.String) }),
