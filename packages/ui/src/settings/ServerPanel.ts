@@ -425,7 +425,7 @@ export const ServerPanel = Html.component({
         h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
           h.input
             .id(id)
-            .class(fieldClass("max-w-field min-w-0 flex-1 font-mono"))
+            .class(fieldClass("max-w-field min-w-0 font-mono"))
             .attr("type", one.kind === "secret" ? "password" : "text")
             .attr("spellcheck", "false")
             .attr("autocapitalize", "off")

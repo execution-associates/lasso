@@ -172,7 +172,7 @@ export const CalendarPanel = Html.component({
         h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
           h.input
             .id(h.id(`calendar-${field}`))
-            .class(fieldClass("max-w-field min-w-0 flex-1 font-mono"))
+            .class(fieldClass("max-w-field min-w-0 font-mono"))
             .attr("type", input.type)
             .attr("spellcheck", "false")
             .attr("autocapitalize", "off")

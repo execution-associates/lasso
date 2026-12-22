@@ -284,7 +284,7 @@ export const AgentSecretsPanel = Html.component({
         h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
           h.input
             .id(h.id(`agent-secret-${field}`))
-            .class(fieldClass(`max-w-field min-w-0 flex-1${field === "note" ? "" : " font-mono"}`))
+            .class(fieldClass(`max-w-field min-w-0${field === "note" ? "" : " font-mono"}`))
             .attr("type", options.type ?? "text")
             .attr("spellcheck", "false")
             .attr("autocapitalize", "off")

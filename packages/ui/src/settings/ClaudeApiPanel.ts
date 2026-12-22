@@ -170,9 +170,7 @@ export const ClaudeApiPanel = Html.component({
     ) =>
       h.input
         .id(h.id(`claude-api-${field}`))
-        .class(
-          fieldClass(mono ? "max-w-field min-w-0 flex-1 font-mono" : "max-w-field min-w-0 flex-1"),
-        )
+        .class(fieldClass(mono ? "max-w-field min-w-0 font-mono" : "max-w-field min-w-0"))
         .attr("type", "text")
         .attr("spellcheck", "false")
         .attr("autocomplete", "off")
