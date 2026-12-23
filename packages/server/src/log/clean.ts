@@ -32,15 +32,45 @@ const maskCards = (text: string): string =>
       : found
   })
 
+// JSON inside a text writes a line break as `\n`, which leaves an `n` in front of
+// the next word: it is made a real one while the text is looked through, and
+// put back after. `\u0002` marks where. Some writers escape `<`, `>`, `&` and `'` too.
+// From where a run of them starts, and a short one: a long run costs no more than its length.
+const escapedBreak = /(?<!\\)\\{1,8}[nrt]/g
+const marked = "\n\u0002"
+const plainEscapes = (text: string): string =>
+  text.replace(/\\u00(3c|3e|26|27)/gi, (_found, code: string) =>
+    String.fromCharCode(Number.parseInt(code, 16)),
+  )
+function withBreaks(text: string, clean: (text: string) => string): string {
+  const breaks = text.match(escapedBreak)
+  if (!breaks) return clean(text)
+  let at = 0
+  return clean(text.replaceAll("\u0002", "").replace(escapedBreak, marked)).replaceAll(
+    marked,
+    () => breaks[at++] ?? " ",
+  )
+}
+
 // A code is only looked for beside words that say one is there: a number alone
 // is a number. Every pattern here is linear in the text: what comes in from
 // outside is run through them, and must not be able to hold the process up.
-const codeWords =
-  /\b(?:verification|verify|confirmation|confirm|access|log[- ]?in|sign[- ]?in|security|one[- ]time|2fa|two[- ]factor|passcode|otp|authentication|magic)\b[^\n]{0,24}\b(?:code|pin|link)\b|\bcode\b[^\n]{0,24}\b(?:log[- ]?in|sign[- ]?in|verif)|\b(?:passcode|otp)\b/gi
+// A word ends at an underscore, as in `verification_code`.
+const word = (words: string) => String.raw`(?<![a-z\d])(?:${words})(?![a-z\d])`
+const codeWords = new RegExp(
+  [
+    `${word("verification|log[-_ ]?in|sign[-_ ]?in|security|one[-_ ]time|2fa|two[-_ ]factor|authentication|magic")}[^\\n]{0,24}${word("code|pin|link")}`,
+    `${word("verify|confirmation|confirm|access")}[^\\n]{0,24}${word("code|pin")}`,
+    `${word("code")}[^\\n]{0,24}${word("log[-_ ]?in|sign[-_ ]?in|verify|verification")}`,
+    word("passcode|otp"),
+  ].join("|"),
+  "gi",
+)
 const digits = String.raw`(?:\d{4,8}|\d{3}[- ]\d{3}|\d{4}[- ]\d{4}|[A-Z]{1,3}-\d{4,8})(?![\w-]|[.,]\d)`
-// "Your Uber code: 4829", but not a postal, area, error or discount code.
+const space = String.raw`[\s\u0001\u0002]`
+// "Your Uber code: 4829", also on a line of its own below; never a postal or an error code.
 const codeThen = new RegExp(
-  String.raw`(?<!\b(?:zip|postal|area|error|status|exit|promo|discount|coupon|source|country|sort|product|item|dress|qr|bar)[ -]?)(\b(?:code|pin)\b(?: is|:| is:)? {0,3})${digits}`,
+  String.raw`(\b(?:your|this|use|enter|type)\b[^\n\d]{0,40}(?<!\b(?:zip|postal|area|error|status|response|exit|promo|discount|coupon|source|country|tax|sort|product|item|dress|qr|bar)[ -]?)\b(?:code|pin)\b(?: is)?:?${space}{0,8})${digits}`,
   "gi",
 )
 const thenCode = new RegExp(
@@ -48,12 +78,12 @@ const thenCode = new RegExp(
   "gi",
 )
 const numeric =
-  /(?<![\w$/-])(?:\d{4,8}|\d{3}[- ]\d{3}|\d{4}[- ]\d{4})(?![\w/-]|[.,]\d|\s?(?:%|[ap]m\b|usd\b))/gi
+  /(?<![\w$/-])(?<!\b(?:invoice|order|po|ref|room|flight|case|ticket|number|budget)[ ]?#?)(?:\d{4,8}|\d{3}[- ]\d{3}|\d{4}[- ]\d{4})(?![\w/-]|[.,]\d|\s?(?:%|[ap]m\b|usd\b))/gi
 const mixed = /(?<![\w/.@-])(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,12}(?![\w/@-])/g
 const prefixed = /\b[A-Z]{1,3}-\d{4,8}\b/g
 const link = /\bhttps?:\/\/[^\s<>()[\]"']+/g
-const before = 200
-const after = 600
+const before = 120
+const after = 300
 
 const maskCodesIn = (text: string): string =>
   text
@@ -105,10 +135,10 @@ export function cleanText(
   masks: ReadonlyArray<Mask>,
 ): { text: string; masked: boolean; cut: boolean } {
   // Postgres keeps no NUL in text. Secrets go before the cut: none is left in half.
-  const whole = text.replaceAll("\0", "")
+  const whole = plainEscapes(text.replaceAll("\0", ""))
   const safe = maskText(whole, masks)
   const kept = cutAt(safe, textCap)
-  const clean = maskCodes(maskCards(kept))
+  const clean = withBreaks(kept, (one) => maskCodes(maskCards(one)))
   return { text: clean, masked: safe !== whole || clean !== kept, cut: kept !== safe }
 }
 
@@ -116,8 +146,9 @@ export function cleanText(
 const between = "\n\u0001\n"
 
 /**
- * A structure as it may be kept: its strings cleaned together, since what
- * says a code is there ("Your code") and the code are often in two fields.
+ * A structure as it may be kept: its names, strings and numbers cleaned
+ * together, since what says a code is there and the code are often in two
+ * fields, or in a field's name and its value.
  * Undefined when it is too big to keep.
  */
 export function cleanData(
@@ -135,9 +166,18 @@ export function cleanData(
       .replace(/\p{Surrogate}/gu, "\ufffd")
   const gather = (value: unknown): unknown => {
     if (typeof value === "string") return strings.push(text(value)) - 1
+    if (typeof value === "number") return strings.push(String(value)) - 1
     if (Array.isArray(value)) return value.map(gather)
     if (typeof value === "object" && value !== null)
-      return Object.entries(value).map(([key, one]) => [maskText(text(key), masks), gather(one)])
+      return Object.entries(value).map(([key, one]) => {
+        // Read as words, for what it says of its value; the name itself is kept.
+        strings.push(
+          text(key)
+            .replace(/([a-z])([A-Z])/g, "$1 $2")
+            .replaceAll("_", " "),
+        )
+        return [maskText(text(key), masks), gather(one)]
+      })
     return value
   }
   const shape = gather(plain)
@@ -149,6 +189,10 @@ export function cleanData(
   if (parts.length !== strings.length) return undefined
   const build = (value: unknown, made: unknown): unknown => {
     if (typeof value === "string") return parts[made as number]
+    if (typeof value === "number") {
+      const part = parts[made as number]
+      return part === String(value) ? value : part
+    }
     if (Array.isArray(value)) return value.map((one, at) => build(one, (made as unknown[])[at]))
     if (typeof value === "object" && value !== null) {
       const pairs = made as Array<[string, unknown]>
@@ -225,10 +269,15 @@ export function termTest({ kind, value }: Term): (text: string) => boolean {
   return made
 }
 
-/** The name of the first exclusion all of whose terms are in `text`. */
-export const excludedBy = (
-  text: string,
-  exclusions: ReadonlyArray<Exclusion>,
-): string | undefined =>
-  exclusions.find((one) => one.terms.length > 0 && one.terms.every((term) => termTest(term)(text)))
-    ?.name
+/** The name of the first exclusion all of whose terms are in `text`, JSON's escapes read as what they are. */
+export function excludedBy(text: string, exclusions: ReadonlyArray<Exclusion>): string | undefined {
+  if (exclusions.length === 0) return undefined
+  const read = plainEscapes(text)
+    .replace(escapedBreak, "\n")
+    .replace(/(?<!\\)\\{1,8}"/g, '"')
+  const texts = read === text ? [text] : [text, read]
+  return exclusions.find(
+    (one) =>
+      one.terms.length > 0 && one.terms.every((term) => texts.some((one) => termTest(term)(one))),
+  )?.name
+}

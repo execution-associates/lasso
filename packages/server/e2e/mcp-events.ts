@@ -199,6 +199,18 @@ export async function run(s: System) {
     return ((await got.json()) as { entries: { to: string }[] }).entries.map((one) => one.to)
   }
   assert.deepEqual(await seenFrom(at), [`bot:${bot}`])
+  // So does an agent the bot starts, whose terminal is its own.
+  const helper = await s.tool<{ address: string }>("create_agent", {
+    scratch: true,
+    title: "Harbor helper",
+    prompt: "Help the lookout",
+    parent: `bot:${bot}`,
+  })
+  await s.until(
+    async () => (await seenFrom(helper.address).catch(() => [])).length > 0,
+    "the bot's helper placed",
+  )
+  assert.deepEqual(await seenFrom(helper.address), [`bot:${bot}`])
   assert.equal((await seenFrom(address)).length, 2)
   const asAgent = (n: number) =>
     fetch(`${s.base}/api/mcp-events/items/${n}`, { headers: { "x-lasso-terminal": address } })

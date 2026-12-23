@@ -878,7 +878,7 @@ Log page, `search_log` and `read_log`. Three kinds:
 whose overflow is counted (`dropped`, shown in Settings). Before it is stored, `clean.ts` replaces the
 values of lasso's secrets with `⟨secret NAME⟩`, removes card numbers, and removes codes and sign-in
 links beside words that name one; text past 256 KB is cut, and pictures and files are their type and
-size. Until lasso has read its secrets, an entry waits for them up to ten seconds from its start, then is
+size. Lasso reads its secrets before its listeners open, for five seconds at most; until it has, an entry is
 kept without its content. Everything run over what comes in is linear in it, so nothing sent to lasso can
 hold the process up; an exclusion's pattern is text with `*`, never a regular expression.
 

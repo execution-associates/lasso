@@ -448,6 +448,14 @@ const eventLog = new EventLog(
     return connected ? botOfTerminal(terminals, address) : undefined
   },
 )
+// The log looks for them in all it keeps, so they are read before anything comes in;
+// a vault that does not answer holds lasso up no longer than this.
+const readSecrets = () =>
+  networkSecrets
+    .read()
+    .catch((error: unknown) => console.log(`secrets: not read for the log: ${error}`))
+await Promise.race([readSecrets(), Bun.sleep(5000)])
+if (!runsLoops) setInterval(() => void readSecrets(), 30_000).unref()
 if (runsLoops) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {

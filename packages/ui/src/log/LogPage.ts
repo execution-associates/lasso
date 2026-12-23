@@ -50,19 +50,22 @@ export const SearchLog = Command.make(
     mode: "switch",
   },
   ({ text, kind, before, typed }) =>
-    Effect.promise(async () => {
-      if (typed) await new Promise((resolve) => setTimeout(resolve, 250))
-      const of = searchOf(text, kind)
-      const got = await searchLog({ query: text, kind, ...(before === null ? {} : { before }) })
-      return got.ok
-        ? M.Loaded({
-            of,
-            entries: got.value.entries,
-            next: got.value.next ?? null,
-            older: before !== null,
-          })
-        : M.Failed({ of, reason: got.reason })
-    }),
+    // The pause is Effect's own: what is typed next interrupts it, and nothing is asked.
+    Effect.andThen(
+      typed ? Effect.sleep("250 millis") : Effect.void,
+      Effect.promise(async () => {
+        const of = searchOf(text, kind)
+        const got = await searchLog({ query: text, kind, ...(before === null ? {} : { before }) })
+        return got.ok
+          ? M.Loaded({
+              of,
+              entries: got.value.entries,
+              next: got.value.next ?? null,
+              older: before !== null,
+            })
+          : M.Failed({ of, reason: got.reason })
+      }),
+    ),
 )
 
 export const ReadLogEntry = Command.make(

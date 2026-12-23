@@ -143,10 +143,7 @@ export class EventLog implements LogSink {
     private readonly now: () => number = Date.now,
     /** The bot whose terminal this is, null for an agent's, undefined when lasso cannot tell. */
     readonly botAt: (address: string) => string | null | undefined = () => null,
-    /** How long an entry waits for the secrets lasso is still reading as it starts. */
-    private readonly settleMs = 10_000,
   ) {}
-  private readonly started = Date.now()
 
   /** Who is behind a call. A bot's own terminal is the bot, whichever way it asked. */
   who(caller: Caller | undefined): string {
@@ -156,13 +153,6 @@ export class EventLog implements LogSink {
       return bot ? `bot:${bot}` : principal
     }
     return principal ?? (caller?.client === "Duet" ? "duet:Claude" : (caller?.email ?? "you"))
-  }
-
-  /** The secrets to look for, waiting a little for them as lasso starts; undefined when unknown. */
-  private async known(): Promise<ReadonlyArray<Mask> | undefined> {
-    while (this.masks() === undefined && Date.now() - this.started < this.settleMs)
-      await Bun.sleep(50)
-    return this.masks()
   }
 
   /** The settings, read again when another lasso on this database may have changed them. */
@@ -184,7 +174,7 @@ export class EventLog implements LogSink {
   async record(entry: NewEntry): Promise<number | undefined> {
     const settings = await this.settings()
     if (!settings.kinds[entry.kind]) return undefined
-    const masks = await this.known()
+    const masks = this.masks()
     const title = entry.title ?? ""
     const names = [entry.source, entry.from, entry.to, entry.thread ?? "", title]
     const excluded =
@@ -201,7 +191,7 @@ export class EventLog implements LogSink {
     const lost = !bare && entry.data !== undefined && data === undefined
     // An excluded entry says that something came, never who sent it.
     const hide = excluded !== undefined
-    const short = (value: string) => cleanText(value.slice(0, 1000), masks ?? []).text
+    const short = (value: string) => cleanText(value, masks ?? []).text.slice(0, 1000)
     const kept = {
       from: hide ? "" : short(entry.from),
       to: hide ? "" : short(entry.to),

@@ -8,6 +8,7 @@ import { cleanText, excludedBy, textCap } from "../src/log/clean.ts"
 import { EventLog, type NewEntry } from "../src/log/log.ts"
 import { defaultLogSettings, keepOfTool } from "../src/log/settings.ts"
 import { answerText, logged } from "../src/log/tools.ts"
+import { botOfTerminal } from "../src/page-owner.ts"
 import { memoryStore } from "../src/store.ts"
 
 let db: Db
@@ -141,7 +142,7 @@ test("changes made at once do not undo each other", async () => {
   expect(kept.wholeLogBots).toEqual(["b"])
 })
 
-test("codes go however a sender words them; other numbers stay", () => {
+test("codes go however a sender words them", () => {
   for (const code of [
     "Enter this code to log in: 482913",
     "Use code 482913 to log in",
@@ -150,24 +151,76 @@ test("codes go however a sender words them; other numbers stay", () => {
     "482913 is your Google code",
     "Your Uber code: 4829",
     "G-482913 is your verification code",
+    "Here is your code:\n\n482913",
+    '{"verification_code": 482913}',
+    '{"body":"Your verification code is:\\n\\n482913\\nThanks"}',
+    '{"text":"{\\"body\\":\\"Here is your code:\\\\n482913\\"}"}',
   ])
     expect(cleanText(code, []).text).not.toMatch(/\d{4}/)
-  for (const plain of ["zip code 92614", "error code 5001", "status code: 4040", "area code 7142"])
+})
+
+test("ordinary numbers and links stay, whatever they are near", () => {
+  for (const plain of [
+    "zip code 92614",
+    "error code 5001",
+    "status code: 4040",
+    "NAICS code 541511",
+    "your tax code 1257",
+    "the code 2026 edition",
+    "To access the report, use the link below. Invoice 48291, order 7734512, room 1204 https://docs.example.com/d/1AbCdEfGhIjKlMnOpQrStUv",
+    "Please confirm the meeting link. Budget 45000, PO 778812, flight AA1234",
+    String.raw`{"path":"C:\new\report 48291","note":"a\\nb"}`,
+  ])
     expect(cleanText(plain, []).text).toBe(plain)
 })
 
-test("a code in one field is found by the words in another, and the rest of the data stays", async () => {
+test("a card on its own line inside JSON goes, and the line breaks stay as they were", () => {
+  expect(cleanText(String.raw`{"b":"card\n4111 1111 1111 1111\r\nend"}`, []).text).toBe(
+    String.raw`{"b":"card\n[card number removed]\r\nend"}`,
+  )
+})
+
+test("an exclusion finds its words at the start of a line inside JSON", () => {
+  const text = String.raw`{"body":"Hello\nhush now\njo@acme.example","from":"\u003csam@other.example\u003e"}`
+  const of = (kind: "word" | "address", value: string) =>
+    excludedBy(text, [{ name: "x", terms: [{ kind, value }] }])
+  expect(of("word", "hush")).toBe("x")
+  expect(of("address", "jo@acme.example")).toBe("x")
+  expect(of("address", "sam@other.example")).toBe("x")
+  expect(of("word", "hus")).toBeUndefined()
+})
+
+test("a code is found by the words in another field or its own name, numbers too; the rest stays", async () => {
   const id = await log.record(
     push("x", {
-      data: { subject: "Your verification code", body: "482913", ms: 1234, list: ["a"] },
+      data: {
+        subject: "Your verification code",
+        body: "482913",
+        code: 482913,
+        n: 12,
+        on: true,
+        list: ["a", null],
+      },
     }),
   )
   expect((await log.read(id!))!.data).toEqual({
     subject: "Your verification code",
     body: "[code removed]",
-    ms: 1234,
-    list: ["a"],
+    code: "[code removed]",
+    n: 12,
+    on: true,
+    list: ["a", null],
   })
+  const other = await log.record(
+    push("x", { data: { oneTimeCode: 482913, card: 4111111111111111 } }),
+  )
+  expect((await log.read(other!))!.data).toEqual({
+    oneTimeCode: "[code removed]",
+    card: "[card number removed]",
+  })
+  const plain = { invoice: 48291, total: 1204.5, at: 1797000000000 }
+  const kept = await log.record(push("x", { data: plain }))
+  expect((await log.read(kept!))!.data).toEqual(plain)
 })
 
 test("nothing that comes in can hold the process up", () => {
@@ -181,6 +234,11 @@ test("nothing that comes in can hold the process up", () => {
     "4111 ".repeat(size / 5),
     "login ".repeat(size / 6),
     "1234 is your ".repeat(size / 13),
+    "your ".repeat(size / 5),
+    `your code${" ".repeat(size)}`,
+    "\\n".repeat(size / 2),
+    "\\".repeat(size),
+    "invoice ".repeat(size / 8),
   ]
   const exclusions = [
     { name: "a", terms: [{ kind: "pattern" as const, value: "a*b*c*d*e" }] },
@@ -253,8 +311,6 @@ test("a credential tool is kept by name alone, and so is every tool before the s
     db,
     () => masks,
     () => now,
-    () => null,
-    0,
   )
   await get("list")
   await log.flush()
@@ -360,4 +416,24 @@ test("a bot asking from its own terminal is that bot, and an unknown terminal se
   expect(await count("t1")).toBe(1)
   expect(await count("t2")).toBe(2)
   await expect(count("t9")).rejects.toMatchObject({ status: 503 })
+})
+
+test("an agent a bot started is the bot's, however far down; one whose parent is gone is nobody's", () => {
+  const at = (address: string, labels: Record<string, string>) =>
+    ({ address, live: true, name: null, labels: { "lasso.kind": "agent", ...labels } }) as never
+  const all = [
+    at("t1", { "lasso.kind": "bot", "lasso.bot": "ops" }),
+    at("t2", { "lasso.parent": "bot:ops" }),
+    at("t3", { "lasso.parent": "t2" }),
+    at("t4", {}),
+    at("t5", { "lasso.parent": "t4" }),
+    at("t6", { "lasso.parent": "t99" }),
+    at("t7", { "lasso.parent": "t1" }),
+    // Moved to the top (move_agent): its parent is empty.
+    at("t8", { "lasso.parent": "" }),
+  ]
+  const of = (address: string) => botOfTerminal(all, address)
+  expect(["t1", "t2", "t3", "t7"].map(of)).toEqual(["ops", "ops", "ops", "ops"])
+  expect(["t4", "t5", "t8"].map(of)).toEqual([null, null, null])
+  expect(["t6", "t99"].map(of)).toEqual([undefined, undefined])
 })
