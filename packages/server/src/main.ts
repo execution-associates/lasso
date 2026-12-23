@@ -124,8 +124,7 @@ import { Decisions } from "./decisions/decide.ts"
 import { badQuestions } from "./decisions/model.ts"
 import { type Decision, decideItem, stateOf } from "./decisions/rules.ts"
 import { logActions } from "./log/actions.ts"
-import { excludedBy } from "./log/clean.ts"
-import { pushActions } from "./push/actions.ts"
+import { modelChanged, pushActions } from "./push/actions.ts"
 import { Away, PushDelivery } from "./push/deliver.ts"
 import { pushHookPath, servePushHook } from "./push/hook.ts"
 import { readable } from "./push/match.ts"
@@ -844,6 +843,7 @@ const pushStore = new PushStore(
   },
 )
 const pushLimiter = new HookLimiter()
+const decideLimiter = new HookLimiter({ perMinute: 120, burst: 60 })
 const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
 const pushHook = (request: Request, id: string) =>
   servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
@@ -1233,24 +1233,36 @@ const pushDelivery = new PushDelivery(
       toDuet.send(channel, text, "Pushes (lasso)").catch((error: unknown) => {
         throw error instanceof DuetAway ? new Away(error.message) : error
       }),
-    decide: async (item, decision) => {
-      // What the person keeps out of the log is not sent to a model either.
-      const { exclusions } = await eventLog.settings()
-      if (
-        excludedBy(
-          [item.from, item.title, item.text, JSON.stringify(item.data)].join("\n"),
-          exclusions,
-        )
-      )
-        return { outcome: "deliver", rule: null, unclassified: "kept out by an exclusion" }
-      return decideItem(item, decision, () =>
-        decisions.decide({
+    // Plain rules see it all, here; the model only what may leave.
+    decide: (item, decision, where) =>
+      decideItem(item, decision, async () => {
+        const safe = await eventLog.forOutside({
+          names: [
+            where.source,
+            where.target,
+            item.from ?? "",
+            item.title ?? "",
+            ...(item.headers?.values() ?? []),
+          ],
+          text: item.text,
+          data: item.data,
+          facts: item.facts,
+        })
+        if ("why" in safe) throw new Error(safe.why)
+        const names = await eventLog.forOutside({
+          names: [],
+          text: `${item.title ?? ""}\n${item.from ?? ""}`,
+        })
+        const [title = "", from = ""] = "why" in names ? [] : names.text.split("\n")
+        return decisions.decide({
           model: decision.model,
-          state: stateOf(item, decision.context),
+          state: stateOf(
+            { ...item, title, from, text: safe.text, facts: safe.facts as Record<string, unknown> },
+            decision.context,
+          ),
           questions: decision.questions,
-        }),
-      )
-    },
+        })
+      }),
   },
   () => !shuttingDown && runsLoops && runner.held(),
 )
@@ -1678,7 +1690,15 @@ if (runsLoops) {
 }
 const everyAction: ReadonlyArray<LassoAction> = [
   ...logActions(eventLog),
-  ...decisionActions(decisions),
+  ...decisionActions({
+    decisions,
+    moved: (names) => pushStore.holdDecided(names, modelChanged),
+    // The person's own are not counted; a bot's or an agent's cost money.
+    wait: () => {
+      const { principal } = gatewayContext.getStore() ?? {}
+      return principal ? decideLimiter.take(eventLog.who(gatewayContext.getStore())) : 0
+    },
+  }),
   ...pushActions({
     badModel: async (decision: Decision) => {
       if (!decision.rules.some((one) => one.answers?.length)) return undefined

@@ -10,7 +10,7 @@ import type { EventItem, EventProvider } from "../event-delivery.ts"
 import { line, message, type Sent } from "./match.ts"
 import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { Payload, PushItem, PushTarget, Route } from "./model.ts"
-import type { PushStore } from "./store.ts"
+import { type PushStore, whoOfTarget } from "./store.ts"
 
 /** The target is not there now, but may be again: tried on, never counted as a failure. */
 export class Away extends Error {}
@@ -19,7 +19,20 @@ export interface PushSenders {
   readonly bot: (id: string, event: { id: string; content: string }) => Promise<unknown>
   readonly duet: (channel: string, text: string) => Promise<unknown>
   /** What becomes of an item by its route's decision. Never rejects: what cannot be judged is delivered. */
-  readonly decide?: (item: PushItem, decision: Decision) => Promise<Verdict>
+  readonly decide?: (
+    item: PushItem,
+    decision: Decision,
+    where: { readonly source: string; readonly target: string },
+  ) => Promise<Verdict>
+}
+
+interface Undecided {
+  id: number
+  route: string
+  payload: Payload | null
+  decision: Decision | null
+  outcome: Route["outcome"]
+  target: PushTarget | null
 }
 
 interface Row {
@@ -31,7 +44,6 @@ interface Row {
   due: number
   lease_until: number
   batch: string | null
-  created: number
   name: string
   target: PushTarget
   content: Route["content"]
@@ -40,6 +52,8 @@ interface Row {
 const tries = 12
 /** Decisions asked for at once. */
 const decidingMost = 8
+/** Of those, one route's at most: a slow model holds up only the routes that ask it. */
+const decidingOfRoute = 3
 /** A push that has waited this long goes to an agent that is at work: it takes it at its next step. */
 const patienceMs = 5 * 60_000
 const leaseMs = 60_000
@@ -81,6 +95,8 @@ export class PushDelivery {
   /** The targets being sent to: a slow one holds up only itself. */
   private readonly sending = new Map<string, Promise<void>>()
   private readonly deciding = new Map<number, Promise<void>>()
+  /** How many of a route's are being decided. */
+  private readonly asking = new Map<string, number>()
   // What came in is put between marks made with this, which nobody outside can guess.
   private readonly salt = randomBytes(16)
 
@@ -125,13 +141,21 @@ export class PushDelivery {
     const free = decidingMost - this.deciding.size
     if (free <= 0) return
     const { db } = this.store
-    const rows = await db.all<{ id: number; payload: Payload; decision: Decision | null }>(
-      `SELECT d.id,d.payload,r.decision FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='deciding' AND r.enabled=1 AND d.lease_until<=? ORDER BY d.id LIMIT ?`,
+    const rows = await db.all<Undecided>(
+      // Routes in turn: a burst on one does not hold up the others.
+      `SELECT * FROM (SELECT d.id,d.route,d.payload,r.decision,r.outcome,r.name,r.target,
+           row_number() OVER (PARTITION BY d.route ORDER BY d.id) AS place
+         FROM push_deliveries d JOIN push_routes r ON r.id=d.route
+         WHERE d.state='deciding' AND r.enabled=1 AND d.lease_until<=?) w
+       ORDER BY place,id LIMIT ?`,
       this.now(),
       decidingMost * 2,
     )
-    for (const row of rows.filter((one) => !this.deciding.has(one.id)).slice(0, free)) {
+    let left = free
+    for (const row of rows) {
+      if (left === 0) break
+      if (this.deciding.has(row.id) || (this.asking.get(row.route) ?? 0) >= decidingOfRoute)
+        continue
       const { changes } = await db.run(
         "UPDATE push_deliveries SET lease_until=? WHERE id=? AND state='deciding' AND lease_until<=?",
         this.now() + leaseMs,
@@ -139,36 +163,45 @@ export class PushDelivery {
         this.now(),
       )
       if (changes === 0) continue
+      left--
+      this.asking.set(row.route, (this.asking.get(row.route) ?? 0) + 1)
       this.deciding.set(
         row.id,
         this.decideOne(row)
           .catch((error: unknown) => console.log(`push: ${row.id} was not decided: ${error}`))
-          .finally(() => this.deciding.delete(row.id)),
+          .finally(() => {
+            this.deciding.delete(row.id)
+            this.asking.set(row.route, (this.asking.get(row.route) ?? 1) - 1)
+          }),
       )
     }
   }
 
-  private async decideOne(row: {
-    id: number
-    payload: Payload | null
-    decision: Decision | null
-  }): Promise<void> {
-    // Its decision was taken off the route meanwhile, or there is nothing to judge by.
-    const verdict: Verdict =
-      row.decision === null || row.payload === null || !this.send.decide
-        ? { outcome: "deliver", rule: null }
-        : await this.send.decide(row.payload, row.decision).catch((error: unknown) => ({
-            outcome: "deliver" as const,
-            rule: null,
-            unclassified: String(error),
-          }))
+  private async decideOne(row: Undecided): Promise<void> {
+    const { decision, payload } = row
+    let verdict: Verdict
+    if (decision === null || payload === null || !this.send.decide)
+      // Its decision was taken off the route meanwhile: it goes as the route's others do.
+      verdict = { outcome: row.outcome, rule: null }
+    else {
+      const { headers, ...item } = payload
+      try {
+        verdict = await this.send.decide(
+          { ...item, ...(headers === undefined ? {} : { headers: new Headers(headers) }) },
+          decision,
+          { source: payload.source, target: whoOfTarget(row.target) ?? "" },
+        )
+      } catch (error) {
+        verdict = { outcome: "deliver", rule: null, unclassified: String(error).slice(0, 300) }
+      }
+    }
     await this.store.decided(row.id, verdict)
   }
 
   private waiting(which: string): Promise<Row[]> {
     return this.store.db.all<Row>(
       `SELECT * FROM (
-         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.created,r.name,r.target,r.content,
+         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,r.name,r.target,r.content,
            row_number() OVER (PARTITION BY r.target ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
          WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
@@ -281,8 +314,9 @@ export class PushDelivery {
       db.run(`UPDATE push_deliveries SET lease_until=0 WHERE ${selected}`, ids(seqs))
     return {
       items: async () => {
-        const items: EventItem[] = [...(await rest.items())]
-        if (!this.held()) return items
+        const others = await rest.items()
+        const items: EventItem[] = []
+        if (!this.held()) return others
         for (const row of await this.waiting("target->>'kind'='agent'")) {
           const target = row.target
           if (target.kind !== "agent" || row.due > this.now()) continue
@@ -298,11 +332,12 @@ export class PushDelivery {
             createdMs: target.createdMs,
             seq: -row.id - base,
             line: line(sentOf(row)),
-            mode: this.now() - row.created > patienceMs ? "now" : "idle",
+            mode: this.now() - row.due > patienceMs ? "now" : "idle",
             ...(row.lease_until > this.now() ? { until: row.lease_until } : {}),
           })
         }
-        return items
+        const late = items.filter((one) => one.mode === "now")
+        return [...late, ...others, ...items.filter((one) => one.mode !== "now")]
       },
       hold: async (seqs, ms) => {
         if (!mine(seqs)) return rest.hold(seqs, ms)

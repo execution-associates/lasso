@@ -858,6 +858,118 @@ test("an agent that is never idle gets a push all the same, after five minutes",
   )
   now += burstMs + 1
   expect((await provider.items())[0]!.mode).toBe("idle")
-  now += 5 * 60_000
+  now += 5 * 60_000 + 1
   expect((await provider.items())[0]!.mode).toBe("now")
+})
+
+test("data Postgres would refuse is taken all the same, and judged", async () => {
+  judge(() => 0.9)
+  const { secret, source } = await make({ decision: judged, digest })
+  const answer = await post(source.id, secret, '{"msg":"a\\u0000b\\ud83d","k\\u0000":1}')
+  expect(answer.status).toBe(202)
+  await delivery.tick()
+  await settle()
+  expect(sent).toHaveLength(1)
+})
+
+test("a rule sees the headers it names and the whole text, and no credential is kept", async () => {
+  judge(() => 0)
+  const rules = [
+    { item: [{ field: "header:x-github-event", op: "is", value: "ping" }], outcome: "deliver" },
+    { item: [{ field: "text", op: "contains", value: "the end" }], outcome: "deliver" },
+  ]
+  const { secret, source } = await make({ decision: { ...judged, questions: {}, rules }, digest })
+  await post(source.id, secret, "one", { "x-github-event": "ping" })
+  await post(source.id, secret, "two", { "x-github-event": "push" })
+  await post(source.id, secret, `${"x".repeat(30_000)} the end`)
+  const kept = JSON.stringify(await db.all("SELECT payload FROM push_deliveries"))
+  expect(kept).toContain("x-github-event")
+  expect(kept).not.toContain(secret)
+  await delivery.tick()
+  await settle()
+  const rows = (await store.deliveries(source.routes[0]!.id)).toReversed()
+  expect(rows.map((one) => one.state)).toEqual(["delivered", "logged", "delivered"])
+})
+
+test("what waits when a route's model changes is held, and goes once it is let send", async () => {
+  judge(() => 0.9)
+  const { secret, source } = await make({ decision: judged, digest })
+  const route = source.routes[0]!.id
+  await post(source.id, secret, { say: "gathered" })
+  await delivery.tick()
+  await call("update_push_route", { id: route, decision: { ...judged, model: "other" } })
+  await settle()
+  expect(sent).toEqual([])
+  expect(await store.route(route)).toMatchObject({ mode: "shadow" })
+  expect((await store.route(route))!.problem).toContain("its model changed")
+  await call("update_push_route", { id: route, shadow: false })
+  expect((await store.route(route))!.problem).toBeNull()
+  await settle()
+  expect(sent).toHaveLength(1)
+})
+
+test("another default model holds the routes it decides for, and no others", async () => {
+  const usual = await make({ decision: judged, digest })
+  const named = await make({ name: "Named", decision: { ...judged, model: "own" }, digest })
+  const plain = await make({ name: "Plain" })
+  expect(await store.holdDecided([null], "changed")).toBe(1)
+  const mode = async (made: Made) => (await store.route(made.source.routes[0]!.id))!.mode
+  expect([await mode(usual), await mode(named), await mode(plain)]).toEqual([
+    "shadow",
+    "live",
+    "live",
+  ])
+})
+
+test("a slow model on one route holds up no other route", async () => {
+  const slow = Promise.withResolvers<never>()
+  delivery = new PushDelivery(
+    store,
+    {
+      bot: async (id) => sent.push({ to: id, text: "" }),
+      duet: async () => {},
+      decide: (_item, _decision, where) =>
+        where.source === "Slow"
+          ? slow.promise
+          : Promise.resolve({ outcome: "deliver", rule: "quick" }),
+    },
+    () => true,
+    () => now,
+  )
+  const a = await make({ name: "Slow", decision: judged, digest })
+  const b = await make({ name: "Quick", decision: judged, digest })
+  for (let i = 0; i < 20; i++) await post(a.source.id, a.secret, `s${i}`)
+  await post(b.source.id, b.secret, "q")
+  const first = delivery.tick()
+  await Bun.sleep(100)
+  expect(await store.deliveries(b.source.routes[0]!.id)).toMatchObject([{ state: "waiting" }])
+  slow.reject(new Error("too slow"))
+  await first
+})
+
+test("a decision taken off a digest route leaves its items in the digest", async () => {
+  judge(() => 0.9)
+  const { secret, source } = await make({ decision: judged, digest })
+  const route = source.routes[0]!.id
+  await post(source.id, secret, { say: "a" })
+  await call("update_push_route", { id: route, decision: null })
+  await delivery.tick()
+  expect(await store.deliveries(route)).toMatchObject([{ state: "digest" }])
+})
+
+test("a late push goes before another's that waits for idle, and a digest's patience starts when it is due", async () => {
+  const { secret, source } = await make({ to: { agent: "t7" } })
+  await post(source.id, secret, "x")
+  const idle = { seq: 3, key: "t7", address: "t7", line: "page", mode: "idle" as const }
+  const provider = delivery.provider(
+    { items: async () => [idle] } as unknown as EventProvider,
+    () => "here",
+    (address) => address,
+  )
+  now += burstMs + 1
+  expect((await provider.items()).map((one) => one.store)).toEqual([undefined, "push"])
+  now += 6 * 60_000
+  expect((await provider.items()).map((one) => one.store)).toEqual(["push", undefined])
+  await db.run("UPDATE push_deliveries SET due=?", now - 1000)
+  expect((await provider.items()).map((one) => one.mode)).toEqual(["idle", "idle"])
 })

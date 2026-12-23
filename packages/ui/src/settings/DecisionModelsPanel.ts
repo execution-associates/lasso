@@ -92,12 +92,17 @@ export const LoadDecisionModels = Command.make("settings/LoadDecisionModels", {}
     return got.ok ? M.Loaded({ models: got.value }) : M.Failed({ reason: got.reason })
   }),
 )
-export const SaveDecisionModels = Command.make(
-  "settings/SaveDecisionModels",
-  { args: { models: Models }, mode: "queue" },
-  (given) =>
+const Change = Schema.Struct({
+  add: Schema.optionalKey(Model),
+  remove: Schema.optionalKey(Schema.String),
+  default: Schema.optionalKey(Schema.String),
+})
+export const ChangeDecisionModels = Command.make(
+  "settings/ChangeDecisionModels",
+  { args: { change: Change }, mode: "queue" },
+  ({ change }) =>
     Effect.promise(async () => {
-      const got = await models("PUT", path, given.models)
+      const got = await models("PATCH", path, change)
       return got.ok ? M.Saved({ models: got.value }) : M.Failed({ reason: got.reason })
     }),
 )
@@ -171,30 +176,13 @@ export const DecisionModelsPanel = Html.component({
         ...(draft.provider === "systemone" ? { url } : {}),
       }
       return $.evolve({ saving: true, error: null }).run(
-        SaveDecisionModels.make({
-          models: {
-            models: [...had.models.filter((one) => one.name !== made.name), made],
-            default: had.default ?? made.name,
-          },
-        }),
+        ChangeDecisionModels.make({ change: { add: made } }),
       )
     },
-    Removed: ($, { name }) => {
-      const had = $.model.models
-      if (had === null) return $.model
-      return $.evolve({ error: null }).run(
-        SaveDecisionModels.make({
-          models: {
-            models: had.models.filter((one) => one.name !== name),
-            default: had.default === name ? null : had.default,
-          },
-        }),
-      )
-    },
+    Removed: ($, { name }) =>
+      $.evolve({ error: null }).run(ChangeDecisionModels.make({ change: { remove: name } })),
     MadeDefault: ($, { name }) =>
-      $.model.models === null
-        ? $.model
-        : $.run(SaveDecisionModels.make({ models: { ...$.model.models, default: name } })),
+      $.evolve({ error: null }).run(ChangeDecisionModels.make({ change: { default: name } })),
     ClickedTest: ($, { name }) =>
       $.evolve({ testing: name, tested: null }).run(TestDecisionModel.make({ name })),
     TestedModel: ($, { tested }) => $.evolve({ testing: null, tested }),

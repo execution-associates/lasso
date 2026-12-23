@@ -99,12 +99,14 @@ export function badQuestions(questions: Questions, provider: ProviderKind): stri
   const entries = Object.entries(questions)
   const most = limits[provider]
   if (entries.length === 0) return "there is no question"
+  if (JSON.stringify(questions).length > 100_000) return "the questions are too long"
   if (entries.length > most.questions)
     return `${provider} takes at most ${most.questions} questions at once`
   for (const [id, one] of entries) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id))
       return `${id}: a question's id is letters, digits, _ and -, at most 64`
     if (one.instructions.trim() === "") return `${id} asks nothing`
+    if (JSON.stringify(one).length > 20_000) return `${id} is longer than a question need be`
     if (one.type === "choice") {
       const options = Object.keys(one.criteria).length
       if (options < 2 || options > 255) return `${id} has 2 to 255 options`

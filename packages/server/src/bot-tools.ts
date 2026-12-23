@@ -67,6 +67,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   decide: "open",
   get_decision_models: "open",
   set_decision_models: "admin",
+  change_decision_models: "admin",
   test_decision_model: "admin",
   // Pushes: a bot makes and sees those to itself (push/actions.ts, by the calling bot's token).
   list_pushes: "open",

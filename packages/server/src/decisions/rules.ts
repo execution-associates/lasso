@@ -3,6 +3,7 @@
 // both; the model is asked when the first rule that needs it is reached, so an
 // item a plain rule settles costs nothing.
 import { badCondition, passes } from "../push/match.ts"
+import { provesCaller } from "../push/store.ts"
 import type { Condition, Outcome, PushItem } from "../push/model.ts"
 import type { Answer, Decided, Question, Questions } from "./model.ts"
 
@@ -79,6 +80,18 @@ export async function decideItem(
         }
       }
       const { answers } = decided
+      // Asked how sure it was, and not told: that is no answer.
+      const unsure = rule.answers.find(
+        (test) =>
+          test.confidence_at_most !== undefined && answers[test.question]?.confidence === undefined,
+      )
+      if (unsure)
+        return {
+          outcome: "deliver",
+          rule: null,
+          decided,
+          unclassified: `it did not say how sure it is of ${unsure.question}`,
+        }
       if (!rule.answers.every((test) => answerHolds(test, answers))) continue
     }
     return {
@@ -106,6 +119,11 @@ export function badDecision(decision: Decision): string | undefined {
     for (const condition of rule.item ?? []) {
       const bad = badCondition(condition)
       if (bad) return `${name}: ${bad}`
+      if (
+        condition.field.startsWith("header:") &&
+        provesCaller.test(condition.field.slice(7).toLowerCase())
+      )
+        return `${name}: ${condition.field} proves the caller and is not kept: put it in the route's filter`
     }
     for (const test of rule.answers ?? []) {
       const question: Question | undefined = questions[test.question]
@@ -115,6 +133,8 @@ export function badDecision(decision: Decision): string | undefined {
           return `${name}: ${test.question} is a choice, tested with is`
         const odd = test.is?.find((one) => !Object.hasOwn(question.criteria, one))
         if (odd !== undefined) return `${name}: ${odd} is not an option of ${test.question}`
+      } else if (question.type === "noul" && test.confidence_at_most !== undefined) {
+        return `${name}: ${test.question} is yes or no, unsure when it is near 0.5: test it with at_least and at_most`
       } else if (test.is !== undefined) {
         return `${name}: ${test.question} is a number, tested with at_least and at_most`
       }

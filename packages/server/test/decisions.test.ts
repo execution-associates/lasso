@@ -135,15 +135,22 @@ test("models are kept with references to their keys, never keys", async () => {
     { ...models.jev!, name: "Jev!" },
     { ...models.clef!, account: "x" },
     { ...models.own!, url: "http://example.org" },
+    // What is in lasso's environment does not go to an address someone gives.
+    { ...models.own!, key: "env:HOME", url: "https://example.org/x" },
     { ...models.own!, url: "https://u:p@example.org" },
     { ...models.jev!, timeout_ms: 1 },
   ])
     expect(() => validModel(wrong)).toThrow()
   const { db, decisions } = await world([() => Response.json({ answers })])
+  const moved: Array<string | null> = []
   const call = (principal: string | undefined, name: string, args: object) =>
     gatewayContext.run({ ...owner, ...(principal ? { principal } : {}) }, async () =>
       runAction(
-        decisionActions(decisions).find((tool) => tool.name === name)!,
+        decisionActions({
+          decisions,
+          moved: async (names) => moved.push(...names),
+          wait: () => 0,
+        }).find((tool) => tool.name === name)!,
         args as never,
       ),
     )
@@ -151,6 +158,23 @@ test("models are kept with references to their keys, never keys", async () => {
     call("bot:ops", "set_decision_models", { models: [], default: null }),
   ).rejects.toMatchObject({ status: 403 })
   expect(await call("bot:ops", "decide", { state: "x", questions })).toMatchObject({ answers })
+  // One change at a time, and those a change gives another model are told of.
+  await Promise.all([
+    call(undefined, "change_decision_models", { remove: "clef" }),
+    call(undefined, "change_decision_models", { remove: "own" }),
+  ])
+  expect((await decisions.settings()).models.map((one) => one.name)).toEqual(["jev", "gemini"])
+  expect(moved).toEqual([])
+  await call(undefined, "change_decision_models", { default: "gemini" })
+  expect(moved).toEqual([null])
+  await expect(
+    call(undefined, "change_decision_models", { add: models.jev }),
+  ).rejects.toMatchObject({ status: 422 })
+  await call(undefined, "set_decision_models", {
+    models: [{ ...models.jev, model: "jev-1.16.0" }, models.gemini],
+    default: "gemini",
+  })
+  expect(moved).toEqual([null, "jev"])
   await db.close()
 })
 
@@ -241,5 +265,47 @@ test("a decision that could not work is refused as it is made", () => {
   expect(rule({ question: "kind", is: ["other"] })).toContain("not an option")
   expect(rule({ question: "urgent", is: ["yes"] })).toContain("a number")
   expect(rule({ question: "urgent" })).toContain("nothing")
+  expect(rule({ question: "urgent", confidence_at_most: 0.5 })).toContain("near 0.5")
+  expect(
+    badDecision({
+      ...decision,
+      rules: [{ item: [{ field: "header:Authorization", op: "exists" }], outcome: "log" }],
+    }),
+  ).toContain("not kept")
   expect(badDecision({ ...decision, rules: [{ outcome: "log" }] })).toContain("looks at nothing")
+})
+
+test("a rule on how sure it is, not told, is no answer", async () => {
+  const unsure: Decision = {
+    ...decision,
+    rules: [{ answers: [{ question: "kind", confidence_at_most: 0.5 }], outcome: "deliver" }],
+  }
+  const verdict = await decideItem({ text: "x" }, unsure, async () =>
+    decided({ kind: { type: "choice", choice: "bill" } }),
+  )
+  expect(verdict).toMatchObject({ outcome: "deliver", rule: null })
+  expect(verdict.unclassified).toContain("how sure")
+})
+
+test("a key that cannot be read is asked for once a while, and never repeated by an error", async () => {
+  const db = await memoryStore()
+  let read = 0
+  const away = new Decisions(db, async () => {
+    read++
+    throw new Error("1Password is locked")
+  })
+  await away.save({ models: [models.jev!], default: null })
+  for (let i = 0; i < 5; i++)
+    await expect(away.decide({ state: "x", questions })).rejects.toThrow(/locked/)
+  expect(read).toBe(1)
+  const echo = new Decisions(
+    db,
+    async () => "s3cret-key",
+    (async () =>
+      new Response("you sent s3cret-key \ud83d", { status: 400 })) as unknown as typeof fetch,
+  )
+  const error = await echo.decide({ state: "x", questions }).catch((e: Error) => e)
+  expect(String(error)).not.toContain("s3cret-key")
+  expect(String(error)).toContain("[key]")
+  await db.close()
 })

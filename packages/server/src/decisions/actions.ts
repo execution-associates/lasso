@@ -71,7 +71,19 @@ const ModelInput = S.Struct({
   timeout_ms: optional(S.Number),
 })
 
-export function decisionActions(decisions: Decisions): ReadonlyArray<LassoAction> {
+export interface DecisionDeps {
+  readonly decisions: Decisions
+  /** Another model answers to these names now (null: the default). */
+  readonly moved: (names: ReadonlyArray<string | null>) => Promise<unknown>
+  /** Seconds until the caller may ask again; 0 when it may. */
+  readonly wait: () => number
+}
+
+export function decisionActions({
+  decisions,
+  moved,
+  wait,
+}: DecisionDeps): ReadonlyArray<LassoAction> {
   const said = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
       return await run()
@@ -94,7 +106,12 @@ export function decisionActions(decisions: Decisions): ReadonlyArray<LassoAction
         model: optional(S.String.annotate({ description: "By name; the default one otherwise." })),
       }),
       run: ({ state, questions, model }) =>
-        said(() => decisions.decide({ state, questions: questions as Questions, model })),
+        said(() => {
+          const seconds = wait()
+          if (seconds > 0)
+            throw new ActionError(`too many at once: ask again in ${seconds} seconds`, 429)
+          return decisions.decide({ state, questions: questions as Questions, model })
+        }),
     }),
     action({
       name: "get_decision_models",
@@ -114,7 +131,40 @@ export function decisionActions(decisions: Decisions): ReadonlyArray<LassoAction
       input: S.Struct({ models: S.Array(ModelInput), default: S.NullOr(S.String) }),
       run: (given) => {
         admin()
-        return said(() => decisions.save(given))
+        return said(async () => {
+          const { now, moved: names } = await decisions.change(() => given)
+          await moved(names)
+          return now
+        })
+      },
+    }),
+    action({
+      name: "change_decision_models",
+      description:
+        "Add a decision model, remove one by its name, or make one the default. Routes the default decided for only watch until they are let send, as another model's numbers differ.",
+      method: "PATCH",
+      path: "decision-models",
+      strict: true,
+      input: S.Struct({
+        add: optional(ModelInput),
+        remove: optional(S.String),
+        default: optional(S.String),
+      }),
+      run: ({ add, remove, default: usual }) => {
+        admin()
+        return said(async () => {
+          const { now, moved: names } = await decisions.change((was) => {
+            if (add && was.models.some((one) => one.name === add.name))
+              throw new DecisionError(`there is a decision model ${add.name} already`)
+            const models = was.models.filter((one) => one.name !== remove)
+            return {
+              models: add ? [...models, add] : models,
+              default: usual ?? (was.default === remove ? null : was.default),
+            }
+          })
+          await moved(names)
+          return now
+        })
       },
     }),
     action({

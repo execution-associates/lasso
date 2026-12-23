@@ -20,6 +20,8 @@ export interface DecisionSettings {
   /** The one asked when none is named. */
   readonly default: string | null
 }
+/** The longest a key is waited for. */
+const keyMs = 10_000
 const none: DecisionSettings = { models: [], default: null }
 const row = "decision_models"
 const nameRule = /^[a-z0-9][a-z0-9.-]{0,40}$/
@@ -35,6 +37,12 @@ export function validModel(given: DecisionModel): DecisionModel {
     throw wrong("its key is a reference, op://vault/item/field, secret:NAME or env:NAME")
   if (given.provider === "cloudflare" && !/^[a-f0-9]{32}$/i.test(given.account ?? ""))
     throw wrong("Cloudflare needs an account id")
+  // What is in lasso's own environment goes to the providers it knows, or stays on this machine.
+  if (given.provider === "systemone" && given.key.startsWith("env:")) {
+    const host = URL.parse(given.url ?? "")?.hostname ?? ""
+    if (!["127.0.0.1", "localhost", "[::1]"].includes(host))
+      throw wrong("its key is a secret of yours, secret:NAME or op://…")
+  }
   if (given.provider === "systemone") {
     const url = URL.parse(given.url ?? "")
     const local = url && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
@@ -58,8 +66,25 @@ export function validModel(given: DecisionModel): DecisionModel {
   }
 }
 
+const served = (settings: DecisionSettings, name: string | null) => {
+  const one = settings.models.find((held) => held.name === name)
+  return one && JSON.stringify([one.provider, one.model, one.url, one.account])
+}
+/** The names, null for the default, another model answers to now: numbers set for one do not hold for it. */
+export function movedModels(was: DecisionSettings, now: DecisionSettings): Array<string | null> {
+  const moved = (before: string | undefined, after: string | undefined) =>
+    before !== undefined && after !== undefined && before !== after
+  return [
+    ...was.models
+      .map((one) => one.name)
+      .filter((name) => moved(served(was, name), served(now, name))),
+    ...(moved(served(was, was.default), served(now, now.default)) ? [null] : []),
+  ]
+}
+
 export class Decisions {
   private readonly keys = new Map<string, { value: string; at: number }>()
+  private readonly unread = new Map<string, { why: string; at: number }>()
 
   constructor(
     private readonly db: Db,
@@ -70,6 +95,15 @@ export class Decisions {
   async settings(): Promise<DecisionSettings> {
     const found = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key=?", row)
     return found ? { ...none, ...(JSON.parse(found.value) as DecisionSettings) } : none
+  }
+
+  /** One change to what there is now, so two made at once do not undo each other. */
+  change(edit: (was: DecisionSettings) => DecisionSettings) {
+    return this.db.tx(async () => {
+      const was = await this.settings()
+      const now = await this.save(edit(was))
+      return { now, moved: movedModels(was, now) }
+    })
   }
 
   async save(given: DecisionSettings): Promise<DecisionSettings> {
@@ -85,6 +119,7 @@ export class Decisions {
       JSON.stringify(next),
     )
     this.keys.clear()
+    this.unread.clear()
     return next
   }
 
@@ -105,8 +140,23 @@ export class Decisions {
   private async key(model: DecisionModel): Promise<string> {
     const held = this.keys.get(model.key)
     if (held && Date.now() - held.at < 600_000) return held.value
-    const value = (await this.resolve(model.key)).trim()
-    if (value === "") throw new DecisionError(`${model.name}'s key is empty`)
+    // One that cannot be read is not asked for again with every item.
+    const failed = this.unread.get(model.key)
+    if (failed && Date.now() - failed.at < 60_000) throw new DecisionError(failed.why)
+    let value: string
+    try {
+      value = (
+        await Promise.race([
+          this.resolve(model.key),
+          Bun.sleep(keyMs).then(() => Promise.reject(new Error("it took too long to read"))),
+        ])
+      ).trim()
+      if (value === "") throw new Error("it is empty")
+    } catch (error) {
+      const why = `${model.name}: its key: ${error instanceof Error ? error.message : String(error)}`
+      this.unread.set(model.key, { why, at: Date.now() })
+      throw new DecisionError(why)
+    }
     this.keys.set(model.key, { value, at: Date.now() })
     return value
   }
@@ -121,12 +171,8 @@ export class Decisions {
     const bad = badQuestions(input.questions, model.provider)
     if (bad) throw new DecisionError(bad)
     const wire = model.provider === "google" ? google : systemOne
-    const { url, headers, body } = wire.request(
-      model,
-      await this.key(model),
-      input.state,
-      input.questions,
-    )
+    const key = await this.key(model)
+    const { url, headers, body } = wire.request(model, key, input.state, input.questions)
     const started = performance.now()
     const deadline = started + 2 * (model.timeout_ms ?? 5000)
     for (let tried = 1; ; tried++) {
@@ -149,8 +195,11 @@ export class Decisions {
         const again = error instanceof DecisionError && error.retryable && tried < 3
         const wait = 150 * 2 ** tried
         if (!again || performance.now() + wait + 200 > deadline)
+          // A server may repeat what it was sent: the key is never in what is kept.
           throw new DecisionError(
-            `${model.name}: ${error instanceof Error ? error.message : String(error)}`,
+            `${model.name}: ${error instanceof Error ? error.message : String(error)}`
+              .replaceAll(key, "[key]")
+              .replace(/\p{Surrogate}/gu, ""),
           )
         await Bun.sleep(wait)
       }

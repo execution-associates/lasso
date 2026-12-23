@@ -7,7 +7,7 @@ import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
+import { jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import type {
   Condition,
   Delivery,
@@ -48,6 +48,8 @@ const waitMs = 7 * 86_400_000
 const waitMost = 5000
 /** What a delivery keeps of an item: more than is ever sent. The log has it whole. */
 const payloadCap = 20_000
+/** What is looked at to decide of it: as much as the log keeps. */
+const judgedCap = 256 * 1024
 /** Items of one burst go together: the first waits this long for the rest. */
 export const burstMs = 10_000
 
@@ -213,9 +215,19 @@ export class PushStore {
    * A route, new or changed. What already waits on it goes on by the route as
    * it now is: nothing is left waiting for what is no longer there.
    */
-  saveRoute(source: string, fields: RouteFields, id = newId("rte")): Promise<Route> {
+  saveRoute(
+    source: string,
+    fields: RouteFields,
+    id = newId("rte"),
+    /** Why it only watches though nobody asked it to: what waits is held, not let go. */
+    held: string | null = null,
+  ): Promise<Route> {
     return this.db.tx(async () => {
       const route = await this.writeRoute(source, fields, id)
+      if (held !== null) {
+        await this.db.run("UPDATE push_routes SET problem=? WHERE id=?", held, id)
+        return { ...route, problem: held }
+      }
       const ended = route.target === null ? "logged" : route.mode === "shadow" ? "shadow" : null
       if (ended !== null)
         await this.db.run(
@@ -258,6 +270,21 @@ export class PushStore {
       this.now(),
     )
     return routeOf(row!)
+  }
+
+  /** Holds the live routes these models decide for: null is the default one. */
+  async holdDecided(models: ReadonlyArray<string | null>, problem: string): Promise<number> {
+    if (models.length === 0) return 0
+    return (
+      await this.db.run(
+        `UPDATE push_routes SET mode='shadow',problem=? WHERE mode='live' AND decision IS NOT NULL
+           AND (decision->>'model' IN (SELECT jsonb_array_elements_text(?::jsonb))
+             OR (?=1 AND decision->>'model' IS NULL))`,
+        problem,
+        JSON.stringify(models.filter((one) => one !== null)),
+        models.includes(null) ? 1 : 0,
+      )
+    ).changes
   }
 
   async removeRoute(id: string): Promise<void> {
@@ -368,6 +395,8 @@ export class PushStore {
                 ...payload,
                 ...(item.data === undefined ? {} : { data: item.data }),
                 ...(item.facts === undefined ? {} : { facts: item.facts }),
+                text: plain(item.text.slice(0, judgedCap)),
+                headers: ruledHeaders(route.decision, item.headers),
               },
           now,
         )
@@ -400,7 +429,7 @@ export class PushStore {
            VALUES (?,?,?::jsonb,'deciding',?,?,?)`,
         route.id,
         entry,
-        JSON.stringify(payload),
+        jsonText(payload),
         outcome,
         now,
         now,
@@ -430,7 +459,7 @@ export class PushStore {
          VALUES (?,?,?::jsonb,?,?,?,?,?)`,
       route.id,
       entry,
-      open ? JSON.stringify(payload) : null,
+      open ? jsonText(payload) : null,
       state,
       outcome,
       first?.due ?? now + burstMs,
@@ -464,14 +493,15 @@ export class PushStore {
               ? "digest"
               : "waiting"
       const open = state === "waiting" || state === "digest"
-      const { data: _data, facts: _facts, ...payload } = row.payload
+      const { data: _data, facts: _facts, headers: _headers, ...rest } = row.payload
+      const payload = { ...rest, text: rest.text.slice(0, payloadCap) }
       await this.db.run(
         `UPDATE push_deliveries SET state=?,outcome=?,verdict=?::jsonb,payload=?::jsonb,lease_until=0,due=?,settled=?
            WHERE id=?`,
         state,
         outcome,
-        JSON.stringify(verdict),
-        open ? JSON.stringify(payload) : null,
+        jsonText(verdict),
+        open ? jsonText(payload) : null,
         now + burstMs,
         open ? null : now,
         id,
@@ -526,6 +556,23 @@ export class PushStore {
     await this.db.run("DELETE FROM push_deliveries WHERE settled<?", this.now() - settledMs)
   }
 }
+
+/** The headers a route's rules look at, but one that proves a caller. */
+function ruledHeaders(decision: Decision, headers: Headers | undefined): Record<string, string> {
+  const named = decision.rules.flatMap((rule) =>
+    (rule.item ?? []).flatMap(({ field }) =>
+      field.startsWith("header:") ? [field.slice(7).trim().toLowerCase()] : [],
+    ),
+  )
+  return Object.fromEntries(
+    [...new Set(named)].flatMap((name) => {
+      const value = provesCaller.test(name) ? null : headers?.get(name)
+      return value == null ? [] : [[name, value.slice(0, 1000)] as const]
+    }),
+  )
+}
+export const provesCaller =
+  /^(?:authorization|proxy-authorization|cookie)$|signature|token|secret|api-?key/
 
 export const whoOfTarget = (target: PushTarget | null): string | undefined =>
   target === null

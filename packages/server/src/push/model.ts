@@ -92,6 +92,8 @@ export interface Payload {
   /** Kept only while it is being decided. */
   readonly data?: unknown
   readonly facts?: Record<string, unknown>
+  /** Those its route's rules look at. */
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 export type DeliveryState =

@@ -903,9 +903,10 @@ needed. Confidence is worked out differently by each, so numbers set for one do 
 A route's `decision` (`rules.ts`) is a list of rules, the first that holds deciding deliver, digest or
 log: a rule looks at the item, at the model's answers, or at both, and the model is asked only when a
 rule that needs it is reached. `accept` leaves the item `deciding`; `deliver.ts` asks, eight at a time,
-and keeps the verdict with the delivery. What the model cannot answer is delivered and says so, and what
-an exclusion keeps out of the log is not sent to a model. Changing a route's model makes it watch only
-until it is let send. Jobs ask with `ctx.decide`, agents and bots with `decide`.
+three for one route, and keeps the verdict with the delivery. What the model cannot answer is delivered
+and says so. Only what `EventLog.forOutside` lets out is sent to a model: nothing an exclusion keeps out,
+and the rest without secrets, codes and card numbers. Another model behind a route, its own or the
+default, makes it watch only until it is let send, and holds what waits on it. Jobs ask with `ctx.decide`, agents and bots with `decide`.
 
 ### The log
 

@@ -88,6 +88,9 @@ const routeInput = {
   ),
   enabled: optional(S.Boolean),
 }
+/** Why a route only watches though nobody asked it to. */
+export const modelChanged =
+  "its model changed, and numbers set for one do not hold for another: look at what it decides, then let it send"
 const nameRule = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/
 
 export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
@@ -348,7 +351,10 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           if (change.to !== undefined) await mayAim(source)
           const next = name?.trim() ?? route.name
           if (!nameRule.test(next)) throw new ActionError("not a push's name")
-          await store.saveRoute(source.id, await fields(next, change, route), route.id)
+          const made = await fields(next, change, route)
+          const held =
+            change.shadow === undefined && made.mode === "shadow" && route.mode === "live"
+          await store.saveRoute(source.id, made, route.id, held ? modelChanged : null)
           deps.poke()
           return { source: await sourceView(source) }
         }),

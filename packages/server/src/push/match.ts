@@ -114,6 +114,18 @@ export function nestsTooDeep(json: string): boolean {
   }
   return false
 }
+const storable = (text: string): string =>
+  text.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\ufffd")
+/** JSON a jsonb column takes: it refuses a NUL and half a character, in a name too. */
+export const jsonText = (value: unknown): string =>
+  JSON.stringify(value, (_key, one: unknown) =>
+    typeof one === "string"
+      ? storable(one)
+      : typeof one === "object" && one !== null && !Array.isArray(one)
+        ? Object.fromEntries(Object.entries(one).map(([key, held]) => [storable(key), held]))
+        : one,
+  )
+
 /** Data as text to read. Laid out over lines only when that costs little: indents grow with depth. */
 export const readable = (data: unknown): string => {
   if (tooDeep(data)) return "(nested too deeply to show)"
