@@ -303,6 +303,21 @@ export default job<{ what: string }>({
   await sell("curlew", "succeeded")
   await sell("dunlin", "succeeded")
 
+  // A script from before bindings, which has it by its name, goes on as it did.
+  await s.tool("create_job", {
+    name: "old till",
+    code: `import { job } from "lasso/jobs"
+export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "again" }) })
+`,
+  })
+  const { run: old } = await s.tool<{ run: { id: string } }>("run_job", { job: "old till" })
+  await s.until(
+    async () =>
+      (await s.tool<{ run: { status: string } }>("get_run", { run: old.id })).run.status ===
+      "succeeded",
+    "a job that pushes by the name",
+  )
+
   // On its page: each once, with what became of it, opening to all of it.
   await page.waitForFunction(() => {
     const ends = [...document.querySelectorAll(".arrival-end")].map((one) => one.textContent)
@@ -348,6 +363,12 @@ export default job<{ what: string }>({
       ),
     "the webhook removed",
   )
+  // What the job is bound to is gone, which its next push says; its settings still save.
+  const { job: till } = await s.tool<{ job: { spec: { settings: object } } }>("get_job", {
+    job: "till",
+  })
+  await s.tool("update_job", { job: "till", settings: { ...till.spec.settings, retries: 0 } })
+  assert.match((await sell("tern", "failed")).error ?? "", /not there any more/)
 
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })

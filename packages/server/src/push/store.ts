@@ -7,7 +7,7 @@ import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { inlineCap, jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
+import { jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import type {
   Condition,
   Delivery,
@@ -408,6 +408,7 @@ export class PushStore {
           at: item.at ?? now,
           kind: "push",
           source: `webhook:${source.id}`,
+          via: `push:${source.name}`,
           externalId: `${source.id}:${id}`,
           from: item.from ?? source.name,
           to: [...to].join(" ") || source.owner,
@@ -443,7 +444,7 @@ export class PushStore {
         ...(item.from === undefined ? {} : { from: item.from }),
         ...(item.title === undefined ? {} : { title: item.title }),
         text: plain(item.text.slice(0, payloadCap)),
-        ...(item.note === undefined ? {} : { note: plain(item.note.slice(0, inlineCap)) }),
+        ...(item.note === undefined ? {} : { note: plain(item.note.slice(0, payloadCap)) }),
       }
       for (const route of routes)
         await this.enqueue(

@@ -96,6 +96,8 @@ export interface Context<I = unknown> {
    * job. The webhook says where it goes: a bot, an agent, Duet, or the log.
    */
   readonly hooks: Readonly<Record<string, Hook>>
+  /** @deprecated By a webhook's name, which breaks when it is renamed: bind it, and use `hooks`. */
+  push(source: string, item: PushItem, options?: NodeOptions): Promise<void>
   /**
    * Fires the bot this job's spec names (its `bot`): its prompt to the bot, or
    * its watch's command in the bot's folder where the bot runs, waiting for
@@ -189,7 +191,7 @@ export interface PushItem {
   readonly from?: string
   readonly title?: string
   readonly text: string
-  /** What the target reads in place of the text, which the log keeps whole. */
+  /** What the target reads in place of the text, which the log keeps whole. In a digest, its title. */
   readonly note?: string
   readonly data?: unknown
   /** What this job knows of it, for a route's conditions: `{ vip: true }`. */
@@ -581,6 +583,10 @@ export async function __start(definition: JobDefinition): Promise<never> {
       await keyed(made, {}, () => call("bot", { bot: name, text, key: made.key }))
     },
     decide: async (ask) => keyed(claim("decide"), {}, () => call<Decided>("decide", { ...ask })),
+    push: async (source, item) => {
+      const made = claim(`push ${source}`)
+      await keyed(made, {}, () => call("push", { source, item, key: made.key }))
+    },
     hooks: new Proxy<Record<string, Hook>>(
       {},
       {

@@ -862,9 +862,14 @@ const pushTo = async (ref: string, item: PushItem) => {
 /** The webhooks a job's settings name, each by its id; one it says how to make is made. */
 const bindHooks = async (
   given: NonNullable<JobSettings["hooks"]>,
+  had: ReadonlyArray<string>,
 ): Promise<Record<string, string>> => {
   const bound: Record<string, string> = {}
   for (const [as, ref] of Object.entries(given)) {
+    if (typeof ref === "string" && had.includes(ref)) {
+      bound[as] = ref
+      continue
+    }
     const name = typeof ref === "string" ? ref : ref.name
     let source = await pushStore.source(name)
     if (!source && typeof ref !== "string") {
@@ -1695,8 +1700,13 @@ if (runsLoops) {
   startEventDelivery(eventRuntime)
   const lassoAsks = { address: "", title: "Lasso" }
   const trouble = new PushTrouble(pushStore, {
-    raise: async (ask) =>
-      (await agentAsks.create(lassoAsks, { ...ask, options: [{ label: "OK" }] })).ask.id,
+    raise: (ask) => agentAsks.create(lassoAsks, { ...ask, options: [{ label: "OK" }] }),
+    open: (prefix) =>
+      store.all(
+        "SELECT id,dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
+        prefix.length,
+        prefix,
+      ),
     withdraw: (id) => agentAsks.withdraw(lassoAsks, id, "it went through").catch(() => undefined),
   })
   setInterval(() => {

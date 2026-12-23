@@ -39,9 +39,10 @@ test("a job's push source becomes a closed webhook, with its route, its log and 
     ])
       await db.run(
         `INSERT INTO log_entries(at,kind,source,external_id,from_who,to_who,title,body,state)
-           VALUES (1,?,?,'x','','','','','full')`,
+           VALUES (1,?,?,?,'','','','','full')`,
         kind,
         source,
+        kind,
       )
     await migrateLasso(db)
     expect(await db.all("SELECT id,kind,auth FROM push_sources ORDER BY id")).toEqual([

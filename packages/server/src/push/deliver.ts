@@ -67,6 +67,7 @@ const selected = "id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::
 const sentOf = (row: Row): Sent => ({
   entry: row.entry,
   route: row.name,
+  id: row.route,
   pointer: row.content === "pointer",
   payload: row.payload,
   instructions: row.instructions,

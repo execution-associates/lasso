@@ -152,7 +152,9 @@ const lineBytes = 5000
 
 export interface Sent {
   readonly entry: number | null
+  /** The route's name, and its id: two routes may share a name. */
   readonly route: string
+  readonly id?: string | undefined
   readonly pointer: boolean
   readonly instructions?: string | null
   /** Gathered for a digest, whose times are in this zone: one line of it. */
@@ -210,7 +212,7 @@ function digestLine({ payload, entry, digest, pointer }: Sent): string {
   return `- ${[
     at,
     !pointer && payload.from && oneLine(payload.from, 60),
-    !pointer && oneLine(payload.title || payload.text, 100),
+    !pointer && oneLine(payload.title || payload.note || payload.text, 100),
     whyWord(payload),
     entry === null ? undefined : `log ${entry}`,
   ]
@@ -263,7 +265,20 @@ export function message(
   const parts: Array<string | { readonly route: string; readonly lines: string[] }> = []
   let size = 0
   let count = 0
-  for (const item of items.slice(0, 200)) {
+  // Two routes of one name are told apart, as each has its own instructions.
+  const names = new Map<string, string>()
+  const named = (item: Sent): Sent => {
+    const id = item.id ?? item.route
+    let name = names.get(id)
+    if (name === undefined) {
+      const taken = [...names.values()]
+      name = item.route
+      for (let n = 2; taken.includes(name); n++) name = `${item.route.slice(0, 58)} (${n})`
+      names.set(id, name)
+    }
+    return { ...item, route: name }
+  }
+  for (const item of items.slice(0, 200).map(named)) {
     const told =
       item.instructions && !instructions.has(item.route)
         ? `What to do with ${tag(item.route)}: ${plain(item.instructions).trim()}`

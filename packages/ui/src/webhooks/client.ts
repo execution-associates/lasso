@@ -26,6 +26,9 @@ export const Route = S.Struct({
   enabled: S.Boolean,
   problem: S.optionalKey(S.String),
   held: S.optionalKey(S.Boolean),
+  /** Of the last seven days. */
+  failed: S.optionalKey(S.Number),
+  waiting: S.optionalKey(S.Number),
 })
 export type Route = typeof Route.Type
 const Job = S.Struct({ id: S.String, name: S.String })
@@ -44,8 +47,6 @@ export const Source = S.Struct({
   routes: S.Array(Route),
   /** The jobs that push to it. */
   jobs: S.Array(Job),
-  failed: S.Number,
-  waiting: S.Number,
   /** The job it starts. */
   starts: S.optionalKey(Job),
   /** The bot a channel or a job's webhook is for. */

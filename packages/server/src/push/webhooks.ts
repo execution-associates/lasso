@@ -109,27 +109,28 @@ export function webhookActions(deps: WebhookDeps): ReadonlyArray<LassoAction> {
           hooks(self),
           channels(self),
           deps.bound(),
-          db.all<{ source: string; state: DeliveryState; n: number }>(
-            `SELECT r.source,d.state,count(*)::int AS n FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-               WHERE d.state IN ('waiting','failed') AND d.created>? AND (?::text IS NULL OR r.target->>'name'=?)
-               GROUP BY 1,2`,
+          db.all<{ route: string; state: DeliveryState; n: number }>(
+            `SELECT route,state,count(*)::int AS n FROM push_deliveries
+               WHERE state IN ('waiting','failed') AND created>? GROUP BY 1,2`,
             now() - 7 * 86_400_000,
-            self === null ? null : self.slice(4),
-            self === null ? null : self.slice(4),
           ),
         ])
-        const count = (source: string, state: DeliveryState) =>
-          counts.find((one) => one.source === source && one.state === state)?.n ?? 0
+        const count = (route: string, state: DeliveryState) =>
+          counts.find((one) => one.route === route && one.state === state)?.n ?? 0
         const views = await Promise.all(
           own.map(async (source) => {
             const view = await deps.sourceView(source)
-            const routes = view.routes as ReadonlyArray<{ to: string | null }>
+            const routes = view.routes as ReadonlyArray<{ id: string; to: string | null }>
             return {
               ...view,
-              routes: self === null ? routes : routes.filter((one) => one.to === self),
+              routes: routes
+                .filter((one) => self === null || one.to === self)
+                .map((one) => ({
+                  ...one,
+                  failed: count(one.id, "failed"),
+                  waiting: count(one.id, "waiting"),
+                })),
               jobs: self === null ? (bound.get(source.id) ?? []) : [],
-              failed: count(source.id, "failed"),
-              waiting: count(source.id, "waiting"),
             }
           }),
         )
@@ -150,8 +151,6 @@ export function webhookActions(deps: WebhookDeps): ReadonlyArray<LassoAction> {
               ...(one.bot === null ? {} : { bot: one.bot }),
               routes: [],
               jobs: [],
-              failed: 0,
-              waiting: 0,
             })),
             ...chans.map((one) => ({
               id: channelId(one.bot, one.server),
@@ -163,8 +162,6 @@ export function webhookActions(deps: WebhookDeps): ReadonlyArray<LassoAction> {
               bot: one.bot,
               routes: [],
               jobs: [],
-              failed: 0,
-              waiting: 0,
             })),
           ],
         }

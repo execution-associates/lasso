@@ -1164,8 +1164,7 @@ type Listed = {
     auth?: string | null
     url?: string
     jobs: Array<{ name: string }>
-    failed: number
-    routes: Array<{ to: string | null }>
+    routes: Array<{ to: string | null; failed: number }>
   }>
 }
 type Came = {
@@ -1249,7 +1248,8 @@ test("one list of all that comes in, and each one's log with what became of it",
     ["ragnar.mail", "job"],
     ["mail", "channel"],
   ])
-  expect(webhooks[0]).toMatchObject({ auth: null, jobs: [{ name: "nightly" }], failed: 0 })
+  expect(webhooks[0]).toMatchObject({ auth: null, jobs: [{ name: "nightly" }] })
+  expect(webhooks[0]!.routes.map((one) => one.failed)).toEqual([0, 0])
   expect(webhooks[0]!.url).toBeUndefined()
 
   const came = await call<Came>("list_webhook_log", { id: source.id, limit: 2 })
@@ -1333,6 +1333,10 @@ test("a digest is one line an item, and holds more than fifty", async () => {
   expect(text).toContain("digest, 70 items")
   expect(text.match(/^- .*Letter \d+ · log \d+$/gm)).toHaveLength(70)
   expect(text.match(/--- data/g)).toHaveLength(1)
+  await pushIn(source.id, { from: "Ann", text: "a long letter", note: "in short" })
+  now += 86_400_000
+  await delivery.tick()
+  expect(sent[1]!.text).toContain("Ann · in short · log")
 })
 
 test("a target is told by which rule something came", async () => {
@@ -1372,20 +1376,23 @@ test("a target is told by which rule something came", async () => {
 })
 
 test("a push that does not get through is told once, and taken back when it does", async () => {
-  const asks: Array<{ id: string; question: string; open: boolean }> = []
-  const trouble = new PushTrouble(
-    store,
-    {
-      raise: async ({ question }) => {
-        asks.push({ id: String(asks.length), question, open: true })
-        return String(asks.length - 1)
+  const asks: Array<{ id: string; key: string; question: string; open: boolean }> = []
+  const watching = () =>
+    new PushTrouble(
+      store,
+      {
+        raise: async ({ question, dedupe_key: key }) => {
+          if (asks.some((one) => one.open && one.key === key)) return
+          asks.push({ id: String(asks.length), key, question, open: true })
+        },
+        open: async (prefix) => asks.filter((one) => one.open && one.key.startsWith(prefix)),
+        withdraw: async (id) => {
+          asks[Number(id)]!.open = false
+        },
       },
-      withdraw: async (id) => {
-        asks[Number(id)]!.open = false
-      },
-    },
-    () => now,
-  )
+      () => now,
+    )
+  let trouble = watching()
   const { source } = await make({ from: { job: true }, to: { duet: "Claude" } })
   await pushIn(source.id, { text: "one" })
   fail = new Away("no live coordinator")
@@ -1400,6 +1407,8 @@ test("a push that does not get through is told once, and taken back when it does
   expect(asks).toEqual([])
   await minutes(10)
   expect(asks.map((one) => one.question)).toEqual(["1 push has waited over 30 minutes for Duet"])
+  // Lasso restarts meanwhile: it is still taken back.
+  trouble = watching()
   fail = undefined
   await minutes(2)
   expect(asks[0]!.open).toBe(false)
@@ -1411,4 +1420,58 @@ test("a push that does not get through is told once, and taken back when it does
     ["1 push has waited over 30 minutes for Duet", false],
     ["1 push to Duet could not be delivered", true],
   ])
+  // Another that waits, and gets through, does not take that one back.
+  await pushIn(source.id, { text: "three" })
+  fail = new Away("no live coordinator")
+  await minutes(40)
+  fail = undefined
+  await minutes(2)
+  expect(asks.slice(3).map((one) => one.open)).toEqual([false])
+  expect(asks[2]!.open).toBe(true)
+})
+
+test("two routes of one name keep their own instructions", async () => {
+  const { source } = await make({
+    name: "Deploys",
+    from: { job: true },
+    to: { bot: "ops" },
+    instructions: "Wake me.",
+    filter: [{ field: "text", op: "is", value: "down" }],
+  })
+  await call("create_push", {
+    name: "Deploys",
+    from: { source: source.id },
+    to: { bot: "ops" },
+    instructions: "Only file it.",
+    filter: [{ field: "text", op: "is", value: "up" }],
+  })
+  for (const text of ["down", "up"]) await pushIn(source.id, { text })
+  now += burstMs
+  await delivery.tick()
+  const { text } = sent[0]!
+  expect(text).toContain("What to do with [push Deploys]: Wake me.")
+  expect(text).toContain("What to do with [push Deploys (2)]: Only file it.")
+  expect(text).toMatch(/\[push Deploys \(2\)\][^\n]*\n--- data [0-9a-f]+\nup/)
+})
+
+test("an exclusion may name a webhook, and a bot is told of itself alone", async () => {
+  const { source } = await make({ name: "Payroll", from: { job: true }, to: { bot: "ops" } })
+  await call("create_push", { name: "x", from: { source: source.id }, to: { bot: "sales" } })
+  const { entry } = await pushIn(source.id, { from: "Ann", text: "a salary" })
+  const seen = await log.read(entry!, { bot: "ops" })
+  expect(seen?.to).toBe("bot:ops")
+  expect((await log.search({ who: "ops" }, { bot: "ops" })).entries.map((one) => one.to)).toEqual([
+    "bot:ops",
+  ])
+  expect((await log.read(entry!))?.to).toContain("bot:sales")
+  await log.change({
+    exclusions: [{ name: "pay", terms: [{ kind: "word", value: "Payroll" }] }],
+  })
+  const kept = await pushIn(source.id, { from: "Ann", text: "another salary" })
+  expect(await log.read(kept.entry!)).toMatchObject({ state: "excluded", text: "" })
+  // Its own webhook's jobs are not named to it either.
+  const own = await make({ name: "Own", from: { job: true } }, bot("ops"))
+  bound[own.source.id] = [{ id: "job_1", name: "secret-project" }]
+  const refused = call("delete_push_source", { id: own.source.id }, bot("ops"))
+  await expect(refused).rejects.toThrow("jobs push to Own")
 })

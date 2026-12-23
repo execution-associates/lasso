@@ -64,7 +64,11 @@ export function jobActions(deps: {
   /** What the webhooks are served with (hook.ts): test_webhook sends through it. */
   readonly hooks?: HookDeps
   /** The webhooks a job names, each by its id: made when it says how and there is none, else refused. */
-  readonly bind?: (given: NonNullable<JobSettings["hooks"]>) => Promise<Record<string, string>>
+  readonly bind?: (
+    given: NonNullable<JobSettings["hooks"]>,
+    /** The ids it is bound to already: one whose webhook is gone does not stop another change. */
+    had: ReadonlyArray<string>,
+  ) => Promise<Record<string, string>>
   /** What the webhooks with these ids are called now; one that is gone is left out. */
   readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
 }): ReadonlyArray<LassoAction> {
@@ -90,10 +94,16 @@ export function jobActions(deps: {
     return steps
   }
   /** Settings as they are kept: each webhook by its id. */
-  const bound = async <T extends JobSettings | undefined>(settings: T): Promise<T> => {
+  const bound = async <T extends JobSettings | undefined>(
+    settings: T,
+    was?: JobSpec,
+  ): Promise<T> => {
     if (settings?.hooks === undefined) return settings
     if (!deps.bind) throw new JobError("webhooks cannot be bound yet", 503)
-    return { ...settings, hooks: await deps.bind(settings.hooks) }
+    return {
+      ...settings,
+      hooks: await deps.bind(settings.hooks, was ? hooksOf(was).map(([, id]) => id) : []),
+    }
   }
   const hooksView = async (spec: JobSpec) => {
     const hooks = hooksOf(spec)
@@ -205,7 +215,7 @@ export function jobActions(deps: {
         if (bot && code !== undefined && code !== current.spec.code) {
           throw new JobError("a bot job's script is lasso's: it fires its bot", 422)
         }
-        const next = await bound(settings)
+        const next = await bound(settings, current.spec)
         const changes =
           code !== undefined ||
           dependencies !== undefined ||

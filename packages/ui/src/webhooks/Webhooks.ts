@@ -16,9 +16,8 @@ import { Skeleton } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { WebhookLog } from "./WebhookLog.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
-import { Switch, SwitchBare } from "../ui/Switch.ts"
+import { SwitchBare } from "../ui/Switch.ts"
 import {
-  Auth,
   changeRoute,
   closeSource,
   Condition,
@@ -1103,6 +1102,9 @@ export const Webhooks = Html.component({
     }
 
     const listed = (source: Source) => {
+      const failed = source.routes
+        .filter((one) => only === null || one.to === only)
+        .reduce((sum, one) => sum + (one.failed ?? 0), 0)
       const on = source.id === open?.id && !model.adding
       const off =
         !source.enabled || (source.routes.length > 0 && !source.routes.some((one) => one.enabled))
@@ -1125,8 +1127,8 @@ export const Webhooks = Html.component({
           .class("flex flex-none flex-col items-end text-12 text-muted")
           .children(
             source.last !== null && h.span.children(ago(now, Date.parse(source.last))),
-            source.failed > 0
-              ? h.span.class("text-bad").children(`${source.failed} failed`)
+            failed > 0
+              ? h.span.class("text-bad").children(`${failed} failed`)
               : off
                 ? h.span.children("off")
                 : source.routes.some((one) => one.shadow) && h.span.children("watching"),

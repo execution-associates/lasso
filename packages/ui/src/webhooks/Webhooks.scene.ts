@@ -40,8 +40,6 @@ const source = (id: string, name: string, to: string | null): Source => ({
   auth: "bearer",
   routes: [route(`r${id}`, to)],
   jobs: [],
-  failed: 0,
-  waiting: 0,
 })
 const props = { now, only: "bot:ops", linked: false, at: null, targets: [] }
 const draft = {

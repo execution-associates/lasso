@@ -29,6 +29,8 @@ export interface NewEntry {
   readonly kind: LogKind
   /** Where it came in: `mcp:<server>`, `channel:<name>`, `webhook:<id>`, `chat`, `agents`, `duet`. */
   readonly source: string
+  /** What the source is called, when `source` does not say: an exclusion may name it. */
+  readonly via?: string | undefined
   /** The source's own id for it: the same one again is kept once. */
   readonly externalId?: string | undefined
   /** `agent:<address>`, `bot:<name>`, `duet:<channel>`, `server:<id>`, or a person. */
@@ -112,14 +114,15 @@ const queueBytes = 64 * 1024 * 1024
 const columns =
   "id, at, kind, source, external_id, from_who, to_who, thread, title, data, state, why, cut, (SELECT p.name FROM push_sources p WHERE log_entries.source='webhook:' || p.id) AS via"
 
-const entryOf = (row: Row): LogEntry => ({
+/** `who`: whose view it is, told of itself alone where a push went to others too. */
+const entryOf = (row: Row, who?: string): LogEntry => ({
   id: row.id,
   at: new Date(row.at).toISOString(),
   kind: row.kind,
   source: row.source,
   ...(row.via === null ? {} : { via: row.via }),
   from: row.from_who,
-  to: row.to_who,
+  to: who !== undefined && row.to_who.split(" ").includes(who) ? who : row.to_who,
   ...(row.thread === null ? {} : { thread: row.thread }),
   ...(row.title === "" ? {} : { title: row.title }),
   state: row.state,
@@ -231,7 +234,7 @@ export class EventLog implements LogSink {
     if (!settings.kinds[entry.kind]) return undefined
     const masks = this.masks()
     const title = entry.title ?? ""
-    const names = [entry.source, entry.from, entry.to, entry.thread ?? "", title]
+    const names = [entry.source, entry.via ?? "", entry.from, entry.to, entry.thread ?? "", title]
     const excluded =
       settings.exclusions.length === 0
         ? undefined
@@ -345,7 +348,7 @@ export class EventLog implements LogSink {
    * write to it, or have, and one's words are not another's (history_read
    * answers those by conversation).
    */
-  private async scope(view: LogView): Promise<{ sql: string; params: string[] }> {
+  private async scope(view: LogView): Promise<{ sql: string; params: string[]; who?: string }> {
     if (view.bot === undefined) return { sql: "", params: [] }
     if ((await this.settings()).wholeLogBots.includes(view.bot)) return { sql: "", params: [] }
     const who = `bot:${view.bot}`
@@ -353,6 +356,7 @@ export class EventLog implements LogSink {
     return {
       sql: " AND (from_who=? OR to_who=? OR (kind='push' AND ?=ANY(string_to_array(to_who,' ')))) AND source<>'chat'",
       params: [who, who, who],
+      who,
     }
   }
 
@@ -429,7 +433,7 @@ export class EventLog implements LogSink {
       if (rows.length === 0 && text.length >= 3) rows = await run(`${part} ILIKE ?`, [like(text)])
     const page = rows.slice(0, limit)
     return {
-      entries: page.map((row) => ({ ...entryOf(row), snippet: row.snippet })),
+      entries: page.map((row) => ({ ...entryOf(row, scope.who), snippet: row.snippet })),
       ...(rows.length > limit ? { next: page.at(-1)!.id } : {}),
     }
   }
@@ -443,7 +447,7 @@ export class EventLog implements LogSink {
     )
     return (
       row && {
-        ...entryOf(row),
+        ...entryOf(row, scope.who),
         untrusted: true,
         text: row.body,
         ...(row.data === null ? {} : { data: row.data }),

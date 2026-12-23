@@ -428,6 +428,10 @@ const changeOf = (
   draft: Draft,
   input: unknown,
 ): { readonly change: JobChange } | { readonly error: string } => {
+  const twice = draft.hooks.find(
+    (one, at) => draft.hooks.findIndex((other) => other.as.trim() === one.as.trim()) < at,
+  )
+  if (twice !== undefined) return { error: `Two webhooks are called ${twice.as.trim()}.` }
   const change: JobChange = {
     code: draft.code,
     dependencies: draft.dependencies,

@@ -434,7 +434,9 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           const jobs = (await deps.bound()).get(source.id) ?? []
           if (jobs.length > 0 && String(anyway) !== "true")
             throw new ActionError(
-              `${jobs.map((one) => one.name).join(", ")} push${jobs.length === 1 ? "es" : ""} to ${source.name}: a run that does would fail`,
+              asking() === null
+                ? `${jobs.map((one) => one.name).join(", ")} push${jobs.length === 1 ? "es" : ""} to ${source.name}: a run that does would fail`
+                : `jobs push to ${source.name}, and their runs would fail`,
               409,
             )
           if (source.kind === "event") await deps.unwatch(source)
