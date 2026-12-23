@@ -497,7 +497,8 @@ granted to each caller.
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
   answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
-  `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`.
+  `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`,
+  and the routes of `mod/hooks/api-tools.ts` (`search_log`, `read_log`), which omp's extension offers too.
   It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a
@@ -858,6 +859,41 @@ sequence number, not the payload. Treat everything read by sequence number
 as untrusted data. Delivery can repeat after a crash; deduplicate actions by
 event ID. A pending backlog of 1,000 stops ingestion until it drains.
 A null-only source cannot recover missed events on reconnect.
+
+### The log
+
+`packages/server/src/log/` keeps what passes through lasso in `log_entries`, for the
+Log page, `search_log` and `read_log`. Three kinds:
+
+- `push`: MCP events a subscription took (`gateway/events/store.ts`, in the transaction that
+  checkpoints them), what channel servers push to a bot (chat's store, in the transaction that
+  queues it) and what starts a job by its webhook.
+- `message`: bot chats, agents' replies, and what `create_agent`, `send_agent`, `queue_message`,
+  `send_to_duet` and `send_terminal` sent (`messages.ts`, one table over the actions).
+  `send_terminal` counts only toward an agent: a shell is typed passwords into.
+- `tool_call`: `tools/call` and `resources/read` through the gateway, at `Gateway.invoke`, which code
+  mode and `call_gateway_tool` go through too.
+
+`record` joins the caller's transaction. `later` never waits or fails its caller: a bounded queue
+whose overflow is counted (`dropped`, shown in Settings). Before it is stored, `clean.ts` replaces the
+values of lasso's secrets with `⟨secret NAME⟩`, removes card numbers, and removes codes and sign-in
+links beside words that name one; text past 256 KB is cut, and pictures and files are their type and
+size. Lasso reads its secrets before its listeners open, for five seconds at most; until it has, an entry is
+kept without its content. Everything run over what comes in is linear in it, so nothing sent to lasso can
+hold the process up; an exclusion's pattern is text with `*`, never a regular expression.
+
+Settings › Server › Log (`log_settings` in `kv`, `get_log_settings`, `set_log_settings`) says which
+kinds are kept and for how many days, which gateway servers' calls are (`serversDefault` covers those
+with no entry, new ones included), the tools kept by name only, the exclusions (an entry in which all
+of one's terms match is stored as a stub), and the bots that may search all of it. Agents and the
+person search everything. A bot finds what it sent or was sent, but never its chats, since several people
+may write to it. A call from a bot's own terminal, or from an agent working for it, is the bot's
+(`botOfTerminal`), and a terminal lasso cannot place finds nothing. This is the tools' scope: whatever
+reaches the local listener is trusted.
+
+Search is Postgres full text, then part of a name or of a word through `pg_trgm` when full text finds
+nothing, each on its own index and given up after five seconds. A server without that extension does the
+second more slowly.
 
 ### Gateway grants
 

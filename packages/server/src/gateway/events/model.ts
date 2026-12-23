@@ -1,5 +1,6 @@
 import type { Db } from "@lasso/chat-server/pg"
 import type { Gateway } from "../catalog.ts"
+import type { EventLog } from "../../log/log.ts"
 import type { Caller } from "../registry.ts"
 import type { Fields } from "../protocol.ts"
 import type { EventDeliveryMode, EventOccurrence, DeliveryStatus } from "./beta/schema.ts"
@@ -69,6 +70,7 @@ export interface Policy {
 }
 export interface Runtime {
   db: Db
+  log?: EventLog
   gateway: Gateway
   admins: () => readonly string[]
   held: () => boolean

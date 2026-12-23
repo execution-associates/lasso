@@ -51,6 +51,7 @@ import {
   WAITING_JUDGE,
   withAsksNote,
 } from "./asks"
+import { API_TOOLS, apiRequest } from "./api-tools"
 import { DOC_TOOLS, docRequest } from "./docs"
 import { draftBridge } from "./draft"
 import { routeModel, subagents, type Threads, throughConnector } from "./subagents"
@@ -1290,12 +1291,26 @@ async function onOpenFile($: EngineInterface, e: any) {
 }
 
 async function onDocTool($: EngineInterface, e: any) {
-  if (!local) return { deny: "no lasso answers on this machine" }
   const spec = DOC_TOOLS.find((tool) => e.tool === "mcp__lasso__" + tool.name)
-  if (!spec) return { deny: "unknown Docs tool" }
+  return spec
+    ? onLassoRequest($, (terminal) => docRequest(spec, e, terminal))
+    : { deny: "unknown Docs tool" }
+}
+
+async function onApiTool($: EngineInterface, e: any) {
+  const spec = API_TOOLS.find((tool) => e.tool === "mcp__lasso__" + tool.name)
+  return spec ? onLassoRequest($, () => apiRequest(spec, e)) : { deny: "unknown tool" }
+}
+
+/** A tool that is one request to lasso's own API, made as this terminal. */
+async function onLassoRequest(
+  $: EngineInterface,
+  made: (terminal: string | null) => { path: string; method: string; body?: string },
+) {
+  if (!local) return { deny: "no lasso answers on this machine" }
   try {
     const terminal = await ownTerminal($)
-    const { path, ...init } = docRequest(spec, e, terminal)
+    const { path, ...init } = made(terminal)
     const response = await $.http.fetch(`${local}${path}`, {
       ...init,
       headers: {
@@ -1525,7 +1540,9 @@ async function onOpenPage($: EngineInterface, e: any) {
 
 /** The page tools: onOpenPage answers them all. */
 const PAGE_TOOLS = [OPEN_PAGE, ...SHARE_TOOLS, SEND_PAGE, PAGE_EVENTS, PAGE_STATE]
-const OWN_NAMES = [OPEN_FILE, ...DOC_TOOLS, ...PAGE_TOOLS].map((tool) => tool.name).join("|")
+const OWN_NAMES = [OPEN_FILE, ...DOC_TOOLS, ...API_TOOLS, ...PAGE_TOOLS]
+  .map((tool) => tool.name)
+  .join("|")
 const ASK_NAMES = ASK_TOOLS.map((tool) => tool.name).join("|")
 /**
  * A tool of the person's lasso connector that the mod has too. The asks' tools
@@ -1588,6 +1605,7 @@ async function onConnectorCopy($: EngineInterface, e: any, next: any) {
     // No such Doc here: the connector may reach another lasso that has it.
     return answered.deny?.startsWith("lasso (404)") ? next(e) : answered
   }
+  if (API_TOOLS.some((tool) => tool.name === name)) return onApiTool($, call)
   if (name === OPEN_FILE.name) return onOpenFile($, call)
   if (PAGE_TOOLS.some((tool) => tool.name === name)) return onOpenPage($, call)
   const asked = { ...own, tool: name }
@@ -1713,7 +1731,7 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
     await $.tool.register(SEND_PAGE).catch(() => {})
     await $.tool.register(PAGE_EVENTS).catch(() => {})
     await $.tool.register(PAGE_STATE).catch(() => {})
-    for (const { name, description, inputSchema } of DOC_TOOLS)
+    for (const { name, description, inputSchema } of [...DOC_TOOLS, ...API_TOOLS])
       await $.tool.register({ name, description, inputSchema }).catch(() => {})
     await $.command
       .register({
@@ -1772,6 +1790,7 @@ export const register: Register = (on) => {
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
   for (const tool of DOC_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onDocTool)
+  for (const tool of API_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onApiTool)
   on("tool.run", { tool: "mcp__lasso__open_page" }, onOpenPage)
   for (const tool of SHARE_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onOpenPage)
   on("tool.run", { tool: "mcp__lasso__send_page" }, onOpenPage)

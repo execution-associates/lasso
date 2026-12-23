@@ -2,11 +2,11 @@ import { randomInt } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import { writeSecret } from "../../secrets.ts"
 import type { EventOccurrence } from "./beta/schema.ts"
-import { nonce, secretKey, type Runtime, type Subscription } from "./model.ts"
+import { hash, nonce, secretKey, type Runtime, type Subscription } from "./model.ts"
 
 // Every producer and delivery completion locks the subscription before its items.
 // Db.tx retries serialization conflicts, so side effects belong in afterCommit.
-type Journal = Pick<Runtime, "db" | "poke" | "abort">
+type Journal = Pick<Runtime, "db" | "poke" | "abort" | "log">
 type Registration = Pick<
   Subscription,
   | "id"
@@ -69,7 +69,7 @@ export async function insert(rt: Journal, sub: Registration): Promise<Subscripti
   return row!
 }
 
-async function enqueue(db: Db, sub: Subscription, events: EventOccurrence[]) {
+async function enqueue({ db, log }: Journal, sub: Subscription, events: EventOccurrence[]) {
   const target = sub.target
   const batch = []
   for (const event of events) {
@@ -84,6 +84,25 @@ async function enqueue(db: Db, sub: Subscription, events: EventOccurrence[]) {
     batch.push({ event, message: `msg_${nonce()}` })
   }
   if (!batch.length) return 0
+  // In this transaction: an event acknowledged upstream is in the log.
+  if (log)
+    for (const { event } of batch)
+      await log.record({
+        at: Date.parse(event.timestamp) || Date.now(),
+        kind: "push",
+        source: sub.server === null ? "lasso" : `mcp:${sub.server}`,
+        externalId: hash([sub.id, event.eventId]),
+        from: sub.server === null ? "lasso" : `server:${sub.server}`,
+        to:
+          target.kind === "agent"
+            ? `agent:${target.address}`
+            : target.kind === "bot"
+              ? `bot:${target.name}`
+              : `webhook:${new URL(target.url).host}`,
+        title: sub.name,
+        text: JSON.stringify(event.data, null, 2),
+        data: { eventId: event.eventId, event: event.data },
+      })
   // One round trip for the batch. Choose the first occurrence of each ID in
   // this page, then restore wire order before allocating queue positions.
   const { changes } = await db.run(
@@ -211,7 +230,7 @@ export async function checkpoint(
     }
     const outbound = row.target.kind === "webhook"
     if (gap && !outbound) await notice(db, row.id, "gap", cursor)
-    const count = await enqueue(db, row, events)
+    const count = await enqueue(rt, row, events)
     const safe = outbound && (await barrier(db, row.id, cursor, gap, !count))
     if (safe && gap) await notice(db, row.id, "gap", cursor)
     const visibleGap = gap && (!outbound || safe)

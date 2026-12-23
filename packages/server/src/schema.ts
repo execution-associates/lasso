@@ -507,6 +507,28 @@ const steps: readonly string[] = [
   // Each bot's chat job (chat_jobs) as the Job it became, a bot job
   // (jobs/bot-target.ts, migrateBotJobs): moved once, at a start.
   `CREATE TABLE job_bot_moves (chat_job TEXT PRIMARY KEY, job_id TEXT NOT NULL, at BIGINT NOT NULL);`,
+  // The log (log/log.ts): what passes through lasso, searchable. The trigram
+  // index makes searches for part of a word quick; a server without the
+  // extension does them slower.
+  `CREATE TABLE log_entries(
+     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at BIGINT NOT NULL, kind TEXT NOT NULL,
+     source TEXT NOT NULL, external_id TEXT, from_who TEXT NOT NULL, to_who TEXT NOT NULL, thread TEXT,
+     title TEXT NOT NULL, body TEXT NOT NULL, data JSONB, state TEXT NOT NULL, why TEXT, cut INTEGER NOT NULL DEFAULT 0,
+     words TSVECTOR GENERATED ALWAYS AS
+       (to_tsvector('english'::regconfig, title || ' ' || from_who || ' ' || to_who || ' ' || left(body,100000))) STORED);
+   CREATE UNIQUE INDEX log_entries_external ON log_entries(source,external_id) WHERE external_id IS NOT NULL;
+   CREATE INDEX log_entries_words ON log_entries USING GIN(words);
+   CREATE INDEX log_entries_age ON log_entries(kind,at);
+   CREATE INDEX log_entries_from ON log_entries(from_who,id);
+   CREATE INDEX log_entries_to ON log_entries(to_who,id);
+   DO $$ BEGIN
+     CREATE EXTENSION IF NOT EXISTS pg_trgm;
+     CREATE INDEX log_entries_names ON log_entries USING GIN((source || ' ' || from_who || ' ' || to_who) gin_trgm_ops);
+     CREATE INDEX log_entries_parts ON log_entries USING GIN((title || ' ' || body) gin_trgm_ops);
+   EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'log: no trigram index: %', SQLERRM;
+   END $$;
+   -- Who a message to an agent is from, so its replies are kept as theirs.
+   ALTER TABLE agent_messages ADD COLUMN asker TEXT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

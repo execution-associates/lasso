@@ -133,6 +133,8 @@ const code = await (async () => {
       "/settings/connections",
       "/settings/connections/calendar",
       "/settings/connections/secrets",
+      "/log",
+      "/settings/server/log",
       "/settings/server/machines",
       "/settings/server/advanced",
     ],

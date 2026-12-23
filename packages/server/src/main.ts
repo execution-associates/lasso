@@ -118,6 +118,9 @@ import { consume } from "./gateway/events/source.ts"
 import { receive } from "./gateway/events/inbound.ts"
 import { abortOutbound, deliver } from "./gateway/events/outbound.ts"
 import { managedActions } from "./gateway/events/management.ts"
+import { logActions } from "./log/actions.ts"
+import { EventLog } from "./log/log.ts"
+import { logSends } from "./log/messages.ts"
 import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
@@ -164,7 +167,7 @@ import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
 import { pageTokens } from "./page-assets.ts"
-import { pageAddress, pageOwnerAt } from "./page-owner.ts"
+import { pageAddress, pageOwnerAt, botOfTerminal } from "./page-owner.ts"
 import { pageActions, pageEventsConfig, pageRoute } from "./pages.ts"
 import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
@@ -435,6 +438,24 @@ if (runsLoops) {
 // What the tap sends to hosts and masks from models (network-secrets.ts): handed
 // to it by the lasso that runs the loops, again whenever it restarts.
 const networkSecrets = new NetworkSecretsSync(agentSecrets, tap)
+// Everything that passes through lasso, searchable (log/log.ts).
+const eventLog = new EventLog(
+  store,
+  () => networkSecrets.known(),
+  Date.now,
+  (address) => {
+    const { connected, terminals } = fleet.snapshot()
+    return connected ? botOfTerminal(terminals, address) : undefined
+  },
+)
+// The log looks for them in all it keeps, so they are read before anything comes in;
+// a vault that does not answer holds lasso up no longer than this.
+const readSecrets = () =>
+  networkSecrets
+    .read()
+    .catch((error: unknown) => console.log(`secrets: not read for the log: ${error}`))
+await Promise.race([readSecrets(), Bun.sleep(5000)])
+if (!runsLoops) setInterval(() => void readSecrets(), 30_000).unref()
 if (runsLoops) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
@@ -467,8 +488,9 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     // Layers release in reverse acquisition order: listeners and cleanup
     // tasks, DBOS before the database its steps write to, the runner lease,
     // then the database last, so a restart opens it without recovering it.
-    void runtime
-      .dispose()
+    void Promise.race([eventLog.flush(), Bun.sleep(1500)])
+      .catch(() => undefined)
+      .then(() => runtime.dispose())
       .catch((error) => console.error("Server shutdown failed", error))
       .finally(() => process.exit(0))
   })
@@ -507,6 +529,7 @@ const reachBot = async (name: string): Promise<BotPlace | null | undefined> => {
 const chat: Chat = new Chat({
   db: store,
   taskAskChanged: refreshPlan,
+  passed: (entry) => eventLog.record(entry),
   transports: { [apnsTransport]: apns },
   dataDir: stateDir(),
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
@@ -830,7 +853,21 @@ const jobRunner = new JobRunner({
 const jobClock = new JobClock(jobStore, jobRunner)
 // Every listener's job webhooks (jobs/hook.ts) share one rate limit a trigger.
 // Its `started` is told of each run a webhook starts, with the run's id and body.
-const hookDeps: HookDeps = { store: jobStore, runner: jobRunner, limiter: new HookLimiter() }
+const hookDeps: HookDeps = {
+  store: jobStore,
+  runner: jobRunner,
+  limiter: new HookLimiter(),
+  started: async ({ trigger, run_id, input, delivery }) =>
+    eventLog.later({
+      kind: "push",
+      source: `webhook:${trigger.id}`,
+      externalId: delivery ?? run_id,
+      from: "webhook",
+      to: `job:${(await jobStore.get(trigger.job_id))?.name ?? trigger.job_id}`,
+      thread: run_id,
+      text: typeof input === "string" ? input : JSON.stringify(input, null, 2),
+    }),
+}
 // Bots' jobs are jobs here that fire a bot (jobs/bot-target.ts): the bots'
 // own job_* tools and the bot-jobs actions (jobs/bot-api.ts) see them.
 botJobs = new BotTargets({
@@ -1235,14 +1272,19 @@ const frontDoor = Context.get(
 )
 
 // Agents' answers to send_agent's messages, read from their machines through herdr-core.
-const replies = new ReplyInbox(store, async (machine, argv) => {
-  const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
-    argv,
-    timeout: 15,
-    ...(machine === null ? {} : { on: machine }),
-  })
-  return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
-})
+const replies = new ReplyInbox(
+  store,
+  async (machine, argv) => {
+    const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
+      argv,
+      timeout: 15,
+      ...(machine === null ? {} : { on: machine }),
+    })
+    return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
+  },
+  Date.now,
+  eventLog,
+)
 let listeners: HttpListenersResource | undefined
 const gateway = Context.get(
   await buildLayer(
@@ -1271,6 +1313,7 @@ const deps: ApiDeps = {
   channelWatch,
   watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
+  log: eventLog,
   replies,
   asks: agentAsks,
   fleet: () => fleet.snapshot(),
@@ -1477,6 +1520,8 @@ const eventRuntime: EventRuntime = {
   },
 }
 gateway.eventRuntime = eventRuntime
+eventRuntime.log = eventLog
+gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
   let handingOff = false
@@ -1518,10 +1563,12 @@ if (runsLoops) {
     if (held && Date.now() >= pruneAt) {
       pruneAt = Date.now() + 3600000
       void pruneNative(store).catch(() => console.warn("MCP event history cleanup failed"))
+      void eventLog.prune().catch((error) => console.log(`log: old entries not deleted: ${error}`))
     }
   }, 1000).unref()
 }
-const actions: ReadonlyArray<LassoAction> = [
+const everyAction: ReadonlyArray<LassoAction> = [
+  ...logActions(eventLog),
   ...policyActions(eventRuntime),
   ...managedActions(eventRuntime),
   ...planActions(
@@ -1635,6 +1682,8 @@ const actions: ReadonlyArray<LassoAction> = [
   // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
   ...duetActions({ fleet: () => fleet.snapshot() }),
 ]
+// What they send agents and Duet is kept in the log.
+const actions = logSends(everyAction, eventLog, () => fleet.snapshot())
 createAgentAction = actions.find((one) => one.name === "create_agent")
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)

@@ -41,3 +41,26 @@ export function pageAddress(
   const matches = terminals.filter(owns)
   return matches.length === 1 ? matches[0]!.address : undefined
 }
+
+/**
+ * The bot a terminal is, or works for however far down; null for an agent's or
+ * the person's own; undefined when that cannot be told: the terminal, or one
+ * it works for, is not there.
+ */
+export function botOfTerminal(
+  terminals: readonly Terminal[],
+  address: string,
+): string | null | undefined {
+  let at = terminals.find((one) => one.live && one.address === address)
+  const seen = new Set<string>()
+  while (at && !seen.has(at.address)) {
+    seen.add(at.address)
+    if (at.labels["lasso.kind"] === "bot") return at.labels["lasso.bot"] ?? at.name ?? undefined
+    // An agent a bot started names the bot, not a terminal.
+    const up: string | undefined = at.labels["lasso.parent"] || at.parent || undefined
+    if (up === undefined) return null
+    if (up.startsWith("bot:")) return up.slice(4)
+    at = terminals.find((one) => one.live && one.address === up)
+  }
+  return undefined
+}

@@ -178,6 +178,11 @@ export class NetworkSecretsSync {
     return [...(this.unmasked.get(session) ?? [])]
   }
 
+  /** What is masked, for the log (log/log.ts); undefined until the secrets were first read. */
+  known(): ReadonlyArray<TapMask> | undefined {
+    return this.resolvedAt === 0 ? undefined : this.masks
+  }
+
   /** One round; rounds never overlap. */
   tick(): Promise<void> {
     this.running ??= this.round().finally(() => {
@@ -193,7 +198,16 @@ export class NetworkSecretsSync {
     await this.tick()
   }
 
-  private async round(): Promise<void> {
+  /** Reads the secrets again when they are due: alone, what a lasso without the tap does. */
+  read(): Promise<void> {
+    this.reading ??= this.readDue().finally(() => {
+      this.reading = undefined
+    })
+    return this.reading
+  }
+  private reading: Promise<void> | undefined
+
+  private async readDue(): Promise<void> {
     const kept = await this.secrets.revision()
     const every = this.problems.size > 0 ? this.retryMs : this.refreshMs
     if (kept !== this.revision || this.now() - this.resolvedAt >= every) {
@@ -229,8 +243,11 @@ export class NetworkSecretsSync {
           value: entry.send.template.replaceAll(placeholder, () => value),
         })
       }
+      // One that cannot be read just now is still masked by the value it had.
+      const had = this.masks.filter(({ name }) => problems.has(name))
       this.masks = [
         ...Object.entries(got.values).map(([name, value]) => ({ name, value })),
+        ...had,
         // The login passwords served (agent-secrets.ts `login`).
         ...(await this.secrets.extraMasks()),
       ].filter(({ value }) => value.length >= maskMin)
@@ -239,6 +256,10 @@ export class NetworkSecretsSync {
       this.revision = kept
       this.resolvedAt = this.now()
     }
+  }
+
+  private async round(): Promise<void> {
+    await this.read()
     const unmasked = Object.fromEntries(
       [...this.unmasked].map(([session, names]) => [session, [...names].sort()]),
     )

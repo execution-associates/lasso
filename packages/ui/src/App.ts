@@ -248,6 +248,7 @@ import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
 import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex } from "./jobs/JobsIndex.ts"
+import { LogPage } from "./log/LogPage.ts"
 import { LoadJobRuns } from "./jobs/live.ts"
 import { RunPage } from "./jobs/RunPage.ts"
 import { reopenLibraryPage } from "./docs/client.ts"
@@ -259,6 +260,7 @@ import {
   botRoute,
   botsRoute,
   type BotTab,
+  logRoute,
   nowRoute,
   docRoute,
   parkedRoute,
@@ -767,6 +769,12 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     id: "now",
     label: "Go to Now",
     hint: "What needs you, what is working",
+    group: "Actions",
+  })
+  items.push({
+    id: "log",
+    label: "Go to the Log",
+    hint: "What passed through lasso: pushes, messages, tool calls",
     group: "Actions",
   })
   items.push(...planItems(model))
@@ -2293,6 +2301,8 @@ export const App = Html.component({
             return openCreator(closed, "git", rest)
           case "term":
             return openCreator(closed, "terminal", rest)
+          case "log":
+            return $.set(closed).run(go(logRoute))
           case "plan":
             return $.set(closed).run(
               go(
@@ -5841,6 +5851,8 @@ export const App = Html.component({
             props: { id: place.id, now: model.now, narrow: model.narrow },
             onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
           })
+        case "log":
+          return LogPage(h, { key: "log", props: { now: model.now } })
         case "now":
           return NowView(h, model)
         case "agents":
