@@ -96,6 +96,14 @@ export const defaultAppearance: Appearance = {
  * A file attached to a chat's next message: on its way to the agent's machine
  * (`sent` of `size` bytes so far), landed at `path`, or refused with `error`.
  */
+/** A slash command a session takes, as Claude Code lists it. */
+export const SessionCommand = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  source: Schema.String,
+})
+export type SessionCommand = typeof SessionCommand.Type
+
 export const ChatFile = Schema.Struct({
   key: Schema.String,
   name: Schema.String,
@@ -214,6 +222,8 @@ export const AppModel = Schema.Struct({
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
   /** Files attached to a chat's next message, by agent id, in the order they were added. */
   chatFiles: Schema.Record(Schema.String, Schema.Array(ChatFile)),
+  /** The slash commands each session takes, by its terminal's address (the lasso mod's word). */
+  sessionCommands: Schema.Record(Schema.String, Schema.Array(SessionCommand)),
   /** Visible until the terminal or the queue acknowledges this send. */
   chatSending: Schema.Record(
     Schema.String,

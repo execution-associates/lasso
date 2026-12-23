@@ -93,6 +93,8 @@ import {
 } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
+import { modFeed, type ModFeedData } from "./mod-feed.ts"
+import { ModPanes } from "./mod-panes.ts"
 import {
   accessLive,
   buildLayer,
@@ -192,7 +194,9 @@ import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 import { Drafts } from "./drafts.ts"
 
 /** A terminal viewer, a browser DevTools client, or a Doc editor. */
-type Socket = Viewer | DocSocketData
+const modPanes = new ModPanes()
+
+type Socket = Viewer | DocSocketData | ModFeedData
 
 interface Viewer {
   readonly terminal: string
@@ -1456,6 +1460,7 @@ const deps: ApiDeps = {
   provision: provisionSettings,
   projects: () => projectList.list(),
   terminals: {
+    modPanes,
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
     queue: chatQueue,
@@ -2351,6 +2356,8 @@ function routesFor(role: Role) {
   return httpHandler(routes)
 }
 
+const modFeeds = modFeed(modPanes, (address) => transcripts.session(address))
+
 const handlers = { local: routesFor("local"), access: routesFor("access"), bots: routesFor("bots") }
 const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Socket>({
@@ -2384,6 +2391,11 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           early: [],
         })
       }
+      if (role !== "bots" && url.pathname === "/ws/mods") {
+        const terminal = url.searchParams.get("t")
+        if (!terminal) return new Response("no terminal", { status: 400 })
+        return upgrade({ modsOf: terminal })
+      }
       const response = await handlers[role]({ request, url, caller: entry.caller })
       if (
         url.pathname.startsWith("/gw/") &&
@@ -2395,6 +2407,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     websocket: {
       async open(ws) {
         if ("doc" in ws.data) return docSockets.open(ws as ServerWebSocket<DocSocketData>)
+        if ("modsOf" in ws.data) return modFeeds.open(ws as ServerWebSocket<ModFeedData>)
         const viewer = ws.data
         const hc = fleet.client()
         const closed = (reason: string) => {
@@ -2442,10 +2455,15 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       message(ws, message) {
         if ("doc" in ws.data)
           return docSockets.message(ws as ServerWebSocket<DocSocketData>, message)
+        if ("modsOf" in ws.data) return
         onViewerMessage(ws.data, message)
+      },
+      drain(ws) {
+        if ("modsOf" in ws.data) modFeeds.drain(ws as ServerWebSocket<ModFeedData>)
       },
       close(ws) {
         if ("doc" in ws.data) return docSockets.close(ws as ServerWebSocket<DocSocketData>)
+        if ("modsOf" in ws.data) return modFeeds.close(ws as ServerWebSocket<ModFeedData>)
         const { hc, channel } = ws.data
         if (hc && channel !== undefined) hc.close(channel)
       },

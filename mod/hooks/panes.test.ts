@@ -1,5 +1,15 @@
 import { expect, test } from "claude-code/testing"
-import { MAX_TREE, paneBody, paneKey, paneQueue, queuePane, takePane, treeText } from "./panes"
+import {
+  blitFrame,
+  MAX_TREE,
+  paneBody,
+  paneKey,
+  paneQueue,
+  promptPane,
+  queuePane,
+  takePane,
+  treeText,
+} from "./panes"
 
 const tree = {
   type: "Box",
@@ -35,4 +45,42 @@ test("a tree past the cap is sent as its text", () => {
   const sent = JSON.parse(paneBody("s", { plugin: "d", requestId: "p", title: "t", tree: huge }))
   expect(sent.tree.type).toBe("Text")
   expect(String(sent.tree.children[0]).length).toBeLessThanOrEqual(MAX_TREE / 2)
+})
+
+test("what another mod draws at the prompt is mirrored; lasso's row and Claude Code's own are not", () => {
+  const drawn = { component: "BesidePrompt", surface: "terminal", plugin: "pet" }
+  expect(promptPane(drawn, tree)).toEqual({
+    plugin: "pet",
+    requestId: "prompt:BesidePrompt",
+    title: "pet",
+    slot: "prompt",
+    tree,
+  })
+  expect(promptPane({ ...drawn, plugin: "lasso" }, tree)).toBeNull()
+  expect(promptPane({ ...drawn, plugin: "cc-plugin-buddy" }, tree)).toBeNull()
+  expect(promptPane({ ...drawn, surface: "desktop" }, tree)).toBeNull()
+  // One that passes leaves the engine's empty answer: a removal, sent only after a drawing.
+  const passed = promptPane(drawn, { type: "engine", ref: 0 })!
+  expect(passed.tree).toBeNull()
+  const queue = paneQueue()
+  queuePane(queue, passed)
+  expect(takePane(queue, paneKey(passed), "s1")).toBeNull()
+  queuePane(queue, promptPane(drawn, tree)!)
+  expect(JSON.parse(takePane(queue, paneKey(passed), "s1") ?? "{}").slot).toBe("prompt")
+  queuePane(queue, passed)
+  expect(JSON.parse(takePane(queue, paneKey(passed), "s1") ?? "{}").tree).toBeNull()
+})
+
+test("a picture a mod swaps in goes to where its drawing is mirrored; cells and names do not", () => {
+  const drawn = new Map([["pet\u0000site-1", "prompt:BesidePrompt"]])
+  const blit = { requestId: "site-1", key: "clip", source: { png: "iVBORw0KGgo=" } }
+  expect(blitFrame(drawn, "pet", blit)).toEqual({
+    plugin: "pet",
+    requestId: "prompt:BesidePrompt",
+    key: "clip",
+    png: "iVBORw0KGgo=",
+  })
+  expect(blitFrame(drawn, "other", blit)).toBeNull()
+  expect(blitFrame(drawn, "pet", { ...blit, source: { shm: "/a", format: "rgb" } })).toBeNull()
+  expect(blitFrame(drawn, "pet", { requestId: "site-1", key: "clip", cells: "AA" })).toBeNull()
 })

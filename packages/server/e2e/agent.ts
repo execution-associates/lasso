@@ -74,6 +74,73 @@ export async function run(s: System) {
   await send("Report the weather")
   await shown("Echo Report the weather")
 
+  // What another mod draws at Claude Code's prompt, as the lasso mod mirrors it, stands
+  // by the Chat's composer: its picture and its words, gone when the mod puts it away.
+  const [registered] = await readdir(`${s.home}/.claude/sessions`)
+  const petOwner = JSON.parse(
+    await readFile(`${s.home}/.claude/sessions/${registered}`, "utf8"),
+  ) as { sessionId: string }
+  const pet = (tree: unknown) =>
+    s.api("mod-panes", {
+      session: petOwner.sessionId,
+      plugin: "pet",
+      requestId: "prompt:BesidePrompt",
+      title: "pet",
+      slot: "prompt",
+      tree,
+    })
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+  await pet({
+    type: "Box",
+    props: { alignItems: "center" },
+    children: [
+      { type: "Text", props: {}, children: ["Pebble is watching"] },
+      {
+        type: "Image",
+        props: { key: "clip", source: { png }, columns: 8, rows: 4, alt: "Pebble" },
+      },
+    ],
+  })
+  await shown("Pebble is watching")
+  await page.waitForFunction(() => {
+    const picture = document.querySelector<HTMLImageElement>('.prompt-slots img[alt="Pebble"]')
+    return picture !== null && picture.naturalWidth > 0 && picture.clientHeight > 0
+  })
+  // Its animation plays there: each picture the mod swaps in, in the same image.
+  const next =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  const mirrored = await s.api<{ watched: boolean }>("mod-frames", {
+    session: petOwner.sessionId,
+    plugin: "pet",
+    requestId: "prompt:BesidePrompt",
+    key: "clip",
+    png: next,
+  })
+  assert.equal(mirrored.watched, true)
+  await page.waitForFunction(
+    (png) => document.querySelector<HTMLImageElement>(".prompt-slots img")?.src.endsWith(png),
+    {},
+    next,
+  )
+  // The composer offers the session's own commands, a plugin's among them.
+  await s.api("mod-commands", {
+    session: petOwner.sessionId,
+    commands: [{ name: "pet", description: "Pick a companion", source: "plugin" }],
+  })
+  await page.type("textarea[data-chat-draft]", "/pe")
+  await page.waitForSelector('xpath///button[@role="option" and contains(.,"/pet")]')
+  await page.click('xpath///button[@role="option" and contains(.,"/pet")]')
+  await page.type("textarea[data-chat-draft]", "list")
+  await press(".compose-send:not([disabled])")
+  // Its whole answer is in sight, and the reply before it is not folded away.
+  await shown("2  Fern")
+  await shown("Echo Report the weather")
+  assert.equal((await page.$$(".chat-command")).length, 2)
+  assert.equal(await page.$(".chat-rollup"), null)
+  await pet(null)
+  await page.waitForFunction(() => !document.body.innerText.includes("Pebble is watching"))
+
   // The link a tool gives is at the public host name, and its path is this agent's page.
   const publicName = (value: string) =>
     s.api("server-settings/access", { settings: { LASSO_PUBLIC_HOSTNAME: value } }, "PUT")

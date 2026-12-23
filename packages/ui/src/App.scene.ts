@@ -14,7 +14,7 @@ import { ModelPickerEvents, ModelPicker } from "./ui/ModelPicker.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "@effect/ui"
 import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
-import { ModPanes } from "./agent/ModPanes.ts"
+import { ModPanes, PromptSlots } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
 import { NowCarousel } from "./shell/Inbox.ts"
@@ -527,6 +527,7 @@ describe("the app on screen", () => {
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
+          .expectMount(PromptSlots({ address: "t1" }))
           .expectMount(ChatAttach({ machine: "" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
@@ -627,6 +628,7 @@ describe("the app on screen", () => {
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
+          .expectMount(PromptSlots({ address: "t1" }))
           .expectMount(ChatAttach({ machine: "" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
@@ -1051,6 +1053,7 @@ const openAgentChat = (agent: Terminal, asks?: ReadonlyArray<Ask>) =>
       .expectMount(NearTop())
       .expectMount(AwayFromLatest({ address: "t1" }))
       .expectMount(LastPromptSeen())
+      .expectMount(PromptSlots({ address: "t1" }))
       .expectMount(ChatAttach({ machine: "" }))
     if (agent.program === "omp") s.expectMount(ChatOmpCatalog({ machine: "" }))
     return { s, settle }
@@ -1292,6 +1295,7 @@ describe("a chat whose session is not read", () => {
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
+          .expectMount(PromptSlots({ address: "t1" }))
           .expectMount(ChatAttach({ machine: "" }))
         s.expect(HtmlLocator.role("region", { name: "Chat with Login fix" }))
           .toHaveAttribute("aria-busy", "true")
@@ -1321,6 +1325,7 @@ describe("a chat whose session is not read", () => {
       s.expectMount(NearTop())
         .expectMount(AwayFromLatest({ address: "t1" }))
         .expectMount(LastPromptSeen())
+        .expectMount(PromptSlots({ address: "t1" }))
         .expectMount(ChatAttach({ machine: "" }))
       const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
       s.type(box, "Keep these words")
@@ -1353,6 +1358,7 @@ describe("a chat whose session is not read", () => {
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
+          .expectMount(PromptSlots({ address: "t1" }))
           .expectMount(ChatAttach({ machine: "" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
@@ -1552,6 +1558,7 @@ describe("a chat's attachments", () => {
       s.expectMount(NearTop())
         .expectMount(AwayFromLatest({ address: "t1" }))
         .expectMount(LastPromptSeen())
+        .expectMount(PromptSlots({ address: "t1" }))
         .expectMount(ChatAttach({ machine: "" }))
       s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
       s.resolve(
@@ -1739,6 +1746,7 @@ describe("forking a bot", () => {
       s.expectMount(NearTop())
         .expectMount(AwayFromLatest({ address: "t9" }))
         .expectMount(LastPromptSeen())
+        .expectMount(PromptSlots({ address: "t9" }))
         .expectMount(ChatAttach({ machine: "" }))
       s.childEmit(BotPage, "stub", BotPageEvents.RequestedFork())
       forked(s)
@@ -1891,6 +1899,7 @@ describe("an ask in an agent's Chat", () => {
           .expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
+          .expectMount(PromptSlots({ address: "t1" }))
           .expectMount(ChatAttach({ machine: "" }))
         const card = Locator.attr("data-ask", "a1")
         const yes = Locator.inside(card, button("Yes"))
