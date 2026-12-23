@@ -8,6 +8,7 @@ import { run as bot } from "./bot.ts"
 import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
+import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
 
@@ -31,6 +32,11 @@ describe("Lasso through Chrome and its public listeners", () => {
     "MCP Events resume after a crash and wake an agent and a bot",
     () => journey("events", mcpEvents),
     150_000,
+  )
+  test(
+    "calls through the gateway are kept in the log, found, and kept out by its settings",
+    () => journey("log", log),
+    90_000,
   )
   test(
     "Library search, layout, rename, archive, history and deletion",

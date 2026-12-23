@@ -393,6 +393,8 @@ describe("finding lasso", () => {
       "unarchive_doc",
       "list_doc_history",
       "restore_doc",
+      "search_log",
+      "read_log",
     ])
     const composed = await $.prompt.compose({
       model: "claude-haiku-5-5",

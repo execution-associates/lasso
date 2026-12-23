@@ -46,6 +46,7 @@ import {
   inPlan,
   inJobs,
   jobsRoute,
+  logRoute,
   runRoute,
   parkedRoute,
   type Place,
@@ -975,6 +976,18 @@ export const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Plac
     .children(Icon(h, "gear"))
 }
 
+/** The log, beside Settings in the sidebar's foot: the places' row has no room for a sixth. */
+const LogLink = (h: Html.H<AppMessage>, place: Place) => {
+  const here = place.kind === "log"
+  return h.a
+    .class("rail-log", buttonClass("icon"), here && "row-here bg-here text-strong")
+    .attr("href", href(logRoute))
+    .attr("aria-label", "Log")
+    .attr("title", "Log: what passed through lasso")
+    .attr("aria-current", here ? "page" : undefined)
+    .children(Icon(h, "history"))
+}
+
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const pinned = pinnedOf(model.world, model.pins)
   // Each section counts what it lists: what is pinned has left it for Pinned.
@@ -1085,6 +1098,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
           SettingsLink(h, model, place),
+          LogLink(h, place),
           h.span.class("flex-1").attr("aria-hidden", "true"),
           JumpButton(h, model),
           NewMenuButton(h, model.tip, "rail"),
@@ -1278,6 +1292,13 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         ? { count: { n: jobs.count, tone: jobs.failed ? "text-bad" : "text-warn" } }
         : {}),
     },
+    {
+      id: "log",
+      href: href(logRoute),
+      label: "Log",
+      icon: "history" as const,
+      here: place.kind === "log",
+    },
   ]
   const running = (model.jobRuns?.live ?? []).map((run) => ({
     id: run.id,
@@ -1300,7 +1321,7 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     "more",
     [{ items: places }, { heading: "Running", items: running, scroll: "Nothing running" }],
     jobs.failed ? "error" : jobs.count > 0 ? "needs-you" : risky > 0 ? "plan-at_risk" : undefined,
-    library || inPlan(place) || inJobs(place),
+    library || inPlan(place) || inJobs(place) || place.kind === "log",
   )
 }
 

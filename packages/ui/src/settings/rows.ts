@@ -148,6 +148,13 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Service tokens",
     "Host names",
   ]),
+  page("server", "log", "Log", [
+    "Pushes, Messages, Tool calls",
+    "MCP servers kept",
+    "Kept out",
+    "Tools kept by name only",
+    "Bots that search all of it",
+  ]),
   row("server", "export", "Export to Duet", ["Export Plan and the Library"]),
 ]
 

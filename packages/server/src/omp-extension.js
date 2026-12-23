@@ -245,17 +245,19 @@ const validDocRevision = ({ text, revision }) =>
 const docRevisionHint =
   "Read the Doc first with read_doc and pass its positive integer revision with text"
 
-// DOC_TOOLS is embedded alongside this source by prepareOmpExtension.
-function registerDocs(pi, url, terminal) {
+// DOC_TOOLS and API_TOOLS are embedded alongside this source by prepareOmpExtension.
+function registerRoutes(pi, url, terminal) {
   const z = pi.zod
-  for (const { name, description, inputSchema, method, path } of DOC_TOOLS) {
+  for (const { name, description, inputSchema, method, path } of [...DOC_TOOLS, ...API_TOOLS]) {
     const shape = {}
     for (const [key, field] of Object.entries(inputSchema.properties)) {
       let schema = field.enum
         ? z.enum(field.enum)
         : field.type === "integer"
           ? z.number()
-          : z[field.type]()
+          : field.type === "object"
+            ? z.record(z.string(), z.unknown())
+            : z[field.type]()
       if (field.type === "integer" && schema.int) {
         schema = schema.int()
         if (field.minimum && schema.min) schema = schema.min(field.minimum)
@@ -276,12 +278,14 @@ function registerDocs(pi, url, terminal) {
       async execute(_id, params, signal) {
         if (name === "update_doc" && !validDocRevision(params)) throw new Error(docRevisionHint)
         const id = String(params.id ?? "").trim()
-        if (path.includes(":id") && !/^doc_[A-Za-z0-9_-]{1,64}$/.test(id))
+        if (path.startsWith("docs/:id") && !/^doc_[A-Za-z0-9_-]{1,64}$/.test(id))
           throw new Error("Expected a Doc id from list_docs")
-        const target = new URL(`${url.replace(/\/+$/, "")}/api/${path.replace(":id", id)}`)
+        const target = new URL(
+          `${url.replace(/\/+$/, "")}/api/${path.replace(":id", encodeURIComponent(id))}`,
+        )
         const fields = {}
         for (const key of Object.keys(shape)) {
-          if (key === "id" || params[key] === undefined) continue
+          if ((key === "id" && path.includes(":id")) || params[key] === undefined) continue
           if (method === "GET") target.searchParams.set(key, String(params[key]))
           else fields[key] = params[key]
         }
@@ -312,7 +316,7 @@ export default function lasso(pi) {
       .replace(/\.jsonl$/, "")
   registerOmpAsks(pi, url, terminal, sessionId)
   registerPages(pi, url, terminal, sessionId)
-  registerDocs(pi, url, terminal)
+  registerRoutes(pi, url, terminal)
   registerDrafts(pi, url, terminal)
 
   let server

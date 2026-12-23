@@ -181,6 +181,12 @@ export async function run(s: System) {
     assert.equal(body.event.name, name)
     assert.match(body.event.data.detail, /UNTRUSTED_PAYLOAD/)
   }
+  // What woke them is in the log, once for each, and found by its words.
+  const { entries } = await s.tool<{ entries: { to: string; title: string }[] }>("search_log", {
+    query: "UNTRUSTED_PAYLOAD",
+  })
+  assert.deepEqual(entries.map((one) => one.to).toSorted(), [`agent:${address}`, `bot:${bot}`])
+  assert.ok(entries.every((one) => one.title === "incident.created"))
   const asAgent = (n: number) =>
     fetch(`${s.base}/api/mcp-events/items/${n}`, { headers: { "x-lasso-terminal": address } })
   assert.equal((await asAgent(seq(agent))).status, 200)
