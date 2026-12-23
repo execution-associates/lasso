@@ -61,6 +61,7 @@ interface Row {
   state: LogState
   why: string | null
   cut: number
+  via: string | null
 }
 
 export interface LogEntry {
@@ -68,6 +69,8 @@ export interface LogEntry {
   readonly at: string
   readonly kind: LogKind
   readonly source: string
+  /** What the webhook it came by is called now. */
+  readonly via?: string
   readonly from: string
   readonly to: string
   readonly thread?: string
@@ -90,6 +93,9 @@ export interface LogQuery {
   readonly query?: string | undefined
   readonly kinds?: ReadonlyArray<LogKind> | undefined
   readonly source?: string | undefined
+  /** Exactly this source, and exactly this receiver. */
+  readonly in?: string | undefined
+  readonly to?: string | undefined
   readonly who?: string | undefined
   readonly since?: number | undefined
   readonly until?: number | undefined
@@ -104,13 +110,14 @@ const searchMs = 5000
 const queueCap = 2000
 const queueBytes = 64 * 1024 * 1024
 const columns =
-  "id, at, kind, source, external_id, from_who, to_who, thread, title, data, state, why, cut"
+  "id, at, kind, source, external_id, from_who, to_who, thread, title, data, state, why, cut, (SELECT p.name FROM push_sources p WHERE log_entries.source='webhook:' || p.id) AS via"
 
 const entryOf = (row: Row): LogEntry => ({
   id: row.id,
   at: new Date(row.at).toISOString(),
   kind: row.kind,
   source: row.source,
+  ...(row.via === null ? {} : { via: row.via }),
   from: row.from_who,
   to: row.to_who,
   ...(row.thread === null ? {} : { thread: row.thread }),
@@ -376,7 +383,16 @@ export class EventLog implements LogSink {
       add("kind IN (SELECT jsonb_array_elements_text(?::jsonb))", JSON.stringify(query.kinds))
     // The first of each pair is what the index answers; the second, that it was that name.
     if (query.source)
-      add(`${namesSql} ILIKE ? AND source ILIKE ?`, like(query.source), like(query.source))
+      // Or the webhook's name, which it has by its id.
+      add(
+        `((${namesSql} ILIKE ? AND source ILIKE ?)
+           OR source IN (SELECT 'webhook:' || id FROM push_sources WHERE name ILIKE ?))`,
+        like(query.source),
+        like(query.source),
+        like(query.source.replace(/^(?:push|webhook):/, "")),
+      )
+    if (query.in !== undefined) add("source=?", query.in)
+    if (query.to !== undefined) add("to_who=?", query.to)
     if (query.who)
       add(
         `${namesSql} ILIKE ? AND (from_who ILIKE ? OR to_who ILIKE ?)`,

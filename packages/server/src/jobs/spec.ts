@@ -14,6 +14,24 @@ const optional = Schema.optionalKey
 export const JobSettings = S.Struct({
   /** Secrets for agents (Settings › Connections › Secrets) the script reads, as `secrets.NAME`. */
   secrets: optional(S.Array(S.String)),
+  /**
+   * The webhooks it pushes to, by the name its script has for each
+   * (`hooks.ORDERS.push`). Given by the webhook's name or id, or as one to make
+   * when there is none of that name; kept by its id, so it may be renamed.
+   */
+  hooks: optional(
+    S.Record(
+      S.String,
+      S.Union([
+        S.String,
+        S.Struct({
+          name: S.String,
+          to: optional(S.Record(S.String, S.String)),
+          instructions: optional(S.String),
+        }),
+      ]),
+    ),
+  ),
   /** The input a run gets when none is given (by hand, a schedule). */
   input: optional(S.Unknown),
   /** A new run is refused while one is going. */
@@ -152,6 +170,10 @@ export function checkSpec(spec: JobSpec): JobSpec {
   for (const secret of spec.settings?.secrets ?? []) {
     if (!envNameRule.test(secret)) throw new SpecError(`${secret} is no secret's name`)
   }
+  for (const name of Object.keys(spec.settings?.hooks ?? {})) {
+    if (!/^[A-Za-z_$][\w$]{0,63}$/.test(name))
+      throw new SpecError(`${JSON.stringify(name)} is no name a script can call a webhook by`)
+  }
   const timeout = spec.settings?.timeout_seconds
   if (timeout !== undefined && !(timeout >= 1 && timeout <= 30 * 86400)) {
     throw new SpecError("timeout_seconds is 1 second to 30 days")
@@ -178,6 +200,12 @@ export function retryDelaySeconds(settings: JobSettings, attempt: number): numbe
 }
 
 export const secretsOf = (spec: JobSpec): ReadonlyArray<string> => spec.settings?.secrets ?? []
+
+/** A job's webhooks as they are kept: each binding's name with the webhook's id. */
+export const hooksOf = (spec: JobSpec): ReadonlyArray<readonly [string, string]> =>
+  Object.entries(spec.settings?.hooks ?? {}).flatMap(([name, ref]) =>
+    typeof ref === "string" ? [[name, ref] as const] : [],
+  )
 
 const scanner = new Bun.Transpiler({ loader: "ts" })
 

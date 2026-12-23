@@ -4,7 +4,7 @@
 // stood when lasso moved from SQLite to Postgres.
 import { type Db, migrate } from "@lasso/chat-server/pg"
 
-const steps: readonly string[] = [
+export const steps: readonly string[] = [
   `
   CREATE TABLE bots (
         name       TEXT PRIMARY KEY,
@@ -565,6 +565,17 @@ const steps: readonly string[] = [
    ALTER TABLE job_run_steps ADD COLUMN ended_seq BIGINT;
    ALTER TABLE job_run_steps ADD COLUMN call_id TEXT;
    ALTER TABLE job_run_steps ADD COLUMN call_from TEXT;`,
+  // A job's push source is a webhook closed to the outside (no auth), and what
+  // came by a source is in the log by its id: a new name keeps its history.
+  // `waiting_since`: when a delivery's target could first have had it.
+  `UPDATE push_sources SET kind='webhook' WHERE kind='job';
+   UPDATE log_entries e SET source='webhook:' || s.id FROM push_sources s
+     WHERE e.kind='push' AND e.source='push:' || s.name;
+   CREATE INDEX log_entries_source ON log_entries(source,id);
+   ALTER TABLE push_routes ADD COLUMN instructions TEXT;
+   ALTER TABLE push_deliveries ADD COLUMN waiting_since BIGINT;
+   UPDATE push_deliveries SET waiting_since=created WHERE state='waiting';
+   CREATE INDEX push_deliveries_entry ON push_deliveries(entry);`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

@@ -192,6 +192,7 @@ export const kindWord = (kind: string): string =>
     agent: "agent",
     run: "job",
     map: "jobs",
+    push: "push",
     child: "job",
   })[kind] ?? kind
 

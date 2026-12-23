@@ -24,7 +24,7 @@ import { BotConnections } from "./Connections.ts"
 import { GrantEditor } from "../gateway/Grants.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { BotAlerts } from "./Alerts.ts"
-import { Pushes } from "../push/Pushes.ts"
+import { Webhooks } from "../webhooks/Webhooks.ts"
 import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
 export const SettingsTab = Schema.Literals([
@@ -662,7 +662,10 @@ export const BotSettings = Html.component({
             onEmit: { Noticed: ({ text }) => M.NoticedChild({ text }) },
           })
         case "push":
-          return Pushes(h, { key: name, props: { now, only: `bot:${name}`, targets: [] } })
+          return Webhooks(h, {
+            key: name,
+            props: { now, only: `bot:${name}`, linked: false, at: null, targets: [] },
+          })
         case "people":
           return BotPeople(h, { key: name, props: { bot: name, now } })
         case "skills":
@@ -754,7 +757,7 @@ export const BotSettings = Html.component({
           h.div
             .class(
               "mx-auto flex w-full flex-col gap-4 px-4 py-4",
-              model.tab === "jobs" ? "max-w-page" : "max-w-chat",
+              model.tab === "jobs" || model.tab === "push" ? "max-w-page" : "max-w-chat",
             )
             .children(
               model.error !== null &&

@@ -77,6 +77,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   delete_push_source: "open",
   rotate_push_secret: "open",
   update_push_source: "open",
+  list_webhooks: "open",
+  list_webhook_log: "open",
   test_push: "open",
   list_push_deliveries: "open",
   retry_push_delivery: "open",

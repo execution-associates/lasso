@@ -80,6 +80,7 @@ const optionsIndex: Record<string, number> = {
   agent: 0,
   run: 2,
   map: 2,
+  push: 1,
 }
 
 // Follow only the default export. A bundled script can contain other complete jobs,
@@ -195,6 +196,7 @@ export function shapeOf(
       if (call.type !== "CallExpression") return
       const fn = call.callee
       let kind
+      let hook: string | undefined
       if (fn.type === "Identifier") {
         kind = methods.get(fn.name)
         if (!kind && context.type === "Identifier" && bindings.has(fn.name)) {
@@ -220,14 +222,39 @@ export function shapeOf(
           visit(fn.object)
         }
       }
+      // hooks.ORDERS.push(…), or context.hooks.ORDERS.push(…)
+      if (
+        fn.type === "MemberExpression" &&
+        fn.property.type === "Identifier" &&
+        fn.property.name === "push" &&
+        fn.object.type === "MemberExpression" &&
+        !fn.object.computed &&
+        fn.object.property.type === "Identifier"
+      ) {
+        const from = fn.object.object
+        const hooks =
+          from.type === "Identifier"
+            ? methods.get(from.name) === "hooks"
+            : from.type === "MemberExpression" &&
+              from.object.type === "Identifier" &&
+              context.type === "Identifier" &&
+              from.object.name === context.name &&
+              from.property.type === "Identifier" &&
+              from.property.name === "hooks"
+        if (hooks) {
+          kind = "push"
+          hook = fn.object.property.name
+        }
+      } else if (kind === "push") return
       if (!kind || !Object.hasOwn(optionsIndex, kind)) return
       const [first] = call.arguments
       const name =
-        kind === "agent"
+        hook ??
+        (kind === "agent"
           ? literal(property(first, "title") ?? property(first, "repo"))
           : kind === "sleep" && first?.type === "NumericLiteral"
             ? `${first.value}ms`
-            : literal(first)
+            : literal(first))
       if (!name) return
       const options = call.arguments[optionsIndex[kind]!]
       const description = literal(property(options, "description"))?.trim()

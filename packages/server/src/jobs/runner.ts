@@ -20,7 +20,7 @@ import { join } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
 import { bun, type Build, buildRevision, built, starterFile, refreshSdk } from "./build.ts"
-import { retryDelaySeconds, secretsOf } from "./spec.ts"
+import { retryDelaySeconds, secretsOf, hooksOf } from "./spec.ts"
 import {
   JobError,
   type Job,
@@ -47,7 +47,7 @@ export interface RunnerDeps {
   /** The local listener, which the SDK calls, once it listens. */
   readonly localUrl: () => Promise<string>
   readonly sendToBot: (bot: string, text: string, clientId: string) => Promise<unknown>
-  /** Takes an item for a push source; a refusal is told to the script. */
+  /** Takes an item for a webhook, by its id (or, from a script built before bindings, its name). */
   readonly push?: (source: string, item: PushItem) => Promise<unknown>
   /** Asks a decision model (decisions/). */
   readonly decide?: (input: {
@@ -191,6 +191,7 @@ function pushedItem(given: unknown): PushItem | undefined {
     from: word(one.from),
     title: word(one.title),
     text: one.text,
+    ...(typeof one.note === "string" && one.note.trim() !== "" ? { note: one.note } : {}),
     ...(one.data === undefined ? {} : { data: one.data }),
     ...(typeof facts === "object" && facts !== null
       ? { facts: facts as Record<string, unknown> }
@@ -1028,8 +1029,20 @@ export class JobRunner implements JobWorkService {
         if (!this.deps.push) throw new JobError("pushes cannot be taken yet", 503)
         const item = pushedItem(body.item)
         if (!item) throw new JobError("a push has a text", 400)
+        let to = String(body.source ?? "")
+        if (typeof body.hook === "string") {
+          const going = await store.run(run)
+          const spec = going && (await store.specAt(going.job_id, going.revision))
+          const bound = spec && hooksOf(spec).find(([name]) => name === body.hook)
+          if (!bound)
+            throw new JobError(
+              `this job has no webhook bound as ${body.hook.slice(0, 64)}: add it to its settings' hooks`,
+              404,
+            )
+          to = bound[1]
+        }
         try {
-          await this.deps.push(String(body.source ?? ""), {
+          await this.deps.push(to, {
             ...item,
             id: item.id ?? `job-${run}-${key}`,
           })

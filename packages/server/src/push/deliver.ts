@@ -47,6 +47,9 @@ interface Row {
   name: string
   target: PushTarget
   content: Route["content"]
+  instructions: string | null
+  outcome: Route["outcome"]
+  digest: Route["digest"]
 }
 
 const tries = 12
@@ -66,6 +69,8 @@ const sentOf = (row: Row): Sent => ({
   route: row.name,
   pointer: row.content === "pointer",
   payload: row.payload,
+  instructions: row.instructions,
+  digest: row.outcome === "digest" ? (row.digest?.zone ?? "UTC") : undefined,
 })
 
 /** The minutes of the day, `HH:MM`, it is at `at` in `zone`, with that day. */
@@ -206,11 +211,12 @@ export class PushDelivery {
   private waiting(which: string): Promise<Row[]> {
     return this.store.db.all<Row>(
       `SELECT * FROM (
-         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,r.name,r.target,r.content,
+         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.outcome,r.name,r.target,r.content,
+           r.instructions,r.digest,
            row_number() OVER (PARTITION BY r.target ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
          WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
-       WHERE place<=50 AND ${which} ORDER BY place`,
+       WHERE place<=200 AND ${which} ORDER BY place`,
     )
   }
 
@@ -296,7 +302,8 @@ export class PushDelivery {
         // A route's first look only sets where it is in the day.
         if (route.slot === null) return
         await db.run(
-          "UPDATE push_deliveries SET state='waiting',due=? WHERE route=? AND state='digest'",
+          "UPDATE push_deliveries SET state='waiting',due=?,waiting_since=? WHERE route=? AND state='digest'",
+          this.now(),
           this.now(),
           route.id,
         )

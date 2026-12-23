@@ -91,11 +91,11 @@ export interface Context<I = unknown> {
    */
   decide(ask: DecideInput, options?: NodeOptions): Promise<Decided>
   /**
-   * Hands lasso something for a push source of kind job (create_push), whose
-   * routes take it to a bot, an agent or Duet. Kept in the log; the same id
-   * again is taken once.
+   * The webhooks this job's settings bind, by the names given there:
+   * `hooks.ORDERS.push("2 tickets")`. No key and no address: lasso knows the
+   * job. The webhook says where it goes: a bot, an agent, Duet, or the log.
    */
-  push(source: string, item: PushItem, options?: NodeOptions): Promise<void>
+  readonly hooks: Readonly<Record<string, Hook>>
   /**
    * Fires the bot this job's spec names (its `bot`): its prompt to the bot, or
    * its watch's command in the bot's folder where the bot runs, waiting for
@@ -176,7 +176,12 @@ export interface Decided {
   readonly ms: number
 }
 
-/** Something for a push source: `text` is what is read, the rest is what routes look at. */
+export interface Hook {
+  /** Sent once, whatever restarts; an item with an `id` pushed before is not taken again. */
+  push(item: string | PushItem, options?: NodeOptions): Promise<void>
+}
+
+/** Something pushed: `text` is what is read, the rest is what a webhook's conditions look at. */
 export interface PushItem {
   /** Its own id where it came from, so it is taken once whoever sends it again. */
   readonly id?: string
@@ -184,6 +189,8 @@ export interface PushItem {
   readonly from?: string
   readonly title?: string
   readonly text: string
+  /** What the target reads in place of the text, which the log keeps whole. */
+  readonly note?: string
   readonly data?: unknown
   /** What this job knows of it, for a route's conditions: `{ vip: true }`. */
   readonly facts?: Readonly<Record<string, unknown>>
@@ -574,10 +581,23 @@ export async function __start(definition: JobDefinition): Promise<never> {
       await keyed(made, {}, () => call("bot", { bot: name, text, key: made.key }))
     },
     decide: async (ask) => keyed(claim("decide"), {}, () => call<Decided>("decide", { ...ask })),
-    push: async (source, item) => {
-      const made = claim(`push ${source}`)
-      await keyed(made, {}, () => call("push", { source, item, key: made.key }))
-    },
+    hooks: new Proxy<Record<string, Hook>>(
+      {},
+      {
+        get: (_, name) =>
+          typeof name === "symbol"
+            ? undefined
+            : {
+                push: async (item: string | PushItem) => {
+                  const made = claim(`push ${name}`)
+                  const given = typeof item === "string" ? { text: item } : item
+                  await keyed(made, {}, () =>
+                    call("push", { hook: name, item: given, key: made.key }),
+                  )
+                },
+              },
+      },
+    ),
     botJob: async () => {
       // A scheduled run's input says which time it fires.
       const due = (input as { due?: unknown } | null)?.due

@@ -8,7 +8,7 @@ import type { Caller } from "../gateway/registry.ts"
 import { signedHeaders } from "../jobs/hook.ts"
 import { DecisionInput } from "../decisions/actions.ts"
 import { asksModel, badDecision, type Decision } from "../decisions/rules.ts"
-import { badCondition } from "./match.ts"
+import { badCondition, instructionsCap } from "./match.ts"
 import {
   type Condition,
   type Digest,
@@ -17,6 +17,7 @@ import {
   type Route,
   type Source,
 } from "./model.ts"
+import { type WebhookDeps, webhookActions } from "./webhooks.ts"
 import { PushError, type PushStore, type RouteFields, whoOfTarget } from "./store.ts"
 
 export interface PushDeps {
@@ -38,6 +39,14 @@ export interface PushDeps {
   /** Why a decision's questions cannot be asked of its model, or undefined. */
   readonly badModel: (decision: Decision) => Promise<string | undefined>
   readonly url: (path: string) => string
+  /** The jobs bound to each source, by its id. */
+  readonly bound: () => Promise<ReadonlyMap<string, ReadonlyArray<BoundJob>>>
+  /** What the list of everything that comes in is made of beside the sources. */
+  readonly rest: Pick<WebhookDeps, "log" | "jobHooks" | "bots">
+}
+export interface BoundJob {
+  readonly id: string
+  readonly name: string
 }
 
 const optional = S.optionalKey
@@ -84,6 +93,12 @@ const routeInput = {
   content: optional(
     S.Literals(["inline", "pointer"]).annotate({
       description: "inline: what came in, up to 4000 characters. pointer: only its log id.",
+    }),
+  ),
+  instructions: optional(
+    S.NullOr(S.String).annotate({
+      description:
+        "What to do with what arrives, in your words, up to 1000 characters: said once with each message, outside the marks around the data.",
     }),
   ),
   enabled: optional(S.Boolean),
@@ -186,6 +201,14 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     return { times, zone }
   }
 
+  const instructionsOf = (given: string | null | undefined, was?: Route): string | null => {
+    if (given === undefined) return was?.instructions ?? null
+    const text = given?.trim() ?? ""
+    if (text.length > instructionsCap)
+      throw new ActionError(`instructions are at most ${instructionsCap} characters`)
+    return text === "" ? null : text
+  }
+
   type RouteInput = {
     readonly [K in keyof typeof routeInput]?: (typeof routeInput)[K]["Type"] | undefined
   }
@@ -223,6 +246,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
             ? "shadow"
             : "live",
       content: given.content ?? was?.content ?? "inline",
+      instructions: instructionsOf(given.instructions, was),
       enabled: given.enabled ?? was?.enabled ?? true,
     }
   }
@@ -236,6 +260,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     ...(route.decision === null ? {} : { decision: route.decision }),
     shadow: route.mode === "shadow",
     content: route.content,
+    ...(route.instructions === null ? {} : { instructions: route.instructions }),
     enabled: route.enabled,
     ...(route.problem === null ? {} : { problem: route.problem }),
     ...(route.held_to === null ? {} : { held: true }),
@@ -247,8 +272,12 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     owner: source.owner,
     enabled: source.enabled,
     last: source.last === null ? null : new Date(source.last).toISOString(),
+    // Closed to the outside, a webhook has no address to give.
     ...(source.kind === "webhook"
-      ? { url: deps.url(`/hooks/in/${source.id}`), auth: source.auth }
+      ? {
+          auth: source.auth,
+          ...(source.auth === null ? {} : { url: deps.url(`/hooks/in/${source.id}`) }),
+        }
       : {}),
     ...(source.event === null ? {} : { event: source.event, state: await deps.watching(source) }),
     routes: (await store.routes(source.id)).map(routeView),
@@ -261,10 +290,19 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
         : "It signs each request as Standard Webhooks do."
 
   return [
+    ...webhookActions({
+      ...deps.rest,
+      db: store.db,
+      store,
+      asking,
+      sourceView,
+      bound: deps.bound,
+      url: deps.url,
+    }),
     action({
       name: "list_pushes",
       description:
-        "What is pushed into lasso and where it goes: each source (a webhook, an MCP event, a job's ctx.push) with its routes to bots, agents and Duet. A bot sees its own.",
+        "What is pushed into lasso and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents and Duet. A bot sees its own.",
       method: "GET",
       path: "pushes",
       run: async () => {
@@ -277,7 +315,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_push",
       description:
-        "Push something into a long-running bot, agent or Duet as it happens. from: webhook makes an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; job takes what a job's script sends with ctx.push; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
+        "Push something into a long-running bot, agent or Duet as it happens. from: job makes a webhook only lasso's jobs push to, by a binding (create_job's settings.hooks); webhook makes one that is also open to the outside, at an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
       method: "POST",
       path: "pushes",
       strict: true,
@@ -322,7 +360,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           const { source, secret } = await store.addSource({
             name,
             owner: asking() ?? "you",
-            kind: from.webhook ? "webhook" : from.event ? "event" : "job",
+            kind: from.event ? "event" : "webhook",
             auth: from.webhook,
             event: from.event && {
               name: from.event.name,
@@ -385,14 +423,20 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     action({
       name: "delete_push_source",
       description:
-        "Remove a push source and its routes: its webhook answers 404 from then on, its event is unsubscribed. What the log has of it stays.",
+        "Remove a push source and its routes: its webhook answers 404 from then on, its event is unsubscribed. What the log has of it stays. Refused while jobs are bound to it, naming them, unless anyway.",
       method: "DELETE",
       path: "pushes/sources/:id",
       strict: true,
-      input: S.Struct({ id: S.String }),
-      run: ({ id }) =>
+      input: S.Struct({ id: S.String, anyway: optional(S.Union([S.Boolean, S.String])) }),
+      run: ({ id, anyway }) =>
         said(async () => {
           const source = await sourceFor(id)
+          const jobs = (await deps.bound()).get(source.id) ?? []
+          if (jobs.length > 0 && String(anyway) !== "true")
+            throw new ActionError(
+              `${jobs.map((one) => one.name).join(", ")} push${jobs.length === 1 ? "es" : ""} to ${source.name}: a run that does would fail`,
+              409,
+            )
           if (source.kind === "event") await deps.unwatch(source)
           await store.removeSource(source.id)
           return { ok: true }
@@ -401,19 +445,31 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     action({
       name: "update_push_source",
       description:
-        "Rename a push source. Its address and secret stay. A job's keeps its name: its script pushes to it.",
+        "Rename a push source (its address, its secret, the jobs bound to it and its log stay), or open a webhook to the outside or close it. outside: bearer, standard or github gives it an address with a new secret, in the answer this once; false closes it, and only jobs push to it.",
       method: "PATCH",
       path: "pushes/sources/:id",
       strict: true,
-      input: S.Struct({ id: S.String, name: S.String }),
-      run: ({ id, name: given }) =>
+      input: S.Struct({
+        id: S.String,
+        name: optional(S.String),
+        outside: optional(S.Union([Auth, S.Literal(false)])),
+      }),
+      run: ({ id, name: given, outside }) =>
         said(async () => {
-          const name = given.trim()
-          if (!nameRule.test(name))
+          const name = given?.trim()
+          if (name !== undefined && !nameRule.test(name))
             throw new ActionError("a push's name is letters, digits, spaces, . _ or -, at most 64")
           const source = await sourceFor(id)
-          await store.renameSource(source.id, name)
-          return { source: await sourceView({ ...source, name }) }
+          if (outside !== undefined && source.kind !== "webhook")
+            throw new ActionError("an event has no address to open")
+          if (name !== undefined) await store.renameSource(source.id, name)
+          if (outside === false) await store.close(source.id)
+          const secret = outside ? await store.rotate(source.id, outside) : undefined
+          const now = await sourceFor(source.id)
+          return {
+            source: await sourceView(now),
+            ...(secret === undefined ? {} : { secret, how: how(now) }),
+          }
         }),
     }),
     action({

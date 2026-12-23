@@ -78,6 +78,9 @@ export const AppRoute = Route.union({
   JobsRuns: Route.make("/runs"),
   /** The old Triggers tab, kept so its links still parse: it opens Jobs. */
   JobsTriggers: Route.make("/triggers"),
+  /** Everything that comes in, where it goes, and its log. */
+  Webhooks: Route.make("/jobs/webhooks"),
+  Webhook: Route.make("/jobs/webhooks/:id", { params: { id: Schema.String } }),
   JobNew: Route.make("/jobs/new"),
   JobNewFrom: Route.make("/jobs/new/:starter", { params: { starter: JobStarter } }),
   Job: Route.make("/jobs/:name", { params: { name: Schema.String } }),
@@ -86,7 +89,7 @@ export const AppRoute = Route.union({
   JobAt: Route.make("/jobs/:name/:tab", { params: { name: Schema.String, tab: JobTab } }),
   /** What passed through lasso. */
   Log: Route.make("/log"),
-  /** What is pushed in, and where it goes. */
+  /** The old Pushes tab, kept so its links still parse: it opens Webhooks. */
   Pushes: Route.make("/log/pushes"),
   Run: Route.make("/runs/:id", { params: { id: Schema.String } }),
   Agents: Route.make("/agents"),
@@ -115,7 +118,6 @@ export type AppRoute = typeof AppRoute.Type
 export const nowRoute: AppRoute = AppRoute.Now()
 export const docsRoute: AppRoute = AppRoute.Docs()
 export const logRoute: AppRoute = AppRoute.Log()
-export const pushesRoute: AppRoute = AppRoute.Pushes()
 
 /** Plan's lenses: by area, by date, by what blocks it, every task. */
 export type PlanLens = "areas" | "upcoming" | "blocked" | "tasks"
@@ -140,10 +142,12 @@ export const taskRoute = (id: string): AppRoute => AppRoute.PlanTask({ params: {
 export const docRoute = (id: string): AppRoute => AppRoute.Doc({ params: { id } })
 export const agentsRoute: AppRoute = AppRoute.Agents()
 
-/** Jobs' tabs: every job as a card, and every run. */
-export type JobsTab = "jobs" | "runs"
+/** Jobs' tabs: every job as a card, every run, and what comes in from outside or from jobs. */
+export type JobsTab = "jobs" | "runs" | "webhooks"
 export const jobsRoute = (tab: JobsTab = "jobs"): AppRoute =>
-  tab === "runs" ? AppRoute.JobsRuns() : AppRoute.Jobs()
+  tab === "runs" ? AppRoute.JobsRuns() : tab === "webhooks" ? AppRoute.Webhooks() : AppRoute.Jobs()
+/** One webhook, with its log. */
+export const webhookRoute = (id: string): AppRoute => AppRoute.Webhook({ params: { id } })
 /** A job's page, at one of its tabs (Overview by default). */
 export const jobRoute = (name: string, tab: JobTab = "overview"): AppRoute =>
   tab === "overview"
@@ -156,7 +160,11 @@ export const runRoute = (id: string): AppRoute => AppRoute.Run({ params: { id } 
 
 /** Whether the person is somewhere in Jobs. */
 export const inJobs = (place: Place): boolean =>
-  place.kind === "jobs" || place.kind === "job" || place.kind === "jobNew" || place.kind === "run"
+  place.kind === "jobs" ||
+  place.kind === "webhooks" ||
+  place.kind === "job" ||
+  place.kind === "jobNew" ||
+  place.kind === "run"
 export const botsRoute: AppRoute = AppRoute.Bots()
 
 export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
@@ -244,11 +252,13 @@ export type Place =
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "docs" }
   | { readonly kind: "doc"; readonly id: string }
-  | { readonly kind: "jobs"; readonly tab: JobsTab }
+  | { readonly kind: "jobs"; readonly tab: "jobs" | "runs" }
+  /** `at`: the webhook open, or none. */
+  | { readonly kind: "webhooks"; readonly at: string | null }
   | { readonly kind: "job"; readonly name: string; readonly tab: JobTab }
   | { readonly kind: "jobNew"; readonly starter: JobStarter }
   | { readonly kind: "run"; readonly id: string }
-  | { readonly kind: "log"; readonly tab: "log" | "pushes" }
+  | { readonly kind: "log" }
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
   | { readonly kind: "parked"; readonly id: number }
@@ -310,9 +320,12 @@ export const placeOf = (route: AppRoute): Place => {
     case "Run":
       return { kind: "run", id: route.params.id }
     case "Log":
-      return { kind: "log", tab: "log" }
+      return { kind: "log" }
     case "Pushes":
-      return { kind: "log", tab: "pushes" }
+    case "Webhooks":
+      return { kind: "webhooks", at: null }
+    case "Webhook":
+      return { kind: "webhooks", at: route.params.id }
     case "Agents":
       return { kind: "agents" }
     case "Agent":

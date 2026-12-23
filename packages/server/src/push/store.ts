@@ -7,7 +7,7 @@ import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
+import { inlineCap, jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import type {
   Condition,
   Delivery,
@@ -46,8 +46,8 @@ const settledMs = 30 * 86_400_000
 /** How long an item waits for a target that is away, and how many wait on one route. */
 const waitMs = 7 * 86_400_000
 const waitMost = 5000
-/** What a delivery keeps of an item: more than is ever sent. The log has it whole. */
-const payloadCap = 20_000
+/** What a delivery keeps of an item: as much as is ever sent (match.ts, `inlineCap`). The log has it whole. */
+const payloadCap = 5000
 /** What is looked at to decide of it: as much as the log keeps. */
 const judgedCap = 256 * 1024
 /** Items of one burst go together: the first waits this long for the rest. */
@@ -85,6 +85,7 @@ export interface RouteFields {
   readonly decision: Decision | null
   readonly mode: Route["mode"]
   readonly content: Route["content"]
+  readonly instructions: string | null
   readonly enabled: boolean
 }
 
@@ -120,7 +121,7 @@ export class PushStore {
     return row && sourceOf(row)
   }
 
-  /** A new source, and for a webhook its key or signing secret, given this once. */
+  /** A new source, and for a webhook open to the outside its key or signing secret, given this once. */
   async addSource(input: NewSource): Promise<{ source: Source; secret?: string }> {
     const id = newId("src")
     return this.db.tx(async () => {
@@ -133,41 +134,43 @@ export class PushStore {
         input.name,
         input.kind,
         input.owner,
-        input.kind === "webhook" ? (input.auth ?? "bearer") : null,
+        null,
         input.event ? JSON.stringify(input.event) : null,
         this.now(),
       ))!
-      const secret = input.kind === "webhook" ? await this.rotate(id) : undefined
-      return { source: sourceOf(row), ...(secret === undefined ? {} : { secret }) }
+      if (input.kind !== "webhook" || input.auth === undefined) return { source: sourceOf(row) }
+      const secret = await this.rotate(id, input.auth)
+      return { source: { ...sourceOf(row), auth: input.auth }, secret }
     })
   }
 
-  /** Another name for a source. A job's is what its script pushes to, so that one stays. */
+  /** Another name for a source: jobs and the log know it by its id. */
   async renameSource(id: string, name: string): Promise<void> {
     await this.db.tx(async () => {
-      const row = await this.db.get<{ kind: string; name: string }>(
-        "SELECT kind, name FROM push_sources WHERE id=? FOR UPDATE",
+      const row = await this.db.get<{ name: string }>(
+        "SELECT name FROM push_sources WHERE id=? FOR UPDATE",
         id,
       )
       if (!row) throw new PushError("no such push source", 404)
       if (row.name === name) return
-      if (row.kind === "job")
-        throw new PushError("a job pushes to it by its name, so that stays as it is")
       if (await this.db.get("SELECT 1 FROM push_sources WHERE name=?", name))
         throw new PushError(`there is a push source named ${name} already`, 409)
       await this.db.run("UPDATE push_sources SET name=? WHERE id=?", name, id)
     })
   }
 
-  /** A new key or signing secret, optionally of another kind. The one before stops at once. */
+  /**
+   * A new key or signing secret, optionally of another kind. The one before
+   * stops at once. It opens a webhook that was closed to the outside.
+   */
   async rotate(id: string, auth?: HookAuth): Promise<string> {
     return this.db.tx(async () => {
-      const row = await this.db.get<{ kind: string; auth: HookAuth }>(
+      const row = await this.db.get<{ kind: string; auth: HookAuth | null }>(
         "SELECT kind, auth FROM push_sources WHERE id=? FOR UPDATE",
         id,
       )
       if (!row || row.kind !== "webhook") throw new PushError("no such webhook", 404)
-      const how = auth ?? row.auth
+      const how = auth ?? row.auth ?? "bearer"
       const secret =
         how === "standard"
           ? `whsec_${randomBytes(32).toString("base64")}`
@@ -181,6 +184,14 @@ export class PushStore {
       // A bearer key is kept as its hash alone; a signature is made with the secret itself.
       await writeSecret(this.db, secretName(id), how === "bearer" ? "" : this.sealer.seal(secret))
       return secret
+    })
+  }
+
+  /** Closes a webhook to the outside: its address answers as if it were not there. Jobs still push to it. */
+  async close(id: string): Promise<void> {
+    await this.db.tx(async () => {
+      await this.db.run("UPDATE push_sources SET auth=NULL,key_hash=NULL WHERE id=?", id)
+      await writeSecret(this.db, secretName(id), "")
     })
   }
 
@@ -259,7 +270,8 @@ export class PushStore {
         // It waits, whatever else is changed; a digest it no longer gathers for waits with the rest.
         if (route.digest === null)
           await this.db.run(
-            "UPDATE push_deliveries SET state='waiting',due=? WHERE route=? AND state='digest'",
+            "UPDATE push_deliveries SET state='waiting',due=?,waiting_since=? WHERE route=? AND state='digest'",
+            this.now(),
             this.now(),
             id,
           )
@@ -275,7 +287,8 @@ export class PushStore {
         )
       else if (route.digest === null)
         await this.db.run(
-          "UPDATE push_deliveries SET state='waiting',due=? WHERE route=? AND state='digest'",
+          "UPDATE push_deliveries SET state='waiting',due=?,waiting_since=? WHERE route=? AND state='digest'",
+          this.now(),
           this.now(),
           id,
         )
@@ -285,13 +298,13 @@ export class PushStore {
 
   private async writeRoute(source: string, fields: RouteFields, id: string): Promise<Route> {
     const row = await this.db.get<Parameters<typeof routeOf>[0]>(
-      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,decision,mode,content,enabled,created)
-         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?,?,?,?)
+      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,decision,mode,content,instructions,enabled,created)
+         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?,?,?,?,?)
        ON CONFLICT (id) DO UPDATE SET name=excluded.name,target=excluded.target,filter=excluded.filter,
          outcome=excluded.outcome,
          slot=CASE WHEN push_routes.digest IS DISTINCT FROM excluded.digest THEN NULL ELSE push_routes.slot END,
          digest=excluded.digest,decision=excluded.decision,mode=excluded.mode,content=excluded.content,
-         enabled=excluded.enabled,problem=NULL,held_to=NULL
+         instructions=excluded.instructions,enabled=excluded.enabled,problem=NULL,held_to=NULL
        RETURNING *`,
       id,
       source,
@@ -303,6 +316,7 @@ export class PushStore {
       fields.decision === null ? null : JSON.stringify(fields.decision),
       fields.mode,
       fields.content,
+      fields.instructions,
       fields.enabled ? 1 : 0,
       this.now(),
     )
@@ -393,7 +407,7 @@ export class PushStore {
         (await this.log.record({
           at: item.at ?? now,
           kind: "push",
-          source: `push:${source.name}`,
+          source: `webhook:${source.id}`,
           externalId: `${source.id}:${id}`,
           from: item.from ?? source.name,
           to: [...to].join(" ") || source.owner,
@@ -403,6 +417,7 @@ export class PushStore {
             ...(item.data === undefined ? {} : { data: item.data }),
             ...(item.facts === undefined ? {} : { facts: item.facts }),
             ...(headers === undefined ? {} : { headers }),
+            ...(item.note === undefined ? {} : { note: item.note }),
           },
         })) ?? null
       const excluded =
@@ -428,6 +443,7 @@ export class PushStore {
         ...(item.from === undefined ? {} : { from: item.from }),
         ...(item.title === undefined ? {} : { title: item.title }),
         text: plain(item.text.slice(0, payloadCap)),
+        ...(item.note === undefined ? {} : { note: plain(item.note.slice(0, inlineCap)) }),
       }
       for (const route of routes)
         await this.enqueue(
@@ -500,8 +516,8 @@ export class PushStore {
           )
         : undefined
     await this.db.run(
-      `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,settled)
-         VALUES (?,?,?::jsonb,?,?,?,?,?)`,
+      `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,settled,waiting_since)
+         VALUES (?,?,?::jsonb,?,?,?,?,?,?)`,
       route.id,
       entry,
       open ? jsonText(payload) : null,
@@ -510,6 +526,7 @@ export class PushStore {
       first?.due ?? now + burstMs,
       now,
       open ? null : now,
+      state === "waiting" ? now : null,
     )
   }
 
@@ -550,9 +567,14 @@ export class PushStore {
         excluded: _excluded,
         ...rest
       } = row.payload
-      const payload = { ...rest, text: rest.text.slice(0, payloadCap) }
+      const why = verdict.unclassified === undefined ? verdict.rule : "could not be judged"
+      const payload: Payload = {
+        ...rest,
+        text: rest.text.slice(0, payloadCap),
+        ...(why === null ? {} : { why }),
+      }
       await this.db.run(
-        `UPDATE push_deliveries SET state=?,outcome=?,verdict=?::jsonb,payload=?::jsonb,lease_until=0,due=?,settled=?
+        `UPDATE push_deliveries SET state=?,outcome=?,verdict=?::jsonb,payload=?::jsonb,lease_until=0,due=?,settled=?,waiting_since=?
            WHERE id=?`,
         state,
         outcome,
@@ -560,6 +582,7 @@ export class PushStore {
         open ? jsonText(payload) : null,
         now + burstMs,
         open ? null : now,
+        state === "waiting" ? now : null,
         id,
       )
     })
@@ -581,8 +604,9 @@ export class PushStore {
     return (
       (
         await this.db.run(
-          `UPDATE push_deliveries SET state='waiting',attempts=0,due=?,error=NULL,settled=NULL,batch=NULL
+          `UPDATE push_deliveries SET state='waiting',attempts=0,due=?,waiting_since=?,error=NULL,settled=NULL,batch=NULL
              WHERE id=? AND route=? AND state='failed' AND payload IS NOT NULL`,
+          this.now(),
           this.now(),
           id,
           route,
