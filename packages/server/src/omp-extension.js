@@ -257,7 +257,9 @@ function registerRoutes(pi, url, terminal) {
           ? z.number()
           : field.type === "object"
             ? z.record(z.string(), z.unknown())
-            : z[field.type]()
+            : field.type === "array"
+              ? z.array(z.unknown())
+              : z[field.type]()
       if (field.type === "integer" && schema.int) {
         schema = schema.int()
         if (field.minimum && schema.min) schema = schema.min(field.minimum)

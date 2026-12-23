@@ -145,6 +145,21 @@ export class EventLog implements LogSink {
     readonly botAt: (address: string) => string | null | undefined = () => null,
   ) {}
 
+  /**
+   * The caller as whoever it is: a bot's own terminal, or an agent working for
+   * it, is the bot, which may do no more by asking from there. Undefined for a
+   * terminal lasso cannot place.
+   */
+  acting(caller: Caller): Caller | undefined {
+    if (!caller.principal?.startsWith("agent:")) return caller
+    const bot = this.botAt(caller.principal.slice(6))
+    return bot === undefined
+      ? undefined
+      : bot === null
+        ? caller
+        : { ...caller, principal: `bot:${bot}` }
+  }
+
   /** Who is behind a call. A bot's own terminal is the bot, whichever way it asked. */
   who(caller: Caller | undefined): string {
     const principal = caller?.principal

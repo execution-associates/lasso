@@ -61,6 +61,16 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_mcp_event_subscriptions: "open",
   unsubscribe_mcp_event: "open",
   read_mcp_event: "open",
+  // Pushes: a bot makes and sees those to itself (push/actions.ts, by the calling bot's token).
+  list_pushes: "open",
+  create_push: "open",
+  update_push_route: "open",
+  delete_push_route: "open",
+  delete_push_source: "open",
+  rotate_push_secret: "open",
+  test_push: "open",
+  list_push_deliveries: "open",
+  retry_push_delivery: "open",
   // The log answers a bot its own part of it, by the calling bot's token.
   search_log: "open",
   read_log: "open",

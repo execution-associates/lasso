@@ -118,7 +118,14 @@ import { consume } from "./gateway/events/source.ts"
 import { receive } from "./gateway/events/inbound.ts"
 import { abortOutbound, deliver } from "./gateway/events/outbound.ts"
 import { managedActions } from "./gateway/events/management.ts"
+import { duet, DuetAway } from "./duet.ts"
 import { logActions } from "./log/actions.ts"
+import { pushActions } from "./push/actions.ts"
+import { Away, PushDelivery } from "./push/deliver.ts"
+import { pushHookPath, servePushHook } from "./push/hook.ts"
+import type { PushItem } from "./push/model.ts"
+import { PushError, PushStore } from "./push/store.ts"
+import { unwatch, watch, watching } from "./push/watch.ts"
 import { EventLog } from "./log/log.ts"
 import { logSends } from "./log/messages.ts"
 import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
@@ -529,7 +536,11 @@ const reachBot = async (name: string): Promise<BotPlace | null | undefined> => {
 const chat: Chat = new Chat({
   db: store,
   taskAskChanged: refreshPlan,
-  passed: (entry) => eventLog.record(entry),
+  // An MCP event's wake and a push are kept where they came in, not again as they go on.
+  passed: async (entry) =>
+    entry.source === "channel:mcp-events" || entry.source === "channel:push"
+      ? undefined
+      : eventLog.record(entry),
   transports: { [apnsTransport]: apns },
   dataDir: stateDir(),
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
@@ -801,6 +812,17 @@ const claudeUpdates = new ClaudeUpdates({
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
 const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
+// What is pushed in, and where it goes (push/).
+const pushStore = new PushStore(store, eventLog, new Sealer(join(stateDir(), "alert-secrets.key")))
+const pushLimiter = new HookLimiter()
+const pushHook = (request: Request, id: string) =>
+  servePushHook(request, id, { store: pushStore, limiter: pushLimiter })
+const pushTo = async (name: string, item: PushItem) => {
+  const source = await pushStore.source(name)
+  if (!source?.enabled) throw new PushError(`there is no push source ${name} (create_push)`, 404)
+  if (source.kind !== "job") throw new PushError(`${name} is not a job's push source`, 409)
+  return pushStore.accept(source, item)
+}
 // A recovered run can start its script before the local listener is up; its SDK calls wait for it.
 const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)
@@ -816,6 +838,7 @@ const jobRunner = new JobRunner({
     await chat.store.sendMessage(admin, bot, text, clientId)
     return { bot, sent: true }
   },
+  push: pushTo,
   createAgent: async ({ repo, prompt, title }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
     const made = (await runAction(
@@ -1161,6 +1184,18 @@ fleet.watch((current) => {
   }
   humanInput.prune(live)
 })
+const toDuet = duet({})
+const pushDelivery = new PushDelivery(
+  pushStore,
+  {
+    bot: (id, event) => chat.store.pushExternal(id, { source: "push", meta: {}, ...event }),
+    duet: (channel, text) =>
+      toDuet.send(channel, text, "Pushes (lasso)").catch((error: unknown) => {
+        throw error instanceof DuetAway ? new Away(error.message) : error
+      }),
+  },
+  () => !shuttingDown && runsLoops && runner.held(),
+)
 const pagePush = process.env.LASSO_PAGE_PUSH !== "0"
 const pageEvents = new PageEvents({
   db: store,
@@ -1210,11 +1245,19 @@ function startEventDelivery(rt: EventRuntime) {
         }
       })
     : undefined
+  const page = (address: string) => pageOwnerAt(fleet.snapshot().terminals, address)?.page
   const delivery = new EventDelivery({
-    provider: wakeProvider(
-      rt,
-      pages,
-      (address) => pageOwnerAt(fleet.snapshot().terminals, address)?.page,
+    provider: pushDelivery.provider(
+      wakeProvider(rt, pages, page),
+      (target) => {
+        const { connected, terminals } = fleet.snapshot()
+        if (!connected) return "unknown"
+        const one = terminals.find((t) => t.address === target.address)
+        if (one?.live && one.createdMs === target.createdMs) return "here"
+        // Another machine's is also missing while that machine is out of reach.
+        return !one && target.address.includes("/") ? "unknown" : "gone"
+      },
+      page,
     ),
     terminal: (address) => {
       const { terminals } = fleet.snapshot()
@@ -1521,6 +1564,10 @@ const eventRuntime: EventRuntime = {
 }
 gateway.eventRuntime = eventRuntime
 eventRuntime.log = eventLog
+eventRuntime.push = async (id, item) => {
+  const source = await pushStore.source(id)
+  if (source?.enabled) await pushStore.accept(source, item)
+}
 gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
@@ -1528,6 +1575,9 @@ if (runsLoops) {
   setInterval(() => {
     if (!eventRuntime.held()) return
     eventDelivery?.poke()
+    void pushDelivery
+      .tick()
+      .catch((error: unknown) => console.log(`push: a round failed: ${error}`))
     if (handingOff) return
     handingOff = true
     void deliverBots(eventRuntime, (botId, event) => chat.store.pushExternal(botId, event))
@@ -1563,12 +1613,30 @@ if (runsLoops) {
     if (held && Date.now() >= pruneAt) {
       pruneAt = Date.now() + 3600000
       void pruneNative(store).catch(() => console.warn("MCP event history cleanup failed"))
+      void pushStore.prune().catch((error) => console.log(`push: not tidied: ${error}`))
       void eventLog.prune().catch((error) => console.log(`log: old entries not deleted: ${error}`))
     }
   }, 1000).unref()
 }
 const everyAction: ReadonlyArray<LassoAction> = [
   ...logActions(eventLog),
+  ...pushActions({
+    store: pushStore,
+    target: async (principal) => {
+      const found = await eventRuntime.target(principal)
+      return found?.kind === "bot" || found?.kind === "agent" ? found : undefined
+    },
+    acting: (caller) => eventLog.acting(caller),
+    watch: (source, caller) => watch(eventRuntime, caller, source),
+    unwatch: (source) => unwatch(eventRuntime, source),
+    watching: (source) => watching(eventRuntime, source),
+    hook: pushHook,
+    poke: () => void pushDelivery.tick().catch(() => undefined),
+    url: (path) =>
+      process.env.LASSO_PUBLIC_HOSTNAME
+        ? `https://${process.env.LASSO_PUBLIC_HOSTNAME}${path}`
+        : `http://127.0.0.1:${server.port}${path}`,
+  }),
   ...policyActions(eventRuntime),
   ...managedActions(eventRuntime),
   ...planActions(
@@ -2034,6 +2102,13 @@ function routesFor(role: Role) {
       )
     }
   }
+  // A push source's webhook: on every listener, by its own key or signature.
+  routes.push(
+    route("/hooks/in/*", ({ request, url }) => {
+      const hook = pushHookPath.exec(url.pathname)
+      return hook ? pushHook(request, hook[1]!) : new Response("not found", { status: 404 })
+    }),
+  )
   if (role === "access") {
     // A job's webhook, reached through Cloudflare Access's bypass (listener-entry.ts).
     routes.push(

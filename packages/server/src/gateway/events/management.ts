@@ -28,7 +28,7 @@ const registration = S.Struct({
   maxAgeMs: S.optionalKey(S.Number),
   target: S.optionalKey(S.Union([S.Struct({ agent: S.String }), S.Struct({ bot: S.String })])),
 })
-type ManagedTarget = Exclude<Target, { kind: "webhook" }>
+type ManagedTarget = Extract<Target, { kind: "agent" | "bot" }>
 type Scope = { caller: Caller; self?: ManagedTarget }
 const forbidden = () => new ActionError("MCP event access denied", 403)
 const missing = () => new ActionError("MCP event subscription or item not found", 404)

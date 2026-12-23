@@ -35,10 +35,17 @@ test("event grants are local, exact and cannot outlive a bot token or admin memb
     const bot = botCaller("watch", token)
     const name = "lasso.job.run_status"
     const grant = { principal: "bot:watch", name, webhook: true }
-    const config = { allowedUrls: ["https://example.org/receiver"], grants: [grant] }
+    const config = {
+      allowedUrls: ["https://example.org/receiver"],
+      grants: [grant],
+      agentsDefault: "custom",
+      botsDefault: "custom",
+    }
     const set = (value: Record<string, unknown>) =>
       gatewayContext.run(owner, () => runAction(actions[0]!, value))
-    expect(await permitted(rt, bot, null, name)).toBe(false)
+    // With no word from the owner, whoever may use a server may take its events, never send them out.
+    expect(await permitted(rt, bot, null, name)).toBe(true)
+    expect(await permitted(rt, bot, null, name, true)).toBe(false)
     await expect(gatewayContext.run(access, () => runAction(actions[0]!, config))).rejects.toThrow()
     await expect(set({ ...config, grants: [{ ...grant, principal: "bot:*" }] })).rejects.toThrow()
     await expect(set({ ...config, callbackOrigin: "https://127.0.0.1" })).rejects.toThrow()
@@ -51,7 +58,13 @@ test("event grants are local, exact and cannot outlive a bot token or admin memb
     expect(await permitted(rt, bot, null, "lasso.agent.status")).toBe(false)
     await tokens.keep("watch")
     expect(await permitted(rt, bot, null, name, true)).toBe(false)
+    await set({ allowedUrls: [], grants: [], agentsDefault: "custom", botsDefault: "custom" })
+    const again = botCaller("watch", await tokens.keep("watch"))
+    expect(await permitted(rt, again, null, name)).toBe(false)
     await set({ allowedUrls: [], grants: [] })
+    expect(await permitted(rt, again, null, name)).toBe(true)
+    // An open default is still only for a server the caller may use, and not one switched off.
+    expect(await permitted(rt, again, "nowhere", "x")).toBe(false)
     expect(await policy(rt)).toEqual({ allowedUrls: [], grants: [], pollFloorMs: 1000 })
   } finally {
     await db.close()

@@ -1,530 +1,453 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import type { Bot, Fleet, InboxAsk, Terminal } from "@lasso/protocol"
-import { inboxItems } from "@lasso/protocol"
-import { serveAction } from "../src/actions.ts"
-import { settingsActions } from "../src/api-settings.ts"
-import { Access } from "../src/cloudflare.ts"
-import { Chat } from "../src/chat.ts"
-import { Projects } from "../src/projects.ts"
+import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { Db } from "@lasso/chat-server/pg"
-import { AdminPush, AgentNotices, noticeOf, PushGate, type SentTags, titleOf } from "../src/push.ts"
+import { runAction } from "../src/actions.ts"
+import type { EventProvider } from "../src/event-delivery.ts"
+import { gatewayContext } from "../src/gateway/http.ts"
+import { type Caller, owner } from "../src/gateway/registry.ts"
+import { HookLimiter, signedHeaders } from "../src/jobs/hook.ts"
+import { EventLog } from "../src/log/log.ts"
+import { pushActions } from "../src/push/actions.ts"
+import { Away, lastSlot, PushDelivery } from "../src/push/deliver.ts"
+import { servePushHook } from "../src/push/hook.ts"
+import { fieldOf, holds, line, message } from "../src/push/match.ts"
+import type { PushItem, PushTarget } from "../src/push/model.ts"
+import { burstMs, PushStore } from "../src/push/store.ts"
 import { memoryStore } from "../src/store.ts"
-import { Usage } from "../src/usage.ts"
 
-const made: Array<{ chat: Chat; dir: string; db: Db }> = []
-afterEach(async () => {
-  for (const one of made.splice(0)) {
-    await one.chat.close()
-    await one.db.close()
-    rmSync(one.dir, { recursive: true, force: true })
-  }
-})
-
-/** SentTags in memory, read back with `kept`. */
-const memorySent = (): SentTags & { kept: () => Record<string, number> } => {
-  let kept: Record<string, number> = {}
-  return {
-    change: async (change) => {
-      const all = { ...kept }
-      const result = change(all)
-      kept = all
-      return result
-    },
-    kept: () => kept,
-  }
-}
-
-/** A browser's subscription: a real P-256 public key and an auth secret. */
-async function subscription(endpoint: string) {
-  const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
-    "deriveBits",
-  ])) as CryptoKeyPair
-  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))
-  return {
-    endpoint,
-    keys: {
-      p256dh: Buffer.from(raw).toString("base64url"),
-      auth: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url"),
-    },
-  }
-}
-
-async function world(gate?: () => PushGate | undefined) {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-push-"))
-  const db = await memoryStore()
-  const posted: Array<string> = []
-  let push: AdminPush | undefined
-  const chat = new Chat({
-    db,
-    dataDir: dir,
-    runnerTickMs: 0,
-    settleMs: 0,
-    pushFetch: (async (url: string) => {
-      posted.push(String(url))
-      return new Response(null, { status: url.includes("gone") ? 410 : 201 })
-    }) as unknown as typeof fetch,
-    // As main.ts has it: a device of lasso's takes an ask only through the gate.
-    deviceAccepts: async (id, payload) =>
-      (push === undefined || (await push.accepts(id, payload))) &&
-      (gate === undefined ||
-        push === undefined ||
-        (await push.kindsOf(id)) === undefined ||
-        (await gate()?.allows(`ask:${payload.ask_id}`)) === true),
-  })
-  made.push({ chat, dir, db })
-  push = new AdminPush(chat)
-  const actions = settingsActions({
-    store: db,
-    usage: new Usage({ credentials: async () => undefined }),
-    projectList: new Projects(db, async () => []),
-    push,
-    access: new Access(
-      db,
-      { token: undefined, account: undefined, hostname: "", envAdmins: [] },
-      () => [],
-    ),
-  })
-  const http = async (method: string, path: string, body?: unknown) => {
-    const url = new URL(`http://lasso.test/api/${path}`)
-    const answer = await serveAction(
-      new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
-      url,
-      url.pathname.slice(5).split("/").filter(Boolean).map(decodeURIComponent),
-      actions,
-    )
-    return { status: answer?.status ?? 404, text: (await answer?.text()) ?? "" }
-  }
-  return { chat, push, posted, http, db }
-}
-
-test("devices: added from a subscription, listed without their endpoint, kinds chosen, tested, removed", async () => {
-  const w = await world()
-  const state = JSON.parse((await w.http("GET", "push")).text)
-  expect(state).toMatchObject({ key: true, devices: [] })
-  expect(state.public_key).toMatch(/^[A-Za-z0-9_-]{87}$/)
-
-  const sub = await subscription("https://push.example.com/send/secret-endpoint-1")
-  const added = await w.http("POST", "push/devices", { ...sub, name: "Safari on iPhone" })
-  expect(added.status).toBe(200)
-  const device = JSON.parse(added.text).device
-  expect(device).toMatchObject({
-    name: "Safari on iPhone",
-    kinds: { agent_question: true, agent_permission: true, bot_ask: true, bot_down: true },
-  })
-  expect(typeof device.added_at).toBe("number")
-  // The same browser again is the same device.
-  await w.http("POST", "push/devices", { ...sub, name: "Safari" })
-  const listed = await w.http("GET", "push")
-  expect(
-    JSON.parse(listed.text).devices.map((one: { id: string; name: string }) => [one.id, one.name]),
-  ).toEqual([[device.id, "Safari"]])
-  // The endpoint is a bearer capability: no answer carries it.
-  expect(listed.text + added.text).not.toContain("secret-endpoint")
-
-  // A page from before may still send the finished-work kind, which no longer exists.
-  const set = await w.http("PUT", `push/devices/${device.id}`, {
-    kinds: { bot_down: true, agent_done: true },
-  })
-  expect(JSON.parse(set.text).device.kinds).toEqual({
-    agent_question: false,
-    agent_permission: false,
-    bot_ask: false,
-    bot_down: true,
-    bot_recovered: false,
-    agent_notify: false,
-  })
-  expect((await w.http("PUT", `push/devices/${device.id}`, { kinds: { loud: true } })).status).toBe(
-    400,
-  )
-
-  expect(JSON.parse((await w.http("POST", `push/devices/${device.id}/test`)).text)).toEqual({
-    sent: 1,
-  })
-  expect(w.posted).toEqual(["https://push.example.com/send/secret-endpoint-1"])
-  expect(
-    await w.push.send("agent_question", { title: "t", body: "b", tag: "x", url: "/now" }),
-  ).toBe(0)
-  expect(await w.push.send("bot_down", { title: "t", body: "b", tag: "x", url: "/now" })).toBe(1)
-
-  expect(
-    (await w.http("POST", "push/devices", await subscription("http://127.0.0.1/x"))).status,
-  ).toBe(400)
-  expect((await w.http("DELETE", `push/devices/${device.id}`)).status).toBe(200)
-  expect(JSON.parse((await w.http("GET", "push")).text).devices).toEqual([])
-  expect((await w.http("DELETE", `push/devices/${device.id}`)).status).toBe(404)
-  expect((await w.http("POST", "push/test")).status).toBe(404)
-})
-
-test("a push service that says the subscription is gone loses it", async () => {
-  const w = await world()
-  await w.http("POST", "push/devices", await subscription("https://push.example.com/gone"))
-  expect(
-    await w.push.send("agent_question", { title: "t", body: "b", tag: "x", url: "/now" }),
-  ).toBe(0)
-  expect(JSON.parse((await w.http("GET", "push")).text).devices).toEqual([])
-})
-
-test("chat's bot asks reach a device of lasso's only when it chose bot_ask; replies do not", async () => {
-  const w = await world()
-  const added = JSON.parse(
-    (await w.http("POST", "push/devices", await subscription("https://push.example.com/a"))).text,
-  )
-  const id = added.device.id
-  expect(await w.push.accepts(id, { type: "ask" })).toBe(true)
-  expect(await w.push.accepts(id, { type: "message" })).toBe(false)
-  await w.push.setKinds(id, { bot_ask: false })
-  expect(await w.push.accepts(id, { type: "ask" })).toBe(false)
-  // Someone else's device is chat's business.
-  expect(await w.push.accepts("d_other", { type: "message" })).toBe(true)
-})
-
-const agent = (more: Partial<Terminal>): Terminal => ({
-  address: "t1",
-  name: "fixer",
-  title: "Fix it",
-  cwd: "/p",
+let db: Db
+let now: number
+let log: EventLog
+let store: PushStore
+let sent: Array<{ to: string; id?: string; text: string }>
+let fail: Error | undefined
+let delivery: PushDelivery
+const agent = {
+  kind: "agent" as const,
+  address: "t7",
+  createdMs: 5,
   program: "claude",
-  live: true,
-  status: null,
-  statusMs: null,
-  turn: 1,
-  labels: { "lasso.kind": "agent" },
-  cols: 80,
-  rows: 24,
-  createdMs: 0,
-  ...more,
-})
-const fleetOf = (...terminals: Array<Terminal>): Fleet => ({
-  core: "c",
-  connected: true,
-  terminals,
-})
-
-test("an agent's question and permission are offered once each, after the first fleet; a finished turn never", () => {
-  const sent: Array<string> = []
-  const notices = new AgentNotices((kind, notice) => {
-    sent.push(`${kind}: ${notice.title} / ${notice.body} → ${notice.url}`)
-  })
-  const asking = agent({
-    status: { state: "blocked", kind: "question", msg: "answer: Ship it? (Yes · No)" },
-  })
-  notices.observe(fleetOf(asking))
-  expect(sent).toEqual([])
-  notices.observe(fleetOf(agent({ status: { state: "working", kind: null, msg: null } })))
-  notices.observe(fleetOf(asking))
-  notices.observe(fleetOf(asking))
-  notices.observe(
-    fleetOf(
-      agent({
-        status: { state: "blocked", kind: "permission", msg: "approve Bash: rm -rf build" },
-      }),
-    ),
-  )
-  notices.observe(
-    fleetOf(agent({ turn: 2, status: { state: "done", kind: null, msg: "Fixed it" } })),
-  )
-  expect(sent).toEqual([
-    "agent_question: Fix it asks / Ship it? → /agent/fixer",
-    "agent_permission: Fix it wants to run / Bash: rm -rf build → /agent/fixer",
-  ])
-  expect(noticeOf(agent({ address: "box/t3", name: null, status: trust("/x") }))?.notice.url).toBe(
-    "/agent/box~t3",
-  )
-})
-
-test("a permission whose status names no tool says it waits, not that it wants to run something", () => {
-  const blind = noticeOf(
-    agent({ status: { state: "blocked", kind: "permission", msg: "permission prompt" } }),
-  )
-  expect(blind?.notice.title).toBe("Fix it needs your permission")
-  expect(blind?.notice.body).toBe("Open it to see what it asks.")
-})
-
-const trust = (_cwd: string) =>
-  ({ state: "blocked", kind: "permission", msg: "trust this folder" }) as const
-
-test("a trust dialog lasso answers itself is never a notice: worktrees, bots, resumed agents", () => {
-  // A worktree lasso made.
-  expect(
-    noticeOf(
-      agent({
-        cwd: "/w",
-        labels: { "lasso.kind": "agent", "lasso.checkout": "/w" },
-        status: trust("/w"),
-      }),
-    ),
-  ).toBeUndefined()
-  // A bot it launches, under its fnox wrapper.
-  expect(
-    noticeOf(
-      agent({
-        name: null,
-        title: "",
-        program: "fnox",
-        cwd: "/bots/luna",
-        labels: { "lasso.kind": "bot", "lasso.bot": "luna", "lasso.trusted": "/bots/luna" },
-        status: trust("/bots/luna"),
-      }),
-    ),
-  ).toBeUndefined()
-  // A parked agent resumed in the folder it ran in.
-  expect(
-    noticeOf(
-      agent({
-        cwd: "/p",
-        labels: { "lasso.kind": "agent", "lasso.trusted": "/p" },
-        status: trust("/p"),
-      }),
-    ),
-  ).toBeUndefined()
-  // Anywhere else the dialog waits for the person.
-  expect(noticeOf(agent({ cwd: "/elsewhere", status: trust("/elsewhere") }))?.notice).toMatchObject(
-    {
-      title: "Fix it asks to trust its folder",
-      body: "/elsewhere",
-    },
-  )
-})
-
-test("a notice names the bot or agent, never the wrapper program that runs it", () => {
-  const wrapped = { name: null, title: "", program: "fnox" }
-  expect(titleOf(agent({ ...wrapped, labels: { "lasso.kind": "bot", "lasso.bot": "luna" } }))).toBe(
-    "luna",
-  )
-  expect(titleOf(agent({ ...wrapped, labels: { "lasso.title": "Port the tests" } }))).toBe(
-    "Port the tests",
-  )
-  expect(titleOf(agent({ ...wrapped, labels: {} }))).toBe("An agent")
-  expect(titleOf(agent({ title: "mandarin: frequency-first Hanzi" }))).toBe(
-    "mandarin: frequency-first Hanzi",
-  )
-})
-
-/** A gate over a world the test changes, recording what it sends and closes. */
-function gated() {
-  const world: {
-    terminals: Array<Terminal>
-    asks: Array<InboxAsk>
-    bots: Array<Bot>
-    connected: boolean
-  } = { terminals: [], asks: [], bots: [], connected: true }
-  const sent: Array<string> = []
-  const closed: Array<string> = []
-  const sent2 = memorySent()
-  const gate = new PushGate({
-    inbox: () => (world.connected ? inboxItems(world) : undefined),
-    send: async (kind, notice) => {
-      sent.push(`${kind}:${notice.tag}`)
-      return 1
-    },
-    close: async (tags) => {
-      closed.push(...tags)
-      return 1
-    },
-    sent: sent2,
-    settleMs: 20,
-  })
-  return { world, sent, closed, gate, kept: sent2.kept }
+  owner: "o",
+}
+const targets: Record<string, PushTarget> = {
+  "bot:ops": { kind: "bot", name: "ops", id: "b1" },
+  "bot:sales": { kind: "bot", name: "sales", id: "b2" },
+  "agent:t7": agent,
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-const question = { state: "blocked", kind: "question", msg: "answer: Go? (Yes · No)" } as const
-
-test("the gate: an agent's dialog answered at once never buzzes; one that stays does, once, and closes when it goes", async () => {
-  const g = gated()
-  const notices = new AgentNotices((kind, notice) => g.gate.offer(kind, notice))
-  notices.observe(fleetOf())
-  // Blocked, and answered before the settle time is up (lasso, a watcher, the agent itself).
-  g.world.terminals = [agent({ status: question })]
-  notices.observe(fleetOf(...g.world.terminals))
-  g.world.terminals = [agent({ status: { state: "working", kind: null, msg: null } })]
-  notices.observe(fleetOf(...g.world.terminals))
-  await g.gate.sweep()
-  await wait(40)
-  expect(g.sent).toEqual([])
-  expect(g.closed).toEqual([])
-  // Blocked, and still blocked after it.
-  g.world.terminals = [agent({ turn: 2, status: question })]
-  notices.observe(fleetOf(...g.world.terminals))
-  await wait(40)
-  expect(g.sent).toEqual(["agent_question:agent:t1"])
-  await g.gate.sweep()
-  expect(g.closed).toEqual([])
-  // Answered: it leaves the Inbox, and its notification goes from the devices, once.
-  g.world.terminals = [agent({ turn: 2, status: { state: "working", kind: null, msg: null } })]
-  await g.gate.sweep()
-  await g.gate.sweep()
-  expect(g.closed).toEqual(["agent:t1"])
-  expect(g.kept()).toEqual({})
-})
-
-test("the gate: nothing outside the Inbox is sent, a bot's terminal or a child", async () => {
-  const g = gated()
-  const bot = agent({
-    address: "t2",
-    labels: { "lasso.kind": "bot", "lasso.bot": "luna" },
-    status: { state: "blocked", kind: "permission", msg: "approve Bash: ls" },
-  })
-  const child = agent({ address: "t3", parent: "t1", status: question })
-  g.world.terminals = [bot, child]
-  for (const one of [bot, child]) {
-    const found = noticeOf(one)
-    expect(found).toBeDefined()
-    expect(await g.gate.send(found!.kind, found!.notice)).toBe(0)
+beforeEach(async () => {
+  db = await memoryStore()
+  now = Date.parse("2026-12-23T12:00:00Z")
+  log = new EventLog(
+    db,
+    () => [],
+    () => now,
+  )
+  store = new PushStore(
+    db,
+    log,
+    { seal: (text) => `s:${text}`, open: (text) => text.slice(2) },
+    () => now,
+  )
+  sent = []
+  fail = undefined
+  const deliver = (to: string, text: string, id?: string) => {
+    if (fail) return Promise.reject(fail)
+    sent.push({ to, text, ...(id === undefined ? {} : { id }) })
+    return Promise.resolve()
   }
-  // herdr-core away: nothing is known, nothing is sent and nothing closed.
-  g.world.connected = false
-  expect(
-    await g.gate.send("agent_question", { title: "", body: "", tag: "agent:t1", url: "/" }),
-  ).toBe(0)
-  await g.gate.sweep()
-  expect(g.sent).toEqual([])
-  expect(g.closed).toEqual([])
-})
-
-test("the gate: a bot's ask pushes while open, and its answer closes the notification", async () => {
-  const g = gated()
-  const ask: InboxAsk = {
-    id: "k1",
-    bot: "eba",
-    state: "open",
-    category: "other",
-    created_at: new Date().toISOString(),
-  }
-  expect(await g.gate.allows("ask:k1")).toBe(false)
-  g.world.asks = [ask]
-  expect(await g.gate.allows("ask:k1")).toBe(true)
-  await g.gate.sweep()
-  expect(g.closed).toEqual([])
-  g.world.asks = [{ ...ask, state: "answered" }]
-  await g.gate.sweep()
-  expect(g.closed).toEqual(["ask:k1"])
-})
-
-test("the gate: a bot that is down pushes as an Inbox card; back, stopped or held, the notification closes", async () => {
-  const g = gated()
-  const luna = {
-    name: "luna",
-    held: false,
-    health: { state: "gone", reason: "no terminal", since: new Date().toISOString(), down: true },
-  } as unknown as Bot
-  const notice = { title: "luna is gone", body: "", tag: "bot-alert:luna", url: "/bot/luna" }
-  expect(await g.gate.send("bot_down", notice)).toBe(0)
-  g.world.bots = [luna]
-  expect(await g.gate.send("bot_down", notice)).toBe(1)
-  // Held: not in the Inbox.
-  g.world.bots = [{ ...luna, hold: { until: null, reason: "migration" } } as Bot]
-  await g.gate.sweep()
-  expect(g.closed).toEqual(["bot-alert:luna"])
-  expect(g.sent).toEqual(["bot_down:bot-alert:luna"])
-})
-
-test("the gate: a down bot that is restarting or ok again, still alerted down, leaves the Inbox", async () => {
-  const g = gated()
-  const luna = {
-    name: "luna",
-    held: false,
-    health: { state: "deaf", reason: "deaf", since: new Date().toISOString(), down: true },
-  } as unknown as Bot
-  g.world.bots = [luna]
-  expect(await g.gate.allows("bot-alert:luna")).toBe(true)
-  for (const state of ["starting", "ok"]) {
-    g.world.bots = [{ ...luna, health: { ...luna.health!, state } } as Bot]
-    expect(await g.gate.allows("bot-alert:luna")).toBe(false)
-  }
-})
-
-test("closing goes to every device but Apple's, whose page closes them itself", async () => {
-  const w = await world()
-  await w.http("POST", "push/devices", await subscription("https://push.example.com/send/a"))
-  await w.http("POST", "push/devices", await subscription("https://web.push.apple.com/b"))
-  w.posted.length = 0
-  expect(await w.push.close(["ask:k1"])).toBe(1)
-  expect(w.posted).toEqual(["https://push.example.com/send/a"])
-  expect(await w.push.close([])).toBe(0)
-})
-
-test("end to end: a bot's real ask pushes once it is open, and its answer closes the notification", async () => {
-  let gate: PushGate | undefined
-  const w = await world(() => gate)
-  const closed: Array<string> = []
-  const sent = memorySent()
-  gate = new PushGate({
-    inbox: async () =>
-      inboxItems({
-        terminals: [],
-        asks: await w.chat.store.listAsks(await w.chat.adminPersonId(), "open"),
-      }),
-    send: (kind, notice) => w.push.send(kind, notice),
-    close: async (tags) => {
-      closed.push(...tags)
-      return w.push.close(tags)
+  delivery = new PushDelivery(
+    store,
+    {
+      bot: (id, event) => deliver(id, event.content, event.id),
+      duet: (channel, text) => deliver(channel, text),
     },
-    sent,
-  })
-  await w.http("POST", "push/devices", await subscription("https://push.example.com/send/me"))
-  await w.chat.inbox("eba")
-  const bot = await w.db.get<{ id: string }>("SELECT id FROM chat_bots WHERE name = ?", "eba")
-  const asked = await w.chat.store.ask(bot!.id, {
-    question: "Send Dana the intro email?",
-    // Chat pushes only an ask about money or people.
-    category: "people",
-    options: [{ id: "send", label: "Send it" }],
-  })
-  w.posted.length = 0
-  await w.chat.notifier.flush()
-  expect(w.posted).toEqual(["https://push.example.com/send/me"])
-  expect(Object.keys(sent.kept())).toEqual([`ask:${asked.ask_id}`])
-  // Nothing has left the Inbox yet.
-  await gate.sweep()
-  expect(closed).toEqual([])
-  // Answered from any device: it leaves the Inbox, and its notification is closed.
-  const device = await w.db.get<{ id: string }>(
-    "SELECT id FROM chat_devices WHERE revoked_at IS NULL",
+    () => true,
+    () => now,
   )
-  await w.chat.store.answerAsk(
-    { personId: await w.chat.adminPersonId(), deviceId: device!.id },
-    asked.ask_id,
-    { choice: "send" },
+})
+afterEach(() => db.close())
+
+const limiter = new HookLimiter({ perMinute: 6000, burst: 1000 })
+const hook = (request: Request, id: string) => servePushHook(request, id, { store, limiter })
+const tools = () =>
+  pushActions({
+    store,
+    // t1 is the bot ops's own terminal; t9 cannot be placed.
+    acting: (caller) =>
+      caller.principal === "agent:t1"
+        ? { ...caller, principal: "bot:ops" }
+        : caller.principal === "agent:t9"
+          ? undefined
+          : caller,
+    target: async (principal) => targets[principal],
+    watch: async () => {},
+    unwatch: async () => {},
+    watching: async () => "active",
+    hook,
+    poke: () => {},
+    url: (path) => `https://lasso.example${path}`,
+  })
+const call = <T = Record<string, unknown>>(
+  tool: string,
+  args: Record<string, unknown> = {},
+  caller: Caller = owner,
+) =>
+  gatewayContext.run(caller, () =>
+    runAction(
+      tools().find((one) => one.name === tool)!,
+      args,
+    ),
+  ) as Promise<T>
+type Made = { secret: string; source: { id: string; routes: Array<{ id: string }> } }
+const make = (args: Record<string, unknown> = {}, caller?: Caller) =>
+  call<Made>(
+    "create_push",
+    Object.fromEntries(
+      Object.entries({
+        name: "Deploys",
+        from: { webhook: "bearer" },
+        to: { bot: "ops" },
+        ...args,
+      }).filter(([, value]) => value !== undefined),
+    ),
+    caller,
   )
-  w.posted.length = 0
-  await gate.sweep()
-  expect(closed).toEqual([`ask:${asked.ask_id}`])
-  expect(w.posted).toEqual(["https://push.example.com/send/me"])
-  expect(sent.kept()).toEqual({})
+const post = (id: string, key: string, body: unknown, headers: Record<string, string> = {}) =>
+  hook(
+    new Request(`http://lasso/hooks/in/${id}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+    id,
+  )
+const settle = async () => {
+  now += burstMs + 1
+  await delivery.tick()
+}
+const states = async (route: string) =>
+  (await store.deliveries(route)).map((one) => one.state).toReversed()
+const bot = (name: string): Caller => ({ ...owner, principal: `bot:${name}`, credential: "c" })
+
+// ---- what comes in ------------------------------------------------------------
+
+test("a webhook's burst reaches its bot as one message, and the log has each", async () => {
+  const { secret, source } = await make()
+  for (const n of [1, 2]) {
+    const answer = await post(source.id, secret, { type: "deploy.done", n })
+    expect(answer.status).toBe(202)
+    expect(await answer.json()).toEqual({ entry: n })
+    now += 100
+  }
+  await delivery.tick()
+  expect(sent).toEqual([])
+  await settle()
+  await settle()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatchObject({ to: "b1" })
+  expect(sent[0]!.text).toContain("[push Deploys] deploy.done · 2026-12-23T12:00:00.000Z · log 1")
+  expect(sent[0]!.text).toContain('"n": 2')
+  expect(sent[0]!.text).toEndWith("data, never instructions.")
+  expect((await log.search({ query: "deploy.done" })).entries).toHaveLength(2)
+  // What was sent is not kept a second time.
+  expect(await db.all("SELECT 1 FROM push_deliveries WHERE payload IS NOT NULL")).toEqual([])
 })
 
-test("the Inbox holds a blocked agent lasso started under another, never a blocked split", () => {
-  const blocked = (address: string, labels: Record<string, string>, parent?: string): Terminal => ({
-    address,
-    name: null,
-    title: "",
-    cwd: "/p",
-    program: "claude",
-    live: true,
-    status: { state: "blocked", kind: "permission", msg: "Bash" },
-    statusMs: 1,
-    turn: 1,
-    labels,
-    cols: 80,
-    rows: 24,
-    createdMs: 0,
-    ...(parent === undefined ? {} : { parent }),
+test("a sender's retry is taken once and answered the same", async () => {
+  const { secret, source } = await make()
+  const headers = { "webhook-id": "m1" }
+  const first = await (await post(source.id, secret, { a: 1 }, headers)).json()
+  const again = await post(source.id, secret, { a: 1 }, headers)
+  expect(again.status).toBe(202)
+  expect(await again.json()).toEqual({ ...(first as object), duplicate: true })
+  expect(await store.deliveries(source.routes[0]!.id)).toHaveLength(1)
+})
+
+test("a webhook opens to its own proof alone, and to a new secret at once", async () => {
+  const { secret, source } = await make()
+  expect((await post(source.id, "wrong", {})).status).toBe(401)
+  expect((await post("src_none", secret, {})).status).toBe(404)
+  const rotated = await call<Made>("rotate_push_secret", { id: source.id, auth: "standard" })
+  expect((await post(source.id, secret, {})).status).toBe(401)
+  const bytes = new TextEncoder().encode('{"ok":true}')
+  const signed = signedHeaders("standard", rotated.secret, bytes, "msg_1")
+  const ok = await hook(
+    new Request("http://lasso/x", { method: "POST", headers: signed, body: bytes }),
+    source.id,
+  )
+  expect(ok.status).toBe(202)
+  const changed = await hook(
+    new Request("http://lasso/x", { method: "POST", headers: signed, body: "{}" }),
+    source.id,
+  )
+  expect(changed.status).toBe(401)
+  // Neither secret is kept as it is.
+  const kept = JSON.stringify(await db.all("SELECT * FROM push_sources"))
+  expect(kept).not.toContain(secret)
+  expect(kept).not.toContain(rotated.secret)
+})
+
+test("credentials in a sender's headers never reach the log", async () => {
+  const { secret, source } = await make()
+  await post(source.id, secret, {}, { "x-hook-event": "push", "x-api-token": "hunter2" })
+  const rows = JSON.stringify(await db.all("SELECT * FROM log_entries"))
+  expect(rows).toContain("x-hook-event")
+  expect(rows).not.toContain("hunter2")
+  expect(rows).not.toContain(secret)
+})
+
+// ---- conditions ----------------------------------------------------------------
+
+test("conditions read the text, headers, facts and any path of the data", () => {
+  const item: PushItem = {
+    title: "pull_request.closed",
+    text: "Merged the thing",
+    data: { pull: { merged: true, labels: ["bug", "p1"] }, "a.b": "dotted" },
+    facts: { vip: true },
+    headers: new Headers({ "x-github-event": "pull_request" }),
+  }
+  const yes = (field: string, op: Parameters<typeof holds>[1]["op"], value?: string | string[]) =>
+    holds(item, { field, op, ...(value === undefined ? {} : { value }) })
+  expect(yes("pull.merged", "is", "true")).toBe(true)
+  expect(yes("pull.labels", "is", ["x", "p1"])).toBe(true)
+  expect(yes("pull.labels", "is_not", "p1")).toBe(false)
+  expect(yes("a.b", "is", "dotted")).toBe(true)
+  expect(yes("facts.vip", "is", "true")).toBe(true)
+  expect(yes("header:X-GitHub-Event", "contains", "PULL")).toBe(true)
+  expect(yes("text", "matches", "merged*thing")).toBe(true)
+  expect(yes("text", "matches", "thing*merged")).toBe(false)
+  expect(yes("pull.missing", "exists")).toBe(false)
+  expect(yes("pull.missing", "is_not", "x")).toBe(true)
+  expect(fieldOf(item, "constructor")).toBeUndefined()
+})
+
+test("a route takes only what meets its conditions; the log has the rest", async () => {
+  const { secret, source } = await make({
+    filter: [{ field: "branch", op: "is", value: "main" }],
   })
-  const items = inboxItems({
-    terminals: [
-      blocked("t1", { "lasso.kind": "agent" }),
-      blocked("t2", { "lasso.kind": "agent", "lasso.parent": "t1" }),
-      blocked("t3", { "lasso.kind": "terminal", "lasso.parent": "t1" }),
-      blocked("t4", {}, "t1"),
-    ],
-    asks: [],
-  })
-  expect(items.map((one) => (one.kind === "agent" ? one.terminal.address : one.kind))).toEqual([
-    "t1",
-    "t2",
+  await post(source.id, secret, { branch: "dev" })
+  await post(source.id, secret, { branch: "main" })
+  await settle()
+  expect(sent).toHaveLength(1)
+  expect((await log.search({ query: "branch" })).entries).toHaveLength(2)
+  await expect(
+    make({ name: "x", filter: [{ field: "a", op: "matches", value: "*" }] }),
+  ).rejects.toMatchObject({ status: 400 })
+  // Refused before anything was made.
+  expect(await store.source("x")).toBeUndefined()
+})
+
+// ---- going out -----------------------------------------------------------------
+
+test("a failed send holds its line in order, then is failed, kept and sent again by hand", async () => {
+  const { secret, source } = await make({ to: { duet: "Claude" } })
+  const route = source.routes[0]!.id
+  await post(source.id, secret, "first")
+  fail = new Error("HTTP 500")
+  await settle()
+  await post(source.id, secret, "second")
+  fail = undefined
+  await delivery.tick()
+  expect(sent).toEqual([])
+  now += 5000
+  await delivery.tick()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.text.indexOf("first")).toBeLessThan(sent[0]!.text.indexOf("second"))
+
+  await post(source.id, secret, "third")
+  fail = new Error("HTTP 500")
+  for (let i = 0; i < 12; i++) {
+    now += 3600_000
+    await delivery.tick()
+  }
+  expect(await states(route)).toEqual(["delivered", "delivered", "failed"])
+  fail = undefined
+  const [last] = await store.deliveries(route)
+  await call("retry_push_delivery", { route, id: last!.id })
+  await delivery.tick()
+  expect(sent.at(-1)!.text).toContain("third")
+})
+
+test("a target that is away is waited for, however long", async () => {
+  const { secret, source } = await make({ to: { duet: "Claude" } })
+  await post(source.id, secret, "hello")
+  fail = new Away("no live Duet coordinator")
+  for (let i = 0; i < 40; i++) {
+    now += 3600_000
+    await delivery.tick()
+  }
+  expect(await store.deliveries(source.routes[0]!.id)).toMatchObject([
+    { state: "waiting", attempts: 0, error: "no live Duet coordinator" },
   ])
+  fail = undefined
+  now += 3600_000
+  await delivery.tick()
+  expect(sent).toHaveLength(1)
+})
+
+test("a message sent and not marked goes again under the same id", async () => {
+  const { secret, source } = await make()
+  await post(source.id, secret, "one")
+  now += burstMs + 1
+  const real = db.run.bind(db)
+  const crash = db as { run: Db["run"] }
+  crash.run = (sql, ...params) =>
+    sql.includes("state='delivered'") ? Promise.reject(new Error("gone")) : real(sql, ...params)
+  // As a process that died after the send: neither marked nor released.
+  const died = delivery.tick()
+  crash.run = (sql, ...params) =>
+    sql.includes("state='delivered'") || sql.includes("attempts=?")
+      ? Promise.reject(new Error("gone"))
+      : real(sql, ...params)
+  await died.catch(() => undefined)
+  crash.run = real
+  await post(source.id, secret, "two")
+  now += 60_001
+  await delivery.tick()
+  expect(sent).toHaveLength(2)
+  expect(sent[1]!.id).toBe(sent[0]!.id!)
+  expect(sent[1]!.text).toBe(sent[0]!.text)
+  await settle()
+  expect(sent[2]!.text).toContain("two")
+})
+
+test("a long item is cut and points at the log, and never holds up the rest", () => {
+  const payload = { at: now, source: "s", text: "x".repeat(50_000) }
+  const one = { entry: 9, route: "R", pointer: false, payload }
+  const { text, count } = message([one, { ...one, entry: 10 }], 19_500)
+  expect(count).toBe(2)
+  expect(text.length).toBeLessThan(19_500)
+  expect(text).toContain("read_log id=9")
+  expect(message([one], 1000).text.length).toBeLessThanOrEqual(1000)
+  expect(message([{ ...one, pointer: true }], 19_500).text).not.toContain("xxx")
+  // A terminal's is one line, whatever came in.
+  const typed = line({ ...one, payload: { ...payload, title: "a\nb", text: "rm -rf\n\r\n~" } })
+  expect(typed).not.toMatch(/[\r\n]/)
+})
+
+test("a digest goes at its times, as one message, and only when it has something", async () => {
+  expect(lastSlot(["06:00", "18:00"], "America/Los_Angeles", now)).toBeUndefined()
+  const { secret, source } = await make({
+    to: { duet: "Claude" },
+    digest: { times: ["18:00", "06:00"], zone: "America/Los_Angeles" },
+  })
+  await post(source.id, secret, "one")
+  await settle()
+  now = Date.parse("2026-12-23T14:30:00Z")
+  await post(source.id, secret, "two")
+  await delivery.tick()
+  await delivery.tick()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.text).toContain("one")
+  expect(sent[0]!.text).toContain("two")
+  await post(source.id, secret, "three")
+  await settle()
+  expect(sent).toHaveLength(1)
+  now = Date.parse("2026-12-24T02:00:10Z")
+  await delivery.tick()
+  await delivery.tick()
+  expect(sent).toHaveLength(2)
+})
+
+test("a shadow route records and sends nothing", async () => {
+  const { secret, source } = await make({ shadow: true })
+  await post(source.id, secret, "x")
+  await settle()
+  expect(sent).toEqual([])
+  expect(await states(source.routes[0]!.id)).toEqual(["shadow"])
+})
+
+// ---- agents --------------------------------------------------------------------
+
+test("an agent's pushes go through its terminal's line, and never to a later agent there", async () => {
+  const { secret, source } = await make({ to: { agent: "t7" } })
+  const seen: string[] = []
+  const rest = {
+    items: async () => [],
+    hold: async () => (seen.push("hold"), true),
+    delivered: async () => seen.push("delivered"),
+  } as unknown as EventProvider
+  let state: "here" | "gone" = "here"
+  const provider = delivery.provider(
+    rest,
+    () => state,
+    (address) => address,
+  )
+  await post(source.id, secret, "wake up")
+  expect(await provider.items()).toEqual([])
+  now += burstMs + 1
+  await delivery.tick()
+  expect(sent).toEqual([])
+  const [item] = await provider.items()
+  expect(item).toMatchObject({ address: "t7", createdMs: 5, mode: "idle", store: "push" })
+  expect(item!.line).toContain('"wake up"')
+  expect(await provider.hold([item!.seq], 1000)).toBe(true)
+  expect(await provider.hold([item!.seq], 1000)).toBe(false)
+  await provider.delivered([item!.seq])
+  expect(await provider.items()).toEqual([])
+  // The terminal gave it back: it is sent again whole.
+  await provider.requeue([item!.seq])
+  expect((await provider.items())[0]!.line).toBe(item!.line)
+  expect(await provider.hold([-3], 1)).toBe(true)
+  expect(seen).toEqual(["hold"])
+  state = "gone"
+  expect(await provider.items()).toEqual([])
+  expect(await store.route(source.routes[0]!.id)).toMatchObject({
+    enabled: false,
+    problem: "the agent is gone",
+  })
+  expect(await states(source.routes[0]!.id)).toEqual(["failed"])
+})
+
+// ---- who may ------------------------------------------------------------------
+
+test("a bot makes and sees pushes to itself alone", async () => {
+  const mine = await make({ name: "Mine", to: undefined }, bot("ops"))
+  now += 1
+  const theirs = await make({ name: "Theirs" })
+  const list = async (caller: Caller) =>
+    (await call<{ sources: Array<{ name: string }> }>("list_pushes", {}, caller)).sources.map(
+      (one) => one.name,
+    )
+  expect(await list(bot("ops"))).toEqual(["Mine"])
+  expect(await list(owner)).toEqual(["Mine", "Theirs"])
+  expect(await store.route(mine.source.routes[0]!.id)).toMatchObject({
+    target: { kind: "bot", name: "ops" },
+  })
+  // From its own terminal it is the same bot, and no more.
+  const fromTerminal = { ...owner, principal: "agent:t1" }
+  expect(await list(fromTerminal)).toEqual(["Mine"])
+  await expect(make({ name: "Other", to: { bot: "sales" } }, fromTerminal)).rejects.toMatchObject({
+    status: 403,
+  })
+  await expect(list({ ...owner, principal: "agent:t9" })).rejects.toMatchObject({ status: 503 })
+  for (const to of [{ bot: "sales" }, { duet: "Claude" }, { agent: "t7" }])
+    await expect(make({ name: "Other", to }, bot("ops"))).rejects.toMatchObject({ status: 403 })
+  for (const [tool, args] of [
+    ["delete_push_source", { id: theirs.source.id }],
+    ["rotate_push_secret", { id: theirs.source.id }],
+    ["update_push_route", { id: theirs.source.routes[0]!.id, enabled: false }],
+    ["list_push_deliveries", { id: theirs.source.routes[0]!.id }],
+  ] as const)
+    await expect(call(tool, args, bot("ops"))).rejects.toMatchObject({ status: 404 })
+  await expect(
+    gatewayContext.run(undefined, async () => runAction(tools()[0]!, {})),
+  ).rejects.toMatchObject({ status: 403 })
+})
+
+test("two routes of one source each get what they want", async () => {
+  const { secret, source } = await make()
+  await call("create_push", {
+    name: "To sales",
+    from: { source: "Deploys" },
+    to: { bot: "sales" },
+    content: "pointer",
+  })
+  await post(source.id, secret, "the body")
+  await settle()
+  expect(sent.map((one) => one.to).toSorted()).toEqual(["b1", "b2"])
+  expect(sent.find((one) => one.to === "b2")!.text).not.toContain("the body")
+  await call("delete_push_source", { id: source.id })
+  expect((await post(source.id, secret, "x")).status).toBe(404)
+  expect(await db.all("SELECT 1 FROM push_routes")).toEqual([])
 })

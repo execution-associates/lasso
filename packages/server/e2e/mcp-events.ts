@@ -217,7 +217,15 @@ export async function run(s: System) {
   assert.equal((await asAgent(seq(agent))).status, 200)
   assert.equal((await asAgent(seq(botSub))).status, 404)
   assert.deepEqual((await list()).find((r) => r.id === self.id)?.pendingSeqs, [])
+  // By default each takes any event of the servers it may use; strictly, only what it is granted.
   await s.tool("set_mcp_event_policy", { allowedUrls: [], grants: [] })
+  assert.equal((await asAgent(seq(agent))).status, 200)
+  await s.tool("set_mcp_event_policy", {
+    allowedUrls: [],
+    grants: [],
+    agentsDefault: "custom",
+    botsDefault: "custom",
+  })
   assert.equal((await asAgent(seq(agent))).status, 403)
   for (const { id } of [agent, botSub, self]) await s.tool("unsubscribe_mcp_event", { id })
   assert.deepEqual(await list(), [])
