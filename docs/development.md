@@ -1322,10 +1322,14 @@ folder). Everything else is the server's page.
   a browser's user agent (plus `Lasso/<version>`), so Access's identity
   provider does not refuse it as an embedded view.
 - **Version.** `tauri.conf.json` reads lasso's version from `package.json`;
-  every lasso release is an app release.
+  every lasso release is an app release. `lasso-desktop --version` prints the
+  one it was built as, which the Mac release checks.
 - **Updates.** The updater reads
   `releases/latest/download/latest.json` at launch and every six hours, and
-  installs a newer version for the next launch. Its public key is in
+  installs a newer version for the next launch. On macOS it downloads it and
+  installs it as the app quits (`install_waiting`): macOS refuses Accessibility
+  on a running app whose bundle was replaced, so window managers could not move
+  its window. Its public key is in
   `tauri.conf.json`; the private key is `LASSO_DESKTOP_UPDATER_KEY` (and
   `_PASSWORD`) in minime's fnox and the repository's
   `TAURI_SIGNING_PRIVATE_KEY` secret. Without it a build still runs, with
