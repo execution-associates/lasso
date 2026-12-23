@@ -1,4 +1,4 @@
-// The Inbox, opened from the footer's tray: everything that needs the person
+// The Inbox, opened from the top of the sidebar: everything that needs the person
 // (an agent's question or permission, a bot's ask), one card at a time, in
 // Now's order. The cards sit on an Embla carousel: a touch drag, a trackpad's
 // two-finger swipe (its wheel-gestures plugin), the arrow keys or the buttons
@@ -105,7 +105,7 @@ const focusedAsks = (model: AppModel): number => {
 }
 
 /** Count the whole Inbox, highlighting asks from the agent or bot on screen. */
-export const InboxButton = (h: Html.H<AppMessage>, model: AppModel) => {
+export const InboxButton = (h: Html.H<AppMessage>, model: AppModel, strip = false) => {
   const asks = focusedAsks(model)
   const count = needsCount(model.world)
   return Tip(h, {
@@ -113,12 +113,14 @@ export const InboxButton = (h: Html.H<AppMessage>, model: AppModel) => {
     shown: model.tip,
     onOpen: AppMessage.OpenedTip({ id: "inbox" }),
     onClose: AppMessage.ClosedTip({ id: "inbox" }),
+    align: strip ? "start" : "end",
     trigger: (tooltip) =>
       tooltip
         .trigger(
           h.button.class(
-            "inbox-button relative min-w-rail-action justify-self-start normal-case tracking-normal",
-            buttonClass("quiet"),
+            "inbox-button relative flex-none normal-case tracking-normal",
+            strip ? "size-control" : "ml-auto",
+            buttonClass(strip ? "icon" : "quiet"),
             asks > 0 ? "inbox-full text-accent" : "text-strong",
           ),
         )
@@ -136,8 +138,14 @@ export const InboxButton = (h: Html.H<AppMessage>, model: AppModel) => {
         .on("click", AppMessage.OpenedInbox())
         .children(
           Icon(h, "inbox"),
-          "Inbox",
-          count > 0 && Badge(h, String(count), "accent", "row-count").attr("aria-hidden", "true"),
+          !strip && "Inbox",
+          count > 0 &&
+            Badge(
+              h,
+              String(count),
+              "accent",
+              strip ? "row-count absolute right-0 top-0" : "row-count",
+            ).attr("aria-hidden", "true"),
         ),
     content: [
       asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here · ` : "Inbox · ",

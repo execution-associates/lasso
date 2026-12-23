@@ -250,11 +250,6 @@
   width: var(--rail);
 }
 
-/* Align Inbox and Agent; a waiting count can widen Inbox. */
-@utility min-w-rail-action {
-  min-width: 96px;
-}
-
 @utility size-mark {
   width: 8px;
   height: 8px;

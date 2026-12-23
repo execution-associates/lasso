@@ -3,9 +3,6 @@ import type { UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { Tip } from "../ui/Tip.ts"
-import { buttonClass } from "../ui/Button.ts"
-import { Icon } from "../icons.ts"
-import { InboxButton } from "./Inbox.ts"
 
 // The usage line along the foot of the main view, ported from the current
 // app's components/UsageFooter.tsx: per provider, each quota window as
@@ -263,7 +260,7 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
       ),
     )
 
-/** Desktop footer: usage centred between Inbox and Search. */
+/** Desktop footer: usage, centred. */
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
     .class(
@@ -274,35 +271,22 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
     )
     .attr("aria-label", "Usage")
     .children(
-      InboxButton(h, model),
+      // Holds the first column, so the usage stays in the middle.
+      h.span.attr("aria-hidden", "true"),
       h.div
         .class("usage-metrics flex min-w-0 items-center justify-center gap-6 max-lg:gap-4")
         .children(
           // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
-      h.div.class("usage-end flex items-center justify-end gap-2").children(
-        model.world.fleetLoaded &&
-          !model.world.connected &&
-          h.span
-            .class("usage-down text-bad")
-            .attr("role", "status")
-            .children("herdr-core is not connected"),
-        Tip(h, {
-          id: "jump",
-          shown: model.tip,
-          onOpen: AppMessage.OpenedTip({ id: "jump" }),
-          onClose: AppMessage.ClosedTip({ id: "jump" }),
-          align: "end",
-          trigger: (tooltip) =>
-            tooltip
-              .trigger(h.button.class("jump", buttonClass("icon")))
-              .attr("type", "button")
-              .attr("aria-label", "Jump to · ⌘K")
-              .attr("aria-keyshortcuts", "Meta+K Control+K")
-              .on("click", AppMessage.OpenedPalette())
-              .children(Icon(h, "search")),
-          content: ["Jump to · ", h.kbd.children("⌘K")],
-        }),
-      ),
+      h.div
+        .class("usage-end flex items-center justify-end gap-2")
+        .children(
+          model.world.fleetLoaded &&
+            !model.world.connected &&
+            h.span
+              .class("usage-down text-bad")
+              .attr("role", "status")
+              .children("herdr-core is not connected"),
+        ),
     )

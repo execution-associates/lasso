@@ -223,6 +223,40 @@ describe("the app on screen", () => {
       }),
   )
 
+  it.effect("the folded sidebar groups agents, bots and places into menus on their icons", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(agentsRoute)
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(working("t3"), terminal("t4", { labels: lassos })),
+        }),
+      )
+      s.click(button("Hide the sidebar"))
+      const strip = withClass("rail-strip")
+      // Nothing to list, no icon; terminals and runs have none of their own.
+      s.expect(Locator.inside(strip, button("Bots"))).toBeAbsent()
+      s.expect(Locator.inside(strip, button("Terminals"))).toBeAbsent()
+      s.childEmit(
+        Menu,
+        "strip:places",
+        MenuEvents.RequestedOpen({ reason: "trigger-hover", triggerId: null }),
+      )
+      s.expect(
+        Locator.inside(strip, HtmlLocator.role("menuitem", { name: /Library/ })),
+      ).toHaveAttribute("href", "/library")
+      s.childEmit(
+        Menu,
+        "strip:agents",
+        MenuEvents.RequestedOpen({ reason: "trigger-hover", triggerId: null }),
+      )
+      s.expect(Locator.inside(strip, HtmlLocator.role("menuitem", { name: /t3/ }))).toHaveAttribute(
+        "href",
+        href(agentRoute("t3")),
+      )
+    }),
+  )
+
   it.effect("a parked conversation keeps the Agents tab selected", () =>
     Effect.gen(function* () {
       const s = yield* scene(AppRoute.Parked({ params: { id: "7" } }))
