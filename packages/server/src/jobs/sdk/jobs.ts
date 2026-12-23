@@ -15,13 +15,15 @@
 // without running again. So keep what touches the world inside steps: code
 // outside them runs on every replay, and must take the same path each time.
 // Steps may run side by side (Promise.all) and share names: a replay hands the
-// script its answers in the order they first came, so each finds its own.
+// script its answers in the order they first came, and knows each call by the
+// branch it is made in, so each finds its own.
 // A step's own retries try that step again; a job's settings.retries runs a
 // whole failed run again, as a new run.
 //
 // This file is copied into each job's folder by lasso (build.ts); it needs
 // nothing but Bun.
 import { AsyncLocalStorage } from "node:async_hooks"
+import { createHash } from "node:crypto"
 
 type Duration = number | `${number}${"ms" | "s" | "m" | "h" | "d"}`
 
@@ -231,6 +233,49 @@ const ms = (duration: Duration): number => {
 
 class Suspended extends Error {}
 
+/** Where the script is: after which call, or in which item of a map or step's fn. */
+interface Place {
+  readonly id: string
+  /** The nearest place up to here that lasso knows of from before. */
+  readonly near: string
+  /** Inside a step's fn. A replay skips what is made there with its step, so it has no turn. */
+  readonly nested: boolean
+  /** How many calls of each name were made from here. */
+  readonly made: Map<string, number>
+}
+const place = new AsyncLocalStorage<Place>()
+const start: Place = { id: "", near: "", nested: false, made: new Map() }
+const idOf = (...parts: ReadonlyArray<string | number>) =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 16)
+
+/** The places the script has been to in this part. */
+const been = new Set<string>([start.id])
+/** A place of its own inside another: the calls made in it are after no other's. */
+const placeIn = (nested: boolean, ...parts: ReadonlyArray<string | number>): Place => {
+  const id = idOf(...parts)
+  been.add(id)
+  return { id, near: id, nested, made: new Map() }
+}
+/** The key of the nth call of a name: at most the 200 characters lasso keeps. */
+const keyFor = (name: string, n: number | "") =>
+  n === 1 ? name.slice(0, 200) : `${name.slice(0, 190)}#${n}`
+
+/** A call lasso has from before. */
+interface Kept {
+  readonly id: string
+  readonly key: string
+  /** The place it was made from. */
+  readonly from: string
+}
+interface History {
+  /** The keys of what the script was told, in that order. */
+  readonly order: string[]
+  readonly calls: ReadonlyArray<Kept>
+}
+interface Call extends Kept {
+  readonly nested: boolean
+}
+
 /** `work` for each item, `width` at a time, the next started as one ends; its answers in the items' order. */
 async function pool<A>(
   items: ReadonlyArray<A>,
@@ -240,11 +285,19 @@ async function pool<A>(
   const answers = Array.from<unknown>({ length: items.length })
   let at = 0
   let failed = false
+  const from = place.getStore() ?? start
+  const nth = (from.made.get("map") ?? 0) + 1
+  from.made.set("map", nth)
+  // What comes after the map is made from here, whichever item was last.
+  const here = placeIn(from.nested, from.id, "map", nth, "of")
+  place.enterWith(here)
   const worker = async () => {
     while (at < items.length && !failed) {
       const index = at++
       try {
-        answers[index] = await work(items[index] as A, index)
+        // Each item is a place of its own, whichever worker takes it, and when.
+        const own = placeIn(from.nested, here.id, index)
+        answers[index] = await place.run(own, async () => work(items[index] as A, index))
       } catch (error) {
         failed = true
         throw error
@@ -269,7 +322,14 @@ export async function __start(definition: JobDefinition): Promise<never> {
       if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
     })
   /** Lasso's own refusal: said as lasso said it, and not tried again. */
-  class Refused extends Error {}
+  class Refused extends Error {
+    constructor(
+      message: string,
+      readonly status: number,
+    ) {
+      super(message)
+    }
+  }
   const call = async <T>(op: string, body: Record<string, unknown>): Promise<T> => {
     for (let tries = 0; ; tries++) {
       try {
@@ -285,7 +345,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
           said = (JSON.parse(text) as { error?: string }).error ?? text
         } catch {}
         // Only lasso being away (a restart) is worth another try.
-        if (answer.status < 502 || answer.status > 504) throw new Refused(said)
+        if (answer.status < 502 || answer.status > 504) throw new Refused(said, answer.status)
         throw new Error(said)
       } catch (error) {
         if (error instanceof Refused || tries >= 4) throw error
@@ -296,16 +356,16 @@ export async function __start(definition: JobDefinition): Promise<never> {
   // The script is told one answer at a time, and goes on from it before the
   // next: lasso numbers the answers as they are told, and a replay tells them
   // in that order again (`order`, what is left of it), anything new after them.
-  // So the script makes the same calls in the same order whatever ran beside
-  // what, and a call's key can be its name and which one of that name it is.
-  const order = await call<{ order: string[] }>("history", {}).then(
-    (answer) => answer.order,
-    // A lasso from before this order (rolled back to): it keeps none.
-    (error) => {
-      if (error instanceof Refused) return []
-      throw error
-    },
-  )
+  // So the script goes on as it went, races and all.
+  const history = await call<History>("history", {}).catch((error): History => {
+    // A lasso from before this (rolled back to) keeps none.
+    if (error instanceof Refused && error.status === 404) return { order: [], calls: [] }
+    throw error
+  })
+  const { order } = history
+  const known = new Map(history.calls.map((one) => [one.id, one]))
+  const taken = new Set(history.calls.map((one) => one.key))
+  const used = new Map<string, number>()
   const turns: Array<{ key: string; take: () => Promise<void> }> = []
   let taking = false
   let stalled: ReturnType<typeof setTimeout> | undefined
@@ -333,7 +393,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
     const asked = order.findIndex((key) => turns.some((turn) => turn.key === key))
     const left = order.splice(0, asked === -1 ? order.length : asked)
     console.error(
-      `lasso/jobs: this replay did not ask again for ${left.join(", ")}: code outside steps must take the same path each time`,
+      `lasso/jobs: this replay did not ask in time for ${left.join(", ")}: code outside steps must take the same path each time`,
     )
     next()
   }
@@ -343,18 +403,12 @@ export async function __start(definition: JobDefinition): Promise<never> {
       turns.push({ key, take: () => work().then(resolve, reject) })
       next()
     })
-  /** The step whose fn is running. A call made in one is outside the order: a replay skips it with its step. */
-  const within = new AsyncLocalStorage<string>()
   /** A call that may say to wait: the branch then stops, and the script ends once all have. */
-  const waiting = async <T>(
-    op: string,
-    body: Record<string, unknown> & { key: string },
-  ): Promise<T> => {
+  const waiting = async <T>(op: string, made: Call, body: Record<string, unknown>): Promise<T> => {
     inFlight++
     try {
-      const nested = within.getStore() !== undefined
-      const ask = () => call<{ suspend?: boolean } & T>(op, { ...body, nested })
-      const answer = await (nested ? ask() : inTurn(body.key, ask))
+      const ask = () => call<{ suspend?: boolean } & T>(op, { ...made, ...body })
+      const answer = await (made.nested ? ask() : inTurn(made.key, ask))
       if (answer.suspend) {
         suspended++
         return new Promise<T>(() => {})
@@ -365,45 +419,76 @@ export async function __start(definition: JobDefinition): Promise<never> {
       settle()
     }
   }
-  // Each call gets a key: its name, numbered when the same name comes again,
-  // after its step's when it is made inside one. Lasso keeps 200 characters.
-  const seen = new Map<string, number>()
-  const taken = new Set<string>()
-  const keyOf = (called: string) => {
-    const outer = within.getStore()
-    const name = (outer === undefined ? called : `${outer} > ${called}`).slice(0, 190)
-    for (;;) {
-      const n = (seen.get(name) ?? 0) + 1
-      seen.set(name, n)
-      const key = n === 1 ? name : `${name}#${n}`
-      // A step may be named "save#2" itself.
-      if (taken.has(key)) continue
-      taken.add(key)
-      return key
+  /**
+   * A call of the script's. Its key is its name, numbered when the name comes
+   * again. Its id is where it was made: after which call, in which branch. A
+   * branch keeps its place across its awaits, so a replay's call has the id it
+   * had, whatever runs beside it and however long that takes, and lasso says
+   * which key that id has.
+   */
+  const claim = (name: string): Call => {
+    const from = place.getStore() ?? start
+    const nth = (from.made.get(name) ?? 0) + 1
+    from.made.set(name, nth)
+    const own = idOf(from.id, name, nth)
+    const kept = known.get(own) ?? strayed(name, from)
+    const id = kept?.id ?? own
+    let key = kept?.key
+    let old = false
+    // New, or from before lasso kept ids: then the calls' order tells them apart.
+    for (let n = (used.get(name) ?? 0) + 1; key === undefined; n++) {
+      const free = keyFor(name, n)
+      used.set(name, n)
+      if (taken.has(free)) continue
+      key = free
+      old = order.includes(free)
     }
+    taken.add(key)
+    been.add(id)
+    // What the script does next, it does after this call.
+    place.enterWith({
+      id,
+      near: kept || old ? id : from.near,
+      nested: from.nested,
+      made: new Map(),
+    })
+    return { key, id, from: from.id, nested: from.nested }
   }
+  /**
+   * The call this one was, when the script came to it another way (it left out
+   * a call, or made one more): one of its name that came later on this same
+   * branch, nothing in between made this time. Never another branch's.
+   */
+  const strayed = (name: string, from: Place): Kept | undefined =>
+    history.calls.find((one) => {
+      if (been.has(one.id)) return false
+      if (one.key !== keyFor(name, 1) && !one.key.startsWith(keyFor(name, ""))) return false
+      let at: string | undefined = one.from
+      while (at !== undefined && !been.has(at)) at = known.get(at)?.from
+      return at === from.near
+    })
   const step = <T>(
     name: string,
     second: StepOptions | (() => T | Promise<T>),
     third?: () => T | Promise<T>,
   ): Promise<T> =>
     keyed(
-      keyOf(name),
+      claim(name),
       typeof second === "function" ? {} : second,
       (typeof second === "function" ? second : third) as () => T | Promise<T>,
     )
   const keyed = async <T>(
-    key: string,
+    made: Call,
     options: StepOptions,
     fn: () => T | Promise<T>,
   ): Promise<T> => {
     inFlight++
-    const nested = within.getStore() !== undefined
-    const tell = <A>(work: () => Promise<A>) => (nested ? work() : inTurn(key, work))
+    const tell = <A>(work: () => Promise<A>) => (made.nested ? work() : inTurn(made.key, work))
+    const inside = placeIn(true, made.id, "in")
     try {
       const begun = await call<{ done: boolean; output?: T; error?: string; attempt: number }>(
         "step/begin",
-        { key, kind: "step" },
+        { ...made, kind: "step" },
       )
       if (begun.done) {
         return await tell(async () => {
@@ -414,7 +499,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
       const most = Math.min(Math.max(options.retries ?? 0, 0), 10) + 1
       for (let attempt = begun.attempt; ; attempt++) {
         try {
-          const work = Promise.resolve().then(() => within.run(key, fn))
+          const work = Promise.resolve().then(() => place.run(inside, fn))
           const output = await (options.timeout_seconds
             ? Promise.race([
                 work,
@@ -423,9 +508,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
                 }),
               ])
             : work)
-          await tell(() =>
-            call("step/end", { key, attempt, ok: true, output: output ?? null, nested }),
-          )
+          await tell(() => call("step/end", { ...made, attempt, ok: true, output: output ?? null }))
           return output
         } catch (error) {
           if (error instanceof Suspended) throw error
@@ -438,14 +521,14 @@ export async function __start(definition: JobDefinition): Promise<never> {
                 : String(error)
           const last = attempt - begun.attempt + 1 >= most
           const end = () =>
-            call("step/end", { key, attempt, ok: false, error: message, final: last, nested })
+            call("step/end", { ...made, attempt, ok: false, error: message, final: last })
           if (last) {
             await tell(end)
             throw error
           }
           await end()
           await Bun.sleep((options.backoff_seconds ?? 5) * 1000 * 2 ** (attempt - begun.attempt))
-          await call("step/begin", { key, kind: "step", again: attempt + 1 })
+          await call("step/begin", { ...made, kind: "step", again: attempt + 1 })
         }
       }
     } finally {
@@ -468,13 +551,12 @@ export async function __start(definition: JobDefinition): Promise<never> {
     secrets,
     step: step as Context["step"],
     sleep: async (duration) => {
-      const key = keyOf(`sleep ${typeof duration === "number" ? `${duration}ms` : duration}`)
-      await waiting("sleep", { key, ms: ms(duration) })
+      const made = claim(`sleep ${typeof duration === "number" ? `${duration}ms` : duration}`)
+      await waiting("sleep", made, { ms: ms(duration) })
     },
     waitFor: async (topic, options) => {
-      const key = keyOf(`waitFor ${topic}`)
-      const got = await waiting<{ value?: unknown }>("wait", {
-        key,
+      const made = claim(`waitFor ${topic}`)
+      const got = await waiting<{ value?: unknown }>("wait", made, {
         topic,
         ms: ms(options.timeout),
       })
@@ -482,13 +564,13 @@ export async function __start(definition: JobDefinition): Promise<never> {
     },
     bot: async (name, text) => {
       // Chat keeps one message per key: a step tried again after a crash sends once.
-      const key = keyOf(`bot ${name}`)
-      await keyed(key, {}, () => call("bot", { bot: name, text, key }))
+      const made = claim(`bot ${name}`)
+      await keyed(made, {}, () => call("bot", { bot: name, text, key: made.key }))
     },
-    decide: async (ask) => keyed(keyOf("decide"), {}, () => call<Decided>("decide", { ...ask })),
+    decide: async (ask) => keyed(claim("decide"), {}, () => call<Decided>("decide", { ...ask })),
     push: async (source, item) => {
-      const key = keyOf(`push ${source}`)
-      await keyed(key, {}, () => call("push", { source, item, key }))
+      const made = claim(`push ${source}`)
+      await keyed(made, {}, () => call("push", { source, item, key: made.key }))
     },
     botJob: async () => {
       // A scheduled run's input says which time it fires.
@@ -499,7 +581,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
       }
       let fired: Fired
       for (;;) {
-        fired = await keyed(keyOf("bot job"), {}, () =>
+        fired = await keyed(claim("bot job"), {}, () =>
           call<Fired>("bot-job", { due: typeof due === "string" ? due : null }),
         )
         // A one-off whose bot's channel is away waits for it.
@@ -508,7 +590,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
       }
       const { watch_run: watchRun, ...answer } = fired
       if (watchRun === undefined) return answer as BotJobFired
-      return await keyed(keyOf("bot job ended"), {}, async () => {
+      return await keyed(claim("bot job ended"), {}, async () => {
         for (;;) {
           const state = await call<BotJobFired & { running: boolean }>("bot-job-state", {})
           if (!state.running) {
@@ -529,13 +611,13 @@ export async function __start(definition: JobDefinition): Promise<never> {
       })
     },
     agent: async (options) => {
-      const key = keyOf(`agent ${options.title ?? options.repo}`)
-      const made = await keyed(key, {}, () =>
+      const asked = claim(`agent ${options.title ?? options.repo}`)
+      const made = await keyed(asked, {}, () =>
         call<{ address: string }>("agent", {
           repo: options.repo,
           prompt: options.prompt,
           title: options.title,
-          key,
+          key: asked.key,
         }),
       )
       return {
@@ -554,8 +636,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
       }
     },
     run: async (jobName, childInput) => {
-      const key = keyOf(`run ${jobName}`)
-      return waiting<RunResult<never>>("child", { key, job: jobName, input: childInput ?? null })
+      const made = claim(`run ${jobName}`)
+      return waiting<RunResult<never>>("child", made, { job: jobName, input: childInput ?? null })
     },
     map: (async (
       first: string | ReadonlyArray<unknown>,

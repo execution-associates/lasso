@@ -975,7 +975,7 @@ test("branches side by side share step names, and each finds its own answers on 
       }),
   )
   // No replay waited for a step it never asked for.
-  expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask again")
+  expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask in time")
 }, 120_000)
 
 test("map runs however many items a step found, so many at a time, each finding its own on a replay", async () => {
@@ -1010,7 +1010,7 @@ test("map runs however many items a step found, so many at a time, each finding 
   expect(many.error).toBeNull()
   expect(many.output).toEqual({ count: 400, most: 25 })
   expect(times(marker)).toBe(400)
-  expect((await jobs.readLog(many.id, "run")) ?? "").not.toContain("did not ask again")
+  expect((await jobs.readLog(many.id, "run")) ?? "").not.toContain("did not ask in time")
   expect((await start(0)).output).toEqual({ count: 0, most: 0 })
   expect((await start(1001)).error).toBe("map: 1001 items, more than its max of 1000")
   expect(times(marker)).toBe(400)
@@ -1036,6 +1036,101 @@ test("map stops starting items once one fails, and maps a job over items too", a
   const run = await runner.startRun("trebles", { trigger_kind: "manual" })
   expect((await ended(run.id)).error).toBeNull()
   expect(await jobs.runOutput(run.id)).toEqual([3, 6, 9])
+}, 60_000)
+
+test("a branch's own work between steps, quicker on a replay, does not mix it up with another", async () => {
+  // The first pass works long in the first item and not in the last; every later pass the other way.
+  const passes = `${h.dir}/passes`
+  await make(
+    "own-work",
+    `    appendFileSync(${JSON.stringify(passes)}, "x\\n")
+    const again = readFileSync(${JSON.stringify(passes)}, "utf8").length > 2
+    const work = (i) => Bun.sleep((again ? i : 3 - i) * 25)
+    const both = async (i) => {
+      const loaded = await step("load", () => i)
+      await work(i)
+      const saved = await step("save", () => loaded * 10)
+      await work(i)
+      return [saved, (await run("tenfold", saved)).output]
+    }
+    const all = await Promise.all([0, 1, 2, 3].map(both))
+    const mapped = await ctx.map([0, 1, 2, 3], async (i) => {
+      await work(i)
+      return await both(i)
+    }, { concurrency: 3 })
+    const inside = await step("inside", () => ctx.map([0, 1, 2], async (i) => {
+      await work(i)
+      return await step("load", () => i)
+    }))
+    await sleep("1s")
+    return { all, mapped, inside, after: await step("load", () => "after") }`.replace(
+      "appendFileSync(",
+      'const { readFileSync } = await import("node:fs"); appendFileSync(',
+    ),
+  )
+  await make("tenfold", `    return await step("times", () => input * 10)`)
+  const first = await runner.startRun("own-work", { trigger_kind: "manual" })
+  expect((await ended(first.id)).error).toBeNull()
+  const each = [0, 1, 2, 3].map((i) => [i * 10, i * 100])
+  const want = { all: each, mapped: each, inside: [0, 1, 2], after: "after" }
+  expect(await jobs.runOutput(first.id)).toEqual(want)
+  const steps = await jobs.steps(first.id)
+  expect(steps.filter((one) => one.step.startsWith("save")).length).toBe(8)
+
+  // Picked up near its end, finished child runs are not started again.
+  const last = steps.filter((one) => one.step.startsWith("load")).at(-1)!
+  const runs = async () => (await jobs.runs({ job: "tenfold", limit: 100 })).length
+  const before = await runs()
+  const again = await runner.retry(first.id, last.step)
+  expect((await ended(again.id)).error).toBeNull()
+  expect(await jobs.runOutput(again.id)).toEqual(want)
+  expect(await runs()).toBe(before)
+  expect(await jobs.readLog(again.id, "run")).not.toContain("did not ask in time")
+}, 60_000)
+
+test("a run begun before lasso kept its calls' order and places goes on after", async () => {
+  const marker = `${h.dir}/upgraded`
+  await make(
+    "upgraded",
+    `    const mark = (name) => step(name, () => { appendFileSync(${JSON.stringify(marker)}, name + "\\n"); return name })
+    const before = [await mark("one"), await mark("one"), ...(await Promise.all([mark("a"), mark("b")]))]
+    await sleep("2s")
+    const between = await mark("one")
+    await sleep("1s")
+    return [...before, between, await mark("one")]`,
+  )
+  const run = await runner.startRun("upgraded", { trigger_kind: "manual" })
+  await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
+  await h.store.db.run(
+    "UPDATE job_run_steps SET call_id = NULL, began_seq = NULL, ended_seq = NULL WHERE run_id = ?",
+    run.id,
+  )
+  expect((await ended(run.id)).error).toBeNull()
+  expect(await jobs.runOutput(run.id)).toEqual(["one", "one", "a", "b", "one", "one"])
+  expect(times(marker)).toBe(6)
+  expect((await jobs.readLog(run.id, "run")) ?? "").not.toContain("did not ask in time")
+}, 60_000)
+
+test("a retry from a step keeps a failure the script went on from, not the one that ended the run", async () => {
+  const marker = `${h.dir}/kept-failures`
+  const flag = `${h.dir}/fixed`
+  await make(
+    "went-on",
+    `    const caught = await step("caught", () => {
+      appendFileSync(${JSON.stringify(marker)}, "x\\n")
+      throw new Error("went on from")
+    }).catch(() => "caught")
+    await step("next", () => 1)
+    await step("ends it", () => { if (!existsSync(${JSON.stringify(flag)})) throw new Error("ended it") })
+    return caught`,
+  )
+  const run = await runner.startRun("went-on", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBe("ended it")
+  await Bun.write(flag, "")
+  const again = await runner.retry(run.id, "ends it")
+  expect((await ended(again.id)).error).toBeNull()
+  expect(await jobs.runOutput(again.id)).toBe("caught")
+  expect(times(marker)).toBe(1)
 }, 60_000)
 
 test("a branch goes on with its steps while another sleeps", async () => {
@@ -1079,22 +1174,65 @@ test("a name said twice, inside a step, or after a caught failure still finds it
   const output = (await jobs.runOutput(run.id)) as unknown[]
   expect(output[7]).toContain("no such job")
   expect(output.toSpliced(7, 1)).toEqual([1, 2, 3, 4, 5, 6, 7, true, 9, 10])
-  expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask again")
+  expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask in time")
 }, 60_000)
 
-test("a replay that takes another path says so and goes on", async () => {
+test("a replay that takes another path says so, and runs nothing again", async () => {
   const marker = `${h.dir}/other-path`
+  // One call left out on the replays, one made only on them, and branches after both.
   await make(
     "wanders",
-    `    if (!existsSync(${JSON.stringify(marker)})) await step("only once", () => appendFileSync(${JSON.stringify(marker)}, "x\\n"))
-    const kept = await step("kept", () => "kept")
+    `    const mark = (name) => step(name, () => { appendFileSync(${JSON.stringify(marker)}, name + "\\n"); return name })
+    const first = !existsSync(${JSON.stringify(marker)})
+    if (first) await mark("only first")
+    const kept = [await mark("kept")]
+    if (!first) await mark("only later")
+    kept.push(await mark("then"), await mark("kept"))
+    kept.push(...await Promise.all(["a", "b"].map(async (i) => (await mark("load")) + await mark(i))))
     await sleep("1s")
     return kept`,
   )
   const run = await runner.startRun("wanders", { trigger_kind: "manual" })
   expect((await ended(run.id)).status).toBe("succeeded")
-  expect(await jobs.runOutput(run.id)).toBe("kept")
-  expect(await jobs.readLog(run.id, "run")).toContain("did not ask again for only once")
+  expect(await jobs.runOutput(run.id)).toEqual(["kept", "then", "kept", "loada", "loadb"])
+  expect(readFileSync(marker, "utf8").trim().split("\n").toSorted()).toEqual([
+    "a",
+    "b",
+    "kept",
+    "kept",
+    "load",
+    "load",
+    "only first",
+    "only later",
+    "then",
+  ])
+  expect(await jobs.readLog(run.id, "run")).toContain("did not ask in time for only first:")
+}, 60_000)
+
+test("a branch cut off before a step does not take another branch's answer for it", async () => {
+  // As a restart leaves them: every other branch has saved, and one has not.
+  await make(
+    "one-behind",
+    `    const each = async (i) => {
+      const loaded = await step("load", () => i)
+      await Bun.sleep((3 - i) * 20)
+      return await step("save", () => loaded * 10)
+    }
+    const all = await Promise.all([0, 1, 2, 3].map(each))
+    await sleep("1500ms")
+    return all`,
+  )
+  for (const behind of [0, 10, 30]) {
+    const run = await runner.startRun("one-behind", { trigger_kind: "manual" })
+    await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
+    await h.store.db.run(
+      "DELETE FROM job_run_steps WHERE run_id = ? AND step LIKE 'save%' AND output = ?::jsonb",
+      run.id,
+      String(behind),
+    )
+    expect((await ended(run.id)).error).toBeNull()
+    expect(await jobs.runOutput(run.id)).toEqual([0, 10, 20, 30])
+  }
 }, 60_000)
 
 test("a job built by an older lasso runs on this one's SDK", async () => {

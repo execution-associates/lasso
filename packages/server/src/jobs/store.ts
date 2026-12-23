@@ -843,10 +843,11 @@ export class JobStore {
     kind: StepKind = "step",
     status: StepStatus = "running",
     wakeAt: number | null = null,
+    call: { readonly id: string; readonly from: string } | null = null,
   ): Promise<void> {
     await this.db.run(
-      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, wake_at, began_seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, nextval('job_step_seq'))
+      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, wake_at, call_id, call_from, began_seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, nextval('job_step_seq'))
        ON CONFLICT (run_id, step, attempt) DO UPDATE SET status = excluded.status, started_at = excluded.started_at,
          ended_at = NULL, error = NULL, wake_at = excluded.wake_at,
          began_seq = excluded.began_seq, ended_seq = NULL`,
@@ -857,6 +858,8 @@ export class JobStore {
       status,
       this.now(),
       wakeAt,
+      call?.id ?? null,
+      call?.from ?? null,
     )
     await this.db.run("UPDATE job_runs SET step = ? WHERE id = ?", step, runId)
   }
@@ -894,8 +897,7 @@ export class JobStore {
   /**
    * The calls of a run whose answers its script has had, in the order it had
    * them. A replay answers them in that order, so the script goes on as it
-   * went, and its calls get the names they had. Rows from before the numbers
-   * go by their time.
+   * went. Rows from before the numbers go by their time.
    */
   async endedOrder(runId: string): Promise<ReadonlyArray<string>> {
     const rows = await this.db.all<{ step: string }>(
@@ -904,6 +906,17 @@ export class JobStore {
       runId,
     )
     return rows.map((row) => row.step)
+  }
+
+  /** Each call of a run as it was first made, in order: what the SDK knows it by on a replay, and its key. */
+  async calls(runId: string): Promise<ReadonlyArray<{ id: string; key: string; from: string }>> {
+    const rows = await this.db.all<{ call_id: string; step: string; call_from: string | null }>(
+      `SELECT call_id, step, call_from FROM (
+         SELECT DISTINCT ON (step) * FROM job_run_steps WHERE run_id = ? ORDER BY step, attempt
+       ) first WHERE call_id IS NOT NULL ORDER BY began_seq`,
+      runId,
+    )
+    return rows.map((row) => ({ id: row.call_id, key: row.step, from: row.call_from ?? "" }))
   }
 
   /** A step's latest try. */
@@ -929,8 +942,8 @@ export class JobStore {
   /**
    * A new run picking up an ended one at `from`: every step that ended before
    * that step began is copied over as it answered, a failure the script
-   * went on from too, so the replay skips it. All of what came before and
-   * nothing after: the replay's calls then get the names they had.
+   * went on from too, so the replay skips it. The failure that ended the run
+   * is not one of those: it is tried again.
    */
   async copyBefore(fromRun: string, toRun: string, from: string): Promise<number> {
     const first = await this.db.get<{ started_at: number; began_seq: number | null }>(
@@ -940,13 +953,19 @@ export class JobStore {
       from,
     )
     if (!first) throw new JobError(`that run never reached ${from}`, 404)
+    const ended = await this.db.get<{ error: string | null }>(
+      "SELECT error FROM job_runs WHERE id = ?",
+      fromRun,
+    )
     const copied = await this.db.run(
-      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, began_seq, ended_seq)
-       SELECT ?, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, began_seq, ended_seq
+      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, call_id, call_from, began_seq, ended_seq)
+       SELECT ?, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, call_id, call_from, began_seq, ended_seq
        FROM ${answered} WHERE ended_at IS NOT NULL
+         AND NOT (status = 'failed' AND strpos(coalesce(error, ''), ?) > 0)
          AND CASE WHEN ended_seq > 0 AND ?::bigint IS NOT NULL THEN ended_seq < ?::bigint ELSE ended_at <= ? END`,
       toRun,
       fromRun,
+      ended?.error || "\u0001",
       first.began_seq,
       first.began_seq,
       first.started_at,

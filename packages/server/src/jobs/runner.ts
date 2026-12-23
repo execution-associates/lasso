@@ -21,7 +21,14 @@ import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
 import { bun, type Build, buildRevision, built, starterFile, refreshSdk } from "./build.ts"
 import { retryDelaySeconds, secretsOf } from "./spec.ts"
-import { JobError, type Job, type JobStore, type RunSummary } from "./store.ts"
+import {
+  JobError,
+  type Job,
+  type JobStore,
+  type RunSummary,
+  type StepKind,
+  type StepStatus,
+} from "./store.ts"
 import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./workflow.ts"
 
 /** Starts, cancels and wakes runs: DBOS's, once it is up (durable.ts). */
@@ -821,7 +828,9 @@ export class JobRunner implements JobWorkService {
         if (failed !== undefined) throw new Error(failed)
         return ended
       }
-      if ((await this.deps.store.run(runId))?.ended_at !== null) throw new Error("cancelled")
+      // The database away for a moment says nothing of the run: looked at again.
+      const run = await this.deps.store.run(runId).catch(() => undefined)
+      if (run && run.ended_at !== null) throw new Error("cancelled")
       await Bun.sleep(500)
     }
   }
@@ -864,13 +873,30 @@ export class JobRunner implements JobWorkService {
     /** A call's end; one made inside a step has no place in the order a replay keeps. */
     const ended = (attempt: number, end: Parameters<JobStore["stepEnded"]>[3]) =>
       store.stepEnded(run, key, attempt, end, body.nested !== true)
+    const started = (
+      attempt: number,
+      kind: StepKind = "step",
+      status: StepStatus = "running",
+      wakeAt: number | null = null,
+    ) =>
+      store.stepStarted(
+        run,
+        key,
+        attempt,
+        kind,
+        status,
+        wakeAt,
+        typeof body.id === "string" && typeof body.from === "string"
+          ? { id: body.id.slice(0, 64), from: body.from.slice(0, 64) }
+          : null,
+      )
     switch (op) {
       case "history":
-        return { order: await store.endedOrder(run) }
+        return { order: await store.endedOrder(run), calls: await store.calls(run) }
       case "step/begin": {
         if (key === "") throw new JobError("a step needs its name")
         if (typeof body.again === "number") {
-          await store.stepStarted(run, key, body.again)
+          await started(body.again)
           return { done: false, attempt: body.again }
         }
         const last = await store.lastTry(run, key)
@@ -881,7 +907,7 @@ export class JobRunner implements JobWorkService {
           return { done: true, error: last.error ?? "failed", attempt: last.attempt }
         }
         const attempt = (last?.attempt ?? 0) + 1
-        await store.stepStarted(run, key, attempt)
+        await started(attempt)
         return { done: false, attempt }
       }
       case "step/end": {
@@ -915,7 +941,7 @@ export class JobRunner implements JobWorkService {
         }
         if (!last) {
           const wake = now + Math.max(Number(body.ms) || 0, 0)
-          await store.stepStarted(run, key, 1, "sleep", "waiting", wake)
+          await started(1, "sleep", "waiting", wake)
         }
         return { suspend: true }
       }
@@ -924,7 +950,7 @@ export class JobRunner implements JobWorkService {
         let last = await store.lastTry(run, key)
         if (last?.status === "succeeded") return { value: last.output ?? undefined }
         if (!last) {
-          await store.stepStarted(run, key, 1, "wait", "waiting", now + (Number(body.ms) || 0))
+          await started(1, "wait", "waiting", now + (Number(body.ms) || 0))
           last = await store.lastTry(run, key)
         }
         const mail = await store.takeMail(run, topic, key)
@@ -941,8 +967,10 @@ export class JobRunner implements JobWorkService {
       case "child": {
         // A hash, not the key made safe: "X 2" and the second "X" would meet.
         const child = `${run}.c${sha(key).slice(0, 20)}`
-        const refused = await store.lastTry(run, key)
-        if (refused?.status === "failed") throw new JobError(refused.error ?? "failed", 422)
+        const kept = await store.lastTry(run, key)
+        // Answered already, in this run or in the one it picks up (copyBefore).
+        if (kept?.status === "succeeded") return kept.output
+        if (kept?.status === "failed") throw new JobError(kept.error ?? "failed", 422)
         const found = await store.run(child)
         if (found && found.ended_at !== null) {
           const result = {
@@ -951,11 +979,8 @@ export class JobRunner implements JobWorkService {
             output: await store.runOutput(child),
             ...(found.error === null ? {} : { error: found.error }),
           }
-          const last = await store.lastTry(run, key)
-          if (last?.status !== "succeeded") {
-            if (!last) await store.stepStarted(run, key, 1, "child", "waiting")
-            await ended(1, { status: "succeeded", output: result })
-          }
+          if (!kept) await started(1, "child", "waiting")
+          await ended(1, { status: "succeeded", output: result })
           return result
         }
         if (!found) {
@@ -970,13 +995,18 @@ export class JobRunner implements JobWorkService {
           } catch (failure) {
             // Kept, as a step's failure is: a script that catches it catches it on a replay too.
             if (failure instanceof JobError && failure.status < 500) {
-              await store.stepStarted(run, key, 1, "child")
-              await ended(1, { status: "failed", output: { final: true }, error: failure.message })
+              await started(1, "child")
+              await ended(1, {
+                status: "failed",
+                output: { final: true },
+                error: redact(failure.message, part.values),
+              })
             }
             throw failure
           }
-          await store.stepStarted(run, key, 1, "child", "waiting")
         }
+        // Not only for one just started: lasso may have stopped right after it was.
+        if (!kept) await started(1, "child", "waiting")
         return { suspend: true }
       }
       case "bot": {
