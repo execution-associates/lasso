@@ -248,7 +248,10 @@ import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
 import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex } from "./jobs/JobsIndex.ts"
-import { LogPage } from "./log/LogPage.ts"
+import { LogPage, LogTabs } from "./log/LogPage.ts"
+import { bodyClass, pageClass } from "./jobs/parts.ts"
+import { Pushes } from "./push/Pushes.ts"
+import { Bar } from "./ui.ts"
 import { LoadJobRuns } from "./jobs/live.ts"
 import { RunPage } from "./jobs/RunPage.ts"
 import { reopenLibraryPage } from "./docs/client.ts"
@@ -261,6 +264,7 @@ import {
   botsRoute,
   type BotTab,
   logRoute,
+  pushesRoute,
   nowRoute,
   docRoute,
   parkedRoute,
@@ -775,6 +779,12 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     id: "log",
     label: "Go to the Log",
     hint: "What passed through lasso: pushes, messages, tool calls",
+    group: "Actions",
+  })
+  items.push({
+    id: "log:pushes",
+    label: "Go to Pushes",
+    hint: "Webhooks, MCP events and jobs into bots, agents and Duet",
     group: "Actions",
   })
   items.push(...planItems(model))
@@ -2302,7 +2312,7 @@ export const App = Html.component({
           case "term":
             return openCreator(closed, "terminal", rest)
           case "log":
-            return $.set(closed).run(go(logRoute))
+            return $.set(closed).run(go(rest === "pushes" ? pushesRoute : logRoute))
           case "plan":
             return $.set(closed).run(
               go(
@@ -5852,7 +5862,17 @@ export const App = Html.component({
             onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
           })
         case "log":
-          return LogPage(h, { key: "log", props: { now: model.now } })
+          return place.tab === "log"
+            ? LogPage(h, { key: "log", props: { now: model.now } })
+            : h.div.class(pageClass).children(
+                Bar(h, { title: "Log", controls: [LogTabs(h, "pushes")] }),
+                h.div.class(bodyClass).children(
+                  Pushes(h, {
+                    key: "pushes",
+                    props: { now: model.now, only: null, targets: pushTargets(world) },
+                  }),
+                ),
+              )
         case "now":
           return NowView(h, model)
         case "agents":
@@ -6462,6 +6482,17 @@ export const App = Html.component({
       )
   },
 })
+
+/** Whom a push can go to beside Duet: every bot, and the person's own agents. */
+const pushTargets = (world: AppModel["world"]) => [
+  ...world.bots.map((one) => ({ id: `bot:${one.name}`, label: one.name })),
+  ...ownAgents(world)
+    .filter((one) => !isTerminal(one))
+    .map((one) => ({
+      id: `agent:${one.address}`,
+      label: `${rowTitleOf(one)} (${one.address})`,
+    })),
+]
 
 /** The Library's index or one of its documents. */
 const isLibrary = (place: { readonly kind: string }) =>

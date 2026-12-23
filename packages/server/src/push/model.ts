@@ -1,0 +1,107 @@
+// What is pushed into lasso and where it goes (docs/development.md, "Pushes").
+// A source is where it comes in: a webhook, an MCP event, a job's `ctx.push`.
+// A route takes a source's items to a bot, an agent or Duet, or only looks at
+// them. An item is one thing that came in, a delivery that item on one route.
+import type { HookAuth } from "../jobs/store.ts"
+
+export type SourceKind = "webhook" | "event" | "job"
+export interface Source {
+  readonly id: string
+  readonly name: string
+  readonly kind: SourceKind
+  /** Whose it is: `you`, or `bot:<name>`, which sees and changes only its own. */
+  readonly owner: string
+  /** A webhook's: how a caller proves itself. */
+  readonly auth: HookAuth | null
+  /** An event's: its aggregate name and arguments. */
+  readonly event: { readonly name: string; readonly arguments: Record<string, unknown> } | null
+  readonly enabled: boolean
+  readonly created: number
+  readonly last: number | null
+}
+
+export type PushTarget =
+  | { readonly kind: "bot"; readonly name: string; readonly id: string }
+  | {
+      readonly kind: "agent"
+      readonly address: string
+      readonly createdMs: number
+      readonly program: string
+      readonly owner: string
+    }
+  | { readonly kind: "duet"; readonly channel: string }
+
+/** All of a route's conditions must hold. */
+export interface Condition {
+  /** `text`, `title`, `from`, `header:<name>`, `facts.<path>`, or a path in the item's data. */
+  readonly field: string
+  readonly op: "is" | "is_not" | "contains" | "matches" | "exists"
+  /** `is` and `is_not` take several: any of them. */
+  readonly value?: string | ReadonlyArray<string>
+}
+
+export type Outcome = "deliver" | "digest" | "log"
+export interface Digest {
+  /** `HH:MM`, each a time of day in `zone`. */
+  readonly times: ReadonlyArray<string>
+  readonly zone: string
+}
+
+export interface Route {
+  readonly id: string
+  readonly source: string
+  readonly name: string
+  readonly target: PushTarget | null
+  readonly filter: ReadonlyArray<Condition>
+  readonly outcome: Outcome
+  readonly digest: Digest | null
+  /** `shadow` decides and records, and sends nothing. */
+  readonly mode: "live" | "shadow"
+  /** `pointer` sends the log id alone, never what came in. */
+  readonly content: "inline" | "pointer"
+  readonly enabled: boolean
+  readonly created: number
+  /** Why lasso turned it off, such as an agent that is gone. */
+  readonly problem: string | null
+}
+
+/** One thing that came in. */
+export interface PushItem {
+  /** The source's own id for it: the same one again is taken once. */
+  readonly id?: string | undefined
+  readonly at?: number | undefined
+  readonly from?: string | undefined
+  readonly title?: string | undefined
+  readonly text: string
+  readonly data?: unknown
+  /** What the source knows of it, for conditions and decisions: `{"vip": true}`. */
+  readonly facts?: Record<string, unknown> | undefined
+  readonly headers?: Headers | undefined
+}
+
+/** What of an item a delivery keeps until it is delivered. */
+export interface Payload {
+  readonly at: number
+  readonly source: string
+  readonly from?: string
+  readonly title?: string
+  readonly text: string
+}
+
+export type DeliveryState = "waiting" | "digest" | "delivered" | "logged" | "shadow" | "failed"
+
+export interface Delivery {
+  readonly id: number
+  readonly route: string
+  readonly entry: number | null
+  readonly payload: Payload | null
+  readonly state: DeliveryState
+  readonly outcome: Outcome
+  readonly due: number
+  readonly lease_until: number
+  readonly attempts: number
+  readonly error: string | null
+  readonly batch: string | null
+  readonly created: number
+  readonly settled: number | null
+}

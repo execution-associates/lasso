@@ -1,12 +1,13 @@
 import { randomInt } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import { readable } from "../../push/match.ts"
 import { writeSecret } from "../../secrets.ts"
 import type { EventOccurrence } from "./beta/schema.ts"
 import { hash, nonce, secretKey, type Runtime, type Subscription } from "./model.ts"
 
 // Every producer and delivery completion locks the subscription before its items.
 // Db.tx retries serialization conflicts, so side effects belong in afterCommit.
-type Journal = Pick<Runtime, "db" | "poke" | "abort" | "log">
+type Journal = Pick<Runtime, "db" | "poke" | "abort" | "log" | "push">
 type Registration = Pick<
   Subscription,
   | "id"
@@ -69,8 +70,38 @@ export async function insert(rt: Journal, sub: Registration): Promise<Subscripti
   return row!
 }
 
-async function enqueue({ db, log }: Journal, sub: Subscription, events: EventOccurrence[]) {
+/** A push source takes each event once; its routes and the log are its own. */
+async function toSource(
+  { db, push }: Journal,
+  sub: Subscription,
+  source: string,
+  events: EventOccurrence[],
+) {
+  for (const event of events) {
+    const fresh = await db.run(
+      "INSERT INTO mcp_event_receipts(subscription,kind,id) VALUES (?,'event',?) ON CONFLICT DO NOTHING",
+      sub.id,
+      event.eventId,
+    )
+    if (fresh.changes)
+      await push?.(source, {
+        id: event.eventId,
+        at: Date.parse(event.timestamp) || Date.now(),
+        from: sub.server ?? "lasso",
+        title: sub.name,
+        text: readable(event.data),
+        data: event.data,
+      })
+  }
+}
+
+async function enqueue(rt: Journal, sub: Subscription, events: EventOccurrence[]) {
+  const { db, log } = rt
   const target = sub.target
+  if (target.kind === "source") {
+    await toSource(rt, sub, target.id, events)
+    return 0
+  }
   const batch = []
   for (const event of events) {
     if (
@@ -100,7 +131,7 @@ async function enqueue({ db, log }: Journal, sub: Subscription, events: EventOcc
               ? `bot:${target.name}`
               : `webhook:${new URL(target.url).host}`,
         title: sub.name,
-        text: JSON.stringify(event.data, null, 2),
+        text: readable(event.data),
         data: { eventId: event.eventId, event: event.data },
       })
   // One round trip for the batch. Choose the first occurrence of each ID in
@@ -124,7 +155,31 @@ async function enqueue({ db, log }: Journal, sub: Subscription, events: EventOcc
   return changes
 }
 
-async function notice(db: Db, id: string, kind: "gap" | "terminated", cursor: string | null) {
+async function notice(
+  rt: Journal,
+  sub: Subscription,
+  kind: "gap" | "terminated",
+  cursor: string | null,
+) {
+  const { db } = rt
+  const { id } = sub
+  if (sub.target.kind === "source") {
+    // Told once until an event comes again: it is tried again by itself, and may end each time.
+    const { n } = (await db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM mcp_event_receipts WHERE subscription=? AND kind='event'",
+      id,
+    ))!
+    await rt.push?.(sub.target.id, {
+      ...(kind === "terminated" ? { id: `ended:${n}` } : {}),
+      title: `${sub.name}: ${kind === "gap" ? "some events may be missing" : "no more events"}`,
+      from: sub.server ?? "lasso",
+      text:
+        kind === "gap"
+          ? "Delivery was interrupted. Read the source again if every event matters."
+          : `The subscription stopped${sub.last_error ? ` (${sub.last_error})` : ""}. Lasso subscribes again once it may; list_pushes shows how it stands.`,
+    })
+    return
+  }
   await db.run(
     `INSERT INTO mcp_event_items(subscription,kind,checkpoint,message_id) VALUES (?,?,?,?)`,
     id,
@@ -160,7 +215,9 @@ async function barrier(db: Db, id: string, cursor: string | null, gap: boolean, 
   return false
 }
 
-async function advance(db: Db, id: string) {
+async function advance(rt: Journal, sub: Subscription) {
+  const { db } = rt
+  const { id } = sub
   // Only events constrain the safe watermark. Controls report a safe position
   // and may themselves be retried without holding up subsequent checkpoints.
   const prefix = await db.get<{ seq: number; checkpoint: string | null; gap: number }>(
@@ -184,7 +241,7 @@ async function advance(db: Db, id: string) {
     prefix.seq,
   )
   const gap = !!(prefix.gap || abandoned.changes)
-  if (gap) await notice(db, id, "gap", prefix.checkpoint)
+  if (gap) await notice(rt, sub, "gap", prefix.checkpoint)
   await db.run(
     `UPDATE mcp_event_subscriptions SET ack_cursor = ?, last_gap = COALESCE(?,last_gap) WHERE id = ?`,
     prefix.checkpoint,
@@ -198,7 +255,7 @@ async function advance(db: Db, id: string) {
 export async function drain(rt: Journal, sub: Subscription): Promise<void> {
   await rt.db.tx(async () => {
     if (!(await lock(rt.db, sub))) throw new Stale()
-    if (await advance(rt.db, sub.id)) rt.db.afterCommit(rt.poke)
+    if (await advance(rt, sub)) rt.db.afterCommit(rt.poke)
   })
 }
 
@@ -229,10 +286,10 @@ export async function checkpoint(
       if (!receipt.changes) return
     }
     const outbound = row.target.kind === "webhook"
-    if (gap && !outbound) await notice(db, row.id, "gap", cursor)
+    if (gap && !outbound) await notice(rt, row, "gap", cursor)
     const count = await enqueue(rt, row, events)
     const safe = outbound && (await barrier(db, row.id, cursor, gap, !count))
-    if (safe && gap) await notice(db, row.id, "gap", cursor)
+    if (safe && gap) await notice(rt, row, "gap", cursor)
     const visibleGap = gap && (!outbound || safe)
     if (count || visibleGap) {
       const unread = row.target.kind === "bot" ? "OR (kind = 'event' AND read_at IS NULL)" : ""
@@ -314,7 +371,7 @@ export async function retire(
       row.id,
     )
     if (state !== "paused" && row.started !== null) {
-      await notice(db, row.id, "terminated", null)
+      await notice(rt, { ...row, last_error: error }, "terminated", null)
     }
     fence(rt, row.id)
   })

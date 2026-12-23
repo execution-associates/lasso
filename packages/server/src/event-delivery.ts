@@ -2,6 +2,8 @@ import { idleStates } from "@lasso/protocol"
 import type { Drafts } from "./drafts.ts"
 
 export interface EventItem {
+  /** Which store its number is of, when more than one is behind the provider: a batch is of one. */
+  store?: string
   createdMs?: number | undefined
   seq: number
   key: string
@@ -218,6 +220,7 @@ export class EventDelivery {
           if (
             batch.length === (notice ? 19 : 20) ||
             item.seq < 0 !== wake ||
+            item.store !== first.store ||
             (!idle && item.mode === "idle") ||
             (item.until ?? 0) > this.now() ||
             (this.retry.get(item.key)?.at ?? 0) > this.now()

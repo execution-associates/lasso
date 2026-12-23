@@ -4,7 +4,7 @@ import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { bodyClass, pageClass, Problem } from "../jobs/parts.ts"
-import { href, settingsRoute } from "../routes.ts"
+import { href, logRoute, pushesRoute, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -83,6 +83,17 @@ export const kindWords: Record<LogKind, { word: string; icon: IconName }> = {
   message: { word: "Messages", icon: "chat" },
   tool_call: { word: "Tool calls", icon: "tool-mcp" },
 }
+
+/** The log's two faces: what passed through, and what is pushed in and where it goes. */
+export const LogTabs = <N>(h: Html.H<N>, tab: "log" | "pushes") =>
+  Segmented(h, {
+    label: "Log",
+    hook: "log-tabs",
+    items: [
+      { label: "Log", on: tab === "log", href: href(logRoute) },
+      { label: "Pushes", on: tab === "pushes", href: href(pushesRoute) },
+    ],
+  })
 
 /** `bot:ops` as a person reads it. */
 export const whoWord = (who: string): string => {
@@ -343,6 +354,7 @@ export const LogPage = Html.component({
       Bar(h, {
         title: "Log",
         controls: [
+          LogTabs(h, "log"),
           ButtonLink(h, href(settingsRoute("server", "log")), {
             label: "What is kept",
             hook: "log-settings",

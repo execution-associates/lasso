@@ -1,0 +1,455 @@
+// The tools and routes over pushes: what comes in, where it goes, and how it
+// went. The person and agents manage all of them; a bot only its own, which
+// go to itself.
+import { Schema as S } from "effect"
+import { action, ActionError, type LassoAction } from "../actions.ts"
+import { gatewayContext } from "../gateway/http.ts"
+import type { Caller } from "../gateway/registry.ts"
+import { signedHeaders } from "../jobs/hook.ts"
+import { badCondition } from "./match.ts"
+import {
+  type Condition,
+  type Digest,
+  type PushItem,
+  type PushTarget,
+  type Route,
+  type Source,
+} from "./model.ts"
+import { PushError, type PushStore, type RouteFields, whoOfTarget } from "./store.ts"
+
+export interface PushDeps {
+  readonly store: PushStore
+  /** Who a caller really is: a bot asking from its terminal is that bot. Undefined when lasso cannot tell. */
+  readonly acting: (caller: Caller) => Caller | undefined
+  /** The live bot or agent a principal names; undefined when there is none. */
+  readonly target: (principal: string) => Promise<PushTarget | undefined>
+  /** Brings an event source's subscription up, or tells why it cannot be. */
+  readonly watch: (source: Source, caller: Caller) => Promise<void>
+  readonly unwatch: (source: Source) => Promise<void>
+  /** Whether the caller may take that source's event itself. */
+  readonly mayTake: (source: Source, caller: Caller) => Promise<boolean>
+  /** An event source's subscription as it stands: `active`, or what is wrong with it. */
+  readonly watching: (source: Source) => Promise<string>
+  /** Runs a request through the webhook as a sender's would. */
+  readonly hook: (request: Request, id: string) => Promise<Response>
+  readonly poke: () => void
+  readonly url: (path: string) => string
+}
+
+const optional = S.optionalKey
+const Auth = S.Literals(["bearer", "standard", "github"])
+const ConditionInput = S.Struct({
+  field: S.String.annotate({
+    description:
+      "text, title, from, header:<name>, facts.<path>, or a path in the JSON that came in, such as pull_request.merged.",
+  }),
+  op: S.Literals(["is", "is_not", "contains", "matches", "exists"]),
+  value: optional(S.Union([S.String, S.Array(S.String)])),
+})
+const To = S.Struct({
+  bot: optional(S.String),
+  agent: optional(S.String),
+  duet: optional(
+    S.String.annotate({ description: "A Duet channel; Claude is the person's main one." }),
+  ),
+}).annotate({ description: "One of them. Left out, what comes in is only kept in the log." })
+const DigestInput = S.Struct({
+  times: S.Array(S.String).annotate({ description: "HH:MM, each time of day it is sent." }),
+  zone: optional(S.String.annotate({ description: "Such as America/Los_Angeles." })),
+})
+const routeInput = {
+  to: optional(S.NullOr(To)),
+  filter: optional(
+    S.Array(ConditionInput).annotate({
+      description:
+        "All must hold. is, is_not, contains and matches take one value or several; matches is text with * for anything.",
+    }),
+  ),
+  digest: optional(
+    S.NullOr(DigestInput).annotate({
+      description: "Send what gathers at these times as one message, instead of as it comes.",
+    }),
+  ),
+  shadow: optional(S.Boolean.annotate({ description: "Decide and record, and send nothing." })),
+  content: optional(
+    S.Literals(["inline", "pointer"]).annotate({
+      description: "inline: what came in, up to 4000 characters. pointer: only its log id.",
+    }),
+  ),
+  enabled: optional(S.Boolean),
+}
+const nameRule = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/
+
+export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
+  const { store } = deps
+
+  /** The bot asking, which works on its own pushes only; null for the person and agents. */
+  const asking = (): string | null => {
+    const { principal } = acting()
+    return principal?.startsWith("bot:") ? principal : null
+  }
+  const acting = (): Caller => {
+    const caller = gatewayContext.getStore()
+    if (!caller) throw new ActionError("pushes need a caller lasso knows", 403)
+    const who = deps.acting(caller)
+    if (!who) throw new ActionError("lasso cannot tell who this agent works for", 503)
+    return who
+  }
+  const said = async <T>(run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (error) {
+      if (error instanceof PushError) throw new ActionError(error.message, error.status)
+      throw error
+    }
+  }
+  const sourceFor = async (ref: string): Promise<Source> => {
+    const self = asking()
+    const found = await store.source(ref)
+    if (!found || (self !== null && found.owner !== self))
+      throw new ActionError(`no push source ${ref}`, 404)
+    return found
+  }
+  const routeFor = async (id: string): Promise<{ route: Route; source: Source }> => {
+    const route = await store.route(id)
+    if (!route) throw new ActionError(`no push route ${id}`, 404)
+    return { route, source: await sourceFor(route.source) }
+  }
+
+  /** Whether the caller may say where a source's items go. */
+  const mayAim = async (source: Source): Promise<void> => {
+    // A bot's own pushes go to that bot alone, so what it may change is only its own.
+    if (source.owner !== (asking() ?? "you"))
+      throw new ActionError(`${source.name} is ${source.owner}'s own; make another`, 403)
+    if (source.kind === "event" && !(await deps.mayTake(source, acting())))
+      throw new ActionError(`${source.event!.name} is not for this caller`, 403)
+  }
+
+  const targetOf = async (to: typeof To.Type | null | undefined): Promise<PushTarget | null> => {
+    const self = asking()
+    const named = Object.entries(to ?? {}).filter(([, value]) => value !== undefined)
+    if (named.length > 1) throw new ActionError("a route goes to one bot, agent or Duet channel")
+    if (named.length === 0) {
+      if (self === null) return null
+      return targetNamed(self)
+    }
+    const [kind, value] = named[0] as [string, string]
+    if (kind === "duet") {
+      if (self !== null) throw new ActionError("a bot's pushes go to itself", 403)
+      const channel = value.trim() || "Claude"
+      if (channel.length > 80 || /["\r\n\t]/.test(channel))
+        throw new ActionError("not a Duet channel's name")
+      return { kind: "duet", channel }
+    }
+    const principal = `${kind}:${value}`
+    if (self !== null && principal !== self)
+      throw new ActionError("a bot's pushes go to itself", 403)
+    return targetNamed(principal)
+  }
+  const targetNamed = async (principal: string): Promise<PushTarget> => {
+    const found = await deps.target(principal)
+    if (!found) throw new ActionError(`no live ${principal.replace(":", " ")}`, 404)
+    return found
+  }
+  const conditions = (filter: ReadonlyArray<Condition>) => {
+    if (filter.length > 20) throw new ActionError("a route has at most 20 conditions")
+    for (const one of filter) {
+      const why = badCondition(one)
+      if (why) throw new ActionError(why)
+    }
+    return filter
+  }
+  const digestOf = (given: typeof DigestInput.Type | null): Digest | null => {
+    if (given === null) return null
+    const zone = given.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: zone })
+    } catch {
+      throw new ActionError(`${zone} is not a time zone`)
+    }
+    const times = [...new Set(given.times)].toSorted()
+    if (times.length === 0 || times.some((one) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(one)))
+      throw new ActionError("a digest's times are HH:MM, on a 24-hour clock")
+    return { times, zone }
+  }
+
+  type RouteInput = {
+    readonly [K in keyof typeof routeInput]?: (typeof routeInput)[K]["Type"] | undefined
+  }
+  const fields = async (name: string, given: RouteInput, was?: Route): Promise<RouteFields> => {
+    const digest = given.digest === undefined ? (was?.digest ?? null) : digestOf(given.digest)
+    return {
+      name,
+      target: given.to === undefined && was ? was.target : await targetOf(given.to),
+      filter: conditions(given.filter ?? was?.filter ?? []),
+      digest,
+      outcome: digest === null ? "deliver" : "digest",
+      mode: given.shadow === undefined ? (was?.mode ?? "live") : given.shadow ? "shadow" : "live",
+      content: given.content ?? was?.content ?? "inline",
+      enabled: given.enabled ?? was?.enabled ?? true,
+    }
+  }
+
+  const routeView = (route: Route) => ({
+    id: route.id,
+    name: route.name,
+    to: whoOfTarget(route.target) ?? null,
+    filter: route.filter,
+    digest: route.digest,
+    shadow: route.mode === "shadow",
+    content: route.content,
+    enabled: route.enabled,
+    ...(route.problem === null ? {} : { problem: route.problem }),
+  })
+  const sourceView = async (source: Source) => ({
+    id: source.id,
+    name: source.name,
+    kind: source.kind,
+    owner: source.owner,
+    enabled: source.enabled,
+    last: source.last === null ? null : new Date(source.last).toISOString(),
+    ...(source.kind === "webhook"
+      ? { url: deps.url(`/hooks/in/${source.id}`), auth: source.auth }
+      : {}),
+    ...(source.event === null ? {} : { event: source.event, state: await deps.watching(source) }),
+    routes: (await store.routes(source.id)).map(routeView),
+  })
+  const how = (source: Source) =>
+    source.auth === "bearer"
+      ? "Send it as authorization: Bearer <secret>."
+      : source.auth === "github"
+        ? "Give it to GitHub as the webhook's secret."
+        : "It signs each request as Standard Webhooks do."
+
+  return [
+    action({
+      name: "list_pushes",
+      description:
+        "What is pushed into lasso and where it goes: each source (a webhook, an MCP event, a job's ctx.push) with its routes to bots, agents and Duet. A bot sees its own.",
+      method: "GET",
+      path: "pushes",
+      run: async () => {
+        const self = asking()
+        return {
+          sources: await Promise.all((await store.sources(self ?? undefined)).map(sourceView)),
+        }
+      },
+    }),
+    action({
+      name: "create_push",
+      description:
+        "Push something into a long-running bot, agent or Duet as it happens. from: webhook makes an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; job takes what a job's script sends with ctx.push; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
+      method: "POST",
+      path: "pushes",
+      strict: true,
+      input: S.Struct({
+        name: S.String.annotate({ description: "What it is, such as Deploys. Shown on arrival." }),
+        from: S.Struct({
+          webhook: optional(
+            Auth.annotate({
+              description:
+                "How senders prove themselves: bearer (a key), standard (Standard Webhooks signature), github.",
+            }),
+          ),
+          event: optional(
+            S.Struct({
+              name: S.String,
+              arguments: optional(S.Record(S.String, S.Unknown)),
+            }),
+          ),
+          job: optional(S.Boolean),
+          source: optional(S.String.annotate({ description: "A source's id or name." })),
+        }),
+        ...routeInput,
+      }),
+      run: ({ name: given, from, ...route }) =>
+        said(async () => {
+          const name = given.trim()
+          if (!nameRule.test(name))
+            throw new ActionError("a push's name is letters, digits, spaces, . _ or -, at most 64")
+          const kinds = [from.webhook, from.event, from.job || undefined, from.source].filter(
+            (one) => one !== undefined,
+          )
+          if (kinds.length !== 1)
+            throw new ActionError("from is one of webhook, event, job or source")
+          // Everything is checked before anything is made.
+          const made = await fields(name, route)
+          if (from.source !== undefined) {
+            const source = await sourceFor(from.source)
+            await mayAim(source)
+            await store.saveRoute(source.id, made)
+            return { source: await sourceView(source) }
+          }
+          const { source, secret } = await store.addSource({
+            name,
+            owner: asking() ?? "you",
+            kind: from.webhook ? "webhook" : from.event ? "event" : "job",
+            auth: from.webhook,
+            event: from.event && {
+              name: from.event.name,
+              arguments: from.event.arguments ?? {},
+            },
+          })
+          try {
+            await store.saveRoute(source.id, made)
+            if (source.kind === "event") await deps.watch(source, acting())
+          } catch (error) {
+            await store.removeSource(source.id)
+            throw error
+          }
+          return {
+            source: await sourceView(source),
+            ...(secret === undefined ? {} : { secret, how: how(source) }),
+          }
+        }),
+    }),
+    action({
+      name: "update_push_route",
+      description: "Change a push's route: only the fields given.",
+      method: "PATCH",
+      path: "pushes/routes/:id",
+      strict: true,
+      input: S.Struct({ id: S.String, name: optional(S.String), ...routeInput }),
+      run: ({ id, name, ...change }) =>
+        said(async () => {
+          const { route, source } = await routeFor(id)
+          if (change.to !== undefined) await mayAim(source)
+          const next = name?.trim() ?? route.name
+          if (!nameRule.test(next)) throw new ActionError("not a push's name")
+          await store.saveRoute(source.id, await fields(next, change, route), route.id)
+          deps.poke()
+          return { source: await sourceView(source) }
+        }),
+    }),
+    action({
+      name: "delete_push_route",
+      description: "Stop a push's route. Its source stays, and so does what the log has of it.",
+      method: "DELETE",
+      path: "pushes/routes/:id",
+      strict: true,
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) =>
+        said(async () => {
+          const { route, source } = await routeFor(id)
+          await store.removeRoute(route.id)
+          return { source: await sourceView(source) }
+        }),
+    }),
+    action({
+      name: "delete_push_source",
+      description:
+        "Remove a push source and its routes: its webhook answers 404 from then on, its event is unsubscribed. What the log has of it stays.",
+      method: "DELETE",
+      path: "pushes/sources/:id",
+      strict: true,
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) =>
+        said(async () => {
+          const source = await sourceFor(id)
+          if (source.kind === "event") await deps.unwatch(source)
+          await store.removeSource(source.id)
+          return { ok: true }
+        }),
+    }),
+    action({
+      name: "rotate_push_secret",
+      description:
+        "A new secret for a webhook source, in the answer this once; the one before stops working at once. auth changes how senders prove themselves.",
+      method: "POST",
+      path: "pushes/sources/:id/rotate",
+      strict: true,
+      input: S.Struct({ id: S.String, auth: optional(Auth) }),
+      run: ({ id, auth }) =>
+        said(async () => {
+          const secret = await store.rotate((await sourceFor(id)).id, auth)
+          const source = await sourceFor(id)
+          return { source: await sourceView(source), secret, how: how(source) }
+        }),
+    }),
+    action({
+      name: "test_push",
+      description:
+        "Send a source something as if it had come in, through the same checks: it is kept, routed and delivered like any other.",
+      method: "POST",
+      path: "pushes/sources/:id/test",
+      strict: true,
+      input: S.Struct({ id: S.String, body: optional(S.Unknown) }),
+      run: ({ id, body }) =>
+        said(async () => {
+          const source = await sourceFor(id)
+          const data = body ?? { type: "test", message: `A test of ${source.name}` }
+          const item: PushItem = {
+            title: "test",
+            text: typeof data === "string" ? data : JSON.stringify(data, null, 2),
+            ...(typeof data === "object" ? { data } : {}),
+          }
+          const secret =
+            source.auth === "standard" || source.auth === "github"
+              ? await store.signingSecret(source.id)
+              : undefined
+          if (secret !== undefined && source.auth !== null && source.auth !== "bearer") {
+            const bytes = new TextEncoder().encode(JSON.stringify(data))
+            const answer = await deps.hook(
+              new Request(`http://lasso/hooks/in/${source.id}`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  ...signedHeaders(source.auth, secret, bytes, `test_${crypto.randomUUID()}`),
+                },
+                body: bytes,
+              }),
+              source.id,
+            )
+            const got = (await answer.json()) as { entry?: number; error?: string }
+            if (!answer.ok) throw new ActionError(got.error ?? "refused", answer.status)
+            return { entry: got.entry ?? null }
+          }
+          // A bearer key is kept only as its hash: everything past it is the same.
+          const { entry } = await store.accept(source, item)
+          deps.poke()
+          return { entry }
+        }),
+    }),
+    action({
+      name: "list_push_deliveries",
+      description:
+        "How a route's last items went: waiting, digest, delivered, logged, shadow or failed, with why, and each one's log entry.",
+      method: "GET",
+      path: "pushes/routes/:id/deliveries",
+      strict: true,
+      input: S.Struct({ id: S.String, limit: optional(S.Union([S.Number, S.String])) }),
+      run: ({ id, limit }) =>
+        said(async () => {
+          const { route } = await routeFor(id)
+          const n = Number(limit ?? 20)
+          return {
+            deliveries: (await store.deliveries(route.id, Number.isInteger(n) ? n : 20)).map(
+              (one) => ({
+                id: one.id,
+                entry: one.entry,
+                state: one.state,
+                at: new Date(one.created).toISOString(),
+                ...(one.error === null ? {} : { error: one.error, attempts: one.attempts }),
+              }),
+            ),
+          }
+        }),
+    }),
+    action({
+      name: "retry_push_delivery",
+      description: "Send a failed push delivery again.",
+      method: "POST",
+      path: "pushes/routes/:route/deliveries/:id/retry",
+      strict: true,
+      input: S.Struct({ route: S.String, id: S.Union([S.Number, S.String]) }),
+      run: ({ route: ref, id }) =>
+        said(async () => {
+          const { route } = await routeFor(ref)
+          if (!(await store.retry(route.id, Number(id))))
+            throw new ActionError("no such failed delivery", 404)
+          deps.poke()
+          return { ok: true }
+        }),
+    }),
+  ]
+}

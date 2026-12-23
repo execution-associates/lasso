@@ -16,7 +16,7 @@ async function reply(reply_token: string, text: string, extra: Record<string, un
 }
 
 async function respond({ content, meta }: ChatEvent) {
-  if (meta.event === "external" && meta.origin === "mcp-events") {
+  if (meta.event === "external" && (meta.origin === "mcp-events" || meta.origin === "push")) {
     status("working")
     turn(content, "Received external event")
     return

@@ -395,6 +395,14 @@ describe("finding lasso", () => {
       "restore_doc",
       "search_log",
       "read_log",
+      "list_mcp_events",
+      "subscribe_mcp_event",
+      "list_mcp_event_subscriptions",
+      "read_mcp_event",
+      "unsubscribe_mcp_event",
+      "list_pushes",
+      "create_push",
+      "delete_push_source",
     ])
     const composed = await $.prompt.compose({
       model: "claude-haiku-5-5",

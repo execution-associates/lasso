@@ -9,6 +9,7 @@
 import type { Db } from "@lasso/chat-server/pg"
 import { createHash } from "node:crypto"
 import type { Caller } from "../gateway/registry.ts"
+import { timeOr } from "../push/match.ts"
 import { cleanData, cleanText, excludedBy, type Mask } from "./clean.ts"
 import {
   changeLogSettings,
@@ -145,6 +146,21 @@ export class EventLog implements LogSink {
     readonly botAt: (address: string) => string | null | undefined = () => null,
   ) {}
 
+  /**
+   * The caller as whoever it is: a bot's own terminal, or an agent working for
+   * it, is the bot, which may do no more by asking from there. Undefined for a
+   * terminal lasso cannot place.
+   */
+  acting(caller: Caller): Caller | undefined {
+    if (!caller.principal?.startsWith("agent:")) return caller
+    const bot = this.botAt(caller.principal.slice(6))
+    return bot === undefined
+      ? undefined
+      : bot === null
+        ? caller
+        : { ...caller, principal: `bot:${bot}` }
+  }
+
   /** Who is behind a call. A bot's own terminal is the bot, whichever way it asked. */
   who(caller: Caller | undefined): string {
     const principal = caller?.principal
@@ -217,7 +233,7 @@ export class EventLog implements LogSink {
          (at,kind,source,external_id,from_who,to_who,thread,title,body,data,state,why,cut)
        VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?)
        ON CONFLICT (source,external_id) WHERE external_id IS NOT NULL DO NOTHING RETURNING id`,
-      entry.at ?? this.now(),
+      timeOr(entry.at, this.now()),
       entry.kind,
       entry.source,
       external,
@@ -243,7 +259,14 @@ export class EventLog implements LogSink {
 
   /** `keep` says how much of it is kept, by the settings at the time it is written. */
   later(entry: NewEntry, keep?: (settings: LogSettings) => Keep): void {
-    const bytes = entry.text.length + (JSON.stringify(entry.data)?.length ?? 0)
+    let bytes: number
+    try {
+      bytes = entry.text.length + (JSON.stringify(entry.data)?.length ?? 0)
+    } catch {
+      // Nested past what can be written down.
+      this.dropped++
+      return
+    }
     if (this.queue.length >= queueCap || this.bytes + bytes > queueBytes) {
       this.dropped++
       return
@@ -287,7 +310,11 @@ export class EventLog implements LogSink {
     if (view.bot === undefined) return { sql: "", params: [] }
     if ((await this.settings()).wholeLogBots.includes(view.bot)) return { sql: "", params: [] }
     const who = `bot:${view.bot}`
-    return { sql: " AND (from_who=? OR to_who=?) AND source<>'chat'", params: [who, who] }
+    // A push several routes took is to each of them.
+    return {
+      sql: " AND (from_who=? OR to_who=? OR (kind='push' AND ?=ANY(string_to_array(to_who,' ')))) AND source<>'chat'",
+      params: [who, who, who],
+    }
   }
 
   /** At most `searchMs`: a search must never keep the connections chat and events need. */

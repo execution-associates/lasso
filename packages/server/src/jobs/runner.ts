@@ -8,6 +8,7 @@
 // A secret reaches the script only as an environment variable of a part,
 // and every value is cut out (••••) of what lasso keeps: the log, each
 // step's answer and error, the run's output.
+import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -34,6 +35,8 @@ export interface RunnerDeps {
   /** The local listener, which the SDK calls, once it listens. */
   readonly localUrl: () => Promise<string>
   readonly sendToBot: (bot: string, text: string, clientId: string) => Promise<unknown>
+  /** Takes an item for a push source; a refusal is told to the script. */
+  readonly push?: (source: string, item: PushItem) => Promise<unknown>
   readonly createAgent: (args: {
     repo: string
     prompt: string
@@ -154,6 +157,27 @@ interface Part {
   readonly values: ReadonlyArray<string>
   output?: unknown
   error?: string
+}
+
+/** What a script pushed, as an item; undefined without a text. */
+function pushedItem(given: unknown): PushItem | undefined {
+  const one = (typeof given === "object" && given !== null ? given : {}) as Record<string, unknown>
+  if (typeof one.text !== "string") return undefined
+  const word = (value: unknown) =>
+    typeof value === "string" && value !== "" ? value.slice(0, 500) : undefined
+  const at = typeof one.at === "number" ? one.at : Date.parse(String(one.at ?? ""))
+  const facts = one.facts
+  return {
+    id: word(one.id),
+    at: Number.isFinite(at) ? at : undefined,
+    from: word(one.from),
+    title: word(one.title),
+    text: one.text,
+    ...(one.data === undefined ? {} : { data: one.data }),
+    ...(typeof facts === "object" && facts !== null
+      ? { facts: facts as Record<string, unknown> }
+      : {}),
+  }
 }
 
 export class JobRunner implements JobWorkService {
@@ -851,6 +875,22 @@ export class JobRunner implements JobWorkService {
           )
         }
         return { sent: true }
+      }
+      case "push": {
+        if (!this.deps.push) throw new JobError("pushes cannot be taken yet", 503)
+        const item = pushedItem(body.item)
+        if (!item) throw new JobError("a push has a text", 400)
+        try {
+          await this.deps.push(String(body.source ?? ""), {
+            ...item,
+            id: item.id ?? `job-${run}-${key}`,
+          })
+        } catch (error) {
+          const status = (error as { status?: unknown }).status
+          if (typeof status !== "number") throw error
+          throw new JobError(error instanceof Error ? error.message : String(error), status)
+        }
+        return {}
       }
       case "agent": {
         const made = await this.deps.createAgent({

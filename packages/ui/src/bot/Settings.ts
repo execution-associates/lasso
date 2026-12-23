@@ -24,12 +24,14 @@ import { BotConnections } from "./Connections.ts"
 import { GrantEditor } from "../gateway/Grants.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { BotAlerts } from "./Alerts.ts"
+import { Pushes } from "../push/Pushes.ts"
 import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
 export const SettingsTab = Schema.Literals([
   "general",
   "connections",
   "jobs",
+  "push",
   "people",
   "skills",
   "environment",
@@ -42,6 +44,7 @@ const tabNames: Readonly<Record<SettingsTab, string>> = {
   general: "General",
   connections: "Connections",
   jobs: "Jobs",
+  push: "Push",
   people: "People",
   skills: "Skills",
   environment: "Environment",
@@ -658,6 +661,8 @@ export const BotSettings = Html.component({
             props: { bot: name, running, now },
             onEmit: { Noticed: ({ text }) => M.NoticedChild({ text }) },
           })
+        case "push":
+          return Pushes(h, { key: name, props: { now, only: `bot:${name}`, targets: [] } })
         case "people":
           return BotPeople(h, { key: name, props: { bot: name, now } })
         case "skills":
