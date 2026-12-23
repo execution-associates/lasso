@@ -424,7 +424,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "put_mod_pane",
       description:
-        "The lasso mod's mirror of a pane another Claude Code mod drew in a session: its plugin, id, title and render tree (null when it closed). Lasso keeps the latest of each for that session's Chat.",
+        "The lasso mod's mirror of what another Claude Code mod drew in a session, a pane or its place at the prompt (slot): its plugin, id, title and render tree (null when it closed). Lasso keeps the latest of each for that session's Chat.",
       method: "POST",
       path: "mod-panes",
       input: S.Struct({
@@ -432,6 +432,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         plugin: S.String,
         requestId: S.String,
         title: S.String,
+        slot: S.optional(S.Literals(["pane", "prompt"])),
         tree: S.Unknown,
       }),
       run: async (pane) => {
@@ -447,14 +448,16 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "list_mod_panes",
       description:
-        "The panes other Claude Code mods have open in an agent's session, as the lasso mod mirrored them: each one's plugin, id, title and render tree, the most recently drawn first. Empty when its session has none or does not run the lasso mod.",
+        "The panes other Claude Code mods have open in an agent's session, as the lasso mod mirrored them: each one's plugin, id, title, slot (a pane, or drawn at the prompt) and render tree, the most recently drawn first. Empty when its session has none or does not run the lasso mod. With since, the revision a last answer gave, panes is left out while nothing changed.",
       method: "GET",
       path: "terminals/:address/panes",
-      input: S.Struct({ address: S.String }),
-      run: async ({ address }) => {
+      input: S.Struct({ address: S.String, since: S.optional(S.Union([S.Number, S.String])) }),
+      run: async ({ address, since }) => {
         if (!find(address)) throw new ActionError("no such terminal", 404)
         const session = await deps.transcripts.session(address)
-        return { panes: session ? modPanes.of(session.id) : [] }
+        const revision = session ? modPanes.revision(session.id) : 0
+        if (since !== undefined && Number(since) === revision) return { revision }
+        return { revision, panes: session ? modPanes.of(session.id) : [] }
       },
     }),
     action({

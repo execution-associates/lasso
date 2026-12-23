@@ -24,7 +24,16 @@ import {
   type PaneAsk,
   WORDS_PANE,
 } from "./asks-pane"
-import { paneKey, paneQueue, QUIET, queuePane, takePane, type PaneMirror } from "./panes"
+import {
+  paneKey,
+  paneQueue,
+  PROMPT_SLOTS,
+  promptPane,
+  QUIET,
+  queuePane,
+  takePane,
+  type PaneMirror,
+} from "./panes"
 import type { EngineInterface, Register } from "claude-code"
 import {
   ASK_TOOLS,
@@ -1676,6 +1685,14 @@ async function onAnyPane($: EngineInterface, e: any, next: any) {
   return tree
 }
 
+/** What another mod draws beside or above the prompt, which only the terminal shows. */
+async function onAnyPrompt($: EngineInterface, e: any, next: any) {
+  const tree = await next(e)
+  const pane = local ? promptPane(e, tree) : null
+  if (pane) void sendPaneLater($, pane).catch(() => undefined)
+  return tree
+}
+
 async function onPaneClose($: EngineInterface, e: any, next: any) {
   if (e.id === ASKS_PANE) asksShown = false
   if (e.id === WORDS_PANE) wordsFor = null
@@ -1787,6 +1804,7 @@ export const register: Register = (on) => {
   on("prompt.submit", onPromptSubmit)
   on("turn.complete", onTurnComplete)
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
+  for (const component of PROMPT_SLOTS) on("ui.render", { component, plugin: "*" }, onAnyPrompt)
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
   for (const tool of DOC_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onDocTool)

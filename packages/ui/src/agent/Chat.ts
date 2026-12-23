@@ -31,6 +31,7 @@ import { AppMessage } from "../messages.ts"
 import { type AppModel, type ChatFile, draftOf } from "../model.ts"
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
+import { PromptSlots } from "./ModPanes.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
 import {
   agentAsks,
@@ -1935,6 +1936,15 @@ export const ChatView = (
             ),
         ),
       ProgressDock(h, model, id, events, terminal),
+      // What mods draw at Claude Code's prompt (a companion), above the composer that stands for it.
+      h.div
+        .key(`prompt-slots-${terminal.address}`)
+        .class(
+          "prompt-slots chat-column relative flex w-full flex-none items-end justify-end gap-3 pt-1",
+        )
+        .attr("role", "group")
+        .attr("aria-label", "Drawn by mods at the prompt")
+        .onMount(PromptSlots({ address: terminal.address })),
       h.form
         .class("compose chat-compose chat-column relative w-full flex-none")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })

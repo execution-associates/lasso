@@ -30,3 +30,16 @@ test("names are checked, trees are capped, and a session holds at most 20 panes"
     store.put({ session: "s", plugin: "d", requestId: `p${i}`, title: "", tree })
   expect(store.of("s")).toHaveLength(20)
 })
+
+test("a session's revision moves with every change, and is 0 once nothing is drawn", () => {
+  const store = new ModPanes(() => 1000)
+  const pane = { session: "s", plugin: "pet", requestId: "prompt:BesidePrompt", title: "pet" }
+  expect(store.revision("s")).toBe(0)
+  store.put({ ...pane, slot: "prompt", tree })
+  const first = store.revision("s")
+  expect(store.of("s")[0]?.slot).toBe("prompt")
+  store.put({ ...pane, slot: "prompt", tree: { ...tree, props: { gap: 1 } } })
+  expect(store.revision("s")).toBeGreaterThan(first)
+  store.put({ ...pane, tree: null })
+  expect(store.revision("s")).toBe(0)
+})
