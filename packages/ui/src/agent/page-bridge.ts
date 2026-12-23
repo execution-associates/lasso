@@ -7,6 +7,13 @@ export interface FramePage {
   readonly secret?: string
 }
 
+/** Where a page's frame loads it from: under its token, so relative paths resolve. */
+export const pageDocument = (url: string, headers: Headers): string => {
+  const token = headers.get("lasso-page-token")
+  const site = token ? `~${token}/index.html` : headers.get("lasso-page-site")
+  return site ? `${url}/${site}` : url
+}
+
 export const pageUrl = (page: string, id: string): string =>
   `/api/pages/${encodeURIComponent(page)}/${encodeURIComponent(id)}`
 

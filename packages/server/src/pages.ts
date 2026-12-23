@@ -25,7 +25,7 @@ import { shareErrors } from "@lasso/protocol"
 // proxies to hand the agent's HTML over as it wrote it.
 import { bridge, inject, pageHeaders, isDocument } from "./page-document.ts"
 import { eventName } from "./page-event-types.ts"
-import { folderVersion, pageTokens } from "./page-assets.ts"
+import { besideFile, folderVersion, pageTokens } from "./page-assets.ts"
 import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import { stateViewer, storageLimit, type PageState, type StateAddress } from "./page-state.ts"
@@ -304,7 +304,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "open_page",
       description:
-        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
+        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The page reloads when its HTML file changes, or for a folder page anything in the folder. Relative paths work: a page can load the files in its folder and the folders under it, so keep private files out. A single file's page loads web assets only (images, styles, scripts, fonts, media, data), never hidden or secret-named files, and nothing beside a file kept in the home folder. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
       method: "POST",
       path: "open-page",
       input: Schema.Struct({
@@ -431,7 +431,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
             deps.events?.forget.bind(deps.events),
             owner.title,
           )
-          return { revoke: !same || !folder, openedAt }
+          return { revoke: !same, openedAt }
         })
         if (revoke) (await pageTokens(deps.store)).revoke(owner.page, id)
         // A share the person made while this agent was gone comes back to it.
@@ -554,7 +554,7 @@ export async function servePage(
   // A shell poll can straddle a reopen, or another process can reopen the same site.
   if (
     asset &&
-    (!opened.folder ||
+    (!("path" in opened) ||
       asset.page !== page ||
       asset.id !== id ||
       asset.nonce !== (opened.nonce ?? ""))
@@ -562,33 +562,40 @@ export async function servePage(
     return missing()
   const { pathname } = new URL(request.url)
   if (!asset && pathname.split("/").length !== 5) return missing()
-  // A folder opened in a tab of its own (the Library's link, once its agent
-  // has ended) goes on to its token, so its index's relative assets load.
-  if (
-    opened.folder &&
-    !asset &&
-    request.method === "GET" &&
-    request.headers.get("sec-fetch-dest") === "document"
-  )
+  const host = opened.host ?? null
+  // A folder's page starts at its index, a file's at the file, by its own name.
+  const entry = opened.folder ? "index.html" : posix.basename(opened.path)
+  const site = () => `~${tokens.mint(page, id, opened.nonce)}/${encodeURIComponent(entry)}`
+  // A page opened in a tab of its own (the Library's link, once its agent has
+  // ended) goes on to its token, so its relative assets load.
+  if (!asset && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document")
     return new Response(null, {
       status: 302,
-      headers: {
-        Location: `${pathname}/~${tokens.mint(page, id, opened.nonce)}/index.html`,
-        "Cache-Control": "no-store",
-      },
+      headers: { Location: `${pathname}/${site()}`, "Cache-Control": "no-store" },
     })
-  const host = opened.host ?? null
+  const isEntry = !asset || asset.relative === entry
   const path = opened.folder
-    ? posix.join(opened.path, asset?.relative ?? "index.html")
-    : opened.path
-  const file = await openBytes(call, host, path, opened.folder ? opened.path : undefined).catch(
-    () => undefined,
-  )
+    ? posix.join(opened.path, asset?.relative ?? entry)
+    : isEntry
+      ? opened.path
+      : posix.join(posix.dirname(opened.path), asset.relative)
+  // The file itself may be a link to anywhere, as the person named it. What it
+  // loads stays inside its folder.
+  const root = opened.folder ? opened.path : isEntry ? undefined : posix.dirname(opened.path)
+  const file = await openBytes(call, host, path, root).catch(() => undefined)
   if (!file) return missing()
+  // The name asked for and the file it leads to, a link followed, must both be ones
+  // a single file's page may load, from the folder where it really is.
+  if (!opened.folder && !isEntry) {
+    const { root: real, resolved } = file
+    if (!real || !resolved) return missing()
+    const names = [asset.relative, posix.relative(real, resolved)]
+    if (!names.every((name) => besideFile(host, real, name))) return missing()
+  }
   if (file.size > pageLimit) return new Response("the page is too large", { status: 413 })
-  const html = !asset || /\.html?$/i.test(path)
+  const html = isEntry || /\.html?$/i.test(path)
   const stamp =
-    file.root && !asset
+    opened.folder && file.root && !asset
       ? await folderVersion(call, host, file.root).catch(() => undefined)
       : `${file.size}-${file.mtime}`
   if (!stamp) return missing()
@@ -609,8 +616,11 @@ export async function servePage(
     headers.set("Access-Control-Allow-Origin", "*")
     headers.set("Cross-Origin-Resource-Policy", "cross-origin")
     if (!html) headers.set("Content-Type", Bun.file(path).type || "application/octet-stream")
-  } else if (opened.folder && request.method === "HEAD") {
-    headers.set("Lasso-Page-Token", (await pageTokens(store)).mint(page, id, opened.nonce))
+  } else if (request.method === "HEAD") {
+    // A file's page has a header of its own: a shell that predates it reads the
+    // folder's token as leading to index.html, which here is some other file.
+    if (opened.folder) headers.set("Lasso-Page-Token", tokens.mint(page, id, opened.nonce))
+    else if (!entry.includes("\\")) headers.set("Lasso-Page-Site", site())
     headers.set("Cache-Control", "no-store, no-transform")
   }
   // The viewer's storage is private and changes independently of the site.

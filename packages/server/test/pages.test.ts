@@ -1,13 +1,13 @@
 import { connectDb, scratchDb, type Db } from "@lasso/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
 import { chmodSync, mkdtempSync, writeFileSync, symlinkSync, mkdirSync, unlinkSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { decodeArgs, actionTools, type LassoAction } from "../src/actions.ts"
 import { Files, type OpenRequest } from "../src/files.ts"
 import { refuse } from "../src/guard.ts"
 import { openBytes } from "../src/file-media.ts"
-import { PageTokens, pageTokens } from "../src/page-assets.ts"
+import { besideFile, PageTokens, pageTokens } from "../src/page-assets.ts"
 import type { Terminal } from "@lasso/protocol"
 import { pageAddress, pageOwnerAt } from "../src/page-owner.ts"
 import { PageEvents } from "../src/page-events.ts"
@@ -337,6 +337,91 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
   expect((await pageTokens(store)).asset(request("app.js"), Date.now() + 3600000)).toBeUndefined()
   expect(guard(request("app.js"))?.status).toBe(403)
   expect((await serve("app.js")).status).toBe(404)
+})
+
+for (const host of [null, "remote"]) {
+  test(`${host ?? "local"}: a single file's page loads the web files beside it, and no others`, async () => {
+    const { store, dir, messages } = await setup()
+    const remote = async <T>(_: string, params: Record<string, unknown>): Promise<T> => {
+      const ran = Bun.spawnSync(params.argv as string[], { stdout: "pipe", stderr: "pipe" })
+      return { code: ran.exitCode, stdout: Buffer.from(ran.stdout).toString("base64") } as T
+    }
+    const machine = host ? remote : call
+    const root = join(dir, "site")
+    mkdirSync(join(root, "img dir"), { recursive: true })
+    mkdirSync(join(root, ".git"))
+    const path = join(root, "tide pool.html")
+    writeFileSync(path, '<img src="rick.png">')
+    writeFileSync(join(root, "rick.png"), "rick")
+    writeFileSync(join(root, "index.html"), "another page")
+    writeFileSync(join(root, "img dir", "a b.png"), "nested")
+    for (const name of [
+      ".env",
+      ".git/config.json",
+      "id_rsa",
+      "secrets.json",
+      "client_secret_1.json",
+      "application_default_credentials.json",
+      "token.json",
+      "notes.bin",
+    ])
+      writeFileSync(join(root, name), "private")
+    writeFileSync(join(dir, "outside.png"), "outside")
+    symlinkSync(join(dir, "outside.png"), join(root, "out.png"))
+    symlinkSync(".env", join(root, "data.txt"))
+    symlinkSync(".git/config.json", join(root, "linked.json"))
+    const [open] = pageActions({
+      store,
+      messages,
+      files: new Files(machine),
+      ownerAt: () => ({ page: "agent", address: "t1", machine: host, cwd: root }),
+      sessionTerminal: async () => undefined,
+    })
+    await open!.run({ terminal: "t1", path } as never)
+    const url = `http://localhost/api/pages/agent/${pageIdOf(host, path)}`
+    const serve = (suffix = "", method = "GET", headers: Record<string, string> = {}) =>
+      pageRoute(
+        new Request(url + suffix, { method, headers }),
+        { store, messages, call: machine },
+        "owner",
+      )
+    const head = await serve("", "HEAD")
+    expect(head.headers.get("lasso-page-token")).toBeNull()
+    const site = head.headers.get("lasso-page-site")!
+    expect(site).toMatch(/^~[0-9a-f]{64}\/tide%20pool\.html$/)
+    const tab = await serve("", "GET", { "sec-fetch-dest": "document" })
+    expect(tab.headers.get("location")).toBe(`${new URL(url).pathname}/${site}`)
+    const beside = (name: string) => serve(`/${site.split("/")[0]}/${name}`)
+    expect(await (await beside("tide%20pool.html")).text()).toContain('<img src="rick.png">')
+    const image = await beside("rick.png?v=2")
+    expect(image.headers.get("content-type")).toBe("image/png")
+    expect(await image.text()).toBe("rick")
+    expect(await (await beside("img%20dir/a%20b.png")).text()).toBe("nested")
+    expect(await (await beside("index.html")).text()).toContain("another page")
+    for (const name of [
+      ".env",
+      ".git/config.json",
+      "id_rsa",
+      "secrets.json",
+      "client_secret_1.json",
+      "application_default_credentials.json",
+      "token.json",
+      "data.txt",
+      "linked.json",
+      "notes.bin",
+      "out.png",
+      "..%2foutside.png",
+    ])
+      expect((await beside(name)).status).toBe(404)
+  })
+}
+
+test("a file kept in the home folder or the root loads nothing beside it", () => {
+  expect(besideFile(null, homedir(), "a.png")).toBe(false)
+  for (const root of ["/", "/root", "/Users/x", "/home/x"])
+    expect(besideFile("remote", root, "a.png")).toBe(false)
+  expect(besideFile(null, join(homedir(), "site"), "a.png")).toBe(true)
+  expect(besideFile(null, "/srv/site", "design-tokens.json")).toBe(true)
 })
 
 test("all pages get the bridge, with declared rules escaped in the script", async () => {

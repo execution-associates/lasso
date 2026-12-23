@@ -4,8 +4,8 @@
 //
 // A preview only shows: its frame runs the page's script and nothing more (no
 // dialogs, downloads or popups, which would fire as the Library opens). A file
-// is served from lasso's origin, so its frame keeps no origin of its own; a
-// folder's page is reached through the token its HEAD answer names. An address
+// is served from lasso's origin, so its frame keeps no origin of its own, and is
+// reached through the token its HEAD answer names. An address
 // loads from where it is, in its own origin. It is let reach a private network
 // only where this browser already allows it, so the Library never brings up
 // Chrome's local network prompt. Nothing loads until the card is on screen.
@@ -15,6 +15,7 @@
 import { Mount } from "@effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { addressFrame } from "../agent/PageView.ts"
+import { pageDocument } from "../agent/page-bridge.ts"
 
 const own = (url: string): boolean => {
   try {
@@ -38,12 +39,10 @@ const localNetworkGranted = async (): Promise<boolean> => {
   return false
 }
 
-/** Where a file page loads: a folder's through the token its HEAD answer names. Null: it can't be shown. */
+/** Where a file page loads: under the token its HEAD answer names. Null: it can't be shown. */
 const pageEntry = async (src: string): Promise<string | null> => {
   const answer = await fetch(src, { method: "HEAD", cache: "no-store" }).catch(() => undefined)
-  if (!answer?.ok) return null
-  const token = answer.headers.get("lasso-page-token")
-  return token ? `${src}/~${token}/index.html` : src
+  return answer?.ok ? pageDocument(src, answer.headers) : null
 }
 
 export const PagePreview = Mount.makeStream(

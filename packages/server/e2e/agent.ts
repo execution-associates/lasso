@@ -530,6 +530,32 @@ export async function run(s: System) {
   await writeFile(`${site}/index.html`, "<h1>Harbor rebuilt</h1>")
   await drawn("Harbor rebuilt")
 
+  // A single file's page loads what sits beside it, by relative path: markup,
+  // a stylesheet and its url(), a script, and the images that script swaps in.
+  const dot = (fill: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="${fill}"/></svg>`
+  await mkdir(`${sketch}/art work`, { recursive: true })
+  await writeFile(`${sketch}/art work/idle one.svg`, dot("red"))
+  await writeFile(`${sketch}/art work/react.svg`, dot("blue"))
+  await writeFile(`${sketch}/art work/look.css`, "body { background: url('react.svg#a') }")
+  await writeFile(
+    `${sketch}/buddy.js`,
+    `const image = document.querySelector("img")
+    const background = new Image()
+    background.src = getComputedStyle(document.body).backgroundImage.slice(5, -2)
+    image.decode().then(() => background.decode()).then(() => {
+      document.querySelector("h1").textContent = "Buddy ready"
+      image.src = "art%20work/react.svg?frame=2"
+      return image.decode()
+    }).then(() => { document.querySelector("h1").textContent = "Buddy reacted " + image.naturalWidth })`,
+  )
+  await writeFile(
+    `${sketch}/tide buddy.html`,
+    `<!doctype html><link rel="stylesheet" href="art%20work/look.css"><h1>Buddy</h1><img src="art work/idle one.svg"><script src="buddy.js?v=1" defer></script>`,
+  )
+  await openPage(`${sketch}/tide buddy.html`)
+  await drawn("Buddy reacted 8")
+
   // A page's text can be read in a light and a dark lasso, whether or not it
   // names a color scheme: the frame's pixels hold both dark and light ones.
   const contrast = async () => {
