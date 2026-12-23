@@ -135,6 +135,72 @@ export async function run(s: System) {
   const told = (await heard("agent")).filter((one) => one.includes("no more events"))
   assert.ok(told.length <= 1, "told once that they stopped")
 
+  // A decision model, stood in for as it is paid: what it judges goes on or stays in the log.
+  const asked: string[] = []
+  const model = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { state } = (await request.json()) as { state: { item: { text: string } } }
+      asked.push(state.item.text)
+      if (state.item.text.includes("tern")) return new Response("away", { status: 400 })
+      const noul = state.item.text.includes("falcon") ? 0.9 : 0.1
+      return Response.json({ model: "stand-in", answers: { matters: { type: "noul", noul } } })
+    },
+  })
+  try {
+    await s.tool("set_decision_models", {
+      models: [
+        {
+          name: "own",
+          provider: "systemone",
+          model: "m",
+          key: "env:HOME",
+          url: `http://127.0.0.1:${model.port}/v1/systemone`,
+        },
+      ],
+      default: "own",
+    })
+    const judged = await s.tool<Made>("create_push", {
+      name: "Judged",
+      from: { webhook: "bearer" },
+      to: { bot },
+      decision: {
+        model: null,
+        questions: { matters: { type: "noul", instructions: "Does it matter?" } },
+        context: "Falcons matter.",
+        rules: [{ answers: [{ question: "matters", at_least: 0.5 }], outcome: "deliver" }],
+        otherwise: "log",
+      },
+    })
+    for (const what of ["falcon", "pigeon", "tern"]) {
+      const answer = await fetch(`${s.base}/hooks/in/${judged.source.id}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${judged.secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ what }),
+      })
+      assert.equal(answer.status, 202)
+    }
+    // What matters, and what could not be judged, together; the rest only in the log.
+    const told = await s.until(
+      async () => (await heard("bot")).filter((one) => one.includes("falcon"))[0],
+      "the falcon in the bot's session",
+      45_000,
+    )
+    assert.ok(told.includes("tern") && !told.includes("pigeon"))
+    const { deliveries: judgedOnes } = await s.tool<{
+      deliveries: Array<{ state: string; verdict: { rule: string | null; unclassified?: string } }>
+    }>("list_push_deliveries", { id: judged.source.routes[0]!.id })
+    assert.deepEqual(
+      judgedOnes.toReversed().map((one) => one.state),
+      ["delivered", "logged", "delivered"],
+    )
+    assert.match(judgedOnes[0]!.verdict.unclassified ?? "", /HTTP 400/)
+    assert.equal(asked.length, 3)
+  } finally {
+    model.stop(true)
+  }
+
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })
   assert.equal((await post(s.base, deploys.secret, {}, "3")).status, 404)

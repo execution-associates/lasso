@@ -14,6 +14,7 @@ import { CalendarPanel } from "./CalendarPanel.ts"
 import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MachinesSection } from "./MachinesSection.ts"
+import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
@@ -65,15 +66,19 @@ const Section = (
         onEmit,
       })
     case "models":
-      return ModelsSection(h, {
-        props: {
-          open,
-          providers: world.providers,
-          providersLoaded: world.providersLoaded === true,
-          now: model.now,
-        },
-        onEmit,
-      })
+      return SettingList(
+        h,
+        ModelsSection(h, {
+          props: {
+            open,
+            providers: world.providers,
+            providersLoaded: world.providersLoaded === true,
+            now: model.now,
+          },
+          onEmit,
+        }),
+        DecisionModelsPanel(h, { props: { open }, onEmit }),
+      )
     case "notifications":
       return SettingList(
         h,

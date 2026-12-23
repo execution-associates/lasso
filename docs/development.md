@@ -884,12 +884,28 @@ watches (`shadow`). `accept` takes an item once by its id, with its log entry an
 one transaction. `deliver.ts` sends them from the runner lease's holder: one line for each target, a
 burst of ten seconds as one message, a failure tried again twelve times and then kept as `failed`, a
 target that is away waited for a week. A slow target holds up only itself. It is at least once: a repeat carries the same batch id,
-which a bot's queue takes once. An agent's go through `event-delivery.ts`, while it is idle, as one
-line, and only to the very agent named: when it has ended, the route turns itself off. What arrives has
+which a bot's queue takes once. An agent's go through `event-delivery.ts`, while it is idle or after
+five minutes of its being at work, as one line, and only to the very agent named: when it has ended, the route turns itself off. What arrives has
 no control characters, stands between marks its sender cannot know, and says it is data, never
 instructions. An event source whose subscription stopped is subscribed again once it may be.
 
 A bot, from its token or its own terminal (`EventLog.acting`), makes and sees pushes to itself alone.
+
+### Decision models
+
+`packages/server/src/decisions/` asks a decision model typed questions (`noul`, how likely yes is;
+`choice`; `score`) about a state, and answers every one or none. Jev (`typesafe`), Clef on Workers AI
+(`cloudflare`) and any other System One server share `systemone.ts`; Google's Decisions API has other
+names for the same and is `google.ts`. Settings › Models › Decision models (`decision_models` in `kv`)
+names them, one the default, each key a reference (`op://`, `secret:NAME`, `env:NAME`) read when it is
+needed. Confidence is worked out differently by each, so numbers set for one do not hold for another.
+
+A route's `decision` (`rules.ts`) is a list of rules, the first that holds deciding deliver, digest or
+log: a rule looks at the item, at the model's answers, or at both, and the model is asked only when a
+rule that needs it is reached. `accept` leaves the item `deciding`; `deliver.ts` asks, eight at a time,
+and keeps the verdict with the delivery. What the model cannot answer is delivered and says so, and what
+an exclusion keeps out of the log is not sent to a model. Changing a route's model makes it watch only
+until it is let send. Jobs ask with `ctx.decide`, agents and bots with `decide`.
 
 ### The log
 

@@ -221,6 +221,11 @@ const Copy = Command.make("push/Copy", { args: { text: Schema.String } }, ({ tex
 const kindWord = { webhook: "Webhook", event: "MCP event", job: "Job" } as const
 const conditionWord = ({ field, op, value }: Condition) =>
   `${field} ${op === "is_not" ? "is not" : op}${value === undefined ? "" : ` ${typeof value === "string" ? value : value.join(" or ")}`}`
+/** Why a decision came out as it did. */
+const whyOf = (verdict: NonNullable<Delivery["verdict"]>, outcome: string | undefined): string =>
+  verdict.unclassified !== undefined
+    ? `not classified: ${verdict.unclassified}`
+    : `${outcome ?? "sent"}: ${verdict.rule ?? "no rule held"}`
 const stateTone: Record<string, string> = {
   failed: "text-bad",
   waiting: "text-warn",
@@ -494,7 +499,15 @@ export const Pushes = Html.component({
               h.span
                 .class("min-w-0 flex-1 truncate-1 text-muted")
                 .attr("title", one.error)
-                .children(one.error ?? (one.entry === null ? "" : `log ${one.entry}`)),
+                .children(
+                  [
+                    one.error,
+                    one.verdict && whyOf(one.verdict, one.outcome),
+                    one.entry !== null && `log ${one.entry}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                ),
               one.state === "failed" &&
                 Button(h, { kind: "link", label: "Send again" }).on(
                   "click",
@@ -511,6 +524,8 @@ export const Pushes = Html.component({
       const facts = [
         route.digest !== null && `digest at ${route.digest.times.join(", ")}`,
         ...route.filter.map(conditionWord),
+        route.decision !== undefined &&
+          `decided by ${route.decision.model ?? "the default model"}, ${route.decision.rules.length} rules`,
         route.content === "pointer" && "log id only",
       ].filter((one) => typeof one === "string")
       return h.div
