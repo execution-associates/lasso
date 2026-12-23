@@ -12,7 +12,7 @@ import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
-import { askLink, attention } from "@lasso/protocol"
+import { askLink, attention, toldCell } from "@lasso/protocol"
 import {
   becameAgent,
   botParentOf,
@@ -2184,6 +2184,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
             cols: viewer.cols,
             rows: viewer.rows,
             observe: viewer.observe,
+            display: { cell: [toldCell.width, toldCell.height] },
             history: 2000,
           })
           if (ws.readyState !== 1) {

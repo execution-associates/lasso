@@ -652,3 +652,9 @@ export * from "./mcp.ts"
 export { shareErrors, shareErrorText } from "./share-errors.ts"
 export * from "./plan.ts"
 export * from "./jobui.ts"
+
+/**
+ * The cell size, in pixels, that lasso has herdr-core tell a program, whatever
+ * its viewers draw: the browser rescales its pixel mouse reports to it.
+ */
+export const toldCell = { width: 10, height: 20 }

@@ -287,6 +287,31 @@ export async function run(s: System) {
   await screen("journey-prompt")
   await enter("answer=41; echo ready-$answer")
   await screen("ready-41")
+  // Pixel mouse reports arrive in herdr-core's 10x20 cells, not the browser's.
+  await enter("printf '\\e[?1000h\\e[?1006h\\e[?1016h'; echo mouse-$answer-$COLUMNS-; cat -v")
+  const columns = await page.waitForFunction(() =>
+    Number(/mouse-41-(\d+)-/.exec(document.querySelector(".xterm-rows")?.textContent ?? "")?.[1]),
+  )
+  const pointed = await page.$eval(".xterm-screen", (node) => {
+    const box = node.getBoundingClientRect()
+    const rows = node.querySelector(".xterm-rows")!
+    const height = rows.firstElementChild!.getBoundingClientRect().height
+    return { left: box.left, top: box.top, width: box.width, height }
+  })
+  const width = pointed.width / (await columns.jsonValue())
+  await page.mouse.click(pointed.left + width * 40.5, pointed.top + pointed.height * 5.5)
+  const report = await page.waitForFunction(() => {
+    const text = document.querySelector(".xterm-rows")?.textContent ?? ""
+    return /\[<0;(\d+);(\d+)M/.exec(text)?.slice(1).map(Number)
+  })
+  const [across, down] = (await report.jsonValue()) as [number, number]
+  assert.equal(Math.floor(across / 10), 40)
+  assert.equal(Math.floor(down / 20), 5)
+  await page.keyboard.down("Control")
+  await page.keyboard.press("c")
+  await page.keyboard.up("Control")
+  await enter("printf '\\e[?1000l\\e[?1006l\\e[?1016l'; echo mouse-off-$answer")
+  await screen("mouse-off-41")
   // Observe actual traffic rather than patching the WebSocket constructor.
   const session = await page.createCDPSession()
   await session.send("Network.enable")
