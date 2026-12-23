@@ -4,6 +4,7 @@
 // and is tried again, later each time; past the last try it is `failed`, kept
 // for the person to send again, and the line moves on. An agent's line is
 // event-delivery.ts's, which types into its terminal only while it is idle.
+import { createHmac, randomBytes } from "node:crypto"
 import { hash } from "../gateway/events/model.ts"
 import type { EventItem, EventProvider } from "../event-delivery.ts"
 import { line, message, type Sent } from "./match.ts"
@@ -41,7 +42,7 @@ const selected = "id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::
 const sentOf = (row: Row): Sent => ({
   entry: row.entry,
   route: row.name,
-  pointer: row.content === "pointer" && row.entry !== null,
+  pointer: row.content === "pointer",
   payload: row.payload,
 })
 
@@ -68,7 +69,11 @@ export function lastSlot(times: ReadonlyArray<string>, zone: string, at: number)
 }
 
 export class PushDelivery {
-  private running: Promise<void> | undefined
+  private looking: Promise<void> | undefined
+  /** The targets being sent to: a slow one holds up only itself. */
+  private readonly sending = new Map<string, Promise<void>>()
+  // What came in is put between marks made with this, which nobody outside can guess.
+  private readonly salt = randomBytes(16)
 
   constructor(
     private readonly store: PushStore,
@@ -77,15 +82,16 @@ export class PushDelivery {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** One round; rounds never overlap. */
-  tick(): Promise<void> {
-    this.running ??= this.round().finally(() => {
-      this.running = undefined
+  /** Starts what is due, and waits for what it started. */
+  async tick(): Promise<void> {
+    this.looking ??= this.look().finally(() => {
+      this.looking = undefined
     })
-    return this.running
+    await this.looking
+    await Promise.all(this.sending.values())
   }
 
-  private async round(): Promise<void> {
+  private async look(): Promise<void> {
     if (!this.held()) return
     await this.digests()
     const lines = new Map<string, Row[]>()
@@ -95,7 +101,13 @@ export class PushDelivery {
       if (line) line.push(row)
       else lines.set(key, [row])
     }
-    await Promise.all([...lines.values()].map((rows) => this.sendLine(rows)))
+    for (const [key, rows] of lines) {
+      if (this.sending.has(key)) continue
+      const sent = this.sendLine(rows)
+        .catch((error: unknown) => console.log(`push: ${key} was not sent to: ${error}`))
+        .finally(() => this.sending.delete(key))
+      this.sending.set(key, sent)
+    }
   }
 
   private waiting(which: string): Promise<Row[]> {
@@ -104,7 +116,7 @@ export class PushDelivery {
          SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,r.name,r.target,r.content,
            row_number() OVER (PARTITION BY r.target ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='waiting' AND r.enabled=1 AND r.target IS NOT NULL) w
+         WHERE d.state='waiting' AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
        WHERE place<=50 AND ${which} ORDER BY place`,
     )
   }
@@ -117,7 +129,11 @@ export class PushDelivery {
     if (target.kind === "agent") return
     // A batch that was sent and not marked goes again as it was, under the same id.
     const group = first.batch === null ? rows : rows.filter((row) => row.batch === first.batch)
-    const { text, count } = message(group.map(sentOf), limits[target.kind])
+    const mark = createHmac("sha256", this.salt)
+      .update(String(group[0]!.id))
+      .digest("hex")
+      .slice(0, 12)
+    const { text, count } = message(group.map(sentOf), limits[target.kind], mark)
     const batch = group.slice(0, count)
     const ids = JSON.stringify(batch.map((row) => row.id))
     const id = first.batch ?? hash(batch.map((row) => row.id))
@@ -133,22 +149,29 @@ export class PushDelivery {
     try {
       if (target.kind === "bot") await this.send.bot(target.id, { id, content: text })
       else await this.send.duet(target.channel, text)
-      await this.settle(batch.map((row) => row.id))
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
-      const attempts = first.attempts + (error instanceof Away ? 0 : 1)
-      const over = attempts >= tries
+      const counted = error instanceof Away ? 0 : 1
+      const now = this.now()
+      // Each by its own tries: one that joined late is not given up with the first.
       await db.run(
-        `UPDATE push_deliveries SET lease_until=0,batch=NULL,attempts=?,error=?,due=?,state=?,settled=?
-           WHERE ${selected}`,
-        attempts,
+        `UPDATE push_deliveries SET lease_until=0,batch=NULL,attempts=attempts+?,error=?,due=?,
+           state=CASE WHEN attempts+?>=? THEN 'failed' ELSE 'waiting' END,
+           settled=CASE WHEN attempts+?>=? THEN ?::bigint END WHERE ${selected}`,
+        counted,
         why.slice(0, 500),
-        this.now() + (error instanceof Away ? 60_000 : backoff(attempts)),
-        over ? "failed" : "waiting",
-        over ? this.now() : null,
+        now + (counted === 0 ? 60_000 : backoff(first.attempts + 1)),
+        counted,
+        tries,
+        counted,
+        tries,
+        now,
         ids,
       )
+      return
     }
+    // Not marked, it stays claimed as this batch and goes again under the same id, which a bot takes once.
+    await this.settle(batch.map((row) => row.id))
   }
 
   /** What was delivered: its content goes, as the log has it, but a terminal can still give it back. */
@@ -164,8 +187,8 @@ export class PushDelivery {
   private async digests(): Promise<void> {
     const { db } = this.store
     for (const route of await db.all<{ id: string; digest: Route["digest"]; slot: string | null }>(
-      `SELECT id,digest,slot FROM push_routes r WHERE enabled=1 AND digest IS NOT NULL
-         AND EXISTS (SELECT 1 FROM push_deliveries WHERE route=r.id AND state='digest')`,
+      // Each, whether or not anything waits: the time that passed with nothing is passed.
+      "SELECT id,digest,slot FROM push_routes WHERE enabled=1 AND digest IS NOT NULL",
     )) {
       const { times, zone } = route.digest!
       const slot = lastSlot(times, zone, this.now())
@@ -239,7 +262,7 @@ export class PushDelivery {
         if (!mine(seqs)) return (await rest.valid?.(seqs)) ?? true
         const row = await db.get<{ n: number }>(
           `SELECT count(*) AS n FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-             WHERE d.${selected} AND r.enabled=1`,
+             WHERE d.${selected} AND r.enabled=1 AND r.mode='live'`,
           ids(seqs),
         )
         return row?.n === seqs.length

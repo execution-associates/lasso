@@ -3,7 +3,7 @@
 import { ActionError } from "../actions.ts"
 import { resolveOffer } from "../gateway/events/catalog.ts"
 import { type Runtime, type Subscription, subject } from "../gateway/events/model.ts"
-import { sourceGeneration } from "../gateway/events/policy.ts"
+import { permitted, sourceGeneration } from "../gateway/events/policy.ts"
 import { validateArguments } from "../gateway/events/protocol.ts"
 import { get, insert, remove } from "../gateway/events/store.ts"
 import { RpcError } from "../gateway/protocol.ts"
@@ -21,7 +21,12 @@ export async function watch(rt: Runtime, caller: Caller, source: Source): Promis
     if (!mode) throw new ActionError(`${name} cannot be delivered`)
     const args = await validateArguments(type, given)
     // An agent's is the person's: it goes on once the agent has ended.
-    const { signal: _signal, ...who } = caller.principal?.startsWith("agent:") ? owner : caller
+    // A bot's is the bot's whatever token it has: a new one does not end it.
+    const {
+      signal: _signal,
+      credential: _token,
+      ...who
+    } = caller.principal?.startsWith("agent:") ? owner : caller
     await insert(rt, {
       id: idOf(source),
       owner: subject(who),
@@ -51,6 +56,55 @@ export async function watch(rt: Runtime, caller: Caller, source: Source): Promis
         error.code === -32023 ? 404 : error.code === -32024 ? 403 : 400,
       )
     throw error
+  }
+}
+
+/** Whether the caller may take the source's event itself. */
+export async function mayTake(rt: Runtime, caller: Caller, source: Source): Promise<boolean> {
+  try {
+    await resolveOffer(rt, caller, source.event!.name, undefined, true)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const retryAt = new Map<string, { at: number; wait: number }>()
+
+/**
+ * Subscribes again what stopped: a server's events turned off and on, signed
+ * in to again, or changed; one that ended by itself later and later, an hour
+ * at most. What may still not be taken is left as it is.
+ */
+export async function resume(
+  rt: Runtime,
+  sources: ReadonlyArray<Source>,
+  now = Date.now(),
+): Promise<void> {
+  for (const source of sources) {
+    if (source.kind !== "event" || !source.enabled) continue
+    const sub = await get(rt, idOf(source))
+    if (!sub || !["blocked", "terminated", "paused"].includes(sub.state)) {
+      if (sub?.state === "active") retryAt.delete(source.id)
+      continue
+    }
+    const held = retryAt.get(source.id)
+    if (held && held.at > now) continue
+    if (!(await permitted(rt, sub.caller, sub.server, sub.name))) continue
+    const wait = Math.min(3600_000, (held?.wait ?? 15_000) * 2)
+    retryAt.set(source.id, { at: now + wait, wait })
+    const generation = await sourceGeneration(rt, sub.server)
+    await rt.db.run(
+      `UPDATE mcp_event_subscriptions SET state='starting',generation=generation+1,due=0,lease_until=0,
+         failures=0,last_error=NULL,cursor=CASE WHEN source_generation IS NOT DISTINCT FROM ? THEN cursor END,
+         source_generation=? WHERE id=? AND state=?`,
+      generation,
+      generation,
+      sub.id,
+      sub.state,
+    )
+    rt.abort(sub.id)
+    rt.poke()
   }
 }
 

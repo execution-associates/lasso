@@ -76,6 +76,7 @@ export async function run(s: System) {
   assert.ok(whole.text.includes("heron") && whole.to === `bot:${bot}`)
 
   // An event of a server, to an agent that was granted nothing.
+  await Bun.write(join(s.home, "steady"), "1")
   await s.tool("set_gateway_server", {
     id: "alerts",
     name: "Alerts",
@@ -99,15 +100,24 @@ export async function run(s: System) {
   )
   assert.ok(seen.includes("incident.created") && seen.includes("untrusted data"))
 
-  // Its events switched off, the push stops and says so.
-  await s.tool("set_mcp_event_server", { id: "alerts", on: false })
-  await s.until(async () => {
-    const { sources } = await s.tool<{ sources: Array<{ id: string; state?: string }> }>(
-      "list_pushes",
-      {},
+  // Its events switched off, the push stops; on again, it goes on by itself.
+  const stands = (state: string, seconds: number) =>
+    s.until(
+      async () => {
+        const { sources } = await s.tool<{ sources: Array<{ id: string; state?: string }> }>(
+          "list_pushes",
+          {},
+        )
+        return sources.find((one) => one.id === incidents.source.id)?.state === state
+      },
+      `the incidents ${state}`,
+      seconds * 1000,
     )
-    return sources.find((one) => one.id === incidents.source.id)?.state?.startsWith("stopped")
-  }, "the incidents stopped")
+  await stands("active", 15)
+  await s.tool("set_mcp_event_server", { id: "alerts", on: false })
+  await stands("stopped: no longer allowed (forbidden)", 15)
+  await s.tool("set_mcp_event_server", { id: "alerts", on: true })
+  await stands("active", 45)
 
   // Once each, and the one that did not meet the conditions only in the log.
   assert.equal((await heard("bot")).filter((one) => one.includes("heron")).length, 1)
@@ -122,6 +132,8 @@ export async function run(s: System) {
     deliveries.map((one) => one.state),
     ["delivered"],
   )
+  const told = (await heard("agent")).filter((one) => one.includes("no more events"))
+  assert.ok(told.length <= 1, "told once that they stopped")
 
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })

@@ -9,6 +9,7 @@
 import type { Db } from "@lasso/chat-server/pg"
 import { createHash } from "node:crypto"
 import type { Caller } from "../gateway/registry.ts"
+import { timeOr } from "../push/match.ts"
 import { cleanData, cleanText, excludedBy, type Mask } from "./clean.ts"
 import {
   changeLogSettings,
@@ -232,7 +233,7 @@ export class EventLog implements LogSink {
          (at,kind,source,external_id,from_who,to_who,thread,title,body,data,state,why,cut)
        VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?)
        ON CONFLICT (source,external_id) WHERE external_id IS NOT NULL DO NOTHING RETURNING id`,
-      entry.at ?? this.now(),
+      timeOr(entry.at, this.now()),
       entry.kind,
       entry.source,
       external,
@@ -302,7 +303,11 @@ export class EventLog implements LogSink {
     if (view.bot === undefined) return { sql: "", params: [] }
     if ((await this.settings()).wholeLogBots.includes(view.bot)) return { sql: "", params: [] }
     const who = `bot:${view.bot}`
-    return { sql: " AND (from_who=? OR to_who=?) AND source<>'chat'", params: [who, who] }
+    // A push several routes took is to each of them.
+    return {
+      sql: " AND (from_who=? OR to_who=? OR (kind='push' AND ?=ANY(string_to_array(to_who,' ')))) AND source<>'chat'",
+      params: [who, who, who],
+    }
   }
 
   /** At most `searchMs`: a search must never keep the connections chat and events need. */

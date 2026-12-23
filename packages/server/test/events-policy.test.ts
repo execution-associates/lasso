@@ -49,8 +49,20 @@ test("event grants are local, exact and cannot outlive a bot token or admin memb
     const set = (value: Record<string, unknown>) =>
       gatewayContext.run(owner, () => runAction(actions[0]!, value))
     // With no word from the owner, whoever may use a server may take its events, never send them out.
-    expect(await permitted(rt, bot, null, name)).toBe(true)
-    expect(await permitted(rt, bot, null, name, true)).toBe(false)
+    const alerts = {
+      ...rt,
+      gateway: {
+        registry: {
+          all: () => [{ id: "alerts", enabled: true }],
+          allowed: () => true,
+        },
+      } as unknown as Gateway,
+    }
+    expect(await permitted(alerts, bot, "alerts", "incident.created")).toBe(true)
+    expect(await permitted(alerts, bot, "alerts", "incident.created", true)).toBe(false)
+    // Lasso's own tell of every agent and job: an agent's, not a bot's unless granted.
+    expect(await permitted(rt, { ...owner, principal: "agent:t1" }, null, name)).toBe(true)
+    expect(await permitted(rt, bot, null, name)).toBe(false)
     await expect(gatewayContext.run(access, () => runAction(actions[0]!, config))).rejects.toThrow()
     await expect(set({ ...config, grants: [{ ...grant, principal: "bot:*" }] })).rejects.toThrow()
     await expect(set({ ...config, callbackOrigin: "https://127.0.0.1" })).rejects.toThrow()
@@ -67,7 +79,7 @@ test("event grants are local, exact and cannot outlive a bot token or admin memb
     const again = botCaller("watch", await tokens.keep("watch"))
     expect(await permitted(rt, again, null, name)).toBe(false)
     await set({ allowedUrls: [], grants: [] })
-    expect(await permitted(rt, again, null, name)).toBe(true)
+    expect(await permitted(alerts, again, "alerts", "incident.created")).toBe(true)
     // An open default is still only for a server the caller may use, and not one switched off.
     expect(await permitted(rt, again, "nowhere", "x")).toBe(false)
     const servers = (id: string, on: boolean) =>

@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import { readable } from "../../push/match.ts"
 import { writeSecret } from "../../secrets.ts"
 import type { EventOccurrence } from "./beta/schema.ts"
 import { hash, nonce, secretKey, type Runtime, type Subscription } from "./model.ts"
@@ -88,7 +89,7 @@ async function toSource(
         at: Date.parse(event.timestamp) || Date.now(),
         from: sub.server ?? "lasso",
         title: sub.name,
-        text: JSON.stringify(event.data, null, 2),
+        text: readable(event.data),
         data: event.data,
       })
   }
@@ -130,7 +131,7 @@ async function enqueue(rt: Journal, sub: Subscription, events: EventOccurrence[]
               ? `bot:${target.name}`
               : `webhook:${new URL(target.url).host}`,
         title: sub.name,
-        text: JSON.stringify(event.data, null, 2),
+        text: readable(event.data),
         data: { eventId: event.eventId, event: event.data },
       })
   // One round trip for the batch. Choose the first occurrence of each ID in
@@ -163,13 +164,19 @@ async function notice(
   const { db } = rt
   const { id } = sub
   if (sub.target.kind === "source") {
+    // Told once until an event comes again: it is tried again by itself, and may end each time.
+    const { n } = (await db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM mcp_event_receipts WHERE subscription=? AND kind='event'",
+      id,
+    ))!
     await rt.push?.(sub.target.id, {
+      ...(kind === "terminated" ? { id: `ended:${n}` } : {}),
       title: `${sub.name}: ${kind === "gap" ? "some events may be missing" : "no more events"}`,
       from: sub.server ?? "lasso",
       text:
         kind === "gap"
           ? "Delivery was interrupted. Read the source again if every event matters."
-          : `The subscription ended${sub.last_error ? ` (${sub.last_error})` : ""}. list_pushes shows how it stands.`,
+          : `The subscription stopped${sub.last_error ? ` (${sub.last_error})` : ""}. Lasso subscribes again once it may; list_pushes shows how it stands.`,
     })
     return
   }

@@ -153,7 +153,13 @@ function granted(
     return !webhook && caller.user === owner.user
   }
   // Whoever may use a server may take its events; sending them to an address outside is granted.
-  if (!webhook && openTo(p, caller.principal)) return true
+  // Lasso's own tell of every agent and job, which a bot is otherwise not shown: granted by name.
+  if (
+    !webhook &&
+    openTo(p, caller.principal) &&
+    !(server === null && caller.principal.startsWith("bot:"))
+  )
+    return true
   const event = aggregate(server, name)
   return p.grants.some(
     (g) => g.principal === caller.principal && g.name === event && (!webhook || g.webhook),

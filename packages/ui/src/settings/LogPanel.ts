@@ -31,7 +31,8 @@ export const LogPanelMessage = UiSchema.TaggedEnum({
   Loaded: {
     settings: LogSettings,
     servers: Schema.Array(Server),
-    eventsOff: Schema.Array(Schema.String),
+    /** Null when it could not be read: then nothing is said of it. */
+    eventsOff: Schema.NullOr(Schema.Array(Schema.String)),
   },
   SetEvents: { server: Schema.String, on: Schema.Boolean },
   SavedEvents: { off: Schema.Array(Schema.String) },
@@ -60,7 +61,7 @@ export const LoadLogSettings = Command.make("settings/LoadLogSettings", {}, () =
     if (!settings.ok) return M.Failed({ reason: settings.reason })
     return M.Loaded({
       settings: settings.value,
-      eventsOff: events.ok ? events.value.off : [],
+      eventsOff: events.ok ? events.value.off : null,
       servers: servers.ok ? servers.value.servers.map(({ id, name }) => ({ id, name })) : [],
     })
   }),
@@ -157,7 +158,7 @@ export const LogPanel = Html.component({
   model: Schema.Struct({
     settings: Schema.NullOr(LogSettings),
     servers: Schema.Array(Server),
-    eventsOff: Schema.Array(Schema.String),
+    eventsOff: Schema.NullOr(Schema.Array(Schema.String)),
     error: Schema.NullOr(Schema.String),
     tools: Schema.String,
     draft: Draft,
@@ -171,7 +172,7 @@ export const LogPanel = Html.component({
     $.set({
       settings: null,
       servers: [],
-      eventsOff: [],
+      eventsOff: null,
       error: null,
       tools: "",
       draft: emptyDraft,
@@ -354,17 +355,18 @@ export const LogPanel = Html.component({
                   h.span
                     .class("min-w-0 flex-1 truncate-1 text-13 text-ink")
                     .children(server.name || server.id),
-                  h.span.class("inline-flex items-center gap-2 text-12 text-muted").children(
-                    "Events",
-                    SwitchBare(h, {
-                      on: !model.eventsOff.includes(server.id),
-                      label: `Events of ${server.name || server.id}`,
-                      message: M.SetEvents({
-                        server: server.id,
-                        on: model.eventsOff.includes(server.id),
+                  model.eventsOff !== null &&
+                    h.span.class("inline-flex items-center gap-2 text-12 text-muted").children(
+                      "Events",
+                      SwitchBare(h, {
+                        on: !model.eventsOff.includes(server.id),
+                        label: `Events of ${server.name || server.id}`,
+                        message: M.SetEvents({
+                          server: server.id,
+                          on: model.eventsOff.includes(server.id),
+                        }),
                       }),
-                    }),
-                  ),
+                    ),
                   settings.servers[server.id] !== undefined &&
                     Button(h, { kind: "quiet", label: "Use the default" }).on(
                       "click",

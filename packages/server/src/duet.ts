@@ -123,7 +123,8 @@ const attr = (value: string) =>
 /** The message as the coordinator receives a peer's: one cross-session envelope. */
 export function envelope(from: string, name: string, body: string): string {
   // A body cannot close the envelope early.
-  const safe = body.replace(/<\/cross-session-message>/gi, "</cross-session-message\u200b>")
+  // However it is spelled, nor open another.
+  const safe = body.replace(/<(?=\s*\/?\s*cross-session-message)/gi, "<\u200b")
   return `<cross-session-message from="${attr(from)}" from-name="${attr(name)}" from-mode="prompting">\n${safe}\n</cross-session-message>`
 }
 

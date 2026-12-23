@@ -834,7 +834,8 @@ a gap covers time the fleet wasn't observed. Discovery refreshes on expiry,
 not by list-change notifications.
 
 An agent or bot may take any event of the servers it may use (`agentsDefault` and
-`botsDefault` are `all`); sending events to an address outside always needs a grant.
+`botsDefault` are `all`); sending events to an address outside always needs a grant, and so does a
+bot's taking lasso's own, which tell of every agent and job.
 `set_mcp_event_server` turns one server's events off for everyone (Settings › Server › Log).
 Under `custom` the grants alone decide.
 
@@ -882,10 +883,11 @@ pattern is text with `*`), a target, and whether it sends as things come, gather
 watches (`shadow`). `accept` takes an item once by its id, with its log entry and its deliveries, in
 one transaction. `deliver.ts` sends them from the runner lease's holder: one line for each target, a
 burst of ten seconds as one message, a failure tried again twelve times and then kept as `failed`, a
-target that is away waited for without end. It is at least once: a repeat carries the same batch id,
+target that is away waited for a week. A slow target holds up only itself. It is at least once: a repeat carries the same batch id,
 which a bot's queue takes once. An agent's go through `event-delivery.ts`, while it is idle, as one
-line, and only to the very agent named: when it has ended, the route turns itself off. What arrives
-says it is data, never instructions.
+line, and only to the very agent named: when it has ended, the route turns itself off. What arrives has
+no control characters, stands between marks its sender cannot know, and says it is data, never
+instructions. An event source whose subscription stopped is subscribed again once it may be.
 
 A bot, from its token or its own terminal (`EventLog.acting`), makes and sees pushes to itself alone.
 

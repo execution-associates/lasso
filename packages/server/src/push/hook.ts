@@ -9,6 +9,7 @@ import {
   verifyGithub,
   verifyStandard,
 } from "../jobs/hook.ts"
+import { readable } from "./match.ts"
 import type { PushItem } from "./model.ts"
 import type { PushStore } from "./store.ts"
 
@@ -50,7 +51,7 @@ export function itemOf(bytes: Uint8Array, headers: Headers, id: string | undefin
   return {
     ...(id === undefined ? {} : { id }),
     ...(title === undefined ? {} : { title: title.slice(0, 200) }),
-    text: structured ? JSON.stringify(data, null, 2) : raw,
+    text: structured ? readable(data) : raw,
     ...(structured ? { data } : {}),
     headers,
   }
@@ -59,7 +60,13 @@ export function itemOf(bytes: Uint8Array, headers: Headers, id: string | undefin
 export async function servePushHook(
   request: Request,
   id: string,
-  deps: { store: PushStore; limiter: HookLimiter; taken?: () => void },
+  deps: {
+    store: PushStore
+    limiter: HookLimiter
+    /** Counts every request a signed webhook gets before its body is read. */
+    door?: HookLimiter
+    taken?: () => void
+  },
 ): Promise<Response> {
   if (request.method !== "POST") return refuse(405, "POST only")
   const source = await deps.store.source(id)
@@ -79,6 +86,10 @@ export async function servePushHook(
     const key = /^bearer\s+(\S+)$/i.exec(given)?.[1] ?? ""
     if (!(await deps.store.opens(id, key)))
       return unproven("authorization: Bearer <key> is needed, with this webhook's key")
+  }
+  if (auth !== "bearer") {
+    const wait = deps.door?.take(id) ?? 0
+    if (wait > 0) return refuse(429, "too many requests", { "retry-after": String(wait) })
   }
   const bytes = await readCapped(request)
   if (bytes === "too big") return refuse(413, `a body is at most ${hookBodyCap} bytes`)

@@ -26,6 +26,8 @@ export interface PushDeps {
   /** Brings an event source's subscription up, or tells why it cannot be. */
   readonly watch: (source: Source, caller: Caller) => Promise<void>
   readonly unwatch: (source: Source) => Promise<void>
+  /** Whether the caller may take that source's event itself. */
+  readonly mayTake: (source: Source, caller: Caller) => Promise<boolean>
   /** An event source's subscription as it stands: `active`, or what is wrong with it. */
   readonly watching: (source: Source) => Promise<string>
   /** Runs a request through the webhook as a sender's would. */
@@ -265,6 +267,11 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           const made = await fields(name, route)
           if (from.source !== undefined) {
             const source = await sourceFor(from.source)
+            // A bot's own pushes go to that bot alone, so what it may change is only its own.
+            if (source.owner !== (asking() ?? "you"))
+              throw new ActionError(`${source.name} is ${source.owner}'s own; make another`, 403)
+            if (source.kind === "event" && !(await deps.mayTake(source, acting())))
+              throw new ActionError(`${source.event!.name} is not for this caller`, 403)
             await store.saveRoute(source.id, made)
             return { source: await sourceView(source) }
           }

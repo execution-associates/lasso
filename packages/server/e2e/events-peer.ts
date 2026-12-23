@@ -61,7 +61,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       data: { detail: "push" },
       cursor: "end",
     })
-    send("terminated", { error: { code: -32024, message: "Ended" } })
+    // A server that stays: the stream ends only when lasso ends it.
+    if (!existsSync(join(dir, "steady")))
+      send("terminated", { error: { code: -32024, message: "Ended" } })
   } else if (method === "events/subscribe") {
     const { url, secret } = params.delivery
     const challenge = crypto.randomUUID()

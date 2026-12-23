@@ -76,6 +76,8 @@ export const PushesMessage = UiSchema.TaggedEnum({
   Loaded: { sources: Schema.Array(Source) },
   LoadedEvents: { events: Schema.Array(Schema.String) },
   Failed: { reason: Schema.String },
+  /** The list could not be read again; what is shown stays. */
+  FailedLoad: { reason: Schema.String },
   ToggledForm: {},
   Edited: { field: Field, value: Schema.String },
   Submitted: {},
@@ -141,7 +143,7 @@ export function inputOf(draft: Draft): { input: unknown } | { wrong: string } {
 export const LoadPushes = Command.make("push/LoadPushes", {}, () =>
   Effect.promise(async () => {
     const got = await listPushes()
-    return got.ok ? M.Loaded({ sources: got.value.sources }) : M.Failed({ reason: got.reason })
+    return got.ok ? M.Loaded({ sources: got.value.sources }) : M.FailedLoad({ reason: got.reason })
   }),
 )
 export const LoadEvents = Command.make("push/LoadEvents", {}, () =>
@@ -242,6 +244,7 @@ export const Pushes = Html.component({
     sources: Schema.NullOr(Schema.Array(Source)),
     events: Schema.NullOr(Schema.Array(Schema.String)),
     error: Schema.NullOr(Schema.String),
+    unread: Schema.NullOr(Schema.String),
     adding: Schema.Boolean,
     saving: Schema.Boolean,
     draft: Draft,
@@ -258,6 +261,7 @@ export const Pushes = Html.component({
       sources: null,
       events: null,
       error: null,
+      unread: null,
       adding: false,
       saving: false,
       draft: emptyDraft($.props.only ?? ""),
@@ -271,7 +275,8 @@ export const Pushes = Html.component({
       const next = $.run(LoadPushes.make())
       return $.model.open === null ? next : next.run(LoadDeliveries.make({ route: $.model.open }))
     },
-    Loaded: ($, { sources }) => $.evolve({ sources }),
+    Loaded: ($, { sources }) => $.evolve({ sources, unread: null }),
+    FailedLoad: ($, { reason }) => $.evolve({ unread: reason }),
     LoadedEvents: ($, { events }) => $.evolve({ events }),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
     ToggledForm: ($) => {
@@ -628,9 +633,10 @@ export const Pushes = Html.component({
             ),
         ),
       model.error !== null && Problem(h, model.error),
+      model.unread !== null && Problem(h, model.unread),
       model.adding && form(),
       model.sources === null &&
-        model.error === null &&
+        model.unread === null &&
         Skeleton(h, { label: "Loading the pushes…", rows: 3 }),
       model.sources !== null &&
         shown.length === 0 &&

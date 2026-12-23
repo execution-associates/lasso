@@ -6,7 +6,7 @@ import type { Db } from "@lasso/chat-server/pg"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { passes } from "./match.ts"
+import { oneLine, passes, plain, timeOr } from "./match.ts"
 import type {
   Condition,
   Delivery,
@@ -42,6 +42,11 @@ const secretName = (id: string) => `push-source:${id}`
 const seenMs = 30 * 86_400_000
 /** How long a settled delivery is listed. */
 const settledMs = 30 * 86_400_000
+/** How long an item waits for a target that is away, and how many wait on one route. */
+const waitMs = 7 * 86_400_000
+const waitMost = 5000
+/** What a delivery keeps of an item: more than is ever sent. The log has it whole. */
+const payloadCap = 20_000
 /** Items of one burst go together: the first waits this long for the rest. */
 export const burstMs = 10_000
 
@@ -85,6 +90,8 @@ export class PushStore {
     private readonly log: Pick<EventLog, "record">,
     private readonly sealer: Sealing,
     private readonly now: () => number = Date.now,
+    /** Whether that terminal is the target's own: its status would only wake it again. */
+    private readonly own: (target: PushTarget, address: string) => boolean = () => false,
   ) {}
 
   // ---- sources -----------------------------------------------------------------
@@ -200,12 +207,39 @@ export class PushStore {
     return row && routeOf(row)
   }
 
-  async saveRoute(source: string, fields: RouteFields, id = newId("rte")): Promise<Route> {
+  /**
+   * A route, new or changed. What already waits on it goes on by the route as
+   * it now is: nothing is left waiting for what is no longer there.
+   */
+  saveRoute(source: string, fields: RouteFields, id = newId("rte")): Promise<Route> {
+    return this.db.tx(async () => {
+      const route = await this.writeRoute(source, fields, id)
+      const ended = route.target === null ? "logged" : route.mode === "shadow" ? "shadow" : null
+      if (ended !== null)
+        await this.db.run(
+          "UPDATE push_deliveries SET state=?,payload=NULL,settled=? WHERE route=? AND state IN ('waiting','digest')",
+          ended,
+          this.now(),
+          id,
+        )
+      else if (route.digest === null)
+        await this.db.run(
+          "UPDATE push_deliveries SET state='waiting',due=? WHERE route=? AND state='digest'",
+          this.now(),
+          id,
+        )
+      return route
+    })
+  }
+
+  private async writeRoute(source: string, fields: RouteFields, id: string): Promise<Route> {
     const row = await this.db.get<Parameters<typeof routeOf>[0]>(
       `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,mode,content,enabled,created)
          VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?,?,?,?)
        ON CONFLICT (id) DO UPDATE SET name=excluded.name,target=excluded.target,filter=excluded.filter,
-         outcome=excluded.outcome,digest=excluded.digest,mode=excluded.mode,content=excluded.content,
+         outcome=excluded.outcome,
+         slot=CASE WHEN push_routes.digest IS DISTINCT FROM excluded.digest THEN NULL ELSE push_routes.slot END,
+         digest=excluded.digest,mode=excluded.mode,content=excluded.content,
          enabled=excluded.enabled,problem=NULL
        RETURNING *`,
       id,
@@ -246,8 +280,15 @@ export class PushStore {
    * Takes an item: into the log, and onto every route of its source whose
    * conditions it meets. The same id again changes nothing.
    */
-  accept(source: Source, item: PushItem): Promise<{ entry: number | null; duplicate: boolean }> {
+  accept(source: Source, given: PushItem): Promise<{ entry: number | null; duplicate: boolean }> {
     const now = this.now()
+    // A sender's names and times are its own: made ones here before anything reads them.
+    const item: PushItem = {
+      ...given,
+      at: timeOr(given.at, now),
+      from: given.from === undefined ? undefined : oneLine(given.from),
+      title: given.title === undefined ? undefined : oneLine(given.title),
+    }
     const id = item.id ?? newId("itm")
     return this.db.tx(async () => {
       const { changes } = await this.db.run(
@@ -265,9 +306,11 @@ export class PushStore {
         return { entry: had?.entry ?? null, duplicate: true }
       }
       const routes = (await this.routes(source.id)).filter(
-        (one) => one.enabled && passes(item, one.filter),
+        (one) => one.enabled && passes(item, one.filter) && !this.wakesItself(source, one, item),
       )
-      const to = routes.map((one) => whoOfTarget(one.target)).filter((one) => one !== undefined)
+      const to = new Set(
+        routes.map((one) => whoOfTarget(one.target)).filter((one) => one !== undefined),
+      )
       const headers = item.headers && keptHeaders(item.headers)
       const entry =
         (await this.log.record({
@@ -276,7 +319,7 @@ export class PushStore {
           source: `push:${source.name}`,
           externalId: `${source.id}:${id}`,
           from: item.from ?? source.name,
-          to: to.join(" ") || source.owner,
+          to: [...to].join(" ") || source.owner,
           title: item.title,
           text: item.text,
           data: {
@@ -291,17 +334,34 @@ export class PushStore {
         source.id,
         id,
       )
-      await this.db.run("UPDATE push_sources SET last=? WHERE id=?", now, source.id)
+      // Now and then: a burst of webhooks would only queue up for this one row.
+      await this.db.run(
+        "UPDATE push_sources SET last=? WHERE id=? AND (last IS NULL OR last<?)",
+        now,
+        source.id,
+        now - 5000,
+      )
       const payload: Payload = {
         at: item.at ?? now,
         source: source.name,
         ...(item.from === undefined ? {} : { from: item.from }),
         ...(item.title === undefined ? {} : { title: item.title }),
-        text: item.text.replaceAll("\0", ""),
+        text: plain(item.text.slice(0, payloadCap)),
       }
       for (const route of routes) await this.enqueue(route, entry, payload, now)
       return { entry, duplicate: false }
     })
+  }
+
+  /** An agent's status sent to that agent would wake it, which is a status again. */
+  private wakesItself(source: Source, { target }: Route, { data }: PushItem): boolean {
+    const address = (data as { address?: unknown } | null | undefined)?.address
+    return (
+      source.event?.name === "lasso.agent.status" &&
+      target !== null &&
+      typeof address === "string" &&
+      this.own(target, address)
+    )
   }
 
   private async enqueue(
@@ -373,6 +433,18 @@ export class PushStore {
     await this.db.run(
       "UPDATE push_deliveries SET payload=NULL WHERE state='delivered' AND payload IS NOT NULL AND settled<?",
       this.now() - 600_000,
+    )
+    await this.db.run(
+      "UPDATE push_deliveries SET state='failed',error='it could not be delivered in seven days',settled=? WHERE state='waiting' AND created<?",
+      this.now(),
+      this.now() - waitMs,
+    )
+    await this.db.run(
+      `UPDATE push_deliveries SET state='failed',payload=NULL,settled=?,error='too many were waiting'
+         WHERE id IN (SELECT id FROM (SELECT id,row_number() OVER (PARTITION BY route ORDER BY id DESC) AS n
+           FROM push_deliveries WHERE state IN ('waiting','digest')) w WHERE n>?)`,
+      this.now(),
+      waitMost,
     )
     await this.db.run("DELETE FROM push_seen WHERE at<?", this.now() - seenMs)
     await this.db.run("DELETE FROM push_deliveries WHERE settled<?", this.now() - settledMs)

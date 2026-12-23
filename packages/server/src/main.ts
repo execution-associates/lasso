@@ -123,9 +123,10 @@ import { logActions } from "./log/actions.ts"
 import { pushActions } from "./push/actions.ts"
 import { Away, PushDelivery } from "./push/deliver.ts"
 import { pushHookPath, servePushHook } from "./push/hook.ts"
+import { readable } from "./push/match.ts"
 import type { PushItem } from "./push/model.ts"
 import { PushError, PushStore } from "./push/store.ts"
-import { unwatch, watch, watching } from "./push/watch.ts"
+import { mayTake, resume, unwatch, watch, watching } from "./push/watch.ts"
 import { EventLog } from "./log/log.ts"
 import { logSends } from "./log/messages.ts"
 import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
@@ -813,10 +814,25 @@ const claudeUpdates = new ClaudeUpdates({
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
 const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
 // What is pushed in, and where it goes (push/).
-const pushStore = new PushStore(store, eventLog, new Sealer(join(stateDir(), "alert-secrets.key")))
+const pushStore = new PushStore(
+  store,
+  eventLog,
+  new Sealer(join(stateDir(), "alert-secrets.key")),
+  Date.now,
+  (target, address) => {
+    if (target.kind === "agent") return target.address === address
+    const labels = fleet.snapshot().terminals.find((one) => one.address === address)?.labels
+    return (
+      target.kind === "bot" &&
+      labels?.["lasso.kind"] === "bot" &&
+      labels["lasso.bot"] === target.name
+    )
+  },
+)
 const pushLimiter = new HookLimiter()
+const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
 const pushHook = (request: Request, id: string) =>
-  servePushHook(request, id, { store: pushStore, limiter: pushLimiter })
+  servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
 const pushTo = async (name: string, item: PushItem) => {
   const source = await pushStore.source(name)
   if (!source?.enabled) throw new PushError(`there is no push source ${name} (create_push)`, 404)
@@ -888,7 +904,7 @@ const hookDeps: HookDeps = {
       from: "webhook",
       to: `job:${(await jobStore.get(trigger.job_id))?.name ?? trigger.job_id}`,
       thread: run_id,
-      text: typeof input === "string" ? input : JSON.stringify(input, null, 2),
+      text: typeof input === "string" ? input : readable(input),
     }),
 }
 // Bots' jobs are jobs here that fire a bot (jobs/bot-target.ts): the bots'
@@ -1184,6 +1200,15 @@ fleet.watch((current) => {
   }
   humanInput.prune(live)
 })
+// An event source whose subscription stopped is subscribed again once it may be.
+if (runsLoops)
+  setInterval(() => {
+    if (!eventRuntime.held()) return
+    void pushStore
+      .sources()
+      .then((all) => resume(eventRuntime, all))
+      .catch((error: unknown) => console.log(`push: events not resumed: ${error}`))
+  }, 5000).unref()
 const toDuet = duet({})
 const pushDelivery = new PushDelivery(
   pushStore,
@@ -1628,6 +1653,7 @@ const everyAction: ReadonlyArray<LassoAction> = [
     },
     acting: (caller) => eventLog.acting(caller),
     watch: (source, caller) => watch(eventRuntime, caller, source),
+    mayTake: (source, caller) => mayTake(eventRuntime, caller, source),
     unwatch: (source) => unwatch(eventRuntime, source),
     watching: (source) => watching(eventRuntime, source),
     hook: pushHook,
