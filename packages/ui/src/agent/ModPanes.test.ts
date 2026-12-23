@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { drawPanes, drawPrompt } from "./ModPanes.ts"
+import { drawPanes, drawPrompt, swapPicture } from "./ModPanes.ts"
 
 // The tree a real session's demo mod drew, as the lasso mod saw it through `await next(e)`.
 const demo = {
@@ -50,7 +50,7 @@ describe("mod panes in the Chat", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
     const image = (source: unknown) => ({
       type: "Image",
-      props: { source, columns: 8, rows: 4, alt: "Pebble" },
+      props: { key: "clip", source, columns: 8, rows: 4, alt: "Pebble" },
     })
     const pet = (source: unknown) => ({
       type: "Box",
@@ -82,6 +82,15 @@ describe("mod panes in the Chat", () => {
     expect(picture?.alt).toBe("Pebble")
     expect(picture?.style.width).toBe("64px")
     expect(node.querySelector(".absolute")?.textContent).toBe("Tests pass.")
+    // An animation's next picture lands in the same image; another mod's does not.
+    const frame = { plugin: "pet", requestId: "prompt:BesidePrompt", key: "clip" }
+    const next = "iVBORw0KGgoAAAA="
+    swapPicture(node, { ...frame, plugin: "other", png: next })
+    swapPicture(node, { ...frame, png: "https://example.com/a.png" })
+    expect(picture?.src).toBe(`data:image/png;base64,${png}`)
+    swapPicture(node, { ...frame, png: next })
+    expect(node.querySelector("img")).toBe(picture)
+    expect(picture?.src).toBe(`data:image/png;base64,${next}`)
     // A file's name, or bytes that are no PNG, stay words.
     for (const source of [{ file: "/etc/passwd" }, { png: "https://example.com/a.png" }]) {
       draw(source)

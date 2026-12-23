@@ -15,6 +15,28 @@ export interface ModPane {
   readonly at: number
 }
 
+/** A keyed picture's next source, in the drawing `plugin` and `requestId` name. */
+export interface ModFrame {
+  readonly plugin: string
+  readonly requestId: string
+  readonly key: string
+  readonly png: string
+}
+
+export interface ModCommand {
+  readonly name: string
+  readonly description: string
+  readonly source: string
+}
+
+export type ModNews =
+  | { readonly type: "panes"; readonly panes: ReadonlyArray<ModPane> }
+  | ({ readonly type: "frame" } & ModFrame)
+  | { readonly type: "commands"; readonly commands: ReadonlyArray<ModCommand> }
+
+const MAX_COMMANDS = 1000
+const MAX_SESSIONS = 200
+const PNG = /^iVBORw0KGgo[\w+/]+=*$/
 const MAX_BODY = 300 * 1024
 const MAX_PER_SESSION = 20
 const STALE_MS = 24 * 60 * 60 * 1000
@@ -24,9 +46,8 @@ export class ModPaneError extends Error {}
 
 export class ModPanes {
   private readonly sessions = new Map<string, Map<string, ModPane>>()
-  /** When each session's panes last changed, never the same twice: what a poll names to be told nothing new. */
-  private readonly changed = new Map<string, number>()
-  private last = 0
+  private readonly offered = new Map<string, ReadonlyArray<ModCommand>>()
+  private readonly watchers = new Map<string, Set<(news: ModNews) => void>>()
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -69,12 +90,62 @@ export class ModPanes {
       }
     }
     this.keep(input.session, panes)
+    this.tell(input.session, { type: "panes", panes: this.of(input.session) })
   }
 
-  /** The session's revision: 0 while it has no panes. */
-  revision(session: string): number {
-    this.sweep()
-    return this.changed.get(session) ?? 0
+  /** The next picture of an image already drawn: passed on to who is looking, never kept. */
+  frame(session: string, frame: ModFrame): void {
+    if (!PNG.test(frame.png) || frame.png.length > MAX_BODY)
+      throw new ModPaneError("a frame is a PNG's bytes")
+    this.tell(session, { type: "frame", ...frame })
+  }
+
+  /** The slash commands a session takes, as its own menu lists them. */
+  setCommands(session: string, commands: ReadonlyArray<ModCommand>): void {
+    if (!word.test(session)) throw new ModPaneError("session is not a name lasso keeps")
+    // The latest told goes last, so the cap drops who has been quiet longest.
+    this.offered.delete(session)
+    this.offered.set(
+      session,
+      commands.slice(0, MAX_COMMANDS).map(({ name, description, source }) => ({
+        name: name.slice(0, 200),
+        description: description.slice(0, 200),
+        source,
+      })),
+    )
+    while (this.offered.size > MAX_SESSIONS) {
+      const oldest = this.offered.keys().next().value
+      if (oldest === undefined) break
+      this.offered.delete(oldest)
+    }
+    this.tell(session, { type: "commands", commands: this.offered.get(session) ?? [] })
+  }
+
+  commandsOf(session: string): ReadonlyArray<ModCommand> {
+    return this.offered.get(session) ?? []
+  }
+
+  /** Follows a session: what it has now, then each change. Answers how to stop. */
+  watch(session: string, listener: (news: ModNews) => void): () => void {
+    const listeners = this.watchers.get(session) ?? new Set()
+    listeners.add(listener)
+    this.watchers.set(session, listeners)
+    listener({ type: "panes", panes: this.of(session) })
+    listener({ type: "commands", commands: this.commandsOf(session) })
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size === 0 && this.watchers.get(session) === listeners)
+        this.watchers.delete(session)
+    }
+  }
+
+  /** Whether anyone looks at the session: the mod sends an animation's frames only then. */
+  watched(session: string): boolean {
+    return this.watchers.has(session)
+  }
+
+  private tell(session: string, news: ModNews): void {
+    for (const listener of this.watchers.get(session) ?? []) listener(news)
   }
 
   /** A session's open panes, the most recently drawn first. */
@@ -84,14 +155,8 @@ export class ModPanes {
   }
 
   private keep(session: string, panes: Map<string, ModPane>): void {
-    if (panes.size === 0) {
-      this.sessions.delete(session)
-      this.changed.delete(session)
-      return
-    }
-    this.last = Math.max(this.now(), this.last + 1)
-    this.sessions.set(session, panes)
-    this.changed.set(session, this.last)
+    if (panes.size === 0) this.sessions.delete(session)
+    else this.sessions.set(session, panes)
   }
 
   private sweep(): void {

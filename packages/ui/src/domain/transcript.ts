@@ -50,6 +50,8 @@ export const ChatEvent = Schema.Struct({
     "note",
   ]),
   text: Schema.optionalKey(Schema.String),
+  /** A note that is a command the session ran itself, or its answer: no part of the model's work. */
+  command: Schema.optionalKey(Schema.Boolean),
   seconds: Schema.optionalKey(Schema.Number),
   /** A tool's name (Read, Bash, Edit, Write, Grep, TodoWrite) and what it acted on. */
   name: Schema.optionalKey(Schema.String),
@@ -228,6 +230,22 @@ const commandNote = (text: string): string | undefined => {
   return output !== undefined ? firstLine(output) || undefined : undefined
 }
 
+const MAX_ANSWER = 8000
+
+/**
+ * A command the session ran itself, and what it answered the person alone: a
+ * plugin's (`/buddies list`) is a system record, whole, since no turn repeats it.
+ */
+const localCommand = (record: Record<string, unknown>): string | undefined => {
+  if (record.type !== "system" || record.subtype !== "local_command") return undefined
+  const content = str(record.content) ?? ""
+  const output = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(content)?.[1]
+  if (output === undefined) return commandNote(content)
+  // oxlint-disable-next-line no-control-regex
+  const plain = output.replace(/\x1b\[[0-9;]*m/g, "").trimEnd()
+  return plain.trim() === "" ? undefined : plain.slice(0, MAX_ANSWER)
+}
+
 const taskTag = (text: string, name: string) =>
   new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? ""
 
@@ -374,6 +392,11 @@ export const chatOfRecords = (
           midTurn: true,
           ...(pasted.length > 0 ? { images: pasted } : {}),
         })
+      continue
+    }
+    const ran = localCommand(record)
+    if (ran !== undefined) {
+      push({ kind: "note", text: ran, command: true })
       continue
     }
     if (record.type === "user" && message) {

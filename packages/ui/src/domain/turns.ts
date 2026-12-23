@@ -48,7 +48,9 @@ export const turnsOf = (events: ReadonlyArray<ChatEvent>, cut = false): Readonly
     const head = segment[0]!
     const prompt =
       head.event.kind === "user" || (head.event.kind === "note" && !cut) ? head.event : undefined
-    const opened = prompt ? segment.slice(1) : segment
+    // A command the person ran, and its answer, fold with no work: they stand after the reply.
+    const ran = (prompt ? segment.slice(1) : segment).filter(({ event }) => event.command)
+    const opened = (prompt ? segment.slice(1) : segment).filter(({ event }) => !event.command)
     // A mid-turn message's reply: the text before the turn's first piece of work.
     let leading = 0
     if (prompt?.midTurn === true)
@@ -61,7 +63,7 @@ export const turnsOf = (events: ReadonlyArray<ChatEvent>, cut = false): Readonly
     let end = rest.length
     while (end > 0 && afterKinds.has(rest[end - 1]!.event.kind)) end -= 1
     const body = rest.slice(0, end)
-    const after = rest.slice(end)
+    const after = [...rest.slice(end), ...ran]
     // The answer: the text after the last piece of work, and any text before
     // it that is output rather than narration. A reply often writes what was
     // asked for, then calls a tool (an ask, a publish) and closes on one line:

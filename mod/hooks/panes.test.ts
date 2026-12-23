@@ -1,5 +1,6 @@
 import { expect, test } from "claude-code/testing"
 import {
+  blitFrame,
   MAX_TREE,
   paneBody,
   paneKey,
@@ -68,4 +69,18 @@ test("what another mod draws at the prompt is mirrored; lasso's row and Claude C
   expect(JSON.parse(takePane(queue, paneKey(passed), "s1") ?? "{}").slot).toBe("prompt")
   queuePane(queue, passed)
   expect(JSON.parse(takePane(queue, paneKey(passed), "s1") ?? "{}").tree).toBeNull()
+})
+
+test("a picture a mod swaps in goes to where its drawing is mirrored; cells and names do not", () => {
+  const drawn = new Map([["pet\u0000site-1", "prompt:BesidePrompt"]])
+  const blit = { requestId: "site-1", key: "clip", source: { png: "iVBORw0KGgo=" } }
+  expect(blitFrame(drawn, "pet", blit)).toEqual({
+    plugin: "pet",
+    requestId: "prompt:BesidePrompt",
+    key: "clip",
+    png: "iVBORw0KGgo=",
+  })
+  expect(blitFrame(drawn, "other", blit)).toBeNull()
+  expect(blitFrame(drawn, "pet", { ...blit, source: { shm: "/a", format: "rgb" } })).toBeNull()
+  expect(blitFrame(drawn, "pet", { requestId: "site-1", key: "clip", cells: "AA" })).toBeNull()
 })

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { modFeed, type ModFeedData } from "../src/mod-feed.ts"
 import { ModPaneError, ModPanes } from "../src/mod-panes.ts"
 
 const tree = { type: "Box", props: {}, children: [{ type: "Text", props: {}, children: ["hi"] }] }
@@ -31,15 +32,40 @@ test("names are checked, trees are capped, and a session holds at most 20 panes"
   expect(store.of("s")).toHaveLength(20)
 })
 
-test("a session's revision moves with every change, and is 0 once nothing is drawn", () => {
-  const store = new ModPanes(() => 1000)
+test("who watches a session is told its drawings, frames and commands, and a change of session", async () => {
+  const store = new ModPanes()
+  const png = "iVBORw0KGgoAAAA="
   const pane = { session: "s", plugin: "pet", requestId: "prompt:BesidePrompt", title: "pet" }
-  expect(store.revision("s")).toBe(0)
+  const frame = { plugin: "pet", requestId: "prompt:BesidePrompt", key: "clip", png }
+  let session = "s"
+  const sent: Array<any> = []
+  const ws = {
+    data: { modsOf: "t1" } as ModFeedData,
+    readyState: 1,
+    send: (text: string) => sent.push(JSON.parse(text)),
+    getBufferedAmount: () => 0,
+  }
+  const feed = modFeed(store, async () => ({ id: session }))
+  expect(store.watched("s")).toBe(false)
+  feed.open(ws)
+  await Bun.sleep(5)
+  expect(store.watched("s")).toBe(true)
+  expect(sent.splice(0).map((news) => news.type)).toEqual(["panes", "commands"])
   store.put({ ...pane, slot: "prompt", tree })
-  const first = store.revision("s")
-  expect(store.of("s")[0]?.slot).toBe("prompt")
-  store.put({ ...pane, slot: "prompt", tree: { ...tree, props: { gap: 1 } } })
-  expect(store.revision("s")).toBeGreaterThan(first)
-  store.put({ ...pane, tree: null })
-  expect(store.revision("s")).toBe(0)
+  store.frame("s", frame)
+  store.frame("other", frame)
+  store.setCommands("s", [{ name: "pet", description: "Pick a pet", source: "plugin" }])
+  expect(sent[0].panes[0].slot).toBe("prompt")
+  expect(sent[1]).toEqual({ type: "frame", ...frame })
+  expect(sent[2].commands[0].name).toBe("pet")
+  expect(sent).toHaveLength(3)
+  expect(() => store.frame("s", { ...frame, png: "https://example.com/a.png" })).toThrow(
+    ModPaneError,
+  )
+  // /clear gives the terminal another session: the one left is watched no more.
+  session = "s2"
+  await Bun.sleep(2100)
+  expect([store.watched("s"), store.watched("s2")]).toEqual([false, true])
+  feed.close(ws)
+  expect(store.watched("s2")).toBe(false)
 })

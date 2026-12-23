@@ -501,6 +501,35 @@ export const slashCommands: ReadonlyArray<{ readonly name: string; readonly what
   { name: "/review", what: "Review the changes on this branch" },
 ]
 
+/** What the composer offers: the session's own commands, plugins' first; the few every session has until it says. */
+export const commandsOffered = (
+  model: AppModel,
+  address: string,
+): ReadonlyArray<{ readonly name: string; readonly what: string }> => {
+  const own = model.sessionCommands[address] ?? []
+  if (own.length === 0) return slashCommands
+  const usual = new Set(slashCommands.map((command) => command.name))
+  const rest = own
+    .map((command) => ({ ...command, name: `/${command.name}` }))
+    .filter((command) => !usual.has(command.name))
+    .toSorted(
+      (a, b) =>
+        Number(b.source === "plugin" && !b.name.includes(":")) -
+          Number(a.source === "plugin" && !a.name.includes(":")) || a.name.localeCompare(b.name),
+    )
+  return [...slashCommands, ...rest.map(({ name, description }) => ({ name, what: description }))]
+}
+
+/** Whether a message is one of the session's slash commands, which its prompt runs. */
+export const isSessionCommand = (model: AppModel, terminal: Terminal, text: string): boolean => {
+  const name = /^\/(\S+)/.exec(text)?.[1]
+  return (
+    name !== undefined &&
+    !isOmpAgent(terminal) &&
+    (model.sessionCommands[terminal.address] ?? []).some((command) => command.name === name)
+  )
+}
+
 const chatInputs = new Map<string, ReturnType<typeof makeInput>>()
 const makeInput = (id: string) => Html.ref(`Chat.input.${id}`, "textarea")
 export const chatInput = (id: string) => {
@@ -1097,7 +1126,7 @@ const Prompt = (
   if (event.kind === "note")
     return h.p
       .key(`p${index}`)
-      .class("chat-prompt chat-note font-mono text-12 text-muted")
+      .class("chat-prompt chat-note font-mono text-12 whitespace-pre-wrap wrap-anywhere text-muted")
       .children(event.text ?? "")
   const bubble =
     words !== "" || (images.length > 0 && folds.length === 0)
@@ -1427,7 +1456,11 @@ const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn
         out.push(
           h.p
             .key(`o${index}`)
-            .class("chat-note text-12 text-muted")
+            .class(
+              "chat-note text-12 whitespace-pre-wrap text-muted",
+              // A command's answer in lines keeps its columns.
+              event.text?.includes("\n") && "overflow-x-auto font-mono",
+            )
             .children(event.text ?? ""),
         )
         break
@@ -1764,7 +1797,9 @@ export const ChatView = (
   const key = `chat:${id}`
   const draft = draftOf(model, key)
   const slash = /^\/\S*$/.test(draft)
-    ? slashCommands.filter((command) => command.name.startsWith(draft))
+    ? commandsOffered(model, terminal.address)
+        .filter((command) => command.name.startsWith(draft))
+        .slice(0, 50)
     : []
   const files = model.chatFiles[id] ?? []
   const machine = machineOf(terminal.address)
@@ -1944,7 +1979,13 @@ export const ChatView = (
         )
         .attr("role", "group")
         .attr("aria-label", "Drawn by mods at the prompt")
-        .onMount(PromptSlots({ address: terminal.address })),
+        .onMount(
+          PromptSlots({ address: terminal.address }).pipe(
+            Mount.map((commands) =>
+              AppMessage.LoadedSessionCommands({ address: terminal.address, commands }),
+            ),
+          ),
+        ),
       h.form
         .class("compose chat-compose chat-column relative w-full flex-none")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })
@@ -1987,7 +2028,7 @@ export const ChatView = (
           slash.length > 0 &&
             h.ul
               .class(
-                "slash-list absolute right-4 bottom-full left-4 z-10 rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
+                "slash-list absolute right-4 bottom-full left-4 z-20 max-h-80 overflow-y-auto rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
               )
               .attr("role", "listbox")
               .attr("aria-label", "Slash commands")

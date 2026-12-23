@@ -25,8 +25,11 @@ import {
   WORDS_PANE,
 } from "./asks-pane"
 import {
+  blitFrame,
+  type PaneFrame,
   paneKey,
   paneQueue,
+  PROMPT_QUIET,
   PROMPT_SLOTS,
   promptPane,
   QUIET,
@@ -996,6 +999,7 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   if (e.agentId === undefined) void followAsks($)
   if (e.agentId === undefined) void tellTurn($, false)
+  if (e.agentId === undefined) void tellCommands($).catch(() => undefined)
   if (e.agentId === undefined) {
     turns += 1
     if (turns <= 2) note(`turn ${turns} begins`)
@@ -1657,16 +1661,73 @@ const paneOwners = new Map<string, string>()
 /** Sends a pane once it has been quiet: its latest tree, unless it is unchanged. */
 async function sendPaneLater($: EngineInterface, pane: PaneMirror) {
   if (!queuePane(paneSends, pane)) return
-  await $.clock.sleep(QUIET).catch(() => undefined)
+  await $.clock.sleep(pane.slot === "prompt" ? PROMPT_QUIET : QUIET).catch(() => undefined)
   const body = takePane(paneSends, paneKey(pane), await $.session.id())
-  if (!body || !local) return
-  await $.http
-    .fetch(`${local}/api/mod-panes`, {
+  if (body) await tellMirror($, "mod-panes", body)
+}
+
+/** Whether a Chat shows this session, as lasso last said: an animation's frames go only then. */
+let mirrorWatched = false
+/** Where each site's drawings are mirrored: `plugin` NUL the site's `requestId`. */
+const drawnAt = new Map<string, string>()
+/** The newest frame of each picture not sent yet: a slow lasso gets fewer, never late ones. */
+const framesWaiting = new Map<string, PaneFrame>()
+let framesSending = false
+
+async function tellMirror($: EngineInterface, path: string, body: string): Promise<void> {
+  if (!local) return
+  const answer = await $.http
+    .fetch(`${local}/api/${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body,
     })
-    .catch(() => undefined)
+    .catch(() => null)
+  if (path === "mod-commands") return
+  try {
+    mirrorWatched = JSON.parse(answer?.text ?? "{}").watched === true
+  } catch {
+    mirrorWatched = false
+  }
+}
+
+async function sendFrames($: EngineInterface): Promise<void> {
+  if (framesSending) return
+  framesSending = true
+  try {
+    const session = await $.session.id()
+    while (framesWaiting.size > 0) {
+      const [key, frame] = framesWaiting.entries().next().value!
+      framesWaiting.delete(key)
+      await tellMirror($, "mod-frames", JSON.stringify({ session, ...frame }))
+    }
+  } finally {
+    framesSending = false
+  }
+}
+
+/** A mod's animation: each picture it swaps in is swapped in the Chat too. */
+async function onAnyBlit($: EngineInterface, e: any, next: any) {
+  const result = await next(e)
+  if (!local || !mirrorWatched) return result
+  const frame = blitFrame(drawnAt, next.origin?.plugin, e)
+  if (frame) {
+    framesWaiting.set(`${paneKey(frame)}\u0000${frame.key}`, frame)
+    void sendFrames($).catch(() => undefined)
+  }
+  return result
+}
+
+/** The slash commands this session takes, for its Chat's menu: read again each turn, as plugins come and go. */
+async function tellCommands($: EngineInterface): Promise<void> {
+  if (!local) return
+  const listed = await $.command.list()
+  const commands = listed.map(({ name, description, source }) => ({
+    name,
+    description: String(description ?? "").slice(0, 200),
+    source,
+  }))
+  await tellMirror($, "mod-commands", JSON.stringify({ session: await $.session.id(), commands }))
 }
 
 async function onAnyPane($: EngineInterface, e: any, next: any) {
@@ -1674,6 +1735,7 @@ async function onAnyPane($: EngineInterface, e: any, next: any) {
   const tree = await next(e)
   if (typeof e.plugin === "string" && e.plugin !== "lasso") {
     paneOwners.set(e.requestId, e.plugin)
+    drawnAt.set(`${e.plugin}\u0000${e.requestId}`, e.requestId)
     const pane = {
       plugin: e.plugin,
       requestId: e.requestId,
@@ -1689,7 +1751,10 @@ async function onAnyPane($: EngineInterface, e: any, next: any) {
 async function onAnyPrompt($: EngineInterface, e: any, next: any) {
   const tree = await next(e)
   const pane = local ? promptPane(e, tree) : null
-  if (pane) void sendPaneLater($, pane).catch(() => undefined)
+  if (pane) {
+    drawnAt.set(`${pane.plugin}\u0000${e.requestId}`, pane.requestId)
+    void sendPaneLater($, pane).catch(() => undefined)
+  }
   return tree
 }
 
@@ -1701,6 +1766,7 @@ async function onPaneClose($: EngineInterface, e: any, next: any) {
   const plugin = paneOwners.get(e.id)
   if (plugin) {
     paneOwners.delete(e.id)
+    drawnAt.delete(`${plugin}\u0000${e.id}`)
     void sendPaneLater($, { plugin, requestId: e.id, title: e.id, tree: null }).catch(
       () => undefined,
     )
@@ -1759,6 +1825,11 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
       .catch(() => {})
     // A resumed session's asks may still be open: the band shows them.
     void reloadAsks($)
+    // Plugins register their commands as the session starts: read once they have.
+    void $.clock
+      .sleep(1500)
+      .then(() => tellCommands($))
+      .catch(() => undefined)
   }
   return next(e)
 }
@@ -1805,6 +1876,7 @@ export const register: Register = (on) => {
   on("turn.complete", onTurnComplete)
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
   for (const component of PROMPT_SLOTS) on("ui.render", { component, plugin: "*" }, onAnyPrompt)
+  on("ui.blit", onAnyBlit)
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
   for (const tool of DOC_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onDocTool)

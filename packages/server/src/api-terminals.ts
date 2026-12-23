@@ -161,6 +161,14 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
   const { call, fleet } = deps
   const find = (address: string) => fleet().terminals.find((one) => one.address === address)
   const modPanes = deps.modPanes ?? new ModPanes()
+  const mirrored = (put: () => void) => {
+    try {
+      put()
+    } catch (error) {
+      if (error instanceof ModPaneError) throw new ActionError(error.message)
+      throw error
+    }
+  }
 
   const sessionOf = (terminal: Terminal) => terminalSession(deps.transcripts, terminal)
 
@@ -436,28 +444,54 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         tree: S.Unknown,
       }),
       run: async (pane) => {
-        try {
-          modPanes.put(pane)
-        } catch (error) {
-          if (error instanceof ModPaneError) throw new ActionError(error.message)
-          throw error
-        }
+        mirrored(() => modPanes.put(pane))
+        return { ok: true, watched: modPanes.watched(pane.session) }
+      },
+    }),
+    action({
+      name: "put_mod_frame",
+      description:
+        "The lasso mod's mirror of an animation: the next picture (a PNG, base64) of an image a mod drew, by its key in the drawing put_mod_pane sent. Lasso passes it to the Chats showing that session and keeps nothing; watched says whether there are any.",
+      method: "POST",
+      path: "mod-frames",
+      input: S.Struct({
+        session: S.String,
+        plugin: S.String,
+        requestId: S.String,
+        key: S.String,
+        png: S.String,
+      }),
+      run: async ({ session, ...frame }) => {
+        mirrored(() => modPanes.frame(session, frame))
+        return { ok: true, watched: modPanes.watched(session) }
+      },
+    }),
+    action({
+      name: "put_mod_commands",
+      description:
+        "The slash commands a session takes, plugins' included, as the lasso mod read them: its Chat offers them.",
+      method: "POST",
+      path: "mod-commands",
+      input: S.Struct({
+        session: S.String,
+        commands: S.Array(S.Struct({ name: S.String, description: S.String, source: S.String })),
+      }),
+      run: async ({ session, commands }) => {
+        mirrored(() => modPanes.setCommands(session, commands))
         return { ok: true }
       },
     }),
     action({
       name: "list_mod_panes",
       description:
-        "The panes other Claude Code mods have open in an agent's session, as the lasso mod mirrored them: each one's plugin, id, title, slot (a pane, or drawn at the prompt) and render tree, the most recently drawn first. Empty when its session has none or does not run the lasso mod. With since, the revision a last answer gave, panes is left out while nothing changed.",
+        "The panes other Claude Code mods have open in an agent's session, as the lasso mod mirrored them: each one's plugin, id, title, slot (a pane, or drawn at the prompt) and render tree, the most recently drawn first. Empty when its session has none or does not run the lasso mod.",
       method: "GET",
       path: "terminals/:address/panes",
-      input: S.Struct({ address: S.String, since: S.optional(S.Union([S.Number, S.String])) }),
-      run: async ({ address, since }) => {
+      input: S.Struct({ address: S.String }),
+      run: async ({ address }) => {
         if (!find(address)) throw new ActionError("no such terminal", 404)
         const session = await deps.transcripts.session(address)
-        const revision = session ? modPanes.revision(session.id) : 0
-        if (since !== undefined && Number(since) === revision) return { revision }
-        return { revision, panes: session ? modPanes.of(session.id) : [] }
+        return { panes: session ? modPanes.of(session.id) : [] }
       },
     }),
     action({

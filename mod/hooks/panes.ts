@@ -105,3 +105,29 @@ export function takePane(queue: PaneQueue, key: string, session: string): string
 }
 
 export const QUIET = QUIET_MS
+/** What is drawn at the prompt goes almost at once: an animation's frames follow its drawing. */
+export const PROMPT_QUIET = 20
+
+export interface PaneFrame {
+  readonly plugin: string
+  readonly requestId: string
+  readonly key: string
+  readonly png: string
+}
+
+/**
+ * The next picture a mod swapped into one it drew (`$.ui.blit`), as its mirror
+ * is named, or null for anything a browser cannot draw: cells, or a name only
+ * the terminal reads. `drawn` is where each site's drawings are mirrored.
+ */
+export function blitFrame(
+  drawn: ReadonlyMap<string, string>,
+  plugin: unknown,
+  e: any,
+): PaneFrame | null {
+  const png = e?.source?.png
+  if (typeof plugin !== "string" || typeof png !== "string" || typeof e.key !== "string")
+    return null
+  const requestId = drawn.get(`${plugin}\u0000${e.requestId}`)
+  return requestId === undefined ? null : { plugin, requestId, key: e.key, png }
+}

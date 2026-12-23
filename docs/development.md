@@ -495,7 +495,8 @@ granted to each caller.
   switch off.
 - `mod`: the lasso mod for Claude Code: Claude Code's questions and
   permission prompts as asks in the Inbox, other mods' panes, and what they draw
-  at the prompt (a companion), in the Chat, the
+  at the prompt (a companion), in the Chat, animations included (pushed over
+  `/ws/mods`, `mod-feed.ts`), with the session's own slash commands in its menu, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
   answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
   `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`,

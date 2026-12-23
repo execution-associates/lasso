@@ -7,7 +7,8 @@
 // What a mod draws at the prompt (a companion, a meter) stands above the Chat's
 // composer the same way (`PromptSlots`), without a card.
 import { Mount } from "@effect/ui"
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
+import type { SessionCommand } from "../model.ts"
 
 interface Pane {
   readonly plugin: string
@@ -23,7 +24,16 @@ interface RenderElement {
   readonly children?: ReadonlyArray<unknown>
 }
 
-const POLL_MS = 2000
+interface Frame {
+  readonly plugin: string
+  readonly requestId: string
+  readonly key: string
+  readonly png: string
+}
+
+const PNG = /^iVBORw0KGgo[\w+/]+=*$/
+const drawingOf = (one: { readonly plugin: string; readonly requestId: string }) =>
+  `${one.plugin} ${one.requestId}`
 
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -54,11 +64,14 @@ const flexJustify: Record<string, string> = {
 /** A picture's own PNG bytes, the one source a browser can draw: never a URL or a file's name. */
 function drawPicture(props: Record<string, unknown>): HTMLImageElement | undefined {
   const png = (props.source as { png?: unknown } | undefined)?.png
-  if (typeof png !== "string" || !/^iVBORw0KGgo[\w+/]+=*$/.test(png)) return undefined
+  if (typeof png !== "string" || !PNG.test(png)) return undefined
   const image = el("img", "mod-image flex-none object-contain")
   image.src = `data:image/png;base64,${png}`
   image.alt = text(props.alt)
   image.draggable = false
+  // Drawn with its bytes at once, so a redraw between frames never blinks.
+  image.decoding = "sync"
+  if (typeof props.key === "string") image.dataset.key = props.key
   const cells = (value: unknown) =>
     typeof value === "number" && value > 0 ? Math.min(value, MAX_CELLS) : undefined
   const columns = cells(props.columns)
@@ -212,6 +225,7 @@ export function drawPanes(node: HTMLElement, panes: ReadonlyArray<Pane>): void {
   for (const pane of panes) {
     const card = el("details", "mod-pane min-w-0 border-b border-line")
     card.open = true
+    card.dataset.drawing = drawingOf(pane)
     const head = el("summary", "flex cursor-pointer items-baseline gap-2 px-4 py-2 text-13")
     const title = el("span", "font-medium text-strong")
     title.textContent = pane.title
@@ -232,7 +246,7 @@ export function drawPrompt(node: HTMLElement, panes: ReadonlyArray<Pane>): void 
       .toSorted((a, b) => a.plugin.localeCompare(b.plugin))
       .map((pane) => {
         const slot = el("div", "mod-prompt min-w-0 text-13")
-        slot.dataset.plugin = pane.plugin
+        slot.dataset.drawing = drawingOf(pane)
         slot.append(drawNode(pane.tree))
         return slot
       }),
@@ -240,54 +254,115 @@ export function drawPrompt(node: HTMLElement, panes: ReadonlyArray<Pane>): void 
   node.hidden = panes.length === 0
 }
 
-/** Polls what mods drew in an agent's session and keeps the node drawn; hidden while there is none. */
-const polled =
+/** An animation's next picture, in the image it was drawn as; one not on screen is let go. */
+export function swapPicture(node: HTMLElement, frame: Frame): void {
+  const drawing = [...node.querySelectorAll<HTMLElement>("[data-drawing]")].find(
+    (one) => one.dataset.drawing === drawingOf(frame),
+  )
+  const image = [...(drawing?.querySelectorAll<HTMLImageElement>("img[data-key]") ?? [])].find(
+    (one) => one.dataset.key === frame.key,
+  )
+  if (image && PNG.test(frame.png)) image.src = `data:image/png;base64,${frame.png}`
+}
+
+type News =
+  | { readonly type: "panes"; readonly panes: ReadonlyArray<Pane> }
+  | ({ readonly type: "frame" } & Frame)
+  | { readonly type: "commands"; readonly commands: ReadonlyArray<SessionCommand> }
+
+interface Feed {
+  readonly listeners: Set<(news: News) => void>
+  panes?: News
+  commands?: News
+  close: () => void
+}
+
+const RETRY_MS = 2000
+const feeds = new Map<string, Feed>()
+
+/** Follows what mods draw in a terminal's session: one socket, however many places show it. */
+function follow(address: string, listener: (news: News) => void): () => void {
+  let feed = feeds.get(address)
+  if (!feed) {
+    const listeners = new Set<(news: News) => void>()
+    let socket: WebSocket | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let closed = false
+    const made: Feed = {
+      listeners,
+      close: () => {
+        closed = true
+        clearTimeout(retry)
+        socket?.close()
+      },
+    }
+    const connect = () => {
+      const scheme = location.protocol === "https:" ? "wss" : "ws"
+      socket = new WebSocket(
+        `${scheme}://${location.host}/ws/mods?t=${encodeURIComponent(address)}`,
+      )
+      socket.onmessage = ({ data }) => {
+        const news = JSON.parse(String(data)) as News
+        if (news.type === "panes") made.panes = news
+        if (news.type === "commands") made.commands = news
+        for (const one of listeners) one(news)
+      }
+      socket.onclose = () => {
+        if (!closed) retry = setTimeout(connect, RETRY_MS)
+      }
+    }
+    connect()
+    feeds.set(address, made)
+    feed = made
+  }
+  const held = feed
+  held.listeners.add(listener)
+  if (held.panes) listener(held.panes)
+  if (held.commands) listener(held.commands)
+  return () => {
+    held.listeners.delete(listener)
+    if (held.listeners.size > 0) return
+    held.close()
+    if (feeds.get(address) === held) feeds.delete(address)
+  }
+}
+
+/** Keeps a node drawn with what mods draw in one place; hidden while there is none. Emits the session's commands. */
+const followed =
   (slot: "pane" | "prompt", draw: (node: HTMLElement, panes: ReadonlyArray<Pane>) => void) =>
   (
     node: HTMLElement,
     _args: { readonly address: string },
     changes: Stream.Stream<{ readonly address: string }>,
   ) =>
-    Stream.callback<never>(
-      Effect.fnUntraced(function* () {
-        let address = ""
-        let last = ""
-        // Pictures make an answer large: the server leaves the panes out while nothing changed.
-        let revision: number | undefined
-        const load = () => {
-          if (!address) return
-          const asked = address
-          const since = revision === undefined ? "" : `?since=${revision}`
-          void fetch(`/api/terminals/${encodeURIComponent(asked)}/panes${since}`)
-            .then(async (answer) =>
-              answer.ok
-                ? ((await answer.json()) as { revision?: number; panes?: ReadonlyArray<Pane> })
-                : { panes: [] },
-            )
-            .then((body) => {
-              if (asked !== address) return
-              revision = body.revision
-              if (!body.panes) return
-              const panes = body.panes.filter((pane) => (pane.slot ?? "pane") === slot)
-              const json = JSON.stringify(panes)
-              if (json === last) return
-              last = json
-              draw(node, panes)
-            })
-            .catch(() => undefined)
-        }
+    Stream.callback<ReadonlyArray<SessionCommand>>(
+      Effect.fnUntraced(function* (commands) {
         node.hidden = true
-        yield* Effect.acquireRelease(
-          Effect.sync(() => setInterval(load, POLL_MS)),
-          (timer) => Effect.sync(() => clearInterval(timer)),
-        )
-        // `changes` starts with the current args, so this is also the first load.
-        yield* Stream.runForEach(changes, (args) =>
+        const still = window.matchMedia("(prefers-reduced-motion: reduce)")
+        let leave: () => void = () => undefined
+        yield* Effect.addFinalizer(() => Effect.sync(() => leave()))
+        // `changes` starts with the current args, so this is also the first follow.
+        yield* Stream.runForEach(changes, ({ address }) =>
           Effect.sync(() => {
-            address = args.address
-            last = ""
-            revision = undefined
-            load()
+            leave()
+            let last = "[]"
+            draw(node, [])
+            if (!address) {
+              leave = () => undefined
+              return
+            }
+            leave = follow(address, (news) => {
+              if (news.type === "commands") Queue.offerUnsafe(commands, news.commands)
+              else if (news.type === "frame") {
+                if (!still.matches) swapPicture(node, news)
+              } else {
+                const panes = news.panes.filter((pane) => (pane.slot ?? "pane") === slot)
+                const json = JSON.stringify(panes)
+                if (json === last) return
+                last = json
+                draw(node, panes)
+              }
+            })
           }),
         ).pipe(Effect.forkScoped)
       }),
@@ -296,11 +371,12 @@ const polled =
 export const ModPanes = Mount.makeStream(
   "ModPanes",
   { args: { address: Schema.String } },
-  polled("pane", drawPanes),
+  (node: HTMLElement, args, changes) =>
+    followed("pane", drawPanes)(node, args, changes).pipe(Stream.drain),
 )
 
 export const PromptSlots = Mount.makeStream(
   "PromptSlots",
   { args: { address: Schema.String } },
-  polled("prompt", drawPrompt),
+  followed("prompt", drawPrompt),
 )
