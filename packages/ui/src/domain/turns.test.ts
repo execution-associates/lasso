@@ -24,6 +24,21 @@ const tool = (name: string, input: Record<string, unknown>, rest: Partial<ChatEv
   }) as ChatEvent
 
 describe("a session as turns", () => {
+  it("keeps a command and its answer in sight after the reply, folding neither", () => {
+    const [turn] = turnsOf([
+      { kind: "user", text: "Say ready" },
+      { kind: "text", text: "Ready." },
+      { kind: "note", text: "/pet list", command: true },
+      { kind: "note", text: "Pick one.\n  1  Pebble", command: true },
+    ])
+    expect(turn!.work).toEqual([])
+    expect(turn!.answer.map(({ event }) => event.text)).toEqual(["Ready."])
+    expect(turn!.after.map(({ event }) => event.text)).toEqual([
+      "/pet list",
+      "Pick one.\n  1  Pebble",
+    ])
+  })
+
   it("heads each turn with what was asked, folds the work, and ends on the answer", () => {
     const turns = turnsOf([
       { kind: "user", text: "Fix the login", at: 0 },

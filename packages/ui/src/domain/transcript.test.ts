@@ -47,6 +47,19 @@ describe("a session's transcript as a chat", () => {
     ).toBe(false)
   })
 
+  it("shows a command the session ran itself, and its whole answer", () => {
+    const ran = (content: string) => ({ type: "system", subtype: "local_command", content })
+    expect(
+      chatOfRecords([
+        ran("<command-name>/pet</command-name>\n<command-args>list</command-args>"),
+        ran("<local-command-stdout>Pick one.\n  1  Pebble\n  2  Fern</local-command-stdout>"),
+      ]),
+    ).toEqual([
+      { kind: "note", text: "/pet list", command: true },
+      { kind: "note", text: "Pick one.\n  1  Pebble\n  2  Fern", command: true },
+    ])
+  })
+
   it("reads the person's words, replies and thinking", () => {
     const chat = chatOfRecords([
       user("Fix the login page"),

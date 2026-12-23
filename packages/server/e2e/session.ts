@@ -95,3 +95,26 @@ export function turn(input: string, reply: string) {
   console.log(reply)
   status("idle")
 }
+
+/** A slash command Claude Code runs itself, with an answer for the person alone: two system records, no turn. */
+export function ran(command: string, args: string, answer: string) {
+  const system = (content: string) =>
+    JSON.stringify({
+      type: "system",
+      subtype: "local_command",
+      content,
+      uuid: crypto.randomUUID(),
+      sessionId,
+      cwd,
+      timestamp: new Date().toISOString(),
+    })
+  appendFileSync(
+    file,
+    [
+      system(`<command-name>/${command}</command-name>\n<command-args>${args}</command-args>`),
+      system(`<local-command-stdout>${answer}</local-command-stdout>`),
+    ].join("\n") + "\n",
+  )
+  console.log(answer)
+  status("idle")
+}

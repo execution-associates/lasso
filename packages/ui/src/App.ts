@@ -1,3 +1,4 @@
+import { isSessionCommand } from "./agent/Chat.ts"
 import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
@@ -1181,6 +1182,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   newAgentView: "chat",
   chatOpen: {},
   chatFiles: {},
+  sessionCommands: {},
   chatSending: {},
   agentViewSaving: {},
   chatAway: {},
@@ -4087,6 +4089,11 @@ export const App = Html.component({
             : held.map((one, i) => (i === at ? message.file : one))
         return $.set({ ...model, chatFiles: { ...model.chatFiles, [message.id]: files } })
       }
+      case "LoadedSessionCommands":
+        return $.set({
+          ...model,
+          sessionCommands: { ...model.sessionCommands, [message.address]: message.commands },
+        })
       case "RemovedChatFile": {
         const files = (model.chatFiles[message.id] ?? []).filter((one) => one.key !== message.key)
         return $.set({ ...model, chatFiles: { ...model.chatFiles, [message.id]: files } })
@@ -4125,7 +4132,18 @@ export const App = Html.component({
         return $.set({
           ...sent,
           chatSending: { ...model.chatSending, [message.id]: { text, files } },
-        }).run(chatCommand(world, terminal, text, message.id, typed))
+        }).run(
+          // A slash command is the session's own to run, even mid-turn: queued, the
+          // mod would hand its words to the model instead.
+          isSessionCommand(model, terminal, text)
+            ? SendToTerminal.make({
+                terminal: terminal.address,
+                text,
+                chat: message.id,
+                restore: typed,
+              })
+            : chatCommand(world, terminal, text, message.id, typed),
+        )
       }
       case "LoadedOmpCatalog":
         // The stream hands the same catalog on every mount: only news redraws.

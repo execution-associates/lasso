@@ -18,7 +18,7 @@ import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
-import { Appearance, ChatFile } from "./model.ts"
+import { Appearance, ChatFile, SessionCommand } from "./model.ts"
 import { AppRoute } from "./routes.ts"
 import { AnswerFileEvent } from "./now/answerFiles.ts"
 import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
@@ -414,6 +414,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   InterruptedAgent: { id: Schema.String },
   /** A file picked, pasted or dropped into a chat's composer, as its upload goes. */
   ChangedChatFile: { id: Schema.String, file: ChatFile },
+  /** The slash commands a session takes, plugins' included, as the lasso mod read them. */
+  LoadedSessionCommands: {
+    address: Schema.String,
+    commands: Schema.Array(SessionCommand),
+  },
   RemovedChatFile: { id: Schema.String, key: Schema.String },
   TickedTranscript: {},
   LoadedTranscript: {
