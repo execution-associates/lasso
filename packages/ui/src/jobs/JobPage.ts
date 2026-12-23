@@ -1484,20 +1484,26 @@ export const JobPage = Html.component({
           Panel(
             h,
             { title: "Build", hook: "code-build" },
-            job.build === null || job.build === undefined
-              ? h.p.class("text-12 text-muted").children("Not built yet: a save builds it.")
-              : job.build.ok
-                ? h.p
-                    .class("text-12 text-good")
-                    .children(
-                      `Revision ${job.revision} built ${elapsed(Math.max(0, now - job.build.at))} ago.`,
-                    )
-                : h.pre
-                    .class(
-                      "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-bad",
-                    )
-                    .attr("role", "alert")
-                    .children(job.build.error ?? "It did not build."),
+            job.spec.bot
+              ? h.p
+                  .class("text-12 text-muted")
+                  .children(
+                    "Nothing to build: lasso fires the bot itself, without running this script.",
+                  )
+              : job.build === null || job.build === undefined
+                ? h.p.class("text-12 text-muted").children("Not built yet: a save builds it.")
+                : job.build.ok
+                  ? h.p
+                      .class("text-12 text-good")
+                      .children(
+                        `Revision ${job.revision} built ${elapsed(Math.max(0, now - job.build.at))} ago.`,
+                      )
+                  : h.pre
+                      .class(
+                        "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-bad",
+                      )
+                      .attr("role", "alert")
+                      .children(job.build.error ?? "It did not build."),
           ),
         )
       return h.div.class("flex min-w-0 flex-col gap-3").children(

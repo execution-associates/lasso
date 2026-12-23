@@ -5,7 +5,7 @@
 // (job_versions.build); any later build of it (another machine, a state
 // folder emptied) installs from that lock, so a revision's runs all run the
 // same packages.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
@@ -55,6 +55,23 @@ export function dependenciesOf(spec: JobSpec): Record<string, string> {
 /** Whether `dir` holds this build, ready to run. */
 export const built = (dir: string, lock: string | undefined): boolean =>
   existsSync(join(dir, builtMark)) && readFileSync(join(dir, builtMark), "utf8") === (lock ?? "")
+
+/**
+ * Gives a folder built by another lasso this one's SDK: the SDK and lasso
+ * speak to each other, so it is lasso's version that counts, not the revision's.
+ */
+export function refreshSdk(dir: string): void {
+  for (const file of [
+    join(dir, ".lasso-sdk", "jobs.ts"),
+    join(dir, "node_modules", "lasso", "jobs.ts"),
+  ]) {
+    if (existsSync(file) && readFileSync(file, "utf8") === sdkSource) continue
+    // Renamed into place: another run of the revision may be reading it.
+    const next = `${file}.${process.pid}`
+    writeFileSync(next, sdkSource)
+    renameSync(next, file)
+  }
+}
 
 /**
  * Makes `dir` the revision's folder. With `lock` (the revision was built

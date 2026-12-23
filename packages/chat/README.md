@@ -276,8 +276,8 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   person's zone the same way. On a zone's wall clock a skipped time does not
   fire and a repeated one fires once (`nextFire`).
 - **Lasso's Jobs fire a bot's jobs.** Its clock fires a schedule once however
-  many lassos look, Run now and webhooks start runs, and each run calls
-  `ctx.botJob()`, which hands the firing to Chat (`Jobs.queue` for a prompt,
+  many lassos look, Run now and webhooks start runs, and each run
+  hands the firing to Chat in lasso's process (`Jobs.queue` for a prompt,
   `Jobs.watched` for a watch's result). A firing for a bot lasso has not
   reached within `jobOfflineMs` is refused, and its run fails as
   `dropped_offline`; a one-off waits for its bot through its hour's grace.

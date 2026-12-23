@@ -69,6 +69,8 @@ export type JobSettings = typeof JobSettings.Type
 
 export const JobSpec = Schema.Struct({
   code: Schema.String,
+  /** The bot it fires, which lasso does itself: its script is only shown. */
+  bot: Schema.optionalKey(Schema.Struct({ bot: Schema.String, name: Schema.String })),
   dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   settings: Schema.optionalKey(JobSettings),
   /** Its own UI tab: {spec} (json-render) or {html} (@lasso/protocol's jobui.ts). */

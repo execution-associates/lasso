@@ -25,11 +25,17 @@ const cutOff = `import { job } from "lasso/jobs"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 
 export default job({
-  async run({ input, step }) {
+  async run({ input, step, map }) {
     const dir = (input as { dir: string }).dir
     await step("before", () => {
       appendFileSync(dir + "/before", "x")
       return "kept"
+    })
+    // Side by side under the same names, the last written first to finish.
+    const waits = await step("list", () => [120, 60, 5])
+    const branches = await map(waits, async (ms, i) => {
+      const loaded = await step("load", () => Bun.sleep(ms).then(() => i))
+      return await step("save", () => loaded * 10)
     })
     const tries = await step("cut", async () => {
       appendFileSync(dir + "/cut", "x")
@@ -41,7 +47,7 @@ export default job({
       }
       return n
     })
-    return { tries }
+    return { tries, branches }
   },
 })
 `
@@ -321,7 +327,7 @@ async function restartKeepsRuns(s: System) {
     return got.run.ended_at === null ? undefined : got
   }, "the cut-off run to end after the restart")
   assert.equal(resumed.run.status, "succeeded")
-  assert.deepEqual(resumed.output, { tries: 2 })
+  assert.deepEqual(resumed.output, { tries: 2, branches: [0, 10, 20] })
   // The step that finished before the restart was answered, not run again.
   assert.equal(await readFile(join(cutDir, "before"), "utf8"), "x")
 

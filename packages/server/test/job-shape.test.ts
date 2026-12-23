@@ -67,6 +67,21 @@ test("exported job and run bindings follow forwarded context without recursing f
   ])
 })
 
+test("a map over items draws the steps its function takes, and one of a job draws the job", () => {
+  expect(
+    shapeOf(`import { job } from "lasso/jobs"
+    export default job({ async run({ step, map }) {
+      const items = await step("list", () => fetchAll())
+      await map(items, async (item) => { await step("save", () => item) }, { concurrency: 8 })
+      await map("resize", items)
+    } })`),
+  ).toEqual([
+    { kind: "step", name: "list" },
+    { kind: "step", name: "save" },
+    { kind: "map", name: "resize" },
+  ])
+})
+
 test("only the exported job contributes nodes, not bundled helpers, SQL or text", () => {
   expect(
     shapeOf(`
