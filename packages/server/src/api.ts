@@ -38,6 +38,7 @@ import { sessionGateway } from "./llm-service.ts"
 import {
   agentEntry,
   findAgent,
+  linkToNew,
   forkFromLabel,
   forkNote,
   forkOfLabel,
@@ -1466,7 +1467,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_agents",
       description:
-        "List the agents, bots and terminals running now, on this machine and the others: each one's address, title, machine, project, kind (agent, bot or terminal), and status (working, blocked on a question or permission, done, idle) with its own one-line summary, and the development channels (channels, mcp_config) lasso launched it with, if any. A terminal started outside lasso (hc run claude) is listed too.",
+        "List the agents, bots and terminals running now, on this machine and the others: each one's address, title, machine, project, kind (agent, bot or terminal), and status (working, blocked on a question or permission, done, idle) with its own one-line summary, and the development channels (channels, mcp_config) lasso launched it with, if any. url is the link to its page (absent when lasso has no public hostname). A terminal started outside lasso (hc run claude) is listed too.",
       method: "GET",
       path: "agents",
       input: S.Struct({
@@ -1496,7 +1497,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_agent",
       description:
-        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Lasso answers its folder-trust dialog itself. Returns its address, which the other tools take.",
+        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Lasso answers its folder-trust dialog itself. Returns its address, which the other tools take, and url, the link to its page to give a person (absent when lasso has no public hostname).",
       method: "POST",
       path: "agents",
       input: S.Struct({
@@ -2109,7 +2110,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
           labels["lasso.project"] = "scratch"
           labels["lasso.scratch"] = folder
-          return { address: await launch(folder), checkout: folder }
+          const address = await launch(folder)
+          return { address, ...linkToNew(address), checkout: folder }
         }
 
         const project = (args.project ?? args.cwd ?? "").trim()
@@ -2129,7 +2131,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             throw new ActionError("a worktree is made on this machine only; start it in the folder")
           }
           labels["lasso.project"] = basename(cwd)
-          return { address: await launch(cwd), checkout: cwd }
+          const address = await launch(cwd)
+          return { address, ...linkToNew(address), checkout: cwd }
         }
         try {
           // What is not given comes from the project's saved defaults (set_agent_defaults).
@@ -2148,7 +2151,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             labels["lasso.checkout"] = checkout.path
             if (checkout.branch) labels["lasso.branch"] = checkout.branch
           }
-          return { address: await launch(checkout.path), checkout: checkout.path }
+          const address = await launch(checkout.path)
+          return { address, ...linkToNew(address), checkout: checkout.path }
         } catch (error) {
           if (error instanceof CheckoutError) throw new ActionError(error.message)
           throw error
@@ -2845,13 +2849,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("only an agent lasso started can be resumed")
         }
         const session = await sessionOfAgent(found.address)
-        return once(found.address, async () => ({ address: await relaunch(found, session) }))
+        return once(found.address, async () => {
+          const address = await relaunch(found, session)
+          return { address, ...linkToNew(address) }
+        })
       },
     }),
     action({
       name: "restart_agent",
       description:
-        "Restart a running agent: its terminal ends (mid-turn, the turn is interrupted first) and the same conversation (--resume, else --continue) starts again in its folder with the same model, effort and flags, in a new terminal. Its pin and the agents under it move to it (its splits end). Returns the new terminal.",
+        "Restart a running agent: its terminal ends (mid-turn, the turn is interrupted first) and the same conversation (--resume, else --continue) starts again in its folder with the same model, effort and flags, in a new terminal. Its pin and the agents under it move to it (its splits end). Returns the new terminal's address and url.",
       method: "POST",
       path: "agents/restart",
       input: S.Struct(agentArg),
@@ -2910,7 +2917,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
           await adopt(under, address)
           await queue?.restore(address, queued)
-          return { address }
+          return { address, ...linkToNew(address) }
         })
       },
     }),
@@ -3003,7 +3010,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             }
           }, 8000)
           await resumePages(labels["lasso.shareOwner"], address)
-          return { address }
+          return { address, ...linkToNew(address) }
         } catch (error) {
           await deps.parked.restore(taken.row)
           throw error

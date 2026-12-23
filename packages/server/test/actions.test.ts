@@ -1124,6 +1124,43 @@ test("the agent tools keep their arguments and bounds", async () => {
   expect((await tool("list_projects")).json().projects.length).toBe(3)
 })
 
+test("agent tools link to each page at lasso's public hostname, and to none without one", async () => {
+  const { tool, terminals } = await world()
+  terminals.push(
+    terminal("macmini/t2"),
+    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
+    terminal("t4", { labels: { "lasso.kind": "bot", "lasso.bot": "fitty" } }),
+  )
+  const kept = [process.env.LASSO_PUBLIC_HOSTNAME, process.env.LASSO_HOSTNAMES]
+  try {
+    delete process.env.LASSO_PUBLIC_HOSTNAME
+    delete process.env.LASSO_HOSTNAMES
+    const create = { project: "lasso", prompt: "x", checkout: "none" }
+    for (const one of (await tool("list_agents")).json()) expect(one).not.toHaveProperty("url")
+    expect((await tool("create_agent", create)).json()).not.toHaveProperty("url")
+
+    // With no public host name, the first host name is the one, as for get_access.
+    process.env.LASSO_HOSTNAMES = "first.example.test,second.example.test"
+    expect((await tool("list_agents")).json()[0].url).toBe("https://first.example.test/agent/t1")
+    process.env.LASSO_PUBLIC_HOSTNAME = "lasso.example.test"
+    const listed = (await tool("list_agents")).json() as Array<{ address: string; url: string }>
+    expect(Object.fromEntries(listed.map((one) => [one.address, one.url]))).toMatchObject({
+      t1: "https://lasso.example.test/agent/t1",
+      "macmini/t2": "https://lasso.example.test/agent/macmini~t2",
+      t3: "https://lasso.example.test/agent/t3",
+      t4: "https://lasso.example.test/bot/fitty",
+    })
+    expect((await tool("create_agent", create)).json().url).toBe(
+      "https://lasso.example.test/agent/t9",
+    )
+  } finally {
+    for (const [at, name] of ["LASSO_PUBLIC_HOSTNAME", "LASSO_HOSTNAMES"].entries()) {
+      if (kept[at] === undefined) delete process.env[name]
+      else process.env[name] = kept[at]
+    }
+  }
+})
+
 test("list_branches names the current branch first, then local, then remote ones", async () => {
   const { tool } = await world()
   const repo = await mkdtemp(join(tmpdir(), "lasso-branches-"))

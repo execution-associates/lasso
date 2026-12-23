@@ -160,7 +160,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_agent",
       description:
-        "One agent's details and status: working, idle, done, or blocked on a question, and the development channels it was launched with (channels, mcp_config). Name it by address or a few words of its title. read_agent shows its screen.",
+        "One agent's details and status: working, idle, done, or blocked on a question, and the development channels it was launched with (channels, mcp_config), and url, the link that opens its page: give a person that rather than building one (absent when lasso has no public hostname). Name it by address or a few words of its title. read_agent shows its screen.",
       method: "POST",
       path: "agents/get",
       input: S.Struct({
@@ -181,7 +181,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "whoami",
       description:
-        "For an agent asking about itself: pass your $HC_TERMINAL_ID as terminal, and on a machine other than lasso's, your machine (list_hosts) or `hostname`. Answers your own agent record; archive_agent with its address and self: true archives you.",
+        "For an agent asking about itself: pass your $HC_TERMINAL_ID as terminal, and on a machine other than lasso's, your machine (list_hosts) or `hostname`. Answers your own agent record, url (your page's link) included; archive_agent with its address and self: true archives you.",
       method: "POST",
       path: "agents/whoami",
       input: S.Struct({
