@@ -2,10 +2,24 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
 import { opendir, lstat } from "node:fs/promises"
-import { join } from "node:path"
+import { homedir } from "node:os"
+import { join, posix } from "node:path"
+import { excluded } from "./share-publish.ts"
 import type { Call } from "./files.ts"
 
 const lifetime = 30 * 60 * 1000
+
+const webFile =
+  /\.(?:html?|css|[cm]?js|json|map|csv|tsv|txt|md|xml|wasm|svg|a?png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp3|mp4|m4[av]|mov|webm|ogg|wav|flac|vtt|pdf|gltf|glb)$/i
+
+/** Whether a single HTML file's page may load `relative` from the file's own folder. The person
+ * opened one file, not the folder, so only web assets are served: nothing hidden or secret-named,
+ * and nothing at all beside a file kept in the home folder or the filesystem root. */
+export function besideFile(host: string | null, file: string, relative: string) {
+  const root = posix.dirname(file)
+  if (root === "/" || (host === null && root === homedir())) return false
+  return webFile.test(relative) && !relative.split("/").some(excluded)
+}
 const keyOf = (page: string, id: string) => `${page}/${id}`
 const secretName = "page_assets_hmac"
 

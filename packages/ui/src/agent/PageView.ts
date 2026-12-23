@@ -28,7 +28,7 @@ import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
-import { listenToPage, ownerViewer, pageUrl } from "./page-bridge.ts"
+import { listenToPage, ownerViewer, pageDocument, pageUrl } from "./page-bridge.ts"
 export { pageUrl } from "./page-bridge.ts"
 import { AppMessage } from "../messages.ts"
 
@@ -90,8 +90,7 @@ const PageFrame = Mount.makeStream(
               const version = pageVersion(answer.headers)
               frame.hidden = false
               missing.hidden = true
-              const token = answer.headers.get("lasso-page-token")
-              const src = pageSrc(token ? `${url}/~${token}/index.html` : url, version)
+              const src = pageSrc(pageDocument(url, answer.headers), version)
               const secret = answer.headers.get("lasso-page-bridge")
               if (!secret) {
                 frame.hidden = true
