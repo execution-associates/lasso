@@ -3,7 +3,7 @@ import type { Db } from "@lasso/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
 import { opendir, lstat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, posix } from "node:path"
+import { join } from "node:path"
 import { excluded } from "./share-publish.ts"
 import type { Call } from "./files.ts"
 
