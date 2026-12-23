@@ -196,6 +196,19 @@ test("a webhook opens to its own proof alone, and to a new secret at once", asyn
   expect(kept).not.toContain(rotated.secret)
 })
 
+test("a source is renamed, unless another has the name or a job pushes to it", async () => {
+  const { secret, source } = await make()
+  const rename = (id: string, name: string) => call<Made>("update_push_source", { id, name })
+  const { source: renamed } = await rename(source.id, "Releases")
+  expect(renamed.name).toBe("Releases")
+  expect((await post(source.id, secret, {})).status).toBe(202)
+  await rename(source.id, "Releases")
+  const { source: job } = await call<Made>("create_push", { name: "nightly", from: { job: true } })
+  await expect(rename(source.id, "nightly")).rejects.toMatchObject({ status: 409 })
+  await expect(rename(job.id, "other")).rejects.toThrow("a job pushes to it by its name")
+  await expect(rename(source.id, "a/b")).rejects.toThrow("a push's name is")
+})
+
 test("credentials in a sender's headers never reach the log", async () => {
   const { secret, source } = await make()
   await post(source.id, secret, {}, { "x-hook-event": "push", "x-api-token": "hunter2" })
@@ -435,6 +448,7 @@ test("a bot makes and sees pushes to itself alone", async () => {
   for (const [tool, args] of [
     ["delete_push_source", { id: theirs.source.id }],
     ["rotate_push_secret", { id: theirs.source.id }],
+    ["update_push_source", { id: theirs.source.id, name: "Mine" }],
     ["update_push_route", { id: theirs.source.routes[0]!.id, enabled: false }],
     ["list_push_deliveries", { id: theirs.source.routes[0]!.id }],
   ] as const)

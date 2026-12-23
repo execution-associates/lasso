@@ -892,6 +892,8 @@ no control characters, stands between marks its sender cannot know, and says it 
 instructions. An event source whose subscription stopped is subscribed again once it may be.
 
 A bot, from its token or its own terminal (`EventLog.acting`), makes and sees pushes to itself alone.
+A bot's settings › Webhooks (`ui/src/push/Pushes.ts`, the component of Log › Pushes too) makes and edits
+what reaches that bot; removing a source other targets share takes away only that bot's route.
 
 ### Decision models
 

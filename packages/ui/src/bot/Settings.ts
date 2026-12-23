@@ -44,7 +44,7 @@ const tabNames: Readonly<Record<SettingsTab, string>> = {
   general: "General",
   connections: "Connections",
   jobs: "Jobs",
-  push: "Push",
+  push: "Webhooks",
   people: "People",
   skills: "Skills",
   environment: "Environment",

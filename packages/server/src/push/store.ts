@@ -142,6 +142,23 @@ export class PushStore {
     })
   }
 
+  /** Another name for a source. A job's is what its script pushes to, so that one stays. */
+  async renameSource(id: string, name: string): Promise<void> {
+    await this.db.tx(async () => {
+      const row = await this.db.get<{ kind: string; name: string }>(
+        "SELECT kind, name FROM push_sources WHERE id=? FOR UPDATE",
+        id,
+      )
+      if (!row) throw new PushError("no such push source", 404)
+      if (row.name === name) return
+      if (row.kind === "job")
+        throw new PushError("a job pushes to it by its name, so that stays as it is")
+      if (await this.db.get("SELECT 1 FROM push_sources WHERE name=?", name))
+        throw new PushError(`there is a push source named ${name} already`, 409)
+      await this.db.run("UPDATE push_sources SET name=? WHERE id=?", name, id)
+    })
+  }
+
   /** A new key or signing secret, optionally of another kind. The one before stops at once. */
   async rotate(id: string, auth?: HookAuth): Promise<string> {
     return this.db.tx(async () => {
