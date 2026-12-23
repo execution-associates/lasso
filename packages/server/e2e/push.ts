@@ -99,6 +99,16 @@ export async function run(s: System) {
   )
   assert.ok(seen.includes("incident.created") && seen.includes("untrusted data"))
 
+  // Its events switched off, the push stops and says so.
+  await s.tool("set_mcp_event_server", { id: "alerts", on: false })
+  await s.until(async () => {
+    const { sources } = await s.tool<{ sources: Array<{ id: string; state?: string }> }>(
+      "list_pushes",
+      {},
+    )
+    return sources.find((one) => one.id === incidents.source.id)?.state?.startsWith("stopped")
+  }, "the incidents stopped")
+
   // Once each, and the one that did not meet the conditions only in the log.
   assert.equal((await heard("bot")).filter((one) => one.includes("heron")).length, 1)
   assert.equal((await heard("bot")).filter((one) => one.includes("osprey")).length, 0)

@@ -6,7 +6,9 @@ import {
   changeLogSettings,
   LogKind,
   LogSettings,
+  readEventServers,
   readLogSettings,
+  setEventServer,
   type Term,
 } from "../log/client.ts"
 import { kindWords } from "../log/LogPage.ts"
@@ -17,7 +19,7 @@ import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
-import { Switch } from "../ui/Switch.ts"
+import { Switch, SwitchBare } from "../ui/Switch.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Empty, ErrorLine } from "./parts.ts"
 import { SettingPage, unread } from "./Setting.ts"
@@ -26,7 +28,13 @@ const Server = Schema.Struct({ id: Schema.String, name: Schema.String })
 const TermKind = Schema.Literals(["word", "address", "pattern"])
 
 export const LogPanelMessage = UiSchema.TaggedEnum({
-  Loaded: { settings: LogSettings, servers: Schema.Array(Server) },
+  Loaded: {
+    settings: LogSettings,
+    servers: Schema.Array(Server),
+    eventsOff: Schema.Array(Schema.String),
+  },
+  SetEvents: { server: Schema.String, on: Schema.Boolean },
+  SavedEvents: { off: Schema.Array(Schema.String) },
   Failed: { reason: Schema.String },
   /** A change made by a control that needs no Save. */
   Changed: { change: Schema.Unknown },
@@ -44,10 +52,15 @@ const M = LogPanelMessage
 
 export const LoadLogSettings = Command.make("settings/LoadLogSettings", {}, () =>
   Effect.promise(async () => {
-    const [settings, servers] = await Promise.all([readLogSettings(), listServers()])
+    const [settings, servers, events] = await Promise.all([
+      readLogSettings(),
+      listServers(),
+      readEventServers(),
+    ])
     if (!settings.ok) return M.Failed({ reason: settings.reason })
     return M.Loaded({
       settings: settings.value,
+      eventsOff: events.ok ? events.value.off : [],
       servers: servers.ok ? servers.value.servers.map(({ id, name }) => ({ id, name })) : [],
     })
   }),
@@ -59,6 +72,16 @@ export const ChangeLogSettings = Command.make(
     Effect.promise(async () => {
       const got = await changeLogSettings(change)
       return got.ok ? M.Saved({ settings: got.value }) : M.Failed({ reason: got.reason })
+    }),
+)
+
+export const SetEventServer = Command.make(
+  "settings/SetEventServer",
+  { args: { server: Schema.String, on: Schema.Boolean }, mode: "queue" },
+  ({ server, on }) =>
+    Effect.promise(async () => {
+      const got = await setEventServer(server, on)
+      return got.ok ? M.SavedEvents({ off: got.value.off }) : M.Failed({ reason: got.reason })
     }),
 )
 
@@ -104,6 +127,8 @@ export const LogRow = Html.component({
     Failed: ($) => $.evolve({ failed: true }),
     Changed: ($) => $.model,
     Saved: ($) => $.model,
+    SetEvents: ($) => $.model,
+    SavedEvents: ($) => $.model,
     EditedTools: ($) => $.model,
     SavedTools: ($) => $.model,
     EditedName: ($) => $.model,
@@ -132,6 +157,7 @@ export const LogPanel = Html.component({
   model: Schema.Struct({
     settings: Schema.NullOr(LogSettings),
     servers: Schema.Array(Server),
+    eventsOff: Schema.Array(Schema.String),
     error: Schema.NullOr(Schema.String),
     tools: Schema.String,
     draft: Draft,
@@ -145,14 +171,27 @@ export const LogPanel = Html.component({
     $.set({
       settings: null,
       servers: [],
+      eventsOff: [],
       error: null,
       tools: "",
       draft: emptyDraft,
       adding: false,
     }).run(LoadLogSettings.make()),
   update: {
-    Loaded: ($, { settings, servers }) =>
-      $.evolve({ settings, servers, tools: settings.namesOnlyTools.join("\n"), error: null }),
+    SetEvents: ($, { server, on }) =>
+      $.evolve({ error: null }).run(SetEventServer.make({ server, on })),
+    SavedEvents: ($, { off }) =>
+      $.evolve({ eventsOff: off }).emit(
+        SettingsSectionEvents.Noticed({ text: "Saved whose events are taken." }),
+      ),
+    Loaded: ($, { settings, servers, eventsOff }) =>
+      $.evolve({
+        settings,
+        servers,
+        eventsOff,
+        tools: settings.namesOnlyTools.join("\n"),
+        error: null,
+      }),
     Failed: ($, { reason }) => $.evolve({ error: reason, adding: false }),
     Changed: ($, { change }) => $.evolve({ error: null }).run(ChangeLogSettings.make({ change })),
     Saved: ($, { settings }) => {
@@ -279,7 +318,7 @@ export const LogPanel = Html.component({
           title: "MCP servers",
           hook: "log-servers",
           description: calls
-            ? "Calls agents and bots make through the gateway. Names only keeps who called what and when, never what was sent or answered."
+            ? "Calls agents and bots make through the gateway. Names only keeps who called what and when, never what was sent or answered. Events are what a server can push to agents and bots."
             : "Tool calls are not kept, so neither is any server's.",
         },
         calls &&
@@ -315,6 +354,17 @@ export const LogPanel = Html.component({
                   h.span
                     .class("min-w-0 flex-1 truncate-1 text-13 text-ink")
                     .children(server.name || server.id),
+                  h.span.class("inline-flex items-center gap-2 text-12 text-muted").children(
+                    "Events",
+                    SwitchBare(h, {
+                      on: !model.eventsOff.includes(server.id),
+                      label: `Events of ${server.name || server.id}`,
+                      message: M.SetEvents({
+                        server: server.id,
+                        on: model.eventsOff.includes(server.id),
+                      }),
+                    }),
+                  ),
                   settings.servers[server.id] !== undefined &&
                     Button(h, { kind: "quiet", label: "Use the default" }).on(
                       "click",

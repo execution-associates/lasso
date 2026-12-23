@@ -76,6 +76,39 @@ export function policyActions(rt: Runtime): LassoAction[] {
         return row
       },
     }),
+    action({
+      name: "get_mcp_event_servers",
+      description: "The gateway servers whose events are off, for everyone.",
+      method: "GET",
+      path: "mcp-events/servers",
+      run: async () => {
+        admin()
+        return { off: (await policy(rt)).serversOff ?? [] }
+      },
+    }),
+    action({
+      name: "set_mcp_event_server",
+      description:
+        "Turn one gateway server's events on or off, for everyone. Off, its subscriptions stop; its tools stay.",
+      method: "PUT",
+      path: "mcp-events/servers/:id",
+      strict: true,
+      input: S.Struct({ id: S.String, on: S.Boolean }),
+      run: async ({ id, on }) => {
+        admin()
+        return rt.db.tx(async () => {
+          const was = await policy(rt)
+          const off = (was.serversOff ?? []).filter((one) => one !== id)
+          if (!on) off.push(id)
+          await rt.db.run(
+            "UPDATE mcp_event_policy SET policy=?, revision=revision+1 WHERE id=1",
+            JSON.stringify({ ...was, serversOff: off }),
+          )
+          rt.db.afterCommit(rt.poke)
+          return { off }
+        })
+      },
+    }),
   ]
 }
 

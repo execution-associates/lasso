@@ -510,7 +510,9 @@ export const Pushes = Html.component({
       ].filter((one) => typeof one === "string")
       return h.div
         .key(route.id)
-        .class("push-route flex min-w-0 flex-col gap-2 border-t border-line pt-2 first:border-t-0 first:pt-0")
+        .class(
+          "push-route flex min-w-0 flex-col gap-2 border-t border-line pt-2 first:border-t-0 first:pt-0",
+        )
         .children(
           h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(
             h.button

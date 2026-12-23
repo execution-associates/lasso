@@ -77,3 +77,11 @@ export type LogSettings = typeof LogSettings.Type
 const settings = send(Schema.decodeUnknownSync(LogSettings))
 export const readLogSettings = () => settings("GET", "/api/log/settings")
 export const changeLogSettings = (change: unknown) => settings("PUT", "/api/log/settings", change)
+
+const eventServers = send(
+  Schema.decodeUnknownSync(Schema.Struct({ off: Schema.Array(Schema.String) })),
+)
+/** The servers whose events nobody takes. */
+export const readEventServers = () => eventServers("GET", "/api/mcp-events/servers")
+export const setEventServer = (id: string, on: boolean) =>
+  eventServers("PUT", `/api/mcp-events/servers/${encodeURIComponent(id)}`, { on })

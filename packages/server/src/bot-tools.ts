@@ -56,6 +56,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_doc_history: "admin",
   restore_doc: "admin",
   set_mcp_event_policy: "admin",
+  get_mcp_event_servers: "admin",
+  set_mcp_event_server: "admin",
   list_mcp_events: "open",
   subscribe_mcp_event: "open",
   list_mcp_event_subscriptions: "open",

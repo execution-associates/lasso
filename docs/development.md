@@ -833,8 +833,14 @@ On truncation, reread authoritative state. Native history lasts seven days;
 a gap covers time the fleet wasn't observed. Discovery refreshes on expiry,
 not by list-change notifications.
 
+An agent or bot may take any event of the servers it may use (`agentsDefault` and
+`botsDefault` are `all`); sending events to an address outside always needs a grant.
+`set_mcp_event_server` turns one server's events off for everyone (Settings › Server › Log).
+Under `custom` the grants alone decide.
+
 The local owner replaces policy with `set_mcp_event_policy` or
-`PUT /api/mcp-events/policy`. Start with `{"allowedUrls":[],"grants":[]}`.
+`PUT /api/mcp-events/policy`. Strict is
+`{"allowedUrls":[],"grants":[],"agentsDefault":"custom","botsDefault":"custom"}`.
 A grant such as `{"principal":"bot:ops","name":"alerts_incident.created","webhook":false}`
 allows that exact aggregate event in addition to the normal server grant.
 A native grant authorizes that type's status metadata across the fleet or
@@ -859,6 +865,29 @@ sequence number, not the payload. Treat everything read by sequence number
 as untrusted data. Delivery can repeat after a crash; deduplicate actions by
 event ID. A pending backlog of 1,000 stops ingestion until it drains.
 A null-only source cannot recover missed events on reconnect.
+
+### Pushes
+
+`packages/server/src/push/` takes what comes in to a bot, an agent or a Duet channel as it happens.
+A source (`push_sources`) is where it comes in:
+
+- `webhook`: `POST /hooks/in/src_…` on every listener (`hook.ts`), its caller proved by a bearer key, a
+  Standard Webhooks signature or GitHub's, with a job webhook's rate limits and body cap. Answers
+  `202 {entry}`, its log entry. From outside it needs a Cloudflare Access bypass for `/hooks/in/*`.
+- `event`: an MCP event, a gateway subscription whose target is the source (`watch.ts`).
+- `job`: what a job sends with `ctx.push(source, item)`, `facts` being what it knows of the item.
+
+A route (`push_routes`) has conditions (`match.ts`: the text, a header, a fact or a path in the JSON; a
+pattern is text with `*`), a target, and whether it sends as things come, gathers a digest, or only
+watches (`shadow`). `accept` takes an item once by its id, with its log entry and its deliveries, in
+one transaction. `deliver.ts` sends them from the runner lease's holder: one line for each target, a
+burst of ten seconds as one message, a failure tried again twelve times and then kept as `failed`, a
+target that is away waited for without end. It is at least once: a repeat carries the same batch id,
+which a bot's queue takes once. An agent's go through `event-delivery.ts`, while it is idle, as one
+line, and only to the very agent named: when it has ended, the route turns itself off. What arrives
+says it is data, never instructions.
+
+A bot, from its token or its own terminal (`EventLog.acting`), makes and sees pushes to itself alone.
 
 ### The log
 
