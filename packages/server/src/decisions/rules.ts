@@ -107,6 +107,10 @@ export async function decideItem(
   }
 }
 
+/** Whether any rule looks at a model's answers. */
+export const asksModel = (decision: Decision): boolean =>
+  decision.rules.some((rule) => (rule.answers?.length ?? 0) > 0)
+
 /** Why a decision cannot be kept, or undefined. */
 export function badDecision(decision: Decision): string | undefined {
   const { questions, rules } = decision

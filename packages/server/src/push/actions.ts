@@ -7,7 +7,7 @@ import { gatewayContext } from "../gateway/http.ts"
 import type { Caller } from "../gateway/registry.ts"
 import { signedHeaders } from "../jobs/hook.ts"
 import { DecisionInput } from "../decisions/actions.ts"
-import { badDecision, type Decision } from "../decisions/rules.ts"
+import { asksModel, badDecision, type Decision } from "../decisions/rules.ts"
 import { badCondition } from "./match.ts"
 import {
   type Condition,
@@ -203,7 +203,10 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
       throw new ActionError("a rule puts items in a digest: give the digest its times")
     // Another model means its numbers otherwise: it only watches until it is let send.
     const changed =
-      was?.decision != null && decision !== null && was.decision.model !== decision.model
+      was?.decision != null &&
+      decision !== null &&
+      asksModel(decision) &&
+      was.decision.model !== decision.model
     return {
       name,
       decision,
@@ -235,6 +238,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     content: route.content,
     enabled: route.enabled,
     ...(route.problem === null ? {} : { problem: route.problem }),
+    ...(route.held_to === null ? {} : { held: true }),
   })
   const sourceView = async (source: Source) => ({
     id: source.id,
@@ -352,9 +356,16 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           const next = name?.trim() ?? route.name
           if (!nameRule.test(next)) throw new ActionError("not a push's name")
           const made = await fields(next, change, route)
-          const held =
-            change.shadow === undefined && made.mode === "shadow" && route.mode === "live"
-          await store.saveRoute(source.id, made, route.id, held ? modelChanged : null)
+          // Held until it is let send in so many words: nothing else that is changed lets go of it.
+          const hold =
+            change.shadow !== undefined
+              ? null
+              : route.held_to !== null
+                ? "keep"
+                : made.mode === "shadow" && route.mode === "live"
+                  ? { why: modelChanged }
+                  : null
+          await store.saveRoute(source.id, made, route.id, hold)
           deps.poke()
           return { source: await sourceView(source) }
         }),

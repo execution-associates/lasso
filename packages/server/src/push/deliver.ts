@@ -22,7 +22,7 @@ export interface PushSenders {
   readonly decide?: (
     item: PushItem,
     decision: Decision,
-    where: { readonly source: string; readonly target: string },
+    where: { readonly source: string; readonly target: string; readonly excluded: boolean },
   ) => Promise<Verdict>
 }
 
@@ -146,7 +146,8 @@ export class PushDelivery {
       `SELECT * FROM (SELECT d.id,d.route,d.payload,r.decision,r.outcome,r.name,r.target,
            row_number() OVER (PARTITION BY d.route ORDER BY d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='deciding' AND r.enabled=1 AND d.lease_until<=?) w
+         WHERE d.state='deciding' AND r.enabled=1 AND d.lease_until<=?
+           AND (r.held_to IS NULL OR d.id>r.held_to)) w
        ORDER BY place,id LIMIT ?`,
       this.now(),
       decidingMost * 2,
@@ -184,12 +185,16 @@ export class PushDelivery {
       // Its decision was taken off the route meanwhile: it goes as the route's others do.
       verdict = { outcome: row.outcome, rule: null }
     else {
-      const { headers, ...item } = payload
+      const { headers, excluded: _excluded, ...item } = payload
       try {
         verdict = await this.send.decide(
           { ...item, ...(headers === undefined ? {} : { headers: new Headers(headers) }) },
           decision,
-          { source: payload.source, target: whoOfTarget(row.target) ?? "" },
+          {
+            source: payload.source,
+            target: whoOfTarget(row.target) ?? "",
+            excluded: payload.excluded === true,
+          },
         )
       } catch (error) {
         verdict = { outcome: "deliver", rule: null, unclassified: String(error).slice(0, 300) }
@@ -306,6 +311,8 @@ export class PushDelivery {
     rest: EventProvider,
     live: (target: Extract<PushTarget, { kind: "agent" }>) => "here" | "gone" | "unknown",
     page: (address: string) => string | undefined,
+    /** Whether the agent is at work: only then does patience run out. */
+    working: (address: string) => boolean = () => false,
   ): EventProvider {
     const { db } = this.store
     const mine = (seqs: readonly number[]) => seqs[0]! < -base
@@ -332,7 +339,7 @@ export class PushDelivery {
             createdMs: target.createdMs,
             seq: -row.id - base,
             line: line(sentOf(row)),
-            mode: this.now() - row.due > patienceMs ? "now" : "idle",
+            mode: this.now() - row.due > patienceMs && working(target.address) ? "now" : "idle",
             ...(row.lease_until > this.now() ? { until: row.lease_until } : {}),
           })
         }

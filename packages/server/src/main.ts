@@ -122,7 +122,7 @@ import { duet, DuetAway } from "./duet.ts"
 import { decisionActions } from "./decisions/actions.ts"
 import { Decisions } from "./decisions/decide.ts"
 import { badQuestions } from "./decisions/model.ts"
-import { type Decision, decideItem, stateOf } from "./decisions/rules.ts"
+import { asksModel, type Decision, decideItem, stateOf } from "./decisions/rules.ts"
 import { logActions } from "./log/actions.ts"
 import { modelChanged, pushActions } from "./push/actions.ts"
 import { Away, PushDelivery } from "./push/deliver.ts"
@@ -1236,6 +1236,7 @@ const pushDelivery = new PushDelivery(
     // Plain rules see it all, here; the model only what may leave.
     decide: (item, decision, where) =>
       decideItem(item, decision, async () => {
+        if (where.excluded) throw new Error("kept out by an exclusion")
         const safe = await eventLog.forOutside({
           names: [
             where.source,
@@ -1258,7 +1259,8 @@ const pushDelivery = new PushDelivery(
           model: decision.model,
           state: stateOf(
             { ...item, title, from, text: safe.text, facts: safe.facts as Record<string, unknown> },
-            decision.context,
+            // The person's own words, but a secret in them stays here all the same.
+            await eventLog.masked(decision.context),
           ),
           questions: decision.questions,
         })
@@ -1328,6 +1330,9 @@ function startEventDelivery(rt: EventRuntime) {
         return !one && target.address.includes("/") ? "unknown" : "gone"
       },
       page,
+      (address) =>
+        fleet.snapshot().terminals.find((one) => one.address === address)?.status?.state ===
+        "working",
     ),
     terminal: (address) => {
       const { terminals } = fleet.snapshot()
@@ -1701,7 +1706,7 @@ const everyAction: ReadonlyArray<LassoAction> = [
   }),
   ...pushActions({
     badModel: async (decision: Decision) => {
-      if (!decision.rules.some((one) => one.answers?.length)) return undefined
+      if (!asksModel(decision)) return undefined
       try {
         const model = await decisions.model(decision.model)
         return badQuestions(decision.questions, model.provider)

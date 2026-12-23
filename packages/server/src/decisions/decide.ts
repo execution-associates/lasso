@@ -24,6 +24,7 @@ export interface DecisionSettings {
 const keyMs = 10_000
 const none: DecisionSettings = { models: [], default: null }
 const row = "decision_models"
+const lastRow = "decision_models_last"
 const nameRule = /^[a-z0-9][a-z0-9.-]{0,40}$/
 const keyRule = /^(op:\/\/[^/\r\n]+\/[^/\r\n]+\/[^\r\n]+|(?:env|secret):[A-Za-z_][A-Za-z0-9_]*)$/
 
@@ -70,17 +71,15 @@ const served = (settings: DecisionSettings, name: string | null) => {
   const one = settings.models.find((held) => held.name === name)
   return one && JSON.stringify([one.provider, one.model, one.url, one.account])
 }
-/** The names, null for the default, another model answers to now: numbers set for one do not hold for it. */
-export function movedModels(was: DecisionSettings, now: DecisionSettings): Array<string | null> {
-  const moved = (before: string | undefined, after: string | undefined) =>
-    before !== undefined && after !== undefined && before !== after
-  return [
-    ...was.models
-      .map((one) => one.name)
-      .filter((name) => moved(served(was, name), served(now, name))),
-    ...(moved(served(was, was.default), served(now, now.default)) ? [null] : []),
-  ]
-}
+/** What each name last answered with, `""` the default: a model taken away and another put in its place is another. */
+type Last = Readonly<Record<string, string>>
+const lastOf = (settings: DecisionSettings): Last =>
+  Object.fromEntries(
+    ["", ...settings.models.map((one) => one.name)].flatMap((name) => {
+      const by = served(settings, name === "" ? settings.default : name)
+      return by === undefined ? [] : [[name, by]]
+    }),
+  )
 
 export class Decisions {
   private readonly keys = new Map<string, { value: string; at: number }>()
@@ -97,13 +96,38 @@ export class Decisions {
     return found ? { ...none, ...(JSON.parse(found.value) as DecisionSettings) } : none
   }
 
-  /** One change to what there is now, so two made at once do not undo each other. */
-  change(edit: (was: DecisionSettings) => DecisionSettings) {
+  /**
+   * One change to what there is now, so two made at once do not undo each
+   * other. `moved` is told, in the same transaction, of the names (null for
+   * the default) another model answers to than last did: numbers set for one
+   * do not hold for it.
+   */
+  change(
+    edit: (was: DecisionSettings) => DecisionSettings,
+    moved: (names: ReadonlyArray<string | null>) => Promise<unknown>,
+  ): Promise<DecisionSettings> {
     return this.db.tx(async () => {
       const was = await this.settings()
+      const kept = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key=?", lastRow)
+      const before: Last = { ...(kept ? (JSON.parse(kept.value) as Last) : {}), ...lastOf(was) }
       const now = await this.save(edit(was))
-      return { now, moved: movedModels(was, now) }
+      const after = lastOf(now)
+      await this.put(lastRow, { ...before, ...after })
+      await moved(
+        Object.entries(after)
+          .filter(([name, by]) => before[name] !== undefined && before[name] !== by)
+          .map(([name]) => (name === "" ? null : name)),
+      )
+      return now
     })
+  }
+
+  private put(key: string, value: unknown) {
+    return this.db.run(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      key,
+      JSON.stringify(value),
+    )
   }
 
   async save(given: DecisionSettings): Promise<DecisionSettings> {
@@ -113,11 +137,7 @@ export class Decisions {
     if (given.default !== null && !names.has(given.default))
       throw new DecisionError(`there is no decision model ${given.default}`)
     const next = { models, default: given.default ?? models[0]?.name ?? null }
-    await this.db.run(
-      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      row,
-      JSON.stringify(next),
-    )
+    await this.put(row, next)
     this.keys.clear()
     this.unread.clear()
     return next

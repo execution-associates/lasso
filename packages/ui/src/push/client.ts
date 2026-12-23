@@ -23,6 +23,7 @@ export const Route = S.Struct({
   content: S.Literals(["inline", "pointer"]),
   enabled: S.Boolean,
   problem: S.optionalKey(S.String),
+  held: S.optionalKey(S.Boolean),
 })
 export type Route = typeof Route.Type
 export const Source = S.Struct({

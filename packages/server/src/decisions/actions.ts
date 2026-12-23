@@ -132,9 +132,7 @@ export function decisionActions({
       run: (given) => {
         admin()
         return said(async () => {
-          const { now, moved: names } = await decisions.change(() => given)
-          await moved(names)
-          return now
+          return decisions.change(() => given, moved)
         })
       },
     }),
@@ -153,7 +151,7 @@ export function decisionActions({
       run: ({ add, remove, default: usual }) => {
         admin()
         return said(async () => {
-          const { now, moved: names } = await decisions.change((was) => {
+          return decisions.change((was) => {
             if (add && was.models.some((one) => one.name === add.name))
               throw new DecisionError(`there is a decision model ${add.name} already`)
             const models = was.models.filter((one) => one.name !== remove)
@@ -161,9 +159,7 @@ export function decisionActions({
               models: add ? [...models, add] : models,
               default: usual ?? (was.default === remove ? null : was.default),
             }
-          })
-          await moved(names)
-          return now
+          }, moved)
         })
       },
     }),

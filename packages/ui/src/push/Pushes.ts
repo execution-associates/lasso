@@ -561,7 +561,9 @@ export const Pushes = Html.component({
                 Switch(h, {
                   on: route.shadow,
                   label: "Only watch",
-                  hint: "Records what it would send, and sends nothing.",
+                  hint: route.held
+                    ? "Held: turn this off to let it send, with what has waited."
+                    : "Records what it would send, and sends nothing.",
                   message: M.Shadowed({ route: route.id, shadow: !route.shadow }),
                 }),
               deliveries(route),

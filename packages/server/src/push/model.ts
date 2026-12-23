@@ -64,7 +64,13 @@ export interface Route {
   readonly content: "inline" | "pointer"
   readonly enabled: boolean
   readonly created: number
-  /** Why lasso turned it off, such as an agent that is gone. */
+  /**
+   * Set while lasso holds it, another model having come behind its decision:
+   * what waited up to this delivery waits on, and what comes after is only
+   * watched, until the person lets it send.
+   */
+  readonly held_to: number | null
+  /** Why lasso turned it off or holds it, such as an agent that is gone. */
   readonly problem: string | null
 }
 
@@ -92,6 +98,8 @@ export interface Payload {
   /** Kept only while it is being decided. */
   readonly data?: unknown
   readonly facts?: Record<string, unknown>
+  /** An exclusion of the log's matched it: no model outside is asked. */
+  readonly excluded?: true
   /** Those its route's rules look at. */
   readonly headers?: Readonly<Record<string, string>>
 }

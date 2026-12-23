@@ -212,6 +212,12 @@ export class EventLog implements LogSink {
     return { text: cleanText(given.text, masks).text, facts: facts.data }
   }
 
+  /** Text with lasso's secrets, codes and card numbers taken out; none of it while they are unknown. */
+  async masked(text: string): Promise<string> {
+    const masks = this.masks()
+    return masks === undefined ? "" : cleanText(text, masks).text
+  }
+
   /** Keeps an entry, in the caller's transaction. Its id; undefined when its kind is off. */
   async record(entry: NewEntry): Promise<number | undefined> {
     const settings = await this.settings()

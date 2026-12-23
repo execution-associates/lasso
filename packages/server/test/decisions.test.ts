@@ -175,6 +175,12 @@ test("models are kept with references to their keys, never keys", async () => {
     default: "gemini",
   })
   expect(moved).toEqual([null, "jev"])
+  // Taken away and another put in its place is another model too.
+  await call(undefined, "change_decision_models", { remove: "gemini" })
+  await call(undefined, "change_decision_models", { remove: "jev" })
+  moved.length = 0
+  await call(undefined, "change_decision_models", { add: { ...models.gemini, name: "jev" } })
+  expect(moved.toSorted()).toEqual([null, "jev"].toSorted())
   await db.close()
 })
 

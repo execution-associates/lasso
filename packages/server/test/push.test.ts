@@ -849,17 +849,22 @@ test("another model only watches until it is let send, and an impossible decisio
 })
 
 test("an agent that is never idle gets a push all the same, after five minutes", async () => {
+  let working = true
   const { secret, source } = await make({ to: { agent: "t7" } })
   await post(source.id, secret, "x")
   const provider = delivery.provider(
     { items: async () => [] } as unknown as EventProvider,
     () => "here",
     (address) => address,
+    () => working,
   )
   now += burstMs + 1
   expect((await provider.items())[0]!.mode).toBe("idle")
   now += 5 * 60_000 + 1
   expect((await provider.items())[0]!.mode).toBe("now")
+  // An agent that is idle takes it in its turn: an unsent draft holds up nobody else.
+  working = false
+  expect((await provider.items())[0]!.mode).toBe("idle")
 })
 
 test("data Postgres would refuse is taken all the same, and judged", async () => {
@@ -965,6 +970,7 @@ test("a late push goes before another's that waits for idle, and a digest's pati
     { items: async () => [idle] } as unknown as EventProvider,
     () => "here",
     (address) => address,
+    () => true,
   )
   now += burstMs + 1
   expect((await provider.items()).map((one) => one.store)).toEqual([undefined, "push"])
@@ -972,4 +978,100 @@ test("a late push goes before another's that waits for idle, and a digest's pati
   expect((await provider.items()).map((one) => one.store)).toEqual(["push", undefined])
   await db.run("UPDATE push_deliveries SET due=?", now - 1000)
   expect((await provider.items()).map((one) => one.mode)).toEqual(["idle", "idle"])
+})
+
+test("a held route keeps what waits through every other change, decided or not", async () => {
+  judge(() => 0.9)
+  const { secret, source } = await make({ decision: judged, digest })
+  const route = source.routes[0]!.id
+  await post(source.id, secret, { say: "gathered" })
+  await delivery.tick()
+  await post(source.id, secret, { say: "undecided" })
+  expect(await store.holdDecided([null], "changed")).toBe(1)
+  const edits = [
+    { name: "Renamed" },
+    { enabled: false },
+    { enabled: true },
+    { filter: [{ field: "say", op: "exists" }] },
+    { decision: { ...judged, model: "other" } },
+    { decision: judged },
+    { digest: { ...digest, times: ["07:00"] } },
+  ]
+  for (const edit of edits) {
+    await call("update_push_route", { id: route, ...edit })
+    expect(await store.route(route)).toMatchObject({ mode: "shadow", problem: "changed" })
+  }
+  // What comes while it is held is judged and only watched, so there is something to look at.
+  await post(source.id, secret, { say: "later" })
+  await delivery.tick()
+  await settle()
+  expect(sent).toEqual([])
+  const rows = async () =>
+    (await store.deliveries(route)).toReversed().map((one) => [one.state, one.verdict !== null])
+  expect(await rows()).toEqual([
+    ["waiting", true],
+    ["deciding", false],
+    ["shadow", true],
+  ])
+  await call("update_push_route", { id: route, shadow: false })
+  await settle()
+  await settle()
+  expect(sent.map((one) => one.text).join()).toMatch(/gathered[^]*undecided/)
+  expect(sent.map((one) => one.text).join()).not.toContain("later")
+})
+
+test("a held route told to only watch lets go of what waits, as any does", async () => {
+  judge(() => 0.9)
+  const { secret, source } = await make({ decision: judged, digest })
+  const route = source.routes[0]!.id
+  await post(source.id, secret, { say: "a" })
+  await store.holdDecided([null], "changed")
+  await call("update_push_route", { id: route, shadow: true })
+  expect(await store.route(route)).toMatchObject({ problem: null, held_to: null })
+  expect(await states(route)).toEqual(["shadow"])
+})
+
+test("a decision of plain rules has no model to change", async () => {
+  const plain = { ...judged, questions: {}, rules: [judged.rules[1]] }
+  const { source } = await make({ decision: plain, digest })
+  expect(await store.holdDecided([null], "changed")).toBe(0)
+  await call("update_push_route", {
+    id: source.routes[0]!.id,
+    decision: { ...plain, model: "other" },
+  })
+  expect(await store.route(source.routes[0]!.id)).toMatchObject({ mode: "live" })
+})
+
+test("a header's name that is none is refused, and harms nothing if it is there", async () => {
+  const item = [{ field: "header:x github event", op: "exists" }]
+  await expect(make({ filter: item })).rejects.toMatchObject({ status: 400 })
+  await expect(
+    make({ decision: { ...judged, rules: [{ item, outcome: "log" }] }, digest }),
+  ).rejects.toMatchObject({ status: 400 })
+  expect(holds({ text: "x", headers: new Headers() }, { field: "header:", op: "exists" })).toBe(
+    false,
+  )
+})
+
+test("what the log's exclusions matched anywhere is not judged outside", async () => {
+  const seen: boolean[] = []
+  delivery = new PushDelivery(
+    store,
+    {
+      bot: async () => {},
+      duet: async () => {},
+      decide: async (_item, _decision, where) => {
+        seen.push(where.excluded)
+        return { outcome: "deliver", rule: null }
+      },
+    },
+    () => true,
+    () => now,
+  )
+  await log.change({ addExclusion: { name: "x", terms: [{ kind: "word", value: "maple" }] } })
+  const { secret, source } = await make({ decision: judged, digest })
+  await post(source.id, secret, "one", { "x-hook-topic": "maple" })
+  await post(source.id, secret, "two")
+  await delivery.tick()
+  expect(seen).toEqual([true, false])
 })

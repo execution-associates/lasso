@@ -219,14 +219,30 @@ export class PushStore {
     source: string,
     fields: RouteFields,
     id = newId("rte"),
-    /** Why it only watches though nobody asked it to: what waits is held, not let go. */
-    held: string | null = null,
+    /** `keep`: a hold it is under stays. Else why it is held from now on; null: it is not. */
+    hold: "keep" | { readonly why: string } | null = null,
   ): Promise<Route> {
     return this.db.tx(async () => {
-      const route = await this.writeRoute(source, fields, id)
-      if (held !== null) {
-        await this.db.run("UPDATE push_routes SET problem=? WHERE id=?", held, id)
-        return { ...route, problem: held }
+      const was = hold === "keep" ? await this.route(id) : undefined
+      let route = await this.writeRoute(source, fields, id)
+      const why = hold === "keep" ? (was?.held_to == null ? null : was.problem) : hold?.why
+      if (why != null && route.target !== null) {
+        await this.db.run(
+          `UPDATE push_routes SET problem=?,held_to=COALESCE(?::bigint,
+             (SELECT COALESCE(max(id),0) FROM push_deliveries)) WHERE id=?`,
+          why,
+          was?.held_to ?? null,
+          id,
+        )
+        route = (await this.route(id))!
+        // It waits, whatever else is changed; a digest it no longer gathers for waits with the rest.
+        if (route.digest === null)
+          await this.db.run(
+            "UPDATE push_deliveries SET state='waiting',due=? WHERE route=? AND state='digest'",
+            this.now(),
+            id,
+          )
+        return route
       }
       const ended = route.target === null ? "logged" : route.mode === "shadow" ? "shadow" : null
       if (ended !== null)
@@ -254,7 +270,7 @@ export class PushStore {
          outcome=excluded.outcome,
          slot=CASE WHEN push_routes.digest IS DISTINCT FROM excluded.digest THEN NULL ELSE push_routes.slot END,
          digest=excluded.digest,decision=excluded.decision,mode=excluded.mode,content=excluded.content,
-         enabled=excluded.enabled,problem=NULL
+         enabled=excluded.enabled,problem=NULL,held_to=NULL
        RETURNING *`,
       id,
       source,
@@ -277,7 +293,10 @@ export class PushStore {
     if (models.length === 0) return 0
     return (
       await this.db.run(
-        `UPDATE push_routes SET mode='shadow',problem=? WHERE mode='live' AND decision IS NOT NULL
+        `UPDATE push_routes SET mode='shadow',problem=?,
+             held_to=(SELECT COALESCE(max(id),0) FROM push_deliveries)
+           WHERE mode='live' AND decision IS NOT NULL
+           AND jsonb_path_exists(decision, '$.rules[*].answers[*]')
            AND (decision->>'model' IN (SELECT jsonb_array_elements_text(?::jsonb))
              OR (?=1 AND decision->>'model' IS NULL))`,
         problem,
@@ -365,6 +384,10 @@ export class PushStore {
             ...(headers === undefined ? {} : { headers }),
           },
         })) ?? null
+      const excluded =
+        entry !== null &&
+        (await this.db.get("SELECT 1 FROM log_entries WHERE id=? AND state='excluded'", entry)) !==
+          undefined
       await this.db.run(
         "UPDATE push_seen SET entry=? WHERE source=? AND id=?",
         entry,
@@ -397,6 +420,7 @@ export class PushStore {
                 ...(item.facts === undefined ? {} : { facts: item.facts }),
                 text: plain(item.text.slice(0, judgedCap)),
                 headers: ruledHeaders(route.decision, item.headers),
+                ...(excluded ? { excluded: true as const } : {}),
               },
           now,
         )
@@ -493,7 +517,13 @@ export class PushStore {
               ? "digest"
               : "waiting"
       const open = state === "waiting" || state === "digest"
-      const { data: _data, facts: _facts, headers: _headers, ...rest } = row.payload
+      const {
+        data: _data,
+        facts: _facts,
+        headers: _headers,
+        excluded: _excluded,
+        ...rest
+      } = row.payload
       const payload = { ...rest, text: rest.text.slice(0, payloadCap) }
       await this.db.run(
         `UPDATE push_deliveries SET state=?,outcome=?,verdict=?::jsonb,payload=?::jsonb,lease_until=0,due=?,settled=?
