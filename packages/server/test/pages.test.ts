@@ -355,10 +355,21 @@ for (const host of [null, "remote"]) {
     writeFileSync(join(root, "rick.png"), "rick")
     writeFileSync(join(root, "index.html"), "another page")
     writeFileSync(join(root, "img dir", "a b.png"), "nested")
-    for (const name of [".env", ".git/config.json", "id_rsa", "secrets.json", "notes.bin"])
+    for (const name of [
+      ".env",
+      ".git/config.json",
+      "id_rsa",
+      "secrets.json",
+      "client_secret_1.json",
+      "application_default_credentials.json",
+      "token.json",
+      "notes.bin",
+    ])
       writeFileSync(join(root, name), "private")
     writeFileSync(join(dir, "outside.png"), "outside")
     symlinkSync(join(dir, "outside.png"), join(root, "out.png"))
+    symlinkSync(".env", join(root, "data.txt"))
+    symlinkSync(".git/config.json", join(root, "linked.json"))
     const [open] = pageActions({
       store,
       messages,
@@ -392,6 +403,11 @@ for (const host of [null, "remote"]) {
       ".git/config.json",
       "id_rsa",
       "secrets.json",
+      "client_secret_1.json",
+      "application_default_credentials.json",
+      "token.json",
+      "data.txt",
+      "linked.json",
       "notes.bin",
       "out.png",
       "..%2foutside.png",
@@ -401,9 +417,11 @@ for (const host of [null, "remote"]) {
 }
 
 test("a file kept in the home folder or the root loads nothing beside it", () => {
-  expect(besideFile(null, join(homedir(), "a.html"), "a.png")).toBe(false)
-  expect(besideFile("remote", "/a.html", "a.png")).toBe(false)
-  expect(besideFile(null, join(homedir(), "site", "a.html"), "a.png")).toBe(true)
+  expect(besideFile(null, homedir(), "a.png")).toBe(false)
+  for (const root of ["/", "/root", "/Users/x", "/home/x"])
+    expect(besideFile("remote", root, "a.png")).toBe(false)
+  expect(besideFile(null, join(homedir(), "site"), "a.png")).toBe(true)
+  expect(besideFile(null, "/srv/site", "design-tokens.json")).toBe(true)
 })
 
 test("all pages get the bridge, with declared rules escaped in the script", async () => {

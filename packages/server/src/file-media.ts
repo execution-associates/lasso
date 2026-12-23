@@ -101,6 +101,8 @@ export const bytesAre = (type: string, head: Uint8Array): boolean => {
 export interface FileBytes {
   /** The physical site folder when the caller requested containment. */
   readonly root?: string
+  /** With `root`, the physical file, every link followed. */
+  readonly resolved?: string
   readonly size: number
   readonly mtime: number
   read(start: number, end: number): Promise<Uint8Array>
@@ -125,7 +127,7 @@ export const openBytes = async (
     const stat = await file.stat().catch(() => undefined)
     if (!stat || !stat.isFile()) return undefined
     return {
-      ...(root ? { root } : {}),
+      ...(root ? { root, resolved } : {}),
       size: stat.size,
       mtime: stat.mtimeMs,
       read: async (start, end) => {
@@ -181,7 +183,7 @@ export const openBytes = async (
   const [size = "", mtime = "", ...kind] = (reply[0] ?? "").trim().split(" ")
   if (kind.join(" ") !== "regular file" && kind.join(" ") !== "regular empty file") return undefined
   return {
-    ...(root ? { root } : {}),
+    ...(root ? { root, resolved } : {}),
     size: Number(size),
     mtime: Number(mtime) * 1000,
     read: async (start, end) => {

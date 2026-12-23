@@ -304,7 +304,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "open_page",
       description:
-        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The sandbox reloads on changes. Relative paths work: a page can load the files in its folder and the folders under it, so keep private files out. A single file's page loads web assets only (images, styles, scripts, fonts, media, data), never hidden or secret-named files, and nothing beside a file kept in the home folder. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
+        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The page reloads when its HTML file changes, or for a folder page anything in the folder. Relative paths work: a page can load the files in its folder and the folders under it, so keep private files out. A single file's page loads web assets only (images, styles, scripts, fonts, media, data), never hidden or secret-named files, and nothing beside a file kept in the home folder. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
       method: "POST",
       path: "open-page",
       input: Schema.Struct({
@@ -574,7 +574,6 @@ export async function servePage(
       headers: { Location: `${pathname}/${site()}`, "Cache-Control": "no-store" },
     })
   const isEntry = !asset || asset.relative === entry
-  if (!opened.folder && !isEntry && !besideFile(host, opened.path, asset.relative)) return missing()
   const path = opened.folder
     ? posix.join(opened.path, asset?.relative ?? entry)
     : isEntry
@@ -585,6 +584,14 @@ export async function servePage(
   const root = opened.folder ? opened.path : isEntry ? undefined : posix.dirname(opened.path)
   const file = await openBytes(call, host, path, root).catch(() => undefined)
   if (!file) return missing()
+  // The name asked for and the file it leads to, a link followed, must both be ones
+  // a single file's page may load, from the folder where it really is.
+  if (!opened.folder && !isEntry) {
+    const { root: real, resolved } = file
+    if (!real || !resolved) return missing()
+    const names = [asset.relative, posix.relative(real, resolved)]
+    if (!names.every((name) => besideFile(host, real, name))) return missing()
+  }
   if (file.size > pageLimit) return new Response("the page is too large", { status: 413 })
   const html = isEntry || /\.html?$/i.test(path)
   const stamp =
@@ -613,7 +620,7 @@ export async function servePage(
     // A file's page has a header of its own: a shell that predates it reads the
     // folder's token as leading to index.html, which here is some other file.
     if (opened.folder) headers.set("Lasso-Page-Token", tokens.mint(page, id, opened.nonce))
-    else headers.set("Lasso-Page-Site", site())
+    else if (!entry.includes("\\")) headers.set("Lasso-Page-Site", site())
     headers.set("Cache-Control", "no-store, no-transform")
   }
   // The viewer's storage is private and changes independently of the site.
