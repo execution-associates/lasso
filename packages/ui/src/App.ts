@@ -2244,7 +2244,8 @@ export const App = Html.component({
         return world.chat === "absent" ? back : back.run(LoadAsks.make({ rev }))
       }
       case "ToggledRail": {
-        const step = $.set({ ...model, railOpen: !model.railOpen })
+        // An open menu or tip goes with the sidebar it was on.
+        const step = $.set({ ...model, railOpen: !model.railOpen, tip: null })
         return model.narrow
           ? step
           : step.viewTransition([model.railOpen ? "rail-close" : "rail-open"])

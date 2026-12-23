@@ -192,7 +192,7 @@ describe("the Inbox", () => {
   )
 
   it.effect(
-    "opens from the footer with its count and pages one card at a time by button, key and swipe, and closes on a press outside",
+    "opens from the sidebar with its count and pages one card at a time by button, key and swipe, and closes on a press outside",
     () =>
       Effect.gen(function* () {
         const s = yield* scene()

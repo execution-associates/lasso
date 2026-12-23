@@ -1195,9 +1195,7 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     mark,
     here: place.kind === "agent" && place.id === idOf(one),
   })
-  const agents = byPriority(runningAgents(model.world), model.seen).map((one) =>
-    terminal(one, markOf(one, model.seen)),
-  )
+  const agents = runningAgents(model.world).map((one) => terminal(one, markOf(one, model.seen)))
   const plain = shells(model.world).map((one) => terminal(one, "terminal"))
   const bots = model.world.bots.map((bot) => ({
     id: bot.name,
@@ -1208,13 +1206,17 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   }))
   const asking = (items: ReadonlyArray<{ readonly mark: MarkKind }>) =>
     items.some((item) => item.mark === "needs-you") ? ("needs-you" as const) : undefined
+  // In the fleet's order, not by priority: a row must not move under the pointer.
+  // A menu left with nothing keeps its icon while open, so it can close.
+  const label = (name: string, mark: string | undefined) =>
+    mark === undefined ? name : `${name}, needs you`
   return [
-    agents.length + plain.length > 0 &&
+    (agents.length + plain.length > 0 || model.tip === "strip:agents") &&
       StripMenu(
         h,
         model,
         "agents",
-        "Agents",
+        label("Agents", asking(agents)),
         // As on a phone's Agents tab.
         "terminal",
         [
@@ -1223,7 +1225,16 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         ],
         asking(agents),
       ),
-    bots.length > 0 && StripMenu(h, model, "bots", "Bots", "bots", [{ items: bots }], asking(bots)),
+    (bots.length > 0 || model.tip === "strip:bots") &&
+      StripMenu(
+        h,
+        model,
+        "bots",
+        label("Bots", asking(bots)),
+        "bots",
+        [{ items: bots }],
+        asking(bots),
+      ),
   ]
 }
 
@@ -1237,10 +1248,11 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const jobs = jobsMark(model)
   const library = place.kind === "docs" || place.kind === "doc"
   const places = [
+    // In the Library it returns to the page it was opened from, as the gear does.
     {
       id: "library",
-      href: href(docsRoute),
-      label: "Library",
+      href: href(library ? (model.beforeLibrary ?? nowRoute) : docsRoute),
+      label: library ? "Close the Library" : "Library",
       icon: "library" as const,
       here: library,
     },
@@ -1278,7 +1290,13 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     h,
     model,
     "places",
-    "Places",
+    [
+      "Places",
+      jobs.count > 0 && `${jobs.count} failed or waiting`,
+      risky > 0 && `${risky} at risk or off track`,
+    ]
+      .filter(Boolean)
+      .join(", "),
     "more",
     [{ items: places }, { heading: "Running", items: running, scroll: "Nothing running" }],
     jobs.failed ? "error" : jobs.count > 0 ? "needs-you" : risky > 0 ? "plan-at_risk" : undefined,

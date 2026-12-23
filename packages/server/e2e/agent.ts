@@ -85,6 +85,28 @@ export async function run(s: System) {
   await shown("Echo Report the weather")
   await publicName("")
 
+  // The folded sidebar reaches an agent and a place through its icons' menus:
+  // under the pointer, and from the keyboard.
+  await page.goto(`${base}/now`)
+  await press(".rail-toggle")
+  await page.waitForSelector(".rail-strip")
+  await page.hover('.strip-menu[data-section="agents"]')
+  const row = await page.waitForSelector(`.menu a[href="/agent/${address}"]`, { visible: true })
+  await row!.click()
+  await page.waitForFunction((at) => location.pathname === at, {}, `/agent/${address}`)
+  await page.focus('.strip-menu[data-section="places"]')
+  await page.keyboard.press("Enter")
+  await page.waitForSelector('.menu a[href="/library"][data-highlighted]', { visible: true })
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => location.pathname === "/library")
+  await press(".rail-toggle")
+  await page.waitForSelector(".rail .jump")
+  await press(".rail .jump")
+  await page.waitForSelector('[role="dialog"]', { visible: true })
+  await page.keyboard.press("Escape")
+  await page.goto(`${base}/agent/${address}`)
+  await shown("Echo Report the weather")
+
   // A permission prompt in the agent's terminal is an ask in the Inbox.
   async function permit(command: string) {
     await send(`PERMIT: ${command}`)
