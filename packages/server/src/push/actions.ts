@@ -359,12 +359,10 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           // Held until it is let send in so many words: nothing else that is changed lets go of it.
           const hold =
             change.shadow !== undefined
-              ? null
-              : route.held_to !== null
-                ? "keep"
-                : made.mode === "shadow" && route.mode === "live"
-                  ? { why: modelChanged }
-                  : null
+              ? "release"
+              : made.mode === "shadow" && route.mode === "live"
+                ? { why: modelChanged }
+                : null
           await store.saveRoute(source.id, made, route.id, hold)
           deps.poke()
           return { source: await sourceView(source) }

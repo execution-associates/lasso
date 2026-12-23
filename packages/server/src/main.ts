@@ -1262,7 +1262,14 @@ const pushDelivery = new PushDelivery(
             // The person's own words, but a secret in them stays here all the same.
             await eventLog.masked(decision.context),
           ),
-          questions: decision.questions,
+          questions: Object.fromEntries(
+            await Promise.all(
+              Object.entries(decision.questions).map(
+                async ([id, one]) =>
+                  [id, { ...one, instructions: await eventLog.masked(one.instructions) }] as const,
+              ),
+            ),
+          ),
         })
       }),
   },

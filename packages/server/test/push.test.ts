@@ -1075,3 +1075,59 @@ test("what the log's exclusions matched anywhere is not judged outside", async (
   await delivery.tick()
   expect(seen).toEqual([true, false])
 })
+
+test("what is being asked about as its route is held is asked again, not lost", async () => {
+  const asked: Array<PromiseWithResolvers<void>> = []
+  let by = "old"
+  delivery = new PushDelivery(
+    store,
+    {
+      bot: async (id, event) => sent.push({ to: id, text: event.content }),
+      duet: async () => {},
+      decide: async () => {
+        const model = by
+        const wait = Promise.withResolvers<void>()
+        if (model === "old") {
+          asked.push(wait)
+          await wait.promise
+        }
+        return { outcome: "deliver", rule: model }
+      },
+    },
+    () => true,
+    () => now,
+  )
+  const { secret, source } = await make({ decision: judged, digest })
+  const route = source.routes[0]!.id
+  for (const say of ["a", "b", "c"]) await post(source.id, secret, { say })
+  const first = delivery.tick()
+  while (asked.length < 3) await Bun.sleep(10)
+  await store.holdDecided([null], "changed")
+  for (const one of asked) one.resolve()
+  await first
+  await settle()
+  expect(await states(route)).toEqual(["deciding", "deciding", "deciding"])
+  by = "new"
+  await call("update_push_route", { id: route, shadow: false })
+  await delivery.tick()
+  await settle()
+  expect(sent).toHaveLength(1)
+  const rows = await store.deliveries(route)
+  expect(rows.map((one) => one.verdict?.rule)).toEqual(["new", "new", "new"])
+})
+
+test("an edit made from before a hold does not let go of it", async () => {
+  judge(() => 0.9)
+  const { secret, source } = await make({ decision: judged, digest })
+  const route = (await store.route(source.routes[0]!.id))!
+  await post(source.id, secret, { say: "a" })
+  await store.holdDecided([null], "changed")
+  await store.saveRoute(source.id, { ...route, name: "Stale" }, route.id)
+  expect(await store.route(route.id)).toMatchObject({
+    name: "Stale",
+    mode: "shadow",
+    problem: "changed",
+  })
+  await settle()
+  expect(await states(route.id)).toEqual(["deciding"])
+})

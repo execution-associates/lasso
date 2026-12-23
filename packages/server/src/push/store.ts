@@ -219,13 +219,17 @@ export class PushStore {
     source: string,
     fields: RouteFields,
     id = newId("rte"),
-    /** `keep`: a hold it is under stays. Else why it is held from now on; null: it is not. */
-    hold: "keep" | { readonly why: string } | null = null,
+    /**
+     * Why it is held from now on; `release` lets go of a hold it is under. Else
+     * a hold stays, one that came after the caller looked at the route too.
+     */
+    hold: "release" | { readonly why: string } | null = null,
   ): Promise<Route> {
     return this.db.tx(async () => {
-      const was = hold === "keep" ? await this.route(id) : undefined
-      let route = await this.writeRoute(source, fields, id)
-      const why = hold === "keep" ? (was?.held_to == null ? null : was.problem) : hold?.why
+      const before = hold === "release" ? undefined : await this.route(id)
+      const was = before?.held_to == null ? undefined : before
+      let route = await this.writeRoute(source, was ? { ...fields, mode: "shadow" } : fields, id)
+      const why = was ? was.problem : hold === "release" ? null : hold?.why
       if (why != null && route.target !== null) {
         await this.db.run(
           `UPDATE push_routes SET problem=?,held_to=COALESCE(?::bigint,
@@ -501,6 +505,11 @@ export class PushStore {
       )
       const route = row && (await this.route(row.route))
       if (!row || !route) return
+      // Held while it was being asked about: the answer is the other model's, so it waits to be asked again.
+      if (route.held_to !== null && id <= route.held_to) {
+        await this.db.run("UPDATE push_deliveries SET lease_until=0 WHERE id=?", id)
+        return
+      }
       const now = this.now()
       const outcome =
         route.target === null
