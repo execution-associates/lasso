@@ -54,7 +54,7 @@ export const BotTarget = S.Struct({
 })
 export type BotTarget = typeof BotTarget.Type
 
-/** The script of every job that fires a bot: one call, which does what its spec's bot says. */
+/** The script shown for a job that fires a bot. Lasso does what it says itself (runner.ts's firePart). */
 export const botTargetCode = `// Fires the bot its spec's bot names: its prompt, or its watch's command's output.
 import { job } from "lasso/jobs"
 
