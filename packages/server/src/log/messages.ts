@@ -1,0 +1,84 @@
+// The messages lasso's own tools send, kept in the log once they were sent.
+// One table over the actions, so neither a tool nor its caller knows of it.
+// Bots' chats and what channels push are kept where chat stores them.
+import { type Fleet, terminalKind } from "@lasso/protocol"
+import type { LassoAction } from "../actions.ts"
+import { gatewayContext } from "../gateway/http.ts"
+import type { LogSink, NewEntry } from "./log.ts"
+import { whoOf } from "./tools.ts"
+
+type Sent = Pick<NewEntry, "source" | "to" | "text"> & { by?: string | undefined }
+type Values = Readonly<Record<string, unknown>>
+const string = (value: unknown) => (typeof value === "string" ? value : "")
+
+/** What an action sent, from its arguments and its answer; undefined when nothing. */
+const sent: Readonly<
+  Record<string, (args: Values, answer: Values, fleet: Fleet) => Sent | undefined>
+> = {
+  create_agent: (args, answer) =>
+    string(args.prompt) === ""
+      ? undefined
+      : {
+          source: "agents",
+          to: `agent:${string(answer.address) || string(answer.agent)}`,
+          text: string(args.prompt),
+        },
+  send_agent: (args, answer) => ({
+    source: "agents",
+    to: `agent:${string(answer.agent)}`,
+    text: string(args.message),
+    by: string(args.from) || undefined,
+  }),
+  // A shell is typed commands, and passwords, into: only what goes to an agent is a message.
+  send_terminal: (args, _answer, fleet) => toAgent(args, fleet),
+  queue_message: (args, _answer, fleet) => toAgent(args, fleet),
+  send_to_duet: (args, answer) => ({
+    source: "duet",
+    to: `duet:${string(answer.channel)}`,
+    text: string(args.message),
+    by: string(answer.from) || undefined,
+  }),
+}
+
+function toAgent(args: Values, fleet: Fleet): Sent | undefined {
+  const address = string(args.address)
+  const terminal = fleet.terminals.find((one) => one.address === address)
+  return terminal && terminalKind(terminal) === "agent"
+    ? { source: "agents", to: `agent:${address}`, text: string(args.text) }
+    : undefined
+}
+
+export function logSends(
+  actions: ReadonlyArray<LassoAction>,
+  log: LogSink,
+  fleet: () => Fleet,
+): ReadonlyArray<LassoAction> {
+  return actions.map((one) => {
+    const read = sent[one.name]
+    if (!read) return one
+    const run = one.run as (args: Values) => unknown
+    return {
+      ...one,
+      run: async (args: Values) => {
+        const answer = await run(args)
+        try {
+          const found = read(args, (answer ?? {}) as Values, fleet())
+          if (found) {
+            const caller = whoOf(gatewayContext.getStore())
+            log.later({
+              kind: "message",
+              source: found.source,
+              from: caller,
+              to: found.to,
+              text: found.text,
+              ...(found.by === undefined ? {} : { data: { from: found.by } }),
+            })
+          }
+        } catch (error) {
+          console.log(`log: ${one.name} was not kept: ${error}`)
+        }
+        return answer
+      },
+    } as LassoAction
+  })
+}

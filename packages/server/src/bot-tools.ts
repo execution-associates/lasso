@@ -61,6 +61,12 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_mcp_event_subscriptions: "open",
   unsubscribe_mcp_event: "open",
   read_mcp_event: "open",
+  // The log answers a bot its own part of it, by the calling bot's token.
+  search_log: "open",
+  read_log: "open",
+  delete_log_entries: "admin",
+  get_log_settings: "admin",
+  set_log_settings: "admin",
   list_gateway_skills: "admin",
   set_gateway_skill_roots: "admin",
   get_gateway_server: "admin",

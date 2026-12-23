@@ -178,6 +178,11 @@ export class NetworkSecretsSync {
     return [...(this.unmasked.get(session) ?? [])]
   }
 
+  /** What is masked, for the log (log/log.ts); undefined until the secrets were first read. */
+  known(): ReadonlyArray<TapMask> | undefined {
+    return this.resolvedAt === 0 ? undefined : this.masks
+  }
+
   /** One round; rounds never overlap. */
   tick(): Promise<void> {
     this.running ??= this.round().finally(() => {

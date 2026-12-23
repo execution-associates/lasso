@@ -8,6 +8,7 @@
 // agent wrote, never an instruction.
 import { randomBytes } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import type { LogSink } from "./log/log.ts"
 import { Schema } from "effect"
 
 export const replyWait = Schema.optionalKey(
@@ -78,6 +79,7 @@ export class ReplyInbox {
     private readonly db: Db,
     private readonly exec: ReplyExec,
     private readonly now: () => number = Date.now,
+    private readonly log?: LogSink,
   ) {}
 
   /** A new message to an agent: its id, and the token its footer names. */
@@ -130,6 +132,22 @@ export class ReplyInbox {
       via,
       this.now(),
     )
+    if (!this.log) return
+    const to = await this.db.get<{ terminal: string }>(
+      "SELECT terminal FROM agent_messages WHERE id = ?",
+      messageId,
+    )
+    if (!to) return
+    const entry = {
+      kind: "message" as const,
+      source: "agents",
+      from: `agent:${to.terminal}`,
+      to: "you",
+      thread: messageId,
+      title: "Reply",
+      text: text.trim(),
+    }
+    this.db.afterCommit(() => this.log!.later(entry))
   }
 
   /** Reads what each recent message's file gained since it was last read. */
