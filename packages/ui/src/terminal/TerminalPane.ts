@@ -15,6 +15,7 @@ import {
 import { createTerminal } from "./createTerminal.ts"
 import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
+import { pixelsAfter, toToldPixels } from "./mousePixels.ts"
 import { openLink } from "./links.ts"
 
 /**
@@ -459,9 +460,23 @@ export const AttachTerminal = Mount.makeStream(
               join()
             }
 
+            // Whether the program asked for mouse reports in pixels. Returning
+            // false leaves the mode itself to xterm.
+            let inPixels = false
+            const pixelModes = ["h", "l"].map((final) =>
+              term.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
+                inPixels = pixelsAfter(inPixels, params, final === "h")
+                return false
+              }),
+            )
+            const reset = term.parser.registerEscHandler({ final: "c" }, () => {
+              inPixels = false
+              return false
+            })
             const typed = term.onData((data) => {
               if (!watching && socket?.readyState === WebSocket.OPEN) {
-                socket.send(encoder.encode(data))
+                const cell = term.dimensions?.css.cell
+                socket.send(encoder.encode(inPixels && cell ? toToldPixels(data, cell) : data))
               }
             })
             const binary = term.onBinary((data) => {
@@ -486,6 +501,8 @@ export const AttachTerminal = Mount.makeStream(
                 follow.dispose()
                 osc.dispose()
                 selected.dispose()
+                reset.dispose()
+                for (const mode of pixelModes) mode.dispose()
                 clearTimeout(copying)
                 node.removeEventListener("mousedown", onMouseDown, true)
                 document.removeEventListener("mouseup", onMouseUp, true)
