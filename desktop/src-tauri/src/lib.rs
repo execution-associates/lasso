@@ -540,7 +540,53 @@ fn clicked_path(
         .flatten()
 }
 
-/// Checks for a new version at launch and every six hours, and installs it;
+/// An update downloaded and waiting for the app to quit.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Waiting(Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
+
+/// Puts the waiting update in place, as the app quits.
+#[cfg(target_os = "macos")]
+fn install_waiting(app: &AppHandle) {
+    let waiting = app.state::<Waiting>().0.lock().unwrap().take();
+    if let Some((update, bytes)) = waiting {
+        if let Err(error) = update.install(bytes) {
+            eprintln!("lasso: update {}: {error}", update.version);
+        }
+    }
+}
+
+/// Downloads an update for `install_waiting`. Installing replaces the bundle,
+/// and macOS refuses Accessibility on an app whose bundle is gone from under
+/// it: window managers (BetterSnapTool, Rectangle) could not move the window
+/// until the next launch. So it is never installed while the app runs.
+#[cfg(target_os = "macos")]
+async fn take_update(
+    app: &AppHandle,
+    update: tauri_plugin_updater::Update,
+) -> tauri_plugin_updater::Result<()> {
+    let held = |app: &AppHandle| {
+        let waiting = app.state::<Waiting>();
+        let waiting = waiting.0.lock().unwrap();
+        waiting.as_ref().map(|(held, _)| held.version.clone())
+    };
+    if held(app).as_ref() == Some(&update.version) {
+        return Ok(());
+    }
+    let bytes = update.download(|_, _| {}, || {}).await?;
+    *app.state::<Waiting>().0.lock().unwrap() = Some((update, bytes));
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn take_update(
+    _app: &AppHandle,
+    update: tauri_plugin_updater::Update,
+) -> tauri_plugin_updater::Result<()> {
+    update.download_and_install(|_, _| {}, || {}).await
+}
+
+/// Checks for a new version at launch and every six hours, and takes it;
 /// it runs from the next launch on.
 fn updates(app: &AppHandle) {
     use tauri_plugin_updater::UpdaterExt;
@@ -551,10 +597,13 @@ fn updates(app: &AppHandle) {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(update)) => {
                         let version = update.version.clone();
-                        match update.download_and_install(|_, _| {}, || {}).await {
+                        match take_update(&app, update).await {
                             Ok(()) => {
                                 let _ = app.emit("lasso://updated", version);
-                                return;
+                                // macOS keeps looking: a newer one replaces what waits.
+                                if !cfg!(target_os = "macos") {
+                                    return;
+                                }
                             }
                             Err(error) => eprintln!("lasso: update {version}: {error}"),
                         }
@@ -574,6 +623,12 @@ fn updates(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // The release build asks the finished app which version it was built as.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", context.package_info().version);
+        return;
+    }
     let app = tauri::Builder::default()
         // A second launch (or a lasso:// link while running) shows this one.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -633,7 +688,10 @@ pub fn run() {
                 })?;
             }
             #[cfg(target_os = "macos")]
-            mac_notify::init(&handle);
+            {
+                mac_notify::init(&handle);
+                app.manage(Waiting::default());
+            }
             updates(&handle);
             Ok(())
         })
@@ -647,14 +705,16 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("lasso: could not start");
 
     app.run(|app, event| {
-        // The Dock icon brings the hidden window back.
+        // The Dock icon brings the hidden window back; quitting installs an update.
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen { .. } = event {
-            show(app);
+        match event {
+            tauri::RunEvent::Reopen { .. } => show(app),
+            tauri::RunEvent::Exit => install_waiting(app),
+            _ => {}
         }
         #[cfg(not(target_os = "macos"))]
         let _ = (app, event);
