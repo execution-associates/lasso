@@ -35,7 +35,10 @@ export function logActions(log: EventLog): ReadonlyArray<LassoAction> {
     if (!caller) throw new ActionError("the log needs a caller lasso knows", 403)
     const { principal } = caller
     if (principal?.startsWith("agent:") && log.botAt(principal.slice(6)) === undefined)
-      throw new ActionError("lasso cannot tell whose terminal this is; try again", 503)
+      throw new ActionError(
+        "lasso cannot tell who this agent works for: herdr-core is away, or the agent it was started by has ended. The person can move it to the top level in the sidebar, or search in the Log page.",
+        503,
+      )
     const who = log.who(caller)
     return who.startsWith("bot:") ? { bot: who.slice(4) } : {}
   }

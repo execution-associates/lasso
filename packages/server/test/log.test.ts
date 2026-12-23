@@ -152,11 +152,36 @@ test("codes go however a sender words them", () => {
     "Your Uber code: 4829",
     "G-482913 is your verification code",
     "Here is your code:\n\n482913",
+    "Code: 482913",
+    "The code is 482913",
+    "Google code: 482913",
+    "PIN: 4829",
+    "Your code to finish signing up is 482913",
+    "<p>Your code</p><b>482913</b>",
     '{"verification_code": 482913}',
+    '{"verificationCode":"482913"}',
+    '{"otpCode": 482913}',
+    '{"mfa_code": 482913}',
     '{"body":"Your verification code is:\\n\\n482913\\nThanks"}',
     '{"text":"{\\"body\\":\\"Here is your code:\\\\n482913\\"}"}',
   ])
     expect(cleanText(code, []).text).not.toMatch(/\d{4}/)
+})
+
+test("links that sign someone in go, wherever they are", () => {
+  for (const url of [
+    "https://a.example/magic?token=abcdef0123456789",
+    "https://a.example/x?next=1&reset_token=abcdef0123",
+    "https://a.example/password-reset/AbCdEf0123456789xyz",
+    "https://a.example/verify/AbCdEf0123456789xyz",
+  ])
+    expect(cleanText(`Sign in: ${url} now`, []).text).toBe("Sign in: [link removed: a.example] now")
+  for (const url of [
+    "https://a.example/login",
+    "https://a.example/reset/help",
+    "https://a.example/d/AbCdEf0123456789xyz",
+  ])
+    expect(cleanText(`see ${url} now`, []).text).toBe(`see ${url} now`)
 })
 
 test("ordinary numbers and links stay, whatever they are near", () => {
@@ -188,6 +213,10 @@ test("an exclusion finds its words at the start of a line inside JSON", () => {
   expect(of("address", "jo@acme.example")).toBe("x")
   expect(of("address", "sam@other.example")).toBe("x")
   expect(of("word", "hus")).toBeUndefined()
+  // Some writers spell every letter past ASCII, and slashes, as escapes.
+  const spelled = String.raw`{"from":"Jos\u00e9 Ruiz","in":"{\"path\":\"a\/b\",\"to\":\"Zo\\u00eb\"}"}`
+  for (const value of ["José Ruiz", "a/b", "Zoë"])
+    expect(excludedBy(spelled, [{ name: "x", terms: [{ kind: "word", value }] }])).toBe("x")
 })
 
 test("a code is found by the words in another field or its own name, numbers too; the rest stays", async () => {
@@ -235,6 +264,13 @@ test("nothing that comes in can hold the process up", () => {
     "login ".repeat(size / 6),
     "1234 is your ".repeat(size / 13),
     "your ".repeat(size / 5),
+    "your code ".repeat(size / 10),
+    "code: <".repeat(size / 7),
+    `code: ${"<b>".repeat(size / 3)}`,
+    `https://a.example/${"reset/".repeat(size / 6)}`,
+    `https://a.example/?${"&token=a".repeat(size / 8)}`,
+    "https://a.example/verify/".repeat(size / 25),
+    "\\\\u00e".repeat(size / 6),
     `your code${" ".repeat(size)}`,
     "\\n".repeat(size / 2),
     "\\".repeat(size),

@@ -62,17 +62,26 @@ const codeWords = new RegExp(
     `${word("verification|log[-_ ]?in|sign[-_ ]?in|security|one[-_ ]time|2fa|two[-_ ]factor|authentication|magic")}[^\\n]{0,24}${word("code|pin|link")}`,
     `${word("verify|confirmation|confirm|access")}[^\\n]{0,24}${word("code|pin")}`,
     `${word("code")}[^\\n]{0,24}${word("log[-_ ]?in|sign[-_ ]?in|verify|verification")}`,
-    word("passcode|otp"),
+    word("passcode|otp|mfa"),
+    // A field's name: verificationCode, otp_code.
+    word("(?:verification|confirmation|access|auth|otp|mfa|login|sign_?in|security)_?code"),
   ].join("|"),
   "gi",
 )
 const digits = String.raw`(?:\d{4,8}|\d{3}[- ]\d{3}|\d{4}[- ]\d{4}|[A-Z]{1,3}-\d{4,8})(?![\w-]|[.,]\d)`
 const space = String.raw`[\s\u0001\u0002]`
-// "Your Uber code: 4829", also on a line of its own below; never a postal or an error code.
-const codeThen = new RegExp(
-  String.raw`(\b(?:your|this|use|enter|type)\b[^\n\d]{0,40}(?<!\b(?:zip|postal|area|error|status|response|exit|promo|discount|coupon|source|country|tax|sort|product|item|dress|qr|bar)[ -]?)\b(?:code|pin)\b(?: is)?:?${space}{0,8})${digits}`,
-  "gi",
-)
+// What a mail puts between the words and the code: spaces, line breaks, tags.
+const gap = String.raw`(?:${space}|<[^<>\n]{0,40}>){0,8}`
+// Never a postal or an error code.
+const codeWord = String.raw`(?<!\b(?:zip|postal|area|error|status|response|http|exit|promo|discount|coupon|source|country|tax|naics|sic|cpt|sort|product|item|dress|qr|bar)[ -]?)\b(?:code|pin)\b`
+const codeThen = [
+  // "Your Uber code: 4829", "Use code 482913", also on a line of its own below.
+  String.raw`(\b(?:your|this|use|enter|type)\b[^\n\d]{0,40}${codeWord}(?: is)?:?${gap})${digits}`,
+  // "Your code to finish signing up is 482913"
+  String.raw`(\byour\b[^\n\d]{0,20}${codeWord}[^\n\d]{0,40}(?: is|:)${gap})${digits}`,
+  // "Code: 482913", "The code is 482913"
+  String.raw`(${codeWord}(?: is:?|:)${gap})${digits}`,
+].map((one) => new RegExp(one, "gi"))
 const thenCode = new RegExp(
   String.raw`(?<![\w-])${digits}( is (?:your|the) [^\n]{0,40}\bcode\b)`,
   "gi",
@@ -82,23 +91,35 @@ const numeric =
 const mixed = /(?<![\w/.@-])(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{5,12}(?![\w/@-])/g
 const prefixed = /\b[A-Z]{1,3}-\d{4,8}\b/g
 const link = /\bhttps?:\/\/[^\s<>()[\]"']+/g
+/** An address that signs someone in, or resets how they do, whatever is around it. */
+const signsIn =
+  /[?&#](?:token|code|otp|ticket|secret|sig|signature|oobcode|[a-z_]{0,20}_token)=[^&#]{8}|\/(?:magic|verify|verification|confirm|reset|activate|login|sign-?in|password)[a-z_-]{0,20}[/?](?=[^/]{0,2000}[A-Za-z0-9_-]{16})/i
 const before = 120
 const after = 300
 
+const tokenLike = /[A-Za-z0-9_-]{16}/
+const pathOf = (url: string): string => {
+  const at = url.indexOf("/", url.indexOf("//") + 2)
+  return at === -1 ? "" : url.slice(at)
+}
+const linkGone = (url: string): string =>
+  `[link removed: ${url
+    .slice(url.indexOf("//") + 2)
+    .split(/[/?#]/)[0]!
+    .slice(0, 100)}]`
+
 const maskCodesIn = (text: string): string =>
   text
-    .replace(link, (found) => {
-      const path = found.indexOf("/", found.indexOf("//") + 2)
-      return path !== -1 && /[A-Za-z0-9_-]{16}/.test(found.slice(path))
-        ? `[link removed: ${found.slice(found.indexOf("//") + 2, path).slice(0, 100)}]`
-        : found
-    })
+    .replace(link, (found) => (tokenLike.test(pathOf(found)) ? linkGone(found) : found))
     .replace(prefixed, "[code removed]")
     .replace(numeric, (found) => (/^(?:19|20)\d{2}$/.test(found) ? found : "[code removed]"))
     .replace(mixed, "[code removed]")
 
 function maskCodes(given: string): string {
-  const text = given.replace(codeThen, "$1[code removed]").replace(thenCode, "[code removed]$1")
+  const text = codeThen
+    .reduce((one, pattern) => one.replace(pattern, "$1[code removed]"), given)
+    .replace(thenCode, "[code removed]$1")
+    .replace(link, (found) => (signsIn.test(found.slice(0, 4000)) ? linkGone(found) : found))
   const spans: Array<[number, number]> = []
   for (const found of text.matchAll(codeWords)) {
     const from = Math.max(0, found.index - before)
@@ -272,7 +293,12 @@ export function termTest({ kind, value }: Term): (text: string) => boolean {
 /** The name of the first exclusion all of whose terms are in `text`, JSON's escapes read as what they are. */
 export function excludedBy(text: string, exclusions: ReadonlyArray<Exclusion>): string | undefined {
   if (exclusions.length === 0) return undefined
-  const read = plainEscapes(text)
+  const read = text
+    // Some writers spell every letter past ASCII, and slashes, as escapes.
+    .replace(/(?<!\\)\\{1,8}u([\da-f]{4})/gi, (_found, code: string) =>
+      String.fromCharCode(Number.parseInt(code, 16)),
+    )
+    .replace(/(?<!\\)\\{1,8}\//g, "/")
     .replace(escapedBreak, "\n")
     .replace(/(?<!\\)\\{1,8}"/g, '"')
   const texts = read === text ? [text] : [text, read]

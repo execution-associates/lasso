@@ -199,7 +199,15 @@ export class NetworkSecretsSync {
   }
 
   /** Reads the secrets again when they are due: alone, what a lasso without the tap does. */
-  async read(): Promise<void> {
+  read(): Promise<void> {
+    this.reading ??= this.readDue().finally(() => {
+      this.reading = undefined
+    })
+    return this.reading
+  }
+  private reading: Promise<void> | undefined
+
+  private async readDue(): Promise<void> {
     const kept = await this.secrets.revision()
     const every = this.problems.size > 0 ? this.retryMs : this.refreshMs
     if (kept !== this.revision || this.now() - this.resolvedAt >= every) {
