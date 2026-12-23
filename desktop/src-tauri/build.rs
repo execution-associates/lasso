@@ -4,6 +4,10 @@
 // switch-server, notify, notify-permission and open-notification-settings
 // (lib.rs, `grant`).
 fn main() {
+    // tauri.conf.json takes the version from here, which tauri_build does not
+    // watch: a cached build would keep the last release's version, and an app
+    // that thinks it is old installs the same update at every launch.
+    println!("cargo:rerun-if-changed=../../package.json");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "servers",
