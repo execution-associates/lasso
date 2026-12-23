@@ -72,7 +72,12 @@ export const createPush = (input: unknown) => made("POST", base, input)
 export const changeRoute = (route: string, change: unknown) =>
   made("PATCH", `${base}/routes/${id(route)}`, change)
 export const removeSource = (source: string) => done("DELETE", `${base}/sources/${id(source)}`)
-export const rotate = (source: string) => made("POST", `${base}/sources/${id(source)}/rotate`, {})
+export const removeRoute = (route: string) =>
+  send(() => undefined)("DELETE", `${base}/routes/${id(route)}`)
+export const renameSource = (source: string, name: string) =>
+  made("PATCH", `${base}/sources/${id(source)}`, { name })
+export const rotate = (source: string, auth?: Auth) =>
+  made("POST", `${base}/sources/${id(source)}/rotate`, auth === undefined ? {} : { auth })
 export const testPush = (source: string) => done("POST", `${base}/sources/${id(source)}/test`, {})
 export const listDeliveries = (route: string) =>
   send(S.decodeUnknownSync(S.Struct({ deliveries: S.Array(Delivery) })))(

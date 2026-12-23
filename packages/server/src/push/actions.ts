@@ -399,6 +399,24 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
         }),
     }),
     action({
+      name: "update_push_source",
+      description:
+        "Rename a push source. Its address and secret stay. A job's keeps its name: its script pushes to it.",
+      method: "PATCH",
+      path: "pushes/sources/:id",
+      strict: true,
+      input: S.Struct({ id: S.String, name: S.String }),
+      run: ({ id, name: given }) =>
+        said(async () => {
+          const name = given.trim()
+          if (!nameRule.test(name))
+            throw new ActionError("a push's name is letters, digits, spaces, . _ or -, at most 64")
+          const source = await sourceFor(id)
+          await store.renameSource(source.id, name)
+          return { source: await sourceView({ ...source, name }) }
+        }),
+    }),
+    action({
       name: "rotate_push_secret",
       description:
         "A new secret for a webhook source, in the answer this once; the one before stops working at once. auth changes how senders prove themselves.",

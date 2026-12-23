@@ -2,7 +2,15 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { Source } from "./client.ts"
-import { inputOf, LoadPushes, Pushes, PushesMessage as M } from "./Pushes.ts"
+import {
+  Act,
+  changesOf,
+  draftOf,
+  inputOf,
+  LoadPushes,
+  Pushes,
+  PushesMessage as M,
+} from "./Pushes.ts"
 
 const now = Date.parse("2026-12-23T12:00:00Z")
 const route = (id: string, to: string | null) => ({
@@ -33,9 +41,9 @@ const draft = {
   event: "",
   arguments: "",
   to: "agent:mac/t2",
-  field: "",
-  value: "",
+  conditions: [],
   times: "",
+  content: "inline" as const,
 }
 
 describe("pushes", () => {
@@ -51,6 +59,50 @@ describe("pushes", () => {
     }),
   )
 
+  it.effect("removed from one bot, a shared one stays for the others", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Pushes, { now, only: "bot:ops", targets: [] })
+      const shared = source("a", "Mine", "bot:ops")
+      s.resolve(
+        LoadPushes,
+        M.Loaded({
+          sources: [{ ...shared, routes: [...shared.routes, route("other", "bot:sales")] }],
+        }),
+      )
+      s.click(HtmlLocator.role("button", { name: "Remove" }))
+      s.click(HtmlLocator.role("button", { name: "Remove" })).expectExact(
+        Act.make({ what: { unroute: "ra" } }),
+      )
+      s.resolve(Act, M.Done())
+      s.resolve(LoadPushes, M.Loaded({ sources: [] }))
+    }),
+  )
+
+  it("an edit keeps what the form does not show, and changes only what was changed", () => {
+    const there = source("a", "Deploys", "agent:gone")
+    const at = {
+      ...there.routes[0]!,
+      filter: [
+        { field: "action", op: "is" as const, value: ["opened", "reopened"] },
+        { field: "header:x-kind", op: "exists" as const },
+      ],
+      digest: { times: ["06:00"], zone: "Asia/Tokyo" },
+    }
+    const shown = draftOf(there, at)
+    assert.deepStrictEqual(changesOf(shown, there, at), {
+      source: "a",
+      route: "ra",
+      name: null,
+      change: { filter: at.filter, digest: at.digest, content: "inline" },
+      auth: null,
+    })
+    const changed = changesOf({ ...shown, name: "Ships", auth: "github", to: "" }, there, at)
+    assert.deepInclude(changed, { name: "Ships", auth: "github" })
+    assert.deepInclude((changed as { change: object }).change, { name: "Ships", to: null })
+    const half = [{ field: "branch", op: "is" as const, value: " " }]
+    assert.property(changesOf({ ...shown, conditions: half }, there, at), "wrong")
+  })
+
   it("the form becomes what create_push takes, or says what is missing", () => {
     assert.deepStrictEqual(inputOf(draft), {
       input: { name: "Deploys", from: { webhook: "github" }, to: { agent: "mac/t2" } },
@@ -61,8 +113,10 @@ describe("pushes", () => {
       event: "alerts_incident.created",
       arguments: '{"severity":"P1"}',
       to: "",
-      field: "title",
-      value: "in*",
+      conditions: [
+        { field: "title", op: "matches", value: "in*" },
+        { field: "", op: "is", value: "" },
+      ],
       times: "06:00, 18:00",
     }) as { input: Record<string, unknown> }
     assert.deepStrictEqual(made.input.from, {

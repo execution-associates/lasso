@@ -201,6 +201,61 @@ export async function run(s: System) {
     model.stop(true)
   }
 
+  // In the bot's own settings: a webhook made there, then narrowed, reaches the bot.
+  const { page } = s
+  const press = (label: string) =>
+    page.waitForFunction(
+      (label) => {
+        const button = [...document.querySelectorAll<HTMLElement>(".bot-settings button")].find(
+          (one) => (one.getAttribute("aria-label") ?? one.textContent) === label,
+        )
+        button?.click()
+        return button !== undefined
+      },
+      {},
+      label,
+    )
+  await page.goto(`${s.base}/bot/${bot}/setup`)
+  await press("Webhooks")
+  await press("New webhook")
+  await page.type('.push-form input[placeholder="Deploys"]', "Orders")
+  await press("Create")
+  const code = await page.waitForSelector(".push-secret code")
+  const secret = await code!.evaluate((one) => one.textContent ?? "")
+  await press("Edit Orders")
+  await press("Add a condition")
+  await page.type('[aria-label="Condition 1, field"]', "kind")
+  await page.type('[aria-label="Condition 1, value"]', "new | changed")
+  await page.$eval('.push-form input[placeholder="Deploys"]', (one) => one.select())
+  await page.type('.push-form input[placeholder="Deploys"]', "Shop orders")
+  await press("Save")
+  await page.waitForFunction(() =>
+    document.querySelector(".push-source")?.parentElement?.textContent?.includes("new or changed"),
+  )
+  const { sources } = await s.tool<{ sources: Array<{ id: string; name: string }> }>(
+    "list_pushes",
+    {},
+  )
+  const orders = sources.find((one) => one.name === "Shop orders")!
+  for (const [kind, what] of [
+    ["changed", "curlew"],
+    ["paid", "dunlin"],
+  ]) {
+    const answer = await fetch(`${s.base}/hooks/in/${orders.id}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify({ kind, what }),
+    })
+    assert.equal(answer.status, 202)
+  }
+  const order = await s.until(
+    async () => (await heard("bot")).filter((one) => one.includes("curlew"))[0],
+    "the order in the bot's session",
+    45_000,
+  )
+  assert.ok(order.includes("[push Shop orders]") && !order.includes("dunlin"))
+  await s.tool("delete_push_source", { id: orders.id })
+
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })
   assert.equal((await post(s.base, deploys.secret, {}, "3")).status, 404)

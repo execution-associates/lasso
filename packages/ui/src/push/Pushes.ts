@@ -11,16 +11,18 @@ import { Skeleton } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Switch, SwitchBare } from "../ui/Switch.ts"
 import {
-  type Auth,
+  Auth,
   changeRoute,
-  type Condition,
+  Condition,
   createPush,
   Delivery,
   listDeliveries,
   listEvents,
   listPushes,
   type Made,
+  removeRoute,
   removeSource,
+  renameSource,
   retryDelivery,
   rotate,
   type Route,
@@ -29,17 +31,23 @@ import {
 } from "./client.ts"
 
 const From = Schema.Literals(["webhook", "event", "job"])
+const DraftCondition = Schema.Struct({
+  field: Schema.String,
+  op: Condition.fields.op,
+  value: Schema.String,
+})
 const Draft = Schema.Struct({
   name: Schema.String,
   from: From,
-  auth: Schema.Literals(["bearer", "standard", "github"]),
+  auth: Auth,
   event: Schema.String,
   arguments: Schema.String,
   /** `bot:ops`, `agent:t7`, `duet:Claude`, or "" for the log alone. */
   to: Schema.String,
-  field: Schema.String,
-  value: Schema.String,
+  /** All must hold. Several values are told apart by ` | `. */
+  conditions: Schema.Array(DraftCondition),
   times: Schema.String,
+  content: Schema.Literals(["inline", "pointer"]),
 })
 type Draft = typeof Draft.Type
 const Field = Schema.Literals([
@@ -49,20 +57,35 @@ const Field = Schema.Literals([
   "event",
   "arguments",
   "to",
-  "field",
-  "value",
   "times",
+  "content",
 ])
-const emptyDraft = (to: string): Draft => ({
+const emptyDraft = (to: string, from: Draft["from"] = "webhook"): Draft => ({
   name: "",
-  from: "webhook",
+  from,
   auth: "bearer",
   event: "",
   arguments: "",
   to,
-  field: "",
-  value: "",
+  conditions: [],
   times: "",
+  content: "inline",
+})
+/** What is there, as the form shows it. */
+export const draftOf = (source: Source, route: Route): Draft => ({
+  name: source.name,
+  from: source.kind,
+  auth: source.auth ?? "bearer",
+  event: source.event?.name ?? "",
+  arguments: "",
+  to: route.to ?? "",
+  conditions: route.filter.map(({ field, op, value }) => ({
+    field,
+    op,
+    value: value === undefined ? "" : typeof value === "string" ? value : value.join(" | "),
+  })),
+  times: route.digest?.times.join(" ") ?? "",
+  content: route.content,
 })
 /** A new secret, shown this once. */
 const Secret = Schema.Struct({
@@ -78,8 +101,17 @@ export const PushesMessage = UiSchema.TaggedEnum({
   Failed: { reason: Schema.String },
   /** The list could not be read again; what is shown stays. */
   FailedLoad: { reason: Schema.String },
-  ToggledForm: {},
+  ClickedNew: { from: From },
+  ClickedEdit: { source: Schema.String, route: Schema.String },
+  ClosedForm: {},
   Edited: { field: Field, value: Schema.String },
+  EditedCondition: {
+    at: Schema.Number,
+    part: Schema.Literals(["field", "op", "value"]),
+    value: Schema.String,
+  },
+  AddedCondition: {},
+  RemovedCondition: { at: Schema.Number },
   Submitted: {},
   Made: { secret: Schema.NullOr(Secret) },
   DismissedSecret: {},
@@ -98,6 +130,29 @@ export const PushesMessage = UiSchema.TaggedEnum({
 })
 const M = PushesMessage
 
+const targetOf = (to: string) => {
+  const [kind, ...rest] = to.split(":")
+  return to === "" ? null : { [kind!]: rest.join(":") }
+}
+/** The form's conditions as a route has them, or what is wrong with one. */
+function filterOf(draft: Draft): { filter: ReadonlyArray<Condition> } | { wrong: string } {
+  const filter: Array<Condition> = []
+  for (const one of draft.conditions) {
+    const field = one.field.trim()
+    const values = one.value.split(/\s+\|\s+/).flatMap((text) => text.trim() || [])
+    if (field === "") {
+      if (values.length === 0) continue
+      return { wrong: "A condition needs the field it looks at." }
+    }
+    if (one.op === "exists") filter.push({ field, op: "exists" })
+    else if (values.length === 0) return { wrong: `Say what ${field} is compared with.` }
+    else filter.push({ field, op: one.op, value: values.length === 1 ? values[0]! : values })
+  }
+  return { filter }
+}
+const timesOf = (draft: Draft) => draft.times.split(/[\s,]+/).filter(Boolean)
+const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
 /** The form as the tool takes it, or what is wrong with it. */
 export function inputOf(draft: Draft): { input: unknown } | { wrong: string } {
   if (draft.name.trim() === "") return { wrong: "Give it a name: it is shown on arrival." }
@@ -111,17 +166,10 @@ export function inputOf(draft: Draft): { input: unknown } | { wrong: string } {
         return { wrong: 'Its arguments are JSON, such as {"severity": "P1"}.' }
       }
   }
-  const [kind, ...rest] = draft.to.split(":")
-  const times = draft.times.split(/[\s,]+/).filter(Boolean)
-  const field = draft.field.trim()
-  const filter: ReadonlyArray<Condition> =
-    field === ""
-      ? []
-      : draft.value.trim() === ""
-        ? [{ field, op: "exists" }]
-        : draft.value.includes("*")
-          ? [{ field, op: "matches", value: draft.value.trim() }]
-          : [{ field, op: "is", value: draft.value.trim() }]
+  const got = filterOf(draft)
+  if ("wrong" in got) return got
+  const to = targetOf(draft.to)
+  const times = timesOf(draft)
   return {
     input: {
       name: draft.name.trim(),
@@ -131,12 +179,48 @@ export function inputOf(draft: Draft): { input: unknown } | { wrong: string } {
           : draft.from === "event"
             ? { event: { name: draft.event, arguments: args } }
             : { job: true },
-      ...(draft.to === "" ? {} : { to: { [kind!]: rest.join(":") } }),
-      ...(filter.length === 0 ? {} : { filter }),
-      ...(times.length === 0
-        ? {}
-        : { digest: { times, zone: Intl.DateTimeFormat().resolvedOptions().timeZone } }),
+      ...(to === null ? {} : { to }),
+      ...(got.filter.length === 0 ? {} : { filter: got.filter }),
+      ...(times.length === 0 ? {} : { digest: { times, zone: here() } }),
+      ...(draft.content === "inline" ? {} : { content: draft.content }),
     },
+  }
+}
+
+const Changes = Schema.Struct({
+  source: Schema.String,
+  route: Schema.String,
+  /** Its new name, or null as it is. */
+  name: Schema.NullOr(Schema.String),
+  change: Schema.Unknown,
+  /** Another way for callers to prove themselves, which makes a new secret; or null. */
+  auth: Schema.NullOr(Auth),
+})
+/** What the form changes of what is there, or what is wrong with it. */
+export function changesOf(
+  draft: Draft,
+  source: Source,
+  route: Route,
+): typeof Changes.Type | { wrong: string } {
+  const name = draft.name.trim()
+  if (name === "") return { wrong: "Give it a name: it is shown on arrival." }
+  const got = filterOf(draft)
+  if ("wrong" in got) return got
+  const times = timesOf(draft)
+  return {
+    source: source.id,
+    route: route.id,
+    name: name === source.name ? null : name,
+    change: {
+      // What arrives is headed with the route's name.
+      ...(name === source.name ? {} : { name }),
+      filter: got.filter,
+      digest: times.length === 0 ? null : { times, zone: route.digest?.zone ?? here() },
+      content: draft.content,
+      // An agent that has ended is no target to name again.
+      ...(draft.to === (route.to ?? "") ? {} : { to: targetOf(draft.to) }),
+    },
+    auth: source.kind === "webhook" && draft.auth !== source.auth ? draft.auth : null,
   }
 }
 
@@ -176,6 +260,22 @@ export const Create = Command.make(
       return got.ok ? secretOf(got.value) : M.Failed({ reason: got.reason })
     }),
 )
+export const Save = Command.make(
+  "push/Save",
+  { args: { changes: Changes } },
+  ({ changes: { source, route, name, change, auth } }) =>
+    Effect.promise(async () => {
+      if (name !== null) {
+        const named = await renameSource(source, name)
+        if (!named.ok) return M.Failed({ reason: named.reason })
+      }
+      const changed = await changeRoute(route, change)
+      if (!changed.ok) return M.Failed({ reason: changed.reason })
+      if (auth === null) return M.Made({ secret: null })
+      const got = await rotate(source, auth)
+      return got.ok ? secretOf(got.value) : M.Failed({ reason: got.reason })
+    }),
+)
 export const Rotate = Command.make(
   "push/Rotate",
   { args: { source: Schema.String } },
@@ -193,6 +293,7 @@ export const Act = Command.make(
         Schema.Struct({ route: Schema.String, change: Schema.Unknown }),
         Schema.Struct({ test: Schema.String }),
         Schema.Struct({ remove: Schema.String }),
+        Schema.Struct({ unroute: Schema.String }),
         Schema.Struct({ retry: Schema.Number, of: Schema.String }),
       ]),
     },
@@ -207,7 +308,9 @@ export const Act = Command.make(
             ? await testPush(what.test)
             : "remove" in what
               ? await removeSource(what.remove)
-              : await retryDelivery(what.of, what.retry)
+              : "unroute" in what
+                ? await removeRoute(what.unroute)
+                : await retryDelivery(what.of, what.retry)
       return got.ok ? M.Done() : M.Failed({ reason: got.reason })
     }),
 )
@@ -219,8 +322,15 @@ const Copy = Command.make("push/Copy", { args: { text: Schema.String } }, ({ tex
 )
 
 const kindWord = { webhook: "Webhook", event: "MCP event", job: "Job" } as const
+const opWord: Readonly<Record<Condition["op"], string>> = {
+  is: "is",
+  is_not: "is not",
+  contains: "contains",
+  matches: "matches",
+  exists: "is there",
+}
 const conditionWord = ({ field, op, value }: Condition) =>
-  `${field} ${op === "is_not" ? "is not" : op}${value === undefined ? "" : ` ${typeof value === "string" ? value : value.join(" or ")}`}`
+  `${field} ${opWord[op]}${value === undefined ? "" : ` ${typeof value === "string" ? value : value.join(" or ")}`}`
 /** Why a decision came out as it did. */
 const whyOf = (verdict: NonNullable<Delivery["verdict"]>, outcome: string | undefined): string =>
   verdict.unclassified !== undefined
@@ -251,6 +361,8 @@ export const Pushes = Html.component({
     error: Schema.NullOr(Schema.String),
     unread: Schema.NullOr(Schema.String),
     adding: Schema.Boolean,
+    /** The route whose form is open, in its source's place. */
+    editing: Schema.NullOr(Schema.Struct({ source: Schema.String, route: Schema.String })),
     saving: Schema.Boolean,
     draft: Draft,
     secret: Schema.NullOr(Secret),
@@ -268,6 +380,7 @@ export const Pushes = Html.component({
       error: null,
       unread: null,
       adding: false,
+      editing: null,
       saving: false,
       draft: emptyDraft($.props.only ?? ""),
       secret: null,
@@ -280,18 +393,83 @@ export const Pushes = Html.component({
       const next = $.run(LoadPushes.make())
       return $.model.open === null ? next : next.run(LoadDeliveries.make({ route: $.model.open }))
     },
-    Loaded: ($, { sources }) => $.evolve({ sources, unread: null }),
+    Loaded: ($, { sources }) =>
+      $.evolve({
+        sources,
+        unread: null,
+        // One removed somewhere else has no form to stay open.
+        editing: (was) =>
+          was !== null &&
+          sources.some(
+            (one) => one.id === was.source && one.routes.some((route) => route.id === was.route),
+          )
+            ? was
+            : null,
+      }),
     FailedLoad: ($, { reason }) => $.evolve({ unread: reason }),
     LoadedEvents: ($, { events }) => $.evolve({ events }),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
-    ToggledForm: ($) => {
-      const next = $.evolve({ adding: !$.model.adding, error: null })
-      return $.model.adding || $.model.events !== null ? next : next.run(LoadEvents.make())
+    ClickedNew: ($, { from }) => {
+      const next = $.evolve({
+        adding: true,
+        editing: null,
+        error: null,
+        draft: emptyDraft($.props.only ?? "", from),
+      })
+      return $.model.events !== null ? next : next.run(LoadEvents.make())
     },
+    ClickedEdit: ($, { source, route }) => {
+      const found = $.model.sources?.find((one) => one.id === source)
+      const at = found?.routes.find((one) => one.id === route)
+      return found === undefined || at === undefined
+        ? $.model
+        : $.evolve({
+            adding: false,
+            editing: { source, route },
+            error: null,
+            draft: draftOf(found, at),
+          })
+    },
+    ClosedForm: ($) => $.evolve({ adding: false, editing: null, error: null }),
     Edited: ($, { field, value }) =>
       $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) as Draft }),
+    EditedCondition: ($, { at, part, value }) =>
+      $.evolve({
+        draft: (draft) =>
+          ({
+            ...draft,
+            conditions: draft.conditions.map((one, i) =>
+              i === at ? { ...one, [part]: value } : one,
+            ),
+          }) as Draft,
+      }),
+    AddedCondition: ($) =>
+      $.evolve({
+        draft: (draft) => ({
+          ...draft,
+          conditions: [...draft.conditions, { field: "", op: "is" as const, value: "" }],
+        }),
+      }),
+    RemovedCondition: ($, { at }) =>
+      $.evolve({
+        draft: (draft) => ({
+          ...draft,
+          conditions: draft.conditions.filter((_, i) => i !== at),
+        }),
+      }),
     Submitted: ($) => {
       if ($.model.saving) return $.model
+      const { editing } = $.model
+      if (editing !== null) {
+        const source = $.model.sources?.find((one) => one.id === editing.source)
+        const route = source?.routes.find((one) => one.id === editing.route)
+        if (source === undefined || route === undefined)
+          return $.evolve({ error: "It is not there any more.", editing: null })
+        const changes = changesOf($.model.draft, source, route)
+        return "wrong" in changes
+          ? $.evolve({ error: changes.wrong })
+          : $.evolve({ error: null, saving: true }).run(Save.make({ changes }))
+      }
       const got = inputOf($.model.draft)
       return "wrong" in got
         ? $.evolve({ error: got.wrong })
@@ -302,6 +480,7 @@ export const Pushes = Html.component({
         secret,
         saving: false,
         adding: false,
+        editing: null,
         error: null,
         draft: emptyDraft($.props.only ?? ""),
       }).run(LoadPushes.make()),
@@ -316,8 +495,17 @@ export const Pushes = Html.component({
       $.evolve({ error: null }).run(Act.make({ what: { test: source } })),
     ClickedRemove: ($, { source }) => $.evolve({ removing: source }),
     ClickedKeep: ($) => $.evolve({ removing: null }),
-    ConfirmedRemove: ($, { source }) =>
-      $.evolve({ removing: null, error: null }).run(Act.make({ what: { remove: source } })),
+    ConfirmedRemove: ($, { source }) => {
+      const next = $.evolve({ removing: null, error: null })
+      const { only } = $.props
+      const routes = $.model.sources?.find((one) => one.id === source)?.routes ?? []
+      // From one bot's settings, what others get of it stays.
+      return only !== null && routes.some((one) => one.to !== only)
+        ? routes
+            .filter((one) => one.to === only)
+            .reduce((all, one) => all.run(Act.make({ what: { unroute: one.id } })), next)
+        : next.run(Act.make({ what: { remove: source } }))
+    },
     Opened: ($, { route }) =>
       $.model.open === route
         ? $.evolve({ open: null, deliveries: null })
@@ -347,7 +535,7 @@ export const Pushes = Html.component({
     )
 
     const input = (
-      field: "name" | "event" | "arguments" | "field" | "value" | "times",
+      field: "name" | "arguments" | "times",
       label: string,
       placeholder: string,
       hint?: string,
@@ -367,7 +555,7 @@ export const Pushes = Html.component({
         hint !== undefined && Hint(h, hint),
       )
     const select = (
-      field: "from" | "auth" | "event" | "to",
+      field: "from" | "auth" | "event" | "to" | "content",
       label: string,
       options: ReadonlyArray<readonly [string, string]>,
       hint?: string,
@@ -388,30 +576,128 @@ export const Pushes = Html.component({
         hint !== undefined && Hint(h, hint),
       )
 
-    const form = () =>
-      Panel(
+    /** Whether a form is open, which says itself what went wrong. */
+    const formed = model.adding || model.editing !== null
+    const conditions = () =>
+      FormRow(
         h,
-        { title: "New push", hook: "push-new" },
+        { label: "Only when", hook: "push-conditions" },
+        ...draft.conditions.map((one, at) =>
+          h.div
+            .key(`condition-${at}`)
+            .class("flex w-full min-w-0 max-w-field flex-wrap items-center gap-2")
+            .children(
+              h.div.class("min-w-32 flex-1").children(
+                h.input
+                  .class(fieldClass())
+                  .attr("type", "text")
+                  .attr("autocomplete", "off")
+                  .attr("spellcheck", "false")
+                  .attr("aria-label", `Condition ${at + 1}, field`)
+                  .attr("placeholder", "pull_request.merged")
+                  .value(one.field)
+                  .on("input", ({ value }) => M.EditedCondition({ at, part: "field", value })),
+              ),
+              h.div.class("w-28 flex-none").children(
+                h.select
+                  .class(fieldClass())
+                  .attr("aria-label", `Condition ${at + 1}, test`)
+                  .value(one.op)
+                  .on("change", ({ value }) => M.EditedCondition({ at, part: "op", value }))
+                  .children(
+                    ...Object.entries(opWord).map(([value, text]) =>
+                      h.option.key(value).attr("value", value).children(text),
+                    ),
+                  ),
+              ),
+              one.op !== "exists" &&
+                h.div.class("min-w-32 flex-1").children(
+                  h.input
+                    .class(fieldClass())
+                    .attr("type", "text")
+                    .attr("autocomplete", "off")
+                    .attr("spellcheck", "false")
+                    .attr("aria-label", `Condition ${at + 1}, value`)
+                    .attr("placeholder", one.op === "matches" ? "release/*" : "true")
+                    .value(one.value)
+                    .on("input", ({ value }) => M.EditedCondition({ at, part: "value", value })),
+                ),
+              Button(h, {
+                kind: "icon",
+                icon: "close",
+                ariaLabel: `Remove condition ${at + 1}`,
+              })
+                .attr("type", "button")
+                .on("click", M.RemovedCondition({ at })),
+            ),
+        ),
+        Button(h, {
+          kind: "link",
+          label: draft.conditions.length === 0 ? "Add a condition" : "And another",
+        })
+          .attr("type", "button")
+          .on("click", M.AddedCondition()),
+        Hint(
+          h,
+          draft.conditions.length === 0
+            ? "None: everything that comes in."
+            : "A path in what comes in, or text, title, from or header:<name>. All must hold. Several values: opened | reopened.",
+        ),
+      )
+
+    const form = () => {
+      const editing = model.editing !== null
+      const title = editing
+        ? `Edit ${model.sources?.find((one) => one.id === model.editing?.source)?.name ?? ""}`
+        : only !== null && draft.from === "webhook"
+          ? "New webhook"
+          : "New push"
+      const was = model.sources?.find((one) => one.id === model.editing?.source)?.auth
+      const to: ReadonlyArray<readonly [string, string]> = [
+        ["", "The log only"],
+        ["duet:Claude", "Duet"],
+        ...targets.map((one) => [one.id, one.label] as const),
+      ]
+      return Panel(
+        h,
+        { key: "push-form", title, hook: "push-form" },
         h.form
           .class("flex flex-col gap-3")
-          .attr("aria-label", "New push")
+          .attr("aria-label", title)
           .on("submit", M.Submitted(), { preventDefault: true })
           .children(
             Form(
               h,
-              input("name", "Name", "Deploys", "Shown on arrival, so it is known what came."),
-              select("from", "Comes in as", [
-                ["webhook", "A webhook anything can call"],
-                ["event", "An event of an MCP server"],
-                ["job", "What a job sends with ctx.push"],
-              ]),
+              (!editing || draft.from !== "job") &&
+                input("name", "Name", "Deploys", "Shown on arrival, so it is known what came."),
+              !editing &&
+                (only === null || draft.from !== "webhook") &&
+                select(
+                  "from",
+                  "Comes in as",
+                  (
+                    [
+                      ["webhook", "A webhook anything can call"],
+                      ["event", "An event of an MCP server"],
+                      ["job", "What a job sends with ctx.push"],
+                    ] as const
+                  ).filter(([from]) => only === null || from !== "webhook"),
+                ),
               draft.from === "webhook" &&
-                select("auth", "Callers prove themselves with", [
-                  ["bearer", "A key"],
-                  ["standard", "A Standard Webhooks signature"],
-                  ["github", "GitHub's signature"],
-                ]),
-              draft.from === "event" &&
+                select(
+                  "auth",
+                  "Callers prove themselves with",
+                  [
+                    ["bearer", "A key"],
+                    ["standard", "A Standard Webhooks signature"],
+                    ["github", "GitHub's signature"],
+                  ],
+                  editing && draft.auth !== was
+                    ? "Saving makes a new secret, and the one in use stops working at once."
+                    : undefined,
+                ),
+              !editing &&
+                draft.from === "event" &&
                 select(
                   "event",
                   "Event",
@@ -423,27 +709,20 @@ export const Pushes = Html.component({
                     ? "None of the connected MCP servers has events."
                     : undefined,
                 ),
-              draft.from === "event" &&
+              !editing &&
+                draft.from === "event" &&
                 input("arguments", "Its arguments", '{"severity": "P1"}', "JSON. Empty: none."),
               only === null &&
-                select("to", "Goes to", [
-                  ["", "The log only"],
-                  ["duet:Claude", "Duet"],
-                  ...targets.map((one) => [one.id, one.label] as const),
-                ]),
-              input(
-                "field",
-                "Only when",
-                "pull_request.merged",
-                "A path in what comes in, or text, title, from or header:<name>. Empty: always.",
-              ),
-              draft.field.trim() !== "" &&
-                input(
-                  "value",
-                  "Is",
-                  "true",
-                  "With * for anything. Empty: it only has to be there.",
+                select(
+                  "to",
+                  "Goes to",
+                  to.some(([id]) => id === draft.to) ? to : [...to, [draft.to, whoWord(draft.to)]],
                 ),
+              conditions(),
+              select("content", "It is sent", [
+                ["inline", "What came in, up to 4,000 characters"],
+                ["pointer", "Only its log id, to read when it wants"],
+              ]),
               input(
                 "times",
                 "As a digest at",
@@ -451,18 +730,26 @@ export const Pushes = Html.component({
                 "Together at these times of day. Empty: as it comes.",
               ),
             ),
+            model.error !== null && Problem(h, model.error),
             h.div.class("flex items-center gap-2").children(
               Button(h, {
                 kind: "primary",
-                label: model.saving ? "Making…" : "Create",
+                label: editing
+                  ? model.saving
+                    ? "Saving…"
+                    : "Save"
+                  : model.saving
+                    ? "Making…"
+                    : "Create",
                 pending: model.saving,
               }).attr("type", "submit"),
               Button(h, { kind: "quiet", label: "Cancel" })
                 .attr("type", "button")
-                .on("click", M.ToggledForm()),
+                .on("click", M.ClosedForm()),
             ),
           ),
       )
+    }
 
     const secret = (value: typeof Secret.Type) =>
       h.div
@@ -519,7 +806,7 @@ export const Pushes = Html.component({
       )
     }
 
-    const routeRow = (route: Route) => {
+    const routeRow = (source: Source, route: Route) => {
       const open = model.open === route.id
       const facts = [
         route.digest !== null && `digest at ${route.digest.times.join(", ")}`,
@@ -543,15 +830,26 @@ export const Pushes = Html.component({
               .children(
                 h.span
                   .class("truncate-1 text-13 text-strong")
-                  .children(`→ ${route.to === null ? "the log only" : whoWord(route.to)}`),
-                (facts.length > 0 || route.problem !== undefined) &&
+                  .children(
+                    only !== null
+                      ? "Last deliveries"
+                      : `→ ${route.to === null ? "the log only" : whoWord(route.to)}`,
+                  ),
+                (only !== null || facts.length > 0 || route.problem !== undefined) &&
                   h.span
                     .class("truncate-1 text-12", route.problem ? "text-bad" : "text-muted")
-                    .children(route.problem ?? facts.join(" · ")),
+                    .children(
+                      route.problem ??
+                        (facts.length === 0 ? "everything, as it comes" : facts.join(" · ")),
+                    ),
               ),
+            Button(h, { kind: "link", label: "Edit", ariaLabel: `Edit ${source.name}` }).on(
+              "click",
+              M.ClickedEdit({ source: source.id, route: route.id }),
+            ),
             SwitchBare(h, {
               on: route.enabled,
-              label: `${route.name} to ${route.to ?? "the log"}`,
+              label: `${source.name} to ${route.to ?? "the log"}`,
               message: M.Toggled({ route: route.id, enabled: !route.enabled }),
             }),
           ),
@@ -589,7 +887,15 @@ export const Pushes = Html.component({
           actions:
             model.removing === source.id
               ? [
-                  h.span.class("text-12 text-ink").children("Remove it and its routes?"),
+                  h.span
+                    .class("text-12 text-ink")
+                    .children(
+                      only !== null && source.routes.some((one) => one.to !== only)
+                        ? "Remove it from this bot? Others keep it."
+                        : source.kind === "webhook"
+                          ? "Remove it? Its address stops working."
+                          : "Remove it?",
+                    ),
                   Button(h, { kind: "primary", label: "Remove" }).on(
                     "click",
                     M.ConfirmedRemove({ source: source.id }),
@@ -628,28 +934,35 @@ export const Pushes = Html.component({
             .class("font-mono text-12 wrap-anywhere text-muted")
             .children(`await ctx.push(${JSON.stringify(source.name)}, { text })`),
         model.secret?.source === source.id && secret(model.secret),
-        ...source.routes.filter((one) => only === null || one.to === only).map(routeRow),
+        ...source.routes
+          .filter((one) => only === null || one.to === only)
+          .map((one) => routeRow(source, one)),
       )
 
     return PanelStack(
       h,
-      h.div
-        .class("flex min-w-0 flex-wrap items-center gap-3")
-        .children(
-          h.p
-            .class("min-w-0 flex-1 text-13 text-muted")
-            .children(
-              only === null
-                ? "Webhooks, MCP events and jobs, pushed into a bot, an agent or Duet as they happen."
-                : "Webhooks, MCP events and jobs pushed into this bot as they happen.",
-            ),
-          !model.adding &&
-            Button(h, { kind: "primary", label: "New push", hook: "push-add" }).on(
-              "click",
-              M.ToggledForm(),
-            ),
-        ),
-      model.error !== null && Problem(h, model.error),
+      h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(
+        h.p
+          .class("min-w-64 flex-1 text-13 text-muted")
+          .children(
+            only === null
+              ? "Webhooks, MCP events and jobs, pushed into a bot, an agent or Duet as they happen."
+              : "Addresses other services POST to, to reach this bot as things happen. MCP events and jobs can push to it too.",
+          ),
+        !formed &&
+          only !== null &&
+          Button(h, { kind: "quiet", label: "Event or job" }).on(
+            "click",
+            M.ClickedNew({ from: "event" }),
+          ),
+        !formed &&
+          Button(h, {
+            kind: "primary",
+            label: only === null ? "New push" : "New webhook",
+            hook: "push-add",
+          }).on("click", M.ClickedNew({ from: "webhook" })),
+      ),
+      model.error !== null && !formed && Problem(h, model.error),
       model.unread !== null && Problem(h, model.unread),
       model.adding && form(),
       model.sources === null &&
@@ -658,8 +971,10 @@ export const Pushes = Html.component({
       model.sources !== null &&
         shown.length === 0 &&
         !model.adding &&
-        h.p.class("empty text-13 text-muted").children("Nothing is pushed in yet."),
-      ...shown.map(sourcePanel),
+        h.p
+          .class("empty text-13 text-muted")
+          .children(only === null ? "Nothing is pushed in yet." : "No webhooks yet."),
+      ...shown.map((one) => (one.id === model.editing?.source ? form() : sourcePanel(one))),
     )
   },
 })
