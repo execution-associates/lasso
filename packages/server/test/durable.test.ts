@@ -1131,6 +1131,29 @@ test("a retry gives a branch that had no answer yet its own, not its neighbour's
   expect(await jobs.runOutput(again.id)).toEqual(["b0p1b0p2", "b1p1b1p2"])
 }, 60_000)
 
+test("a retried run whose steps answer otherwise runs each of its steps once", async () => {
+  const marker = `${h.dir}/fresh`
+  await make(
+    "stale-then-fresh",
+    `    const fresh = await step("check", () => existsSync(${JSON.stringify(marker)}))
+    if (!fresh) await step("refresh", () => 0)
+    const page = (n) => step("page", () => { appendFileSync(${JSON.stringify(marker)}, n + "\\n"); return n })
+    const one = await page(1)
+    if (fresh) await sleep("1s")
+    const two = await page(2)
+    await step("save", () => { if (!fresh) throw new Error("stale") })
+    return [one, two]`,
+  )
+  const run = await runner.startRun("stale-then-fresh", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBe("stale")
+  expect(times(marker)).toBe(2)
+  const again = await runner.retry(run.id)
+  expect((await ended(again.id)).error).toBeNull()
+  expect(await jobs.runOutput(again.id)).toEqual([1, 2])
+  expect(times(marker)).toBe(4)
+  expect((await jobs.readLog(again.id, "run")) ?? "").not.toContain("did not ask in time")
+}, 60_000)
+
 test("a retry keeps caught failures that read the same as the one that ended the run", async () => {
   const marker = `${h.dir}/same-words`
   const flag = `${h.dir}/same-words-ok`

@@ -913,22 +913,34 @@ export class JobStore {
    * by on a replay, and its key. With those of the run it picks up (retry):
    * a call that one had begun and not finished is still that call.
    */
-  async calls(runId: string): Promise<ReadonlyArray<{ id: string; key: string; from: string }>> {
-    const rows = await this.db.all<{ call_id: string; step: string; call_from: string | null }>(
+  async calls(
+    runId: string,
+  ): Promise<ReadonlyArray<{ id: string; key: string; from: string; here: boolean }>> {
+    const rows = await this.db.all<{
+      call_id: string
+      step: string
+      call_from: string | null
+      back: number
+    }>(
       `WITH RECURSIVE line(id, back) AS (
          SELECT ?::text, 0
          UNION ALL
          SELECT r.forked_from, line.back + 1 FROM line JOIN job_runs r ON r.id = line.id
          WHERE r.forked_from IS NOT NULL
        )
-       SELECT call_id, step, call_from FROM (
-         SELECT DISTINCT ON (call_id) s.call_id, s.step, s.call_from, s.began_seq
+       SELECT call_id, step, call_from, back FROM (
+         SELECT DISTINCT ON (call_id) line.back, s.call_id, s.step, s.call_from, s.began_seq
          FROM job_run_steps s JOIN line ON line.id = s.run_id
          WHERE s.call_id IS NOT NULL ORDER BY call_id, line.back, s.attempt
-       ) first ORDER BY began_seq`,
+       ) first ORDER BY back, began_seq`,
       runId,
     )
-    return rows.map((row) => ({ id: row.call_id, key: row.step, from: row.call_from ?? "" }))
+    return rows.map((row) => ({
+      id: row.call_id,
+      key: row.step,
+      from: row.call_from ?? "",
+      here: Number(row.back) === 0,
+    }))
   }
 
   /** A step's latest try. */

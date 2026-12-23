@@ -270,7 +270,8 @@ interface Kept {
 interface History {
   /** The keys of what the script was told, in that order. */
   readonly order: string[]
-  readonly calls: ReadonlyArray<Kept>
+  /** This run's, and those of the run it picks up (`here` false), which a call is only when it is made in the same place. */
+  readonly calls: ReadonlyArray<Kept & { readonly here: boolean }>
 }
 interface Call extends Kept {
   readonly nested: boolean
@@ -432,14 +433,12 @@ export async function __start(definition: JobDefinition): Promise<never> {
     const from = place.getStore() ?? start
     const nth = (from.made.get(name) ?? 0) + 1
     from.made.set(name, nth)
-    const own = idOf(from.id, name, nth)
-    const before = been.has(own)
+    const here = idOf(from.id, name, nth)
+    const own = been.has(here) ? idOf(here, "again") : here
     // A call from before lasso kept ids is known by its order alone.
-    const kept = before
-      ? undefined
-      : (known.get(own) ??
-        (unplaced.has(keyFor(name, (used.get(name) ?? 0) + 1)) ? undefined : strayed(name, from)))
-    const id = kept?.id ?? (before ? idOf(own, "again") : own)
+    const byOrder = unplaced.has(keyFor(name, (used.get(name) ?? 0) + 1))
+    const kept = known.get(own) ?? (byOrder ? undefined : strayed(name, from))
+    const id = kept?.id ?? own
     let key = kept?.key
     let old = false
     // New, or from before lasso kept ids: then the calls' order tells them apart.
@@ -468,7 +467,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
    */
   const strayed = (name: string, from: Place): Kept | undefined =>
     history.calls.find((one) => {
-      if (been.has(one.id)) return false
+      if (!one.here || been.has(one.id)) return false
       if (one.key !== keyFor(name, 1) && !one.key.startsWith(keyFor(name, ""))) return false
       let at: string | undefined = one.from
       while (at !== undefined && !been.has(at)) at = known.get(at)?.from
