@@ -116,7 +116,7 @@ export class PushDelivery {
          SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,r.name,r.target,r.content,
            row_number() OVER (PARTITION BY r.target ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='waiting' AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
+         WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
        WHERE place<=50 AND ${which} ORDER BY place`,
     )
   }
@@ -157,7 +157,8 @@ export class PushDelivery {
       await db.run(
         `UPDATE push_deliveries SET lease_until=0,batch=NULL,attempts=attempts+?,error=?,due=?,
            state=CASE WHEN attempts+?>=? THEN 'failed' ELSE 'waiting' END,
-           settled=CASE WHEN attempts+?>=? THEN ?::bigint END WHERE ${selected}`,
+           settled=CASE WHEN attempts+?>=? THEN ?::bigint END
+           WHERE ${selected} AND state='waiting'`,
         counted,
         why.slice(0, 500),
         now + (counted === 0 ? 60_000 : backoff(first.attempts + 1)),

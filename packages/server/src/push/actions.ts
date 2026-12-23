@@ -116,6 +116,15 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     return { route, source: await sourceFor(route.source) }
   }
 
+  /** Whether the caller may say where a source's items go. */
+  const mayAim = async (source: Source): Promise<void> => {
+    // A bot's own pushes go to that bot alone, so what it may change is only its own.
+    if (source.owner !== (asking() ?? "you"))
+      throw new ActionError(`${source.name} is ${source.owner}'s own; make another`, 403)
+    if (source.kind === "event" && !(await deps.mayTake(source, acting())))
+      throw new ActionError(`${source.event!.name} is not for this caller`, 403)
+  }
+
   const targetOf = async (to: typeof To.Type | null | undefined): Promise<PushTarget | null> => {
     const self = asking()
     const named = Object.entries(to ?? {}).filter(([, value]) => value !== undefined)
@@ -267,11 +276,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           const made = await fields(name, route)
           if (from.source !== undefined) {
             const source = await sourceFor(from.source)
-            // A bot's own pushes go to that bot alone, so what it may change is only its own.
-            if (source.owner !== (asking() ?? "you"))
-              throw new ActionError(`${source.name} is ${source.owner}'s own; make another`, 403)
-            if (source.kind === "event" && !(await deps.mayTake(source, acting())))
-              throw new ActionError(`${source.event!.name} is not for this caller`, 403)
+            await mayAim(source)
             await store.saveRoute(source.id, made)
             return { source: await sourceView(source) }
           }
@@ -308,6 +313,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
       run: ({ id, name, ...change }) =>
         said(async () => {
           const { route, source } = await routeFor(id)
+          if (change.to !== undefined) await mayAim(source)
           const next = name?.trim() ?? route.name
           if (!nameRule.test(next)) throw new ActionError("not a push's name")
           await store.saveRoute(source.id, await fields(next, change, route), route.id)

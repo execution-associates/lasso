@@ -2,12 +2,13 @@
 // like any other (gateway/events/), whose events the source's routes take on.
 import { ActionError } from "../actions.ts"
 import { resolveOffer } from "../gateway/events/catalog.ts"
-import { type Runtime, type Subscription, subject } from "../gateway/events/model.ts"
+import { type Runtime, secretKey, type Subscription, subject } from "../gateway/events/model.ts"
 import { permitted, sourceGeneration } from "../gateway/events/policy.ts"
 import { validateArguments } from "../gateway/events/protocol.ts"
 import { get, insert, remove } from "../gateway/events/store.ts"
 import { RpcError } from "../gateway/protocol.ts"
 import { type Caller, NeedsAuth, owner } from "../gateway/registry.ts"
+import { writeSecret } from "../secrets.ts"
 import type { Source } from "./model.ts"
 
 const idOf = (source: Source) => `push_${source.id}`
@@ -73,8 +74,8 @@ const retryAt = new Map<string, { at: number; wait: number }>()
 
 /**
  * Subscribes again what stopped: a server's events turned off and on, signed
- * in to again, or changed; one that ended by itself later and later, an hour
- * at most. What may still not be taken is left as it is.
+ * in to again, or changed; one that ended by itself later and later, ten
+ * minutes at most. What may still not be taken is left as it is.
  */
 export async function resume(
   rt: Runtime,
@@ -91,7 +92,10 @@ export async function resume(
     const held = retryAt.get(source.id)
     if (held && held.at > now) continue
     if (!(await permitted(rt, sub.caller, sub.server, sub.name))) continue
-    const wait = Math.min(3600_000, (held?.wait ?? 15_000) * 2)
+    // Another server under the same id is not the one that was agreed to.
+    if (sub.server !== null && rt.gateway.registry.get(sub.server).createdAt > source.created)
+      continue
+    const wait = Math.min(600_000, (held?.wait ?? 15_000) * 2)
     retryAt.set(source.id, { at: now + wait, wait })
     const generation = await sourceGeneration(rt, sub.server)
     await rt.db.run(
@@ -103,6 +107,15 @@ export async function resume(
       sub.id,
       sub.state,
     )
+    // One delivered to an address of lasso's registers anew: the peer may name it otherwise now.
+    if (sub.mode === "webhook") {
+      await writeSecret(rt.db, secretKey(sub.id, "in"), "")
+      await rt.db.run(
+        `UPDATE mcp_event_subscriptions SET route=NULL,callback=NULL,upstream_id=NULL,
+           upstream_expiry=NULL,upstream_status=NULL WHERE id=?`,
+        sub.id,
+      )
+    }
     rt.abort(sub.id)
     rt.poke()
   }

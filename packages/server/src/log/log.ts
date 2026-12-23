@@ -259,7 +259,14 @@ export class EventLog implements LogSink {
 
   /** `keep` says how much of it is kept, by the settings at the time it is written. */
   later(entry: NewEntry, keep?: (settings: LogSettings) => Keep): void {
-    const bytes = entry.text.length + (JSON.stringify(entry.data)?.length ?? 0)
+    let bytes: number
+    try {
+      bytes = entry.text.length + (JSON.stringify(entry.data)?.length ?? 0)
+    } catch {
+      // Nested past what can be written down.
+      this.dropped++
+      return
+    }
     if (this.queue.length >= queueCap || this.bytes + bytes > queueBytes) {
       this.dropped++
       return

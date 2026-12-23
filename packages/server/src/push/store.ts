@@ -6,7 +6,7 @@ import type { Db } from "@lasso/chat-server/pg"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { oneLine, passes, plain, timeOr } from "./match.ts"
+import { oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import type {
   Condition,
   Delivery,
@@ -286,10 +286,17 @@ export class PushStore {
     const item: PushItem = {
       ...given,
       at: timeOr(given.at, now),
+      data: tooDeep(given.data) ? undefined : given.data,
+      facts: tooDeep(given.facts) ? undefined : given.facts,
       from: given.from === undefined ? undefined : oneLine(given.from),
       title: given.title === undefined ? undefined : oneLine(given.title),
     }
-    const id = item.id ?? newId("itm")
+    const id =
+      item.id === undefined
+        ? newId("itm")
+        : /^[\x21-\x7e]{1,256}$/.test(item.id)
+          ? item.id
+          : `sha256:${sha(item.id)}`
     return this.db.tx(async () => {
       const { changes } = await this.db.run(
         "INSERT INTO push_seen(source,id,at) VALUES (?,?,?) ON CONFLICT DO NOTHING",

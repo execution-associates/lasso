@@ -9,7 +9,7 @@ import {
   verifyGithub,
   verifyStandard,
 } from "../jobs/hook.ts"
-import { readable } from "./match.ts"
+import { nestsTooDeep, readable } from "./match.ts"
 import type { PushItem } from "./model.ts"
 import type { PushStore } from "./store.ts"
 
@@ -41,7 +41,8 @@ export function itemOf(bytes: Uint8Array, headers: Headers, id: string | undefin
     data = Object.fromEntries(new URLSearchParams(raw))
   } else {
     try {
-      data = JSON.parse(raw)
+      // Too deep to be meant is only text.
+      data = nestsTooDeep(raw) ? undefined : JSON.parse(raw)
     } catch {
       data = undefined
     }
@@ -63,7 +64,10 @@ export async function servePushHook(
   deps: {
     store: PushStore
     limiter: HookLimiter
-    /** Counts every request a signed webhook gets before its body is read. */
+    /**
+     * Counts a signed webhook's requests before their bodies are read, by who
+     * calls: a stranger who has the address uses up only their own.
+     */
     door?: HookLimiter
     taken?: () => void
   },
@@ -88,7 +92,7 @@ export async function servePushHook(
       return unproven("authorization: Bearer <key> is needed, with this webhook's key")
   }
   if (auth !== "bearer") {
-    const wait = deps.door?.take(id) ?? 0
+    const wait = deps.door?.take(`${id}:${request.headers.get("cf-connecting-ip") ?? ""}`) ?? 0
     if (wait > 0) return refuse(429, "too many requests", { "retry-after": String(wait) })
   }
   const bytes = await readCapped(request)
