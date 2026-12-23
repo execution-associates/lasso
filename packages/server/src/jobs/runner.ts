@@ -8,6 +8,10 @@
 // A secret reaches the script only as an environment variable of a part,
 // and every value is cut out (••••) of what lasso keeps: the log, each
 // step's answer and error, the run's output.
+//
+// A job that fires a bot (spec.bot) runs no script: lasso fires it here
+// (firePart), as the same workflow and the same recorded steps as
+// `ctx.botJob()`, so either picks up a run the other began.
 import { createHash, randomBytes } from "node:crypto"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -46,7 +50,7 @@ export interface RunnerDeps {
       run: string,
       due: number | null,
     ) => Promise<{ fired: string; watch_run?: string }>
-    readonly state: (run: string) => Promise<{ running: boolean }>
+    readonly state: (run: string) => Promise<{ running: boolean; status?: string; exit?: number }>
     readonly online: (bot: string) => Promise<boolean>
   }
 
@@ -404,6 +408,8 @@ export class JobRunner implements JobWorkService {
   /** Builds a revision's folder now (as it is saved), and keeps how that went. */
   async build(jobId: string, revision: number): Promise<Build> {
     const spec = await this.deps.store.specAt(jobId, revision)
+    // Lasso fires a bot's job itself: there is no script to make ready.
+    if (spec.bot) return { ok: true, at: Date.now() }
     const dir = join(this.deps.root, jobId, `r${revision}`)
     return this.once(dir, async () => {
       const done = await buildRevision(dir, spec)
@@ -574,6 +580,7 @@ export class JobRunner implements JobWorkService {
     if (run.ended_at !== null) return { kind: "failed", error: `run ${run.n} ${run.status}` }
     const job = await store.must(run.job_id)
     const spec = await store.specAt(job.id, run.revision)
+    if (spec.bot) return await this.firePart(runId)
     const dir = join(this.deps.root, job.id, `r${run.revision}`)
     const build = await this.once(dir, async () => {
       // Looked at again under the folder's turn: a build that just finished counts.
@@ -697,6 +704,91 @@ export class JobRunner implements JobWorkService {
         part.error ??
         (redact((stderrCut ? stderrTail.slice(longest) : stderrTail).trim(), values).slice(-4000) ||
           `the script exited ${code}`),
+    }
+  }
+
+  /**
+   * A bot job's part: its bot fired, and a watch's command waited for. The
+   * steps and their names are `ctx.botJob()`'s (sdk/jobs.ts): keep the two alike.
+   */
+  private async firePart(runId: string): Promise<PartEnd> {
+    const { store, botJobs } = this.deps
+    if (!botJobs) return { kind: "failed", error: "bots' jobs cannot be fired yet" }
+    const part: Part = { run: runId, values: [] }
+    const step = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+      const begun = (await this.sdkCall(part, "step/begin", { key })) as {
+        done: boolean
+        output?: T
+        error?: string
+        attempt: number
+      }
+      if (begun.done) {
+        if (begun.error !== undefined) throw new Error(begun.error)
+        return begun.output as T
+      }
+      const { attempt } = begun
+      try {
+        const output = await work()
+        await this.sdkCall(part, "step/end", { key, attempt, ok: true, output })
+        return output
+      } catch (failure) {
+        // Lasso going away is not the step's failure: it runs again on the next start.
+        if (this.stopping()) return await never()
+        const error = failure instanceof Error ? failure.message : String(failure)
+        await this.sdkCall(part, "step/end", { key, attempt, ok: false, error, final: true })
+        throw failure
+      }
+    }
+    await store.markRun(runId, "running")
+    // A scheduled run's input says which time it fires; any other is Run now.
+    const input = (await store.runInput(runId)) as { due?: unknown } | null | undefined
+    const at = typeof input?.due === "string" ? Date.parse(input.due) : Number.NaN
+    const due = Number.isFinite(at) ? at : null
+    for (let n = 1; ; n++) {
+      const nth = n === 1 ? "" : `#${n}`
+      const fired = await step(`bot job${nth}`, () => botJobs.fire(runId, due))
+      if (fired.fired !== "waiting") {
+        const { watch_run: watch, ...answer } = fired
+        const output =
+          watch === undefined
+            ? answer
+            : await step("bot job ended", () => this.watchEnded(runId, botJobs.state))
+        await this.sdkCall(part, "done", { output })
+        return { kind: "done", output: part.output }
+      }
+      // A one-off whose bot's channel is away looks again in a while.
+      const slept = (await this.sdkCall(part, "sleep", {
+        key: `sleep 30s${nth}`,
+        ms: 30_000,
+      })) as { suspend?: boolean }
+      if (slept.suspend) {
+        const { wakeAt } = await store.waits(runId)
+        await store.markRun(runId, "waiting")
+        return { kind: "suspended", ...(wakeAt === null ? {} : { wakeAt }) }
+      }
+    }
+  }
+
+  /** A watch's end, once its command is done; throws when it failed, or its run was cancelled. */
+  private async watchEnded(
+    runId: string,
+    look: NonNullable<RunnerDeps["botJobs"]>["state"],
+  ): Promise<unknown> {
+    for (;;) {
+      if (this.stopping()) return await never()
+      const { running, ...ended } = await look(runId)
+      if (!running) {
+        const why: Record<string, string> = {
+          failed: `the watch's command failed (exit ${ended.exit})`,
+          timed_out: "the watch's command timed out",
+          dropped_offline: "the bot's channel is not connected, so the watch's output was dropped",
+        }
+        const failed = why[ended.status ?? ""]
+        if (failed !== undefined) throw new Error(failed)
+        return ended
+      }
+      if ((await this.deps.store.run(runId))?.ended_at !== null) throw new Error("cancelled")
+      await Bun.sleep(500)
     }
   }
 

@@ -2,7 +2,7 @@
 // with a real DBOS in the test's Postgres database. DBOS is one per process,
 // so the file launches it once.
 import { afterEach, afterAll, beforeAll, expect, test } from "bun:test"
-import { readFileSync, rmSync } from "node:fs"
+import { existsSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
 import type { ClaudeUpdates } from "../src/claude-updates.ts"
@@ -32,6 +32,8 @@ let targets: BotTargets
 /** What a watch's command answers, run by run, in place of the bot's folder (the journeys run it there). */
 const watchResults: Array<{ exit_code: number; timed_out: boolean; output: string; ms: number }> =
   []
+/** Holds a watch's command until it resolves, while set. */
+let watchGate: ReturnType<typeof Promise.withResolvers<void>> | undefined
 /** A secret's value as lasso would serve it to a job's step. */
 const secretValue = "s3cr3t-value-9f2"
 
@@ -95,8 +97,10 @@ beforeAll(async () => {
     chat: h.store.jobs,
     reach: async () =>
       ({
-        runWatch: async () =>
-          watchResults.shift() ?? { exit_code: 0, timed_out: false, output: "", ms: 1 },
+        runWatch: async () => {
+          await watchGate?.promise
+          return watchResults.shift() ?? { exit_code: 0, timed_out: false, output: "", ms: 1 }
+        },
       }) as never,
     log: (line) => lines.push(line),
   })
@@ -174,6 +178,8 @@ test("a bot's job made with its own tool fires as runs, coalesced into one event
     last_status: "dropped_offline",
     last_run_id: away.run.id,
   })
+  // Lasso fired it itself: no script was built or run for it.
+  expect(existsSync(join(h.dir, "jobs", id))).toBe(false)
   expect((await h.call(w.jess.token, "POST", "/bot/v1/job_delete", { job: "brief" })).status).toBe(
     200,
   )
@@ -656,6 +662,95 @@ test("a run by hand begun on a mirror's revision fires the bot job it is now", a
   await seen()
   expect(await targets.fire("run_byhand", null)).toMatchObject({ fired: "prompt" })
   await jobs.markRun("run_byhand", "succeeded")
+  await clearJobs()
+}, 60_000)
+
+test("a one-off whose bot is away waits, its run asleep, and fires once the bot is back", async () => {
+  await h.store.db.run("UPDATE chat_bots SET channel_seen_at = NULL WHERE id = ?", w.jess.id)
+  const id = (
+    await tool("job_create", {
+      name: "later",
+      message: "Now.",
+      once_at: new Date(Date.now() + 1500).toISOString(),
+      time_zone: "UTC",
+    })
+  ).json.job.id as string
+  await Bun.sleep(1600)
+  await new JobClock(jobs, runner, () => {}).tick()
+  const [run] = await jobs.runs({ job: id })
+  await eventually(async () => (await jobs.run(run!.id))?.status === "waiting")
+  await seen()
+  // Its next look, 30 seconds on, comes now.
+  await h.store.db.run(
+    "UPDATE job_run_steps SET wake_at = ? WHERE run_id = ? AND status = 'waiting'",
+    Date.now() - 1,
+    run!.id,
+  )
+  await work.runs.wake(run!.id)
+  expect((await settled(run!.id)).output).toMatchObject({ fired: "prompt", status: "queued" })
+  expect((await jobs.steps(run!.id)).map((one) => one.step)).toEqual([
+    "bot job",
+    "sleep 30s",
+    "bot job#2",
+  ])
+  expect((await drain()).map((one) => one.meta.job)).toEqual(["later"])
+  await clearJobs()
+}, 60_000)
+
+test("a watch's run begun by a script before a restart is finished without firing again", async () => {
+  await seen()
+  const id = (
+    await tool("job_create", {
+      name: "tide",
+      message: "Tide.",
+      cron: "0 0 1 1 *",
+      time_zone: "UTC",
+      command: "tide",
+    })
+  ).json.job.id as string
+  const job = await jobs.must(id)
+  const run = "run_cutoff"
+  await jobs.beginRun({ id: run, job, revision: 1, trigger_kind: "manual", input: null })
+  await jobs.stepStarted(run, "bot job", 1)
+  await jobs.stepEnded(run, "bot job", 1, {
+    status: "succeeded",
+    output: { fired: "watch", watch_run: run },
+  })
+  await jobs.stepStarted(run, "bot job ended", 1)
+  watchResults.push({ exit_code: 0, timed_out: false, output: "high\n", ms: 2 })
+  await work.runs.start(run, { job: id, revision: 1, trigger_kind: "manual", input: null })
+  const done = await settled(run)
+  expect(done.run.status).toBe("succeeded")
+  expect(done.output).toMatchObject({ fired: "watch", status: "output", exit: 0 })
+  expect((await jobs.steps(run)).filter((one) => one.step === "bot job")).toHaveLength(1)
+  expect(await drain()).toHaveLength(1)
+  await clearJobs()
+}, 60_000)
+
+test("cancelling a watch's run ends it while its command goes on", async () => {
+  await seen()
+  const id = (
+    await tool("job_create", {
+      name: "slow",
+      message: "Slow.",
+      cron: "0 0 1 1 *",
+      time_zone: "UTC",
+      command: "sleep 60",
+    })
+  ).json.job.id as string
+  watchGate = Promise.withResolvers<void>()
+  const run = await runner.startRun(id, { trigger_kind: "manual" })
+  await eventually(async () =>
+    (await jobs.steps(run.id)).some((one) => one.step === "bot job ended"),
+  )
+  expect((await runner.cancel(run.id)).status).toBe("cancelled")
+  // The watch runs one at a time: the next is not refused.
+  const next = await runner.startRun(id, { trigger_kind: "manual" })
+  watchGate.resolve()
+  watchGate = undefined
+  expect((await settled(next.id)).run.status).toBe("succeeded")
+  await Bun.sleep(800)
+  expect((await jobs.run(run.id))?.status).toBe("cancelled")
   await clearJobs()
 }, 60_000)
 

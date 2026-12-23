@@ -1,5 +1,5 @@
 // Bots' jobs are Jobs. A job whose spec names a bot (`spec.bot`, a
-// BotTarget) fires that bot: its script is one `ctx.botJob()`, and each run
+// BotTarget) fires that bot: lasso fires it itself (runner.ts), no script run, and each run
 // (a schedule's time, Run now, a webhook) hands the bot its prompt through
 // chat's event queue, or for a watch runs its command in the bot's folder
 // where the bot runs and hands the bot what it printed, when it printed
@@ -103,7 +103,7 @@ const asChat = (error: unknown): never => {
 
 export interface BotTargetDeps {
   readonly store: JobStore
-  readonly runner: Pick<JobRunner, "startRun" | "build" | "cancel">
+  readonly runner: Pick<JobRunner, "startRun" | "cancel">
   /** Chat's queue of each bot's events (chat's jobs.ts). */
   readonly chat: Pick<ChatJobs, "queue" | "watched" | "connected">
   /** Where a bot runs now: its folder, for a watch's command (bot-place.ts). */
@@ -270,7 +270,6 @@ export class BotTargets implements BotJobsBackend {
       await this.store.remove(job.id).catch(() => undefined)
       asChat(error)
     }
-    void this.deps.runner.build(job.id, job.revision).catch(() => undefined)
     return await this.shown(await this.mustView(bot, job.id))
   }
 
@@ -286,7 +285,7 @@ export class BotTargets implements BotJobsBackend {
     }
     const changed = JSON.stringify(spec) !== JSON.stringify(view.spec)
     const hooked = view.triggers.some((one) => one.kind === "webhook")
-    const job = await this.store
+    await this.store
       .update(view.id, {
         name: await this.freeName(bot, draft.name, view.id),
         description: describe(spec.bot as BotTarget),
@@ -312,7 +311,6 @@ export class BotTargets implements BotJobsBackend {
     } catch (error) {
       asChat(error)
     }
-    if (changed) void this.deps.runner.build(job.id, job.revision).catch(() => undefined)
     return await this.shown(await this.mustView(bot, view.id))
   }
 
@@ -343,7 +341,7 @@ export class BotTargets implements BotJobsBackend {
     return { run_id: run.id }
   }
 
-  // ---- firing, as the SDK's `ctx.botJob()` asks ------------------------------
+  // ---- firing, as a run asks (the runner's firePart) --------------------------
 
   /** The run's job, at the revision it runs, and what fires it. */
   private async target(runId: string) {
@@ -404,7 +402,7 @@ export class BotTargets implements BotJobsBackend {
     return state
   }
 
-  /** `ctx.botJob()`: the run's firing, once. A watch's command is then under way. */
+  /** The run's firing, once. A watch's command is then under way. */
   async fire(runId: string, due: number | null): Promise<BotRunState & { watch_run?: string }> {
     const { run, target, firing } = await this.target(runId)
     if ((await this.deps.chat.connected(target.bot)) === undefined) {
