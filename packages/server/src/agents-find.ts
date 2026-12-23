@@ -3,8 +3,9 @@
 // ("the hello agent"), as a voice assistant passes them on. And the one row
 // every agent tool answers with, so list_agents, get_agent and whoami agree.
 import { hostname } from "node:os"
-import { botParentOf, parentOf, terminalKind, type Terminal } from "@lasso/protocol"
+import { botParentOf, pageOf, parentOf, terminalKind, type Terminal } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
+import { publicHostname } from "./cloudflare.ts"
 import { channelsFromLabels } from "./dev-channels.ts"
 
 /** The machine a terminal runs on: null for this one. */
@@ -22,6 +23,19 @@ export const machineArg = (machine: string | null | undefined): string | null =>
   const clean = (machine ?? "").trim()
   return thisMachineNames().includes(clean.toLowerCase()) ? null : clean
 }
+
+/**
+ * The link that opens a terminal's page (a bot's its bot page), at the public
+ * hostname in lasso's Cloudflare Access settings; no `url` when it has none.
+ */
+export const linkTo = (terminal: Pick<Terminal, "address" | "name" | "labels">) => {
+  const host = publicHostname(process.env)
+  return host ? { url: `https://${host}${pageOf(terminal as Terminal)}` } : {}
+}
+
+/** The link to an agent only just started, which the fleet may not list yet. */
+export const linkToNew = (address: string | null) =>
+  address === null ? {} : linkTo({ address, name: null, labels: {} })
 
 /** One agent as every agent tool answers it. */
 /** A fork's labels: the session it was forked from, the terminal that ran it, and (Claude Code) its own session's id. */
@@ -48,6 +62,7 @@ export function agentEntry(terminal: Terminal) {
   const { entries: channels, mcpConfig } = channelsFromLabels(terminal.labels)
   return {
     address: terminal.address,
+    ...linkTo(terminal),
     kind: terminalKind(terminal),
     machine: machineOfAddress(terminal.address) ?? hostname().split(".")[0],
     title: terminal.title || terminal.name || terminal.program || terminal.address,

@@ -1350,7 +1350,7 @@ Rust and WebKitGTK in it). Releases:
   `mac` target, `infra/release.ts`: the `Lasso.MacApp` and
   `Lasso.GitHubRelease` resources) syncs
   `desktop/` and `package.json` to minime
-  (`/Volumes/External/minime/src/lasso-tauri`) and runs
+  (`~/builds/lasso-tauri`, or `LASSO_MAC_DIR`) and runs
   `desktop/scripts/release-mac.ts` there with bun: a universal build, signed with the
   Developer ID (Recap's certificate, team JF4UNR89NW, imported from fnox into
   a keychain made for the run), notarized with the App Store Connect key and
@@ -1434,13 +1434,13 @@ mise run mobile:release -- builds        # recent builds, their state, and which
 
 Capacitor's packages and `cap sync` run on the Mac, which builds: the sync
 copies `package.json` and `mobile/` to minime
-(`/Volumes/External/minime/src/lasso-mobile`, on the external drive) without
+(`~/builds/lasso-mobile`, or `LASSO_MOBILE_MAC_DIR`) without
 `node_modules` or build output. Xcode is the newest under
-`/Volumes/External/Applications` or `/Applications` (`DEVELOPER_DIR`;
+`/Applications` (`DEVELOPER_DIR`;
 `xcode-select` there points at the Command Line Tools and is left alone), and
-bun is `~/.bun/bin/bun`. Simulator builds go to the Mac's internal disk
-(`~/Library/Caches/lasso-mobile`), because a simulator cannot open an app on
-the external drive. The UI tests drive the installed app by bundle ID from a
+bun is `~/.bun/bin/bun`. Simulator builds go to
+`~/Library/Caches/lasso-mobile`, because a simulator cannot open an app on
+a removable drive. The UI tests drive the installed app by bundle ID from a
 separate XcodeGen project (`ios/UITests/project.yml`; XcodeGen 2.46.0 is
 fetched into `mobile/build/tools` and checked against its SHA-256), with the
 hardware keyboard disconnected so the software keyboard appears: the connect
