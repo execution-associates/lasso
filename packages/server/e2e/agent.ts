@@ -102,7 +102,7 @@ export async function run(s: System) {
   await press(".rail-toggle")
   await page.waitForSelector(".rail .jump")
   await press(".rail .jump")
-  await page.waitForSelector('[role="dialog"]', { visible: true })
+  await page.waitForSelector(".palette-field", { visible: true })
   await page.keyboard.press("Escape")
   await page.goto(`${base}/agent/${address}`)
   await shown("Echo Report the weather")
