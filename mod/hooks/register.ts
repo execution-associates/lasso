@@ -26,7 +26,6 @@ import {
 } from "./asks-pane"
 import {
   blitFrame,
-  type PaneFrame,
   paneKey,
   paneQueue,
   PROMPT_QUIET,
@@ -1093,7 +1092,11 @@ async function startDrafts($: EngineInterface, e: { isInteractive?: boolean }): 
 
 /** Clear and resume change the conversation, not the terminal. No new session.start follows. */
 async function onSessionEnd($: EngineInterface, e: any, next: any) {
-  if (e.reason !== "clear" && e.reason !== "resume") stopDrafts()
+  if (e.reason !== "clear" && e.reason !== "resume") {
+    stopDrafts()
+    mirrorLook?.cancel()
+    mirrorLook = null
+  }
   return next(e)
 }
 
@@ -1662,48 +1665,105 @@ const paneOwners = new Map<string, string>()
 async function sendPaneLater($: EngineInterface, pane: PaneMirror) {
   if (!queuePane(paneSends, pane)) return
   await $.clock.sleep(pane.slot === "prompt" ? PROMPT_QUIET : QUIET).catch(() => undefined)
-  const body = takePane(paneSends, paneKey(pane), await $.session.id())
-  if (body) await tellMirror($, "mod-panes", body)
+  const key = paneKey(pane)
+  const body = takePane(paneSends, key, await $.session.id())
+  if (!body) return
+  // Frames of the drawing this replaces are late now.
+  for (const waiting of outbox.keys())
+    if (waiting.startsWith(`${key}\u0000`)) outbox.delete(waiting)
+  await post($, key, { path: "mod-panes", body })
 }
 
 /** Whether a Chat shows this session, as lasso last said: an animation's frames go only then. */
 let mirrorWatched = false
+/**
+ * The run of lasso that was told what this session draws: another one has none
+ * of it. Undefined before the first word from any, null once a word was lost.
+ */
+let mirrorRun: string | null | undefined
+let mirrorSession: string | null = null
 /** Where each site's drawings are mirrored: `plugin` NUL the site's `requestId`. */
 const drawnAt = new Map<string, string>()
-/** The newest frame of each picture not sent yet: a slow lasso gets fewer, never late ones. */
-const framesWaiting = new Map<string, PaneFrame>()
-let framesSending = false
+/**
+ * What is on its way to lasso, by what it says: a pane, a picture in one (its
+ * pane's key, NUL, its own) or the commands. One line, so nothing lands out of
+ * order, and only the newest of each, so a slow lasso gets fewer, never late ones.
+ */
+const outbox = new Map<string, { readonly path: string; readonly body: string }>()
+let posting = false
+const COMMANDS = "commands"
+let commandsTold = ""
+const MIRROR_LOOK_MS = 5000
+let mirrorLook: { cancel: () => void } | null = null
 
-async function tellMirror($: EngineInterface, path: string, body: string): Promise<void> {
-  if (!local) return
-  const answer = await $.http
-    .fetch(`${local}/api/${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-    })
-    .catch(() => null)
-  if (path === "mod-commands") return
+async function post(
+  $: EngineInterface,
+  key: string,
+  one: { readonly path: string; readonly body: string },
+): Promise<void> {
+  outbox.delete(key)
+  outbox.set(key, one)
+  if (posting) return
+  posting = true
   try {
-    mirrorWatched = JSON.parse(answer?.text ?? "{}").watched === true
-  } catch {
-    mirrorWatched = false
+    while (outbox.size > 0) {
+      const [next, { path, body }] = outbox.entries().next().value!
+      outbox.delete(next)
+      const answer = await $.http
+        .fetch(`${local}/api/${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        })
+        .catch(() => null)
+      if (answer && answer.status >= 200 && answer.status < 300) heardMirror($, answer.text)
+      // Lasso did not answer (it is restarting): not told, so the next look tells it all.
+      else if (!answer || answer.status >= 500) mirrorRun = null
+    }
+  } finally {
+    posting = false
   }
 }
 
-async function sendFrames($: EngineInterface): Promise<void> {
-  if (framesSending) return
-  framesSending = true
+/** Takes lasso's word on who looks; a run that was told nothing yet is told all there is. */
+function heardMirror($: EngineInterface, text: string): void {
+  let said: { watched?: unknown; run?: unknown }
   try {
-    const session = await $.session.id()
-    while (framesWaiting.size > 0) {
-      const [key, frame] = framesWaiting.entries().next().value!
-      framesWaiting.delete(key)
-      await tellMirror($, "mod-frames", JSON.stringify({ session, ...frame }))
-    }
-  } finally {
-    framesSending = false
+    said = JSON.parse(text)
+  } catch {
+    return
   }
+  mirrorWatched = said.watched === true
+  if (typeof said.run !== "string" || said.run === mirrorRun) return
+  const first = mirrorRun === undefined
+  mirrorRun = said.run
+  if (first) return
+  for (const [key, body] of paneSends.sent)
+    if (!outbox.has(key)) outbox.set(key, { path: "mod-panes", body })
+  if (commandsTold && !outbox.has(COMMANDS))
+    outbox.set(COMMANDS, { path: "mod-commands", body: commandsTold })
+  if (!posting) {
+    const one = outbox.entries().next().value
+    if (one) void post($, one[0], one[1]).catch(() => undefined)
+  }
+}
+
+/** Asks lasso now and then who looks and whether it restarted: a still companion says nothing by itself. */
+async function lookAtMirror($: EngineInterface): Promise<void> {
+  if (!local || (paneSends.sent.size === 0 && !commandsTold)) return
+  const session = await $.session.id()
+  // The terminal went on to another session (/clear): what stands on its screen is that one's now.
+  const moved = (body: string) => JSON.stringify({ ...JSON.parse(body), session })
+  if (mirrorSession !== null && mirrorSession !== session) {
+    for (const [key, body] of paneSends.sent) paneSends.sent.set(key, moved(body))
+    if (commandsTold) commandsTold = moved(commandsTold)
+    mirrorRun = null
+  }
+  mirrorSession = session
+  const answer = await $.http
+    .fetch(`${local}/api/mod-mirror/${session}`, { method: "GET" })
+    .catch(() => null)
+  if (answer?.status === 200) heardMirror($, answer.text)
 }
 
 /** A mod's animation: each picture it swaps in is swapped in the Chat too. */
@@ -1711,10 +1771,16 @@ async function onAnyBlit($: EngineInterface, e: any, next: any) {
   const result = await next(e)
   if (!local || !mirrorWatched) return result
   const frame = blitFrame(drawnAt, next.origin?.plugin, e)
-  if (frame) {
-    framesWaiting.set(`${paneKey(frame)}\u0000${frame.key}`, frame)
-    void sendFrames($).catch(() => undefined)
-  }
+  if (frame)
+    void $.session
+      .id()
+      .then((session) =>
+        post($, `${paneKey(frame)}\u0000${frame.key}`, {
+          path: "mod-frames",
+          body: JSON.stringify({ session, ...frame }),
+        }),
+      )
+      .catch(() => undefined)
   return result
 }
 
@@ -1727,7 +1793,10 @@ async function tellCommands($: EngineInterface): Promise<void> {
     description: String(description ?? "").slice(0, 200),
     source,
   }))
-  await tellMirror($, "mod-commands", JSON.stringify({ session: await $.session.id(), commands }))
+  const body = JSON.stringify({ session: await $.session.id(), commands })
+  if (body === commandsTold) return
+  commandsTold = body
+  await post($, COMMANDS, { path: "mod-commands", body })
 }
 
 async function onAnyPane($: EngineInterface, e: any, next: any) {
@@ -1825,6 +1894,10 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
       .catch(() => {})
     // A resumed session's asks may still be open: the band shows them.
     void reloadAsks($)
+    mirrorLook?.cancel()
+    mirrorLook = e.isInteractive
+      ? $.clock.every(MIRROR_LOOK_MS, () => void lookAtMirror($).catch(() => undefined))
+      : null
     // Plugins register their commands as the session starts: read once they have.
     void $.clock
       .sleep(1500)

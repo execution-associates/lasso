@@ -2458,6 +2458,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if ("modsOf" in ws.data) return
         onViewerMessage(ws.data, message)
       },
+      drain(ws) {
+        if ("modsOf" in ws.data) modFeeds.drain(ws as ServerWebSocket<ModFeedData>)
+      },
       close(ws) {
         if ("doc" in ws.data) return docSockets.close(ws as ServerWebSocket<DocSocketData>)
         if ("modsOf" in ws.data) return modFeeds.close(ws as ServerWebSocket<ModFeedData>)

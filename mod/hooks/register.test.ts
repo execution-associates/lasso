@@ -66,6 +66,8 @@ function world(
     band?: unknown[]
     /** Holds the clock still while a turn refreshes the band. */
     idle?: Promise<void>
+    /** The lasso its drawings are mirrored to: its run, whether a Chat looks, and whether it is down. */
+    mirror?: { run: string; watched: boolean; down?: boolean }
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
     /** The draft bridge's lasso: the requests it answers in turn, and the box. */
@@ -163,6 +165,10 @@ function world(
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
+    if (o.mirror && path.startsWith("/api/mod-"))
+      return o.mirror.down
+        ? { deny: "ECONNREFUSED" }
+        : answer({ ok: true, watched: o.mirror.watched, run: o.mirror.run })
     if (path === "/api/docs/doc_elsewhere") return answer({ error: "no such doc" }, 404)
     if (path === "/api/page-state") return answer({ rev: 1 })
     if (path === "/api/page-events") return answer({ events: [] })
@@ -1396,5 +1402,61 @@ describe("subagent types with no lasso on this machine", () => {
     await start($)
     expect(w.connects.length).toBe(2)
     expect(w.logs).toEqual([])
+  })
+})
+
+describe("what other mods draw at the prompt, mirrored to lasso", () => {
+  const SITE = {
+    plugin: "pet",
+    component: "BesidePrompt",
+    surface: "terminal",
+    props: { maxColumns: 30, isWorking: false, floatColumns: 70, floatRows: 7, view: {} },
+  } as const
+  const settle = () => new Promise((resolve) => setTimeout(() => resolve(undefined), 40))
+
+  test("a drawing is sent once; a lasso that restarted is told it and the commands again", async ($, on) => {
+    const mirror = { run: "one", watched: true, down: false }
+    const { sent } = world(on, { mirror })
+    // Each look at lasso comes when the test says so.
+    const looks: Array<() => void> = []
+    on("clock.every", async () => {
+      await new Promise<void>((resolve) => looks.push(resolve))
+      return { value: undefined }
+    })
+    const look = async () => {
+      looks.shift()?.()
+      await settle()
+    }
+    on("command.list", async () => ({
+      value: [{ name: "pet", description: "Pick a pet", source: "plugin" }],
+    }))
+    on("ui.render", { component: "BesidePrompt", plugin: "*" }, async () => ({
+      type: "Text",
+      props: {},
+      children: ["Pebble"],
+    }))
+    const told = (path: string) =>
+      sent.filter((one) => one.method === "POST" && one.url.endsWith(path)).map((one) => one.body)
+    await start($)
+    const ui = await $.ui.mount(SITE)
+    await settle()
+    expect(told("/api/mod-panes")).toHaveLength(1)
+    expect(told("/api/mod-panes")[0]).toMatchObject({
+      session: SESSION,
+      requestId: "prompt:BesidePrompt",
+      slot: "prompt",
+    })
+    expect(told("/api/mod-commands")[0].commands[0].name).toBe("pet")
+    await look()
+    expect(told("/api/mod-panes")).toHaveLength(1)
+    mirror.down = true
+    await look()
+    mirror.down = false
+    mirror.run = "two"
+    await look()
+    expect(told("/api/mod-panes")).toHaveLength(2)
+    expect(told("/api/mod-panes")[1]).toEqual(told("/api/mod-panes")[0])
+    expect(told("/api/mod-commands")).toHaveLength(2)
+    await ui.unmount()
   })
 })

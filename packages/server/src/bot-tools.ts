@@ -260,6 +260,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   put_mod_pane: "admin",
   put_mod_frame: "admin",
   put_mod_commands: "admin",
+  get_mod_mirror: "admin",
   list_mod_panes: "admin",
   read_sdk_stream: "admin",
   reconnect_access: "admin",

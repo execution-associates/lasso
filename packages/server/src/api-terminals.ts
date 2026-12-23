@@ -445,7 +445,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       }),
       run: async (pane) => {
         mirrored(() => modPanes.put(pane))
-        return { ok: true, watched: modPanes.watched(pane.session) }
+        return { ok: true, watched: modPanes.watched(pane.session), run: modPanes.run }
       },
     }),
     action({
@@ -463,7 +463,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       }),
       run: async ({ session, ...frame }) => {
         mirrored(() => modPanes.frame(session, frame))
-        return { ok: true, watched: modPanes.watched(session) }
+        return { ok: true, watched: modPanes.watched(session), run: modPanes.run }
       },
     }),
     action({
@@ -478,8 +478,17 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       }),
       run: async ({ session, commands }) => {
         mirrored(() => modPanes.setCommands(session, commands))
-        return { ok: true }
+        return { ok: true, watched: modPanes.watched(session), run: modPanes.run }
       },
+    }),
+    action({
+      name: "get_mod_mirror",
+      description:
+        "What the lasso mod asks while it mirrors a session: whether a Chat shows it (watched), and which run of lasso this is; another run holds none of what it was told.",
+      method: "GET",
+      path: "mod-mirror/:session",
+      input: S.Struct({ session: S.String }),
+      run: async ({ session }) => ({ watched: modPanes.watched(session), run: modPanes.run }),
     }),
     action({
       name: "list_mod_panes",

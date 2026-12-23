@@ -5,12 +5,14 @@
 import type { ModNews, ModPanes } from "./mod-panes.ts"
 
 const RESOLVE_MS = 2000
-/** Past this much unsent, a slow viewer misses frames: the next drawing sets it right. */
+/** Past this much unsent, a slow viewer is told nothing more until it has caught up, then all of it as it stands. */
 const BEHIND = 512 * 1024
 
 export interface ModFeedData {
   readonly modsOf: string
   stop?: (() => void) | undefined
+  /** Tells a viewer that fell behind how things stand now. */
+  caughtUp?: (() => void) | undefined
 }
 
 interface FeedSocket {
@@ -28,13 +30,22 @@ export const modFeed = (
     let session: string | undefined
     let unwatch: (() => void) | undefined
     let stopped = false
+    let behind = false
+    let looking = false
     const send = (news: ModNews) => {
       if (ws.readyState !== 1) return
-      if (news.type === "frame" && ws.getBufferedAmount() > BEHIND) return
+      if (behind || ws.getBufferedAmount() > BEHIND) {
+        behind = true
+        return
+      }
       ws.send(JSON.stringify(news))
     }
     const resolve = async () => {
+      // One look at a time: a slow machine's older answer never lands over a newer one.
+      if (looking) return
+      looking = true
       const found = await sessionOf(ws.data.modsOf).catch(() => undefined)
+      looking = false
       if (stopped || !found || found.id === session) return
       session = found.id
       unwatch?.()
@@ -46,7 +57,16 @@ export const modFeed = (
       clearInterval(timer)
       unwatch?.()
     }
+    ws.data.caughtUp = () => {
+      if (!behind || stopped || session === undefined) return
+      behind = false
+      send({ type: "panes", panes: panes.of(session) })
+      send({ type: "commands", commands: panes.commandsOf(session) })
+    }
     void resolve()
+  },
+  drain(ws: FeedSocket): void {
+    ws.data.caughtUp?.()
   },
   close(ws: FeedSocket): void {
     ws.data.stop?.()

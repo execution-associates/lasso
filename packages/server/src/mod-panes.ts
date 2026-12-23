@@ -42,10 +42,29 @@ const MAX_PER_SESSION = 20
 const STALE_MS = 24 * 60 * 60 * 1000
 const word = /^[\w.:@/-]{1,200}$/
 
+/** Puts a frame in the image it is for; false when the tree has none by its key. */
+function swapPicture(node: unknown, frame: ModFrame): boolean {
+  if (!node || typeof node !== "object") return false
+  const element = node as {
+    type?: unknown
+    props?: Record<string, unknown>
+    children?: ReadonlyArray<unknown>
+  }
+  if (element.type === "Image" && element.props?.key === frame.key) {
+    element.props.source = { png: frame.png }
+    return true
+  }
+  return (
+    Array.isArray(element.children) && element.children.some((child) => swapPicture(child, frame))
+  )
+}
+
 export class ModPaneError extends Error {}
 
 export class ModPanes {
   private readonly sessions = new Map<string, Map<string, ModPane>>()
+  /** This lasso's run: what it was told is gone in the next, so a mod that sees another tells it all again. */
+  readonly run = crypto.randomUUID()
   private readonly offered = new Map<string, ReadonlyArray<ModCommand>>()
   private readonly watchers = new Map<string, Set<(news: ModNews) => void>>()
 
@@ -93,11 +112,16 @@ export class ModPanes {
     this.tell(input.session, { type: "panes", panes: this.of(input.session) })
   }
 
-  /** The next picture of an image already drawn: passed on to who is looking, never kept. */
+  /**
+   * The next picture of an image already drawn: kept in its drawing, so who looks
+   * later or redraws sees where the animation is, and passed on. One whose image
+   * is not in the drawing is late, and dropped.
+   */
   frame(session: string, frame: ModFrame): void {
     if (!PNG.test(frame.png) || frame.png.length > MAX_BODY)
       throw new ModPaneError("a frame is a PNG's bytes")
-    this.tell(session, { type: "frame", ...frame })
+    const pane = this.sessions.get(session)?.get(`${frame.plugin}\u0000${frame.requestId}`)
+    if (pane && swapPicture(pane.tree, frame)) this.tell(session, { type: "frame", ...frame })
   }
 
   /** The slash commands a session takes, as its own menu lists them. */

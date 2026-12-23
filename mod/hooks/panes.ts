@@ -90,7 +90,7 @@ export function queuePane(queue: PaneQueue, pane: PaneMirror): boolean {
   return !scheduled
 }
 
-/** Takes a pane's latest for sending: its body, or null when it is unchanged. */
+/** Takes a pane's latest for sending: its body, or null when lasso has it already. */
 export function takePane(queue: PaneQueue, key: string, session: string): string | null {
   const pane = queue.waiting.get(key)
   queue.waiting.delete(key)
@@ -128,6 +128,8 @@ export function blitFrame(
   const png = e?.source?.png
   if (typeof plugin !== "string" || typeof png !== "string" || typeof e.key !== "string")
     return null
+  // Past this lasso refuses it: the picture stays as last drawn.
+  if (png.length > MAX_TREE) return null
   const requestId = drawn.get(`${plugin}\u0000${e.requestId}`)
   return requestId === undefined ? null : { plugin, requestId, key: e.key, png }
 }

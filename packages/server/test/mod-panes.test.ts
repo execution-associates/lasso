@@ -38,12 +38,13 @@ test("who watches a session is told its drawings, frames and commands, and a cha
   const pane = { session: "s", plugin: "pet", requestId: "prompt:BesidePrompt", title: "pet" }
   const frame = { plugin: "pet", requestId: "prompt:BesidePrompt", key: "clip", png }
   let session = "s"
+  let backlog = 0
   const sent: Array<any> = []
   const ws = {
     data: { modsOf: "t1" } as ModFeedData,
     readyState: 1,
     send: (text: string) => sent.push(JSON.parse(text)),
-    getBufferedAmount: () => 0,
+    getBufferedAmount: () => backlog,
   }
   const feed = modFeed(store, async () => ({ id: session }))
   expect(store.watched("s")).toBe(false)
@@ -51,8 +52,11 @@ test("who watches a session is told its drawings, frames and commands, and a cha
   await Bun.sleep(5)
   expect(store.watched("s")).toBe(true)
   expect(sent.splice(0).map((news) => news.type)).toEqual(["panes", "commands"])
-  store.put({ ...pane, slot: "prompt", tree })
+  const image = { type: "Image", props: { key: "clip", source: { png: "iVBORw0KGgo=" } } }
+  store.put({ ...pane, slot: "prompt", tree: { ...tree, children: [image] } })
   store.frame("s", frame)
+  // A frame of a picture no longer drawn is late: nobody is told.
+  store.frame("s", { ...frame, key: "gone" })
   store.frame("other", frame)
   store.setCommands("s", [{ name: "pet", description: "Pick a pet", source: "plugin" }])
   expect(sent[0].panes[0].slot).toBe("prompt")
@@ -62,6 +66,18 @@ test("who watches a session is told its drawings, frames and commands, and a cha
   expect(() => store.frame("s", { ...frame, png: "https://example.com/a.png" })).toThrow(
     ModPaneError,
   )
+  // Who looks later sees the animation where it is.
+  expect(JSON.stringify(store.of("s")[0]?.tree)).toContain(png)
+  // A viewer that fell behind is told how things stand once it has caught up.
+  sent.splice(0)
+  backlog = 1024 * 1024
+  store.put({ ...pane, slot: "prompt", tree })
+  backlog = 0
+  store.setCommands("s", [])
+  expect(sent).toEqual([])
+  feed.drain(ws)
+  expect(sent.map((news) => news.type)).toEqual(["panes", "commands"])
+  expect(sent[0].panes[0].tree).toEqual(tree)
   // /clear gives the terminal another session: the one left is watched no more.
   session = "s2"
   await Bun.sleep(2100)
