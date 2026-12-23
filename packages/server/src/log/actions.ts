@@ -19,15 +19,26 @@ export function timeOf(given: string | undefined, now = Date.now()): number | un
   return at
 }
 
-function view(): LogView {
-  const caller = gatewayContext.getStore()
-  if (!caller) throw new ActionError("the log needs a caller lasso knows", 403)
-  return caller.principal?.startsWith("bot:") ? { bot: caller.principal.slice(4) } : {}
-}
-
 const text = (description: string) => S.optionalKey(S.String.annotate({ description }))
 
+/** Postgres gave the search up (log.ts, `searchMs`). */
+function tooLong(error: unknown): never {
+  if ((error as { code?: unknown } | null)?.code === "57014")
+    throw new ActionError("the search took too long: narrow it by kind, source, who or since", 503)
+  throw error
+}
+
 export function logActions(log: EventLog): ReadonlyArray<LassoAction> {
+  /** The caller's part of the log. A terminal lasso cannot place sees none of it. */
+  const view = (): LogView => {
+    const caller = gatewayContext.getStore()
+    if (!caller) throw new ActionError("the log needs a caller lasso knows", 403)
+    const { principal } = caller
+    if (principal?.startsWith("agent:") && log.botAt(principal.slice(6)) === undefined)
+      throw new ActionError("lasso cannot tell whose terminal this is; try again", 503)
+    const who = log.who(caller)
+    return who.startsWith("bot:") ? { bot: who.slice(4) } : {}
+  }
   const settings = async () => ({ ...(await log.settings(true)), dropped: log.dropped })
   return [
     action({
@@ -56,22 +67,20 @@ export function logActions(log: EventLog): ReadonlyArray<LassoAction> {
           if (!Number.isSafeInteger(n) || n < 1) throw new ActionError(`${name} is a whole number`)
           return n
         }
-        return {
-          untrusted: true,
-          ...(await log.search(
-            {
-              query: given.query,
-              kinds: given.kind === undefined ? undefined : [given.kind],
-              source: given.source,
-              who: given.who,
-              since: timeOf(given.since),
-              until: timeOf(given.until),
-              before: number(given.before, "before"),
-              limit: number(given.limit, "limit"),
-            },
-            view(),
-          )),
-        }
+        const found = log.search(
+          {
+            query: given.query,
+            kinds: given.kind === undefined ? undefined : [given.kind],
+            source: given.source,
+            who: given.who,
+            since: timeOf(given.since),
+            until: timeOf(given.until),
+            before: number(given.before, "before"),
+            limit: number(given.limit, "limit"),
+          },
+          view(),
+        )
+        return { untrusted: true, ...(await found.catch(tooLong)) }
       },
     }),
     action({

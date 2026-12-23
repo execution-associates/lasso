@@ -98,7 +98,7 @@ async function enqueue({ db, log }: Journal, sub: Subscription, events: EventOcc
             ? `agent:${target.address}`
             : target.kind === "bot"
               ? `bot:${target.name}`
-              : target.url,
+              : `webhook:${new URL(target.url).host}`,
         title: sub.name,
         text: JSON.stringify(event.data, null, 2),
         data: { eventId: event.eventId, event: event.data },

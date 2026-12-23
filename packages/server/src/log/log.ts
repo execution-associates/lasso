@@ -7,7 +7,9 @@
 // `later` is for what must never wait on the log or fail with it (a tool
 // call): a bounded queue in memory, whose overflow is counted and shown.
 import type { Db } from "@lasso/chat-server/pg"
-import { cleanText, excludedBy, type Mask } from "./clean.ts"
+import { createHash } from "node:crypto"
+import type { Caller } from "../gateway/registry.ts"
+import { cleanData, cleanText, excludedBy, type Mask } from "./clean.ts"
 import {
   changeLogSettings,
   type Keep,
@@ -97,6 +99,7 @@ export interface LogQuery {
 /** Whose view of the log: everything, or one bot's own. */
 export type LogView = { readonly bot?: string }
 
+const searchMs = 5000
 const queueCap = 2000
 const queueBytes = 64 * 1024 * 1024
 const columns =
@@ -115,6 +118,9 @@ const entryOf = (row: Row): LogEntry => ({
   ...(row.why === null ? {} : { why: row.why }),
 })
 
+// As the trigram indexes spell them (schema.ts).
+const namesSql = "(source || ' ' || from_who || ' ' || to_who)"
+const partsSql = "(title || ' ' || body)"
 const like = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`
 
 export class EventLog implements LogSink {
@@ -135,7 +141,29 @@ export class EventLog implements LogSink {
     /** The secrets lasso knows; undefined until they are first read. */
     private readonly masks: () => ReadonlyArray<Mask> | undefined = () => [],
     private readonly now: () => number = Date.now,
+    /** The bot whose terminal this is, null for an agent's, undefined when lasso cannot tell. */
+    readonly botAt: (address: string) => string | null | undefined = () => null,
+    /** How long an entry waits for the secrets lasso is still reading as it starts. */
+    private readonly settleMs = 10_000,
   ) {}
+  private readonly started = Date.now()
+
+  /** Who is behind a call. A bot's own terminal is the bot, whichever way it asked. */
+  who(caller: Caller | undefined): string {
+    const principal = caller?.principal
+    if (principal?.startsWith("agent:")) {
+      const bot = this.botAt(principal.slice(6))
+      return bot ? `bot:${bot}` : principal
+    }
+    return principal ?? (caller?.client === "Duet" ? "duet:Claude" : (caller?.email ?? "you"))
+  }
+
+  /** The secrets to look for, waiting a little for them as lasso starts; undefined when unknown. */
+  private async known(): Promise<ReadonlyArray<Mask> | undefined> {
+    while (this.masks() === undefined && Date.now() - this.started < this.settleMs)
+      await Bun.sleep(50)
+    return this.masks()
+  }
 
   /** The settings, read again when another lasso on this database may have changed them. */
   async settings(fresh = false): Promise<LogSettings> {
@@ -156,45 +184,44 @@ export class EventLog implements LogSink {
   async record(entry: NewEntry): Promise<number | undefined> {
     const settings = await this.settings()
     if (!settings.kinds[entry.kind]) return undefined
-    const masks = this.masks()
-    // jsonb takes neither a NUL nor half a surrogate pair.
-    const data =
-      entry.data === undefined
-        ? ""
-        : JSON.stringify(entry.data, (_key, value: unknown) =>
-            typeof value === "string"
-              ? value.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\ufffd")
-              : value,
-          )
+    const masks = await this.known()
     const title = entry.title ?? ""
-    const excluded = excludedBy(
-      [entry.from, entry.to, entry.thread ?? "", title, entry.text, data].join("\n"),
-      settings.exclusions,
-    )
-    // A tool answers with anything at all: not kept while the secrets to look for are unknown.
-    const unready = entry.kind === "tool_call" && masks === undefined
-    const bare = excluded !== undefined || entry.namesOnly === true || unready
+    const names = [entry.source, entry.from, entry.to, entry.thread ?? "", title]
+    const excluded =
+      settings.exclusions.length === 0
+        ? undefined
+        : excludedBy(
+            [...names, entry.text, JSON.stringify(entry.data) ?? ""].join("\n"),
+            settings.exclusions,
+          )
+    // Nothing is kept of what it says while the secrets to look for are unknown.
+    const bare = excluded !== undefined || entry.namesOnly === true || masks === undefined
     const text = cleanText(bare ? "" : entry.text, masks ?? [])
-    const clean = cleanText(bare ? "" : data, masks ?? [])
-    const head = cleanText(excluded === undefined ? title.slice(0, 1000) : "", masks ?? [])
+    const data = bare || entry.data === undefined ? undefined : cleanData(entry.data, masks ?? [])
+    const lost = !bare && entry.data !== undefined && data === undefined
+    // An excluded entry says that something came, never who sent it.
+    const hide = excluded !== undefined
+    const short = (value: string) => cleanText(value.slice(0, 1000), masks ?? []).text
+    const kept = {
+      from: hide ? "" : short(entry.from),
+      to: hide ? "" : short(entry.to),
+      thread: hide || entry.thread === undefined ? null : short(entry.thread),
+      // Without the secrets a title could hold one; a tool's name is how its call is known.
+      title: hide || (masks === undefined && entry.kind !== "tool_call") ? "" : short(title),
+    }
     const state: LogState =
       excluded !== undefined
         ? "excluded"
         : bare
           ? "names"
-          : text.masked || clean.masked || head.masked
+          : text.masked || data?.masked === true || kept.title !== title.slice(0, 1000)
             ? "masked"
             : "full"
-    let kept: string | null = null
-    if (clean.text !== "") {
-      try {
-        kept = clean.cut ? null : JSON.stringify(JSON.parse(clean.text))
-      } catch {
-        kept = null
-      }
-    }
-    // An excluded entry says that something came, never who sent it.
-    const hide = excluded !== undefined
+    // The sender's own id may be anything at all: only ever compared.
+    const external =
+      entry.externalId === undefined
+        ? null
+        : createHash("sha256").update(entry.externalId).digest("base64url")
     const row = await this.db.get<{ id: number }>(
       `INSERT INTO log_entries
          (at,kind,source,external_id,from_who,to_who,thread,title,body,data,state,why,cut)
@@ -203,30 +230,30 @@ export class EventLog implements LogSink {
       entry.at ?? this.now(),
       entry.kind,
       entry.source,
-      entry.externalId ?? null,
-      hide ? "" : entry.from,
-      hide ? "" : entry.to,
-      hide ? null : (entry.thread ?? null),
-      head.text,
+      external,
+      kept.from,
+      kept.to,
+      kept.thread,
+      kept.title,
       text.text,
-      kept,
+      data === undefined ? null : JSON.stringify(data.data),
       state,
-      excluded ?? (unready ? "lasso's secrets were not read yet" : null),
-      text.cut || clean.cut ? 1 : 0,
+      excluded ?? (masks === undefined ? "lasso's secrets were not read yet" : null),
+      text.cut || lost ? 1 : 0,
     )
     if (row) return row.id
     return (
       await this.db.get<{ id: number }>(
         "SELECT id FROM log_entries WHERE source=? AND external_id=?",
         entry.source,
-        entry.externalId,
+        external,
       )
     )?.id
   }
 
   /** `keep` says how much of it is kept, by the settings at the time it is written. */
   later(entry: NewEntry, keep?: (settings: LogSettings) => Keep): void {
-    const bytes = entry.text.length
+    const bytes = entry.text.length + (JSON.stringify(entry.data)?.length ?? 0)
     if (this.queue.length >= queueCap || this.bytes + bytes > queueBytes) {
       this.dropped++
       return
@@ -254,7 +281,7 @@ export class EventLog implements LogSink {
     }
   }
 
-  /** What `later` holds, written. */
+  /** What `later` holds, written: before a check of it, and as lasso stops. */
   async flush(): Promise<void> {
     while (this.writing) await this.writing
   }
@@ -262,29 +289,31 @@ export class EventLog implements LogSink {
   // ---- reading -----------------------------------------------------------------
 
   /**
-   * A bot's own: what it sent or was sent. Its chats are left out when others
-   * than the owner can write to it, as one person's words are not another's
-   * (history_read answers those by conversation).
+   * A bot's own: what it sent or was sent. Never its chats: several people may
+   * write to it, or have, and one's words are not another's (history_read
+   * answers those by conversation).
    */
   private async scope(view: LogView): Promise<{ sql: string; params: string[] }> {
     if (view.bot === undefined) return { sql: "", params: [] }
-    const settings = await this.settings()
-    if (settings.wholeLogBots.includes(view.bot)) return { sql: "", params: [] }
+    if ((await this.settings()).wholeLogBots.includes(view.bot)) return { sql: "", params: [] }
     const who = `bot:${view.bot}`
-    const others = await this.db.get(
-      `SELECT 1 FROM chat_grants g JOIN chat_bots b ON b.id=g.bot_id
-         WHERE b.name=? OFFSET 1 LIMIT 1`,
-      view.bot,
-    )
-    return {
-      sql: ` AND (from_who=? OR to_who=?)${others ? " AND source<>'chat'" : ""}`,
-      params: [who, who],
-    }
+    return { sql: " AND (from_who=? OR to_who=?) AND source<>'chat'", params: [who, who] }
   }
 
-  async search(
+  /** At most `searchMs`: a search must never keep the connections chat and events need. */
+  search(
     query: LogQuery,
     view: LogView = {},
+  ): Promise<{ entries: ReadonlyArray<LogHit>; next?: number }> {
+    return this.db.tx(async () => {
+      await this.db.get("SELECT set_config('statement_timeout', ?, true)", String(searchMs))
+      return this.find(query, view)
+    })
+  }
+
+  private async find(
+    query: LogQuery,
+    view: LogView,
   ): Promise<{ entries: ReadonlyArray<LogHit>; next?: number }> {
     const limit = Math.min(Math.max(1, Math.trunc(query.limit ?? 20)), 100)
     const scope = await this.scope(view)
@@ -296,8 +325,16 @@ export class EventLog implements LogSink {
     }
     if (query.kinds?.length)
       add("kind IN (SELECT jsonb_array_elements_text(?::jsonb))", JSON.stringify(query.kinds))
-    if (query.source) add("source ILIKE ?", like(query.source))
-    if (query.who) add("(from_who || ' ' || to_who) ILIKE ?", like(query.who))
+    // The first of each pair is what the index answers; the second, that it was that name.
+    if (query.source)
+      add(`${namesSql} ILIKE ? AND source ILIKE ?`, like(query.source), like(query.source))
+    if (query.who)
+      add(
+        `${namesSql} ILIKE ? AND (from_who ILIKE ? OR to_who ILIKE ?)`,
+        like(query.who),
+        like(query.who),
+        like(query.who),
+      )
     if (query.since !== undefined) add("at>=?", query.since)
     if (query.until !== undefined) add("at<=?", query.until)
     if (query.before !== undefined) add("id<?", query.before)
@@ -321,13 +358,10 @@ export class EventLog implements LogSink {
     let rows =
       text === ""
         ? await run("true", [])
-        : await run(
-            "(words @@ websearch_to_tsquery('english',?) OR (title || ' ' || from_who || ' ' || to_who) ILIKE ?)",
-            [text, like(text)],
-          )
-    // Nothing by its words: part of a word, an id, an address.
-    if (rows.length === 0 && text.length >= 3)
-      rows = await run("(title || ' ' || body) ILIKE ?", [like(text)])
+        : await run("words @@ websearch_to_tsquery('english',?)", [text])
+    // Nothing by its words: part of a name, of a word, of an id. One at a time, each its own index.
+    for (const part of [namesSql, partsSql])
+      if (rows.length === 0 && text.length >= 3) rows = await run(`${part} ILIKE ?`, [like(text)])
     const page = rows.slice(0, limit)
     return {
       entries: page.map((row) => ({ ...entryOf(row), snippet: row.snippet })),

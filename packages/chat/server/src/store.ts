@@ -2115,6 +2115,7 @@ export class Store {
         row.id,
         now,
       )
+      await this.passedMessage(messageId, "bot")
       await this.emit(row.person_id, botId, "message", await this.message(messageId))
       return { ask: await this.announceAsk(row.id), personId: row.person_id }
     })

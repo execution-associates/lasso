@@ -83,20 +83,27 @@ export class ReplyInbox {
   ) {}
 
   /** A new message to an agent: its id, and the token its footer names. */
-  async open(to: { machine: string | null; terminal: string; title: string }): Promise<{
+  async open(to: {
+    machine: string | null
+    terminal: string
+    title: string
+    /** Who asked, as the log names them: its replies are to them. */
+    by?: string | undefined
+  }): Promise<{
     id: string
     token: string
   }> {
     const id = `msg_${randomBytes(6).toString("hex")}`
     const token = randomBytes(18).toString("base64url")
     await this.db.run(
-      "INSERT INTO agent_messages (id, token, machine, terminal, title, created_ms) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO agent_messages (id, token, machine, terminal, title, created_ms, asker) VALUES (?, ?, ?, ?, ?, ?, ?)",
       id,
       token,
       to.machine,
       to.terminal,
       to.title,
       this.now(),
+      to.by ?? null,
     )
     return { id, token }
   }
@@ -133,8 +140,8 @@ export class ReplyInbox {
       this.now(),
     )
     if (!this.log) return
-    const to = await this.db.get<{ terminal: string }>(
-      "SELECT terminal FROM agent_messages WHERE id = ?",
+    const to = await this.db.get<{ terminal: string; asker: string | null }>(
+      "SELECT terminal, asker FROM agent_messages WHERE id = ?",
       messageId,
     )
     if (!to) return
@@ -142,7 +149,7 @@ export class ReplyInbox {
       kind: "message" as const,
       source: "agents",
       from: `agent:${to.terminal}`,
-      to: "you",
+      to: to.asker ?? "you",
       thread: messageId,
       title: "Reply",
       text: text.trim(),

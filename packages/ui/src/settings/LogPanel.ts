@@ -71,7 +71,7 @@ const days = [7, 30, 90, 365] as const
 const termWords: Record<Term["kind"], string> = {
   word: "Word or phrase",
   address: "Address or domain",
-  pattern: "Pattern",
+  pattern: "Text with * for anything",
 }
 const toolsOf = (text: string) =>
   text
@@ -195,10 +195,7 @@ export const LogPanel = Html.component({
       return $.evolve({ adding: true, error: null }).run(
         ChangeLogSettings.make({
           change: {
-            exclusions: [
-              ...settings.exclusions.filter((one) => one.name !== name),
-              { name, terms },
-            ],
+            addExclusion: { name, terms },
           },
         }),
       )
@@ -207,7 +204,7 @@ export const LogPanel = Html.component({
       $.run(
         ChangeLogSettings.make({
           change: {
-            exclusions: ($.model.settings?.exclusions ?? []).filter((one) => one.name !== name),
+            removeExclusion: name,
           },
         }),
       ),
@@ -459,9 +456,7 @@ export const LogPanel = Html.component({
               label: bot,
               message: M.Changed({
                 change: {
-                  wholeLogBots: on
-                    ? settings.wholeLogBots.filter((one) => one !== bot)
-                    : [...settings.wholeLogBots, bot],
+                  wholeLogBot: { bot, on: !on },
                 },
               }),
             })

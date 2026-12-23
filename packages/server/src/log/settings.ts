@@ -3,7 +3,7 @@
 import type { Db } from "@lasso/chat-server/pg"
 import { Schema as S } from "effect"
 import { ActionError } from "../actions.ts"
-import { type Exclusion, termTest } from "./clean.ts"
+import { type Exclusion, partsOf } from "./clean.ts"
 
 export const logKinds = ["push", "message", "tool_call"] as const
 export type LogKind = (typeof logKinds)[number]
@@ -12,6 +12,18 @@ export type Keep = "full" | "names" | "off"
 
 const Kind = S.Literals(logKinds)
 const Days = S.NullOr(S.Number)
+const ExclusionInput = S.Struct({
+  name: S.String,
+  terms: S.Array(
+    S.Struct({
+      kind: S.Literals(["word", "address", "pattern"]).annotate({
+        description:
+          "word: a word or phrase. address: an email address or a domain. pattern: text with * for anything on the same line.",
+      }),
+      value: S.String,
+    }),
+  ),
+})
 export const LogSettingsInput = S.Struct({
   kinds: S.optionalKey(
     S.Struct({
@@ -38,16 +50,17 @@ export const LogSettingsInput = S.Struct({
     }),
   ),
   exclusions: S.optionalKey(
-    S.Array(
-      S.Struct({
-        name: S.String,
-        terms: S.Array(
-          S.Struct({ kind: S.Literals(["word", "address", "pattern"]), value: S.String }),
-        ),
-      }),
-    ).annotate({
+    S.Array(ExclusionInput).annotate({
       description:
         "What is kept out: an entry in which every term of one matches is kept as a stub. Replaces the list.",
+    }),
+  ),
+  // One at a time, so two changes made at once do not undo each other.
+  addExclusion: S.optionalKey(ExclusionInput),
+  removeExclusion: S.optionalKey(S.String.annotate({ description: "By its name." })),
+  wholeLogBot: S.optionalKey(
+    S.Struct({ bot: S.String, on: S.Boolean }).annotate({
+      description: "Lets one bot into the whole log, or keeps it to its own.",
     }),
   ),
   keepDays: S.optionalKey(
@@ -125,18 +138,16 @@ export function changeLogSettings(db: Db, change: LogSettingsInput): Promise<Log
     if (days != null && (!Number.isSafeInteger(days) || days < 1))
       throw new ActionError(`${kind} is kept a whole number of days, or null for no limit`)
   }
-  for (const { name, terms } of change.exclusions ?? []) {
+  for (const { name, terms } of [
+    ...(change.exclusions ?? []),
+    ...(change.addExclusion ? [change.addExclusion] : []),
+  ]) {
     if (name.trim() === "") throw new ActionError("an exclusion has a name")
     if (terms.length === 0) throw new ActionError(`${name} has nothing to match`)
     for (const term of terms) {
       if (term.value.trim() === "") throw new ActionError(`${name} has an empty term`)
-      let test: RegExp
-      try {
-        test = termTest(term)
-      } catch {
-        throw new ActionError(`${name}: ${term.value} is not a pattern`)
-      }
-      if (test.test("")) throw new ActionError(`${name}: ${term.value} matches everything`)
+      if (term.kind === "pattern" && partsOf(term.value).join("").trim().length < 3)
+        throw new ActionError(`${name}: ${term.value} would match nearly everything`)
     }
   }
   return db.tx(async () => {
@@ -146,14 +157,23 @@ export function changeLogSettings(db: Db, change: LogSettingsInput): Promise<Log
       if (keep === "default") delete servers[id]
       else servers[id] = keep
     }
+    const { addExclusion: added, removeExclusion: removed, wholeLogBot: allowed } = change
+    const exclusions = (change.exclusions ?? was.exclusions).filter(
+      (one) => one.name !== removed && one.name !== added?.name,
+    )
+    if (added) exclusions.push(added)
+    const wholeLogBots = texts(change.wholeLogBots ?? was.wholeLogBots).filter(
+      (one) => one !== allowed?.bot,
+    )
+    if (allowed?.on) wholeLogBots.push(allowed.bot)
     const next: LogSettings = {
       kinds: { ...was.kinds, ...defined(change.kinds) },
       serversDefault: change.serversDefault ?? was.serversDefault,
       servers,
       namesOnlyTools: change.namesOnlyTools ? texts(change.namesOnlyTools) : was.namesOnlyTools,
-      exclusions: change.exclusions ?? was.exclusions,
+      exclusions,
       keepDays: { ...was.keepDays, ...defined(change.keepDays) },
-      wholeLogBots: change.wholeLogBots ? texts(change.wholeLogBots) : was.wholeLogBots,
+      wholeLogBots,
     }
     await db.run(
       "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",

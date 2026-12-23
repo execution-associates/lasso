@@ -1,11 +1,11 @@
 // The messages lasso's own tools send, kept in the log once they were sent.
-// One table over the actions, so neither a tool nor its caller knows of it.
+// One table over the actions, so neither a tool nor its caller knows of it;
+// send_agent keeps its own as it sends, before it waits for the answer (api.ts).
 // Bots' chats and what channels push are kept where chat stores them.
 import { type Fleet, terminalKind } from "@lasso/protocol"
 import type { LassoAction } from "../actions.ts"
 import { gatewayContext } from "../gateway/http.ts"
-import type { LogSink, NewEntry } from "./log.ts"
-import { whoOf } from "./tools.ts"
+import type { EventLog, NewEntry } from "./log.ts"
 
 type Sent = Pick<NewEntry, "source" | "to" | "text"> & { by?: string | undefined }
 type Values = Readonly<Record<string, unknown>>
@@ -23,12 +23,6 @@ const sent: Readonly<
           to: `agent:${string(answer.address) || string(answer.agent)}`,
           text: string(args.prompt),
         },
-  send_agent: (args, answer) => ({
-    source: "agents",
-    to: `agent:${string(answer.agent)}`,
-    text: string(args.message),
-    by: string(args.from) || undefined,
-  }),
   // A shell is typed commands, and passwords, into: only what goes to an agent is a message.
   send_terminal: (args, _answer, fleet) => toAgent(args, fleet),
   queue_message: (args, _answer, fleet) => toAgent(args, fleet),
@@ -50,7 +44,7 @@ function toAgent(args: Values, fleet: Fleet): Sent | undefined {
 
 export function logSends(
   actions: ReadonlyArray<LassoAction>,
-  log: LogSink,
+  log: Pick<EventLog, "later" | "who">,
   fleet: () => Fleet,
 ): ReadonlyArray<LassoAction> {
   return actions.map((one) => {
@@ -64,7 +58,7 @@ export function logSends(
         try {
           const found = read(args, (answer ?? {}) as Values, fleet())
           if (found) {
-            const caller = whoOf(gatewayContext.getStore())
+            const caller = log.who(gatewayContext.getStore())
             log.later({
               kind: "message",
               source: found.source,

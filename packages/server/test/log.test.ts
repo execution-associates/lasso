@@ -93,7 +93,7 @@ test("an exclusion matches when all of its terms do", () => {
       name: "b",
       terms: [
         { kind: "word" as const, value: "Project  X" },
-        { kind: "pattern" as const, value: "price|quote" },
+        { kind: "pattern" as const, value: "the*quote" },
       ],
     },
   ]
@@ -113,13 +113,86 @@ test("an exclusion applies to the next entry and leaves a stub that says nothing
   expect(JSON.stringify(row)).not.toContain("bot:ops")
 })
 
-test("a pattern that is none, or that matches everything, is refused", async () => {
-  for (const value of ["(", ".*"])
+test("a pattern is text with stars, and one that matches nearly everything is refused", async () => {
+  const one = [{ name: "p", terms: [{ kind: "pattern" as const, value: "invoice*acme" }] }]
+  expect(excludedBy("x\nINVOICE 12 from Acme", one)).toBe("p")
+  expect(excludedBy("invoice 12\nacme", one)).toBeUndefined()
+  expect(excludedBy("acme invoice", one)).toBeUndefined()
+  for (const value of ["*", "a*", " * "])
     await expect(
       call(owner, "set_log_settings", {
-        exclusions: [{ name: "x", terms: [{ kind: "pattern", value }] }],
+        addExclusion: { name: "x", terms: [{ kind: "pattern", value }] },
       }),
     ).rejects.toMatchObject({ status: 400 })
+})
+
+test("changes made at once do not undo each other", async () => {
+  const term = (value: string) => ({ name: value, terms: [{ kind: "word", value }] })
+  await Promise.all([
+    call(owner, "set_log_settings", { addExclusion: term("one") }),
+    call(owner, "set_log_settings", { addExclusion: term("two") }),
+    call(owner, "set_log_settings", { wholeLogBot: { bot: "a", on: true } }),
+    call(owner, "set_log_settings", { wholeLogBot: { bot: "b", on: true } }),
+  ])
+  await call(owner, "set_log_settings", { removeExclusion: "one" })
+  await call(owner, "set_log_settings", { wholeLogBot: { bot: "a", on: false } })
+  const kept = await log.settings(true)
+  expect(kept.exclusions.map((one) => one.name)).toEqual(["two"])
+  expect(kept.wholeLogBots).toEqual(["b"])
+})
+
+test("codes go however a sender words them; other numbers stay", () => {
+  for (const code of [
+    "Enter this code to log in: 482913",
+    "Use code 482913 to log in",
+    "Your confirmation code is 482913",
+    "Your access code is 482913",
+    "482913 is your Google code",
+    "Your Uber code: 4829",
+    "G-482913 is your verification code",
+  ])
+    expect(cleanText(code, []).text).not.toMatch(/\d{4}/)
+  for (const plain of ["zip code 92614", "error code 5001", "status code: 4040", "area code 7142"])
+    expect(cleanText(plain, []).text).toBe(plain)
+})
+
+test("a code in one field is found by the words in another, and the rest of the data stays", async () => {
+  const id = await log.record(
+    push("x", {
+      data: { subject: "Your verification code", body: "482913", ms: 1234, list: ["a"] },
+    }),
+  )
+  expect((await log.read(id!))!.data).toEqual({
+    subject: "Your verification code",
+    body: "[code removed]",
+    ms: 1234,
+    list: ["a"],
+  })
+})
+
+test("nothing that comes in can hold the process up", () => {
+  const size = textCap
+  const hard = [
+    "verification code " + "http://a.".repeat(size / 9),
+    "verification code http://" + "a.".repeat(size / 2),
+    "verification code " + "A".repeat(size),
+    "verification code " + "1".repeat(size),
+    "code ".repeat(size / 5),
+    "4111 ".repeat(size / 5),
+    "login ".repeat(size / 6),
+    "1234 is your ".repeat(size / 13),
+  ]
+  const exclusions = [
+    { name: "a", terms: [{ kind: "pattern" as const, value: "a*b*c*d*e" }] },
+    { name: "b", terms: [{ kind: "address" as const, value: "x.example" }] },
+    { name: "c", terms: [{ kind: "word" as const, value: "one two" }] },
+  ]
+  for (const text of hard) {
+    const started = performance.now()
+    cleanText(text, [])
+    excludedBy(text, exclusions)
+    expect(performance.now() - started).toBeLessThan(1500)
+  }
 })
 
 // ---- what is kept --------------------------------------------------------------
@@ -176,10 +249,19 @@ test("a credential tool is kept by name alone, and so is every tool before the s
   await get("secret_get")
   await log.flush()
   masks = undefined
+  log = new EventLog(
+    db,
+    () => masks,
+    () => now,
+    () => null,
+    0,
+  )
   await get("list")
   await log.flush()
+  // A message no more than a tool's answer.
+  await log.record(push("the bank says hunter2", { kind: "message", title: "hunter2" }))
   const rows = await db.all("SELECT * FROM log_entries")
-  expect(rows).toHaveLength(2)
+  expect(rows).toHaveLength(3)
   expect(JSON.stringify(rows)).not.toContain("hunter2")
   expect(JSON.stringify(rows)).not.toContain("bank")
 })
@@ -256,14 +338,26 @@ test("a bot finds only its own, unless it is let into the whole log", async () =
   expect(await ids(bot("ops"))).toEqual([other!, own!])
 })
 
-test("a bot several people write to does not find their chats in the log", async () => {
-  await db.exec(`INSERT INTO chat_people(id,name,created_at) VALUES('p1','Sam','x'),('p2','Jo','x');
-    INSERT INTO chat_bots(id,name,created_at) VALUES('b1','ops','x');
-    INSERT INTO chat_grants(person_id,bot_id,created_at) VALUES('p1','b1','x');`)
+test("a bot never finds chats in the log, as others may write to it", async () => {
   await log.record(push("a chat", { kind: "message", source: "chat", from: "person:Sam" }))
-  const found = async () =>
-    ((await call(bot("ops"), "search_log", { query: "chat" })) as Found).entries.length
-  expect(await found()).toBe(1)
-  await db.exec("INSERT INTO chat_grants(person_id,bot_id,created_at) VALUES('p2','b1','x')")
-  expect(await found()).toBe(0)
+  const found = (await call(bot("ops"), "search_log", { query: "chat" })) as Found
+  expect(found.entries).toEqual([])
+})
+
+test("a bot asking from its own terminal is that bot, and an unknown terminal sees nothing", async () => {
+  const places: Record<string, string | null> = { t1: "ops", t2: null }
+  log = new EventLog(
+    db,
+    () => [],
+    () => now,
+    (address) => places[address],
+  )
+  await log.record(push("shared word for ops"))
+  await log.record(push("shared word for sales", { to: "bot:sales" }))
+  const at = (address: string) => ({ ...owner, principal: `agent:${address}` })
+  const count = async (address: string) =>
+    ((await call(at(address), "search_log", { query: "shared" })) as Found).entries.length
+  expect(await count("t1")).toBe(1)
+  expect(await count("t2")).toBe(2)
+  await expect(count("t9")).rejects.toMatchObject({ status: 503 })
 })

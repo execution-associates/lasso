@@ -878,17 +878,22 @@ Log page, `search_log` and `read_log`. Three kinds:
 whose overflow is counted (`dropped`, shown in Settings). Before it is stored, `clean.ts` replaces the
 values of lasso's secrets with `⟨secret NAME⟩`, removes card numbers, and removes codes and sign-in
 links beside words that name one; text past 256 KB is cut, and pictures and files are their type and
-size. Until lasso has read its secrets, a tool call is kept by name alone.
+size. Until lasso has read its secrets, an entry waits for them up to ten seconds from its start, then is
+kept without its content. Everything run over what comes in is linear in it, so nothing sent to lasso can
+hold the process up; an exclusion's pattern is text with `*`, never a regular expression.
 
 Settings › Server › Log (`log_settings` in `kv`, `get_log_settings`, `set_log_settings`) says which
 kinds are kept and for how many days, which gateway servers' calls are (`serversDefault` covers those
 with no entry, new ones included), the tools kept by name only, the exclusions (an entry in which all
 of one's terms match is stored as a stub), and the bots that may search all of it. Agents and the
-person search everything. A bot finds what it sent or was sent, and not its chats when several people
-write to it. This is the tools' scope: whatever reaches the local listener is trusted.
+person search everything. A bot finds what it sent or was sent, but never its chats, since several people
+may write to it. A call from a bot's own terminal, or from an agent working for it, is the bot's
+(`botOfTerminal`), and a terminal lasso cannot place finds nothing. This is the tools' scope: whatever
+reaches the local listener is trusted.
 
-Search is Postgres full text, then part of a word through `pg_trgm` when full text finds nothing. A
-server without that extension does the second more slowly.
+Search is Postgres full text, then part of a name or of a word through `pg_trgm` when full text finds
+nothing, each on its own index and given up after five seconds. A server without that extension does the
+second more slowly.
 
 ### Gateway grants
 

@@ -167,7 +167,7 @@ import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
 import { pageTokens } from "./page-assets.ts"
-import { pageAddress, pageOwnerAt } from "./page-owner.ts"
+import { pageAddress, pageOwnerAt, botOfTerminal } from "./page-owner.ts"
 import { pageActions, pageEventsConfig, pageRoute } from "./pages.ts"
 import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
@@ -439,7 +439,15 @@ if (runsLoops) {
 // to it by the lasso that runs the loops, again whenever it restarts.
 const networkSecrets = new NetworkSecretsSync(agentSecrets, tap)
 // Everything that passes through lasso, searchable (log/log.ts).
-const eventLog = new EventLog(store, () => networkSecrets.known())
+const eventLog = new EventLog(
+  store,
+  () => networkSecrets.known(),
+  Date.now,
+  (address) => {
+    const { connected, terminals } = fleet.snapshot()
+    return connected ? botOfTerminal(terminals, address) : undefined
+  },
+)
 if (runsLoops) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
@@ -472,8 +480,9 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     // Layers release in reverse acquisition order: listeners and cleanup
     // tasks, DBOS before the database its steps write to, the runner lease,
     // then the database last, so a restart opens it without recovering it.
-    void runtime
-      .dispose()
+    void Promise.race([eventLog.flush(), Bun.sleep(1500)])
+      .catch(() => undefined)
+      .then(() => runtime.dispose())
       .catch((error) => console.error("Server shutdown failed", error))
       .finally(() => process.exit(0))
   })
@@ -1296,6 +1305,7 @@ const deps: ApiDeps = {
   channelWatch,
   watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
+  log: eventLog,
   replies,
   asks: agentAsks,
   fleet: () => fleet.snapshot(),

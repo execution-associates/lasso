@@ -5,10 +5,6 @@ import { type Fields, object } from "../gateway/protocol.ts"
 import type { EventLog } from "./log.ts"
 import { keepOfTool } from "./settings.ts"
 
-/** Who is behind a call: the agent or bot, Duet, a person through Access, or this machine's own. */
-export const whoOf = (caller: Caller | undefined): string =>
-  caller?.principal ?? (caller?.client === "Duet" ? "duet:Claude" : (caller?.email ?? "you"))
-
 const bytesOf = (base64: unknown) =>
   typeof base64 === "string" ? Math.floor((base64.length * 3) / 4) : 0
 
@@ -50,7 +46,7 @@ export async function logged(
         at: started,
         kind: "tool_call",
         source: `mcp:${server}`,
-        from: whoOf(caller),
+        from: log.who(caller),
         to: `server:${server}`,
         title: `${name}${failed ? " (failed)" : ""}`,
         text: result ? answerText(result) : error instanceof Error ? error.message : String(error),

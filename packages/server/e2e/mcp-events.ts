@@ -187,6 +187,19 @@ export async function run(s: System) {
   })
   assert.deepEqual(entries.map((one) => one.to).toSorted(), [`agent:${address}`, `bot:${bot}`])
   assert.ok(entries.every((one) => one.title === "incident.created"))
+  // The bot's own terminal finds the bot's part alone, though it asks as any agent does.
+  const { terminals } = await s.api<{
+    terminals: Array<{ address: string; live: boolean; labels: Record<string, string> }>
+  }>("fleet")
+  const at = terminals.find((one) => one.live && one.labels["lasso.bot"] === bot)!.address
+  const seenFrom = async (terminal: string) => {
+    const got = await fetch(`${s.base}/api/log?query=UNTRUSTED_PAYLOAD`, {
+      headers: { "x-lasso-terminal": terminal },
+    })
+    return ((await got.json()) as { entries: { to: string }[] }).entries.map((one) => one.to)
+  }
+  assert.deepEqual(await seenFrom(at), [`bot:${bot}`])
+  assert.equal((await seenFrom(address)).length, 2)
   const asAgent = (n: number) =>
     fetch(`${s.base}/api/mcp-events/items/${n}`, { headers: { "x-lasso-terminal": address } })
   assert.equal((await asAgent(seq(agent))).status, 200)

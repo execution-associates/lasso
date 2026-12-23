@@ -39,9 +39,19 @@ const searchOf = (text: string, kind: LogKind | null) => JSON.stringify([text.tr
 
 export const SearchLog = Command.make(
   "log/SearchLog",
-  { args: { text: Schema.String, kind: Kind, before: Schema.NullOr(Schema.Number) } },
-  ({ text, kind, before }) =>
+  {
+    args: {
+      text: Schema.String,
+      kind: Kind,
+      before: Schema.NullOr(Schema.Number),
+      /** While the person types: only what they stop at is asked. */
+      typed: Schema.Boolean,
+    },
+    mode: "switch",
+  },
+  ({ text, kind, before, typed }) =>
     Effect.promise(async () => {
+      if (typed) await new Promise((resolve) => setTimeout(resolve, 250))
       const of = searchOf(text, kind)
       const got = await searchLog({ query: text, kind, ...(before === null ? {} : { before }) })
       return got.ok
@@ -124,6 +134,8 @@ export const LogPage = Html.component({
     entries: Schema.NullOr(Schema.Array(LogHit)),
     next: Schema.NullOr(Schema.Number),
     loadingOlder: Schema.Boolean,
+    /** A search is on its way. */
+    busy: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     open: Schema.NullOr(Schema.Number),
     whole: Schema.NullOr(LogWhole),
@@ -139,26 +151,44 @@ export const LogPage = Html.component({
       entries: null,
       next: null,
       loadingOlder: false,
+      busy: true,
       error: null,
       open: null,
       whole: null,
       unread: null,
-    }).run(SearchLog.make({ text: "", kind: null, before: null })),
+    }).run(SearchLog.make({ text: "", kind: null, before: null, typed: false })),
   update: {
-    Ticked: ($) => $.run(SearchLog.make({ text: $.model.text, kind: $.model.kind, before: null })),
+    // One search at a time: a slow one is not joined by another every tick.
+    Ticked: ($) =>
+      $.model.busy
+        ? $.model
+        : $.evolve({ busy: true }).run(
+            SearchLog.make({
+              text: $.model.text,
+              kind: $.model.kind,
+              before: null,
+              typed: false,
+            }),
+          ),
     Searched: ($, { text }) =>
-      $.evolve({ text, open: null, whole: null }).run(
-        SearchLog.make({ text, kind: $.model.kind, before: null }),
+      $.evolve({ text, busy: true, open: null, whole: null }).run(
+        SearchLog.make({ text, kind: $.model.kind, before: null, typed: true }),
       ),
     PickedKind: ($, { kind }) =>
-      $.evolve({ kind, open: null, whole: null }).run(
-        SearchLog.make({ text: $.model.text, kind, before: null }),
+      $.evolve({ kind, busy: true, open: null, whole: null }).run(
+        SearchLog.make({ text: $.model.text, kind, before: null, typed: false }),
       ),
     Loaded: ($, { of, entries, next, older }) => {
       if (of !== searchOf($.model.text, $.model.kind)) return $.model
       const held = $.model.entries ?? []
       if (older)
-        return $.evolve({ entries: [...held, ...entries], next, loadingOlder: false, error: null })
+        return $.evolve({
+          entries: [...held, ...entries],
+          next,
+          loadingOlder: false,
+          busy: false,
+          error: null,
+        })
       // The newest page again, over the older ones already read while it still reaches them.
       const last = entries.at(-1)?.id ?? 0
       const rest = held.filter((one) => one.id < last)
@@ -166,18 +196,25 @@ export const LogPage = Html.component({
       return $.evolve({
         entries: joins ? [...entries, ...rest] : entries,
         next: joins ? $.model.next : next,
+        busy: false,
+        loadingOlder: false,
         error: null,
       })
     },
     Failed: ($, { of, reason }) =>
       of === searchOf($.model.text, $.model.kind)
-        ? $.evolve({ error: reason, loadingOlder: false })
+        ? $.evolve({ error: reason, loadingOlder: false, busy: false })
         : $.model,
     ClickedOlder: ($) =>
       $.model.next === null || $.model.loadingOlder
         ? $.model
-        : $.evolve({ loadingOlder: true }).run(
-            SearchLog.make({ text: $.model.text, kind: $.model.kind, before: $.model.next }),
+        : $.evolve({ loadingOlder: true, busy: true }).run(
+            SearchLog.make({
+              text: $.model.text,
+              kind: $.model.kind,
+              before: $.model.next,
+              typed: false,
+            }),
           ),
     Toggled: ($, { id }) =>
       $.model.open === id
