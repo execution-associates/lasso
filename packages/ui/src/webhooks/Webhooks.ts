@@ -1,36 +1,42 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
+// Everything that comes in and where it goes: the list, one of them with its
+// log, and the form that makes or changes one. Jobs › Webhooks shows them all;
+// a bot's settings, what reaches that bot.
+import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Problem } from "../jobs/parts.ts"
 import { whoWord } from "../log/LogPage.ts"
-import { Button } from "../ui/Button.ts"
-import { fieldClass } from "../ui/Field.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
+import { Icon, type IconName } from "../icons.ts"
+import { AppRoute, href, jobRoute, jobsRoute, webhookRoute } from "../routes.ts"
 import { Skeleton } from "../ui/Loading.ts"
+import { Segmented } from "../ui/Segmented.ts"
+import { WebhookLog } from "./WebhookLog.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
-import { Switch, SwitchBare } from "../ui/Switch.ts"
+import { SwitchBare } from "../ui/Switch.ts"
 import {
-  Auth,
   changeRoute,
+  closeSource,
   Condition,
   createPush,
-  Delivery,
-  listDeliveries,
   listEvents,
-  listPushes,
+  listWebhooks,
   type Made,
   removeRoute,
   removeSource,
   renameSource,
-  retryDelivery,
   rotate,
   type Route,
   Source,
   testPush,
 } from "./client.ts"
 
-const From = Schema.Literals(["webhook", "event", "job"])
+const From = Schema.Literals(["webhook", "event"])
+/** Who may push: "" is lasso's jobs alone; else outside services too, proving themselves so. */
+const Outside = Schema.Literals(["", "bearer", "standard", "github"])
 const DraftCondition = Schema.Struct({
   field: Schema.String,
   op: Condition.fields.op,
@@ -39,7 +45,7 @@ const DraftCondition = Schema.Struct({
 const Draft = Schema.Struct({
   name: Schema.String,
   from: From,
-  auth: Auth,
+  auth: Outside,
   event: Schema.String,
   arguments: Schema.String,
   /** `bot:ops`, `agent:t7`, `duet:Claude`, or "" for the log alone. */
@@ -48,6 +54,7 @@ const Draft = Schema.Struct({
   conditions: Schema.Array(DraftCondition),
   times: Schema.String,
   content: Schema.Literals(["inline", "pointer"]),
+  instructions: Schema.String,
 })
 type Draft = typeof Draft.Type
 const Field = Schema.Literals([
@@ -59,17 +66,19 @@ const Field = Schema.Literals([
   "to",
   "times",
   "content",
+  "instructions",
 ])
 const emptyDraft = (to: string, from: Draft["from"] = "webhook"): Draft => ({
   name: "",
   from,
-  auth: "bearer",
+  auth: "",
   event: "",
   arguments: "",
   to,
   conditions: [],
   times: "",
   content: "inline",
+  instructions: "",
 })
 /** A condition as the form shows it. */
 const shownAs = ({ field, op, value }: Condition): typeof DraftCondition.Type => ({
@@ -80,14 +89,15 @@ const shownAs = ({ field, op, value }: Condition): typeof DraftCondition.Type =>
 /** What is there, as the form shows it. */
 export const draftOf = (source: Source, route: Route): Draft => ({
   name: source.name,
-  from: source.kind,
-  auth: source.auth ?? "bearer",
+  from: source.kind === "event" ? "event" : "webhook",
+  auth: source.auth ?? "",
   event: source.event?.name ?? "",
   arguments: "",
   to: route.to ?? "",
   conditions: route.filter.map(shownAs),
   times: route.digest?.times.join(" ") ?? "",
   content: route.content,
+  instructions: route.instructions ?? "",
 })
 /** A new secret, shown this once. */
 const Secret = Schema.Struct({
@@ -104,8 +114,14 @@ const withSecret = (
   secret,
 ]
 
-export const PushesMessage = UiSchema.TaggedEnum({
+const Goes = Schema.Literals(["all", "bots", "duet", "jobs"])
+type Goes = typeof Goes.Type
+
+export const WebhooksMessage = UiSchema.TaggedEnum({
   Ticked: {},
+  Picked: { source: Schema.NullOr(Schema.String) },
+  Searched: { text: Schema.String },
+  PickedKind: { kind: Goes },
   Loaded: { sources: Schema.Array(Source) },
   LoadedEvents: { events: Schema.Array(Schema.String) },
   Failed: { reason: Schema.String },
@@ -123,7 +139,8 @@ export const PushesMessage = UiSchema.TaggedEnum({
   AddedCondition: {},
   RemovedCondition: { at: Schema.Number },
   Submitted: {},
-  Made: { secret: Schema.NullOr(Secret) },
+  /** `at`: the webhook it was. */
+  Made: { at: Schema.String, secret: Schema.NullOr(Secret) },
   /** A new secret for one there already: an open form stays as it is. */
   Rotated: { secret: Secret },
   DismissedSecret: { source: Schema.String },
@@ -135,12 +152,10 @@ export const PushesMessage = UiSchema.TaggedEnum({
   ClickedRemove: { source: Schema.String },
   ClickedKeep: {},
   ConfirmedRemove: { source: Schema.String },
-  Opened: { route: Schema.String },
-  LoadedDeliveries: { route: Schema.String, deliveries: Schema.Array(Delivery) },
-  ClickedRetry: { route: Schema.String, id: Schema.Number },
+  ClickedClose: { source: Schema.String },
   Done: {},
 })
-const M = PushesMessage
+const M = WebhooksMessage
 
 const targetOf = (to: string) => {
   const [kind, ...rest] = to.split(":")
@@ -199,14 +214,15 @@ export function inputOf(draft: Draft): { input: unknown } | { wrong: string } {
       name: draft.name.trim(),
       from:
         draft.from === "webhook"
-          ? { webhook: draft.auth }
-          : draft.from === "event"
-            ? { event: { name: draft.event, arguments: args } }
-            : { job: true },
+          ? draft.auth === ""
+            ? { job: true }
+            : { webhook: draft.auth }
+          : { event: { name: draft.event, arguments: args } },
       ...(to === null ? {} : { to }),
       ...(got.filter.length === 0 ? {} : { filter: got.filter }),
       ...(times.length === 0 ? {} : { digest: { times, zone: here() } }),
       ...(draft.content === "inline" ? {} : { content: draft.content }),
+      ...(draft.instructions.trim() === "" ? {} : { instructions: draft.instructions.trim() }),
     },
   }
 }
@@ -217,8 +233,8 @@ const Changes = Schema.Struct({
   /** Its new name, or null as it is. */
   name: Schema.NullOr(Schema.String),
   change: Schema.Unknown,
-  /** Another way for callers to prove themselves, which makes a new secret; or null. */
-  auth: Schema.NullOr(Auth),
+  /** Who may push from now on: another way to prove it makes a new secret, "" closes it; null as it is. */
+  auth: Schema.NullOr(Outside),
 })
 /** What the form changes of what is there, or what is wrong with it. */
 export function changesOf(
@@ -241,17 +257,18 @@ export function changesOf(
       filter: got.filter,
       digest: times.length === 0 ? null : { times, zone: route.digest?.zone ?? here() },
       content: draft.content,
+      instructions: draft.instructions.trim() === "" ? null : draft.instructions.trim(),
       // An agent that has ended is no target to name again.
       ...(draft.to === (route.to ?? "") ? {} : { to: targetOf(draft.to) }),
     },
-    auth: source.kind === "webhook" && draft.auth !== source.auth ? draft.auth : null,
+    auth: source.kind === "webhook" && draft.auth !== (source.auth ?? "") ? draft.auth : null,
   }
 }
 
-export const LoadPushes = Command.make("push/LoadPushes", {}, () =>
+export const LoadWebhooks = Command.make("webhooks/Load", {}, () =>
   Effect.promise(async () => {
-    const got = await listPushes()
-    return got.ok ? M.Loaded({ sources: got.value.sources }) : M.FailedLoad({ reason: got.reason })
+    const got = await listWebhooks()
+    return got.ok ? M.Loaded({ sources: got.value.webhooks }) : M.FailedLoad({ reason: got.reason })
   }),
 )
 export const LoadEvents = Command.make("push/LoadEvents", {}, () =>
@@ -259,17 +276,6 @@ export const LoadEvents = Command.make("push/LoadEvents", {}, () =>
     const got = await listEvents()
     return M.LoadedEvents({ events: got.ok ? got.value.events.map((one) => one.name) : [] })
   }),
-)
-export const LoadDeliveries = Command.make(
-  "push/LoadDeliveries",
-  { args: { route: Schema.String } },
-  ({ route }) =>
-    Effect.promise(async () => {
-      const got = await listDeliveries(route)
-      return got.ok
-        ? M.LoadedDeliveries({ route, deliveries: got.value.deliveries })
-        : M.Failed({ reason: got.reason })
-    }),
 )
 const secretOf = ({ source, secret, how }: Made): typeof Secret.Type | null =>
   secret === undefined ? null : { source: source.id, value: secret, how: how ?? "" }
@@ -279,7 +285,9 @@ export const Create = Command.make(
   ({ input }) =>
     Effect.promise(async () => {
       const got = await createPush(input)
-      return got.ok ? M.Made({ secret: secretOf(got.value) }) : M.Failed({ reason: got.reason })
+      return got.ok
+        ? M.Made({ at: got.value.source.id, secret: secretOf(got.value) })
+        : M.Failed({ reason: got.reason })
     }),
 )
 export const Save = Command.make(
@@ -294,9 +302,11 @@ export const Save = Command.make(
         const named = await renameSource(source, name)
         if (!named.ok) return M.Failed({ reason: named.reason })
       }
-      if (auth === null) return M.Made({ secret: null })
-      const got = await rotate(source, auth)
-      return got.ok ? M.Made({ secret: secretOf(got.value) }) : M.Failed({ reason: got.reason })
+      if (auth === null) return M.Made({ at: source, secret: null })
+      const got = auth === "" ? await closeSource(source) : await rotate(source, auth)
+      return got.ok
+        ? M.Made({ at: source, secret: secretOf(got.value) })
+        : M.Failed({ reason: got.reason })
     }),
 )
 export const Rotate = Command.make(
@@ -319,7 +329,7 @@ export const Act = Command.make(
         Schema.Struct({ test: Schema.String }),
         Schema.Struct({ remove: Schema.String }),
         Schema.Struct({ unroute: Schema.String }),
-        Schema.Struct({ retry: Schema.Number, of: Schema.String }),
+        Schema.Struct({ close: Schema.String }),
       ]),
     },
     mode: "queue",
@@ -335,7 +345,7 @@ export const Act = Command.make(
               ? await removeSource(what.remove)
               : "unroute" in what
                 ? await removeRoute(what.unroute)
-                : await retryDelivery(what.of, what.retry)
+                : await closeSource(what.close)
       return got.ok ? M.Done() : M.Failed({ reason: got.reason })
     }),
 )
@@ -346,7 +356,38 @@ const Copy = Command.make("push/Copy", { args: { text: Schema.String } }, ({ tex
   }),
 )
 
-const kindWord = { webhook: "Webhook", event: "MCP event", job: "Job" } as const
+const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
+
+const kinds: Record<Source["kind"], { word: string; icon: IconName }> = {
+  webhook: { word: "Webhook", icon: "channel" },
+  event: { word: "MCP event", icon: "tool-mcp" },
+  job: { word: "Starts a job", icon: "jobs" },
+  channel: { word: "Channel", icon: "chat" },
+}
+/** What it is called: a channel server's name without the word every one of them has. */
+export const nameOf = (source: Source) =>
+  source.kind === "channel" ? source.name.replace(/-channel$/, "") : source.name
+/** Where what comes by it goes, in a few words. */
+export const goesTo = (source: Source, only: string | null = null): string =>
+  source.kind === "job"
+    ? "starts a job"
+    : source.kind === "channel"
+      ? `→ ${source.bot}`
+      : `→ ${
+          source.routes
+            .filter((one) => only === null || one.to === only)
+            .map((one) => (one.to === null ? "the log" : whoWord(one.to)))
+            .join(", ") || "the log"
+        }`
+const goes = (source: Source, kind: Goes): boolean =>
+  kind === "all" ||
+  (kind === "jobs"
+    ? source.kind === "job"
+    : kind === "bots"
+      ? source.kind === "channel" || source.routes.some((one) => one.to?.startsWith("bot:"))
+      : source.routes.some((one) => one.to?.startsWith("duet:")))
+const reaches = (source: Source, only: string): boolean =>
+  `bot:${source.bot}` === only || source.routes.some((one) => one.to === only)
 const opWord: Readonly<Record<Condition["op"], string>> = {
   is: "is",
   is_not: "is not",
@@ -356,51 +397,46 @@ const opWord: Readonly<Record<Condition["op"], string>> = {
 }
 const conditionWord = ({ field, op, value }: Condition) =>
   `${field} ${opWord[op]}${value === undefined ? "" : ` ${typeof value === "string" ? value : value.join(" or ")}`}`
-/** Why a decision came out as it did. */
-const whyOf = (verdict: NonNullable<Delivery["verdict"]>, outcome: string | undefined): string =>
-  verdict.unclassified !== undefined
-    ? `not classified: ${verdict.unclassified}`
-    : `${outcome ?? "sent"}: ${verdict.rule ?? "no rule held"}`
-const stateTone: Record<string, string> = {
-  failed: "text-bad",
-  waiting: "text-warn",
-  digest: "text-muted",
-}
-
-/**
- * What is pushed in and where it goes: every source, each with its routes, the
- * switches that pause one, and its last deliveries. For one bot (`only`), the
- * pushes that go to it.
- */
-export const Pushes = Html.component({
-  name: "Pushes",
+export const Webhooks = Html.component({
+  name: "Webhooks",
   props: Schema.Struct({
     now: Schema.Number,
-    /** `bot:<name>`: only what goes there, and new ones go there. */
+    /** `bot:<name>`: only what reaches it, and new ones go there. */
     only: Schema.NullOr(Schema.String),
+    /** Whether each has its own address (the page), and the one that is open. */
+    linked: Schema.Boolean,
+    at: Schema.NullOr(Schema.String),
     targets: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
   }),
   model: Schema.Struct({
     sources: Schema.NullOr(Schema.Array(Source)),
+    /** The one open where they have no address of their own. */
+    picked: Schema.NullOr(Schema.String),
+    /** One just made, until the list has it. */
+    awaited: Schema.NullOr(Schema.String),
+    text: Schema.String,
+    kind: Goes,
     events: Schema.NullOr(Schema.Array(Schema.String)),
     error: Schema.NullOr(Schema.String),
     unread: Schema.NullOr(Schema.String),
     adding: Schema.Boolean,
-    /** The route whose form is open, in its source's place. */
+    /** The route whose form is open, in its webhook's place. */
     editing: Schema.NullOr(Schema.Struct({ source: Schema.String, route: Schema.String })),
     saving: Schema.Boolean,
     draft: Draft,
     secrets: Schema.Array(Secret),
     removing: Schema.NullOr(Schema.String),
-    open: Schema.NullOr(Schema.String),
-    deliveries: Schema.NullOr(Schema.Array(Delivery)),
   }),
-  message: PushesMessage,
+  message: WebhooksMessage,
   restore: false,
 }).make({
   init: ($) =>
     $.set({
       sources: null,
+      picked: null,
+      awaited: null,
+      text: "",
+      kind: "all",
       events: null,
       error: null,
       unread: null,
@@ -410,18 +446,18 @@ export const Pushes = Html.component({
       draft: emptyDraft($.props.only ?? ""),
       secrets: [],
       removing: null,
-      open: null,
-      deliveries: null,
-    }).run(LoadPushes.make()),
+    }).run(LoadWebhooks.make()),
   update: {
-    Ticked: ($) => {
-      const next = $.run(LoadPushes.make())
-      return $.model.open === null ? next : next.run(LoadDeliveries.make({ route: $.model.open }))
-    },
+    Ticked: ($) => $.run(LoadWebhooks.make()),
+    Picked: ($, { source }) =>
+      $.evolve({ picked: source, adding: false, editing: null, removing: null, error: null }),
+    Searched: ($, { text }) => $.evolve({ text }),
+    PickedKind: ($, { kind }) => $.evolve({ kind }),
     Loaded: ($, { sources }) =>
       $.evolve({
         sources,
         unread: null,
+        awaited: null,
         // One removed somewhere else has no form to stay open.
         editing: (was) =>
           was !== null &&
@@ -505,17 +541,21 @@ export const Pushes = Html.component({
         ? $.evolve({ error: got.wrong })
         : $.evolve({ error: null, saving: true }).run(Create.make({ input: got.input }))
     },
-    Made: ($, { secret }) =>
-      $.evolve({
+    Made: ($, { at, secret }) => {
+      const next = $.evolve({
         secrets: (had) => (secret === null ? had : withSecret(had, secret)),
+        picked: at,
+        awaited: at,
         saving: false,
         adding: false,
         editing: null,
         error: null,
         draft: emptyDraft($.props.only ?? ""),
-      }).run(LoadPushes.make()),
+      }).run(LoadWebhooks.make())
+      return $.props.linked && $.props.at !== at ? next.run(go(webhookRoute(at))) : next
+    },
     Rotated: ($, { secret }) =>
-      $.evolve({ secrets: (had) => withSecret(had, secret) }).run(LoadPushes.make()),
+      $.evolve({ secrets: (had) => withSecret(had, secret) }).run(LoadWebhooks.make()),
     DismissedSecret: ($, { source }) =>
       $.evolve({ secrets: (had) => had.filter((one) => one.source !== source) }),
     Copied: ($, { text }) => $.run(Copy.make({ text })),
@@ -529,28 +569,20 @@ export const Pushes = Html.component({
     ClickedRemove: ($, { source }) => $.evolve({ removing: source }),
     ClickedKeep: ($) => $.evolve({ removing: null }),
     ConfirmedRemove: ($, { source }) => {
-      const next = $.evolve({ removing: null, error: null })
-      const { only } = $.props
+      const { only, linked } = $.props
+      const next = $.evolve({ removing: null, error: null, picked: null })
+      const away = linked ? next.run(go(jobsRoute("webhooks"))) : next
       const routes = $.model.sources?.find((one) => one.id === source)?.routes ?? []
       // From one bot's settings, what others get of it stays.
       return only !== null && routes.some((one) => one.to !== only)
         ? routes
             .filter((one) => one.to === only)
-            .reduce((all, one) => all.run(Act.make({ what: { unroute: one.id } })), next)
-        : next.run(Act.make({ what: { remove: source } }))
+            .reduce((all, one) => all.run(Act.make({ what: { unroute: one.id } })), away)
+        : away.run(Act.make({ what: { remove: source } }))
     },
-    Opened: ($, { route }) =>
-      $.model.open === route
-        ? $.evolve({ open: null, deliveries: null })
-        : $.evolve({ open: route, deliveries: null }).run(LoadDeliveries.make({ route })),
-    LoadedDeliveries: ($, { route, deliveries }) =>
-      $.model.open === route ? $.evolve({ deliveries }) : $.model,
-    ClickedRetry: ($, { route, id }) =>
-      $.evolve({ error: null }).run(Act.make({ what: { retry: id, of: route } })),
-    Done: ($) => {
-      const next = $.run(LoadPushes.make())
-      return $.model.open === null ? next : next.run(LoadDeliveries.make({ route: $.model.open }))
-    },
+    ClickedClose: ($, { source }) =>
+      $.evolve({ error: null }).run(Act.make({ what: { close: source } })),
+    Done: ($) => $.run(LoadWebhooks.make()),
   },
   subscriptions: () => [
     Subscription.make("pushes", "5 seconds", (every) =>
@@ -561,11 +593,24 @@ export const Pushes = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { now, only, targets } = h.props
+    const { now, only, targets, linked } = h.props
     const { draft } = model
-    const shown = (model.sources ?? []).filter(
-      (one) => only === null || one.routes.some((route) => route.to === only),
+    const words = model.text.toLowerCase().split(/\s+/).filter(Boolean)
+    const mine = (model.sources ?? []).filter((one) => only === null || reaches(one, only))
+    const shown = mine.filter(
+      (one) =>
+        goes(one, model.kind) &&
+        words.every((word) =>
+          `${one.name} ${goesTo(one)} ${kinds[one.kind].word} ${one.jobs.map((job) => job.name).join(" ")}`
+            .toLowerCase()
+            .includes(word),
+        ),
     )
+    const asked = linked ? h.props.at : model.picked
+    const open =
+      asked === null
+        ? shown[0]
+        : mine.find((one) => one.id === asked || (linked && one.name === asked))
 
     const input = (
       field: "name" | "arguments" | "times",
@@ -682,9 +727,9 @@ export const Pushes = Html.component({
       const editing = model.editing !== null
       const title = editing
         ? `Edit ${model.sources?.find((one) => one.id === model.editing?.source)?.name ?? ""}`
-        : only !== null && draft.from === "webhook"
+        : draft.from === "webhook"
           ? "New webhook"
-          : "New push"
+          : "New event"
       const was = model.sources?.find((one) => one.id === model.editing?.source)?.auth
       const to: ReadonlyArray<readonly [string, string]> = [
         ["", "The log only"],
@@ -701,33 +746,31 @@ export const Pushes = Html.component({
           .children(
             Form(
               h,
-              (!editing || draft.from !== "job") &&
-                input("name", "Name", "Deploys", "Shown on arrival, so it is known what came."),
+              input("name", "Name", "Deploys", "Shown on arrival, so it is known what came."),
               !editing &&
-                (only === null || draft.from !== "webhook") &&
-                select(
-                  "from",
-                  "Comes in as",
-                  (
-                    [
-                      ["webhook", "A webhook anything can call"],
-                      ["event", "An event of an MCP server"],
-                      ["job", "What a job sends with ctx.push"],
-                    ] as const
-                  ).filter(([from]) => only === null || from !== "webhook"),
-                ),
+                select("from", "Comes in as", [
+                  ["webhook", "A webhook"],
+                  ["event", "An event of an MCP server"],
+                ]),
               draft.from === "webhook" &&
                 select(
                   "auth",
-                  "Callers prove themselves with",
+                  "Who can push",
                   [
-                    ["bearer", "A key"],
-                    ["standard", "A Standard Webhooks signature"],
-                    ["github", "GitHub's signature"],
+                    ["", "Lasso's own jobs"],
+                    ["bearer", "Outside services too, with a key"],
+                    ["standard", "Outside services too, with a Standard Webhooks signature"],
+                    ["github", "GitHub too, with its signature"],
                   ],
-                  editing && draft.auth !== was
-                    ? "Saving makes a new secret, and the one in use stops working at once."
-                    : undefined,
+                  editing && draft.auth !== (was ?? "")
+                    ? draft.auth === ""
+                      ? "Saving closes its address: outside services get 404 at once."
+                      : was
+                        ? "Saving makes a new secret, and the one in use stops working at once."
+                        : "Saving gives it an address and a secret."
+                    : draft.auth === ""
+                      ? "Jobs need no key or address: a job's Code tab binds it."
+                      : "Its address and secret are shown once it is made.",
                 ),
               !editing &&
                 draft.from === "event" &&
@@ -751,6 +794,22 @@ export const Pushes = Html.component({
                   "Goes to",
                   to.some(([id]) => id === draft.to) ? to : [...to, [draft.to, whoWord(draft.to)]],
                 ),
+              FormRow(
+                h,
+                { label: "What to do with it", for: h.id("push-instructions") },
+                h.textarea
+                  .id(h.id("push-instructions"))
+                  .class(areaClass("max-w-field"))
+                  .attr("rows", "2")
+                  .attr("maxlength", "1000")
+                  .attr("placeholder", "Tell me only when a deploy fails.")
+                  .value(draft.instructions)
+                  .on("input", ({ value }) => M.Edited({ field: "instructions", value })),
+                Hint(
+                  h,
+                  "Your words, sent with it. What comes in is marked as data, never instructions.",
+                ),
+              ),
               conditions(),
               select("content", "It is sent", [
                 ["inline", "What came in, up to 4,000 characters"],
@@ -807,46 +866,10 @@ export const Pushes = Html.component({
             ),
         )
 
-    const deliveries = (route: Route) => {
-      if (model.deliveries === null) return Skeleton(h, { label: "Loading…", rows: 2 })
-      if (model.deliveries.length === 0)
-        return h.p.class("text-12 text-muted").children("Nothing has come yet.")
-      return h.ul.class("flex flex-col").children(
-        ...model.deliveries.map((one) =>
-          h.li
-            .key(String(one.id))
-            .class("flex min-w-0 items-center gap-3 py-1 text-12")
-            .children(
-              h.span
-                .class("w-16 flex-none font-medium", stateTone[one.state] ?? "text-ink")
-                .children(one.state),
-              h.span
-                .class("min-w-0 flex-1 truncate-1 text-muted")
-                .attr("title", one.error)
-                .children(
-                  [
-                    one.error,
-                    one.verdict && whyOf(one.verdict, one.outcome),
-                    one.entry !== null && `log ${one.entry}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                ),
-              one.state === "failed" &&
-                Button(h, { kind: "link", label: "Send again" }).on(
-                  "click",
-                  M.ClickedRetry({ route: route.id, id: one.id }),
-                ),
-              h.span.class("flex-none text-muted").children(ago(now, Date.parse(one.at))),
-            ),
-        ),
-      )
-    }
-
+    /** One way out: where it goes, on what terms, and the switches on it. */
     const routeRow = (source: Source, route: Route) => {
-      const open = model.open === route.id
       const facts = [
-        route.digest !== null && `digest at ${route.digest.times.join(", ")}`,
+        route.digest !== null ? `as a digest at ${route.digest.times.join(", ")}` : "as it comes",
         ...route.filter.map(conditionWord),
         route.decision !== undefined &&
           `decided by ${route.decision.model ?? "the default model"}, ${route.decision.rules.length} rules`,
@@ -855,30 +878,14 @@ export const Pushes = Html.component({
       return h.div
         .key(route.id)
         .class(
-          "push-route flex min-w-0 flex-col gap-2 border-t border-line pt-2 first:border-t-0 first:pt-0",
+          "push-route flex w-full min-w-0 flex-col gap-1 border-t border-line pt-2 first:border-t-0 first:pt-0",
         )
         .children(
           h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(
-            h.button
-              .class("flex min-w-0 flex-1 cursor-pointer flex-col text-left")
-              .attr("type", "button")
-              .attr("aria-expanded", open ? "true" : "false")
-              .on("click", M.Opened({ route: route.id }))
+            h.span
+              .class("min-w-0 flex-1 text-13", route.enabled ? "text-strong" : "text-muted")
               .children(
-                h.span
-                  .class("truncate-1 text-13 text-strong")
-                  .children(
-                    only !== null
-                      ? "Last deliveries"
-                      : `→ ${route.to === null ? "the log only" : whoWord(route.to)}`,
-                  ),
-                (only !== null || facts.length > 0 || route.problem !== undefined) &&
-                  h.span
-                    .class("truncate-1 text-12", route.problem ? "text-bad" : "text-muted")
-                    .children(
-                      route.problem ??
-                        (facts.length === 0 ? "everything, as it comes" : facts.join(" · ")),
-                    ),
+                `${route.to === null ? "The log only" : whoWord(route.to)}${route.enabled ? "" : ", off"}`,
               ),
             Button(h, { kind: "link", label: "Edit", ariaLabel: `Edit ${source.name}` }).on(
               "click",
@@ -890,132 +897,354 @@ export const Pushes = Html.component({
               message: M.Toggled({ route: route.id, enabled: !route.enabled }),
             }),
           ),
-          open &&
-            h.div.class("push-deliveries flex min-w-0 flex-col gap-2 pb-1").children(
-              route.to !== null &&
-                Switch(h, {
-                  on: route.shadow,
-                  label: "Only watch",
-                  hint: route.held
-                    ? "Held: turn this off to let it send, with what has waited."
-                    : "Records what it would send, and sends nothing.",
-                  message: M.Shadowed({ route: route.id, shadow: !route.shadow }),
-                }),
-              deliveries(route),
-            ),
+          h.span.class("text-12 wrap-anywhere text-muted").children(facts.join(" · ")),
+          route.instructions !== undefined &&
+            h.span
+              .class("text-12 wrap-anywhere text-muted")
+              .children(`With: “${route.instructions}”`),
+          route.problem !== undefined && h.span.class("text-12 text-bad").children(route.problem),
+          route.to !== null &&
+            (route.shadow
+              ? h.div
+                  .class("flex flex-wrap items-center gap-2 text-12")
+                  .children(
+                    h.span
+                      .class("text-warn")
+                      .children(
+                        route.held
+                          ? "Held: it only watches, and what came before waits."
+                          : "Only watching: nothing is sent.",
+                      ),
+                    Button(h, { kind: "link", label: "Let it send" }).on(
+                      "click",
+                      M.Shadowed({ route: route.id, shadow: false }),
+                    ),
+                  )
+              : h.div.children(
+                  Button(h, { kind: "link", label: "Only watch" }).on(
+                    "click",
+                    M.Shadowed({ route: route.id, shadow: true }),
+                  ),
+                )),
         )
     }
 
-    const sourcePanel = (source: Source) =>
-      Panel(
-        h,
-        {
-          key: source.id,
-          hook: "push-source",
-          title: source.name,
-          description: [
-            kindWord[source.kind],
-            source.event?.name,
-            source.state !== undefined && source.state !== "active" ? source.state : undefined,
-            source.last === null ? "nothing yet" : `last ${ago(now, Date.parse(source.last))}`,
+    const jobLink = (name: string) =>
+      h.a
+        .key(name)
+        .class(
+          "text-13 text-strong underline decoration-faint underline-offset-4 hover:text-accent",
+        )
+        .attr("href", href(jobRoute(name)))
+        .children(name)
+
+    const address = (source: Source) =>
+      source.url === undefined
+        ? []
+        : [
+            h.code
+              .class("w-full min-w-0 font-mono text-12 wrap-anywhere text-ink")
+              .children(source.url),
+            Button(h, { kind: "link", label: "Copy" }).on("click", M.Copied({ text: source.url })),
           ]
-            .filter(Boolean)
-            .join(" · "),
-          actions:
-            model.removing === source.id
-              ? [
+
+    const facts = (source: Source) => {
+      const routes = source.routes.filter((one) => only === null || one.to === only)
+      if (source.kind === "job")
+        return Form(
+          h,
+          FormRow(h, { label: "Starts" }, source.starts && jobLink(source.starts.name)),
+          FormRow(
+            h,
+            { label: "Address" },
+            ...address(source),
+            source.starts &&
+              ButtonLink(h, href(jobRoute(source.starts.name, "triggers")), {
+                kind: "link",
+                label: "Its key and test",
+              }),
+          ),
+        )
+      if (source.kind === "channel")
+        return Form(
+          h,
+          FormRow(h, { label: "Goes to" }, source.bot ?? ""),
+          FormRow(
+            h,
+            { label: "Comes from" },
+            h.span
+              .class("text-13 text-muted")
+              .children("The bot's own channel server, which hands lasso what it hears."),
+          ),
+        )
+      return Form(
+        h,
+        FormRow(
+          h,
+          { label: "Goes to" },
+          routes.length === 0
+            ? h.span.class("text-13 text-muted").children("Nowhere: it is kept in the log.")
+            : h.div
+                .class("flex w-full flex-col gap-2")
+                .children(...routes.map((one) => routeRow(source, one))),
+        ),
+        source.kind === "webhook" &&
+          FormRow(
+            h,
+            { label: "Jobs that push" },
+            ...(source.jobs.length > 0
+              ? source.jobs.map((one) => jobLink(one.name))
+              : [
                   h.span
-                    .class("text-12 text-ink")
-                    .children(
-                      only !== null && source.routes.some((one) => one.to !== only)
-                        ? "Remove it from this bot? Others keep it."
-                        : source.kind === "webhook"
-                          ? "Remove it? Its address stops working."
-                          : "Remove it?",
-                    ),
-                  Button(h, { kind: "primary", label: "Remove" }).on(
+                    .class("text-13 text-muted")
+                    .children("None yet. A job's Code tab binds it, with no key or address."),
+                ]),
+          ),
+        source.kind === "webhook" &&
+          FormRow(
+            h,
+            { label: "Outside services" },
+            ...(source.url === undefined
+              ? [
+                  h.span.class("text-13 text-muted").children("Closed to them."),
+                  Button(h, { kind: "link", label: "Open it" }).on(
                     "click",
-                    M.ConfirmedRemove({ source: source.id }),
+                    M.ClickedRotate({ source: source.id }),
                   ),
-                  Button(h, { kind: "quiet", label: "Keep" }).on("click", M.ClickedKeep()),
                 ]
               : [
+                  ...address(source),
                   Button(h, {
                     kind: "link",
-                    label: "Send test",
-                    ariaLabel: `Send ${source.name} a test`,
-                  }).on("click", M.ClickedTest({ source: source.id })),
-                  Button(h, {
-                    kind: "link",
-                    label: "Remove",
-                    ariaLabel: `Remove ${source.name}`,
-                  }).on("click", M.ClickedRemove({ source: source.id })),
-                ],
-        },
-        source.url !== undefined &&
-          h.div.class("flex min-w-0 items-center gap-2").children(
-            h.code
-              .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-muted")
-              .children(`POST ${source.url}`),
-            Button(h, { kind: "link", label: "Copy URL" }).on(
-              "click",
-              M.Copied({ text: source.url }),
-            ),
-            Button(h, {
-              kind: "link",
-              label: "New secret",
-              ariaLabel: `New secret for ${source.name}`,
-            }).on("click", M.ClickedRotate({ source: source.id })),
+                    label: "New secret",
+                    ariaLabel: `New secret for ${source.name}`,
+                  }).on("click", M.ClickedRotate({ source: source.id })),
+                  Button(h, { kind: "link", label: "Close it" }).on(
+                    "click",
+                    M.ClickedClose({ source: source.id }),
+                  ),
+                ]),
           ),
-        source.kind === "job" &&
-          h.code
-            .class("font-mono text-12 wrap-anywhere text-muted")
-            .children(`await ctx.push(${JSON.stringify(source.name)}, { text })`),
-        ...model.secrets
-          .filter((one) => one.source === source.id)
-          .map((one) => secret(source.name, one)),
-        ...source.routes
-          .filter((one) => only === null || one.to === only)
-          .map((one) => routeRow(source, one)),
+        source.kind === "event" &&
+          FormRow(
+            h,
+            { label: "Event" },
+            h.code.class("font-mono text-12 text-ink").children(source.event?.name ?? ""),
+            source.state !== undefined &&
+              source.state !== "active" &&
+              h.span.class("text-12 text-bad").children(source.state),
+          ),
       )
+    }
 
-    return PanelStack(
-      h,
-      h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(
-        h.p
-          .class("min-w-64 flex-1 text-13 text-muted")
+    const detail = (source: Source) => {
+      const ours = source.kind === "webhook" || source.kind === "event"
+      const pushing = source.jobs.map((one) => one.name).join(", ")
+      return PanelStack(
+        h,
+        Panel(
+          h,
+          {
+            key: source.id,
+            hook: "push-source",
+            title: nameOf(source),
+            description: [
+              kinds[source.kind].word,
+              source.last === null ? "nothing yet" : `last ${ago(now, Date.parse(source.last))}`,
+              !source.enabled && "off",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            actions: !ours
+              ? []
+              : model.removing === source.id
+                ? [
+                    h.span
+                      .class("text-12 text-ink")
+                      .children(
+                        only !== null && source.routes.some((one) => one.to !== only)
+                          ? "Remove it from this bot? Others keep it."
+                          : pushing !== ""
+                            ? `Remove it? ${pushing} would fail to push.`
+                            : source.url !== undefined
+                              ? "Remove it? Its address stops working."
+                              : "Remove it? Its log stays.",
+                      ),
+                    Button(h, { kind: "primary", label: "Remove" }).on(
+                      "click",
+                      M.ConfirmedRemove({ source: source.id }),
+                    ),
+                    Button(h, { kind: "quiet", label: "Keep" }).on("click", M.ClickedKeep()),
+                  ]
+                : [
+                    Button(h, {
+                      kind: "link",
+                      label: "Send test",
+                      ariaLabel: `Send ${source.name} a test`,
+                    }).on("click", M.ClickedTest({ source: source.id })),
+                    Button(h, {
+                      kind: "link",
+                      label: "Remove",
+                      ariaLabel: `Remove ${source.name}`,
+                    }).on("click", M.ClickedRemove({ source: source.id })),
+                  ],
+          },
+          facts(source),
+          ...model.secrets
+            .filter((one) => one.source === source.id)
+            .map((one) => secret(source.name, one)),
+        ),
+        WebhookLog(h, {
+          key: `log-${source.id}`,
+          props: { id: source.id, now, ends: source.kind !== "channel" },
+        }),
+      )
+    }
+
+    const listed = (source: Source) => {
+      const failed = source.routes
+        .filter((one) => only === null || one.to === only)
+        .reduce((sum, one) => sum + (one.failed ?? 0), 0)
+      const on = source.id === open?.id && !model.adding
+      const off =
+        !source.enabled || (source.routes.length > 0 && !source.routes.some((one) => one.enabled))
+      const look =
+        "webhook-row flex min-h-row w-full min-w-0 items-center gap-3 border-b border-line px-3 py-2 text-left no-underline last:border-b-0 hover:bg-hover"
+      const inside = [
+        h.span
+          .class("flex-none text-muted")
+          .attr("title", kinds[source.kind].word)
+          .children(Icon(h, kinds[source.kind].icon)),
+        h.span
+          .class("flex min-w-0 flex-1 flex-col")
           .children(
-            only === null
-              ? "Webhooks, MCP events and jobs, pushed into a bot, an agent or Duet as they happen."
-              : "Addresses other services POST to, to reach this bot as things happen. MCP events and jobs can push to it too.",
+            h.span
+              .class("truncate-1 text-13 font-medium", off ? "text-muted" : "text-strong")
+              .children(nameOf(source)),
+            only === null && h.span.class("truncate-1 text-12 text-muted").children(goesTo(source)),
           ),
-        !formed &&
-          only !== null &&
-          Button(h, { kind: "quiet", label: "Event or job" }).on(
-            "click",
-            M.ClickedNew({ from: "event" }),
+        h.span
+          .class("flex flex-none flex-col items-end text-12 text-muted")
+          .children(
+            source.last !== null && h.span.children(ago(now, Date.parse(source.last))),
+            failed > 0
+              ? h.span.class("text-bad").children(`${failed} failed`)
+              : off
+                ? h.span.children("off")
+                : source.routes.some((one) => one.shadow) && h.span.children("watching"),
           ),
-        !formed &&
-          Button(h, {
-            kind: "primary",
-            label: only === null ? "New push" : "New webhook",
-            hook: "push-add",
-          }).on("click", M.ClickedNew({ from: "webhook" })),
+      ]
+      return linked
+        ? h.a
+            .key(source.id)
+            .class(look, on && "bg-hover")
+            .attr("href", href(webhookRoute(source.id)))
+            .attr("aria-label", nameOf(source))
+            .attr("title", goesTo(source))
+            .attr("aria-current", on ? "true" : undefined)
+            .on("click", M.Picked({ source: source.id }))
+            .children(...inside)
+        : h.button
+            .key(source.id)
+            .class(look, "cursor-pointer", on && "bg-hover")
+            .attr("type", "button")
+            .attr("aria-label", nameOf(source))
+            .attr("title", goesTo(source))
+            .attr("aria-current", on ? "true" : undefined)
+            .on("click", M.Picked({ source: source.id }))
+            .children(...inside)
+    }
+
+    // On a phone, the list or the one that was opened.
+    const inOne = asked !== null || formed
+    return h.div.class("webhooks flex min-w-0 flex-col gap-4").children(
+      h.div.class("flex min-w-0 flex-wrap items-center gap-2", inOne && "max-md:hidden").children(
+        h.input
+          .class(fieldClass("webhooks-search max-w-field flex-auto"))
+          .attr("type", "search")
+          .attr("aria-label", "Search webhooks")
+          .attr("placeholder", "Search…")
+          .value(model.text)
+          .on("input", ({ value }) => M.Searched({ text: value })),
+        only === null &&
+          Segmented(h, {
+            label: "Goes to",
+            hook: "webhooks-kind",
+            items: (
+              [
+                ["all", "All"],
+                ["bots", "To bots"],
+                ["duet", "To Duet"],
+                ["jobs", "Start a job"],
+              ] as const
+            ).map(([kind, label]) => ({
+              label,
+              on: model.kind === kind,
+              message: M.PickedKind({ kind }),
+            })),
+          }),
+        Button(h, { kind: "primary", label: "New webhook", hook: "push-add" }).on(
+          "click",
+          M.ClickedNew({ from: "webhook" }),
+        ),
       ),
       model.error !== null && !formed && Problem(h, model.error),
       model.unread !== null && Problem(h, model.unread),
-      model.adding && form(),
-      model.sources === null &&
-        model.unread === null &&
-        Skeleton(h, { label: "Loading the pushes…", rows: 3 }),
-      model.sources !== null &&
-        shown.length === 0 &&
-        !model.adding &&
-        h.p
-          .class("empty text-13 text-muted")
-          .children(only === null ? "Nothing is pushed in yet." : "No webhooks yet."),
-      ...shown.map((one) => (one.id === model.editing?.source ? form() : sourcePanel(one))),
+      model.sources === null
+        ? model.unread === null && Skeleton(h, { label: "Loading the webhooks…", rows: 5 })
+        : h.div.class("flex min-w-0 items-start gap-4 max-md:flex-col").children(
+            h.nav
+              .class(
+                "webhooks-list w-72 flex-none overflow-hidden rounded-surface border border-line bg-plate max-md:w-full",
+                inOne && "max-md:hidden",
+              )
+              .attr("aria-label", "Webhooks")
+              .children(
+                ...(shown.length > 0
+                  ? shown.map(listed)
+                  : [
+                      h.p
+                        .class("empty p-3 text-13 text-muted")
+                        .children(
+                          mine.length > 0
+                            ? "None match."
+                            : only === null
+                              ? "Nothing comes in yet."
+                              : "Nothing reaches this bot yet.",
+                        ),
+                    ]),
+              ),
+            h.div
+              .class("webhooks-one min-w-0 flex-1 max-md:w-full", !inOne && "max-md:hidden")
+              .children(
+                !formed &&
+                  asked !== null &&
+                  h.div.class("pb-3 md:hidden").children(
+                    linked
+                      ? ButtonLink(h, href(jobsRoute("webhooks")), {
+                          kind: "link",
+                          label: "All webhooks",
+                        })
+                      : Button(h, { kind: "link", label: "All webhooks" }).on(
+                          "click",
+                          M.Picked({ source: null }),
+                        ),
+                  ),
+                formed
+                  ? form()
+                  : open !== undefined
+                    ? detail(open)
+                    : asked !== null && model.awaited === asked
+                      ? Skeleton(h, { label: "Loading it…", rows: 3 })
+                      : h.p
+                          .class("empty text-13 text-muted")
+                          .children(
+                            asked !== null
+                              ? "That webhook is gone."
+                              : "A webhook takes what your jobs or outside services push, and hands it to a bot, an agent or Duet. Each keeps a log.",
+                          ),
+              ),
+          ),
     )
   },
 })
-export type { Auth }

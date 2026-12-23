@@ -34,7 +34,8 @@ import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./job
 import { botJobActions } from "./jobs/bot-api.ts"
 import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner } from "./jobs/runner.ts"
-import { JobStore } from "./jobs/store.ts"
+import type { JobSettings } from "./jobs/spec.ts"
+import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -128,6 +129,7 @@ import { asksModel, type Decision, decideItem, stateOf } from "./decisions/rules
 import { logActions } from "./log/actions.ts"
 import { modelChanged, pushActions } from "./push/actions.ts"
 import { Away, PushDelivery } from "./push/deliver.ts"
+import { PushTrouble } from "./push/trouble.ts"
 import { pushHookPath, servePushHook } from "./push/hook.ts"
 import { readable } from "./push/match.ts"
 import type { PushItem } from "./push/model.ts"
@@ -851,11 +853,49 @@ const decideLimiter = new HookLimiter({ perMinute: 120, burst: 60 })
 const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
 const pushHook = (request: Request, id: string) =>
   servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
-const pushTo = async (name: string, item: PushItem) => {
-  const source = await pushStore.source(name)
-  if (!source?.enabled) throw new PushError(`there is no push source ${name} (create_push)`, 404)
-  if (source.kind !== "job") throw new PushError(`${name} is not a job's push source`, 409)
+const pushTo = async (ref: string, item: PushItem) => {
+  const source = await pushStore.source(ref)
+  if (!source?.enabled) throw new PushError("the webhook this pushes to is not there any more", 404)
+  if (source.kind !== "webhook") throw new PushError(`${source.name} is an MCP event`, 409)
   return pushStore.accept(source, item)
+}
+/** The webhooks a job's settings name, each by its id; one it says how to make is made. */
+const bindHooks = async (
+  given: NonNullable<JobSettings["hooks"]>,
+  had: ReadonlyArray<string>,
+): Promise<Record<string, string>> => {
+  const bound: Record<string, string> = {}
+  for (const [as, ref] of Object.entries(given)) {
+    if (typeof ref === "string" && had.includes(ref)) {
+      bound[as] = ref
+      continue
+    }
+    const name = typeof ref === "string" ? ref : ref.name
+    let source = await pushStore.source(name)
+    if (!source && typeof ref !== "string") {
+      const create = everyAction.find((one) => one.name === "create_push")!
+      await runAction(create, { ...ref, from: { job: true } })
+      source = await pushStore.source(name)
+    }
+    if (!source) throw new JobError(`${as}: there is no webhook named ${name} (list_webhooks)`, 422)
+    if (source.kind !== "webhook") throw new JobError(`${as}: ${name} is an MCP event`, 422)
+    bound[as] = source.id
+  }
+  return bound
+}
+/** The jobs bound to each webhook, as they are now. */
+const boundJobs = async () => {
+  const bound = new Map<string, Array<{ id: string; name: string }>>()
+  for (const { id, name, hooks } of await store.all<{
+    id: string
+    name: string
+    hooks: Record<string, unknown>
+  }>(
+    "SELECT id,name,spec->'settings'->'hooks' AS hooks FROM jobs WHERE spec->'settings'->'hooks' IS NOT NULL ORDER BY name",
+  ))
+    for (const hook of new Set(Object.values(hooks)))
+      if (typeof hook === "string") bound.set(hook, [...(bound.get(hook) ?? []), { id, name }])
+  return bound
 }
 // A recovered run can start its script before the local listener is up; its SDK calls wait for it.
 const localListening = Promise.withResolvers<string>()
@@ -1658,6 +1698,21 @@ eventRuntime.push = async (id, item) => {
 gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
+  const lassoAsks = { address: "", title: "Lasso" }
+  const trouble = new PushTrouble(pushStore, {
+    raise: (ask) => agentAsks.create(lassoAsks, { ...ask, options: [{ label: "OK" }] }),
+    open: (prefix) =>
+      store.all(
+        "SELECT id,dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
+        prefix.length,
+        prefix,
+      ),
+    withdraw: (id) => agentAsks.withdraw(lassoAsks, id, "it went through").catch(() => undefined),
+  })
+  setInterval(() => {
+    if (eventRuntime.held())
+      void trouble.check().catch((error: unknown) => console.log(`push: not checked: ${error}`))
+  }, 60_000).unref()
   let handingOff = false
   setInterval(() => {
     if (!eventRuntime.held()) return
@@ -1737,6 +1792,29 @@ const everyAction: ReadonlyArray<LassoAction> = [
     unwatch: (source) => unwatch(eventRuntime, source),
     watching: (source) => watching(eventRuntime, source),
     hook: pushHook,
+    bound: boundJobs,
+    rest: {
+      log: eventLog,
+      bots: async () => (await bots.list()).map((one) => one.name),
+      jobHooks: async () =>
+        (await jobStore.list()).flatMap((job) =>
+          job.triggers.flatMap((one) =>
+            one.kind === "webhook"
+              ? [
+                  {
+                    id: one.id,
+                    job: { id: job.id, name: job.name },
+                    bot: job.spec.bot?.bot ?? null,
+                    auth: one.auth ?? "bearer",
+                    path: `/hooks/jobs/${one.id}`,
+                    enabled: one.enabled && job.enabled,
+                    last: one.last_fired,
+                  },
+                ]
+              : [],
+          ),
+        ),
+    },
     poke: () => void pushDelivery.tick().catch(() => undefined),
     url: (path) =>
       process.env.LASSO_PUBLIC_HOSTNAME
@@ -1755,7 +1833,19 @@ const everyAction: ReadonlyArray<LassoAction> = [
     async () => (await inboxNow()).map(inboxEntry),
   ),
   ...lassoActions(deps),
-  ...jobActions({ store: jobStore, runner: jobRunner, alerts: jobAlerts, hooks: hookDeps }),
+  ...jobActions({
+    store: jobStore,
+    runner: jobRunner,
+    alerts: jobAlerts,
+    hooks: hookDeps,
+    bind: bindHooks,
+    hookNames: async (ids) =>
+      new Map(
+        (await pushStore.sources())
+          .filter((one) => ids.includes(one.id))
+          .map((one) => [one.id, one.name] as const),
+      ),
+  }),
   ...botJobActions({ chat: () => chat.store }),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),

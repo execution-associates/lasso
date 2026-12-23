@@ -132,3 +132,12 @@ test("typed context calls keep the SDK names, even without a literal description
   ])
   expect(shapeOf("export default job({")).toEqual([])
 })
+
+test("a push to a bound webhook is a step of the shape, by the name the script has for it", () => {
+  const shape = (params: string, call: string) =>
+    shapeOf(`import { job } from "lasso/jobs"
+      export default job({ async run(${params}) { const list = []; list.push("no"); await ${call} } })`)
+  const expected = [{ kind: "push", name: "ORDERS" }]
+  expect(shape("{ hooks }", `hooks.ORDERS.push("2 tickets")`)).toEqual(expected)
+  expect(shape("ctx", `ctx.hooks.ORDERS.push({ text: "2 tickets" })`)).toEqual(expected)
+})

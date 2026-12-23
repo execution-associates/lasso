@@ -407,6 +407,8 @@ describe("finding lasso", () => {
       "read_mcp_event",
       "unsubscribe_mcp_event",
       "list_pushes",
+      "list_webhooks",
+      "list_webhook_log",
       "create_push",
       "delete_push_source",
     ])

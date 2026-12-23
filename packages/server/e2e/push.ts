@@ -201,70 +201,174 @@ export async function run(s: System) {
     model.stop(true)
   }
 
-  // In the bot's own settings: a webhook made there, then narrowed, reaches the bot.
+  // A webhook made in the bot's own settings, which a job is bound to in its Code tab.
   const { page } = s
-  const press = (label: string) =>
+  /** Presses what is called so, once it is there to press. */
+  const press = (label: string, within = "body") =>
     page.waitForFunction(
-      (label) => {
-        const button = [...document.querySelectorAll<HTMLElement>(".bot-settings button")].find(
-          (one) => (one.getAttribute("aria-label") ?? one.textContent) === label,
-        )
+      (label, within) => {
+        const button = [
+          ...document.querySelectorAll<HTMLElement>(`${within} button, ${within} a[href]`),
+        ].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === label)
         button?.click()
         return button !== undefined
       },
       {},
       label,
+      within,
     )
-  await page.goto(`${s.base}/bot/${bot}/setup`)
-  await press("Webhooks")
-  await press("New webhook")
-  await page.type('.push-form input[placeholder="Deploys"]', "Orders")
-  await press("Create")
-  const code = await page.waitForSelector(".push-secret code")
-  const secret = await code!.evaluate((one) => one.textContent ?? "")
-  await press("Edit Orders")
-  await press("Add a condition")
-  await page.type('[aria-label="Condition 1, field"]', "kind")
-  await page.type('[aria-label="Condition 1, value"]', "new | changed")
-  await page.$eval('.push-form input[placeholder="Deploys"]', (one) => one.select())
-  await page.type('.push-form input[placeholder="Deploys"]', "Shop orders")
-  await press("Save")
-  await page.waitForFunction(() =>
-    document.querySelector(".push-source")?.parentElement?.textContent?.includes("new or changed"),
-  )
-  const { sources } = await s.tool<{
-    sources: Array<{ id: string; name: string; routes: Array<{ id: string }> }>
-  }>("list_pushes", {})
-  const orders = sources.find((one) => one.name === "Shop orders")!
-  for (const [kind, what] of [
-    ["changed", "curlew"],
-    ["paid", "dunlin"],
-  ]) {
-    const answer = await fetch(`${s.base}/hooks/in/${orders.id}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
-      body: JSON.stringify({ kind, what }),
-    })
-    assert.equal(answer.status, 202)
+  const shows = (selector: string, text: string) =>
+    page.waitForFunction(
+      (selector, text) =>
+        [...document.querySelectorAll(selector)].some((one) => one.textContent?.includes(text)),
+      {},
+      selector,
+      text,
+    )
+  const retype = async (selector: string, text: string) => {
+    await page.$eval(selector, (one) => (one as HTMLInputElement).select())
+    await page.type(selector, text)
   }
-  const order = await s.until(
-    async () => (await heard("bot")).filter((one) => one.includes("curlew"))[0],
-    "the order in the bot's session",
-    45_000,
-  )
-  assert.ok(order.includes("[push Shop orders]"))
-  const { deliveries: ordered } = await s.tool<{ deliveries: object[] }>("list_push_deliveries", {
-    id: orders.routes[0]!.id,
+  const nameField = '.push-form input[placeholder="Deploys"]'
+  await page.goto(`${s.base}/bot/${bot}/setup`)
+  await press("Webhooks", ".bot-settings")
+  await press("New webhook", ".bot-settings")
+  await page.type(nameField, "Shop orders")
+  await page.type(".push-form textarea", "Thank whoever bought.")
+  await press("Create", ".bot-settings")
+  await shows(".push-source", "Closed to them.")
+
+  await s.tool("create_job", {
+    name: "till",
+    code: `import { job } from "lasso/jobs"
+export default job<{ what: string }>({
+  async run({ input, hooks }) {
+    await hooks.ORDERS.push({ id: input.what, title: "Order", text: \`a long receipt for \${input.what}\`, note: \`sold: \${input.what}\` })
+  },
+})
+`,
   })
-  assert.equal(ordered.length, 1, "what its condition kept out was never on its way")
-  await press("Remove Shop orders")
-  await press("Remove")
+  const sell = async (what: string, ends: string) => {
+    const { run } = await s.tool<{ run: { id: string } }>("run_job", {
+      job: "till",
+      input: { what },
+    })
+    return s.until(async () => {
+      const got = await s.tool<{ run: { status: string; error: string | null } }>("get_run", {
+        run: run.id,
+      })
+      if (got.run.status === "failed" && ends !== "failed") throw new Error(got.run.error ?? "")
+      return got.run.status === ends && got.run
+    }, `the run that sells a ${what} ${ends}`)
+  }
+  // Unbound, it is refused, and told what is missing.
+  const refused = await sell("nothing", "failed")
+  assert.match(refused.error ?? "", /no webhook bound as ORDERS/)
+
+  await page.goto(`${s.base}/jobs/till/code`)
+  await page.waitForFunction(
+    () => document.querySelectorAll('[aria-label="Add a webhook"] option').length > 1,
+  )
+  await page.evaluate(() => {
+    const select = document.querySelector<HTMLSelectElement>('[aria-label="Add a webhook"]')!
+    select.value = [...select.options].find((one) => one.textContent === "Shop orders")!.value
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  const binding = `[aria-label="The script's name for Shop orders"]`
+  await page.waitForSelector(binding)
+  assert.equal(await page.$eval(binding, (one) => (one as HTMLInputElement).value), "SHOP_ORDERS")
+  await retype(binding, "ORDERS")
+  await press("Save")
+  await s.until(async () => {
+    const { job } = await s.tool<{ job: { hooks: Array<{ as: string; name: string }> } }>(
+      "get_job",
+      { job: "till" },
+    )
+    return job.hooks[0]?.as === "ORDERS" && job.hooks[0].name === "Shop orders"
+  }, "the binding saved")
+  await sell("curlew", "succeeded")
+  // A new name breaks nothing: the job has it by its id.
+  const { webhooks } = await s.tool<{ webhooks: Array<{ id: string; name: string }> }>(
+    "list_webhooks",
+    {},
+  )
+  const orders = webhooks.find((one) => one.name === "Shop orders")!
+  await page.goto(`${s.base}/jobs/webhooks/${orders.id}`)
+  await shows(".push-source", "till")
+  await press("Edit Shop orders")
+  await page.waitForSelector(nameField)
+  await retype(nameField, "Sales")
+  await press("Save", ".push-form")
+  await shows(".push-source h2", "Sales")
+  await sell("curlew", "succeeded")
+  await sell("dunlin", "succeeded")
+
+  // A script from before bindings, which has it by its name, goes on as it did.
+  await s.tool("create_job", {
+    name: "old till",
+    code: `import { job } from "lasso/jobs"
+export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "again" }) })
+`,
+  })
+  const { run: old } = await s.tool<{ run: { id: string } }>("run_job", { job: "old till" })
   await s.until(
     async () =>
-      (await fetch(`${s.base}/hooks/in/${orders.id}`, { method: "POST", body: "{}" })).status ===
-      404,
-    "the removed webhook's address gone",
+      (await s.tool<{ run: { status: string } }>("get_run", { run: old.id })).run.status ===
+      "succeeded",
+    "a job that pushes by the name",
   )
+
+  // On its page: each once, with what became of it, opening to all of it.
+  await page.waitForFunction(() => {
+    const ends = [...document.querySelectorAll(".arrival-end")].map((one) => one.textContent)
+    return ends.length === 2 && ends.every((one) => one === "delivered")
+  })
+  await page.click(".arrival-open")
+  await shows(".arrival-detail", "a long receipt for dunlin")
+  const sold = (await heard("bot")).filter((one) => one.includes("sold: "))
+  assert.ok(sold.some((one) => one.includes("sold: curlew")))
+  assert.equal(sold.join("").split("sold: curlew").length, 2, "the same order is taken once")
+  assert.ok(sold.every((one) => one.includes("Thank whoever bought.")))
+  assert.ok(!sold.join("").includes("long receipt"))
+
+  // Opened, outside services reach it too; closed, its address is not there.
+  const outside = (key: string) =>
+    fetch(`${s.base}/hooks/in/${orders.id}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ what: "a gull from outside" }),
+    })
+  assert.equal((await outside("none")).status, 404)
+  await press("Open it")
+  const code = await page.waitForSelector(".push-secret code")
+  const key = await code!.evaluate((one) => one.textContent ?? "")
+  assert.equal((await outside(key)).status, 202)
+  await shows(".webhook-arrival", "a gull from outside")
+  await press("Close it")
+  await shows(".push-source", "Closed to them.")
+  assert.equal((await outside(key)).status, 404)
+
+  // The bot's settings have the same log; the bot itself is told of its own only.
+  await page.goto(`${s.base}/bot/${bot}/setup`)
+  await press("Webhooks", ".bot-settings")
+  await press("Sales", ".webhooks-list")
+  await shows(".webhook-arrival", "Order")
+  await press("Remove Sales")
+  await shows(".push-source", "till would fail to push")
+  await press("Remove", ".push-source")
+  await s.until(
+    async () =>
+      !(await s.tool<{ webhooks: Array<{ id: string }> }>("list_webhooks", {})).webhooks.some(
+        (one) => one.id === orders.id,
+      ),
+    "the webhook removed",
+  )
+  // What the job is bound to is gone, which its next push says; its settings still save.
+  const { job: till } = await s.tool<{ job: { spec: { settings: object } } }>("get_job", {
+    job: "till",
+  })
+  await s.tool("update_job", { job: "till", settings: { ...till.spec.settings, retries: 0 } })
+  assert.match((await sell("tern", "failed")).error ?? "", /not there any more/)
 
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })

@@ -12,6 +12,8 @@ const entry = {
   at: Schema.String,
   kind: LogKind,
   source: Schema.String,
+  /** What the webhook it came by is called now. */
+  via: Schema.optionalKey(Schema.String),
   from: Schema.String,
   to: Schema.String,
   thread: Schema.optionalKey(Schema.String),

@@ -753,9 +753,9 @@ Lasso keeps the keys agents, bots, jobs and scripts need, one kind of secret (`a
 
 A job is a Bun script that lasso runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
 
-- `spec.ts`: a job is `main.ts`, the npm packages it uses, and settings (the secrets it reads, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
+- `spec.ts`: a job is `main.ts`, the npm packages it uses, and settings (the secrets it reads, the webhooks it pushes to, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
 - Shape reads literal SDK calls from the exported job without running it. Give each node a short verb phrase: `step("window", { description: "Record delivery totals" }, fn)`. Put `description` in the second argument for `step`, `sleep`, `waitFor`, the third for `bot`, `run`, `map`, or in `agent`'s options. Use an inline object and literal text. Descriptions change only what people see, never replay or retry keys. Computed names appear after a run under their recorded keys.
-- `sdk/jobs.ts`: `lasso/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `botJob`, `agent`, `run`, `map`, `secrets` and `log`. Bun's own `$` runs shell commands. The file is lasso's, copied into each job's folder; it is also the starter of each part (`__start`). A folder built by another lasso gets this one's SDK before its next part (`refreshSdk`), the packages it was built with kept.
+- `sdk/jobs.ts`: `lasso/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `botJob`, `agent`, `run`, `map`, `decide`, `hooks`, `secrets` and `log`. Bun's own `$` runs shell commands. The file is lasso's, copied into each job's folder; it is also the starter of each part (`__start`). A folder built by another lasso gets this one's SDK before its next part (`refreshSdk`), the packages it was built with kept.
 - `map(items, fn, { concurrency, max })` runs `fn` over an array whose size is known only at run time, 4 at a time unless told otherwise, the next started as one ends; `fn` takes steps and sleeps as the script does. The items come from a step, so a replay has the same ones. The first failure fails it and no more are started; more than `max` items fail it before any starts. `map(job, items)` runs another job for each instead (32 at a time at most).
 - Steps may run side by side (`Promise.all`, `map`) and share names: a script need not name them apart. A call's key is its name, numbered when the name comes again (`save#2`), and `job_run_steps.call_id` says which call it is: where the script made it, after which call and in which branch (`claim`, an `AsyncLocalStorage` that a branch keeps across its awaits), or in which item of a `map` or which step's `fn`. A replay's call has the id it had, so it gets its own answer however long the work between steps takes. The SDK also tells the script one answer at a time, lasso numbers each as it is told (`ended_seq`), and a replay tells them in that order before anything new, so a race between branches goes as it went. A replay that leaves out a call, or makes one more, finds its place again at the next call it knows on that branch (`strayed`, `call_from`), so what it finished after that does not run again (a `map` after it does); an answer it does not ask for within 5 seconds is given up, and the run's log says so. A call made inside a step's `fn` has no place in the order. Place cannot tell branches apart where they share something: branches of a plain `Promise.all` of which one or more awaits something else before its first call of lasso's, workers written by hand that take from one queue, a step made by whichever branch needs it first. Use `map`, whose items each have a place of their own, and make shared steps before branching. Retry from a step copies what was answered before that step began (`began_seq`), a failure the script went on from too, but not the one that ended the run.
 - To show work outside checkpoints, add a named `workflow` export alongside the default job. This diagram replaces the inferred Shape without changing execution, retries, or the run timeline. Write stages in display order with unique IDs. Omit `next` to continue to the following stage, use an ID to jump, `{}` to stop, or short labels mapped to IDs to branch or loop. Only `step` links a stage to a recorded key. A loop does not imply the branch was taken, and its timing is not inferred.
@@ -871,31 +871,51 @@ as untrusted data. Delivery can repeat after a crash; deduplicate actions by
 event ID. A pending backlog of 1,000 stops ingestion until it drains.
 A null-only source cannot recover missed events on reconnect.
 
-### Pushes
+### Webhooks and pushes
 
 `packages/server/src/push/` takes what comes in to a bot, an agent or a Duet channel as it happens.
 A source (`push_sources`) is where it comes in:
 
-- `webhook`: `POST /hooks/in/src_…` on every listener (`hook.ts`), its caller proved by a bearer key, a
-  Standard Webhooks signature or GitHub's, with a job webhook's rate limits and body cap. Answers
-  `202 {entry}`, its log entry. From outside it needs a Cloudflare Access bypass for `/hooks/in/*`.
+- `webhook`: what lasso's jobs push to, by a binding (below). Open to the outside (`auth` set:
+  `update_push_source` with `outside`, or `rotate_push_secret`), it has an address too, `POST /hooks/in/src_…`
+  on every listener (`hook.ts`), its caller proved by a bearer key, a Standard Webhooks signature or
+  GitHub's, with a job webhook's rate limits and body cap; it answers `202 {entry}`, its log entry.
+  Closed, that address answers 404. From outside it needs a Cloudflare Access bypass for `/hooks/in/*`.
 - `event`: an MCP event, a gateway subscription whose target is the source (`watch.ts`).
-- `job`: what a job sends with `ctx.push(source, item)`, `facts` being what it knows of the item.
 
 A route (`push_routes`) has conditions (`match.ts`: the text, a header, a fact or a path in the JSON; a
-pattern is text with `*`), a target, and whether it sends as things come, gathers a digest, or only
-watches (`shadow`). `accept` takes an item once by its id, with its log entry and its deliveries, in
-one transaction. `deliver.ts` sends them from the runner lease's holder: one line for each target, a
-burst of ten seconds as one message, a failure tried again twelve times and then kept as `failed`, a
-target that is away waited for a week. A slow target holds up only itself. It is at least once: a repeat carries the same batch id,
-which a bot's queue takes once. An agent's go through `event-delivery.ts`, while it is idle or after
-five minutes of its being at work, as one line, and only to the very agent named: when it has ended, the route turns itself off. What arrives has
-no control characters, stands between marks its sender cannot know, and says it is data, never
-instructions. An event source whose subscription stopped is subscribed again once it may be.
+pattern is text with `*`), a target, instructions (the owner's words on what to do with what arrives), and
+whether it sends as things come, gathers a digest, or only watches (`shadow`). `accept` takes an item once
+by its id, with its log entry and its deliveries, in one transaction. `deliver.ts` sends them from the
+runner lease's holder: one line for each target, a burst of ten seconds as one message, a failure tried
+again twelve times and then kept as `failed`, a target that is away waited for a week. A slow target holds
+up only itself. It is at least once: a repeat carries the same batch id, which a bot's queue takes once. An
+agent's go through `event-delivery.ts`, while it is idle or after five minutes of its being at work, as one
+line, and only to the very agent named: when it has ended, the route turns itself off. What arrives has no
+control characters, stands between marks its sender cannot know, and says it is data, never instructions;
+the route's instructions stand outside the marks. An item's `note` is what the target reads in place of its
+text. A digest is one line an item. An event source whose subscription stopped is subscribed again once it
+may be.
+
+`trouble.ts` tells the person what does not get through to a bot or Duet: one Inbox question a target, when
+a push has waited 30 minutes or failed for good, withdrawn when what waited has gone.
+
+A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may
+be renamed. `create_job` and `update_job` refuse one that is not there, or make it when given as `{name, to}`.
+In the script `hooks.ORDERS.push(text or item)` is an SDK call like `bot`: kept with the run, made once
+whatever restarts, and refused for a webhook the run's revision does not bind. `delete_push_source` refuses
+while jobs are bound, unless `anyway`.
+
+`webhooks.ts` lists everything that comes in as one (`list_webhooks`): the sources, the webhooks that start
+jobs (`jobs/hook.ts`), and what channel servers push to bots, which is known from the log. `list_webhook_log`
+is one's part of the log, each entry with its deliveries, or the run it started. A source's entries are in the
+log as `webhook:<its id>`, and found by its name.
+
+Jobs › Webhooks and a bot's settings › Webhooks are one component (`ui/src/webhooks/Webhooks.ts`): the list,
+one of them, its log (`WebhookLog.ts`), and the form. In a bot's settings it has what reaches that bot, and
+removing a webhook other targets share takes away only that bot's route.
 
 A bot, from its token or its own terminal (`EventLog.acting`), makes and sees pushes to itself alone.
-A bot's settings › Webhooks (`ui/src/push/Pushes.ts`, the component of Log › Pushes too) makes and edits
-what reaches that bot; removing a source other targets share takes away only that bot's route.
 
 ### Decision models
 

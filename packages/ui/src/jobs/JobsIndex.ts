@@ -2,7 +2,7 @@ import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
-import { href, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
+import { href, jobNewRoute, jobRoute, jobsRoute, type JobsTab } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
 import { ButtonLink } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -36,6 +36,19 @@ const LoadJobs = Command.make("jobs/LoadJobs", {}, () =>
 )
 
 const Tab = Schema.Literals(["jobs", "runs"])
+
+const tabWords = { jobs: "Jobs", runs: "Runs", webhooks: "Webhooks" } as const
+/** Jobs' three faces: the jobs, their runs, and the webhooks. */
+export const JobsTabs = <N>(h: Html.H<N>, tab: JobsTab) =>
+  Segmented(h, {
+    label: "Jobs",
+    hook: "jobs-tabs",
+    items: (["jobs", "runs", "webhooks"] as const).map((one) => ({
+      label: tabWords[one],
+      on: tab === one,
+      href: href(jobsRoute(one)),
+    })),
+  })
 
 /**
  * Jobs: every job as a card, those needing a look first; and every run.
@@ -77,15 +90,7 @@ export const JobsIndex = Html.component({
     const jobs = model.jobs
     const at = (time: number) =>
       when(now, time).replace(/^(Today|Tomorrow|Yesterday)/, (word) => word.toLowerCase())
-    const tabs = Segmented(h, {
-      label: "Jobs",
-      hook: "jobs-tabs",
-      items: (["jobs", "runs"] as const).map((one) => ({
-        label: one === "jobs" ? "Jobs" : "Runs",
-        on: tab === one,
-        href: href(jobsRoute(one)),
-      })),
-    })
+    const tabs = JobsTabs(h, tab)
 
     const card = (job: JobView) => {
       const state = cardState(job, now, at)

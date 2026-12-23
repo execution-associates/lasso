@@ -7,7 +7,17 @@ import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { browserZone } from "../domain/schedule.ts"
 import { describeCron, elapsed, when } from "../domain/time.ts"
-import { AppRoute, href, JobTab, jobRoute, jobsRoute, runRoute, settingsRoute } from "../routes.ts"
+import {
+  AppRoute,
+  href,
+  JobTab,
+  jobRoute,
+  jobsRoute,
+  runRoute,
+  settingsRoute,
+  webhookRoute,
+} from "../routes.ts"
+import { listWebhooks } from "../webhooks/client.ts"
 import { Bar } from "../ui.ts"
 import { Button, buttonClass, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
@@ -96,6 +106,7 @@ export const JobPageMessage = UiSchema.TaggedEnum({
     rules: Schema.Array(JobAlertRule),
     channels: Schema.Array(AlertChannel),
     secrets: Schema.Array(Schema.String),
+    webhooks: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   },
   Gone: { reason: Schema.String },
   Failed: { reason: Schema.String },
@@ -121,6 +132,9 @@ export const JobPageMessage = UiSchema.TaggedEnum({
   SetDep: { name: Schema.String, version: Schema.String },
   AddedSecret: { name: Schema.String },
   RemovedSecret: { name: Schema.String },
+  AddedHook: { id: Schema.String },
+  RenamedHook: { at: Schema.Number, as: Schema.String },
+  RemovedHook: { at: Schema.Number },
   // Settings
   ToggledOneAtATime: {},
   ClickedSaveSettings: {},
@@ -178,16 +192,22 @@ const LoadLast = Command.make("job/LoadLast", { args: { run: Schema.String } }, 
 
 const LoadExtras = Command.make("job/LoadExtras", {}, () =>
   Effect.promise(async () => {
-    const [rules, channels, secrets] = await Promise.all([
+    const [rules, channels, secrets, webhooks] = await Promise.all([
       listAlertRules(),
       listAlertChannels(),
       listSecretNames(),
+      listWebhooks(),
     ])
     return JobPageMessage.LoadedExtras({
       rules: rules.ok ? rules.value.rules : [],
       channels: channels.ok ? channels.value.channels : [],
       // One name may be both a kept secret and a linked vault's: the picker lists it once.
       secrets: secrets.ok ? [...new Set(secrets.value.secrets.map((one) => one.name))] : [],
+      webhooks: webhooks.ok
+        ? webhooks.value.webhooks
+            .filter((one) => one.kind === "webhook")
+            .map(({ id, name }) => ({ id, name }))
+        : [],
     })
   }),
 )
@@ -377,6 +397,8 @@ const Draft = Schema.Struct({
   code: Schema.String,
   dependencies: Schema.Record(Schema.String, Schema.String),
   secrets: Schema.Array(Schema.String),
+  /** The webhooks it pushes to, each under the script's name for it. */
+  hooks: Schema.Array(Schema.Struct({ as: Schema.String, id: Schema.String })),
   input: Schema.String,
   /** Its UI as the Code tab edits it (uiText): "" for none. */
   ui: Schema.String,
@@ -393,6 +415,7 @@ const draftOf = (job: JobView): Draft => ({
   code: job.spec.code,
   dependencies: { ...job.spec.dependencies },
   secrets: [...(job.spec.settings?.secrets ?? [])],
+  hooks: Object.entries(job.spec.settings?.hooks ?? {}).map(([as, id]) => ({ as, id })),
   input:
     job.spec.settings?.input === undefined ? "" : JSON.stringify(job.spec.settings.input, null, 2),
   ui: uiText(job.spec.ui),
@@ -405,6 +428,10 @@ const changeOf = (
   draft: Draft,
   input: unknown,
 ): { readonly change: JobChange } | { readonly error: string } => {
+  const twice = draft.hooks.find(
+    (one, at) => draft.hooks.findIndex((other) => other.as.trim() === one.as.trim()) < at,
+  )
+  if (twice !== undefined) return { error: `Two webhooks are called ${twice.as.trim()}.` }
   const change: JobChange = {
     code: draft.code,
     dependencies: draft.dependencies,
@@ -430,6 +457,7 @@ const Model = Schema.Struct({
   rules: Schema.Array(JobAlertRule),
   channels: Schema.Array(AlertChannel),
   secretNames: Schema.Array(Schema.String),
+  webhooks: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   // Code
   draft: Schema.NullOr(Draft),
   epoch: Schema.Number,
@@ -504,12 +532,28 @@ const configOf = (model: Model): { readonly config: unknown } | { readonly error
   return { config: { every_seconds: seconds } }
 }
 
-/** The settings a save keeps: what the job had, with the Code tab's secrets and input. */
+/** A name a script can have for a webhook: `shop-orders` is SHOP_ORDERS. */
+export const bindingFor = (name: string, taken: ReadonlyArray<string>): string => {
+  const word =
+    name
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "HOOK"
+  const base = /^\d/.test(word) ? `HOOK_${word}` : word
+  let as = base
+  for (let n = 2; taken.includes(as); n++) as = `${base}_${n}`
+  return as
+}
+
+/** The settings a save keeps: what the job had, with the Code tab's secrets, webhooks and input. */
 const settingsOf = (job: JobView, draft: Draft, input: unknown) => {
-  const { secrets: _secrets, input: _input, ...rest } = job.spec.settings ?? {}
+  const { secrets: _secrets, hooks: _hooks, input: _input, ...rest } = job.spec.settings ?? {}
   return {
     ...rest,
     ...(draft.secrets.length > 0 ? { secrets: draft.secrets } : {}),
+    ...(draft.hooks.length > 0
+      ? { hooks: Object.fromEntries(draft.hooks.map(({ as, id }) => [as.trim(), id])) }
+      : {}),
     ...(input === undefined ? {} : { input }),
   }
 }
@@ -580,6 +624,7 @@ export const JobPage = Html.component({
       rules: [],
       channels: [],
       secretNames: [],
+      webhooks: [],
       draft: null,
       epoch: 0,
       file: "script",
@@ -664,11 +709,12 @@ export const JobPage = Html.component({
       return last === undefined ? next : next.run(LoadLast.make({ run: last.id }))
     },
     LoadedLast: ($, { detail, log }) => $.evolve({ last: { detail, log } }),
-    LoadedExtras: ($, { rules, channels, secrets }) =>
+    LoadedExtras: ($, { rules, channels, secrets, webhooks }) =>
       $.evolve({
         rules,
         channels,
         secretNames: secrets,
+        webhooks,
         alertChannel: $.model.alertChannel ?? channels[0]?.id ?? null,
       }),
     Gone: ($) => $.evolve({ gone: true }),
@@ -786,6 +832,45 @@ export const JobPage = Html.component({
             draft: {
               ...$.model.draft,
               secrets: $.model.draft.secrets.filter((one) => one !== name),
+            },
+          }),
+    AddedHook: ($, { id }) => {
+      const { draft, webhooks } = $.model
+      const found = webhooks.find((one) => one.id === id)
+      return draft === null || found === undefined
+        ? $
+        : $.evolve({
+            draft: {
+              ...draft,
+              hooks: [
+                ...draft.hooks,
+                {
+                  as: bindingFor(
+                    found.name,
+                    draft.hooks.map((one) => one.as),
+                  ),
+                  id,
+                },
+              ],
+            },
+          })
+    },
+    RenamedHook: ($, { at, as }) =>
+      $.model.draft === null
+        ? $
+        : $.evolve({
+            draft: {
+              ...$.model.draft,
+              hooks: $.model.draft.hooks.map((one, i) => (i === at ? { ...one, as } : one)),
+            },
+          }),
+    RemovedHook: ($, { at }) =>
+      $.model.draft === null
+        ? $
+        : $.evolve({
+            draft: {
+              ...$.model.draft,
+              hooks: $.model.draft.hooks.filter((_, i) => i !== at),
             },
           }),
     // ---- Settings
@@ -1464,6 +1549,67 @@ export const JobPage = Html.component({
                 )
                 .attr("href", href(settingsRoute("connections", "secrets")))
                 .children("Settings › Connections › Secrets"),
+            ),
+          ),
+          Panel(
+            h,
+            {
+              title: "Webhooks",
+              description: "hooks.NAME.push(…) in the script, with no key",
+              hook: "code-hooks",
+            },
+            h.div.class("flex flex-col gap-2").children(
+              draft.hooks.length === 0 && h.p.class("text-12 text-muted").children("None."),
+              ...draft.hooks.map((one, at) => {
+                const name = model.webhooks.find((hook) => hook.id === one.id)?.name
+                return h.div
+                  .key(`hook-${at}`)
+                  .class("flex min-w-0 items-center gap-2")
+                  .children(
+                    h.input
+                      .class(fieldClass("min-w-0 flex-1 font-mono text-12"))
+                      .attr("aria-label", `The script's name for ${name ?? "it"}`)
+                      .attr("spellcheck", "false")
+                      .value(one.as)
+                      .on("input", ({ value }) => JobPageMessage.RenamedHook({ at, as: value })),
+                    name === undefined
+                      ? h.span
+                          .class(
+                            "min-w-0 flex-1 truncate-1 text-12",
+                            model.webhooks.length > 0 ? "text-bad" : "text-muted",
+                          )
+                          .children(model.webhooks.length > 0 ? "→ removed" : "→ …")
+                      : h.a
+                          .class(
+                            "min-w-0 flex-1 truncate-1 text-12 text-ink underline decoration-faint underline-offset-4 hover:text-accent",
+                          )
+                          .attr("href", href(webhookRoute(one.id)))
+                          .children(`→ ${name}`),
+                    Button(h, {
+                      kind: "link",
+                      label: "×",
+                      ariaLabel: `Stop pushing to ${name ?? "it"}`,
+                    }).on("click", JobPageMessage.RemovedHook({ at })),
+                  )
+              }),
+              model.webhooks.some((one) => !draft.hooks.some((hook) => hook.id === one.id)) &&
+                h.select
+                  .class(fieldClass("text-12"))
+                  .attr("aria-label", "Add a webhook")
+                  .value("")
+                  .on("change", ({ value }) => JobPageMessage.AddedHook({ id: value }))
+                  .children(
+                    h.option.key("").attr("value", "").children("+ a webhook"),
+                    ...model.webhooks
+                      .filter((one) => !draft.hooks.some((hook) => hook.id === one.id))
+                      .map((one) => h.option.key(one.id).attr("value", one.id).children(one.name)),
+                  ),
+              h.a
+                .class(
+                  "text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent",
+                )
+                .attr("href", href(jobsRoute("webhooks")))
+                .children("Jobs › Webhooks"),
             ),
           ),
           Panel(

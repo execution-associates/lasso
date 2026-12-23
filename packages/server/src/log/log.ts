@@ -29,6 +29,8 @@ export interface NewEntry {
   readonly kind: LogKind
   /** Where it came in: `mcp:<server>`, `channel:<name>`, `webhook:<id>`, `chat`, `agents`, `duet`. */
   readonly source: string
+  /** What the source is called, when `source` does not say: an exclusion may name it. */
+  readonly via?: string | undefined
   /** The source's own id for it: the same one again is kept once. */
   readonly externalId?: string | undefined
   /** `agent:<address>`, `bot:<name>`, `duet:<channel>`, `server:<id>`, or a person. */
@@ -61,6 +63,7 @@ interface Row {
   state: LogState
   why: string | null
   cut: number
+  via: string | null
 }
 
 export interface LogEntry {
@@ -68,6 +71,8 @@ export interface LogEntry {
   readonly at: string
   readonly kind: LogKind
   readonly source: string
+  /** What the webhook it came by is called now. */
+  readonly via?: string
   readonly from: string
   readonly to: string
   readonly thread?: string
@@ -90,6 +95,9 @@ export interface LogQuery {
   readonly query?: string | undefined
   readonly kinds?: ReadonlyArray<LogKind> | undefined
   readonly source?: string | undefined
+  /** Exactly this source, and exactly this receiver. */
+  readonly in?: string | undefined
+  readonly to?: string | undefined
   readonly who?: string | undefined
   readonly since?: number | undefined
   readonly until?: number | undefined
@@ -104,15 +112,17 @@ const searchMs = 5000
 const queueCap = 2000
 const queueBytes = 64 * 1024 * 1024
 const columns =
-  "id, at, kind, source, external_id, from_who, to_who, thread, title, data, state, why, cut"
+  "id, at, kind, source, external_id, from_who, to_who, thread, title, data, state, why, cut, (SELECT p.name FROM push_sources p WHERE log_entries.source='webhook:' || p.id) AS via"
 
-const entryOf = (row: Row): LogEntry => ({
+/** `who`: whose view it is, told of itself alone where a push went to others too. */
+const entryOf = (row: Row, who?: string): LogEntry => ({
   id: row.id,
   at: new Date(row.at).toISOString(),
   kind: row.kind,
   source: row.source,
+  ...(row.via === null ? {} : { via: row.via }),
   from: row.from_who,
-  to: row.to_who,
+  to: who !== undefined && row.to_who.split(" ").includes(who) ? who : row.to_who,
   ...(row.thread === null ? {} : { thread: row.thread }),
   ...(row.title === "" ? {} : { title: row.title }),
   state: row.state,
@@ -224,7 +234,7 @@ export class EventLog implements LogSink {
     if (!settings.kinds[entry.kind]) return undefined
     const masks = this.masks()
     const title = entry.title ?? ""
-    const names = [entry.source, entry.from, entry.to, entry.thread ?? "", title]
+    const names = [entry.source, entry.via ?? "", entry.from, entry.to, entry.thread ?? "", title]
     const excluded =
       settings.exclusions.length === 0
         ? undefined
@@ -338,7 +348,7 @@ export class EventLog implements LogSink {
    * write to it, or have, and one's words are not another's (history_read
    * answers those by conversation).
    */
-  private async scope(view: LogView): Promise<{ sql: string; params: string[] }> {
+  private async scope(view: LogView): Promise<{ sql: string; params: string[]; who?: string }> {
     if (view.bot === undefined) return { sql: "", params: [] }
     if ((await this.settings()).wholeLogBots.includes(view.bot)) return { sql: "", params: [] }
     const who = `bot:${view.bot}`
@@ -346,6 +356,7 @@ export class EventLog implements LogSink {
     return {
       sql: " AND (from_who=? OR to_who=? OR (kind='push' AND ?=ANY(string_to_array(to_who,' ')))) AND source<>'chat'",
       params: [who, who, who],
+      who,
     }
   }
 
@@ -376,7 +387,16 @@ export class EventLog implements LogSink {
       add("kind IN (SELECT jsonb_array_elements_text(?::jsonb))", JSON.stringify(query.kinds))
     // The first of each pair is what the index answers; the second, that it was that name.
     if (query.source)
-      add(`${namesSql} ILIKE ? AND source ILIKE ?`, like(query.source), like(query.source))
+      // Or the webhook's name, which it has by its id.
+      add(
+        `((${namesSql} ILIKE ? AND source ILIKE ?)
+           OR source IN (SELECT 'webhook:' || id FROM push_sources WHERE name ILIKE ?))`,
+        like(query.source),
+        like(query.source),
+        like(query.source.replace(/^(?:push|webhook):/, "")),
+      )
+    if (query.in !== undefined) add("source=?", query.in)
+    if (query.to !== undefined) add("to_who=?", query.to)
     if (query.who)
       add(
         `${namesSql} ILIKE ? AND (from_who ILIKE ? OR to_who ILIKE ?)`,
@@ -413,7 +433,7 @@ export class EventLog implements LogSink {
       if (rows.length === 0 && text.length >= 3) rows = await run(`${part} ILIKE ?`, [like(text)])
     const page = rows.slice(0, limit)
     return {
-      entries: page.map((row) => ({ ...entryOf(row), snippet: row.snippet })),
+      entries: page.map((row) => ({ ...entryOf(row, scope.who), snippet: row.snippet })),
       ...(rows.length > limit ? { next: page.at(-1)!.id } : {}),
     }
   }
@@ -427,7 +447,7 @@ export class EventLog implements LogSink {
     )
     return (
       row && {
-        ...entryOf(row),
+        ...entryOf(row, scope.who),
         untrusted: true,
         text: row.body,
         ...(row.data === null ? {} : { data: row.data }),

@@ -1,4 +1,4 @@
-// A push source's webhook, `POST /hooks/in/<source>`: checked as its auth kind
+// A webhook's address for outside services, `POST /hooks/in/<source>`: checked as its auth kind
 // says (jobs/hook.ts), taken with its log entry and deliveries in one
 // transaction, and answered `202 {entry}`. A sender's retry under the same
 // delivery id is answered the same and taken once.
@@ -74,7 +74,7 @@ export async function servePushHook(
 ): Promise<Response> {
   if (request.method !== "POST") return refuse(405, "POST only")
   const source = await deps.store.source(id)
-  if (source?.kind !== "webhook" || source.id !== id || !source.enabled)
+  if (source?.kind !== "webhook" || source.id !== id || !source.enabled || source.auth === null)
     return refuse(404, "no such webhook")
   const limited = (key: string) => {
     const wait = deps.limiter.take(key)
@@ -84,7 +84,7 @@ export async function servePushHook(
   }
   // Counted apart: whoever only has the address cannot use up what the sender may send.
   const unproven = (why: string) => limited(`unproven:${id}`) ?? refuse(401, why)
-  const auth = source.auth ?? "bearer"
+  const { auth } = source
   if (auth === "bearer") {
     const given = request.headers.get("authorization") ?? ""
     const key = /^bearer\s+(\S+)$/i.exec(given)?.[1] ?? ""

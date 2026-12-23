@@ -4,7 +4,7 @@ import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { bodyClass, pageClass, Problem } from "../jobs/parts.ts"
-import { href, logRoute, pushesRoute, settingsRoute } from "../routes.ts"
+import { href, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -84,17 +84,6 @@ export const kindWords: Record<LogKind, { word: string; icon: IconName }> = {
   tool_call: { word: "Tool calls", icon: "tool-mcp" },
 }
 
-/** The log's two faces: what passed through, and what is pushed in and where it goes. */
-export const LogTabs = <N>(h: Html.H<N>, tab: "log" | "pushes") =>
-  Segmented(h, {
-    label: "Log",
-    hook: "log-tabs",
-    items: [
-      { label: "Log", on: tab === "log", href: href(logRoute) },
-      { label: "Pushes", on: tab === "pushes", href: href(pushesRoute) },
-    ],
-  })
-
 /** `bot:ops` as a person reads it. */
 export const whoWord = (who: string): string => {
   const [kind, ...rest] = who.split(":")
@@ -115,15 +104,57 @@ export const whoWord = (who: string): string => {
 }
 
 /** Why an entry shows less than what passed. */
-const less = (entry: Pick<LogHit, "state" | "why">): string | null =>
+export const less = (entry: Pick<LogHit, "state" | "why">): string | null =>
   entry.state === "excluded"
     ? `Kept out by ${entry.why ?? "an exclusion"}`
     : entry.state === "names"
       ? (entry.why ?? "Its content is not kept")
       : null
 
+/** All of an entry: when, who, through what, what came with it and what it says. */
+export const EntryDetail = <N>(h: Html.H<N>, whole: LogWhole) => {
+  const fact = (label: string, value: string) =>
+    h.div
+      .class("flex min-w-0 gap-3")
+      .children(
+        h.dt.class("w-16 flex-none text-muted").children(label),
+        h.dd.class("min-w-0 wrap-anywhere text-ink").children(value),
+      )
+  const block = (label: string, text: string) =>
+    h.pre
+      .class(
+        "max-h-96 overflow-auto rounded-control border border-line bg-plate p-3 font-mono text-12 whitespace-pre-wrap wrap-anywhere text-ink",
+      )
+      .attr("tabindex", "0")
+      .attr("role", "group")
+      .attr("aria-label", label)
+      .children(text)
+  const why = less(whole)
+  return h.div
+    .class("flex min-w-0 flex-col gap-3")
+    .children(
+      h.dl
+        .class("flex flex-col gap-1 text-12")
+        .children(
+          fact("When", new Date(whole.at).toLocaleString()),
+          whole.from !== "" && fact("From", whole.from),
+          whole.to !== "" && fact("To", whole.to),
+          fact("Through", whole.via ?? whole.source),
+          whole.thread !== undefined && fact("Thread", whole.thread),
+          fact("Entry", String(whole.id)),
+        ),
+      why !== null && h.p.class("text-12 text-muted").children(`${why}.`),
+      whole.data !== undefined && block("What came with it", JSON.stringify(whole.data, null, 2)),
+      whole.text !== "" && block("What it says", whole.text),
+      whole.state === "masked" &&
+        h.p.class("text-12 text-muted").children("Secrets, codes or card numbers were removed."),
+      whole.cut === true &&
+        h.p.class("text-12 text-muted").children("It was too long: this is its beginning."),
+    )
+}
+
 /** A snippet's text with what the search matched, which the server marks **so**. */
-const snippet = <N>(h: Html.H<N>, text: string, searching: boolean) =>
+export const snippet = <N>(h: Html.H<N>, text: string, searching: boolean) =>
   searching
     ? text
         .split(/\*\*/)
@@ -251,52 +282,12 @@ export const LogPage = Html.component({
     const { entries } = model
     const searching = model.text.trim() !== ""
 
-    const detail = (entry: LogHit) => {
-      const whole = model.whole
-      if (model.unread !== null) return Problem(h, model.unread)
-      if (whole === null) return Loading(h, "Reading the entry…")
-      const fact = (label: string, value: string) =>
-        h.div
-          .class("flex min-w-0 gap-3")
-          .children(
-            h.dt.class("w-16 flex-none text-muted").children(label),
-            h.dd.class("min-w-0 wrap-anywhere text-ink").children(value),
-          )
-      const block = (label: string, text: string) =>
-        h.pre
-          .class(
-            "max-h-96 overflow-auto rounded-control border border-line bg-plate p-3 font-mono text-12 whitespace-pre-wrap wrap-anywhere text-ink",
-          )
-          .attr("tabindex", "0")
-          .attr("role", "group")
-          .attr("aria-label", label)
-          .children(text)
-      const why = less(whole)
-      return h.div
-        .class("flex min-w-0 flex-col gap-3")
-        .children(
-          h.dl
-            .class("flex flex-col gap-1 text-12")
-            .children(
-              fact("When", new Date(whole.at).toLocaleString()),
-              whole.from !== "" && fact("From", whole.from),
-              whole.to !== "" && fact("To", whole.to),
-              fact("Through", whole.source),
-              whole.thread !== undefined && fact("Thread", whole.thread),
-              fact("Entry", String(entry.id)),
-            ),
-          why !== null && h.p.class("text-12 text-muted").children(`${why}.`),
-          whole.data !== undefined &&
-            block("What came with it", JSON.stringify(whole.data, null, 2)),
-          whole.text !== "" && block("What it says", whole.text),
-          whole.state === "masked" &&
-            h.p
-              .class("text-12 text-muted")
-              .children("Secrets, codes or card numbers were removed."),
-          whole.cut === true &&
-            h.p.class("text-12 text-muted").children("It was too long: this is its beginning."),
-        )
-    }
+    const detail = () =>
+      model.unread !== null
+        ? Problem(h, model.unread)
+        : model.whole === null
+          ? Loading(h, "Reading the entry…")
+          : EntryDetail(h, model.whole)
 
     const row = (entry: LogHit) => {
       const open = model.open === entry.id
@@ -326,7 +317,7 @@ export const LogPage = Html.component({
                         .class("truncate-1 flex-none text-13 font-medium text-strong")
                         .children(
                           entry.from === "" && entry.to === ""
-                            ? entry.source
+                            ? (entry.via ?? entry.source)
                             : `${whoWord(entry.from)} → ${whoWord(entry.to)}`,
                         ),
                       entry.title !== undefined &&
@@ -346,7 +337,7 @@ export const LogPage = Html.component({
           open &&
             h.div
               .class("log-detail border-t border-line bg-plate-deep px-panel py-3")
-              .children(detail(entry)),
+              .children(detail()),
         )
     }
 
@@ -354,7 +345,6 @@ export const LogPage = Html.component({
       Bar(h, {
         title: "Log",
         controls: [
-          LogTabs(h, "log"),
           ButtonLink(h, href(settingsRoute("server", "log")), {
             label: "What is kept",
             hook: "log-settings",

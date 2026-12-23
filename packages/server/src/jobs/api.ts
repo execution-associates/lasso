@@ -11,6 +11,7 @@ import { type JobRunner, runLog } from "./runner.ts"
 import { shapeOf, type ShapeStep } from "./shape.ts"
 import {
   EventConfig,
+  hooksOf,
   importsOf,
   JobSettings,
   type JobSpec,
@@ -49,7 +50,7 @@ const guarded =
 const scriptHelp =
   'For Shape, import type { Workflow } from "lasso/jobs" and export const workflow = [{id:"read", description:"Read notes"}, {id:"save", description:"Record totals", step:"window"}] satisfies Workflow. This literal array is display only. Link step to a real replay key for timing. Omit next to continue, set next:{} to stop, or next:{"More":"read","Done":"save"} to branch or loop. ' +
   'Use a short, literal description on each SDK call, e.g. step("window", {description: "Record delivery totals"}, fn). Shape shows this instead of the replay key. For sleep and waitFor use the second argument, bot, run and map the third, and agent its options. ' +
-  'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. Steps may run side by side (Promise.all) and share names; when branches begin with other work than a step, or take from one queue, use map, and make a step branches share before them. map(items, async (item, index) => ..., {concurrency, max}) runs a function over an array however long it turns out to be, concurrency (4) at a time, its steps kept each on its own: read the items in a step first; past max items it fails before any starts. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user. A restart of lasso never fails a run: the part it cut off runs again when lasso starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
+  'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, hooks, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. Steps may run side by side (Promise.all) and share names; when branches begin with other work than a step, or take from one queue, use map, and make a step branches share before them. map(items, async (item, index) => ..., {concurrency, max}) runs a function over an array however long it turns out to be, concurrency (4) at a time, its steps kept each on its own: read the items in a step first; past max items it fails before any starts. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. hooks.NAME.push(text or {id, title, from, text, note, data, facts}) pushes to a webhook its settings bind as NAME, which takes it to a bot, an agent, Duet or the log: no key or address, sent once, and the same id is taken once (note: what the target reads in place of a long text). secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user. A restart of lasso never fails a run: the part it cut off runs again when lasso starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
 
 const triggerHelp =
   'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key or secret once; auth says how callers prove themselves); event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask'
@@ -62,6 +63,14 @@ export function jobActions(deps: {
   readonly owner?: () => { kind: OwnerKind; name: string }
   /** What the webhooks are served with (hook.ts): test_webhook sends through it. */
   readonly hooks?: HookDeps
+  /** The webhooks a job names, each by its id: made when it says how and there is none, else refused. */
+  readonly bind?: (
+    given: NonNullable<JobSettings["hooks"]>,
+    /** The ids it is bound to already: one whose webhook is gone does not stop another change. */
+    had: ReadonlyArray<string>,
+  ) => Promise<Record<string, string>>
+  /** What the webhooks with these ids are called now; one that is gone is left out. */
+  readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
 }): ReadonlyArray<LassoAction> {
   const { store, runner } = deps
   const Auth = S.Literals(["bearer", "standard", "github"]).annotate({
@@ -84,6 +93,24 @@ export function jobActions(deps: {
     shapes.set(key, steps)
     return steps
   }
+  /** Settings as they are kept: each webhook by its id. */
+  const bound = async <T extends JobSettings | undefined>(
+    settings: T,
+    was?: JobSpec,
+  ): Promise<T> => {
+    if (settings?.hooks === undefined) return settings
+    if (!deps.bind) throw new JobError("webhooks cannot be bound yet", 503)
+    return {
+      ...settings,
+      hooks: await deps.bind(settings.hooks, was ? hooksOf(was).map(([, id]) => id) : []),
+    }
+  }
+  const hooksView = async (spec: JobSpec) => {
+    const hooks = hooksOf(spec)
+    if (hooks.length === 0) return []
+    const names = (await deps.hookNames?.(hooks.map(([, id]) => id))) ?? new Map<string, string>()
+    return hooks.map(([as, id]) => ({ as, id, name: names.get(id) ?? null }))
+  }
   const jobView = async (ref: string) => {
     const job = await store.must(ref)
     const view = (await store.list()).find((one) => one.id === job.id)!
@@ -91,6 +118,7 @@ export function jobActions(deps: {
       job: {
         ...view,
         secrets: secretsOf(view.spec),
+        hooks: await hooksView(view.spec),
         shape: shape(view.id, view.revision, view.spec.code),
         imports: importsOf(view.spec.code),
         build: (await store.buildOf(job.id, job.revision)) ?? null,
@@ -105,7 +133,7 @@ export function jobActions(deps: {
   }
   const Settings = JobSettings.annotate({
     description:
-      "secrets: names of Settings › Connections › Secrets it reads; input: the input a run gets when none is given; one_at_a_time; timeout_seconds; retries: 0 to 10, how many times a failed run runs again by itself, as a new run (trigger_kind retry, forked_from the one that failed, attempt one more), a restart in between or not (not a cancelled or timed-out run, nor one another run started); retry_backoff_seconds: 0 to 86400, seconds before the first retry, doubled for each after (30 by default). A retry waits while a one_at_a_time job has a run going; a failed-run alert is sent only when the last try fails.",
+      'secrets: names of Settings › Connections › Secrets it reads; hooks: the webhooks it pushes to, each under the name its script has for it, {"ORDERS": "shop-orders"} by the webhook\'s name (list_webhooks), or {"ORDERS": {"name": "shop-orders", "to": {"duet": "Claude"}}} to make it when there is none; input: the input a run gets when none is given; one_at_a_time; timeout_seconds; retries: 0 to 10, how many times a failed run runs again by itself, as a new run (trigger_kind retry, forked_from the one that failed, attempt one more), a restart in between or not (not a cancelled or timed-out run, nor one another run started); retry_backoff_seconds: 0 to 86400, seconds before the first retry, doubled for each after (30 by default). A retry waits while a one_at_a_time job has a run going; a failed-run alert is sent only when the last try fails.',
   })
   const Ui = S.NullOr(S.Unknown).annotate({
     description:
@@ -155,7 +183,7 @@ export function jobActions(deps: {
           spec: {
             code: code ?? starterScript,
             ...(dependencies === undefined ? {} : { dependencies }),
-            ...(settings === undefined ? {} : { settings }),
+            ...(settings === undefined ? {} : { settings: await bound(settings) }),
             ...(ui === undefined || ui === null ? {} : { ui: ui as JobUi }),
           },
           owner_kind: who.kind,
@@ -187,6 +215,7 @@ export function jobActions(deps: {
         if (bot && code !== undefined && code !== current.spec.code) {
           throw new JobError("a bot job's script is lasso's: it fires its bot", 422)
         }
+        const next = await bound(settings, current.spec)
         const changes =
           code !== undefined ||
           dependencies !== undefined ||
@@ -200,9 +229,9 @@ export function jobActions(deps: {
               ...((dependencies ?? current.spec.dependencies) === undefined
                 ? {}
                 : { dependencies: dependencies ?? current.spec.dependencies! }),
-              ...((settings ?? current.spec.settings) === undefined
+              ...((next ?? current.spec.settings) === undefined
                 ? {}
-                : { settings: settings ?? current.spec.settings! }),
+                : { settings: next ?? current.spec.settings! }),
               ...(nextUi === undefined ? {} : { ui: nextUi }),
             }
           : undefined

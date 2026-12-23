@@ -248,10 +248,10 @@ import { DocPage } from "./docs/DocPage.ts"
 import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
 import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
-import { JobsIndex } from "./jobs/JobsIndex.ts"
-import { LogPage, LogTabs } from "./log/LogPage.ts"
+import { JobsIndex, JobsTabs } from "./jobs/JobsIndex.ts"
+import { LogPage } from "./log/LogPage.ts"
 import { bodyClass, pageClass } from "./jobs/parts.ts"
-import { Pushes } from "./push/Pushes.ts"
+import { Webhooks } from "./webhooks/Webhooks.ts"
 import { Bar } from "./ui.ts"
 import { LoadJobRuns } from "./jobs/live.ts"
 import { RunPage } from "./jobs/RunPage.ts"
@@ -264,8 +264,8 @@ import {
   botRoute,
   botsRoute,
   type BotTab,
+  jobsRoute,
   logRoute,
-  pushesRoute,
   nowRoute,
   docRoute,
   parkedRoute,
@@ -783,9 +783,9 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     group: "Actions",
   })
   items.push({
-    id: "log:pushes",
-    label: "Go to Pushes",
-    hint: "Webhooks, MCP events and jobs into bots, agents and Duet",
+    id: "log:webhooks",
+    label: "Go to Webhooks",
+    hint: "What comes in, which bot, agent or Duet it goes to, and its log",
     group: "Actions",
   })
   items.push(...planItems(model))
@@ -2314,7 +2314,7 @@ export const App = Html.component({
           case "term":
             return openCreator(closed, "terminal", rest)
           case "log":
-            return $.set(closed).run(go(rest === "pushes" ? pushesRoute : logRoute))
+            return $.set(closed).run(go(rest === "webhooks" ? jobsRoute("webhooks") : logRoute))
           case "plan":
             return $.set(closed).run(
               go(
@@ -5880,17 +5880,23 @@ export const App = Html.component({
             onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
           })
         case "log":
-          return place.tab === "log"
-            ? LogPage(h, { key: "log", props: { now: model.now } })
-            : h.div.class(pageClass).children(
-                Bar(h, { title: "Log", controls: [LogTabs(h, "pushes")] }),
-                h.div.class(bodyClass).children(
-                  Pushes(h, {
-                    key: "pushes",
-                    props: { now: model.now, only: null, targets: pushTargets(world) },
-                  }),
-                ),
-              )
+          return LogPage(h, { key: "log", props: { now: model.now } })
+        case "webhooks":
+          return h.div.class(pageClass).children(
+            Bar(h, { title: "Jobs", controls: [JobsTabs(h, "webhooks")] }),
+            h.div.class(bodyClass).children(
+              Webhooks(h, {
+                key: "webhooks",
+                props: {
+                  now: model.now,
+                  only: null,
+                  linked: true,
+                  at: place.at,
+                  targets: pushTargets(world),
+                },
+              }),
+            ),
+          )
         case "now":
           return NowView(h, model)
         case "agents":

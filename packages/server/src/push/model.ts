@@ -1,18 +1,19 @@
 // What is pushed into lasso and where it goes (docs/development.md, "Pushes").
-// A source is where it comes in: a webhook, an MCP event, a job's `ctx.push`.
+// A source is where it comes in: a webhook, which lasso's jobs push to and which
+// may be open to outside services too, or an MCP event.
 // A route takes a source's items to a bot, an agent or Duet, or only looks at
 // them. An item is one thing that came in, a delivery that item on one route.
 import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 
-export type SourceKind = "webhook" | "event" | "job"
+export type SourceKind = "webhook" | "event"
 export interface Source {
   readonly id: string
   readonly name: string
   readonly kind: SourceKind
   /** Whose it is: `you`, or `bot:<name>`, which sees and changes only its own. */
   readonly owner: string
-  /** A webhook's: how a caller proves itself. */
+  /** How a caller from outside proves itself; null for a webhook that is closed to the outside. */
   readonly auth: HookAuth | null
   /** An event's: its aggregate name and arguments. */
   readonly event: { readonly name: string; readonly arguments: Record<string, unknown> } | null
@@ -62,6 +63,8 @@ export interface Route {
   readonly mode: "live" | "shadow"
   /** `pointer` sends the log id alone, never what came in. */
   readonly content: "inline" | "pointer"
+  /** The person's own words on what to do with what arrives, said outside the marks around it. */
+  readonly instructions: string | null
   readonly enabled: boolean
   readonly created: number
   /**
@@ -82,6 +85,8 @@ export interface PushItem {
   readonly from?: string | undefined
   readonly title?: string | undefined
   readonly text: string
+  /** What the target is given in place of the text, which the log and a decision still have whole. */
+  readonly note?: string | undefined
   readonly data?: unknown
   /** What the source knows of it, for conditions and decisions: `{"vip": true}`. */
   readonly facts?: Record<string, unknown> | undefined
@@ -95,6 +100,9 @@ export interface Payload {
   readonly from?: string
   readonly title?: string
   readonly text: string
+  readonly note?: string
+  /** The rule its decision came to, which its target is told. */
+  readonly why?: string
   /** Kept only while it is being decided. */
   readonly data?: unknown
   readonly facts?: Record<string, unknown>

@@ -59,6 +59,8 @@ export type Trigger = typeof Trigger.Type
 
 export const JobSettings = Schema.Struct({
   secrets: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The webhooks it pushes to: the script's name for each, and its id. */
+  hooks: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   input: Schema.optionalKey(Schema.Unknown),
   one_at_a_time: Schema.optionalKey(Schema.Boolean),
   timeout_seconds: Schema.optionalKey(Schema.Number),

@@ -19,6 +19,7 @@ const position = {
   project: 9,
   task: 10,
   jobs: 11,
+  webhooks: 11,
   job: 12,
   jobNew: 12,
   run: 13,
