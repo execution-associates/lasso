@@ -30,6 +30,16 @@ export async function run(s: System) {
     document.body.innerText.includes("echo is connected to lasso's chat"),
   )
 
+  // A bot's link from the agent tools opens the bot's own page.
+  const publicName = (value: string) =>
+    s.api("server-settings/access", { settings: { LASSO_PUBLIC_HOSTNAME: value } }, "PUT")
+  const botLink = async () => {
+    await publicName("lasso.example.test")
+    const running = await s.tool<Array<{ bot: string | null; url?: string }>>("list_agents", {})
+    await publicName("")
+    return running.find((one) => one.bot === "echo")?.url
+  }
+
   async function launch(action: "Start" | "Restart", previous?: string) {
     await chooseMenu(page, 'button[aria-label="More for echo"]', action)
     return connected(action, previous)
@@ -80,6 +90,12 @@ export async function run(s: System) {
   await writeFile(join(folder, ".mcp.json"), JSON.stringify(connectedFile, null, 2))
 
   const terminal = await launch("Start")
+  const link = await botLink()
+  assert.equal(link, "https://lasso.example.test/bot/echo")
+  await page.goto(`${s.base}/bots`)
+  await page.goto(s.base + new URL(link).pathname)
+  await page.waitForSelector('button[aria-label="More for echo"]')
+  await page.goto(`${s.base}/bot/echo/chat`)
   expect((await entries()).mcpServers["lasso-chat"]).toEqual(chatEntry)
   await exchange("first message", "Received: first message")
   await launch("Restart", terminal)

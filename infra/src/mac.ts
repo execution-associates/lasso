@@ -11,11 +11,11 @@ export const MAC = process.env.LASSO_MAC || "minime"
 
 export type App = "desktop" | "mobile"
 
-/** On the external drive: the Mac's own disk is small (cargo targets, archives and derived data are big). */
+/** On the Mac's internal disk. A relative path starts at the home folder there, for ssh and rsync alike. */
 export const remoteDir = (app: App): string =>
   app === "desktop"
-    ? process.env.LASSO_MAC_DIR || "/Volumes/External/minime/src/lasso-tauri"
-    : process.env.LASSO_MOBILE_MAC_DIR || "/Volumes/External/minime/src/lasso-mobile"
+    ? process.env.LASSO_MAC_DIR || "builds/lasso-tauri"
+    : process.env.LASSO_MOBILE_MAC_DIR || "builds/lasso-mobile"
 
 /**
  * What a non-login ssh shell on the Mac lacks: rustup's cargo, bun (from
@@ -28,7 +28,7 @@ export const macEnv = (app: App): string =>
   app === "desktop"
     ? 'export PATH="$HOME/.cargo/bin:$HOME/.bun/bin:/opt/homebrew/bin:$HOME/.local/share/mise/shims:$PATH"'
     : `export PATH="$HOME/.bun/bin:/opt/homebrew/bin:$HOME/.local/share/mise/shims:$PATH"
-export DEVELOPER_DIR="\${DEVELOPER_DIR:-$(ls -d /Volumes/External/Applications/Xcode*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)/Contents/Developer}"`
+export DEVELOPER_DIR="\${DEVELOPER_DIR:-$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)/Contents/Developer}"`
 
 export const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`
 
@@ -110,9 +110,9 @@ export const macLock = async (app: App = "desktop"): Promise<void> => {
   const remote = remoteDir(app)
   const lock = `${remote}.lock`
   const parent = remote.slice(0, remote.lastIndexOf("/"))
-  // Missing means the external drive is not mounted, which waiting does not fix.
-  if (sshSync(`test -d ${quote(parent)}`).status !== 0)
-    throw new Error(`${MAC}: ${parent} is missing (or ${MAC} is unreachable)`)
+  // The first build on a Mac makes the folder; failing here is nothing waiting fixes.
+  if (sshSync(`mkdir -p ${quote(parent)}`).status !== 0)
+    throw new Error(`${MAC}: cannot make ${parent} (or ${MAC} is unreachable)`)
   for (let i = 0; i < 120; i++) {
     const made = sshSync(`mkdir ${quote(lock)} 2>/dev/null`)
     if (made.status === 0) {

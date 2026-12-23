@@ -17,9 +17,9 @@ process.chdir(mobile)
 
 const BUNDLE_ID = "com.orangecountyai.Lasso.ios"
 const folder = basename(resolve(mobile, ".."))
-// A simulator cannot read an app off the external drive (macOS waits for a
-// removable-volume permission nobody can give), so its build goes to the
-// internal disk, about 0.3 GB.
+// A simulator cannot read an app off a removable drive (macOS waits for a
+// permission nobody can give), so its build always goes to the internal disk,
+// about 0.3 GB, wherever LASSO_MOBILE_MAC_DIR points.
 const DERIVED = `${process.env.HOME}/Library/Caches/lasso-mobile/${folder}`
 const OUT = join(mobile, "build/simulator")
 const TOOLS = join(mobile, "build/tools")
