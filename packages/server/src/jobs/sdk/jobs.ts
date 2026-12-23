@@ -365,6 +365,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
   const { order } = history
   const known = new Map(history.calls.map((one) => [one.id, one]))
   const taken = new Set(history.calls.map((one) => one.key))
+  /** The calls answered before lasso kept where each was made. */
+  const unplaced = new Set(order.filter((key) => !taken.has(key)))
   const used = new Map<string, number>()
   const turns: Array<{ key: string; take: () => Promise<void> }> = []
   let taking = false
@@ -431,8 +433,13 @@ export async function __start(definition: JobDefinition): Promise<never> {
     const nth = (from.made.get(name) ?? 0) + 1
     from.made.set(name, nth)
     const own = idOf(from.id, name, nth)
-    const kept = known.get(own) ?? strayed(name, from)
-    const id = kept?.id ?? own
+    const before = been.has(own)
+    // A call from before lasso kept ids is known by its order alone.
+    const kept = before
+      ? undefined
+      : (known.get(own) ??
+        (unplaced.has(keyFor(name, (used.get(name) ?? 0) + 1)) ? undefined : strayed(name, from)))
+    const id = kept?.id ?? (before ? idOf(own, "again") : own)
     let key = kept?.key
     let old = false
     // New, or from before lasso kept ids: then the calls' order tells them apart.
@@ -441,7 +448,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
       used.set(name, n)
       if (taken.has(free)) continue
       key = free
-      old = order.includes(free)
+      old = unplaced.has(free)
     }
     taken.add(key)
     been.add(id)

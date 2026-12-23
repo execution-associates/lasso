@@ -908,12 +908,24 @@ export class JobStore {
     return rows.map((row) => row.step)
   }
 
-  /** Each call of a run as it was first made, in order: what the SDK knows it by on a replay, and its key. */
+  /**
+   * Each call of a run as it was first made, in order: what the SDK knows it
+   * by on a replay, and its key. With those of the run it picks up (retry):
+   * a call that one had begun and not finished is still that call.
+   */
   async calls(runId: string): Promise<ReadonlyArray<{ id: string; key: string; from: string }>> {
     const rows = await this.db.all<{ call_id: string; step: string; call_from: string | null }>(
-      `SELECT call_id, step, call_from FROM (
-         SELECT DISTINCT ON (step) * FROM job_run_steps WHERE run_id = ? ORDER BY step, attempt
-       ) first WHERE call_id IS NOT NULL ORDER BY began_seq`,
+      `WITH RECURSIVE line(id, back) AS (
+         SELECT ?::text, 0
+         UNION ALL
+         SELECT r.forked_from, line.back + 1 FROM line JOIN job_runs r ON r.id = line.id
+         WHERE r.forked_from IS NOT NULL
+       )
+       SELECT call_id, step, call_from FROM (
+         SELECT DISTINCT ON (call_id) s.call_id, s.step, s.call_from, s.began_seq
+         FROM job_run_steps s JOIN line ON line.id = s.run_id
+         WHERE s.call_id IS NOT NULL ORDER BY call_id, line.back, s.attempt
+       ) first ORDER BY began_seq`,
       runId,
     )
     return rows.map((row) => ({ id: row.call_id, key: row.step, from: row.call_from ?? "" }))
@@ -953,19 +965,23 @@ export class JobStore {
       from,
     )
     if (!first) throw new JobError(`that run never reached ${from}`, 404)
-    const ended = await this.db.get<{ error: string | null }>(
-      "SELECT error FROM job_runs WHERE id = ?",
+    // The failure that ended the run: the last whose words are the run's.
+    const ended = await this.db.get<{ step: string }>(
+      `SELECT s.step FROM job_run_steps s JOIN job_runs r ON r.id = s.run_id
+       WHERE r.id = ? AND r.status = 'failed' AND s.status = 'failed' AND s.output->>'final' = 'true'
+         AND r.error <> '' AND strpos(s.error, r.error) > 0
+       ORDER BY s.ended_seq DESC NULLS LAST, s.ended_at DESC LIMIT 1`,
       fromRun,
     )
     const copied = await this.db.run(
       `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, call_id, call_from, began_seq, ended_seq)
        SELECT ?, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, call_id, call_from, began_seq, ended_seq
        FROM ${answered} WHERE ended_at IS NOT NULL
-         AND NOT (status = 'failed' AND strpos(coalesce(error, ''), ?) > 0)
+         AND step IS DISTINCT FROM ?
          AND CASE WHEN ended_seq > 0 AND ?::bigint IS NOT NULL THEN ended_seq < ?::bigint ELSE ended_at <= ? END`,
       toRun,
       fromRun,
-      ended?.error || "\u0001",
+      ended?.step ?? null,
       first.began_seq,
       first.began_seq,
       first.started_at,

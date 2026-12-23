@@ -1006,7 +1006,7 @@ export class JobRunner implements JobWorkService {
           }
         }
         // Not only for one just started: lasso may have stopped right after it was.
-        if (!kept) await started(1, "child", "waiting")
+        if (kept?.status !== "waiting") await started(1, "child", "waiting")
         return { suspend: true }
       }
       case "bot": {

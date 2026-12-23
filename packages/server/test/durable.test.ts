@@ -1111,6 +1111,50 @@ test("a run begun before lasso kept its calls' order and places goes on after", 
   expect((await jobs.readLog(run.id, "run")) ?? "").not.toContain("did not ask in time")
 }, 60_000)
 
+test("a retry gives a branch that had no answer yet its own, not its neighbour's", async () => {
+  // Branch 0 fails while branch 1 is still at its first page, which has branch 0's steps' name.
+  const flag = `${h.dir}/pages-ok`
+  await make(
+    "pages",
+    `    const ok = existsSync(${JSON.stringify(flag)})
+    return await Promise.all([0, 1].map(async (i) => {
+      const one = await step("page", async () => { if (i === 1 && !ok) await Bun.sleep(5000); return "b" + i + "p1" })
+      const two = await step("page", () => "b" + i + "p2")
+      return await step("save " + i, () => { if (!ok) throw new Error("not yet"); return one + two })
+    }))`,
+  )
+  const run = await runner.startRun("pages", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBe("not yet")
+  await Bun.write(flag, "")
+  const again = await runner.retry(run.id, "save 0")
+  expect((await ended(again.id)).error).toBeNull()
+  expect(await jobs.runOutput(again.id)).toEqual(["b0p1b0p2", "b1p1b1p2"])
+}, 60_000)
+
+test("a retry keeps caught failures that read the same as the one that ended the run", async () => {
+  const marker = `${h.dir}/same-words`
+  const flag = `${h.dir}/same-words-ok`
+  await make(
+    "same-words",
+    `    for (let tries = 1; ; tries++) {
+      try {
+        return await step("fetch", () => {
+          appendFileSync(${JSON.stringify(marker)}, "x\\n")
+          if (!existsSync(${JSON.stringify(flag)})) throw new Error("HTTP 500")
+          return tries
+        })
+      } catch (error) { if (tries === 3) throw error }
+    }`,
+  )
+  const run = await runner.startRun("same-words", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBe("HTTP 500")
+  await Bun.write(flag, "")
+  const again = await runner.retry(run.id, "fetch#3")
+  expect((await ended(again.id)).error).toBeNull()
+  expect(await jobs.runOutput(again.id)).toBe(3)
+  expect(times(marker)).toBe(4)
+}, 60_000)
+
 test("a retry from a step keeps a failure the script went on from, not the one that ended the run", async () => {
   const marker = `${h.dir}/kept-failures`
   const flag = `${h.dir}/fixed`
