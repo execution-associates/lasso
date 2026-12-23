@@ -1456,11 +1456,7 @@ const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn
         out.push(
           h.p
             .key(`o${index}`)
-            .class(
-              "chat-note text-12 whitespace-pre-wrap text-muted",
-              // A command's answer in lines keeps its columns.
-              event.text?.includes("\n") && "overflow-x-auto font-mono",
-            )
+            .class("chat-note text-12 text-muted")
             .children(event.text ?? ""),
         )
         break
@@ -1479,6 +1475,14 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
       .key(`i${index}`)
       .class("chat-interrupted self-center text-12 text-bad")
       .children("Interrupted")
+  // A command the session ran itself, then its answer, whose lines keep their columns.
+  if (event.kind === "note")
+    return h.p
+      .key(`n${index}`)
+      .class(
+        "chat-note chat-command overflow-x-auto font-mono text-12 whitespace-pre-wrap text-muted",
+      )
+      .children(event.text ?? "")
   const files = event.files ?? []
   const added = files.reduce((sum, f) => sum + f.added, 0)
   const removed = files.reduce((sum, f) => sum + f.removed, 0)

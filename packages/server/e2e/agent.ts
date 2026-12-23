@@ -131,9 +131,13 @@ export async function run(s: System) {
   await page.type("textarea[data-chat-draft]", "/pe")
   await page.waitForSelector('xpath///button[@role="option" and contains(.,"/pet")]')
   await page.click('xpath///button[@role="option" and contains(.,"/pet")]')
-  await page.type("textarea[data-chat-draft]", "wave")
+  await page.type("textarea[data-chat-draft]", "list")
   await press(".compose-send:not([disabled])")
-  await shown("Echo /pet wave")
+  // Its whole answer is in sight, and the reply before it is not folded away.
+  await shown("2  Fern")
+  await shown("Echo Report the weather")
+  assert.equal((await page.$$(".chat-command")).length, 2)
+  assert.equal(await page.$(".chat-rollup"), null)
   await pet(null)
   await page.waitForFunction(() => !document.body.innerText.includes("Pebble is watching"))
 
